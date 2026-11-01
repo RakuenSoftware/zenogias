@@ -15,6 +15,7 @@ The current work is scenario and script authoring. Engine packaging, the concret
 - [Restoration register](restoration/RESTORATION_REGISTER.json) and [source catalogue](restoration/SOURCES.json): evidence and remaining verification.
 - [English revision records](restoration/script/ENGLISH_REVISIONS.json) and [editorial policy](restoration/script/EDITORIAL_POLICY.txt): targeted corrections, preservation locks, optional choices and holds.
 - [Chronology checks](restoration/CHRONOLOGY_PASS_03.txt) and [character knowledge](restoration/CHARACTER_KNOWLEDGE.txt): context that new scenes must respect.
+- [Emeralda's character arc](restoration/EMERALDA_SCENE_PASS.txt) and [antagonist scene plan](restoration/ANTAGONIST_SCENE_PLAN.txt): source-based integration and dialogue order for the latest pass.
 
 New staging is identified separately from released dialogue, surviving unused material, official supplementary writing and explicit developer statements. The drafts are not presented as a recovered Takahashi screenplay. Playable Margie is the lowest priority; the current scenes use her established NPC role. Hammer's iconic `MAD SKILLZ` moment is preserved.
 
