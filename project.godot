@@ -1,0 +1,28 @@
+config_version=5
+
+[application]
+config/name="Xeno"
+config/description="Xenogears reconstruction on the shared WoL engine."
+run/main_scene="res://scenes/movie/wol.tscn"
+config/features=PackedStringArray("4.3", "GL Compatibility")
+
+[autoload]
+SceneManager="*res://addons/wol_engine/runtime/scene_manager.gd"
+XenogearsAssets="*res://runtime/xenogears_assets.gd"
+TitleLoop="*res://runtime/title_loop.gd"
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/compress_with_gpu=false
+textures/default_filters/anisotropic_filtering_level=3
+antialiasing/quality/msaa_3d=2
+environment/defaults/default_clear_color=Color(0, 0, 0, 1)
+
+[physics]
+common/enable_object_picking=false

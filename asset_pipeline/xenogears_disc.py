@@ -1,0 +1,101 @@
+"""Read Xenogears' disc table, raw STR movies and title image.
+
+The FAT uses 2048-byte reads for normal files, but movie lengths count 2336-byte
+XA sectors. Preserve entire 2352-byte sectors when handing movies to FFmpeg.
+No PlayStation renderer or emulator is used by the game.
+"""
+from pathlib import Path
+import struct
+
+
+class XenogearsDisc:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.f = self.path.open('rb')
+        try:
+            if self.f.read(12) != bytes.fromhex('00ffffffffffffffffffff00'):
+                raise ValueError('A raw 2352-byte BIN is required, including XA movie sectors.')
+            if self.path.stat().st_size % 2352:
+                raise ValueError('Truncated raw disc: size is not a multiple of 2352.')
+            self.identifier = self.read(23, 32).split(b'\0', 1)[0].decode('ascii')
+            if self.identifier not in ('DS01_XENOGEARS', 'DS02_XENOGEARS'):
+                raise ValueError('This is not a recognized Xenogears disc.')
+            table = self.read(24, 32768)
+            self.entries = [(int.from_bytes(table[i:i + 3], 'little'),
+                             struct.unpack_from('<i', table, i + 3)[0])
+                            for i in range(0, len(table) - 6, 7)]
+            self.dirs = struct.unpack('<61h', self.read(40, 122))
+        except Exception:
+            self.f.close()
+            raise
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.f.close()
+
+    def read(self, sector, size):
+        if sector < 0 or size < 0:
+            raise ValueError('Negative disc range.')
+        result = bytearray()
+        while size:
+            count = min(size, 2048)
+            self.f.seek(sector * 2352 + 24)
+            data = self.f.read(count)
+            if len(data) != count:
+                raise ValueError('Disc range runs past the image.')
+            result.extend(data)
+            size -= count
+            sector += 1
+        return bytes(result)
+
+    def file(self, index):
+        sector, size = self.entries[index]
+        if size < 0 or sector in (0, 0xffffff):
+            return b''
+        return self.read(sector, size)
+
+    def field(self, index):
+        return self.file(self.dirs[4] + index * 2 + 182)
+
+    def movie(self, file_number):
+        index = self.dirs[25] + file_number - 2
+        sector, size = self.entries[index]
+        if size <= 0 or size % 2336:
+            raise ValueError('Movie entry has an invalid XA sector count.')
+        length = size // 2336 * 2352
+        self.f.seek(sector * 2352)
+        data = self.f.read(length)
+        if len(data) != length or data[24:28] != bytes.fromhex('60010180'):
+            raise ValueError('Movie entry is truncated or is not an STR stream.')
+        return data, dict(fat_index=index, sector=sector, xa_bytes=size,
+                          raw_bytes=length, directory=25, file_number=file_number)
+
+    def title_image(self):
+        from PIL import Image
+
+        index = self.dirs[4] + 183 + 490 * 2
+        data = self.file(index)
+        # Field490's first upload is the full RGB555 title at VRAM(512,0).
+        kind, x, y, move_x, move_y, width, nominal_height = struct.unpack_from('<H2x6H', data)
+        chunks = struct.unpack_from('<H', data, 18)[0]
+        if (kind, x, y, move_x, move_y, width, nominal_height, chunks) != (
+                0x1200, 512, 0, 0, 0, 320, 3, 75):
+            raise ValueError('Unrecognized title texture layout; this importer targets the US release.')
+        heights = struct.unpack_from(f'<{chunks}H', data, 28)
+        if sum(heights) != 224 or any(h <= 0 or h > 3 for h in heights):
+            raise ValueError('Invalid title upload heights.')
+        offset = (28 + chunks * 2 + 2047) // 2048 * 2048
+        pixels = []
+        for height in heights:
+            size = width * height * 2
+            if offset + size > len(data):
+                raise ValueError('Truncated title pixels.')
+            for value in struct.unpack_from(f'<{width * height}H', data, offset):
+                pixels.append(tuple(((value >> shift) & 31) * 255 // 31 for shift in (0, 5, 10)))
+            offset += (size + 2047) // 2048 * 2048
+        image = Image.new('RGB', (320, 224))
+        image.putdata(pixels)
+        return image, dict(fat_index=index, field=490, source_bytes=len(data),
+                           format='RGB555 chunked VRAM upload', size=[320, 224])

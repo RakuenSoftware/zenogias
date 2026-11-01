@@ -3,6 +3,7 @@
 FAT indices are zero-based table entries, including directory markers.
 """
 import sys, pathlib, struct, hashlib, json, re
+from asset_pipeline.xenogears_disc import XenogearsDisc as Disc
 ROOT=pathlib.Path(__file__).resolve().parent
 u32=lambda b,o:struct.unpack_from('<I',b,o)[0]
 def unpack(b):
@@ -34,23 +35,6 @@ def decode(b):
     if sub==5 and p<len(b):out+=f'<NAME:{b[p]}>';p+=1
   else:out+=chars.get(c,f'<{c:02x}>')
  return out
-class Disc:
- def __init__(self,path):
-  self.f=open(path,'rb')
-  self.path=path
-  t=self.read(24,32768)
-  self.entries=[(int.from_bytes(t[i:i+3],'little'),struct.unpack_from('<i',t,i+3)[0]) for i in range(0,len(t)-6,7)]
-  self.dirs=struct.unpack('<61h',self.read(40,122))
- def read(self,s,n):
-  out=bytearray()
-  while n>0:
-   self.f.seek(s*2352+24);out+=self.f.read(min(n,2048));n-=2048;s+=1
-  return bytes(out)
- def file(self,i):
-  s,n=self.entries[i]
-  if n<0 or s in (0,0xffffff):return b''
-  return self.read(s,n)
- def field(self,i):return self.file(self.dirs[4]+i*2+182)
 def run(disc):
  d=Disc(ROOT/f'disc{disc}.bin'); dest=ROOT/f'analysis/disc{disc}';dest.mkdir(parents=True,exist_ok=True)
  print('disc',disc,'identifier',d.read(23,32),'directories',d.dirs)

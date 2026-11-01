@@ -23,22 +23,25 @@ art, materials and content configure that foundation. They do not redefine the
 shared renderer or require WoL's gameplay or campaign to become Xeno's rules.
 
 CURRENT INTEGRATION STATUS
-The engine's existing repository-boundary document already identifies Xeno as a
-planned consumer. It explicitly says extraction/packaging and the concrete
-loading arrangement remain work. Do not claim that a standalone renderer package,
-a stable consumer API, a pinned dependency or a runnable Xeno build already exists.
-This initial repository setup records ownership and carries the scenario work;
-it does not choose a speculative package format or begin an engine migration.
+Xeno embeds the shared engine as a pinned git submodule at addons/wol_engine.
+The initial runtime milestone uses revision12839b27ee2a00c991d8bf50caa8640cd9f183b6,
+available on the engine's consumer/xeno-boot-runtime branch. This is the existing
+shared-engine split/lifecycle implementation, not a copied renderer in Xeno.
+Its native library is built locally with game_root=../.. so the consumer gets
+the extension startup index. Xeno directly registers runtime/scene_manager.gd
+from that addon; the engine owns scene transitions and rendered-node retirement.
 
 NEXT IMPLEMENTATION BOUNDARY
-When implementation is authorized, use the actual shared engine contract and
-loading arrangement established in wol-engine. Keep game composition/content in
-Xeno and engine mechanisms upstream. Validate an actual consumer scene before
-claiming that shared HD2.5D integration works. Follow the engine's restrictions
-on foreground launches and isolated rendering tests when that work begins.
+The boot/title milestone now loads original local content through Godot's
+shared Compatibility renderer with the same presentation settings as the X
+consumer. Video and title UI use the engine's existing scene lifecycle owner.
+This verifies the consumer dependency and 2D presentation path. It does not
+claim that Xenogears field geometry, sprites, lighting, walkmeshes or the full
+HD2.5D world presentation have already been imported. Those are later consumers
+of the same engine, not permission for a separate PS1 renderer.
 
 Authoritative engine boundary:
-https://github.com/RakuenSoftware/wol-engine/blob/main/docs/repository_boundaries.md
+https://github.com/RakuenSoftware/wol-engine/blob/12839b27ee2a00c991d8bf50caa8640cd9f183b6/docs/repository_boundaries.md
 
 SOURCE DATA AND THE RENDERER
 Original PlayStation maps and walkmeshes can inform layout and asset work.
