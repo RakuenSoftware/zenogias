@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 
 from asset_pipeline.xenogears_disc import XenogearsDisc
+from asset_pipeline.title_menu import extract_title_menu
 
 
 def main():
@@ -21,7 +22,7 @@ def main():
     if not shutil.which('ffmpeg') or not shutil.which('ffprobe'):
         parser.error('Install FFmpeg (including ffprobe) before importing.')
     args.output.mkdir(parents=True, exist_ok=True)
-    manifest = dict(schema=2, display_aspect=[4, 3], assets={}, source_discs={})
+    manifest = dict(schema=3, display_aspect=[4, 3], assets={}, source_discs={})
     with XenogearsDisc(args.disc) as disc, XenogearsDisc(args.disc2) as disc2, tempfile.TemporaryDirectory(
             prefix='xeno-import-', dir=args.output.parent) as temp:
         if disc.identifier != 'DS01_XENOGEARS':
@@ -61,6 +62,13 @@ def main():
         image.save(destination)
         manifest['assets']['title'] = dict(file=destination.name, source=provenance,
                                           sha256=hashlib.sha256(destination.read_bytes()).hexdigest())
+        menu_assets, menu_source = extract_title_menu(disc)
+        for name, (image, details) in menu_assets.items():
+            destination = stage / ('menu_' + name + '.png')
+            image.save(destination)
+            manifest['assets']['menu_' + name] = dict(
+                file=destination.name, source=dict(**menu_source, **details),
+                sha256=hashlib.sha256(destination.read_bytes()).hexdigest())
         # Publish the manifest only after conversion/validation succeeds.
         for asset in manifest['assets'].values():
             (stage / asset['file']).replace(args.output / asset['file'])

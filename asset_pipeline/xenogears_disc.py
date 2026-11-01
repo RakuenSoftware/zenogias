@@ -8,6 +8,22 @@ from pathlib import Path
 import struct
 
 
+def unpack(b):
+ n=struct.unpack_from('<I',b,0)[0]
+ b=b+bytes(32)
+ if n>16000000: raise ValueError('implausible output size')
+ out=bytearray(); p=4
+ while len(out)<n:
+  flags=b[p];p+=1
+  for bit in range(8):
+   if flags&(1<<bit):
+    lo,hi=b[p:p+2];p+=2; off=lo+((hi&15)<<8); length=(hi>>4)+3
+    if off==0 or off>len(out):raise ValueError('invalid backreference')
+    for _ in range(length):out.append(out[-off])
+   else:out.append(b[p]);p+=1
+   if len(out)>=n:break
+ return bytes(out[:n])
+
 class XenogearsDisc:
     def __init__(self, path):
         self.path = Path(path)

@@ -3,24 +3,9 @@
 FAT indices are zero-based table entries, including directory markers.
 """
 import sys, pathlib, struct, hashlib, json, re
-from asset_pipeline.xenogears_disc import XenogearsDisc as Disc
+from asset_pipeline.xenogears_disc import XenogearsDisc as Disc, unpack
 ROOT=pathlib.Path(__file__).resolve().parent
 u32=lambda b,o:struct.unpack_from('<I',b,o)[0]
-def unpack(b):
- n=u32(b,0)
- b=b+bytes(32)
- if n>16000000: raise ValueError('implausible output size')
- out=bytearray(); p=4
- while len(out)<n:
-  flags=b[p];p+=1
-  for bit in range(8):
-   if flags&(1<<bit):
-    lo,hi=b[p:p+2];p+=2; off=lo+((hi&15)<<8); length=(hi>>4)+3
-    if off==0 or off>len(out):raise ValueError('invalid backreference')
-    for _ in range(length):out.append(out[-off])
-   else:out.append(b[p]);p+=1
-   if len(out)>=n:break
- return bytes(out[:n])
 def decode(b):
  chars={0:'\0',1:'\n',2:'<END>\n',16:' ',17:'+',18:',',19:'-',20:'.',21:'/',58:'[',59:']',60:'=',87:'!',88:'"',89:'#',90:'%',91:'&',92:"'",93:'(',94:')',95:':',96:'?'}
  out='';p=0

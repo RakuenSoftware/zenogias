@@ -1,6 +1,20 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://scenes/title/title.gd" id="1"]
+
+[ext_resource type="Script" path="res://scenes/title/title_menu.gd" id="2"]
+
+[sub_resource type="StyleBoxEmpty" id="Empty"]
+
+[sub_resource type="Shader" id="BackdropShader"]
+code = "shader_type canvas_item;
+void fragment() {
+    vec4 original = texture(TEXTURE, UV);
+    COLOR = vec4(max(original.rgb - vec3(128.0 / 255.0), vec3(0.0)), original.a);
+}"
+
+[sub_resource type="ShaderMaterial" id="BackdropMaterial"]
+shader = SubResource("BackdropShader")
 
 [node name="Title" type="Control"]
 layout_mode = 3
@@ -35,6 +49,7 @@ stretch_mode = 2
 layout_mode = 2
 
 [node name="Picture" type="TextureRect" parent="Frame/Aspect/Content"]
+material = SubResource("BackdropMaterial")
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -43,35 +58,81 @@ expand_mode = 1
 stretch_mode = 0
 mouse_filter = 2
 
-[node name="Menu" type="VBoxContainer" parent="Frame/Aspect/Content"]
+[node name="Menu" type="Control" parent="Frame/Aspect/Content"]
 layout_mode = 1
-anchor_left = 0.5
-anchor_top = 0.64
-anchor_right = 0.5
-anchor_bottom = 0.64
-offset_left = -120.0
-offset_right = 120.0
-theme_override_constants/separation = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+texture_filter = 1
+script = ExtResource("2")
 
 [node name="NewGame" type="Button" parent="Frame/Aspect/Content/Menu"]
-layout_mode = 2
-focus_neighbor_top = NodePath("../Sound")
+layout_mode = 0
+focus_neighbor_top = NodePath("../Settings")
 focus_neighbor_bottom = NodePath("../Continue")
+focus_neighbor_left = NodePath("../Settings")
+focus_neighbor_right = NodePath("../Continue")
+theme_override_colors/font_color = Color(1, 1, 1, 0)
+theme_override_colors/font_focus_color = Color(1, 1, 1, 0)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 0)
+theme_override_colors/font_pressed_color = Color(1, 1, 1, 0)
+theme_override_styles/normal = SubResource("Empty")
+theme_override_styles/hover = SubResource("Empty")
+theme_override_styles/pressed = SubResource("Empty")
+theme_override_styles/focus = SubResource("Empty")
 text = "New Game"
 flat = true
 
 [node name="Continue" type="Button" parent="Frame/Aspect/Content/Menu"]
-layout_mode = 2
+layout_mode = 0
 focus_neighbor_top = NodePath("../NewGame")
 focus_neighbor_bottom = NodePath("../Sound")
+focus_neighbor_left = NodePath("../NewGame")
+focus_neighbor_right = NodePath("../Sound")
+theme_override_colors/font_color = Color(1, 1, 1, 0)
+theme_override_colors/font_focus_color = Color(1, 1, 1, 0)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 0)
+theme_override_colors/font_pressed_color = Color(1, 1, 1, 0)
+theme_override_styles/normal = SubResource("Empty")
+theme_override_styles/hover = SubResource("Empty")
+theme_override_styles/pressed = SubResource("Empty")
+theme_override_styles/focus = SubResource("Empty")
 text = "Continue"
 flat = true
 
 [node name="Sound" type="Button" parent="Frame/Aspect/Content/Menu"]
-layout_mode = 2
+layout_mode = 0
 focus_neighbor_top = NodePath("../Continue")
-focus_neighbor_bottom = NodePath("../NewGame")
+focus_neighbor_bottom = NodePath("../Settings")
+focus_neighbor_left = NodePath("../Continue")
+focus_neighbor_right = NodePath("../Settings")
+theme_override_colors/font_color = Color(1, 1, 1, 0)
+theme_override_colors/font_focus_color = Color(1, 1, 1, 0)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 0)
+theme_override_colors/font_pressed_color = Color(1, 1, 1, 0)
+theme_override_styles/normal = SubResource("Empty")
+theme_override_styles/hover = SubResource("Empty")
+theme_override_styles/pressed = SubResource("Empty")
+theme_override_styles/focus = SubResource("Empty")
 text = "Sound"
+flat = true
+
+[node name="Settings" type="Button" parent="Frame/Aspect/Content/Menu"]
+layout_mode = 0
+focus_neighbor_top = NodePath("../Sound")
+focus_neighbor_bottom = NodePath("../NewGame")
+focus_neighbor_left = NodePath("../Sound")
+focus_neighbor_right = NodePath("../NewGame")
+theme_override_colors/font_color = Color(1, 1, 1, 0)
+theme_override_colors/font_focus_color = Color(1, 1, 1, 0)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 0)
+theme_override_colors/font_pressed_color = Color(1, 1, 1, 0)
+theme_override_styles/normal = SubResource("Empty")
+theme_override_styles/hover = SubResource("Empty")
+theme_override_styles/pressed = SubResource("Empty")
+theme_override_styles/focus = SubResource("Empty")
+text = "Settings"
 flat = true
 
 [node name="Notice" type="AcceptDialog" parent="."]
@@ -85,9 +146,39 @@ offset_left = 20.0
 offset_top = 24.0
 offset_right = 280.0
 offset_bottom = 56.0
-item_count = 2
+item_count = 3
 selected = 0
 popup/item_0/text = "Stereo"
 popup/item_0/id = 0
-popup/item_1/text = "Mono"
+popup/item_1/text = "Wide-Stereo"
 popup/item_1/id = 1
+popup/item_2/text = "Mono"
+popup/item_2/id = 2
+
+[node name="Settings" type="AcceptDialog" parent="."]
+title = "Settings"
+size = Vector2i(420, 240)
+
+[node name="Options" type="VBoxContainer" parent="Settings"]
+offset_left = 24.0
+offset_top = 30.0
+offset_right = 396.0
+offset_bottom = 180.0
+theme_override_constants/separation = 12
+
+[node name="Fullscreen" type="CheckButton" parent="Settings/Options"]
+layout_mode = 2
+text = "Fullscreen"
+
+[node name="VolumeLabel" type="Label" parent="Settings/Options"]
+layout_mode = 2
+text = "Master volume"
+
+[node name="Volume" type="HSlider" parent="Settings/Options"]
+layout_mode = 2
+max_value = 100.0
+value = 100.0
+
+[node name="Filter" type="CheckButton" parent="Settings/Options"]
+layout_mode = 2
+text = "Smooth menu lettering"

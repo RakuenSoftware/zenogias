@@ -6,11 +6,16 @@ Disc2's unused Stars of Tears FMV and the Eldridge opening, returning to the men
 after either completion or skip. Logos run once per application startup. There
 are no extra Replay Intro or Quit choices in the title menu.
 
-The title menu has New Game, Continue and Sound. New Game emits the gameplay
+The title menu keeps New Game, Continue and Sound, with the requested Settings
+entry added beside Sound. Continue is initially selected, as in the original
+menu initialization. The original three labels retain their US disc coordinates. New Game emits the gameplay
 handoff and currently shows the demo boundary; it never substitutes an attract
 movie for gameplay. Field gameplay and save loading remain subsequent work.
-Continue reports no saved games. Sound selects stereo or a native mono downmix.
-These two boundary dialogs and Godot-rendered menu text are not claims that the
+Continue reports no saved games. Sound offers Stereo, Wide-Stereo and Mono. Native stereo width implements these
+modes; this does not reproduce the original SPU surround algorithm. Settings
+provides fullscreen, master volume and menu lettering filtering, saved in
+`user://settings.cfg`.
+The boundary and preference dialogs are native Godot UI; this is not a claim that the
 entire original memory-card or gameplay-start implementation has been ported.
 
 ## Local setup
@@ -52,6 +57,7 @@ The owned US sources are:
 | Eldridge opening | Disc1 directory25/file15, FAT14 |
 | Stars of Tears montage and its stereo XA audio | Disc2 directory25/file8, FAT7 |
 | Title artwork | First RGB555 upload in field490's graphics file, Disc1 FAT1587 |
+| Menu labels, red pointer, selection orbs and alphabet | Disc1 FAT2593, directory16 shared menu resource; components0/1 TIM palettes/images and component2 glyph descriptors |
 | WoL emblem | RakuenSoftware/X `icon.svg`, reused at the user's request |
 
 The Stars of Tears identification is corroborated by the Saito debug-room
@@ -67,7 +73,22 @@ and manifest live in `assets/local/xenogears/` and stay out of Git. Original art
 and movie imagery retain their source resolution and a4:3 display area. No
 invented HD replacement or generated studio logo is substituted.
 
-## Loop contract and remaining fidelity work
+## Menu artwork and remaining fidelity work
+
+`asset_pipeline/title_menu.py` converts indexed TIM pixels and their original
+palettes offline. It reads the menu glyph descriptors directly; runtime uses
+ordinary RGBA textures through Godot. Settings is authored from the disc
+alphabet, not represented as an original released menu label. The red selection
+orb changes with focus and the original textured pointer follows selection.
+The pointer and orbs draw behind the lettering, and the backdrop uses the
+original subtractive 128/255 dimming. The bottom-up orb/label reveal progresses
+in two-tick stages, with the added Settings entry appearing after the original
+three entries.
+Mouse, keyboard and controller share the same focused buttons. The three
+original labels stay at (69,160), (74,179), (75,199) in the 320x224 source area;
+Settings sits at (213,199). Import schema3 requires reimporting earlier assets.
+
+## Loop contract
 
 The requested ordering and the inserted Stars of Tears slot are project choices.
 Do not describe the restored montage as part of the shipped attract playlist.
@@ -80,8 +101,9 @@ The US manual places the opening before title selection. Field490 also has
 separate no-load/new-game and attract handoff branches, including2D-presentation
 requests. A complete gameplay-start trace remains work for the field-loading
 milestone; this title implementation does not pretend to resolve all of those
-branches by attaching the opening to a New Game button. Original font/menu-sound
-extraction, memory-card UI and gameplay are not yet implemented.
+branches by attaching the opening to a New Game button. Menu lettering, cursor
+and selection orbs now use extracted disc graphics. Menu sound effects, the original memory-card UI and gameplay remain unimplemented.
+Do not describe this as a complete exact audiovisual reproduction yet.
 
 Godot owns video decoding and UI rendering. The pinned engine supplies the native
 runtime and shared scene-transition/resource-retirement owner. Xeno owns disc
@@ -91,7 +113,7 @@ use that same engine dependency; no alternate PS1 renderer is introduced.
 ## Controls and validation
 
 Enter, Space or controller confirm activates the focused item; arrows or the
-D-pad move through the three wrapped choices. Confirm or controller Start skips
+D-pad move through the four wrapped choices. Confirm or controller Start skips
 a movie. Closing the application uses the shared lifecycle owner. Missing assets
 show the import command instead of silently substituting placeholder content.
 
@@ -105,7 +127,7 @@ Add `--full-opening` after `--` to wait for natural completion of Eldridge, or
 `--full-stars` to wait for the complete Stars of Tears FMV. Both flags can be used
 together. The default checks skip long movies after verifying live playback.
 Tests also cover the shared native dependency/lifecycle path, initial logo
-progression, original title art, New Game without an FMV, Continue, stereo/mono,
+progression, original title art, New Game without an FMV, Continue, three sound choices, settings persistence/focus/idle suspension,
 the strict idle threshold, alternating movies, controller skip, repeated skip
 and missing-asset state. Synthetic sector fixtures contain no original assets.
 

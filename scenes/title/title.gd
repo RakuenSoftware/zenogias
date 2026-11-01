@@ -2,9 +2,10 @@ extends Control
 ## Retail title choices and a 601-tick attract timeout; no movie on New Game.
 
 @onready var picture: TextureRect = $Frame/Aspect/Content/Picture
-@onready var menu: VBoxContainer = $Frame/Aspect/Content/Menu
+@onready var menu: Control = $Frame/Aspect/Content/Menu
 @onready var dialog: AcceptDialog = $Notice
 @onready var sound: ConfirmationDialog = $Sound
+@onready var settings: AcceptDialog = $Settings
 var idle_ticks := 0
 var leaving := false
 
@@ -14,18 +15,25 @@ func _ready() -> void:
     menu.get_node("NewGame").pressed.connect(_on_new_game_pressed)
     menu.get_node("Continue").pressed.connect(_on_continue_pressed)
     menu.get_node("Sound").pressed.connect(_on_sound_pressed)
+    menu.get_node("Settings").pressed.connect(_on_settings_pressed)
+    settings.confirmed.connect(_on_settings_closed)
+    settings.canceled.connect(_on_settings_closed)
+    $Settings/Options/Fullscreen.toggled.connect(_on_fullscreen_toggled)
+    $Settings/Options/Volume.value_changed.connect(_on_volume_changed)
+    $Settings/Options/Filter.toggled.connect(_on_filter_toggled)
+    menu.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if TitleLoop.smooth_menu else CanvasItem.TEXTURE_FILTER_NEAREST
     for button: Button in menu.get_children():
         button.focus_entered.connect(_on_menu_focus_changed)
-    menu.get_node("NewGame").grab_focus()
+    menu.get_node("Continue").grab_focus()
     dialog.confirmed.connect(_on_notice_closed)
     dialog.canceled.connect(_on_notice_closed)
     sound.confirmed.connect(_on_sound_confirmed)
     sound.canceled.connect(_on_sound_closed)
-    $Sound/Choice.select(0 if TitleLoop.stereo else 1)
+    $Sound/Choice.select(TitleLoop.sound_mode)
 
 
 func _physics_process(_delta: float) -> void:
-    if leaving or dialog.visible or sound.visible:
+    if menu.reveal_ticks < 8 or leaving or dialog.visible or sound.visible or settings.visible:
         return
     idle_ticks += 1
     if idle_ticks > TitleLoop.MENU_IDLE_LIMIT:
@@ -69,16 +77,47 @@ func _on_notice_closed() -> void:
 
 func _on_sound_pressed() -> void:
     idle_ticks = 0
-    $Sound/Choice.select(0 if TitleLoop.stereo else 1)
+    $Sound/Choice.select(TitleLoop.sound_mode)
     sound.popup_centered()
 
 
 func _on_sound_confirmed() -> void:
-    TitleLoop.stereo = $Sound/Choice.selected == 0
-    TitleLoop.sound_width.pan_pullout = 1.0 if TitleLoop.stereo else 0.0
+    TitleLoop.sound_mode = $Sound/Choice.selected
+    TitleLoop.apply_audio()
+    TitleLoop.save_preferences()
     _on_sound_closed()
 
 
 func _on_sound_closed() -> void:
     idle_ticks = 0
     menu.get_node("Sound").grab_focus()
+
+
+func _on_settings_pressed() -> void:
+    idle_ticks = 0
+    $Settings/Options/Fullscreen.set_pressed_no_signal(DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN)
+    $Settings/Options/Volume.set_value_no_signal(TitleLoop.volume * 100.0)
+    $Settings/Options/Filter.set_pressed_no_signal(TitleLoop.smooth_menu)
+    settings.popup_centered()
+    $Settings/Options/Fullscreen.grab_focus()
+
+
+func _on_fullscreen_toggled(enabled: bool) -> void:
+    TitleLoop.fullscreen = enabled
+    DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if enabled else DisplayServer.WINDOW_MODE_WINDOWED)
+
+
+func _on_volume_changed(value: float) -> void:
+    TitleLoop.volume = value / 100.0
+    TitleLoop.apply_audio()
+
+
+func _on_filter_toggled(enabled: bool) -> void:
+    TitleLoop.smooth_menu = enabled
+    menu.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if enabled else CanvasItem.TEXTURE_FILTER_NEAREST
+
+
+func _on_settings_closed() -> void:
+    TitleLoop.save_preferences()
+    idle_ticks = 0
+    menu.get_node("Settings").grab_focus()
