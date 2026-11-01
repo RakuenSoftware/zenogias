@@ -39,3 +39,10 @@ on foreground launches and isolated rendering tests when that work begins.
 
 Authoritative engine boundary:
 https://github.com/RakuenSoftware/wol-engine/blob/main/docs/repository_boundaries.md
+
+SOURCE DATA AND THE RENDERER
+Original PlayStation maps and walkmeshes can inform layout and asset work.
+Their presentation still uses wol-engine’s shared HD2.5D foundation. Noah and
+XenoREADER are local research references, not alternate runtime renderers or
+engine dependencies. Reusing layout evidence does not authorize a separate
+PlayStation rendering pipeline in Xeno.
