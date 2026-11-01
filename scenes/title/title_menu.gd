@@ -42,16 +42,16 @@ func _draw() -> void:
     # Retail ordering-table insertion draws the pointer/orbs behind the letters.
     var cursor: Texture2D = XenogearsAssets.menu_textures.get("cursor")
     if cursor != null and reveal_ticks >= 8:
-        draw_texture_rect(cursor, Rect2(CURSORS[selected] * factor, cursor.get_size() * factor), false)
+        draw_texture_rect(cursor, Rect2(CURSORS[selected] * factor, XenogearsAssets.menu_sizes.cursor * factor), false)
     for index in LABELS.size():
         if reveal_ticks < 8 and (index == 3 or 2 - index >= 1 + reveal_ticks / 2):
             continue
         var orb: Texture2D = XenogearsAssets.menu_textures.get("orb_selected" if selected == index else "orb")
         if orb != null:
-            draw_texture_rect(orb, Rect2(ORBS[index] * factor, orb.get_size() * factor), false)
+            draw_texture_rect(orb, Rect2(ORBS[index] * factor, XenogearsAssets.menu_sizes.orb * factor), false)
     for index in LABELS.size():
         if reveal_ticks < 8 and (index == 3 or 2 - index >= reveal_ticks / 2):
             continue
         var label: Texture2D = XenogearsAssets.menu_textures.get(LABELS[index])
         if label != null:
-            draw_texture_rect(label, Rect2(POSITIONS[index] * factor, label.get_size() * factor), false)
+            draw_texture_rect(label, Rect2(POSITIONS[index] * factor, XenogearsAssets.menu_sizes[LABELS[index]] * factor), false)

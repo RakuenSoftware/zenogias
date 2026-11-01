@@ -3,7 +3,7 @@ config_version=5
 [application]
 config/name="Xeno"
 config/description="Xenogears reconstruction on the shared WoL engine."
-run/main_scene="res://scenes/movie/wol.tscn"
+run/main_scene="res://scenes/startup.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")
 
 [autoload]

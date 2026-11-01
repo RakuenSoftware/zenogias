@@ -24,8 +24,8 @@ shared renderer or require WoL's gameplay or campaign to become Xeno's rules.
 
 CURRENT INTEGRATION STATUS
 Xeno embeds the shared engine as a pinned git submodule at addons/wol_engine.
-The initial runtime milestone uses revision12839b27ee2a00c991d8bf50caa8640cd9f183b6,
-available on the engine's consumer/xeno-boot-runtime branch. This is the existing
+The current testbed uses revisione430926 on the engine's
+feature/xeno-event-testbed branch, extending the existing
 shared-engine split/lifecycle implementation, not a copied renderer in Xeno.
 Its native library is built locally with game_root=../.. so the consumer gets
 the extension startup index. Xeno directly registers runtime/scene_manager.gd
@@ -49,3 +49,11 @@ Their presentation still uses wol-engine’s shared HD2.5D foundation. Noah and
 XenoREADER are local research references, not alternate runtime renderers or
 engine dependencies. Reusing layout evidence does not authorize a separate
 PlayStation rendering pipeline in Xeno.
+
+EVENT EXECUTION
+Xeno translates original disc scripts into shared flow/predicate/mutation and
+command data during installation. All runtime event execution belongs to the
+engine's WorldEventRuntime. Xeno owns source conversion, translated catalogs,
+content packs and presentation adapters; no Xenogears opcode interpreter runs
+in Xeno. Original assets and scripts are implementation targets for the shared
+engine. Missing mechanisms belong upstream, not in a parallel game executor.

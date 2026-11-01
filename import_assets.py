@@ -7,9 +7,11 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import uuid
 
 from asset_pipeline.xenogears_disc import XenogearsDisc
 from asset_pipeline.title_menu import extract_title_menu
+from asset_pipeline.field_events import compile_disc_title
 
 
 def main():
@@ -22,7 +24,7 @@ def main():
     if not shutil.which('ffmpeg') or not shutil.which('ffprobe'):
         parser.error('Install FFmpeg (including ffprobe) before importing.')
     args.output.mkdir(parents=True, exist_ok=True)
-    manifest = dict(schema=3, display_aspect=[4, 3], assets={}, source_discs={})
+    manifest = dict(schema=4, display_aspect=[4, 3], assets={}, source_discs={})
     with XenogearsDisc(args.disc) as disc, XenogearsDisc(args.disc2) as disc2, tempfile.TemporaryDirectory(
             prefix='xeno-import-', dir=args.output.parent) as temp:
         if disc.identifier != 'DS01_XENOGEARS':
@@ -69,13 +71,32 @@ def main():
             manifest['assets']['menu_' + name] = dict(
                 file=destination.name, source=dict(**menu_source, **details),
                 sha256=hashlib.sha256(destination.read_bytes()).hexdigest())
-        # Publish the manifest only after conversion/validation succeeds.
-        for asset in manifest['assets'].values():
-            (stage / asset['file']).replace(args.output / asset['file'])
-        pending = args.output / 'manifest.json.tmp'
+        program = compile_disc_title(disc)
+        destination = stage / 'title_events.json'
+        destination.write_text(json.dumps(program, indent=2) + '\n')
+        manifest['assets']['title_events'] = dict(
+            file=destination.name, source=program['source'],
+            sha256=hashlib.sha256(destination.read_bytes()).hexdigest())
+        for original in [disc, disc2]:
+            key = 'disc1_archive' if original is disc else 'disc2_archive'
+            destination = stage / (key + '.xga')
+            print(f'Installing all resources from {original.identifier}', flush=True)
+            provenance = original.install_archive(destination)
+            with destination.open('rb') as content:
+                digest = hashlib.file_digest(content, 'sha256').hexdigest()
+            manifest['assets'][key] = dict(file=destination.name, sha256=digest, source=provenance)
+        # A complete generation is published before the root manifest changes.
+        # Interrupted/rejected installs leave the previous installation usable.
+        generation = uuid.uuid4().hex
+        content_dir = args.output / 'content'
+        content_dir.mkdir(exist_ok=True)
+        manifest['content_dir'] = 'content/' + generation
+        (stage / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+        stage.replace(content_dir / generation)
+        pending = args.output / ('manifest-' + generation + '.tmp')
         pending.write_text(json.dumps(manifest, indent=2) + '\n')
         pending.replace(args.output / 'manifest.json')
-    print(f'Imported original boot, title, opening and Stars of Tears: {args.output}')
+    print(f'Installed original resources, compiled title events and presentation assets: {args.output}')
 
 
 if __name__ == '__main__':

@@ -157,13 +157,13 @@ popup/item_2/id = 2
 
 [node name="Settings" type="AcceptDialog" parent="."]
 title = "Settings"
-size = Vector2i(420, 240)
+size = Vector2i(520, 600)
 
 [node name="Options" type="VBoxContainer" parent="Settings"]
 offset_left = 24.0
 offset_top = 30.0
-offset_right = 396.0
-offset_bottom = 180.0
+offset_right = 496.0
+offset_bottom = 500.0
 theme_override_constants/separation = 12
 
 [node name="Fullscreen" type="CheckButton" parent="Settings/Options"]
@@ -182,3 +182,45 @@ value = 100.0
 [node name="Filter" type="CheckButton" parent="Settings/Options"]
 layout_mode = 2
 text = "Smooth menu lettering"
+
+[node name="BackdropMaterialHolder" type="Control" parent="."]
+visible = false
+material = SubResource("BackdropMaterial")
+
+[node name="Fade" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+color = Color(0, 0, 0, 0)
+
+[node name="PacksLabel" type="Label" parent="Settings/Options"]
+layout_mode = 2
+text = "Content packs (later entries take priority)"
+
+[node name="Packs" type="ItemList" parent="Settings/Options"]
+custom_minimum_size = Vector2(0, 100)
+layout_mode = 2
+select_mode = 1
+
+[node name="PackOrder" type="HBoxContainer" parent="Settings/Options"]
+layout_mode = 2
+[node name="Up" type="Button" parent="Settings/Options/PackOrder"]
+layout_mode = 2
+text = "Move up"
+[node name="Down" type="Button" parent="Settings/Options/PackOrder"]
+layout_mode = 2
+text = "Move down"
+[node name="Install" type="Button" parent="Settings/Options/PackOrder"]
+layout_mode = 2
+text = "Install pack…"
+[node name="PackStatus" type="Label" parent="Settings/Options"]
+layout_mode = 2
+text = ""
+autowrap_mode = 2
+[node name="PackPicker" type="FileDialog" parent="."]
+size = Vector2i(960, 540)
+file_mode = 0
+access = 2
+filters = PackedStringArray("*.zip ; Community content pack")

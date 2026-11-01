@@ -27,6 +27,12 @@ def unpack(b):
 class XenogearsDisc:
     def __init__(self, path):
         self.path = Path(path)
+        if self.path.suffix.lower() == '.cue':
+            import re
+            tracks = re.findall(r'^\s*FILE\s+"([^"\n]+)"\s+BINARY\s*$', self.path.read_text(), re.MULTILINE | re.IGNORECASE)
+            if len(tracks) != 1:
+                raise ValueError('Provide a single-track raw BIN/CUE disc image.')
+            self.path = self.path.parent / tracks[0]
         self.f = self.path.open('rb')
         try:
             if self.f.read(12) != bytes.fromhex('00ffffffffffffffffffff00'):
@@ -87,6 +93,32 @@ class XenogearsDisc:
             raise ValueError('Movie entry is truncated or is not an STR stream.')
         return data, dict(fat_index=index, sector=sector, xa_bytes=size,
                           raw_bytes=length, directory=25, file_number=file_number)
+
+    def install_archive(self, destination):
+        """Preserve every positive FAT resource and raw XA movie sectors."""
+        import hashlib
+        import json
+        import zipfile
+        records = []
+        with zipfile.ZipFile(destination, 'w', compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
+            for index, (sector, size) in enumerate(self.entries):
+                if sector == 0xffffff:
+                    break
+                if sector == 0 or size <= 0:
+                    continue
+                movie = self.dirs[25] - 1 <= index < self.dirs[26] - 1
+                if movie:
+                    data, _ = self.movie(index - self.dirs[25] + 2)
+                else:
+                    data = self.file(index)
+                name = f'fat/{index:04d}.bin'
+                archive.writestr(name, data)
+                records.append(dict(file=name, fat_index=index, sector=sector, table_size=size,
+                                    bytes=len(data), raw_xa=movie,
+                                    sha256=hashlib.sha256(data).hexdigest()))
+            metadata = dict(schema=1, disc=self.identifier, directories=self.dirs, files=records)
+            archive.writestr('index.json', json.dumps(metadata, separators=(',', ':')))
+        return dict(disc=self.identifier, resources=len(records), format='ZIP_STORED FAT resources; XA movies retain raw2352 sectors')
 
     def title_image(self):
         from PIL import Image
