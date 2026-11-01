@@ -4,7 +4,7 @@ config_version=5
 config/name="Xeno"
 config/description="Xenogears reconstruction on the shared WoL engine."
 run/main_scene="res://scenes/startup.tscn"
-config/features=PackedStringArray("4.3", "GL Compatibility")
+config/features=PackedStringArray("4.5", "GL Compatibility")
 
 [autoload]
 SceneManager="*res://addons/wol_engine/runtime/scene_manager.gd"
@@ -15,6 +15,8 @@ TitleLoop="*res://runtime/title_loop.gd"
 window/size/viewport_width=1280
 window/size/viewport_height=720
 window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/dpi/allow_hidpi=true
 
 [rendering]
 renderer/rendering_method="gl_compatibility"

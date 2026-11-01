@@ -17,16 +17,30 @@ func _ready() -> void:
     menu.get_node("Continue").pressed.connect(_on_continue_pressed)
     menu.get_node("Sound").pressed.connect(_on_sound_pressed)
     menu.get_node("Settings").pressed.connect(_on_settings_pressed)
-    $Settings/Options/Packs.multi_selected.connect(_on_pack_selection)
-    $Settings/Options/PackOrder/Up.pressed.connect(_move_pack.bind(-1))
-    $Settings/Options/PackOrder/Down.pressed.connect(_move_pack.bind(1))
-    $Settings/Options/PackOrder/Install.pressed.connect(func() -> void: $PackPicker.popup_centered_ratio(0.75))
+    $Settings/Scroll/Options/Packs.multi_selected.connect(_on_pack_selection)
+    $Settings/Scroll/Options/PackOrder/Up.pressed.connect(_move_pack.bind(-1))
+    $Settings/Scroll/Options/PackOrder/Down.pressed.connect(_move_pack.bind(1))
+    $Settings/Scroll/Options/PackOrder/Install.pressed.connect(func() -> void: $PackPicker.popup_centered_ratio(0.75))
     $PackPicker.file_selected.connect(_install_pack)
     settings.confirmed.connect(_on_settings_closed)
     settings.canceled.connect(_on_settings_closed)
-    $Settings/Options/Fullscreen.toggled.connect(_on_fullscreen_toggled)
-    $Settings/Options/Volume.value_changed.connect(_on_volume_changed)
-    $Settings/Options/Filter.toggled.connect(_on_filter_toggled)
+    $Settings/Scroll/Options/Fullscreen.toggled.connect(_on_fullscreen_toggled)
+    $Settings/Scroll/Options/Volume.value_changed.connect(_on_volume_changed)
+    $Settings/Scroll/Options/Filter.toggled.connect(_on_filter_toggled)
+    var graphics := $Settings/Scroll/Options/Graphics
+    graphics.get_node("FXAA").disabled = not TitleLoop.supports_fxaa
+    graphics.get_node("FXAALabel").visible = TitleLoop.supports_fxaa
+    graphics.get_node("FXAA").visible = TitleLoop.supports_fxaa
+    graphics.get_node("MSAA").item_selected.connect(func(value: int) -> void: TitleLoop.msaa = value; TitleLoop.apply_graphics())
+    graphics.get_node("Anisotropy").item_selected.connect(func(value: int) -> void: TitleLoop.anisotropy = value; TitleLoop.apply_graphics())
+    graphics.get_node("FXAA").toggled.connect(func(value: bool) -> void: TitleLoop.fxaa = value; TitleLoop.apply_graphics())
+    graphics.get_node("TextureFilter").item_selected.connect(func(value: int) -> void: TitleLoop.smooth_field = value == 1; TitleLoop.apply_graphics())
+    graphics.get_node("RenderScale").value_changed.connect(func(value: float) -> void: TitleLoop.render_scale = value / 100.0; TitleLoop.apply_graphics())
+    graphics.get_node("VSync").toggled.connect(func(value: bool) -> void: TitleLoop.vsync = value; TitleLoop.apply_graphics())
+    graphics.get_node("FrameLimit").value_changed.connect(func(value: float) -> void: TitleLoop.frame_limit = int(value); TitleLoop.apply_graphics())
+    graphics.get_node("Preset").item_selected.connect(_on_resolution_preset)
+    graphics.get_node("Resolution/Apply").pressed.connect(_on_resolution_applied)
+    graphics.get_node("Screen").item_selected.connect(func(value: int) -> void: TitleLoop.display_screen = value; TitleLoop.apply_display())
     menu.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if TitleLoop.smooth_menu else CanvasItem.TEXTURE_FILTER_NEAREST
     for button: Button in menu.get_children():
         button.focus_entered.connect(_on_menu_focus_changed)
@@ -109,18 +123,56 @@ func _on_sound_closed() -> void:
 
 func _on_settings_pressed() -> void:
     TitleLoop.menu_activity()
-    $Settings/Options/Fullscreen.set_pressed_no_signal(DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN)
-    $Settings/Options/Volume.set_value_no_signal(TitleLoop.volume * 100.0)
-    $Settings/Options/Filter.set_pressed_no_signal(TitleLoop.smooth_menu)
+    $Settings/Scroll/Options/Fullscreen.set_pressed_no_signal(DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN)
+    $Settings/Scroll/Options/Volume.set_value_no_signal(TitleLoop.volume * 100.0)
+    $Settings/Scroll/Options/Filter.set_pressed_no_signal(TitleLoop.smooth_menu)
+    var graphics := $Settings/Scroll/Options/Graphics
+    graphics.get_node("MSAA").select(TitleLoop.msaa)
+    graphics.get_node("Anisotropy").select(TitleLoop.anisotropy)
+    graphics.get_node("FXAA").set_pressed_no_signal(TitleLoop.fxaa)
+    graphics.get_node("TextureFilter").select(1 if TitleLoop.smooth_field else 0)
+    graphics.get_node("RenderScale").set_value_no_signal(TitleLoop.render_scale * 100.0)
+    graphics.get_node("VSync").set_pressed_no_signal(TitleLoop.vsync)
+    graphics.get_node("FrameLimit").set_value_no_signal(TitleLoop.frame_limit)
+    graphics.get_node("Resolution/Width").set_value_no_signal(TitleLoop.window_resolution.x)
+    graphics.get_node("Resolution/Height").set_value_no_signal(TitleLoop.window_resolution.y)
+    graphics.get_node("Preset").select(0)
+    var screens: OptionButton = graphics.get_node("Screen")
+    screens.clear()
+    for index in DisplayServer.get_screen_count():
+        var dimensions := DisplayServer.screen_get_size(index)
+        screens.add_item("Display %d — %d × %d" % [index + 1, dimensions.x, dimensions.y])
+    if screens.item_count > 0:screens.select(DisplayServer.window_get_current_screen())
+    graphics.get_node("Preset").disabled = TitleLoop.fullscreen
+    graphics.get_node("Resolution/Apply").disabled = TitleLoop.fullscreen
+    graphics.get_node("Resolution/Width").editable = not TitleLoop.fullscreen
+    graphics.get_node("Resolution/Height").editable = not TitleLoop.fullscreen
     _refresh_packs()
-    settings.popup_centered()
+    settings.popup_centered_clamped(Vector2i(620, 600), 0.9)
     TitleLoop.paused = true
-    $Settings/Options/Fullscreen.grab_focus()
+    $Settings/Scroll/Options/Fullscreen.grab_focus()
 
 
 func _on_fullscreen_toggled(enabled: bool) -> void:
     TitleLoop.fullscreen = enabled
-    DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if enabled else DisplayServer.WINDOW_MODE_WINDOWED)
+    TitleLoop.apply_display()
+    var graphics := $Settings/Scroll/Options/Graphics
+    graphics.get_node("Preset").disabled = enabled
+    graphics.get_node("Resolution/Apply").disabled = enabled
+    graphics.get_node("Resolution/Width").editable = not enabled
+    graphics.get_node("Resolution/Height").editable = not enabled
+
+func _on_resolution_preset(index: int) -> void:
+    if index == 0:return
+    var sizes := [Vector2i.ZERO, Vector2i(1280,720), Vector2i(1920,1080), Vector2i(1920,1200), Vector2i(2560,1440), Vector2i(2560,1600), Vector2i(3840,2160), Vector2i(3840,2400)]
+    var dimensions: Vector2i = DisplayServer.screen_get_size(DisplayServer.window_get_current_screen()) if index == 8 else sizes[index]
+    $Settings/Scroll/Options/Graphics/Resolution/Width.value = dimensions.x
+    $Settings/Scroll/Options/Graphics/Resolution/Height.value = dimensions.y
+
+func _on_resolution_applied() -> void:
+    TitleLoop.window_resolution = Vector2i(int($Settings/Scroll/Options/Graphics/Resolution/Width.value), int($Settings/Scroll/Options/Graphics/Resolution/Height.value))
+    TitleLoop.apply_display()
+    TitleLoop.save_preferences()
 
 
 func _on_volume_changed(value: float) -> void:
@@ -141,7 +193,7 @@ func _on_settings_closed() -> void:
 
 func _refresh_packs() -> void:
     XenogearsAssets.scan_packs()
-    var list: ItemList = $Settings/Options/Packs
+    var list: ItemList = $Settings/Scroll/Options/Packs
     list.clear()
     var ordered: Array[Dictionary] = []
     for id in XenogearsAssets.enabled_packs:
@@ -154,11 +206,11 @@ func _refresh_packs() -> void:
         list.add_item(pack.name)
         list.set_item_metadata(index, pack.id)
         if pack.id in XenogearsAssets.enabled_packs:list.select(index, false)
-    $Settings/Options/PackStatus.text = "No content packs installed." if ordered.is_empty() else "Select packs to enable them."
-    if not XenogearsAssets.pack_errors.is_empty():$Settings/Options/PackStatus.text = "\n".join(XenogearsAssets.pack_errors)
+    $Settings/Scroll/Options/PackStatus.text = "No content packs installed." if ordered.is_empty() else "Select packs to enable them."
+    if not XenogearsAssets.pack_errors.is_empty():$Settings/Scroll/Options/PackStatus.text = "\n".join(XenogearsAssets.pack_errors)
 
 func _on_pack_selection(_index: int, _selected: bool) -> void:
-    var list: ItemList = $Settings/Options/Packs
+    var list: ItemList = $Settings/Scroll/Options/Packs
     var ids: Array[String] = []
     for index in list.get_selected_items():ids.append(str(list.get_item_metadata(index)))
     XenogearsAssets.set_enabled_packs(ids)
@@ -167,7 +219,7 @@ func _on_pack_selection(_index: int, _selected: bool) -> void:
     TitleLoop.save_preferences()
 
 func _move_pack(direction: int) -> void:
-    var list: ItemList = $Settings/Options/Packs
+    var list: ItemList = $Settings/Scroll/Options/Packs
     var selected := list.get_selected_items()
     if selected.is_empty():return
     var index := selected[0]
@@ -181,8 +233,8 @@ func _install_pack(path: String) -> void:
     if not FileAccess.file_exists(script):script = OS.get_executable_path().get_base_dir().path_join("import_pack.py")
     var python := "python" if OS.get_name() == "Windows" else "python3"
     var destination := ProjectSettings.globalize_path(XenogearsAssets.pack_root)
-    $Settings/Options/PackOrder/Install.disabled = true
-    $Settings/Options/PackStatus.text = "Installing content pack…"
+    $Settings/Scroll/Options/PackOrder/Install.disabled = true
+    $Settings/Scroll/Options/PackStatus.text = "Installing content pack…"
     pack_worker = Thread.new()
     pack_worker.start(func() -> Dictionary:
         var output: Array = []
@@ -193,9 +245,9 @@ func _process(_delta: float) -> void:
     if pack_worker == null or pack_worker.is_alive():return
     var result: Dictionary = pack_worker.wait_to_finish()
     pack_worker = null
-    $Settings/Options/PackOrder/Install.disabled = false
+    $Settings/Scroll/Options/PackOrder/Install.disabled = false
     _refresh_packs()
-    if result.code != 0:$Settings/Options/PackStatus.text = str(result.output).right(1000)
+    if result.code != 0:$Settings/Scroll/Options/PackStatus.text = str(result.output).right(1000)
 
 func _exit_tree() -> void:
     if pack_worker != null and pack_worker.is_started():pack_worker.wait_to_finish()

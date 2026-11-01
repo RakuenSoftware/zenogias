@@ -1,0 +1,51 @@
+"""Independent, synthetic expectations for disc-to-native conversion."""
+import struct
+import unittest
+import numpy as np
+from asset_pipeline.field_assets import FieldAssetImporter
+from asset_pipeline.text import messages
+
+
+class FieldAssetTests(unittest.TestCase):
+    def test_indexed_palette_coordinates_and_transparent_black(self):
+        importer = object.__new__(FieldAssetImporter)
+        importer.textures = {}
+        importer.texture_words = np.zeros((512, 1024), dtype=np.uint16)
+        importer.texture_words[0, 64] = 0x0001
+        # CLUT X is measured in sixteen-word units, independently of texture X.
+        importer.texture_words[10, 33] = 0x001f
+        key = importer.texture(1, (10 << 6) | 2)
+        image = importer.textures[key].convert('RGBA')
+        self.assertEqual(image.getpixel((0, 0)), (255, 0, 0, 255))
+        self.assertEqual(image.getpixel((1, 0)), (0, 0, 0, 0))
+
+    def test_walkmesh_preserves_authored_neighbours_and_blocked_material(self):
+        data = bytearray(128)
+        struct.pack_into('<I', data, 0, 1)
+        struct.pack_into('<I', data, 4, 14)
+        struct.pack_into('<I', data, 20, 100)
+        struct.pack_into('<2I', data, 24, 56, 72)
+        struct.pack_into('<6h2B', data, 56, 0, 1, 2, -1, 7, -1, 0, 3)
+        for i, point in enumerate([(0, 64, 0), (64, 0, 0), (0, 0, 64)]):
+            struct.pack_into('<3h', data, 72 + i * 8, *point)
+        struct.pack_into('<I', data, 100, 0x800000)
+        importer = object.__new__(FieldAssetImporter)
+        importer.component = lambda offset: bytes(data)
+        layer = importer.walkmesh()[0]
+        self.assertEqual(layer['vertices'], [[0, -1, 0], [1, 0, 0], [0, 0, 1]])
+        self.assertEqual(layer['triangles'][0]['neighbours'], [-1, 7, -1])
+        self.assertFalse(layer['triangles'][0]['walkable'])
+        self.assertEqual(layer['triangles'][0]['flags'], 3)
+
+    def test_dialogue_header_is_last_index_and_preserves_timing(self):
+        # Two messages, whose offsets include both offset and metric tables.
+        data = struct.pack('<I2H4x', 1, 12, 19) + bytes([32, 15, 0, 30, 15, 2, 20, 0, 33, 0])
+        # First message terminates at byte20; second starts at21.
+        data = bytearray(data)
+        struct.pack_into('<H', data, 6, 20)
+        decoded = messages(bytes(data))
+        self.assertEqual(len(decoded), 2)
+        self.assertEqual(decoded[0]['text'], 'A')
+        self.assertEqual(decoded[0]['auto_close_ticks'], 20)
+        self.assertEqual(decoded[0]['tokens'][0], dict(type='pause', offset=1, ticks=30))
+        self.assertEqual(decoded[1]['text'], 'B')

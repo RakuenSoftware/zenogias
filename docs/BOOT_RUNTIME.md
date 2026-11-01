@@ -10,8 +10,10 @@ owners. Xeno owns conversion, original/translated content and scene adapters.
 
 Launch `godot --path .`. With no valid installation, the first-run screen asks
 for Disc1 and Disc2 BIN/CUE images. The installer validates the disc identities,
-converts the original movies and title graphics, compiles Field490's reachable
-controller graph, and archives all positive FAT resources from both discs.
+converts the original movies, title graphics, the five intro/Lahan environments
+(fields4,2,14,13,1) and Fei locomotion frames. It compiles the title controller
+and the introductory text field, and archives all positive FAT resources from
+both discs.
 Movie entries preserve raw2352-byte XA sectors. The local US builds contain
 3,728 Disc1 resources and 3,723 Disc2 resources. Installed content subsequently
 loads without the source images.
@@ -22,7 +24,7 @@ manifest and content. Original data, manifests, archives and captures stay local
 and ignored. The default first-run destination is `user://xenogears/`; developers
 can also use the ignored `assets/local/xenogears/` installation.
 
-Development requirements are Python3.11+, Pillow, FFmpeg/ffprobe, Godot4.3+ and
+Development requirements are Python3.11+, Pillow, NumPy, FFmpeg/ffprobe, Godot4.5+ and
 the native shared engine build. A packaged build must ship the installer scripts
 and Python/FFmpeg dependencies beside the executable (or provision them during
 application installation). This repository is a working development installer,
@@ -43,8 +45,14 @@ targets, and emits existing shared world flows, predicates, atomic operations an
 presentation commands. Nodes retain original field/actor/instruction offsets and
 source bytes for private diagnostic attribution. Unsupported instructions or
 unverified fields reject conversion with an offset; they never silently succeed.
-The current enabled compiler covers the single-controller Field490 title graph.
-Full multi-actor Field gameplay is subsequent work, not an implemented feature.
+The title graph is integrated into the game. The multi-actor opening-text control-flow graph
+also compiles without unknown instructions and reaches its original transition
+to Field2 in shared-engine validation. Camera/dialogue/particle presentation
+still needs connecting to the field views. Native geometry, textures, authored walkmesh neighbours
+and Fei idle/walk frames are available for the opening/Lahan environments.
+The intro battle, painting/house scenes, NPC graphics and village interactions
+are still being translated; New Game is not yet connected through those scenes.
+Partial diagnostic catalogs are never installed as playable events.
 
 `WorldEventRuntime` owns automatic settling, transactional command publication,
 command identity/completion barriers and logical-tick deadlines. Its generic
@@ -73,6 +81,22 @@ coordinator are not yet ported. Stereo widening is native audio processing,
 not an SPU algorithm reproduction. New Game reaches the original movie/handoff
 branch, then an explicit gameplay boundary until the next scene is implemented.
 Do not describe this milestone as full audiovisual or gameplay parity.
+
+## Display and graphics
+
+Settings exposes MSAA (Off/2×/4×/8×), anisotropic filtering (Off/2×/4×/8×/16×),
+world texture filtering, 50–200% 3D render scale, VSync and a frame limit. FXAA is
+only offered when the active Godot renderer supports it. Native field materials
+use anisotropic mipmap filters and imported texture pages generate mipmaps, so
+the setting affects actual scene textures. Menu smoothing remains independent.
+
+Window dimensions are arbitrary positive pixel values, with optional common
+presets including 4K and 16:10. The OS/compositor determines which window sizes
+it can honor. Fullscreen uses the selected display's native resolution; the
+render scale controls the 3D rendering load independently. The root canvas
+adapts to the window's aspect. Movies and the original title artwork always
+fit a centered 4:3 rectangle with black bars, including portrait and ultrawide
+windows. These settings do not crop movies or alter the AMV event rotation.
 
 ## Community content packs
 
@@ -115,3 +139,33 @@ fixtures are generated locally with FFmpeg as documented in CONTENT_PACKS.md.
 Engine-only contracts are `scripts/validate_events.gd` and
 `scripts/validate_event_sequences.gd` in the addon. Synthetic test fixtures
 contain no retail content. Inspect logs for script errors as well as PASS output.
+
+Display validation (uses the synthetic blue movie fixture above):
+
+```sh
+godot --headless --audio-driver Dummy --path . --script tests/validate_display.gd
+gamescope --backend headless -w 1280 -h 720 -W 1280 -H 720 -- godot --audio-driver Dummy --path . --resolution 1280x720 --script tests/validate_display.gd -- --output=.cache/display-captures
+```
+
+The render check verifies actual movie rectangles and center/bar pixels at
+3840×2160, 1920×1200, 3440×1440, 900×1200 and a custom 1237×811 size. It also
+exercises the Settings controls, their viewport effects and persistence.
+The five native environments plus Fei's 45 locomotion frames converted locally
+in approximately 0.5 seconds; this is not a whole-game/full-install benchmark.
+
+After the local installer check, validate native Lahan assets and controller
+movement independently of the unfinished New Game scene chain:
+
+```sh
+godot --headless --audio-driver Dummy --path . --script tests/validate_intro_events.gd
+godot --headless --audio-driver Dummy --path . --script tests/validate_lahan.gd
+gamescope --backend headless -w 1280 -h 720 -W 1280 -H 720 -- godot --audio-driver Dummy --path . --resolution 1280x720 --script tests/validate_lahan.gd -- --output=.cache/lahan-captures
+```
+
+These checks use `.cache/installer-ui/` by default; `--installation=/path/`
+selects another private install. The intro event check simulates presentation
+acknowledgements, verifies absent party placeholders stay disabled and confirms
+the original Field2 transition. It does not claim that the unimplemented
+intro battle is rendered or that village NPC interactions are complete. The
+shared native field contract also has synthetic navigation/material/HD-sprite
+checks in `scripts/validate_field_scene.gd` in the engine addon.

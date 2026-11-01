@@ -68,7 +68,7 @@ func _run() -> void:
     var clock: int = int(loop.state.world._event_clock)
     await create_timer(0.2).timeout
     _check(title.settings.visible and loop.paused and int(loop.state.world._event_clock) == clock, "Settings did not suspend event deadlines")
-    title.get_node("Settings/Options/Volume").value = 35
+    title.get_node("Settings/Scroll/Options/Volume").value = 35
     _check(is_equal_approx(loop.volume, 0.35), "Settings volume did not apply")
     await _capture("settings.png")
     title.settings.get_ok_button().grab_focus()

@@ -45,9 +45,15 @@ func reload_assets() -> void:
         if filename != filename.get_file() or not FileAccess.file_exists(source_root + filename):
             failure = "Missing installed asset: " + key
             return
-        # Verify install integrity before executing its compiled event content.
-        if FileAccess.get_sha256(source_root + filename) != record.get("sha256", ""):
-            failure = "Installed asset checksum failed: " + key
+    for key in assets:
+        var record: Variant = assets[key]
+        if not record is Dictionary or not record.get("file") is String or record.file != record.file.get_file() or not FileAccess.file_exists(source_root + record.file):
+            failure = "Invalid installed content: " + str(key)
+            return
+        # Native content is verified before execution. Large archival originals
+        # are checked by the importer; they are not read during the title loop.
+        if key not in ["disc1_archive", "disc2_archive"] and FileAccess.get_sha256(source_root + record.file) != record.get("sha256", ""):
+            failure = "Installed asset checksum failed: " + str(key)
             return
     # Original content remains the fallback beneath the ordered override stack.
     resolved_assets.clear()
@@ -140,3 +146,31 @@ func music_asset(id: String) -> AudioStream:
     var path: String = resolved_assets.get("music/" + id, "")
     if path.is_empty():return null
     return AudioStreamOggVorbis.load_from_file(path)
+
+func field_content(id: int) -> Dictionary:
+    var path: String = resolved_assets.get("field." + str(id), "")
+    if path.is_empty():return {}
+    var document: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+    if not document is Dictionary or document.get("schema") != 1 or not document.get("textures") is Dictionary:return {}
+    var textures: Dictionary = {}
+    for name in document.textures:
+        var texture_path: String = resolved_assets.get(document.textures[name], "")
+        if texture_path.is_empty():return {}
+        var picture := Image.new()
+        if picture.load_png_from_buffer(FileAccess.get_file_as_bytes(texture_path)) != OK:return {}
+        if picture.generate_mipmaps() != OK:return {}
+        textures[name] = ImageTexture.create_from_image(picture)
+    return {"document": document, "textures": textures}
+
+func character_content(id: String) -> Dictionary:
+    var path: String = resolved_assets.get("character." + id, "")
+    if path.is_empty():return {}
+    var definition: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+    if not definition is Dictionary or definition.get("schema") != 1 or not definition.get("frames") is Dictionary:return {}
+    var images: Dictionary = {}
+    for name in definition.frames:
+        var picture := Image.new()
+        var texture_path: String = resolved_assets.get(definition.frames[name].get("asset", ""), "")
+        if texture_path.is_empty() or picture.load_png_from_buffer(FileAccess.get_file_as_bytes(texture_path)) != OK:return {}
+        images[name] = ImageTexture.create_from_image(picture)
+    return {"definition": definition, "images": images}

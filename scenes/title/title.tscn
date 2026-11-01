@@ -157,29 +157,201 @@ popup/item_2/id = 2
 
 [node name="Settings" type="AcceptDialog" parent="."]
 title = "Settings"
-size = Vector2i(520, 600)
+size = Vector2i(620, 600)
 
-[node name="Options" type="VBoxContainer" parent="Settings"]
-offset_left = 24.0
-offset_top = 30.0
-offset_right = 496.0
-offset_bottom = 500.0
-theme_override_constants/separation = 12
+[node name="Scroll" type="ScrollContainer" parent="Settings"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 20.0
+offset_top = 16.0
+offset_right = -20.0
+offset_bottom = -55.0
+horizontal_scroll_mode = 0
 
-[node name="Fullscreen" type="CheckButton" parent="Settings/Options"]
+[node name="Options" type="VBoxContainer" parent="Settings/Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+
+[node name="DisplayLabel" type="Label" parent="Settings/Scroll/Options"]
+layout_mode = 2
+text = "Display and graphics"
+
+
+[node name="Fullscreen" type="CheckButton" parent="Settings/Scroll/Options"]
 layout_mode = 2
 text = "Fullscreen"
 
-[node name="VolumeLabel" type="Label" parent="Settings/Options"]
+[node name="Graphics" type="GridContainer" parent="Settings/Scroll/Options"]
+layout_mode = 2
+columns = 2
+theme_override_constants/h_separation = 16
+theme_override_constants/v_separation = 8
+
+[node name="ScreenLabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
+layout_mode = 2
+text = "Display"
+
+[node name="Screen" type="OptionButton" parent="Settings/Scroll/Options/Graphics"]
+layout_mode = 2
+size_flags_horizontal = 3
+item_count = 0
+
+[node name="PresetLabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
+layout_mode = 2
+text = "Window size preset"
+
+[node name="Preset" type="OptionButton" parent="Settings/Scroll/Options/Graphics"]
+layout_mode = 2
+size_flags_horizontal = 3
+item_count = 9
+popup/item_0/text = "Custom"
+popup/item_0/id = 0
+popup/item_1/text = "1280 × 720"
+popup/item_1/id = 1
+popup/item_2/text = "1920 × 1080"
+popup/item_2/id = 2
+popup/item_3/text = "1920 × 1200 (16:10)"
+popup/item_3/id = 3
+popup/item_4/text = "2560 × 1440"
+popup/item_4/id = 4
+popup/item_5/text = "2560 × 1600 (16:10)"
+popup/item_5/id = 5
+popup/item_6/text = "3840 × 2160 (4K)"
+popup/item_6/id = 6
+popup/item_7/text = "3840 × 2400 (16:10)"
+popup/item_7/id = 7
+popup/item_8/text = "Desktop size"
+popup/item_8/id = 8
+
+[node name="ResolutionLabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
+layout_mode = 2
+text = "Window size"
+
+[node name="Resolution" type="HBoxContainer" parent="Settings/Scroll/Options/Graphics"]
+layout_mode = 2
+[node name="Width" type="SpinBox" parent="Settings/Scroll/Options/Graphics/Resolution"]
+layout_mode = 2
+size_flags_horizontal = 3
+min_value = 1.0
+max_value = 2147483647.0
+value = 1280.0
+[node name="By" type="Label" parent="Settings/Scroll/Options/Graphics/Resolution"]
+layout_mode = 2
+text = "×"
+[node name="Height" type="SpinBox" parent="Settings/Scroll/Options/Graphics/Resolution"]
+layout_mode = 2
+size_flags_horizontal = 3
+min_value = 1.0
+max_value = 2147483647.0
+value = 720.0
+[node name="Apply" type="Button" parent="Settings/Scroll/Options/Graphics/Resolution"]
+layout_mode = 2
+text = "Apply"
+
+[node name="MSAALabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
+layout_mode = 2
+text = "Anti-aliasing (3D)"
+
+[node name="MSAA" type="OptionButton" parent="Settings/Scroll/Options/Graphics"]
+layout_mode = 2
+size_flags_horizontal = 3
+item_count = 4
+popup/item_0/text = "Off"
+popup/item_0/id = 0
+popup/item_1/text = "MSAA 2×"
+popup/item_1/id = 1
+popup/item_2/text = "MSAA 4×"
+popup/item_2/id = 2
+popup/item_3/text = "MSAA 8×"
+popup/item_3/id = 3
+
+[node name="AnisotropyLabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
+layout_mode = 2
+text = "Anisotropic filtering"
+
+[node name="Anisotropy" type="OptionButton" parent="Settings/Scroll/Options/Graphics"]
+layout_mode = 2
+size_flags_horizontal = 3
+item_count = 5
+popup/item_0/text = "Off"
+popup/item_0/id = 0
+popup/item_1/text = "2×"
+popup/item_1/id = 1
+popup/item_2/text = "4×"
+popup/item_2/id = 2
+popup/item_3/text = "8×"
+popup/item_3/id = 3
+popup/item_4/text = "16×"
+popup/item_4/id = 4
+
+[node name="FXAALabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
+layout_mode = 2
+text = "Post-process AA"
+
+[node name="FXAA" type="CheckButton" parent="Settings/Scroll/Options/Graphics"]
+layout_mode = 2
+text = "FXAA"
+
+[node name="TextureFilterLabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
+layout_mode = 2
+text = "World textures"
+
+[node name="TextureFilter" type="OptionButton" parent="Settings/Scroll/Options/Graphics"]
+layout_mode = 2
+size_flags_horizontal = 3
+item_count = 2
+popup/item_0/text = "Pixel sharp"
+popup/item_0/id = 0
+popup/item_1/text = "Smooth"
+popup/item_1/id = 1
+
+[node name="RenderScaleLabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
+layout_mode = 2
+text = "3D render scale"
+
+[node name="RenderScale" type="SpinBox" parent="Settings/Scroll/Options/Graphics"]
+layout_mode = 2
+min_value = 50.0
+max_value = 200.0
+step = 5.0
+value = 100.0
+suffix = "%"
+
+[node name="VSyncLabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
+layout_mode = 2
+text = "VSync"
+
+[node name="VSync" type="CheckButton" parent="Settings/Scroll/Options/Graphics"]
+layout_mode = 2
+text = "Enabled"
+
+[node name="FrameLimitLabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
+layout_mode = 2
+text = "Frame limit (0 = unlimited)"
+
+[node name="FrameLimit" type="SpinBox" parent="Settings/Scroll/Options/Graphics"]
+layout_mode = 2
+max_value = 1000.0
+suffix = "fps"
+
+[node name="DisplayHint" type="Label" parent="Settings/Scroll/Options"]
+layout_mode = 2
+text = "Fullscreen uses the display’s native resolution.
+Movies always fit the window at 4:3 with black bars."
+autowrap_mode = 2
+
+[node name="VolumeLabel" type="Label" parent="Settings/Scroll/Options"]
 layout_mode = 2
 text = "Master volume"
 
-[node name="Volume" type="HSlider" parent="Settings/Options"]
+[node name="Volume" type="HSlider" parent="Settings/Scroll/Options"]
 layout_mode = 2
 max_value = 100.0
 value = 100.0
 
-[node name="Filter" type="CheckButton" parent="Settings/Options"]
+[node name="Filter" type="CheckButton" parent="Settings/Scroll/Options"]
 layout_mode = 2
 text = "Smooth menu lettering"
 
@@ -195,27 +367,27 @@ anchor_bottom = 1.0
 mouse_filter = 2
 color = Color(0, 0, 0, 0)
 
-[node name="PacksLabel" type="Label" parent="Settings/Options"]
+[node name="PacksLabel" type="Label" parent="Settings/Scroll/Options"]
 layout_mode = 2
 text = "Content packs (later entries take priority)"
 
-[node name="Packs" type="ItemList" parent="Settings/Options"]
+[node name="Packs" type="ItemList" parent="Settings/Scroll/Options"]
 custom_minimum_size = Vector2(0, 100)
 layout_mode = 2
 select_mode = 1
 
-[node name="PackOrder" type="HBoxContainer" parent="Settings/Options"]
+[node name="PackOrder" type="HBoxContainer" parent="Settings/Scroll/Options"]
 layout_mode = 2
-[node name="Up" type="Button" parent="Settings/Options/PackOrder"]
+[node name="Up" type="Button" parent="Settings/Scroll/Options/PackOrder"]
 layout_mode = 2
 text = "Move up"
-[node name="Down" type="Button" parent="Settings/Options/PackOrder"]
+[node name="Down" type="Button" parent="Settings/Scroll/Options/PackOrder"]
 layout_mode = 2
 text = "Move down"
-[node name="Install" type="Button" parent="Settings/Options/PackOrder"]
+[node name="Install" type="Button" parent="Settings/Scroll/Options/PackOrder"]
 layout_mode = 2
 text = "Install pack…"
-[node name="PackStatus" type="Label" parent="Settings/Options"]
+[node name="PackStatus" type="Label" parent="Settings/Scroll/Options"]
 layout_mode = 2
 text = ""
 autowrap_mode = 2
