@@ -11,6 +11,13 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_parked_invocation_does_not_end_or_publish_frame_timers(self):
+        flow = FieldEventCompiler(bundle(bytes.fromhex('5b ff')),field=4).compile()['flow']
+        edge = flow['nodes']['pc.0000']['transitions'][0]
+        self.assertNotIn('end',edge)
+        self.assertEqual(edge['commands'],[dict(type='actor.stop',args=dict(actor='0'))])
+        self.assertEqual(flow['nodes'][edge['to']]['transitions'],[])
+
     def test_unsupported_opcode_is_not_silently_skipped(self):
         with self.assertRaisesRegex(ValueError, 'unsupported opcode ff.*0x0000'):
             FieldEventCompiler(bundle(b'\xff')).compile()
@@ -73,5 +80,24 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(absent['commands'], [dict(type='actor.visible',args=dict(actor='0',visible=False))])
         requested = FieldEventCompiler(bundle(bytes.fromhex('09 00 04 00')), field=4).compile()['flow']
         skipped = requested['nodes']['pc.0000']['transitions'][1]
-        self.assertEqual(skipped['when'], dict(path=['entities','0','enabled'],value=False))
+        self.assertNotIn('when', skipped)
+        accepted = requested['nodes']['pc.0000']['transitions'][0]
+        self.assertIn(dict(path=['entities','0','enabled'],value=True),accepted['when']['all'])
+        self.assertIn(dict(path=['requests','0.4','requested'],value_path=['requests','0.4','completed']),accepted['when']['all'])
         self.assertNotIn('effects', skipped)
+
+    def test_bit_commands_are_not_misread_as_multiplication(self):
+        flow = FieldEventCompiler(bundle(bytes.fromhex('3a 00 04 03 00 40 3b 00 04 01 00 40 00')),field=4).compile()['flow']
+        for pc,operator,value in [('pc.0000','set_bit',3),('pc.0006','clear_bit',1)]:
+            effect = flow['nodes'][pc]['transitions'][0]['effects'][0]
+            self.assertEqual((effect['operator'],effect['value'],effect['bits']),(operator,value,16))
+
+    def test_animation_complements_select_the_special_bundle(self):
+        flow = FieldEventCompiler(bundle(bytes.fromhex('fe 4d 01 5e 00')),field=14).compile()['flow']
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args'],dict(actor='0',animation=1,special=True))
+        self.assertTrue(flow['nodes']['pc.0003']['transitions'][0]['commands'][0]['await'])
+
+    def test_time_scale_controls_animation_rate_instead_of_world_speed(self):
+        flow = FieldEventCompiler(bundle(bytes.fromhex('21 00 82 00')),field=4).compile()['flow']
+        command = flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command,dict(type='actor.time_scale',args=dict(actor='0',value=0.5),**{'await':False}))

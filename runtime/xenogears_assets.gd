@@ -14,6 +14,7 @@ var packs: Array[Dictionary] = []
 var enabled_packs: Array[String] = []
 var pack_errors: Array[String] = []
 var resolved_assets: Dictionary = {}
+var asset_metadata: Dictionary = {}
 
 
 func _ready() -> void:
@@ -57,6 +58,7 @@ func reload_assets() -> void:
             return
     # Original content remains the fallback beneath the ordered override stack.
     resolved_assets.clear()
+    asset_metadata = assets.duplicate(true)
     for key in assets:
         resolved_assets[key] = source_root + assets[key].file
     for key in ["new_game", "continue", "sound", "settings", "cursor", "orb", "orb_selected"]:
@@ -71,6 +73,7 @@ func reload_assets() -> void:
             if pack.id != id:continue
             for key in pack.assets:
                 resolved_assets[key] = pack.assets[key]
+                asset_metadata[key] = pack.records[key]
     var program: Variant = JSON.parse_string(FileAccess.get_file_as_string(source_root + assets.title_events.file))
     if not program is Dictionary or program.get("schema") != 1 or not program.get("catalog") is Array or not program.get("world") is Dictionary or not program.get("actions") is Dictionary:
         failure = "Installed title events are invalid."
@@ -108,12 +111,18 @@ func scan_packs() -> void:
         var valid := true
         for key in pack.assets:
             var record: Variant = pack.assets[key]
-            var supported: bool = key in ["boot_movie", "opening_movie", "stars_movie", "title"] or key.begins_with("menu_") or key.begins_with("music/") or key.begins_with("graphics/") or key.begins_with("fmv/")
+            var supported: bool = key in ["boot_movie", "opening_movie", "stars_movie", "title"] or key.begins_with("menu_") or key.begins_with("music/") or key.begins_with("sound/") or key.begins_with("graphics/") or key.begins_with("fmv/")
             if not supported or not record is Dictionary or not record.get("file") is String:
                 valid = false
                 break
             var filename: String = record.file
-            var expected := "ogv" if key.ends_with("_movie") or key.begins_with("fmv/") else "ogg" if key.begins_with("music/") else "png"
+            var expected := "ogv" if key.ends_with("_movie") or key.begins_with("fmv/") else "ogg" if key.begins_with("music/") or key.begins_with("sound/") else "png"
+            if expected=="ogg" and record.get("loop_start")!=null:
+                var start: Variant = record.loop_start
+                var rate: Variant = record.get("sample_rate",44100)
+                if not (start is float or start is int) or not is_finite(float(start)) or float(start)<0 or not (rate is float or rate is int) or not is_finite(float(rate)) or float(rate)<=0:
+                    valid = false
+                    break
             if filename.is_absolute_path() or ".." in filename.split("/") or "\\" in filename or filename.get_extension().to_lower() != expected or not FileAccess.file_exists(base + filename):
                 valid = false
                 break
@@ -136,16 +145,23 @@ func scan_packs() -> void:
         if not valid:
             pack_errors.append(folder + ": invalid asset or checksum; using original content")
             continue
-        packs.append({"id": pack.id, "name": pack.name, "assets": overrides})
+        packs.append({"id": pack.id, "name": pack.name, "assets": overrides,"records":pack.assets.duplicate(true)})
 
 func set_enabled_packs(ids: Array[String]) -> void:
     enabled_packs = ids.duplicate()
     reload_assets()
 
-func music_asset(id: String) -> AudioStream:
-    var path: String = resolved_assets.get("music/" + id, "")
+func audio_asset(family: String,id: String) -> AudioStreamOggVorbis:
+    if family not in ["music","sound"]:return null
+    var key := family+"/"+id
+    var path: String = resolved_assets.get(key, "")
     if path.is_empty():return null
-    return AudioStreamOggVorbis.load_from_file(path)
+    var stream := AudioStreamOggVorbis.load_from_file(path)
+    if stream==null:return null
+    var metadata: Dictionary = asset_metadata.get(key,{})
+    stream.loop = metadata.get("loop_start")!=null if metadata.has("loop_start") else family=="music"
+    stream.loop_offset = float(metadata.get("loop_start",0))/float(metadata.get("sample_rate",44100)) if metadata.get("loop_start")!=null else 0.0
+    return stream
 
 func field_content(id: int) -> Dictionary:
     var path: String = resolved_assets.get("field." + str(id), "")
@@ -174,3 +190,54 @@ func character_content(id: String) -> Dictionary:
         if texture_path.is_empty() or picture.load_png_from_buffer(FileAccess.get_file_as_bytes(texture_path)) != OK:return {}
         images[name] = ImageTexture.create_from_image(picture)
     return {"definition": definition, "images": images}
+
+func font_asset(id: String) -> Font:
+    var path: String = resolved_assets.get("font." + id, "")
+    if path.is_empty():return null
+    var definition: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+    if not definition is Dictionary or definition.get("schema") != 1 or not definition.get("glyphs") is Dictionary:return null
+    var image := Image.new()
+    var texture_path: String = resolved_assets.get(definition.get("texture", ""), "")
+    if texture_path.is_empty() or image.load_png_from_buffer(FileAccess.get_file_as_bytes(texture_path)) != OK:return null
+    var font := FontFile.new()
+    font.fixed_size = int(definition.size)
+    font.set_texture_image(0,Vector2i(int(definition.size),0),0,image)
+    font.set_cache_ascent(0,int(definition.size),float(definition.ascent))
+    font.set_cache_descent(0,int(definition.size),float(definition.descent))
+    for character in definition.glyphs:
+        var glyph: Dictionary = definition.glyphs[character]
+        var size := Vector2i(int(definition.size),0)
+        var rectangle: Array = glyph.rect
+        font.set_glyph_advance(0,int(definition.size),int(character),Vector2(glyph.advance,0))
+        font.set_glyph_offset(0,size,int(character),Vector2(0,-float(definition.ascent)))
+        font.set_glyph_size(0,size,int(character),Vector2(rectangle[2],rectangle[3]))
+        font.set_glyph_uv_rect(0,size,int(character),Rect2(rectangle[0],rectangle[1],rectangle[2],rectangle[3]))
+        font.set_glyph_texture_idx(0,size,int(character),0)
+    return font
+
+func rig_content(id: int) -> Dictionary:
+    var key := "rig."+str(id)
+    var path: String = resolved_assets.get(key,"")
+    var definition_path: String = resolved_assets.get(key+".definition","")
+    if path.is_empty() or definition_path.is_empty():return {}
+    var definition: Variant = JSON.parse_string(FileAccess.get_file_as_string(definition_path))
+    if not definition is Dictionary or definition.get("schema")!=1:return {}
+    var document := GLTFDocument.new()
+    var gltf := GLTFState.new()
+    if document.append_from_buffer(FileAccess.get_file_as_bytes(path),"",gltf)!=OK:return {}
+    var scene: Node3D = document.generate_scene(gltf)
+    if scene==null:return {}
+    var textures: Dictionary = {}
+    for name in definition.get("materials",{}):
+        var texture_path: String = resolved_assets.get(definition.materials[name],"")
+        var image := Image.new()
+        if texture_path.is_empty() or image.load_png_from_buffer(FileAccess.get_file_as_bytes(texture_path))!=OK:
+            scene.free()
+            return {}
+        image.generate_mipmaps()
+        textures[name] = ImageTexture.create_from_image(image)
+    for mesh: MeshInstance3D in scene.find_children("*","MeshInstance3D",true,false):
+        for surface in mesh.mesh.get_surface_count():
+            var material: Material = mesh.mesh.surface_get_material(surface)
+            if material is StandardMaterial3D and textures.has(material.resource_name):material.albedo_texture = textures[material.resource_name]
+    return {"scene":scene,"plans":definition.get("plans",{})}

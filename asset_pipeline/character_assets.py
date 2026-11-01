@@ -1,31 +1,60 @@
 """Convert disc sprite pieces to ordinary images and native animation timelines."""
 from pathlib import Path
+import hashlib
+import json
 import struct
+import tempfile
 import numpy as np
 from PIL import Image
 
 
 class CharacterAssetImporter:
-    def __init__(self, data):
+    def install(self, destination, identifier):
+        """Publish a private native sprite asset, including all authored clips."""
+        destination = Path(destination)
+        assets = {}
+        with tempfile.TemporaryDirectory(prefix='xeno-character-') as temporary:
+            folder = Path(temporary)
+            count = struct.unpack_from('<H',self.data,self.anim)[0]
+            definition = self.export(folder,range(count))
+            for frame in definition['frames'].values():
+                image = folder / frame.pop('file')
+                filename = identifier+'-'+image.name
+                key = f'graphics/character.{identifier}.{image.stem}'
+                data = image.read_bytes()
+                (destination/filename).write_bytes(data)
+                assets[key] = dict(file=filename,sha256=hashlib.sha256(data).hexdigest())
+                frame['asset'] = key
+            filename = 'character-'+identifier+'.json'
+            data = (json.dumps(definition,separators=(',',':'))+'\n').encode()
+            (destination/filename).write_bytes(data)
+            assets['character.'+identifier] = dict(file=filename,sha256=hashlib.sha256(data).hexdigest())
+        return assets
+
+    def __init__(self, data, vram=None, origin=(0,0)):
         self.data = data
         self.count = struct.unpack_from('<I', data)[0]
         if self.count < 3:
             raise ValueError('Invalid sprite bundle.')
         self.anim, self.frames, self.palette = struct.unpack_from('<3I', data, 4)
         self.frame_count = struct.unpack_from('<H', data, self.frames)[0] & 0x1ff
-        if struct.unpack_from('<H', data, self.frames)[0] & 0x8000:
-            raise ValueError('Prebacked NPC sprite format is not yet enabled.')
+        self.prebacked = bool(struct.unpack_from('<H',data,self.frames)[0]&0x8000)
+        self.vram, self.origin = vram, origin
+        if self.prebacked and vram is None:raise ValueError('Static NPC sprites require their field atlas.')
         self.images = {}
 
     def frame(self, number):
         if number in self.images:
             return self.images[number]
+        if number==0:
+            self.images[0] = Image.new('RGBA',(1,1)),dict(file='frame-000.png',size=[1,1],offset=[0,0])
+            return self.images[0]
         if not 1 <= number <= self.frame_count:
             raise ValueError('Sprite frame index out of bounds.')
         base = self.frames + struct.unpack_from('<H', self.data, self.frames + number * 2)[0]
         header = self.data[base]
         count = header & 63
-        cursor = base + 6 + count * 4
+        cursor = base + (4+count*2 if self.prebacked else 6+count*4)
         pieces = []
         flip_y = False
         for i in range(count):
@@ -38,17 +67,41 @@ class CharacterAssetImporter:
                 if control & 1:cursor += 1
                 if control & 2:cursor += 1
             flags = self.data[cursor]
-            tile = self.frames + struct.unpack_from('<H', self.data, base + 6 + i * 4)[0] * 4
-            width, height, depth = struct.unpack_from('<BBH', self.data, tile)
-            depth &= 1
-            raw = np.frombuffer(self.data, dtype=np.uint8, count=width * height // (2 if depth == 0 else 1), offset=tile + 4)
-            if depth == 0:
-                indices = np.empty(raw.size * 2, dtype=np.uint8)
-                indices[::2] = raw & 15
-                indices[1::2] = raw >> 4
-            else:indices = raw
-            indices = indices.reshape(height, width)
-            colors = np.frombuffer(self.data, dtype='<u2', count=(256 if depth else 16), offset=self.palette + 4 + (flags & 15) * 32)
+            if self.prebacked:
+                tile = self.frames+struct.unpack_from('<H',self.data,base+4+i*2)[0]
+                fmt = self.data[tile]
+                embedded = bool(fmt&16)
+                if embedded:fmt=self.data[tile]|self.data[tile+1]<<8;tile+=1
+                u,v,width,height = struct.unpack_from('<4B',self.data,tile+1)
+                depth = fmt&1
+                packing,bits = (2,8) if depth else (4,4)
+                if embedded:
+                    page = (fmt>>1)&7
+                    tx,ty = 768+(page&3)*64,(page>>2)*256
+                    cx,cy = (fmt>>1)&240,((fmt>>9)&15)+460
+                    colors = self.vram[cy,cx:cx+(1<<bits)]
+                else:
+                    tx=(self.origin[0]+(fmt&14)*32)&~63
+                    ty=self.origin[1]&~255
+                    u=(u+((self.origin[0]&63)>>(1 if depth else 2)))&255
+                    v=(v+(self.origin[1]&255))&255
+                    colors=np.frombuffer(self.data,dtype='<u2',count=1<<bits,offset=self.palette+4+(flags&15)*32)
+                xs=(u+np.arange(width,dtype=np.int32)[None,:])&255
+                ys=(v+np.arange(height,dtype=np.int32)[:,None])&255
+                words=self.vram[ty+ys,tx+xs//packing]
+                indices=((words>>((xs%packing)*bits))&((1<<bits)-1)).astype(np.uint8)
+            else:
+                tile = self.frames + struct.unpack_from('<H', self.data, base + 6 + i * 4)[0] * 4
+                width, height, depth = struct.unpack_from('<BBH', self.data, tile)
+                depth &= 1
+                raw = np.frombuffer(self.data, dtype=np.uint8, count=width * height // (2 if depth == 0 else 1), offset=tile + 4)
+                if depth == 0:
+                    indices = np.empty(raw.size * 2, dtype=np.uint8)
+                    indices[::2] = raw & 15
+                    indices[1::2] = raw >> 4
+                else:indices = raw
+                indices = indices.reshape(height, width)
+                colors = np.frombuffer(self.data, dtype='<u2', count=(256 if depth else 16), offset=self.palette + 4 + (flags & 15) * 32)
             values = colors[indices]
             rgba = np.empty((height, width, 4), dtype=np.uint8)
             for channel, shift in enumerate((0, 5, 10)):rgba[:, :, channel] = ((values >> shift) & 31) * 255 // 31
@@ -72,45 +125,102 @@ class CharacterAssetImporter:
         self.images[number] = result, metadata
         return result, metadata
 
-    def locomotion(self, destination):
+    def export(self, destination, animation_ids=(0,1)):
         destination = Path(destination)
         destination.mkdir(parents=True, exist_ok=True)
-        animations = {}
-        for animation_id, name in [(0, 'idle'), (1, 'walk')]:
+        animations,loops,motions,events = {},{},{},{}
+        for animation_id in animation_ids:
+            name = {0:'idle',1:'walk'}.get(animation_id,f'animation.{animation_id}')
             start = self.anim + struct.unpack_from('<H', self.data, self.anim + 2 + animation_id * 2)[0]
             mode = struct.unpack_from('<H', self.data, start)[0] & 3
-            if mode != 2:
-                raise ValueError('Expected five-direction locomotion animation.')
+            if mode not in (0,1,2):raise ValueError('Unsupported directional sprite animation.')
             for direction in range(5):
-                table = start + 4 + direction * 2 + struct.unpack_from('<H', self.data, start + 4 + direction * 2)[0]
+                view = direction if mode==2 else direction//2 if mode==1 else 0
+                table = start + 4 + view * 2 + struct.unpack_from('<H', self.data, start + 4 + view * 2)[0]
                 cursor = start + 2 + struct.unpack_from('<H', self.data, start + 2)[0]
-                sequence, frame, table_index = [], 0, -1
-                for instruction in range(256):
+                sequence, frame, table_index, stack = [], 0, 63, []
+                mirror = False
+                y,vy = 0,0
+                gravity = (struct.unpack_from('<H',self.data,start)[0]>>2)&63
+                if gravity&32:gravity-=64
+                gravity*=4096
+                motion,markers = [],[]
+                def advance_motion(ticks):
+                    nonlocal y,vy
+                    for tick in range(ticks):
+                        motion.append(-y/(65536*64))
+                        y+=vy
+                        vy+=gravity
+                        if y>=0 and vy>0:y=0;vy=0
+                for instruction in range(8192):
+                    instruction_start = cursor
                     op = self.data[cursor]
                     cursor += 1
-                    if op in (0x81, 0x82):break
+                    if op in (0x80,0x81,0x82):break
                     if op == 0x84:continue  # Reserved, no effect in the released field VM.
                     if op == 0xa0:
                         cursor += 1  # Movement speed is independent of frame timing.
+                        continue
+                    if op == 0xa1:
+                        vy=struct.unpack_from('<b',self.data,cursor)[0]*8192;cursor+=1
+                        continue
+                    if op in (0x86,0x87):
+                        count=0
+                        while (vy<0 if op==0x86 else y<0):
+                            advance_motion(1);count+=1
+                            if count>4096:raise ValueError('Unbounded sprite physics barrier.')
+                        if sequence:sequence[-1]['ticks']+=count
+                        continue
+                    if op == 0xc6:
+                        markers.append(dict(tick=len(motion),type='marker',name=str(self.data[cursor])))
+                        cursor+=1;continue
+                    if op == 0xb3:
+                        table_index = self.data[cursor]&63;cursor+=1;continue
+                    if op == 0xb4:
+                        stack.append(self.data[cursor]);cursor+=1;continue
+                    if op == 0xe4:
+                        if not stack:raise ValueError('Animation loop stack underflow.')
+                        count = stack.pop()
+                        if count:
+                            stack.append(count-1)
+                            cursor=instruction_start+struct.unpack_from('<h',self.data,cursor)[0]
+                        else:cursor+=2
+                        continue
+                    if op == 0xa7:
+                        delay = self.data[cursor];cursor+=1
+                        if delay&128:raise ValueError('Global sprite delay needs scene-timeline translation.')
+                        if not sequence:raise ValueError('Animation delay before first frame.')
+                        sequence[-1]['ticks']+=delay+2
+                        advance_motion(delay+2)
                         continue
                     if op >= 0x40:
                         raise ValueError(f'Unsupported locomotion animation instruction {op:#x}')
                     if op < 0x10:frame += 1
                     elif op < 0x20:
-                        table_index += 1
+                        table_index = (table_index+1)&63
                         entry = struct.unpack_from('<H', self.data, table + table_index * 2)[0]
                         frame = entry & 0x1ff
-                        if entry & 0x200:raise ValueError('Per-frame sprite mirroring needs explicit conversion.')
+                        mirror=bool(entry&0x200)
                     elif op < 0x30:
-                        raise ValueError('Reverse frame-table animation needs explicit conversion.')
-                    if not frame:raise ValueError('Animation holds before selecting a frame.')
-                    sequence.append(dict(frame=frame, ticks=(op & 15) + 1))
+                        frame-=1
+                    if frame>self.frame_count:frame=0
+                    sequence.append(dict(frame=frame,ticks=(op&15)+1,flip_x=mirror))
+                    advance_motion((op&15)+1)
                     self.frame(frame)
                 else:raise ValueError('Unterminated locomotion animation.')
                 if not sequence:raise ValueError('Empty locomotion animation.')
                 animations[f'{name}.{direction}'] = sequence
+                loops[f'{name}.{direction}'] = op==0x82
+                animations[f'animation.{animation_id}.{direction}'] = sequence
+                loops[f'animation.{animation_id}.{direction}'] = op==0x82
+                if any(motion):
+                    motions[f'{name}.{direction}']=motion
+                    motions[f'animation.{animation_id}.{direction}']=motion
+                if markers:
+                    events[f'{name}.{direction}']=markers
+                    events[f'animation.{animation_id}.{direction}']=markers
         frames = {}
         for number, (image, metadata) in self.images.items():
             image.save(destination / metadata['file'])
             frames[str(number)] = metadata
-        return dict(schema=1, frames=frames, animations=animations, pixel_size=1 / 32)
+        return dict(schema=1,frames=frames,animations=animations,loops=loops,motions=motions,events=events,pixel_size=1/32)

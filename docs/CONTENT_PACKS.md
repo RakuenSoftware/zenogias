@@ -30,13 +30,17 @@ or executed from these audiovisual packs.
 
 Current logical IDs are `boot_movie`, `opening_movie`, `stars_movie`, `title`,
 `menu_new_game`, `menu_continue`, `menu_sound`, `menu_settings`, `menu_cursor`,
-`menu_orb`, `menu_orb_selected`. `music/<id>`, `graphics/<id>` and `fmv/<id>` are
+`menu_orb`, `menu_orb_selected`. `music/<id>`, `sound/<id>`, `graphics/<id>` and `fmv/<id>` are
 namespaces for field integration; they only take effect when the corresponding
 consumer requests that logical asset. Adding a music file does not invent a
 music event in a scene which has none. Model replacement is not implemented yet.
 
 Images use PNG; videos use Ogg/Theora, with Vorbis audio where applicable; music
-uses Ogg/Vorbis. FMV playback follows the original logical timeline, independent
+and effects use Ogg/Vorbis. Music replacements loop from zero by default; sound
+replacements play once. An audio record can specify `loop_start` in sample frames
+and `sample_rate` (default44100), or `loop_start: null` for finite playback.
+Each replacement supplies its own loop metadata rather than inheriting the
+original recording's offsets. FMV playback follows the original logical timeline, independent
 of the replacement's frame rate/resolution. Source-compatible4:3 framing is
 retained. A video source can be prepared with FFmpeg, for example:
 

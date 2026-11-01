@@ -35,7 +35,7 @@ func _run() -> void:
     assert(assets.title_texture.get_size() == Vector2(640, 448))
     assert(assets.title_texture.get_image().get_pixel(0, 0).is_equal_approx(Color.GREEN))
     assert(assets.menu_textures.new_game.get_size() == Vector2(88, 18) and assets.menu_sizes.new_game == Vector2(44, 9))
-    assert(assets.music_asset("fixture") != null)
+    assert(assets.audio_asset("music","fixture") != null)
     assert(assets.opening_movie.file.ends_with("fixture-b/movie.ogv"))
     assert(assets.event_program == source_program)
     enabled.reverse()

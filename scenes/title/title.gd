@@ -51,9 +51,6 @@ func _ready() -> void:
     sound.confirmed.connect(_on_sound_confirmed)
     sound.canceled.connect(_on_sound_closed)
     $Sound/Choice.select(TitleLoop.sound_mode)
-    if TitleLoop.pending_handoff:
-        TitleLoop.pending_handoff = false
-        show_gameplay_boundary()
 
 
 func set_menu_visible(enabled: bool) -> void:
@@ -70,13 +67,6 @@ func fade_screen(direction: String, ticks: int) -> void:
     if fade_tween != null:fade_tween.kill()
     fade_tween = create_tween()
     fade_tween.tween_property($Fade, "color:a", 0.0 if direction == "in" else 1.0, ticks / 60.0)
-
-func show_gameplay_boundary() -> void:
-    dialog.title = "New Game"
-    dialog.dialog_text = "Gameplay is not yet available in this demo."
-    dialog.popup_centered()
-    TitleLoop.paused = true
-
 
 func _on_menu_focus_changed() -> void:
     TitleLoop.menu_activity()

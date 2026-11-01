@@ -27,7 +27,7 @@ func run() -> void:
         for texture: Texture2D in content.textures.values():check(texture.get_image().has_mipmaps(), "Anisotropic field texture has no mipmaps")
     var content: Dictionary = assets.field_content(1)
     var character: Dictionary = assets.character_content("fei")
-    check(not character.is_empty() and character.definition.frames.size() == 45, "Missing original Fei locomotion")
+    check(not character.is_empty() and character.definition.frames.size() >= 45, "Missing original Fei locomotion")
     if not failures.is_empty():quit(1);return
     var world := Node3D.new()
     root.add_child(world)

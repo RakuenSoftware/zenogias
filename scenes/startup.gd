@@ -46,6 +46,8 @@ func _begin_install() -> void:
 func _install(script: String, disc1: String, disc2: String, destination: String) -> Dictionary:
     var output: Array = []
     var executable := "python" if OS.get_name() == "Windows" else "python3"
+    var environment := script.get_base_dir().path_join(".venv/Scripts/python.exe" if OS.get_name()=="Windows" else ".venv/bin/python")
+    if FileAccess.file_exists(environment):executable = environment
     var code := OS.execute(executable, [script, disc1, "--disc2", disc2, "--output", destination], output, true)
     return {"code": code, "output": "\n".join(output)}
 

@@ -18,21 +18,35 @@ class FieldAssetImporter:
     def install_intro(cls, disc, destination):
         """Install the opening/Lahan native asset set into a private generation.
 
-        Field events beyond the opening text remain deliberately unavailable until
-        their complete instruction sets are translated, rather than publishing a
-        partial catalog with silently missing actors.
+        Publish complete source catalogs for the prologue and opening nightmare.
+        The battle cinematic and subsequent village interaction remain separate
+        integration work; unsupported presentation must report an explicit error.
         """
         import tempfile
         from .character_assets import CharacterAssetImporter
         from .field_events import compile_disc_field
+        from .text import DialogueFontImporter
+        from .rig_assets import RigAssetImporter
+        from .audio_assets import AudioAssetImporter
         destination = Path(destination)
         destination.mkdir(parents=True, exist_ok=True)
         assets = {}
+        font = DialogueFontImporter.export(disc,destination)
+        for key,filename in [('font.dialogue','dialogue-font.json'),('graphics/dialogue.font','dialogue-font.png')]:
+            assets[key] = dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
         with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:
             temporary = Path(temporary)
             for field in (4, 2, 14, 13, 1):
                 folder = temporary / str(field)
-                document = cls(disc, field).export(folder)
+                importer = cls(disc, field)
+                document = importer.export(folder)
+                banks = importer.component(0x13c)
+                count = struct.unpack_from("<I",banks)[0]
+                offsets = list(struct.unpack_from(f"<{count}I",banks,4))+[len(banks)]
+                for bank in range(count):
+                    origin = struct.unpack_from("<2h",importer.bundle,bank*8)
+                    character = CharacterAssetImporter(banks[offsets[bank]:offsets[bank+1]],np.asarray(importer.vram,dtype=np.uint16).reshape(512,1024),origin)
+                    assets.update(character.install(destination,f"field-{field}-{bank}"))
                 document['textures'] = {}
                 for image in sorted(folder.glob('*.png')):
                     key = f'graphics/field.{field}.{image.stem}'
@@ -46,25 +60,23 @@ class FieldAssetImporter:
                 key = f'field.{field}'
                 assets[key] = dict(file=filename, sha256=hashlib.sha256(data).hexdigest(), source=document['source'])
             character = CharacterAssetImporter(unpack(disc.file(disc.dirs[4] + 3)))
-            folder = temporary / 'fei'
-            definition = character.locomotion(folder)
-            for frame in definition['frames'].values():
-                image = folder / frame['file']
-                filename = 'fei-' + image.name
-                key = f'graphics/character.fei.{image.stem}'
-                (destination / filename).write_bytes(image.read_bytes())
-                assets[key] = dict(file=filename, sha256=hashlib.sha256(image.read_bytes()).hexdigest())
-                frame['asset'] = key
-                del frame['file']
-            filename = 'character-fei.json'
-            data = (json.dumps(definition, separators=(',', ':')) + '\n').encode()
-            (destination / filename).write_bytes(data)
-            assets['character.fei'] = dict(file=filename, sha256=hashlib.sha256(data).hexdigest())
-            program = compile_disc_field(disc, 4)
-            filename = 'field-4-events.json'
-            data = (json.dumps(program, separators=(',', ':')) + '\n').encode()
-            (destination / filename).write_bytes(data)
-            assets['field.4.events'] = dict(file=filename, sha256=hashlib.sha256(data).hexdigest(), source=program['source'])
+            assets.update(character.install(destination,'fei'))
+            painting = CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+60-2))
+            assets.update(painting.install(destination,'special-60'))
+            for resource in (0,29):assets.update(RigAssetImporter(disc,resource).install(destination))
+            programs = [compile_disc_field(disc,4),compile_disc_field(disc,2,initial_progress=3,party=[0],reachable_only=True)]
+            for program in programs:
+                field,progress = program['source']['field'],program['source']['initial_progress']
+                suffix = '' if progress is None else f'.{progress}'
+                filename = f'field-{field}-events{suffix}.json'
+                data = (json.dumps(program,separators=(',',':'))+'\n').encode()
+                (destination/filename).write_bytes(data)
+                assets[f'field.{field}.events{suffix}'] = dict(file=filename,sha256=hashlib.sha256(data).hexdigest(),source=program['source'])
+            requests = {(command['type'].split('.')[0],int(command['args']['asset']))
+                        for program in programs for flow in program['catalog'] for node in flow['nodes'].values()
+                        for edge in node['transitions'] for command in edge.get('commands',[])
+                        if (command['type']=='music.play' and int(command['args']['asset'])!=255) or (command['type']=='sound.play' and int(command['args']['asset'])!=0)}
+            assets.update(AudioAssetImporter.install(disc,destination,requests))
         return assets
 
     def __init__(self, disc, field):
@@ -77,6 +89,23 @@ class FieldAssetImporter:
         return unpack(self.bundle[struct.unpack_from('<I', self.bundle, offset)[0]:])
 
     def load_textures(self):
+        # The shared compass bundle also owns the field particle atlas. These
+        # uploads precede map-specific uploads in the original field loader.
+        common = self.disc.file(self.disc.dirs[4]+0xa7-2)
+        placements = [(672,448,0,251),(640,480,256,243),(668,448,256,245),(640,448,256,242),(640,496,256,244),(960,320,256,247),(664,448,256,246),(648,448,256,246)]
+        for index,(ix,iy,cx,cy) in enumerate(placements):
+            base = struct.unpack_from('<I',common,4+index*4)[0]
+            magic,flags = struct.unpack_from('<2I',common,base)
+            if magic!=16:raise ValueError('Invalid shared field TIM.')
+            offset = base+8
+            for palette in ([True,False] if flags&8 else [False]):
+                size,x,y,width,height = struct.unpack_from('<I4H',common,offset)
+                x,y = (cx,cy) if palette else (ix,iy)
+                if x+width>1024 or y+height>512 or size!=12+2*width*height:raise ValueError('Invalid shared field texture bounds.')
+                for row in range(height):
+                    start = (y+row)*1024+x
+                    self.vram[start:start+width] = struct.unpack_from(f'<{width}H',common,offset+12+row*width*2)
+                offset+=size
         data = self.disc.file(self.disc.dirs[4] + 183 + self.field * 2)
         offset = 0
         while offset + 28 <= len(data):
@@ -237,5 +266,51 @@ class FieldAssetImporter:
                 x, z, layer, camera, facing = struct.unpack_from('<hh3B', code, 1 + index * 7)
                 entries.append(dict(position=[x / 64, 0, z / 64], layer=layer, camera=camera, facing=facing))
         document = dict(schema=1, field=self.field, models=models, objects=objects, entries=entries, walkmeshes=self.walkmesh(), source=dict(bundle_sha256=hashlib.sha256(self.bundle).hexdigest()))
+        document['lighting'] = dict(ambient=[30/255]*3,lights=[dict(id='0',direction=[504/4096,4033/4096,-504/4096],color=[0.5]*3)])
+        # Original character-shadow UVs in the shared field TIM uploads.
+        shadow = self.textures[self.texture(26|(2<<5),243*64+16)].crop((0,224,16,240))
+        shadow.save(destination/'actor-shadow.png')
+        document['shadow'] = dict(texture='actor-shadow',size=[0.75,0.75])
+        atlas = self.textures[self.texture(31,15824)]
+        # Shape dimensions and UVs: Noah field/particles/particles.cpp (MIT).
+        shapes = [(64,64,0,0,0,0),(64,64,0,-64,64,0),(64,64,0,-64,64,0),(32,32,0,0,32,64),(32,32,0,0,64,64),(254,31,256,0,0,96),(16,32,0,-32,224,0),(16,96,0,-96,240,0),(96,16,-96,0,240,1),(64,64,0,0,128,0),(32,32,0,0,96,64),(64,64,0,0,0,128),(64,64,0,0,64,128),(32,32,0,0,128,64),(32,32,0,0,160,64),(32,32,0,0,192,0),(32,32,0,0,192,32),(64,64,0,-64,128,128),(32,32,0,0,192,64),(64,64,0,0,192,128),(16,16,0,0,224,32)]
+        document['particle_shapes'] = {}
+        for index,(width,height,dx,dy,u,v) in enumerate(shapes):
+            image = atlas.crop((u,v+64,u+width,v+64+height))
+            name = f'particle-{index}'
+            image.save(destination/(name+'.png'))
+            document['particle_shapes'][str(index)] = dict(texture=name,size=[width/2,height/2],offset=[dx/4,-dy/4])
+        document['texture_patches'] = {}
+        if self.field==13:
+            from .field_events import compile_disc_field
+            program = compile_disc_field(self.disc,13,initial_progress=6,party=[0],reachable_only=True)
+            operations = {}
+            for flow in program['catalog']:
+                for node in flow['nodes'].values():
+                    for edge in node['transitions']:
+                        for command in edge.get('commands',[]):
+                            if command['type']=='textures.patch':operations[command['args']['patch']] = bytes.fromhex(edge['source']['bytes'])
+            originals = dict(self.textures)
+            words = self.texture_words.copy()
+            target = None
+            for patch,operation in operations.items():
+                sx,sy,width,height,dx,dy = struct.unpack_from('<6H',operation,1)
+                if sx+width>1024 or dx+width>1024 or sy+height>512 or dy+height>512:raise ValueError('Texture animation exceeds its atlas.')
+                if target is not None and target!=(dx,dy,width,height):raise ValueError('Interacting texture animation regions need combined conversion.')
+                target = dx,dy,width,height
+                self.texture_words = words.copy()
+                self.texture_words[dy:dy+height,dx:dx+width] = words[sy:sy+height,sx:sx+width]
+                self.textures = {}
+                replacements = {}
+                for texture in originals:
+                    _,status,clut = texture.split('-')
+                    self.texture(int(status,16),int(clut,16))
+                    if self.textures[texture].tobytes()==originals[texture].tobytes():continue
+                    name = f'patch-{patch}-{texture}'
+                    self.textures[texture].save(destination/(name+'.png'))
+                    replacements[texture] = name
+                document['texture_patches'][patch] = replacements
+            self.texture_words = words
+            self.textures = originals
         (destination / 'field.json').write_text(json.dumps(document, separators=(',', ':')) + '\n')
         return document

@@ -1,6 +1,7 @@
 """Install a declarative community audiovisual pack beside the original content."""
 import hashlib
 import json
+import math
 from pathlib import Path, PurePosixPath
 import re
 import tempfile
@@ -20,7 +21,7 @@ def install_pack(source, packs_root):
                 raise ValueError('A content pack needs a name and audiovisual assets.')
             files = {}
             for key, record in manifest['assets'].items():
-                supported = key in ['boot_movie', 'opening_movie', 'stars_movie', 'title'] or key.startswith('menu_') or key.startswith('music/') or key.startswith('graphics/') or key.startswith('fmv/')
+                supported = key in ['boot_movie', 'opening_movie', 'stars_movie', 'title'] or key.startswith('menu_') or key.startswith(('music/','sound/')) or key.startswith('graphics/') or key.startswith('fmv/')
                 if not supported or key in ['title_events', 'disc1_archive', 'disc2_archive']:
                     raise ValueError('Packs may override audiovisual assets, not executable events: ' + key)
                 if not isinstance(record, dict) or not isinstance(record.get('file'), str):
@@ -29,9 +30,13 @@ def install_pack(source, packs_root):
                 if path.is_absolute() or '..' in path.parts or '\\' in str(path) or not path.parts:
                     raise ValueError('Unsafe content-pack asset path.')
                 suffix = path.suffix.lower()
-                expected = '.ogv' if key.endswith('_movie') or key.startswith('fmv/') else '.ogg' if key.startswith('music/') else '.png'
+                expected = '.ogv' if key.endswith('_movie') or key.startswith('fmv/') else '.ogg' if key.startswith(('music/','sound/')) else '.png'
                 if suffix != expected:
                     raise ValueError(f'{key} requires {expected} content.')
+                if expected=='.ogg' and record.get('loop_start') is not None:
+                    start,rate = record['loop_start'],record.get('sample_rate',44100)
+                    if not isinstance(start,(int,float)) or isinstance(start,bool) or not math.isfinite(start) or start<0 or not isinstance(rate,(int,float)) or isinstance(rate,bool) or not math.isfinite(rate) or rate<=0:
+                        raise ValueError('Invalid audio loop metadata.')
                 data = archive.read(str(path))
                 if suffix == '.png':
                     from PIL import Image

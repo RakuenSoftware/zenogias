@@ -4,10 +4,12 @@ var output := ""
 var failures: Array[String] = []
 var saved_preferences: PackedByteArray
 var had_preferences := false
+var installation := ""
 
 func _initialize() -> void:
     for argument in OS.get_cmdline_user_args():
         if argument.begins_with("--output="):output = argument.trim_prefix("--output=")
+        if argument.begins_with("--installation="):installation = argument.trim_prefix("--installation=")
     call_deferred("_run")
 
 func _check(condition: bool, detail: String) -> void:
@@ -44,6 +46,7 @@ func _run() -> void:
     if not output.is_empty():DirAccess.make_dir_recursive_absolute(output)
     var assets := root.get_node("XenogearsAssets")
     var loop := root.get_node("TitleLoop")
+    if not installation.is_empty():assets.root_path = installation;assets.reload_assets()
     had_preferences = FileAccess.file_exists(loop.PREFERENCES)
     if had_preferences:saved_preferences = FileAccess.get_file_as_bytes(loop.PREFERENCES)
     _check(assets.failure.is_empty(), "Installation failed: " + assets.failure)
@@ -109,10 +112,10 @@ func _run() -> void:
     _check(current_scene.player.stream == assets.stars_movie, "AMV rotation diverged between idle and New Game")
     await _capture("stars.png")
     await _confirm()
-    if not await _scene("res://scenes/title/title.tscn"):quit(1);return
+    if not await _scene("res://scenes/field/field.tscn"):quit(1);return
     _check(loop.failure.is_empty(), "Engine event failure: " + loop.failure)
-    _check(loop.state.flows["field.490.actor.0"].status == "ended", "Original New Game handoff did not execute")
-    _check(current_scene.dialog.visible, "Unimplemented gameplay boundary not visible")
+    _check(loop.field_id==4 and not loop.state.is_empty(), "New Game did not enter the original prologue")
+    _check(current_scene.field.dialogue_font!=null, "Prologue did not bind the original dialogue font")
     loop.paused = true
     if had_preferences:
         var prefs := FileAccess.open(loop.PREFERENCES, FileAccess.WRITE)

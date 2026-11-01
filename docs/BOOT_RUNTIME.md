@@ -24,15 +24,20 @@ manifest and content. Original data, manifests, archives and captures stay local
 and ignored. The default first-run destination is `user://xenogears/`; developers
 can also use the ignored `assets/local/xenogears/` installation.
 
-Development requirements are Python3.11+, Pillow, NumPy, FFmpeg/ffprobe, Godot4.5+ and
+Development requirements are Python3.11+, the packages in `requirements.txt`, FFmpeg/ffprobe, Godot4.5+ and
 the native shared engine build. A packaged build must ship the installer scripts
 and Python/FFmpeg dependencies beside the executable (or provision them during
-application installation). This repository is a working development installer,
+application installation). Include the offline `xeno_audio` DSP library beside
+`audio_assets.py`; development builds can compile it once using a C++20 compiler.
+The first-run worker prefers `.venv/bin/python` (or `.venv/Scripts/python.exe`).
+This repository is a working development installer,
 not a claim that a self-contained distributable has been packaged.
 
 ```sh
 git submodule update --init --recursive
-python3 import_assets.py /path/to/disc1.bin --disc2 /path/to/disc2.bin
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python import_assets.py /path/to/disc1.bin --disc2 /path/to/disc2.bin
 python3 -m SCons -C addons/wol_engine game_root=../.. platform=linux target=template_release arch=x86_64 precision=single -j4
 godot --headless --editor --import --path . --quit
 godot --path .
@@ -45,14 +50,25 @@ targets, and emits existing shared world flows, predicates, atomic operations an
 presentation commands. Nodes retain original field/actor/instruction offsets and
 source bytes for private diagnostic attribution. Unsupported instructions or
 unverified fields reject conversion with an offset; they never silently succeed.
-The title graph is integrated into the game. The multi-actor opening-text control-flow graph
-also compiles without unknown instructions and reaches its original transition
-to Field2 in shared-engine validation. Camera/dialogue/particle presentation
-still needs connecting to the field views. Native geometry, textures, authored walkmesh neighbours
-and Fei idle/walk frames are available for the opening/Lahan environments.
-The intro battle, painting/house scenes, NPC graphics and village interactions
-are still being translated; New Game is not yet connected through those scenes.
-Partial diagnostic catalogs are never installed as playable events.
+New Game now enters the original multi-actor prologue and its Field2 nightmare.
+The field adapter binds original geometry, sprite banks, bitmap dialogue font,
+particle shapes and converted Gear rigs to shared native presentation commands.
+The prologue and progress-3 nightmare catalogs compile without omitted actors;
+the native nightmare run reaches its original `battle.play(1)` transition.
+That battle cinematic is not implemented yet, and the route through the painting
+and house scenes to playable Lahan remains unfinished. Field1 geometry is not
+evidence that village gameplay works. Unsupported commands report an error.
+
+Audio conversion reads the verified US executable from the supplied disc and
+runs its sound subsystem in an offline Unicorn MIPS sandbox at 240 Hz. The DSP
+uses Noah's separately credited BSD-3-Clause SPU component. It renders original
+sample banks and sequences to Ogg/Vorbis with loop offsets derived from driver
+track boundaries. No original executable, samples or converted audio is shipped.
+Runtime music, effects, panning, fades and channel waits belong to the shared
+engine audio owner; the offline sound driver never runs during gameplay.
+Run `.venv/bin/python tests/validate_disc_audio.py /path/to/disc1.bin` to check
+finite effects, ambience/music loop boundaries, Ogg timing and deterministic
+independent conversions against owned data without retaining generated assets.
 
 `WorldEventRuntime` owns automatic settling, transactional command publication,
 command identity/completion barriers and logical-tick deadlines. Its generic
@@ -78,8 +94,9 @@ resources. Settings is composed from the same alphabet. Menu UI and cinematic
 presentation still require further retail parity work: original menu SFX,
 memory-card interaction, precise PS1 timing and the complete 2D-presentation
 coordinator are not yet ported. Stereo widening is native audio processing,
-not an SPU algorithm reproduction. New Game reaches the original movie/handoff
-branch, then an explicit gameplay boundary until the next scene is implemented.
+not an SPU algorithm reproduction. New Game follows the original movie/handoff
+branch into the prologue; the nightmare's battle transition remains the next
+unimplemented scene.
 Do not describe this milestone as full audiovisual or gameplay parity.
 
 ## Display and graphics
