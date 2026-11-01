@@ -10,12 +10,14 @@ import sys
 import tempfile
 import struct
 import subprocess
+import numpy as np
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.battle_assets import BattleAssetImporter
 from asset_pipeline.xenogears_disc import XenogearsDisc
 from asset_pipeline.rig_assets import RigAssetImporter
 from asset_pipeline.gear_events import GearEventCompiler
+from asset_pipeline.character_assets import CharacterAssetImporter
 
 
 def main():
@@ -38,6 +40,20 @@ def main():
                     assert all(math.isfinite(axis) for vertex in group['vertices'] for axis in vertex)
                     assert not group['texture'] or group['texture'] in document['textures']
         assert all((Path(temporary)/name).is_file() for name in document['textures'].values())
+        # One original projectile effect is a complete packed-frame program.
+        # Load its real atlas; a zero-filled atlas would falsely pass timing
+        # checks while producing invisible effects.
+        atlas=RigAssetImporter.__new__(RigAssetImporter)
+        atlas.data1=[disc.file(disc.dirs[44]-1)]
+        atlas.relocate=False
+        atlas.vram=[0]*(512*1024)
+        atlas.load_textures()
+        sprite=CharacterAssetImporter(disc.file(disc.dirs[44]),np.asarray(atlas.vram,dtype=np.uint16).reshape(512,1024),(896,256))
+        projectile=sprite.export(Path(temporary)/'projectile',[4])
+        sequence=projectile['animations']['animation.4.0']
+        assert [(frame['frame'],frame['ticks']) for frame in sequence]==[(frame,2) for frame in range(31,44)]
+        assert not projectile['loops']['animation.4.0']
+        assert all(np.asarray(image)[:,:,3].any() for image,metadata in sprite.images.values())
         assets = importer.install(Path(temporary)/'installed')
         assert all('rig.'+name in assets for name in ('battle-weltall','battle-enemy0','battle-enemy2'))
         for name,clip in [('battle-weltall','bank2_pose64'),('battle-enemy2','bank220_pose64'),('battle-enemy2','bank226_pose69')]:

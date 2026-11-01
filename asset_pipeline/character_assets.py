@@ -139,7 +139,7 @@ class CharacterAssetImporter:
                 table = start + 4 + view * 2 + struct.unpack_from('<H', self.data, start + 4 + view * 2)[0]
                 cursor = start + 2 + struct.unpack_from('<H', self.data, start + 2)[0]
                 sequence, frame, table_index, stack = [], 0, 63, []
-                mirror = False
+                mirror,flip_y = False,False
                 y,vy = 0,0
                 gravity = (struct.unpack_from('<H',self.data,start)[0]>>2)&63
                 if gravity&32:gravity-=64
@@ -156,13 +156,23 @@ class CharacterAssetImporter:
                     instruction_start = cursor
                     op = self.data[cursor]
                     cursor += 1
-                    if op in (0x80,0x81,0x82):break
+                    if op in (0x80,0x81,0x82,0x8e):break
                     if op == 0x84:continue  # Reserved, no effect in the released field VM.
                     if op == 0xa0:
                         cursor += 1  # Movement speed is independent of frame timing.
                         continue
                     if op == 0xa1:
                         vy=struct.unpack_from('<b',self.data,cursor)[0]*8192;cursor+=1
+                        continue
+                    if op==0xbe:
+                        packed=struct.unpack_from('<H',self.data,cursor)[0];cursor+=2
+                        if packed&0x8000:raise ValueError('Packed sprite frame lookup requires its original external table.')
+                        frame=packed&0x1ff
+                        mirror,flip_y=bool(packed&0x200),bool(packed&0x400)
+                        ticks=((packed>>11)&15)+1
+                        sequence.append(dict(frame=frame,ticks=ticks,flip_x=mirror,flip_y=flip_y))
+                        advance_motion(ticks)
+                        self.frame(frame)
                         continue
                     if op in (0x86,0x87):
                         count=0
@@ -204,7 +214,7 @@ class CharacterAssetImporter:
                     elif op < 0x30:
                         frame-=1
                     if frame>self.frame_count:frame=0
-                    sequence.append(dict(frame=frame,ticks=(op&15)+1,flip_x=mirror))
+                    sequence.append(dict(frame=frame,ticks=(op&15)+1,flip_x=mirror,flip_y=flip_y))
                     advance_motion((op&15)+1)
                     self.frame(frame)
                 else:raise ValueError('Unterminated locomotion animation.')

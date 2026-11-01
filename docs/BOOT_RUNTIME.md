@@ -89,6 +89,10 @@ also decodes the opening's timed sound/visibility/hit/effect records, translates
 root velocity/acceleration and static part visibility, and converts auxiliary
 attack sounds using their original sequence IDs. This is supporting work for
 the unfinished battle, not a completed fight or New Game handoff.
+Packed sprite frames preserve their authored delay and horizontal/vertical
+flips. The owned-disc check converts the common projectile's complete13-frame
+program using the real battle atlas; other effect programs still reject their
+untranslated child creation, blending and positioning instructions.
 Run `.venv/bin/python tests/validate_battle_arena.py /path/to/disc1.bin` for that
 owned-disc environment check. No extracted environment data is committed.
 
