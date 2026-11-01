@@ -9,7 +9,7 @@ func run()->void:
     for argument in OS.get_cmdline_user_args():
         if argument.begins_with("--content="):folder=argument.trim_prefix("--content=")
     assert(not folder.is_empty())
-    var program:Dictionary=JSON.parse_string(FileAccess.get_file_as_string(folder.path_join("choreography.json")))
+    var program:Dictionary=JSON.parse_string(FileAccess.get_file_as_string(folder.path_join("battle-2-1-choreography.json")))
     var runtime=Events.new(program.catalog,program.actions,{},6,program.configuration)
     assert(runtime.errors.is_empty(),str(runtime.errors))
     var field:=Field.new()

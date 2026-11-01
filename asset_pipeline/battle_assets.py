@@ -36,6 +36,13 @@ class BattleAssetImporter(RigAssetImporter):
             for identifier,model,control,auxiliary in definitions:
                 extra = {index:self.disc.file(self.disc.dirs[42]+index-2) for index in auxiliary}
                 assets.update(RigAssetImporter(self.disc,identifier,model_data=model,animation_data=control,poses_only=True,auxiliary_data=extra).install(destination))
+            from .battle_choreography import BattleChoreographyCompiler
+            choreography=BattleChoreographyCompiler.from_disc(self.disc)
+            raw=(json.dumps(choreography,separators=(',',':'))+'\n').encode()
+            filename=f'battle-{self.field}-{self.battle}-choreography.json'
+            (destination/filename).write_bytes(raw)
+            document['choreography']=f'battle.{self.field}.{self.battle}.choreography'
+            assets[document['choreography']]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=choreography['source'])
             document['combatants'] = []
             for slot in (0,3,4,5,6,7):
                 position_slot = 0 if slot==0 else self.configuration[24+slot-3]&127

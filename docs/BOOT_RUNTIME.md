@@ -80,7 +80,7 @@ geometry, original bone placements and billboard materials. The installer also
 converts the six combatant placements and three Gear rigs, including their base
 and auxiliary pose banks, to native glTF. It does not install a playable battle:
 Gear action/choreography conversion is still incomplete.
-The camera/flash converter translates all13 opening choreography clips into23
+The installer includes all13 opening camera/flash clips as23
 native controller flows; the isolated choreography check runs them through the
 shared engine's motion and completion barriers. A separate owned-disc check
 executes original enemy action85 with native pose blending and idle restoration.

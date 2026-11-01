@@ -60,6 +60,7 @@ def main():
             definition = json.loads((Path(temporary)/'installed'/assets['rig.'+name+'.definition']['file']).read_text())
             assert clip in definition['plans'],clip
         installed = json.loads((Path(temporary)/'installed'/assets['battle.2.1']['file']).read_text())
+        assert installed['choreography'] in assets
         assert [entity['id'] for entity in installed['combatants']]==[0,3,4,5,6,7]
         enemies = disc.file(disc.dirs[13]+19)
         control,model = struct.unpack_from('<2I',enemies,8+2*12)
@@ -77,6 +78,8 @@ def main():
         (Path(temporary)/'installed'/'gear4-action85.json').write_text(json.dumps(program))
         result = subprocess.run(['godot','--headless','--audio-driver','Dummy','--path','.', '--script','tests/validate_gear_action.gd','--','--content='+str(Path(temporary)/'installed')],cwd=Path(__file__).resolve().parents[1],capture_output=True,text=True,check=True,timeout=60)
         assert 'XENO_GEAR_ACTION_PASS' in result.stdout and 'SCRIPT ERROR' not in result.stderr,result.stdout+result.stderr
+        result = subprocess.run(['godot','--headless','--audio-driver','Dummy','--path','.', '--script','tests/validate_battle_choreography.gd','--','--content='+str(Path(temporary)/'installed')],cwd=Path(__file__).resolve().parents[1],capture_output=True,text=True,check=True,timeout=60)
+        assert 'XENO_BATTLE_CHOREOGRAPHY_PASS' in result.stdout and 'SCRIPT ERROR' not in result.stderr,result.stdout+result.stderr
     print('XENO_BATTLE_ARENA_PASS: original environment, authored placements, native geometry/textures; cinematic not implemented')
 
 

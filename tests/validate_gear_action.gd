@@ -15,7 +15,7 @@ func run()->void:
     root.add_child(field)
     current_scene=field
     field.set_physics_process(false)
-    assert(field.load_field({"schema":1,"models":[],"objects":[{"id":4,"position":[0,0,0],"sprite":true}],"walkmeshes":[]},{})==OK)
+    assert(field.load_field({"schema":1,"models":[],"objects":[{"id":4,"position":[0,0,0],"sprite":true},{"id":5,"position":[0,0,0],"sprite":true}],"walkmeshes":[]},{})==OK)
     var document:=GLTFDocument.new()
     var gltf:=GLTFState.new()
     assert(document.append_from_buffer(FileAccess.get_file_as_bytes(folder.path_join("rig-battle-enemy2.glb")),"",gltf)==OK)
@@ -29,6 +29,7 @@ func run()->void:
     assert(field.present_command({"type":"rig.animation","args":{"actor":"4","clips":["pose_1"],"loop":true}})==OK)
     field.advance_presentation()
     var bones:Array=scene.find_children("Bone*","Node3D",true,false)
+    assert(field.present_command({"type":"actor.attach","args":{"actor":"5","target":"4","node":str(bones[0].name),"offset":[1,0,0]}})==OK)
     var initial:Array=[]
     for bone:Node3D in bones:initial.append(bone.quaternion)
     var changed:=false
@@ -45,6 +46,7 @@ func run()->void:
             assert(result.ok,str(result.get("error","")))
             state=result.state
         field.advance_presentation()
+        assert(field.actors["5"].position.is_equal_approx(field.geometry.to_local(bones[0].to_global(Vector3(1,0,0)))),"Attachment lost its original native bone transform")
         for index in bones.size():
             if not bones[index].quaternion.is_equal_approx(initial[index]):changed=true
         result=runtime.advance_ticks(state)
