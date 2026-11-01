@@ -55,9 +55,19 @@ The field adapter binds original geometry, sprite banks, bitmap dialogue font,
 particle shapes and converted Gear rigs to shared native presentation commands.
 The prologue and progress-3 nightmare catalogs compile without omitted actors;
 the native nightmare run reaches its original `battle.play(1)` transition.
-That battle cinematic is not implemented yet, and the route through the painting
-and house scenes to playable Lahan remains unfinished. Field1 geometry is not
-evidence that village gameplay works. Unsupported commands report an error.
+That battle cinematic is not implemented yet, so the complete New Game route
+still stops there. Independently, the painting sequence now restores control in
+Fei's room, the original stair trigger enters the house, and the house door event
+enters Lahan at authored entrance7. The route check verifies native movement and
+the live village event pump. Other village interiors and the battle are still
+required before Lahan can be considered complete. Unsupported commands report
+an error.
+
+Work proceeds chronologically: opening and complete Lahan, exiting Lahan/world
+map, mountain, return to Lahan, then Blackmoon Forest. Movement, interactions,
+story events and battles must work for each section before advancing. The
+opening Gear battle remains the first unfinished scene; later-section work does
+not substitute for completing that frontier.
 
 The opening camera is hidden until its first native update. This avoids exposing
 the default camera inside the terrain while the actor initializers are running.
@@ -66,8 +76,19 @@ village shots and confirms the explicit unfinished battle boundary; its expected
 `battle.play ... Unavailable` diagnostic is not a successful battle test.
 
 `BattleAssetImporter` separately converts the opening battle arena's environment
-geometry, original bone placements and billboard materials. It is not installed
-as a playable battle: Gear action/choreography conversion is still incomplete.
+geometry, original bone placements and billboard materials. The installer also
+converts the six combatant placements and three Gear rigs, including their base
+and auxiliary pose banks, to native glTF. It does not install a playable battle:
+Gear action/choreography conversion is still incomplete.
+The camera/flash converter translates all13 opening choreography clips into23
+native controller flows; the isolated choreography check runs them through the
+shared engine's motion and completion barriers. A separate owned-disc check
+executes original enemy action85 with native pose blending and idle restoration.
+Other attacks still reject their untranslated timed effects. The Gear converter
+also decodes the opening's timed sound/visibility/hit/effect records, translates
+root velocity/acceleration and static part visibility, and converts auxiliary
+attack sounds using their original sequence IDs. This is supporting work for
+the unfinished battle, not a completed fight or New Game handoff.
 Run `.venv/bin/python tests/validate_battle_arena.py /path/to/disc1.bin` for that
 owned-disc environment check. No extracted environment data is committed.
 
@@ -189,7 +210,15 @@ movement independently of the unfinished New Game scene chain:
 godot --headless --audio-driver Dummy --path . --script tests/validate_intro_events.gd
 godot --headless --audio-driver Dummy --path . --script tests/validate_nightmare.gd -- --installation=/path/to/local/installation/
 godot --headless --audio-driver Dummy --path . --script tests/validate_lahan.gd
+godot --headless --audio-driver Dummy --path . --script tests/validate_lahan_route.gd -- --installation=/path/to/local/installation/
 gamescope --backend headless -w 1280 -h 720 -W 1280 -H 720 -- godot --audio-driver Dummy --path . --resolution 1280x720 --script tests/validate_lahan.gd -- --output=.cache/lahan-captures
+```
+
+Owned-disc battle and audio conversion checks (temporary original assets):
+
+```sh
+.venv/bin/python tests/validate_battle_arena.py /path/to/owned/disc1.bin
+.venv/bin/python tests/validate_disc_audio.py /path/to/owned/disc1.bin
 ```
 
 These checks use `.cache/installer-ui/` by default; `--installation=/path/`

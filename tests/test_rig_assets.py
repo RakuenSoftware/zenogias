@@ -24,3 +24,13 @@ class RigAssetsTests(unittest.TestCase):
         self.assertEqual(RigAssetImporter.parts(resource),[b'ABCD',b'',b'EFGH'])
         with self.assertRaisesRegex(ValueError,'offsets'):
             RigAssetImporter.parts(struct.pack('<3I',2,16,12)+bytes(8))
+
+
+class RigBattleRelocationTests(unittest.TestCase):
+    def test_null_animation_slot_preserves_the_preceding_script_extent(self):
+        data = struct.pack('<4I',3,16,0,20)+b'ABCD'+b'EFGH'
+        self.assertEqual(RigAssetImporter.parts(data),[b'ABCD',b'',b'EFGH'])
+
+    def test_relocation_into_header_or_past_resource_is_rejected(self):
+        for offset in (4,100):
+            with self.assertRaises(ValueError):RigAssetImporter.parts(struct.pack('<3I',1,offset,0))

@@ -215,8 +215,8 @@ func font_asset(id: String) -> Font:
         font.set_glyph_texture_idx(0,size,int(character),0)
     return font
 
-func rig_content(id: int) -> Dictionary:
-    var key := "rig."+str(id)
+func rig_content(id: Variant) -> Dictionary:
+    var key := "rig."+(str(int(id)) if id is int or id is float else str(id))
     var path: String = resolved_assets.get(key,"")
     var definition_path: String = resolved_assets.get(key+".definition","")
     if path.is_empty() or definition_path.is_empty():return {}

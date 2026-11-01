@@ -19,6 +19,9 @@ func _ready() -> void:
     add_child(field)
     var result: Error = field.load_field(document,content.textures)
     if result != OK:TitleLoop.field_failed("Cannot construct installed field: " + error_string(result));return
+    # Retail fields start with player movement available; authored FE54/FE53
+    # events then disable/enable it for their own cinematics.
+    field.control_enabled = true
     var lighting: Dictionary = document.get("lighting",{})
     if lighting.has("ambient"):field.present_command({"type":"environment.ambient","args":{"color":lighting.ambient}})
     for light: Dictionary in lighting.get("lights",[]):field.present_command({"type":"lighting.directional","args":light})
@@ -41,12 +44,12 @@ func present_command(command: Dictionary) -> Error:
     var actor: String = str(args.get("actor",""))
     match command.type:
         "actor.rig":
-            var content: Dictionary = XenogearsAssets.rig_content(int(args.asset))
+            var content: Dictionary = XenogearsAssets.rig_content(args.asset)
             if content.is_empty():return ERR_FILE_MISSING_DEPENDENCIES
             rig_plans[actor] = content.plans
             var result: Error = field.set_rig(actor,content.scene)
             if result!=OK:return result
-            return field.present_command({"type":"rig.animation","args":{"actor":actor,"clips":content.plans["0"].clips,"loop":false}})
+            return field.present_command({"type":"rig.animation","args":{"actor":actor,"clips":content.plans["0"].clips,"loop":content.plans["0"].loop}})
         "rig.animation":
             var plan: Dictionary = rig_plans.get(actor,{}).get(str(int(args.animation)),{})
             if plan.is_empty():return ERR_FILE_MISSING_DEPENDENCIES
@@ -54,8 +57,8 @@ func present_command(command: Dictionary) -> Error:
             native.args = {"actor":actor,"clips":plan.clips,"loop":plan.loop}
             return field.present_command(native)
         "textures.patch":
+            if not document.get("texture_patches",{}).has(args.patch):return ERR_FILE_MISSING_DEPENDENCIES
             var patch: Dictionary = document.get("texture_patches",{}).get(args.patch,{})
-            if patch.is_empty():return ERR_FILE_MISSING_DEPENDENCIES
             var replacements: Dictionary = {}
             for key in patch:replacements[key] = textures[patch[key]]
             return field.present_command({"type":"textures.patch","args":{"textures":replacements}})
@@ -80,6 +83,10 @@ func present_command(command: Dictionary) -> Error:
 
 func _unhandled_input(event: InputEvent) -> void:
     if event.is_action_pressed("ui_accept"):
-        field.advance_dialogue()
+        if field.dialogues.is_empty():field.request_interaction()
+        else:field.advance_dialogue()
+        get_viewport().set_input_as_handled()
+    elif not field.dialogues.is_empty() and (event.is_action_pressed("ui_up") or event.is_action_pressed("ui_down")):
+        field.select_dialogue(-1 if event.is_action_pressed("ui_up") else 1)
         get_viewport().set_input_as_handled()
 

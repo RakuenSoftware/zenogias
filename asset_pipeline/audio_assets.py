@@ -144,10 +144,23 @@ class AudioAssetImporter:
         return self.cpu.reg_read(r.UC_MIPS_REG_V0)
 
     def render(self,kind,identifier,destination,maximum_seconds=300):
-        if kind not in ('music','sound'):raise ValueError('Unknown audio asset family.')
+        if kind not in ('music','sound','gear_sound'):raise ValueError('Unknown audio asset family.')
+        sound_id=identifier
         if kind=='sound':
             bank = self.disc.file(24)
             sequence = self.disc.file(self.disc.dirs[4]+0xa8-2)
+        elif kind=='gear_sound':
+            from .rig_assets import RigAssetImporter
+            auxiliary,sound_id=divmod(identifier,256)
+            if auxiliary not in (2,220):raise ValueError('Unverified Gear sound resource.')
+            resource=RigAssetImporter.parts(self.disc.file(self.disc.dirs[42]+auxiliary-2))
+            sequence=RigAssetImporter.parts(resource[1])[1]
+            bank=self.disc.file(24)
+            if sequence[:4]!=b'seds' or struct.unpack_from('<H',sequence,22)[0]!=0 or bank[:4]!=b'wds ' or struct.unpack_from('<H',bank,32)[0]!=0:
+                raise ValueError('Gear sound sequence does not match the verified sample bank.')
+            # Retail event type5 resolves the sequence ID before playing a
+            # local effect number (Battle overlay 0x800ae220..0x800ae29c).
+            sound_id|=struct.unpack_from('<H',sequence,20)[0]<<16
         else:
             sequence = self.disc.file(self.disc.dirs[28]+18+identifier*2)
             bank_id = struct.unpack_from('<H',sequence,22)[0]
@@ -161,11 +174,11 @@ class AudioAssetImporter:
         self.cpu.mem_write(0x80100000,bank)
         self.call(0x80037fd8,0x80100000)
         self.cpu.mem_write(0x80140000,sequence)
-        if kind=='sound':
+        if kind!='music':
             self.call(0x80038428,0x80140000)
             # Render at full reference gain/center pan. The native presentation
             # command applies each field event's own volume and pan afterward.
-            self.call(0x80039f18,identifier,127,64)
+            self.call(0x80039f18,sound_id,127,64)
             manager = struct.unpack_from('<I',self.ram,0x595d8)[0]
             tracks = 16
         else:
@@ -186,12 +199,15 @@ class AudioAssetImporter:
                     offset = manager-0x80000000+0x94+track*0x158
                     flags = struct.unpack_from('<H',self.ram,offset)[0]
                     active |= bool(flags&1)
-                    if struct.unpack_from('<I',self.ram,offset+24)[0]:loops.append(struct.unpack_from('<h',self.ram,offset+32)[0])
+                    if flags&1 and struct.unpack_from('<I',self.ram,offset+24)[0]:loops.append(struct.unpack_from('<h',self.ram,offset+32)[0])
                 if loops and min(loops)>=1 and loop_start is None:loop_start=(tick+1)*44100//240
                 if loops and min(loops)>=2:
                     loop_end=(tick+1)*44100//240
                     break
-                quiet_ticks = quiet_ticks+1 if not active and not any(samples) else 0
+                # Integer reverb can retain a few PCM units of DC after every
+                # original sequence track ends. That numerical floor must not
+                # turn finite cues into a five-minute failed conversion.
+                quiet_ticks = quiet_ticks+1 if not active and max(map(abs,samples),default=0)<=4 else 0
                 if quiet_ticks>=24:break
             else:raise ValueError(f'Audio {kind}/{identifier} did not finish or reach two loop boundaries.')
             frames = output.getnframes()

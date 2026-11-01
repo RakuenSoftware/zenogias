@@ -130,6 +130,47 @@ class FieldEventCompiler:
             elif op in (0x60, 0x64, 0xab):
                 length = 1
                 command('camera.capture', dict(target=op != 0x64, position=op != 0x60))
+            elif op in (0x52,0x53):
+                length = 2 if op==0x52 else 4
+                target = self.code[pc+1]
+                target = self.actor if target==0xfb else 1 if target==0xff else target
+                args = dict(actor=str(self.actor),target=str(target))
+                if op==0x53:args['ticks'] = immediate(2)
+                command('actor.follow',args,True)
+            elif op in (0x6d,0x6e):
+                length = 8
+                path = ['presentation','oscillation']
+                set_value(path,dict(origin=dict(x=0,y=0,z=0),pitch=0,heading=0,distance=0,point={}))
+                flags = self.code[pc+7]
+                for offset,name,mask,scale in [(3,'heading',0x40,math.tau/4096),(5,'distance',0x20,1)]:
+                    if flags&mask:set_value(path+[name],struct.unpack_from('<h',self.code,pc+offset)[0]*scale)
+                    else:effects.append(dict(op='copy',path=path+[name],value_path=variable(self.word(pc+offset)),scale=scale))
+                effects.append(dict(op='orbit',path=path+['point'],origin_path=path+['origin'],heading_path=path+['heading'],pitch_path=path+['pitch'],distance_path=path+['distance']))
+                effects.append(dict(op='copy',path=variable(self.word(pc+1)),value_path=path+['point','z' if op==0x6d else 'x'],rounding='floor'))
+            elif op in (0x76,0x77):
+                length = 1
+                effects.append(dict(op='set',path=['scene_flags'],value=0x8000 if op==0x77 else 0))
+            elif op==0x56:
+                length = 10
+                command('worldmap.enter',dict(return_field=self.word(pc+1),position=self.word(pc+3),yaw=self.word(pc+5),mode=self.word(pc+7)),True)
+                terminal = True
+            elif op==0x44:
+                length = 5
+                args = dict(actor=str(self.actor),ticks=immediate(3))
+                if self.word(pc+1)&0x8000:args['radians'] = immediate(1)*math.tau/4096;command('actor.walk_heading',args,True)
+                else:commands.append(dict(type='actor.walk_heading',args=dict(**args,angle_scale=math.tau/4096),args_from=dict(radians=variable(self.word(pc+1))),**{'await':True}));wait=True
+            elif op==0xfe and ex==2:
+                length = 5
+                actor = self.code[pc+2]
+                actor = self.actor if actor==0xfb else 1 if actor==0xff else actor
+                command('actor.in_view',dict(actor=str(actor),rectangle=[33,33,255,159],viewport=[320,224]),True)
+                waiting = key+'.waiting'
+                edge = dict(automatic=True,commands=commands,to=waiting,source=dict(field=self.field,actor=self.actor,pc=pc,bytes=self.code[pc:pc+length].hex()))
+                self.nodes[key] = dict(transitions=[edge])
+                targets = [(pc+length,dict(scope='facts',path=['visible'],value=True)),(self.word(pc+3),{})]
+                self.nodes[waiting] = dict(transitions=[dict(action='event.complete',when={'all':[dict(scope='facts',path=['command_id'],value_path=['_event_pending',self.id]),condition]},to=self.node_name(target,stack)) for target,condition in targets])
+                queue.extend((target,stack) for target,condition in targets)
+                continue
             elif op==0x5b:
                 # Source execution remains parked at this instruction. A native
                 # quiescent node preserves the invocation without manufacturing
@@ -311,14 +352,15 @@ class FieldEventCompiler:
                 actor = self.code[pc+1]
                 actor = self.actor if actor == 0xfb else 1 if actor == 0xff else actor
                 command('actor.face_actor',dict(actor=str(self.actor),target=str(actor)))
-            elif op == 0x4a:
-                length = 6
+            elif op in (0x4a,0x4b):
+                length = 6 if op==0x4a else 8
                 flags = self.code[pc+5]
                 destination = ['entities',str(self.actor),'destination']
                 for axis,offset,mask in [('x',1,0x80),('z',3,0x40)]:
                     if flags & mask:set_value(destination+[axis],struct.unpack_from('<h',self.code,pc+offset)[0]/64)
                     else:effects.append(dict(op='copy',path=destination+[axis],value_path=variable(self.word(pc+offset)),scale=1/64))
                 commands.append(dict(type='actor.move',args=dict(actor=str(self.actor)),args_from=dict(destination=destination),**{'await':True}))
+                if op==0x4b:commands[-1]['args']['max_ticks'] = immediate(6)
                 wait = True
             elif op in (0x14,0x15):
                 length = 1
@@ -372,9 +414,18 @@ class FieldEventCompiler:
             elif op == 0xfe and ex == 0x47:
                 length = 4
                 command('actor.turn_rate',dict(actor=str(self.actor),radians_per_tick=immediate(2)*math.tau/4096))
-            elif op == 0xb7:
+            elif op in (0xb7,0xb8):
                 length = 1
-                command('camera.height_check',dict(enabled=False))
+                command('camera.height_check',dict(enabled=op==0xb8))
+            elif op==0xdb:
+                length = 5
+                args = dict(actor=str(self.actor),index=immediate(1))
+                if self.word(pc+3)&0x8000:args['value'] = min(4095,immediate(3))/4096;command('actor.deformation',args)
+                else:commands.append(dict(type='actor.deformation',args=dict(**args,divisor=4096),args_from=dict(value=variable(self.word(pc+3)))))
+            elif op==0x2e:
+                length = 3
+                command('actor.heading',dict(actor=str(self.actor)),True)
+                completion_mutations.append(dict(op='copy',path=variable(self.word(pc+1)),scope='facts',value_path=['sector']))
             elif op in (0xc9,0xcb,0x0a,0xcc):
                 length = 4
                 index = self.code[pc+1]
@@ -588,7 +639,7 @@ class FieldEventCompiler:
                 if mode==15:
                     length = 2
                     command('actor.ground',dict(actor=str(self.actor)))
-                elif mode==0 and self.code[pc+11:pc+13]==bytes.fromhex('578f'):
+                elif mode in (0,0x80) and self.code[pc+11:pc+13]==bytes.fromhex('578f'):
                     length = 13
                     flags = self.code[pc+10]
                     path = ['entities',str(self.actor),'destination']
@@ -596,6 +647,7 @@ class FieldEventCompiler:
                         if flags&mask:set_value(path+[name],struct.unpack_from('<h',self.code,pc+offset)[0]*scale)
                         else:effects.append(dict(op='copy',path=path+[name],value_path=variable(self.word(pc+offset)),scale=scale))
                     commands.append(dict(type='actor.jump',args=dict(actor=str(self.actor),gravity=8192/(65536*64)),args_from=dict(destination=path,ticks=path+['ticks']),**{'await':True}))
+                    if mode==0x80:commands[-1]['args']['ground_layer'] = self.word(pc+6) if flags&0x20 else 0
                     wait = True
                 else:raise ValueError(f'Unjoined ballistic movement at {pc:#x}')
             elif op == 0xfe and ex==0x4e:
@@ -614,7 +666,7 @@ class FieldEventCompiler:
                 command('music.play',dict(asset=str(immediate(1))))
             elif op in (0x79,0x7a):
                 length = 1
-                command('party.restore',dict(resource='hp' if op==0x79 else 'ep'))
+                set_value(['party_restoration','hp' if op==0x79 else 'ep'],True)
             elif op == 0x9a:
                 length = 6 if immediate(1)==0 else 3
                 command('camera.follow',dict(actor='1',ticks=immediate(1)))
@@ -655,6 +707,7 @@ class FieldEventCompiler:
             elif op == 0x9c:
                 length = 1
                 command('dialogue.wait', dict(actor=str(self.actor)), True)
+                completion_mutations.append(dict(op='copy',path=variable(0x14),scope='facts',value_path=['choice']))
             elif op == 0xfe and ex in (0x0d, 0x0e, 0x54, 0x8e):
                 length = {0x0d: 4, 0x0e: 6, 0x54: 2, 0x8e: 6}[ex]
                 if ex == 0x0d:
@@ -942,7 +995,14 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     for actor in range(actor_count):
         x, y, z = struct.unpack_from('<3h', bundle, 0x190 + actor * 16 + 8)
         entities[str(actor)] = dict(initialized=False,enabled=True,update_tick=-1,position=dict(x=x/64,y=-y/64,z=z/64),destination=dict(x=0,z=0),dialogue_style=dict(x=16,y=136,width=288,height=4,flags=0))
-    return dict(schema=1,catalog=catalog,actions={'field.enter':{},'field.tick':dict(effects=[dict(op='copy',path=['entities',str(actor),'position'],scope='facts',value_path=['positions',str(actor)]) for actor in range(actor_count)]),'input.buttons':dict(effects=[dict(op='copy',path=['input','buttons'],scope='facts',value_path=['buttons'])])},configuration=dict(transition_budget=16384,journal_lifecycle=False),
-                world=dict(initialized_count=0,request_order=0,random_seed=0,vars={**variables,**({'0':initial_progress} if initial_progress is not None else {})}, party=[0] if party is None else party, available_party=[0], mounted={str(i):False for i in range(11)},assigned_gears={str(i):-1 for i in range(11)}, inventory={str(i):0 for i in range(512)}, gold=0, entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
+    actions = {'field.enter':{},'field.tick':dict(effects=[dict(op='copy',path=['entities',str(actor),'position'],scope='facts',value_path=['positions',str(actor)]) for actor in range(actor_count)]),'input.buttons':dict(effects=[dict(op='copy',path=['input','buttons'],scope='facts',value_path=['buttons'])])}
+    interactions = {}
+    for actor,slot in visited:
+        if slot not in (2,3) or not struct.unpack_from('<H',script,0x84+actor*64+slot*2)[0]:continue
+        name = f'{actor}.{slot}'
+        interactions.setdefault(str(actor),{})['interact' if slot==2 else 'contact'] = True
+        actions[f'field.interact.{actor}.{slot}'] = dict(when={'all':[dict(path=['entities',str(actor),'enabled'],value=True),dict(path=['requests',name,'requested'],value_path=['requests',name,'completed'])]},effects=[dict(op='add',path=['request_order'],value=1),dict(op='copy',path=['requests',name,'order'],value_path=['request_order']),dict(op='set',path=['requests',name,'priority'],value=0),dict(op='add',path=['requests',name,'requested'],value=1)])
+    return dict(schema=1,catalog=catalog,actions=actions,interactions=interactions,configuration=dict(transition_budget=16384,journal_lifecycle=False),
+                world=dict(initialized_count=0,request_order=0,random_seed=0,vars={**variables,**({'0':initial_progress} if initial_progress is not None else {})}, party=[0] if party is None else party, available_party=[0],party_restoration=dict(hp=True,ep=True), mounted={str(i):False for i in range(11)},assigned_gears={str(i):-1 for i in range(11)}, inventory={str(i):0 for i in range(512)}, gold=0, entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0)),
                 source=dict(field=field, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest()), errors=errors)

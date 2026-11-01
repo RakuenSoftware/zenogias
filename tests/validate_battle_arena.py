@@ -8,10 +8,14 @@ import math
 from pathlib import Path
 import sys
 import tempfile
+import struct
+import subprocess
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.battle_assets import BattleAssetImporter
 from asset_pipeline.xenogears_disc import XenogearsDisc
+from asset_pipeline.rig_assets import RigAssetImporter
+from asset_pipeline.gear_events import GearEventCompiler
 
 
 def main():
@@ -34,6 +38,29 @@ def main():
                     assert all(math.isfinite(axis) for vertex in group['vertices'] for axis in vertex)
                     assert not group['texture'] or group['texture'] in document['textures']
         assert all((Path(temporary)/name).is_file() for name in document['textures'].values())
+        assets = importer.install(Path(temporary)/'installed')
+        assert all('rig.'+name in assets for name in ('battle-weltall','battle-enemy0','battle-enemy2'))
+        for name,clip in [('battle-weltall','bank2_pose64'),('battle-enemy2','bank220_pose64'),('battle-enemy2','bank226_pose69')]:
+            definition = json.loads((Path(temporary)/'installed'/assets['rig.'+name+'.definition']['file']).read_text())
+            assert clip in definition['plans'],clip
+        installed = json.loads((Path(temporary)/'installed'/assets['battle.2.1']['file']).read_text())
+        assert [entity['id'] for entity in installed['combatants']]==[0,3,4,5,6,7]
+        enemies = disc.file(disc.dirs[13]+19)
+        control,model = struct.unpack_from('<2I',enemies,8+2*12)
+        rig = RigAssetImporter(disc,'battle-enemy2',model_data=enemies[model:],animation_data=enemies[control:],poses_only=True,auxiliary_data={bank:disc.file(disc.dirs[42]+bank-2) for bank in (220,226)})
+        for action in (22,26,29,30,85):
+            program = GearEventCompiler(rig,action,4,226 if action==85 else None).compile()
+        # Exact record boundaries from the attacks used by the opening; this
+        # checks conversion input only, not completed effect playback.
+        for bank,indices in ((2,(64,65,67,68)),(220,(64,)),(226,(69,))):
+            poses=RigAssetImporter.parts(RigAssetImporter.parts(RigAssetImporter.parts(disc.file(disc.dirs[42]+bank-2))[0])[0])
+            for index in indices:
+                effects=GearEventCompiler.pose_events(poses[index-64])
+                assert all(effect['type'] in (1,5,7,8) for effect in effects)
+                assert bool(effects)==(index!=69)
+        (Path(temporary)/'installed'/'gear4-action85.json').write_text(json.dumps(program))
+        result = subprocess.run(['godot','--headless','--audio-driver','Dummy','--path','.', '--script','tests/validate_gear_action.gd','--','--content='+str(Path(temporary)/'installed')],cwd=Path(__file__).resolve().parents[1],capture_output=True,text=True,check=True,timeout=60)
+        assert 'XENO_GEAR_ACTION_PASS' in result.stdout and 'SCRIPT ERROR' not in result.stderr,result.stdout+result.stderr
     print('XENO_BATTLE_ARENA_PASS: original environment, authored placements, native geometry/textures; cinematic not implemented')
 
 

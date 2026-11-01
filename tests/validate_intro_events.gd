@@ -41,7 +41,7 @@ func run() -> void:
                     if not actor.initialized:push_error("An intro actor was skipped");quit(1);return
                 print("XENO_INTRO_EVENTS_PASS: 14 actor initializers, script requests, seven dialogues, native camera commands, logical waits and original Field2 handoff")
                 quit();return
-            result = runtime.complete_command(state,command.id)
+            result = runtime.complete_command(state,command.id,{"choice":0} if command.type=="dialogue.wait" else {})
             if not result.ok:push_error(result.error);quit(1);return
             state = result.state
     push_error("Opening text did not reach its original battle-field handoff")

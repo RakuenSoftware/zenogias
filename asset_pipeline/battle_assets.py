@@ -11,6 +11,44 @@ from .rig_assets import RigAssetImporter
 
 
 class BattleAssetImporter(RigAssetImporter):
+    def install(self,destination):
+        """Install native arena/rig resources; event playback is a separate layer."""
+        if (self.field,self.battle)!=(2,1):raise ValueError('Only the verified opening battle resources are enabled.')
+        import tempfile
+        destination = Path(destination)
+        destination.mkdir(parents=True,exist_ok=True)
+        assets = {}
+        with tempfile.TemporaryDirectory(prefix='xeno-battle-') as temporary:
+            temporary = Path(temporary)
+            document = self.export(temporary)
+            for name,filename in list(document['textures'].items()):
+                raw = (temporary/filename).read_bytes()
+                installed = f'battle-{self.field}-{self.battle}-{filename}'
+                (destination/installed).write_bytes(raw)
+                key = f'graphics/battle.{self.field}.{self.battle}.{name}'
+                assets[key] = dict(file=installed,sha256=hashlib.sha256(raw).hexdigest())
+                document['textures'][name] = key
+            enemy = self.disc.file(self.disc.dirs[13]+self.configuration[0]*2+1)
+            definitions = [('battle-weltall',self.disc.file(self.disc.dirs[41]),self.disc.file(self.disc.dirs[41]+1),(2,))]
+            for index,auxiliary in ((0,()),(2,(220,226))):
+                control,model = struct.unpack_from('<2I',enemy,8+index*12)
+                definitions.append((f'battle-enemy{index}',enemy[model:],enemy[control:],auxiliary))
+            for identifier,model,control,auxiliary in definitions:
+                extra = {index:self.disc.file(self.disc.dirs[42]+index-2) for index in auxiliary}
+                assets.update(RigAssetImporter(self.disc,identifier,model_data=model,animation_data=control,poses_only=True,auxiliary_data=extra).install(destination))
+            document['combatants'] = []
+            for slot in (0,3,4,5,6,7):
+                position_slot = 0 if slot==0 else self.configuration[24+slot-3]&127
+                x,z = struct.unpack_from('<2h',self.config,0x100+position_slot*8+(0 if slot==0 else 4))
+                rig = 'battle-weltall' if slot==0 else f'battle-enemy{self.configuration[slot+5]&127}'
+                document['combatants'].append(dict(id=slot,rig=rig,position=[x/64,0,z/64]))
+                document['objects'].append(dict(id=slot,model=-1,position=[x/64,0,z/64],sprite=True))
+            filename = f'battle-{self.field}-{self.battle}.json'
+            raw = (json.dumps(document,separators=(',',':'))+'\n').encode()
+            (destination/filename).write_bytes(raw)
+            assets[f'battle.{self.field}.{self.battle}'] = dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=document['source'])
+        return assets
+
     def __init__(self,disc,field=2,battle=1):
         self.disc,self.field,self.battle = disc,field,battle
         bundle = disc.field(field)

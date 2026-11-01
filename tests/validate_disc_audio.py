@@ -1,10 +1,12 @@
 """Optional owned-disc integration check; creates no repository game content."""
 import json
+import array
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
+import wave
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.audio_assets import AudioAssetImporter
@@ -16,15 +18,26 @@ if __name__=='__main__':
     started = time.monotonic()
     with XenogearsDisc(sys.argv[1]) as disc,tempfile.TemporaryDirectory(prefix='xeno-audio-check-') as folder:
         folder = Path(folder)
-        assets = AudioAssetImporter.install(disc,folder,[('sound',8),('sound',54),('music',0),('music',41)])
+        assets = AudioAssetImporter.install(disc,folder,[('sound',8),('sound',54),('music',0),('music',41),('music',12)])
         for key,record in assets.items():
             probe = json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-show_format','-of','json',str(folder/record['file'])]))
             stream = probe['streams'][0]
             assert stream['codec_name']=='vorbis' and stream['channels']==2 and int(stream['sample_rate'])==44100,key
             assert abs(float(probe['format']['duration'])-record['frames']/44100)<0.002,key
-            if key=='sound/8':assert record['loop_start'] is None
+            if key in ('sound/8','music/12'):assert record['loop_start'] is None
             else:assert 0<record['loop_start']<record['frames'],key
+            if key=='music/12':assert 1<record['frames']/44100<20,'Finite reverb tail must not cause an endless conversion'
         with AudioAssetImporter(disc) as converter:converter.render('sound',8,folder/'first.wav')
         with AudioAssetImporter(disc) as converter:converter.render('sound',8,folder/'second.wav')
         assert (folder/'first.wav').read_bytes()==(folder/'second.wav').read_bytes(),'Independent DSP/driver instances must render deterministically'
+        # Weltall's opening attack uses the auxiliary sequence's own ID, not
+        # the field's effect table. Validate real non-silent, distinct effects.
+        for number in (1,2):
+            with AudioAssetImporter(disc) as converter:
+                record=converter.render('gear_sound',2*256+number,folder/f'gear-{number}.wav')
+            assert record['loop_start'] is None and record['frames']<44100*10
+            with wave.open(str(folder/f'gear-{number}.wav')) as audio:
+                samples=array.array('h',audio.readframes(audio.getnframes()))
+            assert max(map(abs,samples))>1000,'A Gear effect resolved to silence'
+        assert (folder/'gear-1.wav').read_bytes()!=(folder/'gear-2.wav').read_bytes()
     print(f'XENO_DISC_AUDIO_PASS: finite effect, looping ambience, two scores, Ogg timing and isolated deterministic conversion ({time.monotonic()-started:.2f}s)')

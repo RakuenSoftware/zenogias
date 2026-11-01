@@ -27,6 +27,7 @@ class FieldAssetImporter:
         from .field_events import compile_disc_field
         from .text import DialogueFontImporter
         from .rig_assets import RigAssetImporter
+        from .battle_assets import BattleAssetImporter
         from .audio_assets import AudioAssetImporter
         destination = Path(destination)
         destination.mkdir(parents=True, exist_ok=True)
@@ -64,7 +65,8 @@ class FieldAssetImporter:
             painting = CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+60-2))
             assets.update(painting.install(destination,'special-60'))
             for resource in (0,29):assets.update(RigAssetImporter(disc,resource).install(destination))
-            programs = [compile_disc_field(disc,4),compile_disc_field(disc,2,initial_progress=3,party=[0],reachable_only=True)]
+            assets.update(BattleAssetImporter(disc,2,1).install(destination))
+            programs = [compile_disc_field(disc,4)]+[compile_disc_field(disc,field,initial_progress=progress,party=[0],reachable_only=True) for field,progress in [(2,3),(14,3),(13,6),(13,7),(1,6),(1,7)]]
             for program in programs:
                 field,progress = program['source']['field'],program['source']['initial_progress']
                 suffix = '' if progress is None else f'.{progress}'
@@ -169,6 +171,16 @@ class FieldAssetImporter:
             flags, vertices_count, primitives_count, mesh_count = struct.unpack_from('<4H', data, header)
             vertices_offset, normals_offset, mesh_offset, commands_offset = struct.unpack_from('<4I', data, header + 8)
             vertices = [struct.unpack_from('<3h', data, vertices_offset + i * 8) for i in range(vertices_count)]
+            morphs = []
+            dynamic = struct.unpack_from('<I',data,header+0x1c)[0]
+            if dynamic:
+                for shape in range(struct.unpack_from('<I',data,dynamic)[0]):
+                    amount,offset,_ = struct.unpack_from('<3I',data,dynamic+4+shape*12)
+                    values = [[0,0,0] for _ in vertices]
+                    for entry in range(amount):
+                        x,y,z,index = struct.unpack_from('<3hH',data,offset+entry*8)
+                        values[index] = [x/64,-y/64,z/64]
+                    morphs.append(values)
             groups = {}
             mp, dp, remaining, tpage, clut = mesh_offset, commands_offset, 0, 0, 0
             parsed = 0
@@ -206,13 +218,14 @@ class FieldAssetImporter:
                         dp += 4
                 texture = self.texture(tpage, clut) if textured else ''
                 color = [1, 1, 1, 1] if textured else [(command >> s & 255) / 255 for s in (0, 8, 16)] + [1]
-                group = groups.setdefault(texture, dict(texture=texture, vertices=[], uv=[], colors=[]))
+                group = groups.setdefault(texture, dict(texture=texture, vertices=[], uv=[], colors=[],morphs=[[] for _ in morphs]))
                 order = (0, 1, 2, 3, 2, 1) if quad else (0, 1, 2)
                 for corner in order:
                     x, y, z = vertices[indices[corner]]
                     group['vertices'].append([x / 64, -y / 64, z / 64])
                     group['uv'].append([uv[corner][0] / 256, uv[corner][1] / 256])
                     group['colors'].append(color)
+                    for shape,values in enumerate(morphs):group['morphs'][shape].append(values[indices[corner]])
             if parsed != primitives_count:
                 raise ValueError('Field primitive count mismatch.')
             blocks.append(dict(groups=list(groups.values()), flags=flags))

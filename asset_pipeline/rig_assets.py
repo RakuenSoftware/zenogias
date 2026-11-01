@@ -53,15 +53,24 @@ class RigAssetImporter(FieldAssetImporter):
     def parts(data):
         count = struct.unpack_from('<I',data)[0]
         if not 0<count<256:raise ValueError('Invalid Gear resource container.')
-        offsets = list(struct.unpack_from(f'<{count}I',data,4))+[len(data)]
-        if offsets[0]<4+count*4 or offsets!=sorted(offsets):raise ValueError('Invalid Gear resource offsets.')
-        return [data[offsets[i]:offsets[i+1]] for i in range(count)]
+        offsets = list(struct.unpack_from(f'<{count}I',data,4))
+        if any(offset and not 4+count*4<=offset<=len(data) for offset in offsets):raise ValueError('Invalid Gear resource offsets.')
+        nonnull = [offset for offset in offsets if offset]
+        if nonnull!=sorted(nonnull):raise ValueError('Invalid Gear resource offsets.')
+        # Battle tables contain null animation slots. Repeated offsets retain
+        # the empty slot preceding the next resource, as in field pose tables.
+        return [data[offset:next((end for end in offsets[index+1:] if end),len(data))] if offset else b'' for index,offset in enumerate(offsets)]
 
-    def __init__(self,disc,resource):
+    def __init__(self,disc,resource,*,model_data=None,animation_data=None,poses_only=False,auxiliary_data=None):
         self.disc,self.resource = disc,resource
-        self.data1 = self.parts(disc.file(disc.dirs[4]+0x6bb+resource*2-2))
-        self.data2 = self.parts(disc.file(disc.dirs[4]+0x6ba+resource*2-2))
+        if (model_data is None)!=(animation_data is None):raise ValueError('Both native rig source resources are required.')
+        self.data1 = self.parts(disc.file(disc.dirs[4]+0x6bb+resource*2-2) if model_data is None else model_data)
+        self.data2 = self.parts(disc.file(disc.dirs[4]+0x6ba+resource*2-2) if animation_data is None else animation_data)
+        self.poses_only = poses_only
+        self.auxiliary_data = auxiliary_data or {}
         config = self.parts(self.data1[3])[0]
+        self.default_pose = config[10]&127
+        self.default_pose_dynamic = bool(config[10]&128)
         self.scale = struct.unpack_from('<h',config,8)[0]/4096
         self.relocate = not bool(struct.unpack_from('<H',config,12)[0]&4)
         self.vram = [0]*(512*1024)
@@ -220,7 +229,7 @@ class RigAssetImporter(FieldAssetImporter):
         # The opening first binds a static Gear, then replaces it with Weltall.
         # Resource 29 has three programs; the opening also requests its pose-2
         # transition. Later Weltall clips belong to the replacement resource.
-        for identifier in ((0,2) if self.resource==29 else (0,2,3)):
+        for identifier in ([] if self.poses_only else ((0,2) if self.resource==29 else (0,2,3))):
             code = animation[identifier+1]
             pc,visibility,r,p = 0,{},np.asarray(base_r),np.asarray(base_p)
             clips,loop = [],False
@@ -263,6 +272,29 @@ class RigAssetImporter(FieldAssetImporter):
                 self.animation(name,[(r,p)],visibility)
                 clips.append(name)
             plans[str(identifier)] = dict(clips=clips,loop=loop)
+        if self.poses_only:
+            for index,data in enumerate(poses):
+                if not data:continue
+                loop = index==self.default_pose
+                samples = self.keyframes(data,base_r,base_p,loop)
+                name = 'pose_'+str(index)
+                self.animation(name,samples)
+                plans[name] = dict(clips=[name],loop=loop)
+                hold = 'frame_'+str(index)
+                self.animation(hold,[samples[0],samples[0]])
+                plans[hold] = dict(clips=[hold],loop=True)
+            plans['0'] = dict(clips=['pose_'+str(self.default_pose)],loop=True)
+            for bank,resource in self.auxiliary_data.items():
+                extra = self.parts(self.parts(self.parts(resource)[0])[0])
+                for index,data in enumerate(extra):
+                    if not data:continue
+                    name = f'bank{bank}_pose{64+index}'
+                    self.animation(name,self.keyframes(data,base_r,base_p,False))
+                    plans[name] = dict(clips=[name],loop=False)
+                    hold = f'bank{bank}_frame{64+index}'
+                    first = self.keyframes(data,base_r,base_p,False)[0]
+                    self.animation(hold,[first,first])
+                    plans[hold] = dict(clips=[hold],loop=True)
         self.native['extras'] = dict(animation_plans=plans,source_resource=self.resource)
         self.native['buffers'] = [dict(uri='rig.bin',byteLength=len(self.binary))]
         (destination/'rig.bin').write_bytes(self.binary)

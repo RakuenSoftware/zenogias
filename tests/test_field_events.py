@@ -11,6 +11,19 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_unbounded_follow_has_no_invalid_negative_tick_count(self):
+        flow = FieldEventCompiler(bundle(bytes.fromhex('52 fb 00')),field=1).compile()['flow']
+        command = flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command['args'],dict(actor='0',target='0'))
+        self.assertTrue(command['await'])
+
+    def test_view_branch_reads_actor_before_the_branch_address(self):
+        flow = FieldEventCompiler(bundle(bytes.fromhex('fe 02 fb 06 00 00 00')),field=1).compile()['flow']
+        command = flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command['args']['actor'],'0')
+        branches = flow['nodes']['pc.0000.waiting']['transitions']
+        self.assertEqual([edge['to'] for edge in branches],['pc.0005','pc.0006'])
+
     def test_parked_invocation_does_not_end_or_publish_frame_timers(self):
         flow = FieldEventCompiler(bundle(bytes.fromhex('5b ff')),field=4).compile()['flow']
         edge = flow['nodes']['pc.0000']['transitions'][0]
