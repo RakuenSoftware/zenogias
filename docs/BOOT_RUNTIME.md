@@ -59,6 +59,18 @@ That battle cinematic is not implemented yet, and the route through the painting
 and house scenes to playable Lahan remains unfinished. Field1 geometry is not
 evidence that village gameplay works. Unsupported commands report an error.
 
+The opening camera is hidden until its first native update. This avoids exposing
+the default camera inside the terrain while the actor initializers are running.
+`validate_nightmare.gd` exercises the actual scene/audio adapter through the
+village shots and confirms the explicit unfinished battle boundary; its expected
+`battle.play ... Unavailable` diagnostic is not a successful battle test.
+
+`BattleAssetImporter` separately converts the opening battle arena's environment
+geometry, original bone placements and billboard materials. It is not installed
+as a playable battle: Gear action/choreography conversion is still incomplete.
+Run `.venv/bin/python tests/validate_battle_arena.py /path/to/disc1.bin` for that
+owned-disc environment check. No extracted environment data is committed.
+
 Audio conversion reads the verified US executable from the supplied disc and
 runs its sound subsystem in an offline Unicorn MIPS sandbox at 240 Hz. The DSP
 uses Noah's separately credited BSD-3-Clause SPU component. It renders original
@@ -175,6 +187,7 @@ movement independently of the unfinished New Game scene chain:
 
 ```sh
 godot --headless --audio-driver Dummy --path . --script tests/validate_intro_events.gd
+godot --headless --audio-driver Dummy --path . --script tests/validate_nightmare.gd -- --installation=/path/to/local/installation/
 godot --headless --audio-driver Dummy --path . --script tests/validate_lahan.gd
 gamescope --backend headless -w 1280 -h 720 -W 1280 -H 720 -- godot --audio-driver Dummy --path . --resolution 1280x720 --script tests/validate_lahan.gd -- --output=.cache/lahan-captures
 ```
