@@ -1,6 +1,6 @@
 extends SceneTree
-## Integration check beginning AFTER the unfinished opening battle. Walks the
-## authored room/stair/door route through shared field movement and events.
+## New Game through the prologue, real opening battle and authored room/stair/
+## door route. Every scene uses the game's native event/presentation adapter.
 var output := ""
 func _initialize()->void:call_deferred("run")
 func run()->void:
@@ -14,18 +14,60 @@ func run()->void:
   if argument.begins_with("--output="):output=argument.trim_prefix("--output=")
  assets.reload_assets()
  assert(assets.failure.is_empty(),assets.failure)
- loop.state={"world":{"vars":{"0":3}}}
- loop.change_field(14)
+ loop.return_to_title()
+ var selected:=false
+ for tick in 200:
+  if paused:await process_frame;continue
+  if not loop.active_movie.is_empty():loop.movie_finished()
+  elif not loop.menu_command().is_empty() and current_scene!=null and current_scene.has_node("Frame/Aspect/Content/Menu/NewGame"):
+   current_scene.get_node("Frame/Aspect/Content/Menu/NewGame").pressed.emit()
+   selected=true
+   break
+  if tick%16<2:Input.action_press("ui_accept")
+  else:Input.action_release("ui_accept")
+  loop._physics_process(1.0/60.0)
+  await process_frame
+ assert(selected and loop.active_movie.is_empty(),"The actual New Game menu path did not enter the prologue")
  for f in 4:await process_frame
  Input.action_press("ui_accept")
  var routed:Dictionary={}
  var points:Array=[]
  var field_id:int=-1
- for tick in 2600:
+ var visited:Dictionary={}
+ var saw_battle:=false
+ var battle_ticks:=0
+ var last_view:=0
+ var captured_dialogue:=false
+ var visible_dialogue_ticks:=0
+ for tick in 12000:
+  if paused:await process_frame;continue
   if not loop.failure.is_empty():push_error(loop.failure);quit(1);return
   if is_instance_valid(loop.field_view):
    var field:Node3D=loop.field_view.field
+   if loop.field_view.get_instance_id()!=last_view:
+    last_view=loop.field_view.get_instance_id()
+    print("OPENING_ROUTE field=",loop.field_id," battle=",not loop.battle_request.is_empty()," tick=",tick)
+   visited[loop.field_id]=true
+   if not loop.battle_request.is_empty():
+    saw_battle=true
+    battle_ticks+=1
+    if battle_ticks in [330,1180] and not output.is_empty() and DisplayServer.get_name()!="headless":
+     await RenderingServer.frame_post_draw
+     DirAccess.make_dir_recursive_absolute(output)
+     var image:=root.get_texture().get_image()
+     image.convert(Image.FORMAT_RGBA8)
+     if root.use_hdr_2d:image.linear_to_srgb()
+     assert(image.save_png(output.path_join("battle-"+str(battle_ticks)+".png"))==OK)
    field.set_physics_process(false)
+   if not loop.battle_request.is_empty() and not field.dialogues.is_empty():
+    visible_dialogue_ticks+=1
+    for dialogue:Dictionary in field.dialogues.values():
+     assert(dialogue.panel.position.x>=0 and dialogue.panel.position.y>=0 and dialogue.panel.position.x+dialogue.panel.size.x<=320 and dialogue.panel.position.y+dialogue.panel.size.y<=224,"Battle dialog escaped its original coordinate frame")
+   if visible_dialogue_ticks>=10 and not loop.battle_request.is_empty() and not field.dialogues.is_empty() and not captured_dialogue and not output.is_empty() and DisplayServer.get_name()!="headless":
+    captured_dialogue=true
+    await RenderingServer.frame_post_draw
+    DirAccess.make_dir_recursive_absolute(output)
+    assert(root.get_texture().get_image().save_png(output.path_join("battle-dialogue.png"))==OK)
    if tick%15==0:field.advance_dialogue()
    if loop.field_id==1 and field.control_enabled:
     var before:Vector3=field.actors["1"].position
@@ -42,11 +84,12 @@ func run()->void:
      await RenderingServer.frame_post_draw
      DirAccess.make_dir_recursive_absolute(output)
      assert(root.get_texture().get_image().save_png(output.path_join("lahan-route.png"))==OK)
-    print("XENO_LAHAN_ROUTE_PASS: painting, native room movement, authored stairs, house door event, Lahan entry7 and player movement; opening battle excluded")
+    assert(saw_battle and visited.has_all([4,2,14,13,1]),"The route bypassed an original opening scene")
+    print("XENO_LAHAN_ROUTE_PASS: actual New Game, prologue, full native Gear battle, painting, native room movement, authored stairs, house door event, Lahan entry7 and player movement")
     loop.field_view=null
     await root.get_node("SceneManager").retire_rendered_node(current_scene)
     quit();return
-   if field.control_enabled and field.dialogues.is_empty() and not routed.has(loop.field_id):
+   if loop.field_id in [14,13] and field.control_enabled and field.dialogues.is_empty() and not routed.has(loop.field_id):
     field_id=loop.field_id
     var target:Vector3=Vector3(5.24,0,-0.4) if field_id==14 else field.actors["17"].position
     if field_id==13:

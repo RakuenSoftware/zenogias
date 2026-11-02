@@ -155,11 +155,19 @@ class AudioAssetImporter:
         return self.cpu.reg_read(r.UC_MIPS_REG_V0)
 
     def render(self,kind,identifier,destination,maximum_seconds=300):
-        if kind not in ('music','sound','gear_sound','gear_base_sound'):raise ValueError('Unknown audio asset family.')
+        if kind not in ('music','sound','gear_sound','gear_base_sound','battle_sound'):raise ValueError('Unknown audio asset family.')
         sound_id=identifier
         if kind=='sound':
             bank = self.disc.file(24)
             sequence = self.disc.file(self.disc.dirs[4]+0xa8-2)
+        elif kind=='battle_sound':
+            # Battle-event loader reads file4 in directory20. The disc FAT
+            # directory entry addresses file2, hence the two-file offset.
+            sequence=self.disc.file(self.disc.dirs[32]+2)
+            bank=self.disc.file(24)
+            if sequence[:4]!=b'seds' or struct.unpack_from('<H',sequence,22)[0]!=0 or bank[:4]!=b'wds ' or struct.unpack_from('<H',bank,32)[0]!=0:
+                raise ValueError('Battle sound sequence does not match the resident sample bank.')
+            sound_id|=struct.unpack_from('<H',sequence,20)[0]<<16
         elif kind=='gear_base_sound':
             from .rig_assets import RigAssetImporter
             model,sound_id=divmod(identifier,256)

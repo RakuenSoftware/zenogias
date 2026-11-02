@@ -50,7 +50,7 @@ class GearEventCompiler:
         return cls.timed_events(data,offset,count)[0]
 
     @classmethod
-    def pose_program(cls,rig,index,actor,bank=None,loop=False,*,sound_variant):
+    def pose_program(cls,rig,index,actor,bank=None,loop=False,*,sound_variant,context=None):
         """Compile pose playback and verified timed records to native flows.
 
         This is a presentation program, not a replacement for its enclosing
@@ -70,12 +70,25 @@ class GearEventCompiler:
         records=cls.pose_events(data)
         duration=struct.unpack_from('<H',data,2)[0]
         final_frame=max(1,duration if loop else duration-1)
-        if any(record['frame']>=final_frame for record in records):raise ValueError('A Gear event lies outside its pose timeline.')
+        program=cls.timeline_program(rig,records,final_frame,actor,bank,loop=loop,sound_variant=sound_variant,context=context,identifier=f'gear.{actor}.pose.{bank}.{index}')
         name=('pose_'+str(index) if bank is None else f'bank{bank}_pose{index}')+('_loop' if loop else '')
-        args=dict(actor=actor,clips=[name],loop=loop)
+        args=dict(actor=str(actor),clips=[name],loop=loop)
         motion=RigAssetImporter.root_motion(rig,data,loop)
         if motion is not None:args['root_motion']=motion
-        identifier=f'gear.{actor}.pose.{bank}.{index}'
+        program['catalog'][0]['enter_commands']=[dict(type='rig.animation',args=args)]
+        program['source']=dict(actor=str(actor),pose=index,bank=bank,loop=loop,sound_variant=sound_variant,pose_sha256=hashlib.sha256(data).hexdigest())
+        return program
+
+    @classmethod
+    def timeline_program(cls,rig,records,final_frame,actor,bank=None,*,loop=False,sound_variant,context=None,identifier):
+        """Translate an authored timed stream, including inline action streams.
+
+        Effect/reaction requests are install-time IR until the battle compiler
+        resolves their assets and concrete recipients. They never reach runtime.
+        """
+        if sound_variant!=0:raise ValueError('Untranslated Gear pose sound context.')
+        actor=str(actor)
+        if any(record['frame']>=final_frame for record in records):raise ValueError('A Gear event lies outside its pose timeline.')
         nodes={}
         requests=set()
         links=rig.data1[2]
@@ -117,6 +130,12 @@ class GearEventCompiler:
                     sounds.append(dict(type='sound.play',args=dict(asset=asset,channel=3+len(sounds),pan=0.0),args_from=dict(volume=['pose','volume'])))
                 branches.append(dict(automatic=True,when=allowed,commands=sounds,to=following))
                 if record['filter_flags']:branches.append(dict(automatic=True,when={'not':allowed},to=following))
+            elif record['type'] in (1,8) and context is not None:
+                excluded=[state for state,bit in enumerate((1,1,8,8,4,2)) if record['filter_flags']&bit]
+                allowed={'all':[dict(path=['pose','hit_type'],op='lt',value=6),{'not':dict(path=['pose','hit_type'],op='in',value=excluded)}]} if record['filter_flags'] else {}
+                command=dict(type='compiler.gear_effect' if record['type']==1 else 'compiler.gear_reaction',args=dict(actor=actor,bank=bank,record=record,context=context))
+                branches=[dict(automatic=True,when=allowed,commands=[command],to=following)]
+                if record['filter_flags']:branches.append(dict(automatic=True,when={'not':allowed},to=following))
             else:raise ValueError(f"Untranslated timed Gear pose effect type {record['type']}.")
             nodes[key]=dict(transitions=branches if branches is not None else [dict(automatic=True,commands=commands,to=following)])
         entry='record.0' if records else 'finish'
@@ -126,12 +145,14 @@ class GearEventCompiler:
         nodes['finish.waiting']=dict(transitions=[ending])
         for node in nodes.values():
             node['transitions'].insert(0,dict(automatic=True,when=dict(path=['pose','active'],value=False),cancel_wait=True,end='stopped'))
-        flow=dict(id=identifier,start_action='pose.start',repeatable=True,entry=entry,journal_transitions=False,nodes=nodes,enter_commands=[dict(type='rig.animation',args=args)],end_commands=[dict(type='rig.stop',args=dict(actor=actor))])
-        return dict(schema=1,catalog=[flow],actions={'pose.start':dict(effects=[dict(op='set',path=['pose','active'],value=True)]),'pose.stop':dict(effects=[dict(op='set',path=['pose','active'],value=False)])},world=dict(pose=dict(active=False,hit_type=0,volume=1.0)),configuration=dict(journal_lifecycle=False),audio_requests=sorted(requests),source=dict(actor=actor,pose=index,bank=bank,loop=loop,sound_variant=sound_variant,pose_sha256=hashlib.sha256(data).hexdigest()))
+        flow=dict(id=identifier,start_action='pose.start',repeatable=True,entry=entry,journal_transitions=False,nodes=nodes,end_commands=[dict(type='rig.stop',args=dict(actor=actor))])
+        return dict(schema=1,catalog=[flow],actions={'pose.start':dict(effects=[dict(op='set',path=['pose','active'],value=True)]),'pose.stop':dict(effects=[dict(op='set',path=['pose','active'],value=False)])},world=dict(pose=dict(active=False,hit_type=0,volume=1.0)),configuration=dict(journal_lifecycle=False),audio_requests=sorted(requests))
 
-    def __init__(self,rig,action,actor,bank=None,target=None):
+    def __init__(self,rig,action,actor,bank=None,target=None,*,origin=None,context=None,identity=None):
         self.rig,self.action,self.actor,self.bank = rig,action,str(actor),bank
         self.target = None if target is None else str(target)
+        self.origin = self.actor if origin is None else str(origin)
+        self.context = context or {}
         self.animation = rig.parts(rig.data2[-2])
         self.poses = rig.parts(self.animation[0])
         self.extra = None if bank is None else rig.parts(rig.parts(rig.auxiliary_data[bank])[0])
@@ -140,11 +161,20 @@ class GearEventCompiler:
         elif self.extra is not None:
             self.code = self.extra[action-0x50+1]
         else:raise ValueError('The action requires an auxiliary animation resource.')
-        self.id = f'gear.{actor}.action.{action}'
+        self.id = identity or f'gear.{actor}.action.{action}'
         self.initial_bank = bank
 
     def compile(self):
         nodes,contexts,spans,pending = {},{},{},[(0,self.initial_bank,False)]
+        extra_flows=[]
+        extra_world={}
+        audio_requests=set()
+        timelines={}
+        callback_targets={'distance':set(),'timer':set()}
+        resource=['rig_resources',self.actor]
+        context=getattr(self,'context',{})
+        origin=getattr(self,'origin',self.actor)
+        geometry=context.get('actors',{})
         def pose(index,hold=False,loop=False):
             if index>=0xfe:
                 if getattr(self.rig,'default_pose_dynamic',False):raise ValueError('Untranslated context-dependent Gear idle pose.')
@@ -163,7 +193,7 @@ class GearEventCompiler:
         while pending:
             pc,bank,wait_looping=pending.pop()
             if pc in contexts:
-                if contexts[pc][0]!=bank or (contexts[pc][1]!=wait_looping and self.code[pc] not in (0,2,3)):raise ValueError('Incompatible Gear action branch state.')
+                if contexts[pc][0]!=bank:raise ValueError('Incompatible Gear action branch state.')
                 continue
             if pc<0 or pc+2>len(self.code):raise ValueError('Invalid Gear action branch.')
             if any(start<pc<end for start,end in spans.items()):raise ValueError('Gear branch overlaps an instruction.')
@@ -175,6 +205,7 @@ class GearEventCompiler:
             commands,effects,length,blocking,terminal = [],[],2,False,False
             branches=None
             guard=None
+            completion_effects=[]
             if op in (0,2,3):terminal=True
             elif op==1:
                 length=4
@@ -208,6 +239,8 @@ class GearEventCompiler:
                 if arg:raise ValueError(f'Untranslated selective Gear track release at {pc:#x}')
                 commands.append(dict(type='rig.stop',args=dict(actor=self.actor)))
             elif op==0x0c:commands.append(dict(type='actor.motion_reset',args=dict(actor=self.actor)))
+            elif op==0x0e:commands.append(dict(type='rig.root_stop',args=dict(actor=self.actor)))
+            elif op==0x0f:commands.append(dict(type='camera.restore',args={}))
             elif op==0x10:
                 wait_looping=False
                 name,_ = pose(arg,True)
@@ -219,13 +252,29 @@ class GearEventCompiler:
                 control = struct.unpack_from('<H',self.code,pc+2)[0]
                 if control&~0x100:raise ValueError(f'Untranslated Gear animation track group at {pc:#x}')
                 name,data = pose(arg,loop=bool(control&0x100))
-                if struct.unpack_from('<h',data,18)[0]:raise ValueError(f'Untranslated timed Gear pose effects at {pc:#x}')
+                if struct.unpack_from('<h',data,18)[0] and not geometry:raise ValueError(f'Untranslated timed Gear pose effects at {pc:#x}')
                 commands.append(dict(type='rig.animation',args=dict(actor=self.actor,clips=[name],loop=bool(control&0x100))))
                 from .rig_assets import RigAssetImporter
                 motion=RigAssetImporter.root_motion(self.rig,data,bool(control&0x100))
                 if motion is not None:commands[-1]['args']['root_motion']=motion
                 wait_looping=bool(control&0x100)
                 effects.append(dict(op='set',path=['rig_resources',self.actor,'wait_mode'],value='clip'))
+                if geometry:
+                    if struct.unpack_from('<h',data,18)[0]>0:
+                        index=self.rig.default_pose if arg>=0xfe else arg
+                        timeline_bank=bank if index>=64 else None
+                        timeline_id=f'{self.id}.pose.{timeline_bank}.{index}.{int(wait_looping)}'
+                        if timeline_id not in timelines:
+                            timeline=self.pose_program(self.rig,index,self.actor,timeline_bank,wait_looping,sound_variant=0,context=dict(origin=origin,target=self.target))
+                            timeline['catalog'][0].pop('enter_commands',None)
+                            timelines[timeline_id]=timeline
+                        commands.append(dict(type='compiler.gear_timeline',args=dict(actor=self.actor,timeline=timeline_id)))
+                    else:
+                        # No authored records means the source disables its
+                        # timed stream; an empty native timer loop adds work
+                        # and can keep stale records alive after recovery.
+                        commands.append(dict(type='compiler.gear_timeline_stop',args=dict(actor=self.actor)))
+                    effects.append(dict(op='set',path=resource+['step'],value=abs(int(struct.unpack_from('<h',data,16)[0]*self.rig.scale))/64))
             elif op==0x13:
                 length = 6
                 if pc+length>len(self.code):raise ValueError('Truncated Gear pose interpolation.')
@@ -236,11 +285,12 @@ class GearEventCompiler:
                 wait_looping=False
                 commands.append(dict(type='rig.animation',args=dict(actor=self.actor,clips=[name],loop=True,blend_ticks=wait_ticks)))
                 effects.append(dict(op='set',path=['rig_resources',self.actor,'wait_mode'],value='blend'))
+                if geometry:commands.append(dict(type='compiler.gear_timeline_stop',args=dict(actor=self.actor)))
             elif op==0x21:
-                if arg:raise ValueError(f'Untranslated Gear animation wait group at {pc:#x}')
-                if wait_looping:raise ValueError('Untranslated completion wait on a looping Gear pose.')
+                if arg not in (0,0xfe):raise ValueError(f'Untranslated Gear animation wait group at {pc:#x}')
+                if wait_looping and arg==0:raise ValueError('Untranslated completion wait on a looping Gear pose.')
                 blocking = True
-                commands.append(dict(type='rig.wait',args=dict(actor=self.actor),args_from=dict(mode=['rig_resources',self.actor,'wait_mode']),**{'await':True}))
+                commands.append(dict(type='actor.turn_wait' if arg==0xfe else 'rig.wait',args=dict(actor=self.actor),args_from={} if arg==0xfe else dict(mode=['rig_resources',self.actor,'wait_mode']),**{'await':True}))
             elif op==0x24:commands.append(dict(type='actor.rig_visible',args=dict(actor=self.actor,visible=bool(arg&1))))
             elif op==0x23:
                 length=4
@@ -251,12 +301,81 @@ class GearEventCompiler:
                 if bone*4>len(links):raise ValueError('Gear visibility references an absent bone.')
                 if bone and struct.unpack_from('<h',links,(bone-1)*4)[0]>=0:
                     commands.append(dict(type='rig.part_visible',args=dict(actor=self.actor,part=f'Part{bone-1}',visible=bool(arg))))
-            elif op==0x58:
-                if arg!=0xff or self.target is None:raise ValueError(f'Untranslated Gear target interpolation at {pc:#x}')
-                effects.append(dict(op='set',path=['rig_resources',self.actor,'target'],value=self.target))
+            elif op in (0x58,0x51):
+                selected=self.target if arg==0xff else origin if arg==0xfe else self.actor if arg in (0xfd,0xf9) else str(arg)
+                if selected is None:raise ValueError('Unresolved Gear target binding.')
+                effects.append(dict(op='set',path=resource+['anchor_actor'],value=selected if op==0x58 else ''))
+                if geometry:
+                    effects.append(dict(op='copy',path=resource+['anchor'],value_path=['gear_positions' if op==0x58 else 'gear_home',selected]))
+                elif op==0x58 and arg!=0xff:raise ValueError('A Gear anchor requires its battle geometry.')
+                if op==0x58:effects.append(dict(op='set',path=resource+['target'],value=selected))
             elif op==0x43:
-                if arg>1 or self.target is None:raise ValueError(f'Untranslated Gear yaw interpolation at {pc:#x}')
-                commands.append(dict(type='actor.face_actor',args=dict(actor=self.actor,target=self.target)))
+                if not geometry:
+                    if arg>1 or self.target is None:raise ValueError(f'Untranslated Gear yaw interpolation at {pc:#x}')
+                    commands.append(dict(type='actor.face_actor',args=dict(actor=self.actor,target=self.target)))
+                else:
+                    commands.append(dict(type='actor.face_point',args=dict(actor=self.actor,ticks=arg*2 if arg>=2 else 0),args_from=dict(position=resource+['anchor'])))
+            elif op==0x39:
+                length=4
+                if pc+length>len(self.code):raise ValueError('Truncated Gear heading track.')
+                if not geometry:raise ValueError('A Gear heading track requires its battle geometry.')
+                if struct.unpack_from('<H',self.code,pc+2)[0]!=0x2040:raise ValueError('Untranslated Gear heading-track options.')
+                commands.append(dict(type='actor.face_actor',args=dict(actor=self.actor,target=self.target,ticks=arg*2)))
+            elif op==0x41:
+                length=8
+                angles=struct.unpack_from('<3h',self.code,pc+2)
+                if angles[0] or angles[2]:raise ValueError('Untranslated pitched Gear root placement.')
+                commands.append(dict(type='actor.turn',args=dict(actor=self.actor,radians=angles[1]*math.tau/4096)))
+            elif op==0x4f:
+                if not geometry or not arg:raise ValueError('Unresolved Gear destination velocity.')
+                commands.append(dict(type='actor.motion',args=dict(actor=self.actor,local=True,heading_offset=math.pi,ticks=arg*2),args_from=dict(destination=resource+['anchor'])))
+            elif op==0x4a:
+                if arg==0xfb:
+                    commands.append(dict(type='actor.position',args=dict(actor=self.actor,epsilon=1/64),args_from=dict(anchor=resource+['anchor'],radius=resource+['step'])))
+                else:
+                    selected=self.actor if arg==0xfd else origin if arg==0xfe else self.target if arg==0xff else str(arg)
+                    commands.append(dict(type='actor.position',args=dict(actor=self.actor),args_from=dict(position=['gear_home',selected])))
+            elif op in (0x54,0x57):
+                if op==0x54:
+                    length=4
+                    value=struct.unpack_from('<h',self.code,pc+2)[0]*self.rig.scale/64
+                    effects.append(dict(op='set',path=resource+['step'],value=value))
+                else:
+                    selected=self.target if arg==0xff else origin if arg==0xfe else self.actor if arg in (0xfd,0xf9) else str(arg)
+                    if selected not in geometry:raise ValueError('A Gear radius requires original battle dimensions.')
+                    effects.append(dict(op='add',path=resource+['step'],value=geometry[selected]['radius']))
+            elif op==0x53:
+                commands.append(dict(type='surface.sample',args={},args_from=dict(position=resource+['anchor']),**{'await':True}))
+                blocking=True
+                completion_effects=[dict(op='copy',path=resource+['anchor'],scope='facts',value_path=['position'])]
+            elif op==0x5c:
+                length=4
+                offset=struct.unpack_from('<h',self.code,pc+2)[0]
+                condition=dict(path=['gear_positions',self.actor],value_path=resource+['anchor'])
+                branches=[(pc+offset,condition,False),(pc+length,{'not':condition},False)]
+            elif op==0x60:
+                effects.extend([dict(op='set',path=resource+['anchor_actor'],value=''),dict(op='set',path=resource+['anchor'],value=geometry[self.actor]['center'])])
+            elif op==0x5a:
+                points=context.get('camera_points',[])
+                if arg>=len(points):raise ValueError('Unresolved original Gear camera point.')
+                effects.extend([dict(op='set',path=resource+['anchor_actor'],value=''),dict(op='set',path=resource+['anchor'],value=points[arg])])
+            elif op==0x61:
+                length=4
+                offset=struct.unpack_from('<h',self.code,pc+2)[0]
+                destination=pc+offset if geometry[self.actor].get('layout',0) else pc+length
+                branches=[(destination,{},False)]
+            elif op==0x75:
+                length=4
+                offset=struct.unpack_from('<h',self.code,pc+2)[0]
+                # Retail branches only when root yaw already equals its bound
+                # target. Native bearing query retains the dynamic condition.
+                commands.append(dict(type='actor.facing',args=dict(actor=self.actor),args_from=dict(position=resource+['anchor']),**{'await':True}))
+                blocking=True
+                completion_effects=[dict(op='copy',path=resource+['facing'],scope='facts',value_path=['facing'])]
+                # Conditional dispatch is resolved by native flow after receipt.
+                after=f'pc.{pc:04x}.facing'
+                nodes[after]=dict(transitions=[dict(automatic=True,when=dict(path=resource+['facing'],value=True),to=f'pc.{pc+offset:04x}'),dict(automatic=True,to=f'pc.{pc+length:04x}')])
+                pending.append((pc+offset,self.bank,False))
             elif op in (0x4b,0x4d):
                 length=8
                 if pc+length>len(self.code):raise ValueError('Truncated Gear translation vector.')
@@ -268,6 +387,84 @@ class GearEventCompiler:
                 # same basis while actor headings face their native target.
                 value=[vector[0]*factor,-vector[1]*factor,vector[2]*factor]
                 commands.append(dict(type='actor.motion',args=dict(actor=self.actor,local=True,heading_offset=math.pi,**{'velocity' if op==0x4b else 'acceleration':value})))
+            elif op==0x14:
+                length=4
+                packed=struct.unpack_from('<H',self.code,pc+2)[0]
+                destination=self.actor if arg==0xfd else self.target if arg==0xff else origin if arg==0xfe else str(arg)
+                if destination is None or packed&255 not in (0xfd,0xff):raise ValueError('Unresolved Gear invocation source.')
+                commands.append(dict(type='compiler.gear_request',args=dict(actor=destination,origin=origin,target=self.target,action=packed>>8,tail=arg==0xfd)))
+                terminal=arg==0xfd
+            elif op in (0x2e,0x36):
+                kind='distance' if op==0x2e else 'timer'
+                length=4 if op==0x2e else 6
+                offset=struct.unpack_from('<h',self.code,pc+2 if op==0x2e else pc+4)[0]
+                path=resource+['callbacks',kind]
+                effects=[dict(op='add',path=path+['serial'],value=1),dict(op='set',path=path+['active'],value=bool(arg)),dict(op='set',path=path+['ready'],value=0)]
+                if arg:
+                    destination=pc+offset
+                    callback_targets[kind].add(destination)
+                    pending.append((destination,self.bank,False))
+                    effects.append(dict(op='set',path=path+['destination'],value=destination))
+                    if kind=='distance':effects.append(dict(op='copy',path=path+['radius'],value_path=resource+['step']))
+                    else:effects.append(dict(op='set',path=path+['ticks'],value=max(1,struct.unpack_from('<H',self.code,pc+2)[0]*2)))
+            elif op in (0x28,0x29):
+                length=4
+                if arg!=1:raise ValueError('Untranslated Gear distance ratio.')
+                commands.append(dict(type='actor.distance_wait',args=dict(actor=self.actor,comparison='lt' if op==0x28 else 'gte',sample_period=2),args_from=dict(target=resource+['anchor_actor'],position=resource+['anchor'],radius=resource+['step']),**{'await':True}))
+                blocking=True
+            elif op==0x2f:
+                guard=dict(path=['presentation','effects_active'],value=0)
+            elif op==0x5b:
+                if arg not in (1,2):raise ValueError('Untranslated Gear queue mode.')
+                effects.append(dict(op='set',path=resource+['defer'],value=arg==1))
+            elif op==0x3d:
+                commands.append(dict(type='compiler.gear_flush_if',args=dict(actor=self.actor,action=arg)))
+            elif op==0x3f:
+                if not context.get('cinematic_without_damage_display',False):raise ValueError('Unresolved Gear damage-display profile.')
+                # Cinematic profile has no damage-display task to flush.
+            elif op==0x3e:
+                length=4
+                offset=struct.unpack_from('<h',self.code,pc+2)[0]
+                # setupMechaForEvent explicitly initializes this target's
+                # damage type to zero. The introductory scripted battle has
+                # no combat damage evaluation that changes it.
+                if not context.get('cinematic_without_damage_display',False) or arg!=4:raise ValueError('Unresolved Gear damage branch profile.')
+                branches=[(pc+length,{},False)]
+            elif op==0x35:
+                length=4
+                offset=struct.unpack_from('<h',self.code,pc+2)[0]
+                effects.append(dict(op='random',path=resource+['random_value'],seed_path=['random_seed'],maximum=32767))
+                condition=dict(path=resource+['random_value'],op='lt',value=16384)
+                branches=[(pc+offset,condition,False),(pc+length,{'not':condition},False)]
+            elif op==0x38:
+                raise ValueError('Untranslated Gear formation branch.')
+            elif op in (0x68,0x3a):
+                commands.append(dict(type='camera.frame' if op==0x68 else 'camera.restore',args={}))
+            elif op in (0x65,0x66):
+                length=8
+                mode,selector,flags,duration,height=struct.unpack_from('<4Bh',self.code,pc+2)
+                if mode or selector!=0xf9 or flags:raise ValueError('Untranslated Gear camera anchor mode.')
+                if self.target not in geometry or self.actor not in geometry:raise ValueError('A Gear camera anchor requires battle geometry.')
+                commands.append(dict(type='camera.bind',args=dict(component='target' if op==0x65 else 'eye',actor=self.actor,other_actor=self.target,height=geometry[self.actor]['height']*height/4096,ticks=max(1,duration),mode='approach' if arg&1 else 'linear')))
+            elif op==0x67:
+                length=10
+                mode,channel,flags,duration,start,finish=struct.unpack_from('<4B2h',self.code,pc+2)
+                if mode or channel>6 or flags&~0x60 or arg&~0x21:raise ValueError('Untranslated Gear camera channel mode.')
+                angular=channel<3
+                factor=math.tau/4096 if angular else context.get('camera_scale',1)/64
+                args=dict(channel=('heading','target_heading','pitch','distance','target_distance','target_height','eye_height')[channel],start=start*factor,end=finish*factor,ticks=max(1,duration),relative_start=bool(flags&0x20),relative_end=bool(flags&0x40),shortest=angular,mode='approach' if arg&1 else 'linear',quantum=factor)
+                if channel<2 and not arg&0x20:args.update(basis_actor=self.actor,basis_offset=math.pi)
+                commands.append(dict(type='camera.channel',args=args))
+            elif op==0x63:
+                length=4
+                offset=struct.unpack_from('<h',self.code,pc+2)[0]
+                destination=pc+offset
+                records,end=self.timed_events(self.code,pc+4,arg)
+                if end!=destination or destination<=pc:raise ValueError('Invalid inline Gear timed-stream boundary.')
+                timeline_id=f'{self.id}.inline.{pc}'
+                timelines[timeline_id]=self.timeline_program(self.rig,records,max([record['frame'] for record in records]+[0])+1,self.actor,bank,sound_variant=0,context=dict(origin=origin,target=self.target),identifier=timeline_id)
+                commands.append(dict(type='compiler.gear_timeline',args=dict(actor=self.actor,timeline=timeline_id)))
+                branches=[(destination,{},False)]
             elif op in (0x32,0x70):
                 length=4
                 if pc+length>len(self.code):raise ValueError('Truncated Gear branch.')
@@ -314,10 +511,49 @@ class GearEventCompiler:
             if terminal:edge['end']='complete'
             elif blocking:
                 edge['to']=key+'.waiting'
-                nodes[edge['to']] = dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',self.id]),to=next_key)])
+                nodes[edge['to']] = dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',self.id]),effects=completion_effects,to=after if op==0x75 else next_key)])
             else:edge['to']=next_key
             nodes[key]=dict(transitions=[edge])
             if not terminal:pending.append((pc+length,self.bank,wait_looping))
         if not nodes or not any(any("end" in edge for edge in node["transitions"]) for node in nodes.values()):raise ValueError('A Gear action has no verified termination.')
-        flow = dict(id=self.id,start_action='gear.play',entry='pc.0000',journal_transitions=False,nodes=nodes)
-        return dict(schema=1,catalog=[flow],actions={'gear.play':{}},world=dict(rig_resources={self.actor:dict(bank=self.initial_bank,ready=self.initial_bank is not None,target=self.target,target_snapshot=None,busy=False,wait_mode='clip')}),configuration=dict(journal_lifecycle=False),source=dict(action=self.action,actor=self.actor,target=self.target,bank=self.initial_bank,script_sha256=hashlib.sha256(self.code).hexdigest()))
+        # Interrupt redirects are native graph edges, including cancellation of
+        # any presentation barrier owned by the interrupted instruction.
+        for node in nodes.values():
+            redirects=[]
+            for kind,targets in callback_targets.items():
+                path=resource+['callbacks',kind]
+                for destination in sorted(targets):
+                    condition={'all':[dict(path=path+['ready'],op='gt',value_path=path+['consumed']),dict(path=path+['ready'],value_path=path+['serial']),dict(path=path+['destination'],value=destination)]}
+                    pending_condition=dict(path=['_event_pending',self.id],op='exists')
+                    for has_wait in (True,False):
+                        effects=[dict(op='copy',path=path+['consumed'],value_path=path+['ready'])]
+                        commands=[]
+                        if has_wait:
+                            effects.append(dict(op='copy',path=resource+['cancelled_wait'],value_path=['_event_pending',self.id]))
+                            commands.append(dict(type='presentation.cancel_wait',args={},args_from=dict(command_id=resource+['cancelled_wait'])))
+                        redirects.append(dict(automatic=True,when={'all':[condition,pending_condition if has_wait else {'not':pending_condition}]},effects=effects,commands=commands,cancel_wait=has_wait,to=f'pc.{destination:04x}'))
+            node['transitions']=redirects+node['transitions']
+        callback_instances={}
+        for kind,targets in callback_targets.items():
+            if not targets:continue
+            path=resource+['callbacks',kind]
+            identifier=self.id+'.callback.'+kind
+            own=['callback_instances',identifier]
+            callback_instances[identifier]=dict(running=0,completed=0,cancelled='')
+            if kind=='distance':
+                command=dict(type='actor.distance_wait',args=dict(actor=self.actor,comparison='lte',sample_period=2),args_from=dict(target=resource+['anchor_actor'],position=resource+['anchor'],radius=path+['radius']),**{'await':True})
+            else:command=dict(type='wait',args=dict(ticks=1),args_from=dict(ticks=path+['ticks']),**{'await':True})
+            cancelled={'any':[dict(path=path+['active'],value=False),dict(path=path+['serial'],op='ne',value_path=own+['running']),dict(path=resource+['owner'],op='ne',value=self.id)]}
+            stop=dict(automatic=True,when=cancelled,cancel_wait=True,effects=[dict(op='copy',path=own+['cancelled'],value_path=['_event_pending',identifier])],commands=[dict(type='presentation.cancel_wait',args={},args_from=dict(command_id=own+['cancelled']))],end='cancelled')
+            done=dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identifier]),effects=[dict(op='copy',path=path+['ready'],value_path=own+['running'])],end='ready')
+            extra_flows.append(dict(id=identifier,auto_start=True,repeatable=True,journal_transitions=False,entry='waiting',when={'all':[dict(path=resource+['owner'],value=self.id),dict(path=path+['active'],value=True),dict(path=path+['serial'],op='gt',value_path=own+['completed'])]},enter=[dict(op='copy',path=own+['running'],value_path=path+['serial'])],enter_commands=[command],on_end=[dict(op='copy',path=own+['completed'],value_path=own+['running'])],nodes={'waiting':dict(transitions=[stop,done])}))
+        initial_callbacks={kind:dict(serial=0,active=False,ready=0,consumed=0,destination=0,radius=0.0,ticks=1) for kind in ('distance','timer')}
+        position=geometry.get(self.actor,{}).get('position',dict(x=0,y=0,z=0))
+        target_position=geometry.get(self.target,{}).get('position',position)
+        state=dict(bank=self.initial_bank,ready=self.initial_bank is not None,target=self.target,target_snapshot=None,busy=False,wait_mode='clip',owner=self.id,anchor_actor=self.target or '',anchor=target_position,step=1/64,defer=False,random_value=0,facing=False,cancelled_wait='',callbacks=initial_callbacks)
+        enter=[dict(op='set',path=resource+['owner'],value=self.id)]
+        for kind in initial_callbacks:
+            enter.extend([dict(op='add',path=resource+['callbacks',kind,'serial'],value=1),dict(op='set',path=resource+['callbacks',kind,'active'],value=False),dict(op='set',path=resource+['callbacks',kind,'ready'],value=0)])
+        flow = dict(id=self.id,start_action='gear.play',entry='pc.0000',journal_transitions=False,enter=enter,nodes=nodes)
+        world=dict(rig_resources={self.actor:state},callback_instances=callback_instances,random_seed=0,presentation=dict(effects_active=0),gear_positions={key:value['position'] for key,value in geometry.items()},gear_home={key:value['position'] for key,value in geometry.items()})
+        return dict(schema=1,catalog=extra_flows+[flow],timelines=timelines,callback_targets={kind:sorted(targets) for kind,targets in callback_targets.items()},audio_requests=sorted(audio_requests),actions={'gear.play':{}},world=world,configuration=dict(journal_lifecycle=False,transition_budget=16384),source=dict(action=self.action,actor=self.actor,target=self.target,origin=origin,bank=self.initial_bank,script_sha256=hashlib.sha256(self.code).hexdigest()))

@@ -7,7 +7,7 @@ def messages(bundle):
     offsets = struct.unpack_from(f'<{count}H', bundle, 4)
     result = []
     punctuation = {16:' ',17:'+',18:',',19:'-',20:'.',21:'/',58:'[',59:']',60:'=',87:'!',88:'"',89:'#',90:'%',91:'&',92:"'",93:'(',94:')',95:':',96:'?'}
-    for offset in offsets:
+    for index, offset in enumerate(offsets):
         cursor, text, tokens, automatic = offset, '', [], 0
         while cursor < len(bundle):
             value = bundle[cursor]
@@ -37,7 +37,9 @@ def messages(bundle):
             elif 61 <= value <= 86:text += chr(value - 61 + 97)
             elif value in punctuation:text += punctuation[value]
             else:tokens.append(dict(type='unresolved_character', offset=len(text), value=value))
-        result.append(dict(text=text, tokens=tokens, auto_close_ticks=automatic))
+        metadata = 4+count*2+index*2
+        dimensions = dict(width=bundle[metadata],height=bundle[metadata+1]) if metadata+2<=min(offsets) else {}
+        result.append(dict(text=text, tokens=tokens, auto_close_ticks=automatic,dimensions=dimensions))
     return result
 
 class DialogueFontImporter:
@@ -75,3 +77,35 @@ class DialogueFontImporter:
         document = dict(schema=1,size=11,ascent=11,descent=1,glyphs=glyphs,texture='graphics/dialogue.font',source_sha256=hashlib.sha256(raw).hexdigest())
         (destination/'dialogue-font.json').write_text(json.dumps(document,separators=(',',':'))+'\n')
         return document
+
+
+class DialoguePortraitImporter:
+    """Disc TIM portraits; character/file mapping follows Noah (MIT)."""
+    mapping = ((0, 0), (6, 6), (17, 17), (19, 20), (21, 21), (23, 23), (24, 24), (28, 28), (27, 27), (17, 17), (25, 25), (34, 34), (35, 35), (36, 36), (37, 37), (79, 79), (82, 82), (83, 83), (26, 26), (52, 52), (81, 81), (77, 77), (78, 78), (33, 33), (41, 41), (29, 29), (43, 43), (50, 51), (42, 42), (53, 53), (56, 56), (38, 38), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (7, 7), (8, 8), (9, 9), (10, 10), (11, 11), (12, 12), (13, 13), (14, 14), (15, 15), (16, 16), (18, 18), (30, 30), (31, 31), (32, 32), (39, 39), (40, 40), (44, 44), (45, 45), (46, 46), (47, 47), (48, 48), (49, 49), (54, 54), (22, 22), (57, 57), (58, 58), (59, 59), (60, 60), (61, 61), (62, 62), (63, 63), (64, 64), (65, 65), (66, 66), (67, 67), (68, 68), (69, 69), (70, 70), (71, 71), (72, 72), (73, 73), (74, 74), (75, 75), (76, 76), (80, 80), (55, 55), (84, 84), (85, 85), (86, 86), (87, 87), (88, 88), (89, 89), (90, 90))
+
+    @classmethod
+    def install(cls, disc, destination):
+        import hashlib
+        from pathlib import Path
+        from PIL import Image
+        destination = Path(destination)
+        assets = {}
+        for index in sorted({number for pair in cls.mapping for number in pair}):
+            blob = disc.file(disc.dirs[4]+0x46+index-2)
+            magic, flags = struct.unpack_from('<2I',blob)
+            if magic!=16 or flags!=9:raise ValueError('Unrecognized 8-bit dialogue portrait TIM.')
+            size,_,_,colors,rows = struct.unpack_from('<I4H',blob,8)
+            palette = struct.unpack_from(f'<{colors*rows}H',blob,20)
+            offset=8+size
+            size,_,_,width,height=struct.unpack_from('<I4H',blob,offset)
+            if size!=12+width*height*2 or width*2!=64 or height!=64:raise ValueError('Unexpected dialogue portrait dimensions.')
+            pixels=[]
+            for value in blob[offset+12:offset+size]:
+                color=palette[value]
+                pixels.append(tuple(((color>>shift)&31)*255//31 for shift in (0,5,10))+(0 if color==0 else 255,))
+            image=Image.new('RGBA',(64,64)); image.putdata(pixels)
+            name=f'portrait-{index}.png'; image.save(destination/name)
+            assets[f'graphics/portrait.{index}']=dict(file=name,sha256=hashlib.sha256((destination/name).read_bytes()).hexdigest())
+        for character,pair in enumerate(cls.mapping):
+            for side,index in zip(('left','right'),pair):assets[f'graphics/dialogue.portrait.{character}.{side}']=assets[f'graphics/portrait.{index}'].copy()
+        return assets

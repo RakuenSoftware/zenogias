@@ -70,7 +70,7 @@ class BattleEventCompiler:
             elif op==0x1a:
                 length = 11
                 values = [immediate(offset) for offset in (1,3,5,7,9)]
-                style = dict(x=16 if not values[0] else values[0],y=136 if not values[1] else values[1],width=288 if not values[2] else values[2]*18,height=4 if not values[3] else values[3],flags=values[4])
+                style = dict(x=32767 if not values[0] else values[0],y=32767 if not values[1] else values[1],width=16 if not values[2] else values[2],height=8 if not values[3] else values[3],flags=values[4])
                 effects.append(dict(op='set',path=['presentation','dialogue_style'],value=style))
             elif op==0x1b:
                 length = 2
@@ -196,7 +196,7 @@ class BattleEventCompiler:
         cadence=dict(id='battle.cadence',auto_start=True,repeatable=True,journal_transitions=False,when=dict(path=['_event_clock'],op='gt',value_path=clock),entry='schedule',enter=enter,nodes={'schedule':dict(transitions=phases)})
         selection=dict(id='battle.invocations',auto_start=True,journal_transitions=False,entry='select',nodes={'select':dict(transitions=selectors)})
         actors={str(actor):dict(last_entry=0,selected_slot=0,selected_steps=-1,slots={str(index):dict(routine=0 if index==0 else -1,priority=7) for index in range(8)}) for actor in range(count)}
-        return dict(schema=1,catalog=[cadence,selection]+catalog,actions={'battle.enter':{},'battle.tick':{}},configuration=dict(journal_lifecycle=False,transition_budget=16384),world=dict(actors=actors,cadence=dict(tick=0,phase=-1,quotient=0,steps={str(actor):0 for actor in range(count)}),presentation=dict(dialogue_style=dict(x=16,y=136,width=288,height=4,flags=0))),source=dict(field=field,battle=battle,event=event,script_sha256=hashlib.sha256(source).hexdigest(),actor_count=count,routines=len(visited)))
+        return dict(schema=1,catalog=[cadence,selection]+catalog,actions={'battle.enter':{},'battle.tick':{}},configuration=dict(journal_lifecycle=False,transition_budget=16384),world=dict(actors=actors,cadence=dict(tick=0,phase=-1,quotient=0,steps={str(actor):0 for actor in range(count)}),presentation=dict(dialogue_style=dict(x=32767,y=32767,width=16,height=8,flags=496))),source=dict(field=field,battle=battle,event=event,script_sha256=hashlib.sha256(source).hexdigest(),actor_count=count,routines=len(visited)))
 
     @classmethod
     def from_disc(cls,disc,field=2,battle=1):

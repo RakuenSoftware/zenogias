@@ -4,8 +4,10 @@ extends SceneTree
 func _initialize()->void:call_deferred("run")
 func run()->void:
     var target_ticks:=180
+    var battle:=false
     for argument in OS.get_cmdline_user_args():
         if argument.begins_with("--ticks="):target_ticks=int(argument.trim_prefix("--ticks="))
+        if argument=="--battle":battle=true
     var loop:Node=root.get_node("TitleLoop")
     loop.paused=true
     var assets:Node=root.get_node("XenogearsAssets")
@@ -20,6 +22,14 @@ func run()->void:
     assert(is_instance_valid(loop.field_view))
     RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(),true)
     Input.action_press("ui_accept")
+    if battle:
+        var battle_deadline:=Time.get_ticks_usec()+20000000
+        while (loop.battle_request.is_empty() or not is_instance_valid(loop.field_view) or loop.paused) and Time.get_ticks_usec()<battle_deadline:
+            assert(loop.failure.is_empty(),loop.failure)
+            if is_instance_valid(loop.field_view) and not loop.field_view.field.dialogues.is_empty():loop.field_view.field.advance_dialogue()
+            await process_frame
+        assert(not loop.battle_request.is_empty() and is_instance_valid(loop.field_view) and not loop.paused,"The real nightmare did not hand off to the battle")
+    loop.runtime.diagnostics={"enabled":true}
     var samples:Array[float]=[]
     var last:int=Time.get_ticks_usec()
     var deadline:int=last+20000000
@@ -45,11 +55,12 @@ func run()->void:
                 cpu_render+=RenderingServer.viewport_get_measured_render_time_cpu(root.get_viewport_rid())
         last=now
     Input.action_release("ui_accept")
+    print("EVENT_CPU_COUNTERS: ",loop.runtime.diagnostics)
     assert(int(loop.state.world._event_clock)>=target_ticks,"Burning Lahan failed to advance the requested native ticks")
     assert(not samples.is_empty())
     samples.sort()
     var elapsed:float=(last-measured_start)/1000000.0
-    print("BURNING_LAHAN_BENCH: ",{"renderer":RenderingServer.get_current_rendering_method(),"display":DisplayServer.get_name(),"vsync":DisplayServer.window_get_vsync_mode(),"frame_cap":Engine.max_fps,"fps":samples.size()/elapsed,"median_ms":samples[samples.size()/2],"p95_ms":samples[mini(samples.size()-1,int(samples.size()*0.95))],"draw_calls":draw_calls/samples.size(),"ticks":loop.state.world._event_clock,"physics_ms":cpu_physics/samples.size()*1000,"process_ms":cpu_process/samples.size()*1000,"size":root.size,"msaa":root.msaa_3d,"scale":root.scaling_3d_scale,"render_gpu_ms":gpu_render/samples.size(),"render_cpu_ms":cpu_render/samples.size()})
+    print("OPENING_BATTLE_BENCH: " if battle else "BURNING_LAHAN_BENCH: ",{"renderer":RenderingServer.get_current_rendering_method(),"display":DisplayServer.get_name(),"vsync":DisplayServer.window_get_vsync_mode(),"frame_cap":Engine.max_fps,"fps":samples.size()/elapsed,"median_ms":samples[samples.size()/2],"p95_ms":samples[mini(samples.size()-1,int(samples.size()*0.95))],"draw_calls":draw_calls/samples.size(),"ticks":loop.state.world._event_clock,"physics_ms":cpu_physics/samples.size()*1000,"process_ms":cpu_process/samples.size()*1000,"size":root.size,"msaa":root.msaa_3d,"scale":root.scaling_3d_scale,"render_gpu_ms":gpu_render/samples.size(),"render_cpu_ms":cpu_render/samples.size()})
     loop.paused=true
     await root.get_node("SceneManager").retire_rendered_node(current_scene)
     quit()

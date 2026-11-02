@@ -18,14 +18,13 @@ class FieldAssetImporter:
     def install_intro(cls, disc, destination):
         """Install the opening/Lahan native asset set into a private generation.
 
-        Publish complete source catalogs for the prologue and opening nightmare.
-        The battle cinematic and subsequent village interaction remain separate
-        integration work; unsupported presentation must report an explicit error.
+        Publish native catalogs for the opening, scripted Gear battle and verified
+        village fields. Unsupported source commands remain installation errors.
         """
         import tempfile
         from .character_assets import CharacterAssetImporter
         from .field_events import compile_disc_field
-        from .text import DialogueFontImporter
+        from .text import DialogueFontImporter, DialoguePortraitImporter
         from .rig_assets import RigAssetImporter
         from .battle_assets import BattleAssetImporter
         from .audio_assets import AudioAssetImporter
@@ -33,11 +32,46 @@ class FieldAssetImporter:
         destination.mkdir(parents=True, exist_ok=True)
         assets = {}
         font = DialogueFontImporter.export(disc,destination)
+        assets.update(DialoguePortraitImporter.install(disc,destination))
         for key,filename in [('font.dialogue','dialogue-font.json'),('graphics/dialogue.font','dialogue-font.png')]:
             assets[key] = dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
         with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:
             temporary = Path(temporary)
-            for field in (4, 2, 14, 13, 1):
+            assets.update(cls.install_fields(disc,destination,(4,2,14,13,1,10,11)))
+            character = CharacterAssetImporter(unpack(disc.file(disc.dirs[4] + 3)))
+            assets.update(character.install(destination,'fei'))
+            painting = CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+60-2))
+            assets.update(painting.install(destination,'special-60'))
+            for resource in (0,29):assets.update(RigAssetImporter(disc,resource).install(destination))
+            assets.update(BattleAssetImporter(disc,2,1).install(destination))
+            programs = [compile_disc_field(disc,4)]+[compile_disc_field(disc,field,initial_progress=progress,party=[0],reachable_only=True) for field,progress in [(2,3),(14,3),(13,6),(13,7),(1,6),(1,7),(10,7),(11,7)]]
+            for program in programs:
+                field,progress = program['source']['field'],program['source']['initial_progress']
+                suffix = '' if progress is None else f'.{progress}'
+                filename = f'field-{field}-events{suffix}.json'
+                data = (json.dumps(program,separators=(',',':'))+'\n').encode()
+                (destination/filename).write_bytes(data)
+                assets[f'field.{field}.events{suffix}'] = dict(file=filename,sha256=hashlib.sha256(data).hexdigest(),source=program['source'])
+            requests = {(command['type'].split('.')[0],int(command['args']['asset']))
+                        for program in programs for flow in program['catalog'] for node in flow['nodes'].values()
+                        for edge in node['transitions'] for command in edge.get('commands',[])
+                        if (command['type']=='music.play' and int(command['args']['asset'])!=255) or (command['type']=='sound.play' and int(command['args']['asset'])!=0)}
+            cinematic=json.loads((destination/assets['battle.2.1.cinematic']['file']).read_text())
+            requests.update(tuple(request) for request in cinematic['audio_requests'])
+            assets.update(AudioAssetImporter.install(disc,destination,requests))
+        return assets
+
+    @classmethod
+    def install_fields(cls, disc, destination, fields):
+        """Convert selected fields and their complete original sprite banks."""
+        import tempfile
+        from .character_assets import CharacterAssetImporter
+        destination = Path(destination)
+        destination.mkdir(parents=True, exist_ok=True)
+        assets = {}
+        with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:
+            temporary = Path(temporary)
+            for field in fields:
                 folder = temporary / str(field)
                 importer = cls(disc, field)
                 document = importer.export(folder)
@@ -60,25 +94,6 @@ class FieldAssetImporter:
                 (destination / filename).write_bytes(data)
                 key = f'field.{field}'
                 assets[key] = dict(file=filename, sha256=hashlib.sha256(data).hexdigest(), source=document['source'])
-            character = CharacterAssetImporter(unpack(disc.file(disc.dirs[4] + 3)))
-            assets.update(character.install(destination,'fei'))
-            painting = CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+60-2))
-            assets.update(painting.install(destination,'special-60'))
-            for resource in (0,29):assets.update(RigAssetImporter(disc,resource).install(destination))
-            assets.update(BattleAssetImporter(disc,2,1).install(destination))
-            programs = [compile_disc_field(disc,4)]+[compile_disc_field(disc,field,initial_progress=progress,party=[0],reachable_only=True) for field,progress in [(2,3),(14,3),(13,6),(13,7),(1,6),(1,7)]]
-            for program in programs:
-                field,progress = program['source']['field'],program['source']['initial_progress']
-                suffix = '' if progress is None else f'.{progress}'
-                filename = f'field-{field}-events{suffix}.json'
-                data = (json.dumps(program,separators=(',',':'))+'\n').encode()
-                (destination/filename).write_bytes(data)
-                assets[f'field.{field}.events{suffix}'] = dict(file=filename,sha256=hashlib.sha256(data).hexdigest(),source=program['source'])
-            requests = {(command['type'].split('.')[0],int(command['args']['asset']))
-                        for program in programs for flow in program['catalog'] for node in flow['nodes'].values()
-                        for edge in node['transitions'] for command in edge.get('commands',[])
-                        if (command['type']=='music.play' and int(command['args']['asset'])!=255) or (command['type']=='sound.play' and int(command['args']['asset'])!=0)}
-            assets.update(AudioAssetImporter.install(disc,destination,requests))
         return assets
 
     def __init__(self, disc, field):
@@ -294,9 +309,9 @@ class FieldAssetImporter:
             image.save(destination/(name+'.png'))
             document['particle_shapes'][str(index)] = dict(texture=name,size=[width/2,height/2],offset=[dx/4,-dy/4])
         document['texture_patches'] = {}
-        if self.field==13:
+        if self.field in (11,13):
             from .field_events import compile_disc_field
-            program = compile_disc_field(self.disc,13,initial_progress=6,party=[0],reachable_only=True)
+            program = compile_disc_field(self.disc,self.field,initial_progress=6 if self.field==13 else 7,party=[0],reachable_only=True)
             operations = {}
             for flow in program['catalog']:
                 for node in flow['nodes'].values():

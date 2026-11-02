@@ -147,3 +147,36 @@ class GearEventsTests(unittest.TestCase):
         rig=SimpleNamespace(resource='battle-weltall',scale=1.0,parts=lambda value:value,data2=[[[data]],b''],data1=[b'',b'',struct.pack('<2h',0,-1)])
         with self.assertRaisesRegex(ValueError,'effect type 8'):
             GearEventCompiler.pose_program(rig,0,0,loop=True,sound_variant=0)
+
+    def test_camera_tracks_keep_actor_midpoint_height_and_relative_channels(self):
+        compiler=self.compiler(bytes.fromhex('6800 6501 00f9 000c 0008 6701 0003 6020 0004 3807 0200'))
+        compiler.target='5'
+        compiler.context={'actors':{'4':{'position':dict(x=0,y=0,z=0),'height':8},'5':{'position':dict(x=4,y=0,z=0)}}}
+        program=compiler.compile()
+        nodes=program['catalog'][-1]['nodes']
+        binding=nodes['pc.0002']['transitions'][0]['commands'][0]
+        self.assertEqual(binding,dict(type='camera.bind',args=dict(component='target',actor='4',other_actor='5',height=4,ticks=12,mode='approach')))
+        channel=nodes['pc.000a']['transitions'][0]['commands'][0]['args']
+        self.assertEqual((channel['channel'],channel['start'],channel['end']),('distance',16,28.875))
+        self.assertTrue(channel['relative_start'] and channel['relative_end'])
+
+    def test_inline_timed_stream_skips_its_data_and_preserves_the_sound_cue(self):
+        compiler=self.compiler(bytes.fromhex('6301 0c00 0400 0503 0001 0400 0200'))
+        compiler.rig.resource='battle-weltall'
+        program=compiler.compile()
+        main=program['catalog'][-1]
+        self.assertEqual(main['nodes']['pc.0000']['transitions'][0]['to'],'pc.000c')
+        self.assertNotIn('pc.0004',main['nodes'])
+        timeline=next(iter(program['timelines'].values()))
+        self.assertEqual(timeline['catalog'][0]['nodes']['record.0']['transitions'][-1]['commands'][0]['args']['ticks'],8)
+        self.assertEqual(timeline['audio_requests'],[('gear_base_sound',3,'sound/gear.base.battle-weltall.3'),('gear_base_sound',4,'sound/gear.base.battle-weltall.4')])
+
+    def test_timer_callback_owns_its_wait_and_interrupts_the_main_barrier(self):
+        compiler=self.compiler(bytes.fromhex('3601 0200 0a00 0100 0500 0200'))
+        program=compiler.compile()
+        observer,main=program['catalog']
+        self.assertEqual(observer['enter_commands'][0]['args_from']['ticks'],['rig_resources','4','callbacks','timer','ticks'])
+        self.assertTrue(observer['enter_commands'][0]['await'])
+        callback=next(edge for edge in main['nodes']['pc.0006.waiting']['transitions'] if edge.get('cancel_wait'))
+        self.assertEqual(callback['to'],'pc.000a')
+        self.assertEqual(callback['commands'][0]['type'],'presentation.cancel_wait')

@@ -24,6 +24,11 @@ class BattleEventsTests(unittest.TestCase):
         self.assertTrue(all(edge['effects'][-1]['value']==3 for edge in edges))
         self.assertEqual(flow['nodes']['pc.0000.joining']['transitions'][0]['when'],dict(path=['actors','0','last_entry'],value=2))
 
+    def test_dialogue_defaults_keep_auto_placement_and_original_column_units(self):
+        flow=BattleEventCompiler(self.source(bytes.fromhex('1a 00 80 00 80 0e 80 04 80 04 80 00')),2,1).compile()
+        style=flow['nodes']['pc.0000']['transitions'][0]['effects'][-1]['value']
+        self.assertEqual(style,dict(x=32767,y=32767,width=14,height=4,flags=4))
+
     def test_unknown_dynamic_or_truncated_instructions_fail_conversion(self):
         for code in (b'\xff',bytes.fromhex('2b 02 00 00'),bytes.fromhex('2b 02')):
             with self.assertRaises(ValueError):BattleEventCompiler(self.source(code),2,1).compile()

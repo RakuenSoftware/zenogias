@@ -1,6 +1,6 @@
 extends SceneTree
 ## Exercise the actual scene adapter, audio and native event pump, through the
-## opening nightmare. The battle remains an explicit development boundary.
+## opening nightmare and into the compiled native battle scene.
 func _initialize() -> void:call_deferred("run")
 
 func run() -> void:
@@ -24,6 +24,16 @@ func run() -> void:
     var first_eye := Vector3.ZERO
     var camera_moved := false
     for tick in 1200:
+        if not loop.battle_request.is_empty():
+            assert(camera_moved,"The camera never advanced through the village shots")
+            for frame in 8:await process_frame
+            assert(loop.failure.is_empty(),loop.failure)
+            assert(is_instance_valid(loop.field_view) and loop.field_view.document.has("cinematic"))
+            assert(loop.field_view.field.rigs.size()==6,"The battle handoff must bind all original combatants")
+            print("XENO_NIGHTMARE_PASS: actual audio/event adapter, initialized camera, village shots and native opening-battle handoff")
+            loop.paused=true
+            await root.get_node("SceneManager").retire_rendered_node(current_scene)
+            quit();return
         if tick%30==0:field.advance_dialogue()
         loop._physics_process(1.0/60.0)
         if tick==0:
@@ -32,13 +42,7 @@ func run() -> void:
             assert(not first_eye.is_zero_approx(),"The source camera was left at the world origin")
         elif field.camera.global_position.distance_squared_to(first_eye)>0.01:camera_moved = true
         if not loop.failure.is_empty():
-            assert("battle.play" in loop.failure,"The opening stopped before its battle handoff: "+loop.failure)
-            assert(camera_moved,"The camera never advanced through the village shots")
-            assert(loop.paused,"An unsupported scene must stop explicitly, not leave an apparently frozen event pump")
-            print("XENO_NIGHTMARE_PASS: actual audio/event adapter, initialized camera, advancing village shots, explicit unfinished battle boundary")
-            loop.field_view = null
-            await root.get_node("SceneManager").retire_rendered_node(current_scene)
-            quit();return
+            push_error(loop.failure);quit(1);return
         if tick%15==0:await process_frame
     push_error("The opening nightmare stalled before its scripted battle handoff")
     quit(1)

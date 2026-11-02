@@ -11,6 +11,32 @@ from .rig_assets import RigAssetImporter
 
 
 class BattleAssetImporter(RigAssetImporter):
+    def rig_importers(self):
+        enemy=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2+1)
+        definitions=[('battle-weltall',self.disc.file(self.disc.dirs[41]),self.disc.file(self.disc.dirs[41]+1),(2,))]
+        for index,auxiliary in ((0,()),(2,(220,226))):
+            control,model=struct.unpack_from('<2I',enemy,8+index*12)
+            definitions.append((f'battle-enemy{index}',enemy[model:],enemy[control:],auxiliary))
+        return {identifier:RigAssetImporter(self.disc,identifier,model_data=model,animation_data=control,poses_only=True,auxiliary_data={index:self.disc.file(self.disc.dirs[42]+index-2) for index in auxiliary}) for identifier,model,control,auxiliary in definitions}
+
+    def event_context(self,rigs):
+        actors={}
+        for slot in (0,3,4,5,6,7):
+            layout=0 if slot==0 else self.configuration[24+slot-3]&127
+            px,pz,ex,ez=struct.unpack_from('<4h',self.config,0x100+layout*8)
+            x,z=(px,pz) if slot==0 else (ex,ez)
+            rig='battle-weltall' if slot==0 else f'battle-enemy{self.configuration[slot+5]&127}'
+            definition=self.parts(rigs[rig].data1[3])[0]
+            bounds=struct.unpack_from('<3h',definition,2)
+            flags=struct.unpack_from('<H',definition,12)[0]
+            scale=rigs[rig].scale
+            actors[str(slot)]=dict(rig=rig,position=dict(x=x/64,y=0,z=z/64),layout=layout,center=dict(x=(px+ex)/128,y=0,z=(pz+ez)/128),radius=int(bounds[0 if flags&8 else 2]*scale)/64,height=int(bounds[0]*scale)/64)
+        points=[]
+        for index in range(12):
+            x,y,z=struct.unpack_from('<3h',self.config,0x47c+index*12)
+            points.append(dict(x=x/64,y=-y/64,z=z/64))
+        return dict(actors=actors,camera_points=points,camera_scale=struct.unpack_from('<h',self.config,0x344)[0]/4096,cinematic_without_damage_display=True)
+
     def install(self,destination):
         """Install native arena/rig resources; event playback is a separate layer."""
         if (self.field,self.battle)!=(2,1):raise ValueError('Only the verified opening battle resources are enabled.')
@@ -28,14 +54,7 @@ class BattleAssetImporter(RigAssetImporter):
                 key = f'graphics/battle.{self.field}.{self.battle}.{name}'
                 assets[key] = dict(file=installed,sha256=hashlib.sha256(raw).hexdigest())
                 document['textures'][name] = key
-            enemy = self.disc.file(self.disc.dirs[13]+self.configuration[0]*2+1)
-            definitions = [('battle-weltall',self.disc.file(self.disc.dirs[41]),self.disc.file(self.disc.dirs[41]+1),(2,))]
-            for index,auxiliary in ((0,()),(2,(220,226))):
-                control,model = struct.unpack_from('<2I',enemy,8+index*12)
-                definitions.append((f'battle-enemy{index}',enemy[model:],enemy[control:],auxiliary))
-            for identifier,model,control,auxiliary in definitions:
-                extra = {index:self.disc.file(self.disc.dirs[42]+index-2) for index in auxiliary}
-                assets.update(RigAssetImporter(self.disc,identifier,model_data=model,animation_data=control,poses_only=True,auxiliary_data=extra).install(destination))
+            for rig in self.rig_importers().values():assets.update(rig.install(destination))
             from .battle_choreography import BattleChoreographyCompiler
             choreography=BattleChoreographyCompiler.from_disc(self.disc)
             raw=(json.dumps(choreography,separators=(',',':'))+'\n').encode()
@@ -50,6 +69,17 @@ class BattleAssetImporter(RigAssetImporter):
             (destination/filename).write_bytes(raw)
             document['events']=f'battle.{self.field}.{self.battle}.events'
             assets[document['events']]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=events['source'])
+            from .battle_cinematic import BattleCinematicCompiler
+            cinematic=BattleCinematicCompiler(self.disc)
+            program=cinematic.compile()
+            assets.update(cinematic.effects.install(destination))
+            raw=(json.dumps(program,separators=(',',':'))+'\n').encode()
+            filename=f'battle-{self.field}-{self.battle}-cinematic.json'
+            (destination/filename).write_bytes(raw)
+            document['cinematic']=f'battle.{self.field}.{self.battle}.cinematic'
+            assets[document['cinematic']]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=program['source'])
+            document['effect_actors']=program['effect_actors']
+            document['objects'].extend(program['effect_actors'])
             document['combatants'] = []
             for slot in (0,3,4,5,6,7):
                 position_slot = 0 if slot==0 else self.configuration[24+slot-3]&127
@@ -122,6 +152,20 @@ class BattleAssetImporter(RigAssetImporter):
                 triangles.append(dict(vertices=[a,b,c],neighbours=[n0,n1,n2],flags=flags,walkable=True))
             walkmeshes.append(dict(vertices=vertices,triangles=triangles))
         document = dict(schema=1,models=models,objects=objects,walkmeshes=walkmeshes,entries=[],textures={},camera=dict(target=[points[0]/64,-points[1]/64,points[2]/64],eye=[points[3]/64,-points[4]/64,points[5]/64]),source=dict(field=self.field,battle=self.battle,arena=self.arena,event=self.configuration[3],model_sha256=hashlib.sha256(self.raw_model).hexdigest(),configuration_sha256=hashlib.sha256(self.raw_config).hexdigest()))
+        document['background_layers'] = []
+        # Retail loader 801e7580: six 40-byte environment descriptors.
+        for index in range(6):
+            base = 0x360+index*40
+            kind = struct.unpack_from('<H',self.config,base+24)[0]
+            if kind==0:continue
+            if kind!=1:raise ValueError('Unconverted battle background layer type.')
+            anchor=struct.unpack_from('<3i',self.config,base)
+            x,y,width,height,_,cx,cy,depth,turns,_,_,_=struct.unpack_from('<12H',self.config,base+16)
+            if depth!=1 or x%64 or y%256:raise ValueError('Unsupported battle panorama texture placement.')
+            texture=self.texture((x//64)|((y//256)<<4)|(depth<<7),cy*64+cx//16)
+            name=f'panorama-{index}'
+            self.textures[name]=self.textures[texture].crop((0,0,width,height))
+            document['background_layers'].append(dict(texture=name,pixel_size=[width,height],reference_size=[320,224],height=-anchor[1]/64,distance=anchor[2]/64,turns=turns))
         for name,picture in self.textures.items():
             picture.save(destination/(name+'.png'))
             document['textures'][name] = name+'.png'

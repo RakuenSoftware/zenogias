@@ -50,70 +50,64 @@ targets, and emits existing shared world flows, predicates, atomic operations an
 presentation commands. Nodes retain original field/actor/instruction offsets and
 source bytes for private diagnostic attribution. Unsupported instructions or
 unverified fields reject conversion with an offset; they never silently succeed.
-New Game now enters the original multi-actor prologue and its Field2 nightmare.
-The field adapter binds original geometry, sprite banks, bitmap dialogue font,
-particle shapes and converted Gear rigs to shared native presentation commands.
-The prologue and progress-3 nightmare catalogs compile without omitted actors;
-the native nightmare run reaches its original `battle.play(1)` transition.
-That battle cinematic is not implemented yet, so the complete New Game route
-still stops there. Independently, the painting sequence now restores control in
-Fei's room, the original stair trigger enters the house, and the house door event
-enters Lahan at authored entrance7. The route check verifies native movement and
-the live village event pump. Other village interiors and the battle are still
-required before Lahan can be considered complete. Unsupported commands report
-an error.
+New Game enters the original multi-actor prologue and Field2 nightmare, plays
+the opening scripted Gear battle through native WoL events, and returns to the
+painting scene. The original stair and house-door events then reach Lahan at
+entrance7, with player movement enabled. The full route runs through the actual
+title-menu choice and scene/audio adapter; both headless and isolated GPU checks
+exercise the battle rather than replacing its completion with a simulated result.
+Other village interiors, NPC interactions and later campaign progression remain
+incomplete. This does not establish full retail audiovisual or timing parity.
 
-Work proceeds chronologically: opening and complete Lahan, exiting Lahan/world
-map, mountain, return to Lahan, then Blackmoon Forest. Movement, interactions,
-story events and battles must work for each section before advancing. The
-opening Gear battle remains the first unfinished scene; later-section work does
-not substitute for completing that frontier.
+Work proceeds chronologically: complete Lahan, exiting Lahan/world map,
+mountain, return to Lahan, then Blackmoon Forest. Movement, interactions, story
+and battles must work in each section before advancing.
 
-The opening camera is hidden until its first native update. This avoids exposing
-the default camera inside the terrain while the actor initializers are running.
-`validate_nightmare.gd` exercises the actual scene/audio adapter through the
-village shots and confirms the explicit unfinished battle boundary; its expected
-`battle.play ... Unavailable` diagnostic is not a successful battle test.
+The opening camera remains hidden until its first native presentation sample.
+`validate_nightmare.gd` checks the real nightmare-to-battle handoff.
+`validate_lahan_route.gd` starts from New Game and walks the complete opening
+route through the battle, painting, stairs and door to playable village movement.
+It can capture the battle and village with `--output=/private/capture/folder`.
 
-`BattleAssetImporter` separately converts the opening battle arena's environment
-geometry, original bone placements and billboard materials. The installer also
-converts the six combatant placements and three Gear rigs, including their base
-and auxiliary pose banks, to native glTF. It does not install a playable battle:
-Gear action/choreography conversion is still incomplete.
-The installed battle event catalog executes the source actor scheduler through
-native world flows: four instructions per actor turn, first-free invocation
-allocation, highest-occupied-slot selection and elapsed waits. Its control-flow
-check reaches six dialogues,21 Gear requests and the final script return using
-simulated presentation acknowledgements. This does not make those remaining
-Gear actions playable. The arena also includes the original31 ground vertices
-and37 triangles, with their source adjacency and flags.
-The installer includes all13 opening camera/flash clips as23
-native controller flows; the isolated choreography check runs them through the
-shared engine's motion and completion barriers. A separate owned-disc check
-executes original enemy action85 with native pose blending and idle restoration.
-Gear pose waits now use native clip/blend completion, including remaining time
-and interruptions, rather than replaying a full-duration timer.
-Pose clips and frame-count waits retain the retail30 Hz Gear clock. Pose
-conversion includes distinct one-shot and looping clips, so a looping walk
-retains its closing sample. Root translation is exported separately with its
-sample period and Gear scale; the shared renderer integrates it at60 Hz and
-rotates local deltas through the Gear's current heading. `rig.stop` releases
-that track without leaving an actor moving after an interruption.
-The action compiler follows relative control flow, target snapshots and target
-busy guards. Taken target-cache branches retain their one Gear-update yield (two native
-ticks); target
-waits depend on native world state rather than a guessed timeout.
-Other attacks still reject their untranslated timed effects. The Gear converter
-also decodes the opening's timed sound/visibility/hit/effect records, translates
-root velocity/acceleration and static part visibility, and converts auxiliary
-attack sounds using their original sequence IDs. This is supporting work for
-the unfinished battle, not a completed fight or New Game handoff.
-Packed sprite frames preserve their authored delay and horizontal/vertical
-flips. The owned-disc check converts the common projectile's complete13-frame
-program using the real battle atlas; other effect programs still reject their
-untranslated child creation, blending and positioning instructions.
-Run `.venv/bin/python tests/validate_battle_arena.py /path/to/disc1.bin` for that
-owned-disc environment check. No extracted environment data is committed.
+`BattleAssetImporter` converts the original arena, its31 ground vertices and37
+connected triangles, six combatant placements, and three Gear rigs to native
+geometry, textures and glTF animation. `BattleCinematicCompiler` links the source
+battle actor scheduler, Gear action graphs, pose timelines, reaction queues and
+camera/effect controllers into one native event catalog. The shared runtime
+executes this catalog; Xeno binds the installed assets and preserves party,
+inventory and story variables across the battle's original Field14 return.
+
+The source scheduler retains four instructions per actor turn, first-free
+invocation allocation and highest-occupied-slot selection. Gear requests retain
+four pending slots, deferral, recovery tail calls, target guards and native
+completion barriers. Timer and distance callbacks can interrupt a pending motion
+or animation wait. The battle includes six dialogue panels,21 original main
+Gear requests,13 camera/flash clips and eight timed effect requests. Nested effect
+controllers expand to146 native actors driven by eight linked effect timelines;
+sprite frames, tints, scales,
+child timing and original sound-bank selection are installed from the discs.
+Untextured square particles remain untextured primitives represented by a solid
+native sprite. Unknown source instructions fail conversion.
+
+The installer also exports the original dialogue portraits, including asymmetric
+left/right images. The Xeno presentation binding resolves authored field and battle
+window dimensions, automatic-position sentinels and portrait sides into native
+WoL panels. The opening arena includes the 256×96 burning-village panorama from
+its environment descriptor; the shared field owner renders its camera-linked
+background layer. The route check asserts battle boxes stay within 320×224 and
+can capture a visible-text portrait panel. Retail pixel/timing parity remains
+unverified, and battle frame-time hitches remain under investigation.
+
+Gear poses retain their authored30 Hz samples while the engine integrates motion
+at60 Hz independently of display refresh. Distinct one-shot and looping clips
+preserve closing samples. Root translation includes Gear scale once and rotates
+through the actor's heading; stopping a rig also releases its root-motion track.
+Native clip/blend and heading barriers use actual presentation completion.
+
+The independent scheduler test simulates presentation acknowledgements and is
+only a control-flow check. The full route test uses native animation, camera,
+effect and dialogue receipts, with automated player dialogue input. Converted
+assets, original text, generated catalogs and captures remain private and ignored.
 
 Audio conversion reads the verified US executable from the supplied disc and
 runs its sound subsystem in an offline Unicorn MIPS sandbox at 240 Hz. The DSP
@@ -153,8 +147,7 @@ memory-card interaction, precise PS1 timing and the complete 2D-presentation
 coordinator are not yet ported. Stereo widening is native audio processing,
 not an SPU algorithm reproduction. New Game uses the resident menu-return
 handoff directly into Field4; it does not request an opening AMV. Attract
-requests alone advance the Eldridge/Stars of Tears rotation; the nightmare's battle transition remains the next
-unimplemented scene.
+requests alone advance the Eldridge/Stars of Tears rotation; New Game's battle transition now enters the native opening cinematic.
 Do not describe this milestone as full audiovisual or gameplay parity.
 
 ## Display and graphics
@@ -256,7 +249,7 @@ The five native environments plus Fei's 45 locomotion frames converted locally
 in approximately 0.5 seconds; this is not a whole-game/full-install benchmark.
 
 After the local installer check, validate native Lahan assets and controller
-movement independently of the unfinished New Game scene chain:
+movement independently of the full New Game route:
 
 ```sh
 godot --headless --audio-driver Dummy --path . --script tests/validate_intro_events.gd
@@ -277,8 +270,8 @@ Owned-disc battle and audio conversion checks (temporary original assets):
 These checks use `.cache/installer-ui/` by default; `--installation=/path/`
 selects another private install. The intro event check simulates presentation
 acknowledgements, verifies absent party placeholders stay disabled and confirms
-the original Field2 transition. It does not claim that the unimplemented
-intro battle is rendered or that village NPC interactions are complete. The
+the original Field2 transition. Full battle/scene integration is checked by
+`validate_lahan_route.gd`; village NPC interactions remain incomplete. The
 shared native field contract also has synthetic navigation/material/HD-sprite
 checks in `scripts/validate_field_scene.gd` in the engine addon.
 
@@ -315,7 +308,7 @@ current verified sound context is explicitly zero; other contexts and timed
 hit/effect records reject conversion. The owned-disc check below plays the
 original walking pose through the game's actual audio asset binding, checks the
 footstep pairs at ticks14,34,58 and78, and verifies non-silent installed audio.
-This is an isolated pose check, not a replacement battle sequence:
+This isolated pose check supplements the complete opening route:
 
 ```sh
 .venv/bin/python tests/validate_battle_pose.py /path/to/owned/disc1.bin

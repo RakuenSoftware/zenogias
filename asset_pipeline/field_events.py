@@ -17,7 +17,7 @@ class FieldEventCompiler:
         if len(script) < 0x84:
             raise ValueError('Truncated field script header.')
         self.actors = struct.unpack_from('<I', script, 0x80)[0]
-        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 14, 13, 1) or (field == 490 and self.actors != 1):
+        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 14, 13, 1, 10, 11) or (field == 490 and self.actors != 1):
             raise ValueError('Only verified intro/Lahan fields are currently enabled.')
         self.code = script[0x84 + self.actors * 0x40:]
         self.actor, self.slot = actor, slot
@@ -966,7 +966,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
         triggers.append(points)
     actor_count = struct.unpack_from('<I', script, 0x80)[0]
     catalog, errors, variables, requests = [], [], {}, {}
-    pending = [(actor,slot) for slot in (range(4) if field in (1,13,14) else range(2)) for actor in range(actor_count)] if reachable_only else [(actor,slot) for slot in range(32) for actor in range(actor_count)]
+    pending = [(actor,slot) for slot in (range(4) if field in (1,10,11,13,14) else range(2)) for actor in range(actor_count)] if reachable_only else [(actor,slot) for slot in range(32) for actor in range(actor_count)]
     visited = set()
     while pending:
             actor,slot = pending.pop(0)
@@ -1017,7 +1017,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     entities = {}
     for actor in range(actor_count):
         x, y, z = struct.unpack_from('<3h', bundle, 0x190 + actor * 16 + 8)
-        entities[str(actor)] = dict(initialized=False,enabled=True,update_tick=-1,position=dict(x=x/64,y=-y/64,z=z/64),destination=dict(x=0,z=0),dialogue_style=dict(x=16,y=136,width=288,height=4,flags=0))
+        entities[str(actor)] = dict(initialized=False,enabled=True,update_tick=-1,position=dict(x=x/64,y=-y/64,z=z/64),destination=dict(x=0,z=0),dialogue_style=dict(x=0,y=0,width=0,height=0,flags=0))
     actions = {'field.enter':{},'field.tick':dict(effects=[dict(op='copy',path=['entities',str(actor),'position'],scope='facts',value_path=['positions',str(actor)]) for actor in range(actor_count)]),'input.buttons':dict(effects=[dict(op='copy',path=['input','buttons'],scope='facts',value_path=['buttons'])])}
     interactions = {}
     for actor,slot in visited:
