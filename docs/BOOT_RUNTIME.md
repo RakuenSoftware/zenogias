@@ -11,7 +11,7 @@ owners. Xeno owns conversion, original/translated content and scene adapters.
 Launch `godot --path .`. With no valid installation, the first-run screen asks
 for Disc1 and Disc2 BIN/CUE images. The installer validates the disc identities,
 converts the original movies, title graphics, the five intro/Lahan environments
-(fields4,2,14,13,1) and Fei locomotion frames. It compiles the title controller
+(fields4,2,14,13,1,10,11) and the original field sprite banks. It compiles the title controller
 and the introductory text field, and archives all positive FAT resources from
 both discs.
 Movie entries preserve raw2352-byte XA sectors. The local US builds contain
@@ -343,7 +343,12 @@ next paragraph arrives within two logical ticks.
 Camera captures return live eye/target coordinates to the event state before
 subsequent camera calculations. Absolute sector turns take the shortest path.
 `tests/validate_painting_camera.gd` checks the painting pullback, bounded camera
-turns and stable player follow. Imported mesh primitives preserve their original
+turns, close-up/pullback sprite visibility and stable player follow. Field camera
+geometry also supplies the original focal-dependent character near threshold;
+Fei stays clipped out of the painting close-up until the pullback reveals him.
+Converted field triangles declare front-face culling after the coordinate-system
+conversion, preserving the original one-sided walls and painting surfaces.
+Imported mesh primitives preserve their original
 semi-transparency mode, including additive arena smoke with depth writes disabled.
 The three cloud mesh materials now cycle the adjacent original atlas columns.
 Their eight-native-tick frame cadence is reconstructed presentation, not a
@@ -374,3 +379,16 @@ This isolated pose check supplements the complete opening route:
 ```sh
 .venv/bin/python tests/validate_battle_pose.py /path/to/owned/disc1.bin
 ```
+
+The native dialogue owner takes an explicit `frameless` flag. Xeno derives it
+from field window flag0x40; positioning mode3 alone never removes the panel.
+Prologue narration stays frameless and Fei’s pre-battle portrait line keeps its
+border/background. Field sprites use a grounded visual pivot and anchored depth
+with the source ordering bias; their logical walkmesh position and source frame
+offsets remain intact. Movement projects blocked diagonal steps along authored
+boundary edges so door approaches do not require exact alignment.
+
+Field14 includes both its opening progress3 catalog and its normal progress7
+return catalog. `tests/validate_house_return.gd` physically walks downstairs,
+back upstairs, out of the house and back through the village door at progress7.
+This supplements the normal opening route and the implemented room10/11 checks.

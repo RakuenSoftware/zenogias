@@ -45,7 +45,7 @@ class FieldAssetImporter:
             assets.update(painting.install(destination,'special-60'))
             for resource in (0,29):assets.update(RigAssetImporter(disc,resource).install(destination))
             assets.update(BattleAssetImporter(disc,2,1).install(destination))
-            programs = [compile_disc_field(disc,4)]+[compile_disc_field(disc,field,initial_progress=progress,party=disc.initial_campaign_state()['party'] if field in (2,14) else [0],reachable_only=True) for field,progress in [(2,3),(14,3),(13,6),(13,7),(1,6),(1,7),(10,7),(11,7)]]
+            programs = [compile_disc_field(disc,4)]+[compile_disc_field(disc,field,initial_progress=progress,party=disc.initial_campaign_state()['party'] if field in (2,14) else [0],reachable_only=True) for field,progress in [(2,3),(14,3),(14,7),(13,6),(13,7),(1,6),(1,7),(10,7),(11,7)]]
             for program in programs:
                 field,progress = program['source']['field'],program['source']['initial_progress']
                 suffix = '' if progress is None else f'.{progress}'
@@ -306,6 +306,9 @@ class FieldAssetImporter:
                 x, z, layer, camera, facing = struct.unpack_from('<hh3B', code, 1 + index * 7)
                 entries.append(dict(position=[x / 64, 0, z / 64], layer=layer, camera=camera, facing=facing))
         document = dict(schema=1, field=self.field, models=models, objects=objects, entries=entries, walkmeshes=self.walkmesh(), source=dict(bundle_sha256=hashlib.sha256(self.bundle).hexdigest()))
+        for model in models:
+            for block in model['blocks']:
+                for group in block['groups']:group['cull']='front'
         document['presentation_hz'] = 30
         document['actor_speed'] = 1.171875
         document['lighting'] = dict(ambient=[30/255]*3,lights=[dict(id='0',direction=[504/4096,4033/4096,-504/4096],color=[0.5]*3)])

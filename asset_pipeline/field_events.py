@@ -261,7 +261,7 @@ class FieldEventCompiler:
             elif op == 0xa0:
                 length = 7
                 focal = max(1,immediate(5))
-                command('camera.geometry', dict(azimuth=(immediate(1) + 4) % 8 * math.pi / 4, pitch=immediate(3), vertical_fov=math.degrees(2*math.atan(112/focal)), distance=focal*2/64))
+                command('camera.geometry', dict(azimuth=(immediate(1) + 4) % 8 * math.pi / 4, pitch=immediate(3), vertical_fov=math.degrees(2*math.atan(112/focal)), distance=focal*2/64,sprite_near=focal/128))
             elif op == 0xe7:
                 length = 7
                 command('screen.background', dict(color=[immediate(i) / 255 for i in (1, 3, 5)]))

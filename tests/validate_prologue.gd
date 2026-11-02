@@ -30,6 +30,7 @@ func run()->void:
             quit();return
         if field.dialogues.has("12"):
             var dialogue:Dictionary=field.dialogues["12"]
+            assert(dialogue.panel.get_theme_stylebox("panel") is StyleBoxEmpty,"Prologue narration must retain its explicit frameless flag")
             var key:int=dialogue.panel.get_instance_id()
             if not seen.has(key):
                 if last_closed>=0:assert(tick-last_closed<=2,"Narration retained its fixed reading timer after confirmation")

@@ -32,6 +32,8 @@ func run()->void:
    var turn:float=rad_to_deg(previous.angle_to(forward))
    maximum_turn=maxf(maximum_turn,turn)
    assert(turn<10,"Painting camera snapped between captures: "+str(turn)+" degrees at tick "+str(tick))
+  if tick==50:assert(not field.actors["1"].get_node("Sprite").visible,"Fei must stay out of the painting close-up until the camera pulls back")
+  if tick==300:assert(field.actors["1"].get_node("Sprite").visible,"The pullback failed to reveal Fei")
   previous=forward
   if tick==900:stable=field.camera_eye
   if tick>900:assert(field.camera_eye.is_equal_approx(stable),"Idle painting-room camera kept drifting")

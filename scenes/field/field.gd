@@ -131,6 +131,7 @@ func present_command(command: Dictionary) -> Error:
                 native.args["show_portrait"] = has_portrait
             else:
                 flags = (int(style.get("flags",0))&0xff00)|flags if flags!=0 else int(style.get("flags",0))
+                native.args["frameless"] = (flags&0x40)!=0
                 var anchor: String = str(args.get("anchor",actor))
                 var portrait_actor: String = anchor if args.get("copy_portrait",false) else actor
                 var has_portrait: bool = field.dialogue_portraits.has(portrait_actor) and (flags&2)==0
@@ -195,7 +196,10 @@ func present_command(command: Dictionary) -> Error:
             else:identifier = "special-"+str(int(args.asset))
             var content: Dictionary = XenogearsAssets.character_content(identifier)
             if content.is_empty():return ERR_FILE_MISSING_DEPENDENCIES
-            var result: Error = field.set_character(actor,content.definition,content.images,"special." if command.type=="actor.special_animation" else "")
+            var definition: Dictionary = content.definition.duplicate(true)
+            definition["anchor_depth_bias"] = 0.125
+            definition["ground_origin"] = true
+            var result: Error = field.set_character(actor,definition,content.images,"special." if command.type=="actor.special_animation" else "")
             if result != OK:return result
             if command.type=="actor.character" and actor=="1" and not document.entries.is_empty():
                 if TitleLoop.field_entry>=document.entries.size():return ERR_INVALID_DATA

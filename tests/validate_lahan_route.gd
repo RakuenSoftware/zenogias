@@ -91,6 +91,9 @@ func run()->void:
     await RenderingServer.frame_post_draw
     DirAccess.make_dir_recursive_absolute(output)
     assert(root.get_texture().get_image().save_png(output.path_join("battle-dialogue.png"))==OK)
+   if loop.field_id==2 and loop.battle_request.is_empty() and not field.dialogues.is_empty():
+    for dialogue:Dictionary in field.dialogues.values():
+     assert(dialogue.panel.get_theme_stylebox("panel") is StyleBoxFlat,"Pre-battle portrait dialogue lost its border/background")
    if tick%15==0:field.advance_dialogue()
    if loop.field_id==1 and field.control_enabled:
     var before:Vector3=field.actors["1"].position
