@@ -24,6 +24,29 @@ class BattleEventsTests(unittest.TestCase):
         self.assertTrue(all(edge['effects'][-1]['value']==3 for edge in edges))
         self.assertEqual(flow['nodes']['pc.0000.joining']['transitions'][0]['when'],dict(path=['actors','0','last_entry'],value=2))
 
+    def test_compact_invocations_keep_every_routine_and_owned_wait(self):
+        source=bytearray(self.source(bytes.fromhex('03 00 02 03 00 03 00 2b 01 80 00 2b 02 80 00')))
+        struct.pack_into('<8H',source,0x44,0,6,7,11,0,0,0,0)
+        original=BattleEventCompiler.from_source(bytes(source),[])
+        compact=BattleEventCompiler.from_source(bytes(source),[],compact_invocations=True)
+        self.assertEqual((len(original['catalog']),len(compact['catalog'])),(18,6))
+        self.assertEqual(compact['source']['invocation_slot_limits'],{0:2})
+        for slot in range(1,3):
+            identity=f'battle.2.1.actor.0.call.{slot}'
+            flow=next(flow for flow in compact['catalog'] if flow['id']==identity)
+            self.assertEqual([edge['when']['value'] for edge in flow['nodes']['select.routine']['transitions']],[2,3])
+            waits=[command['args']['ticks'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='wait']
+            self.assertEqual(waits,[2,4])
+            completions=[edge for node in flow['nodes'].values() for edge in node['transitions'] if edge.get('action')=='event.complete']
+            self.assertTrue(all(edge['when']['value_path']==['_event_pending',identity] for edge in completions))
+
+    def test_recursive_source_keeps_the_complete_invocation_capacity(self):
+        source=bytearray(self.source(bytes.fromhex('03 00 02 00 03 00 02 00')))
+        struct.pack_into('<8H',source,0x44,0,3,4,0,0,0,0,0)
+        compact=BattleEventCompiler.from_source(bytes(source),[],compact_invocations=True)
+        self.assertEqual(compact['source']['invocation_slot_limits'],{0:7})
+        self.assertEqual(len(compact['catalog']),11)
+
     def test_dialogue_defaults_keep_auto_placement_and_original_column_units(self):
         flow=BattleEventCompiler(self.source(bytes.fromhex('1a 00 80 00 80 0e 80 04 80 04 80 00')),2,1).compile()
         style=flow['nodes']['pc.0000']['transitions'][0]['effects'][-1]['value']

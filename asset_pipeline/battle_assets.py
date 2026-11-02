@@ -47,6 +47,16 @@ class BattleAssetImporter(RigAssetImporter):
         with tempfile.TemporaryDirectory(prefix='xeno-battle-') as temporary:
             temporary = Path(temporary)
             document = self.export(temporary)
+            from .character_assets import CharacterAssetImporter
+            # Battle party mapping[2]={4,0x15}; file4 is an uncompressed
+            # battle sprite, distinct from Citan's field animation bank.
+            citan=CharacterAssetImporter(self.disc.file(self.disc.dirs[45]+2),battle_attack_voice_enabled=False)
+            assets.update(citan.install(destination,'battle-citan',(0,1,11,17,20)))
+            layout=self.configuration[5]&127
+            if layout>=4:raise ValueError('Invalid on-foot party formation.')
+            x,z=struct.unpack_from('<2h',self.config,4+layout*32)
+            document['characters']=[dict(id=1,character=2,asset='battle-citan',position=[x/64,0,z/64])]
+            document['objects'].append(dict(id=1,model=-1,position=[x/64,0,z/64],sprite=True))
             for name,filename in list(document['textures'].items()):
                 raw = (temporary/filename).read_bytes()
                 installed = f'battle-{self.field}-{self.battle}-{filename}'

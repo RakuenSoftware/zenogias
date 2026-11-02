@@ -3,11 +3,26 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from asset_pipeline.xenogears_disc import XenogearsDisc
 
 
 class DiscAssetTests(unittest.TestCase):
+    def test_initial_party_and_gear_assignments_come_from_kernel_save_data(self):
+        data=bytearray(0x231c)
+        data[0x1d34:0x1d37]=bytes([0,2,255])
+        struct.pack_into('<H',data,0x1d30,5)
+        struct.pack_into('<I',data,0x1924,1234)
+        for i in range(11):struct.pack_into('<b',data,0x26c+i*0xa4+0xa0,-1)
+        struct.pack_into('<b',data,0x26c+2*0xa4+0xa0,3)
+        with XenogearsDisc(self.path) as disc,patch.object(disc,'file',return_value=bytes(data)):
+            state=disc.initial_campaign_state()
+        self.assertEqual(state['party'],[0,2])
+        self.assertEqual(state['available_party'],[0,2])
+        self.assertEqual(state['assigned_gears']['2'],3)
+        self.assertEqual(state['assigned_gears']['1'],-1)
+        self.assertEqual(state['gold'],1234)
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

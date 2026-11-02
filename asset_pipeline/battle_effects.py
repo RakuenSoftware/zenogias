@@ -325,6 +325,23 @@ class BattleEffectCompiler:
                         entries=[]
                         clock+=delay
             schedule(root,0,True)
+            # A snapshot is necessary only when a later write in this same
+            # clock bucket overlaps the argument. Other commands can bind the
+            # original field directly without persistent temporary storage.
+            for bucket in bins.values():
+                captures={tuple(operation['path']):(index,operation) for index,operation in enumerate(bucket['effects']) if operation['op']=='copy' and operation['path'][:3]==['battle_effects',root,'bound']}
+                discard=set()
+                for command in bucket['commands']:
+                    for name,path in command.get('args_from',{}).items():
+                        capture=captures.get(tuple(path))
+                        if capture is None:continue
+                        index,operation=capture
+                        source=tuple(operation['value_path'])
+                        later=[tuple(write[key]) for write in bucket['effects'][index+1:] for key in ('path','seed_path') if key in write]
+                        if any(source[:len(write)]==write or write[:len(source)]==source for write in later):continue
+                        command['args_from'][name]=operation['value_path'][:]
+                        discard.add(index)
+                bucket['effects']=[operation for index,operation in enumerate(bucket['effects']) if index not in discard]
             flow=deepcopy(definitions[root])
             flow['nodes']={}
             flow['entry']='0'
@@ -346,6 +363,65 @@ class BattleEffectCompiler:
                 previous=clock
             linked.append(flow)
         self.catalog=linked
+
+    def prune_state(self,catalog):
+        """Drop controller storage made unreachable by timeline flattening.
+
+        This pass runs offline. Random writes retain their seed effects, parent
+        dictionary reads retain all child values, and unrecognized mutations
+        remain intact. Completion receipts and global busy counters are untouched.
+        """
+        def predicates(condition):
+            result=[]
+            if 'all' in condition or 'any' in condition:
+                for child in condition.get('all',condition.get('any',[])):result.extend(predicates(child))
+            elif 'not' in condition:result.extend(predicates(condition['not']))
+            else:
+                if condition.get('scope','world')=='world' and condition.get('path'):result.append(tuple(condition['path']))
+                if condition.get('value_path'):result.append(tuple(condition['value_path']))
+            return result
+        def related(left,right):return left[:len(right)]==right or right[:len(left)]==left
+        groups=[]
+        commands=[]
+        conditions=[]
+        for flow in catalog:
+            groups.extend((flow.get('enter',[]),flow.get('on_end',[])))
+            commands.extend(flow.get('enter_commands',[])+flow.get('end_commands',[]))
+            conditions.extend((flow.get('when',{}),flow.get('pause_when',{}),flow.get('sustain',{})))
+            conditions.extend(ending.get('when',{}) for ending in flow.get('end_when',[]))
+            for node in flow['nodes'].values():
+                for edge in node['transitions']:
+                    groups.append(edge.get('effects',[]))
+                    commands.extend(edge.get('commands',[]))
+                    conditions.append(edge.get('when',{}))
+        while True:
+            reads=set()
+            for condition in conditions:reads.update(predicates(condition))
+            for command in commands:reads.update(tuple(path) for path in command.get('args_from',{}).values())
+            for group in groups:
+                for operation in group:
+                    for key in ('value_path','seed_path','origin_path','heading_path','pitch_path','distance_path'):
+                        if key in operation and not (key=='value_path' and operation.get('scope','world')=='facts'):reads.add(tuple(operation[key]))
+            private={path for path in reads if path[:1]==('battle_effects',)}
+            removed=0
+            for group in groups:
+                kept=[]
+                for operation in group:
+                    path=tuple(operation.get('path',[]))
+                    if path[:1]==('battle_effects',) and operation['op'] in ('set','copy','add','math','orbit') and not any(related(path,read) for read in private):removed+=1
+                    else:kept.append(operation)
+                group[:]=kept
+            if not removed:break
+        needed=set(private)
+        for group in groups:
+            for operation in group:
+                path=tuple(operation.get('path',[]))
+                if path[:1]==('battle_effects',):needed.add(path)
+        def retain(value,path):
+            if any(path[:len(read)]==read for read in needed):return value
+            if isinstance(value,dict):return {key:retain(item,path+(key,)) for key,item in value.items() if any(related(path+(key,),read) for read in needed)}
+            return value
+        self.world=retain(self.world,('battle_effects',))
 
     def install(self,destination):
         destination=Path(destination)

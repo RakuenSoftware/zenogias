@@ -41,6 +41,12 @@ func _ready() -> void:
             if rig.is_empty() or field.set_rig(actor,rig.scene)!=OK:TitleLoop.field_failed("Missing opening battle rig: "+combatant.rig);return
             field.present_command({"type":"rig.animation","args":{"actor":actor,"clips":rig.plans["0"].clips,"loop":true}})
             field.present_command({"type":"actor.face","args":{"actor":actor,"radians":0.0 if actor=="0" else PI}})
+        for character: Dictionary in document.get("characters",[]):
+            var actor := str(int(character.id))
+            var sprite_content: Dictionary = XenogearsAssets.character_content(character.asset)
+            if sprite_content.is_empty() or field.set_character(actor,sprite_content.definition,sprite_content.images)!=OK:TitleLoop.field_failed("Missing opening battle character: "+str(character.asset));return
+            field.present_command({"type":"actor.face","args":{"actor":actor,"radians":0.0}})
+            field.present_command({"type":"actor.animation","args":{"actor":actor,"animation":1}})
         var effect_assets: Dictionary = {}
         for particle: Dictionary in document.get("effect_actors",[]):
             var key: String = particle.effect_asset
@@ -99,6 +105,7 @@ func present_command(command: Dictionary) -> Error:
     var actor: String = str(args.get("actor",""))
     match command.type:
         "dialogue.portrait":
+            if args.get("clear",false):return field.present_command(command)
             var native: Dictionary = command.duplicate(true)
             for side: String in ["left","right"]:
                 var path: String = XenogearsAssets.resolved_assets.get("graphics/dialogue.portrait."+str(int(args.character))+"."+side,"")
@@ -180,9 +187,11 @@ func present_command(command: Dictionary) -> Error:
         "actor.character","actor.sprite","actor.special_animation":
             var identifier: String
             if command.type=="actor.character":
-                if int(args.asset)!=0:return ERR_UNAVAILABLE
-                identifier = "fei"
-            elif command.type=="actor.sprite":identifier = "field-"+str(TitleLoop.field_id)+"-"+str(int(args.asset))
+                if int(args.asset) not in [0,2]:return ERR_UNAVAILABLE
+                identifier = "fei" if int(args.asset)==0 else "citan"
+            elif command.type=="actor.sprite":
+                identifier = "field-"+str(TitleLoop.field_id)+"-"+str(int(args.asset))
+                if int(args.get("variant",0))!=0:identifier += "-variant-"+str(int(args.variant))
             else:identifier = "special-"+str(int(args.asset))
             var content: Dictionary = XenogearsAssets.character_content(identifier)
             if content.is_empty():return ERR_FILE_MISSING_DEPENDENCIES

@@ -38,7 +38,10 @@ func run()->void:
  var battle_ticks:=0
  var last_view:=0
  var captured_dialogue:=false
+ var captured_citan:=false
+ var checked_citizen_placement:=false
  var visible_dialogue_ticks:=0
+ var captured_citizens:Dictionary={}
  for tick in 12000:
   if paused:await process_frame;continue
   if not loop.failure.is_empty():push_error(loop.failure);quit(1);return
@@ -51,6 +54,8 @@ func run()->void:
    if not loop.battle_request.is_empty():
     saw_battle=true
     battle_ticks+=1
+    assert(loop.state.world.party.size()==2 and int(loop.state.world.party[0])==0 and int(loop.state.world.party[1])==2,"The opening lost Citan's kernel party slot: "+str(loop.state.world.get("party",[])))
+    assert(field.character_definitions.has("1") and field.actors["1"].has_node("Sprite"),"Citan's original battle sprite is missing")
     if battle_ticks in [330,1180] and not output.is_empty() and DisplayServer.get_name()!="headless":
      await RenderingServer.frame_post_draw
      DirAccess.make_dir_recursive_absolute(output)
@@ -59,10 +64,28 @@ func run()->void:
      if root.use_hdr_2d:image.linear_to_srgb()
      assert(image.save_png(output.path_join("battle-"+str(battle_ticks)+".png"))==OK)
    field.set_physics_process(false)
+   if loop.field_id==2 and loop.battle_request.is_empty() and not checked_citizen_placement:
+    checked_citizen_placement=true
+    var point:Vector3=field.actors["17"].position
+    var surface:Dictionary=field.surface_position(point,-1,field.walkmesh_layers[0])
+    assert(surface.ok and is_equal_approx(point.y,surface.position.y),"The burning-village 2D placement left a citizen at the raw bundle height")
+   if loop.field_id==2 and loop.battle_request.is_empty() and not output.is_empty() and DisplayServer.get_name()!="headless":
+    for sample:int in [30,100,220,320,420]:
+     if int(loop.state.world._event_clock)>=sample and not captured_citizens.has(sample):
+      captured_citizens[sample]=true
+      await RenderingServer.frame_post_draw
+      DirAccess.make_dir_recursive_absolute(output)
+      assert(root.get_texture().get_image().save_png(output.path_join("burning-citizens-"+str(sample)+".png"))==OK)
    if not loop.battle_request.is_empty() and not field.dialogues.is_empty():
     visible_dialogue_ticks+=1
     for dialogue:Dictionary in field.dialogues.values():
      assert(dialogue.panel.position.x>=0 and dialogue.panel.position.y>=0 and dialogue.panel.position.x+dialogue.panel.size.x<=320 and dialogue.panel.position.y+dialogue.panel.size.y<=224,"Battle dialog escaped its original coordinate frame")
+    if not captured_citan and not output.is_empty() and DisplayServer.get_name()!="headless":
+     for actor:String in field.dialogues:
+      if int(field.dialogue_portraits.get(actor,{}).get("character",-1))==2 and field.dialogues[actor].label.visible_characters>10:
+       captured_citan=true
+       await RenderingServer.frame_post_draw
+       assert(root.get_texture().get_image().save_png(output.path_join("battle-citan.png"))==OK)
    if visible_dialogue_ticks>=10 and not loop.battle_request.is_empty() and not field.dialogues.is_empty() and not captured_dialogue and not output.is_empty() and DisplayServer.get_name()!="headless":
     captured_dialogue=true
     await RenderingServer.frame_post_draw
@@ -74,6 +97,7 @@ func run()->void:
     for i in 10:field.move_player(Vector3.LEFT,1.0/60.0)
     assert(field.actors["1"].position.distance_to(before)>0.05)
     assert(loop.state.world.vars["0"]==7)
+    assert(loop.state.world.party.size()==1 and int(loop.state.world.party[0])==0,"The wake-up scene did not remove Citan from the dream party")
     for frame in 120:
      field._physics_process(1.0/60.0)
      loop._physics_process(1.0/60.0)

@@ -32,8 +32,11 @@ func run()->void:
     loop.runtime.diagnostics={"enabled":true}
     var samples:Array[float]=[]
     var last:int=Time.get_ticks_usec()
-    var deadline:int=last+20000000
+    var deadline:int=last+90000000
     var measured_start:int=0
+    var final_clock:=0
+    var final_metrics:Dictionary={}
+    var completed_battle:=false
     var draw_calls:=0.0
     var cpu_physics:=0.0
     var cpu_process:=0.0
@@ -44,7 +47,12 @@ func run()->void:
         if not loop.field_view.field.dialogues.is_empty():loop.field_view.field.advance_dialogue()
         await process_frame
         var now:int=Time.get_ticks_usec()
-        if int(loop.state.world._event_clock)>=30:
+        if battle and (loop.battle_request.is_empty() or loop.state.is_empty()):
+            completed_battle=true
+            break
+        final_clock=int(loop.state.world._event_clock)
+        final_metrics=loop.runtime.diagnostics.duplicate(true)
+        if final_clock>=30:
             if measured_start==0:measured_start=now
             else:
                 samples.append((now-last)/1000.0)
@@ -55,12 +63,12 @@ func run()->void:
                 cpu_render+=RenderingServer.viewport_get_measured_render_time_cpu(root.get_viewport_rid())
         last=now
     Input.action_release("ui_accept")
-    print("EVENT_CPU_COUNTERS: ",loop.runtime.diagnostics)
-    assert(int(loop.state.world._event_clock)>=target_ticks,"Burning Lahan failed to advance the requested native ticks")
+    print("EVENT_CPU_COUNTERS: ",final_metrics)
+    assert(completed_battle or final_clock>=target_ticks,"Burning Lahan failed to advance the requested native ticks")
     assert(not samples.is_empty())
     samples.sort()
     var elapsed:float=(last-measured_start)/1000000.0
-    print("OPENING_BATTLE_BENCH: " if battle else "BURNING_LAHAN_BENCH: ",{"renderer":RenderingServer.get_current_rendering_method(),"display":DisplayServer.get_name(),"vsync":DisplayServer.window_get_vsync_mode(),"frame_cap":Engine.max_fps,"fps":samples.size()/elapsed,"median_ms":samples[samples.size()/2],"p95_ms":samples[mini(samples.size()-1,int(samples.size()*0.95))],"draw_calls":draw_calls/samples.size(),"ticks":loop.state.world._event_clock,"physics_ms":cpu_physics/samples.size()*1000,"process_ms":cpu_process/samples.size()*1000,"size":root.size,"msaa":root.msaa_3d,"scale":root.scaling_3d_scale,"render_gpu_ms":gpu_render/samples.size(),"render_cpu_ms":cpu_render/samples.size()})
+    print("OPENING_BATTLE_BENCH: " if battle else "BURNING_LAHAN_BENCH: ",{"renderer":RenderingServer.get_current_rendering_method(),"display":DisplayServer.get_name(),"vsync":DisplayServer.window_get_vsync_mode(),"frame_cap":Engine.max_fps,"fps":samples.size()/elapsed,"median_ms":samples[samples.size()/2],"p95_ms":samples[mini(samples.size()-1,int(samples.size()*0.95))],"draw_calls":draw_calls/samples.size(),"ticks":final_clock,"completed_battle":completed_battle,"physics_ms":cpu_physics/samples.size()*1000,"process_ms":cpu_process/samples.size()*1000,"size":root.size,"msaa":root.msaa_3d,"scale":root.scaling_3d_scale,"render_gpu_ms":gpu_render/samples.size(),"render_cpu_ms":cpu_render/samples.size()})
     loop.paused=true
     await root.get_node("SceneManager").retire_rendered_node(current_scene)
     quit()

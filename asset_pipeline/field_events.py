@@ -455,6 +455,10 @@ class FieldEventCompiler:
                     else:
                         effects.append(dict(op='copy', path=path, value_path=variable(self.word(pc + offset)), scale=1 / 64))
                 commands.append(dict(type='actor.position', args=dict(actor=str(self.actor)), args_from=dict(position=['entities', str(self.actor), 'position'])))
+                # setCurrentActor2DPosition also finds the active walkmesh
+                # triangle and resets Y to its height, even for NPCs whose
+                # subsequent movement ignores walkmesh boundaries.
+                command('actor.ground',dict(actor=str(self.actor)))
             elif op in (0x22, 0x23):
                 length = 1
                 command('actor.visible', dict(actor=str(self.actor), visible=op == 0x22))
@@ -715,7 +719,13 @@ class FieldEventCompiler:
             elif op == 0xfe and ex in (0x0d, 0x0e, 0x54, 0x8e):
                 length = {0x0d: 4, 0x0e: 6, 0x54: 2, 0x8e: 6}[ex]
                 if ex == 0x0d:
-                    command('dialogue.portrait', dict(actor=str(self.actor), character=immediate(2)))
+                    portrait = immediate(2)
+                    if portrait==0xfc:portrait=-1
+                    elif portrait in (0xfd,0xfe,0xff):
+                        slot=portrait-0xfd
+                        if self.party is None:raise ValueError('Party portrait requires a verified party context.')
+                        portrait=self.party[slot] if slot<len(self.party) else -1
+                    command('dialogue.portrait', dict(actor=str(self.actor), **(dict(clear=True) if portrait<0 else dict(character=portrait))))
                 elif ex == 0x0e:
                     command('music.fade', dict(volume=immediate(2) / 127, ticks=immediate(4)))
                 elif ex == 0x54:
@@ -953,6 +963,8 @@ def compile_disc_title(disc):
 
 def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progress=None, party=None, reachable_only=False):
     from .text import messages
+    initial = disc.initial_campaign_state()
+    if party is None:party = initial['party']
     bundle = disc.field(field)
     script = unpack(bundle[struct.unpack_from('<I', bundle, 0x144)[0]:])
     dialogs = messages(unpack(bundle[struct.unpack_from('<I', bundle, 0x14c)[0]:]))
@@ -1026,6 +1038,6 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
         interactions.setdefault(str(actor),{})['interact' if slot==2 else 'contact'] = True
         actions[f'field.interact.{actor}.{slot}'] = dict(when={'all':[dict(path=['entities',str(actor),'enabled'],value=True),dict(path=['requests',name,'requested'],value_path=['requests',name,'completed'])]},effects=[dict(op='add',path=['request_order'],value=1),dict(op='copy',path=['requests',name,'order'],value_path=['request_order']),dict(op='set',path=['requests',name,'priority'],value=0),dict(op='add',path=['requests',name,'requested'],value=1)])
     return dict(schema=1,catalog=catalog,actions=actions,interactions=interactions,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
-                world=dict(initialized_count=0,request_order=0,random_seed=0,vars={**variables,**({'0':initial_progress} if initial_progress is not None else {})}, party=[0] if party is None else party, available_party=[0],party_restoration=dict(hp=True,ep=True), mounted={str(i):False for i in range(11)},assigned_gears={str(i):-1 for i in range(11)}, inventory={str(i):0 for i in range(512)}, gold=0, entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
+                world=dict(initialized_count=0,request_order=0,random_seed=0,vars={**variables,**({'0':initial_progress} if initial_progress is not None else {})}, party=party, available_party=initial['available_party'],party_restoration=dict(hp=True,ep=True), mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory={str(i):0 for i in range(512)}, gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0)),
                 source=dict(field=field, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest()), errors=errors)

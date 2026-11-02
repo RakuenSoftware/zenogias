@@ -29,6 +29,33 @@ class BattleEffectsTests(unittest.TestCase):
         self.assertEqual(sum(command['type']=='actor.animation' for command in commands),3)
         self.assertFalse(any(command['type'].startswith('compiler.') for command in commands))
 
+    def test_snapshots_exist_only_for_later_overlapping_writes(self):
+        for overwrite in (False,True):
+            compiler=BattleEffectCompiler(None)
+            path=['battle_effects','effect','point']
+            compiler.world={'effect':dict(requested=0,running=0,completed=0,point={'x':0},unused=123)}
+            compiler.roots=['effect']
+            compiler.catalog=[dict(id='effect',entry='first',when=dict(path=['battle_effects','effect','requested'],op='gt',value_path=['battle_effects','effect','completed']),enter=[],on_end=[],nodes={
+                'first':dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=path,value={'x':1})],commands=[dict(type='actor.position',args=dict(actor='1000'),args_from=dict(position=path))],to='last')]),
+                'last':dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=path,value={'x':2})] if overwrite else [],commands=[],end='complete')])})]
+            compiler.link_timelines()
+            flow=compiler.catalog[0]
+            commands=[command for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
+            binding=commands[0]['args_from']['position']
+            self.assertEqual(binding!=path,overwrite)
+            compiler.prune_state(compiler.catalog)
+            self.assertNotIn('unused',compiler.world['effect'])
+            self.assertEqual('bound' in compiler.world['effect'],overwrite)
+
+    def test_unused_random_output_retains_the_seed_consumption(self):
+        compiler=BattleEffectCompiler(None)
+        compiler.world={'effect':dict(unused=0,literal=0)}
+        operation=dict(op='random',path=['battle_effects','effect','unused'],maximum=7,seed_path=['random_seed'])
+        compiler.catalog=[dict(id='effect',entry='end',nodes={'end':dict(transitions=[dict(automatic=True,effects=[operation,dict(op='set',path=['battle_effects','effect','literal'],value=4)],end='complete')])})]
+        compiler.prune_state(compiler.catalog)
+        self.assertEqual(compiler.catalog[0]['nodes']['end']['transitions'][0]['effects'],[operation])
+        self.assertEqual(compiler.world,{'effect':{'unused':0}})
+
     def test_untextured_square_uses_its_authored_size_and_direct_color(self):
         data=struct.pack('<3H',0x4100,4,0)+bytes.fromhex('bf0a f1ff8000 be0000 8e')
         compiler=BattleEffectCompiler(None)

@@ -13,12 +13,13 @@ from .gear_events import GearEventCompiler
 
 
 class BattleCinematicCompiler:
-    def __init__(self,disc):
+    def __init__(self,disc,*,compact_identifiers=True):
         self.disc=disc
+        self.compact_identifiers=compact_identifiers
         self.arena=BattleAssetImporter(disc)
         self.rigs=self.arena.rig_importers()
         self.context=self.arena.event_context(self.rigs)
-        self.program=BattleEventCompiler.from_disc(disc)
+        self.program=BattleEventCompiler.from_disc(disc,compact_invocations=True)
         self.program['configuration']['batch_clock_completions']=True
         self.variants={}
         self.pending=[]
@@ -27,7 +28,6 @@ class BattleCinematicCompiler:
         world=self.program['world']
         world.update(rig_resources={},gear_instances={},gear_timelines={},callback_instances={},gear_positions={},gear_home={},random_seed=0,gear_ticket=0)
         world['presentation']['effects_active']=0
-        world['presentation']['gear_proxy_animation']={}
         for actor,geometry in self.context['actors'].items():
             world['gear_positions'][actor]=deepcopy(geometry['position'])
             world['gear_home'][actor]=deepcopy(geometry['position'])
@@ -158,6 +158,7 @@ class BattleCinematicCompiler:
                             edge.setdefault('effects',[]).append(dict(op='add',path=effect_paths[command['args']['effect']],value=1))
                             edge['commands'].remove(command)
         self.program['catalog'].extend(self.effects.catalog)
+        self.effects.prune_state(self.program['catalog'])
         self.program['world']['battle_effects']=self.effects.world
         self.program['effect_actors']=self.effects.actors
         for flow in self.program['catalog']:
@@ -166,6 +167,18 @@ class BattleCinematicCompiler:
                     if any(command['type'].startswith('compiler.') for command in edge.get('commands',[])):raise ValueError('Unlinked battle conversion operation survived installation.')
         self.program['audio_requests']=sorted(self.audio_requests)
         self.program['effect_requests']=self.effect_requests
+        if self.compact_identifiers:
+            # Bijection only: graph structure, timing, random order and commands
+            # stay unchanged. Long source names remain in the debug symbol map.
+            symbols={flow['id']:f'b{index}' for index,flow in enumerate(self.program['catalog'])}
+            for identifier in self.effects.world:
+                if identifier not in symbols:symbols[identifier]=f'p{len(symbols)}'
+            def rename(value):
+                if isinstance(value,list):return [rename(item) for item in value]
+                if isinstance(value,dict):return {symbols.get(key,key):item if key=='message' else rename(item) for key,item in value.items()}
+                return symbols.get(value,value) if isinstance(value,str) else value
+            for key in ('catalog','actions','world'):self.program[key]=rename(self.program[key])
+            self.program['source']['symbols']={short:original for original,short in symbols.items()}
         return self.program
 
     def timeline(self,actor,identifier,program):
@@ -259,13 +272,7 @@ class BattleCinematicCompiler:
                         args['asset']=asset
                     elif kind=='battle.character_animation':
                         if args['character']!=2 or args['animation'] not in (11,17,20):raise ValueError('Unverified opening sprite animation target.')
-                        # 801e9430 resolves absent character2 to slot0. That
-                        # slot is a Gear proxy: initMechaForBattle explicitly
-                        # clears its default sprite-animation bundle. Resident
-                        # 800245d8 then clears the proxy's sprite stream and
-                        # returns; it never replaces the Gear bone animation.
-                        edge.setdefault('effects',[]).append(dict(op='set',path=['presentation','gear_proxy_animation','0'],value=args['animation']))
-                        edge['commands'].remove(command)
+                        command.update(type='actor.animation',args=dict(actor='1',animation=args['animation']))
 
     def director(self,actor):
         path=['rig_resources',actor]

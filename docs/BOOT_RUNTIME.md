@@ -59,6 +59,19 @@ exercise the battle rather than replacing its completion with a simulated result
 Other village interiors, NPC interactions and later campaign progression remain
 incomplete. This does not establish full retail audiovisual or timing parity.
 
+The kernel's New Game save resource supplies the opening party and Gear
+assignments. Fei and Citan are both present during the dream; the painting
+scene's own event removes Citan. His field sprite and separate battle sprite
+are imported from their original banks. The battle uses his authored on-foot
+formation position and animation requests. New Game discards title-only state
+before applying these campaign defaults.
+
+Field 2D placement also samples the active walkmesh height, matching the
+source placement routine. Keeping the actor's old Y here buried villagers
+under the burning village. Graphic-variant requests bind separately installed
+original palette variants. Native imported facing metadata is shared by player
+movement and scripted actors.
+
 Work proceeds chronologically: complete Lahan, exiting Lahan/world map,
 mountain, return to Lahan, then Blackmoon Forest. Movement, interactions, story
 and battles must work in each section before advancing.
@@ -89,6 +102,14 @@ child timing and original sound-bank selection are installed from the discs.
 Untextured square particles remain untextured primitives represented by a solid
 native sprite. Unknown source instructions fail conversion.
 
+The install-time linker merges requested routines by invocation slot and bounds
+slot allocation only when the finite request graph proves that bound. Cyclic
+requests retain all seven slots. Effect argument snapshots remain when later
+same-clock writes overlap; unnecessary snapshots and unread private effect state
+are removed. Compact identifiers retain a reversible source-symbol map. These
+passes reduce graph/state work without changing actor order or presentation
+completion barriers.
+
 The installer also exports the original dialogue portraits, including asymmetric
 left/right images. The Xeno presentation binding resolves authored field and battle
 window dimensions, automatic-position sentinels and portrait sides into native
@@ -96,7 +117,9 @@ WoL panels. The opening arena includes the 256×96 burning-village panorama from
 its environment descriptor; the shared field owner renders its camera-linked
 background layer. The route check asserts battle boxes stay within 320×224 and
 can capture a visible-text portrait panel. Retail pixel/timing parity remains
-unverified, and battle frame-time hitches remain under investigation.
+unverified, and battle frame-time hitches remain under investigation. The shared
+dialogue owner wraps and paginates against the available font metrics and panel
+area; confirmation advances pages before releasing the event's dialogue wait.
 
 Gear poses retain their authored30 Hz samples while the engine integrates motion
 at60 Hz independently of display refresh. Distinct one-shot and looping clips
@@ -256,8 +279,14 @@ godot --headless --audio-driver Dummy --path . --script tests/validate_intro_eve
 godot --headless --audio-driver Dummy --path . --script tests/validate_nightmare.gd -- --installation=/path/to/local/installation/
 godot --headless --audio-driver Dummy --path . --script tests/validate_lahan.gd
 godot --headless --audio-driver Dummy --path . --script tests/validate_lahan_route.gd -- --installation=/path/to/local/installation/
+godot --headless --audio-driver Dummy --path . --script tests/validate_lahan_interiors.gd -- --installation=/path/to/local/installation/
 gamescope --backend headless -w 1280 -h 720 -W 1280 -H 720 -- godot --audio-driver Dummy --path . --resolution 1280x720 --script tests/validate_lahan.gd -- --output=.cache/lahan-captures
 ```
+
+The interior check invokes the original village doors and NPC events for fields
+10/11, including their secondary interactions, sound and return entrances. It
+supplements the movement route; it does not establish that every village room
+or every physical approach is complete.
 
 Owned-disc battle and audio conversion checks (temporary original assets):
 

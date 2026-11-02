@@ -2,6 +2,7 @@
 from pathlib import Path
 import hashlib
 import json
+import math
 import struct
 import tempfile
 import numpy as np
@@ -9,14 +10,14 @@ from PIL import Image
 
 
 class CharacterAssetImporter:
-    def install(self, destination, identifier):
-        """Publish a private native sprite asset, including all authored clips."""
+    def install(self, destination, identifier, animation_ids=None):
+        """Publish native sprite clips; callers may select a verified scene set."""
         destination = Path(destination)
         assets = {}
         with tempfile.TemporaryDirectory(prefix='xeno-character-') as temporary:
             folder = Path(temporary)
             count = struct.unpack_from('<H',self.data,self.anim)[0]
-            definition = self.export(folder,range(count))
+            definition = self.export(folder,range(count) if animation_ids is None else animation_ids)
             for frame in definition['frames'].values():
                 image = folder / frame.pop('file')
                 filename = identifier+'-'+image.name
@@ -31,8 +32,10 @@ class CharacterAssetImporter:
             assets['character.'+identifier] = dict(file=filename,sha256=hashlib.sha256(data).hexdigest())
         return assets
 
-    def __init__(self, data, vram=None, origin=(0,0)):
+    def __init__(self, data, vram=None, origin=(0,0), *, battle_attack_voice_enabled=None, palette_variant=0):
         self.data = data
+        self.battle_attack_voice_enabled = battle_attack_voice_enabled
+        self.palette_variant = palette_variant
         self.count = struct.unpack_from('<I', data)[0]
         if self.count < 3:
             raise ValueError('Invalid sprite bundle.')
@@ -56,13 +59,21 @@ class CharacterAssetImporter:
         count = header & 63
         cursor = base + (4+count*2 if self.prebacked else 6+count*4)
         pieces = []
-        flip_y = False
+        groups = {i:[0,0,0] for i in range(8)}
+        group = 4
         for i in range(count):
+            flip_y = False
             while self.data[cursor] & 0x80:
                 control = self.data[cursor]
                 cursor += 1
                 if control & 0x40:
-                    raise ValueError('Subgroup sprite transformations require explicit conversion.')
+                    group=control&7
+                    if control&0x20:
+                        groups[group][:2]=struct.unpack_from('<2b',self.data,cursor)
+                        cursor+=2
+                    groups[group][2]=self.data[cursor] if control&0x10 else 0
+                    if control&0x10:cursor+=1
+                    continue
                 flip_y = bool(control & 4)
                 if control & 1:cursor += 1
                 if control & 2:cursor += 1
@@ -85,7 +96,8 @@ class CharacterAssetImporter:
                     ty=self.origin[1]&~255
                     u=(u+((self.origin[0]&63)>>(1 if depth else 2)))&255
                     v=(v+(self.origin[1]&255))&255
-                    colors=np.frombuffer(self.data,dtype='<u2',count=1<<bits,offset=self.palette+4+(flags&15)*32)
+                    palette_bank=getattr(self,'palette_variant',0)*struct.unpack_from('<H',self.data,self.palette)[0]
+                    colors=np.frombuffer(self.data,dtype='<u2',count=1<<bits,offset=self.palette+4+((flags&15)+palette_bank)*32)
                 xs=(u+np.arange(width,dtype=np.int32)[None,:])&255
                 ys=(v+np.arange(height,dtype=np.int32)[:,None])&255
                 words=self.vram[ty+ys,tx+xs//packing]
@@ -101,7 +113,8 @@ class CharacterAssetImporter:
                     indices[1::2] = raw >> 4
                 else:indices = raw
                 indices = indices.reshape(height, width)
-                colors = np.frombuffer(self.data, dtype='<u2', count=(256 if depth else 16), offset=self.palette + 4 + (flags & 15) * 32)
+                palette_bank=getattr(self,'palette_variant',0)*struct.unpack_from('<H',self.data,self.palette)[0]
+                colors = np.frombuffer(self.data, dtype='<u2', count=(256 if depth else 16), offset=self.palette + 4 + ((flags & 15)+palette_bank) * 32)
             values = colors[indices]
             rgba = np.empty((height, width, 4), dtype=np.uint8)
             for channel, shift in enumerate((0, 5, 10)):rgba[:, :, channel] = ((values >> shift) & 31) * 255 // 31
@@ -115,7 +128,22 @@ class CharacterAssetImporter:
             else:
                 x, y = struct.unpack_from('<2b', self.data, cursor + 1)
                 cursor += 3
-            pieces.append((x, y, image))
+            pieces.append((x,y,image,group))
+        # Subgroup matrices apply after the complete frame has been parsed;
+        # later controls can update a group already referenced by a piece.
+        transformed=[]
+        for x,y,image,group in pieces:
+            tx,ty,angle=groups[group]
+            if angle:
+                radians=angle*math.tau/256
+                c,s=math.cos(radians),math.sin(radians)
+                corners=[(c*px-s*py,s*px+c*py) for px in (x,x+image.width) for py in (y,y+image.height)]
+                left,top=(math.floor(min(point[axis] for point in corners)+1e-8) for axis in (0,1))
+                right,bottom=(math.ceil(max(point[axis] for point in corners)-1e-8) for axis in (0,1))
+                image=image.transform((right-left,bottom-top),Image.Transform.AFFINE,(c,s,c*left+s*top-x,-s,c,-s*left+c*top-y),resample=Image.Resampling.NEAREST)
+                x,y=left,top
+            transformed.append((x+tx,y+ty,image))
+        pieces=transformed
         left, top = min(p[0] for p in pieces), min(p[1] for p in pieces)
         right = max(x + im.width for x, y, im in pieces)
         bottom = max(y + im.height for x, y, im in pieces)
@@ -141,6 +169,7 @@ class CharacterAssetImporter:
                 sequence, frame, table_index, stack = [], 0, 63, []
                 mirror,flip_y = False,False
                 y,vy = 0,0
+                calls = []
                 gravity = (struct.unpack_from('<H',self.data,start)[0]>>2)&63
                 if gravity&32:gravity-=64
                 gravity*=4096
@@ -157,7 +186,25 @@ class CharacterAssetImporter:
                     op = self.data[cursor]
                     cursor += 1
                     if op in (0x80,0x81,0x82,0x8e):break
+                    if op in (0xe1,0xe2):
+                        if op==0xe2:
+                            if len(calls)>=32:raise ValueError('Sprite animation call stack overflow.')
+                            calls.append(cursor+2)
+                        cursor=instruction_start+struct.unpack_from('<h',self.data,cursor)[0]
+                        continue
+                    if op==0x85:
+                        if not calls:raise ValueError('Sprite animation return stack underflow.')
+                        cursor=calls.pop()
+                        continue
                     if op == 0x84:continue  # Reserved, no effect in the released field VM.
+                    if op==0x8a:continue  # Stop horizontal locomotion; poses have no implicit X/Z motion.
+                    if op==0xc3 and self.data[cursor]==0x56 and getattr(self,'battle_attack_voice_enabled',None) is False:
+                        # US battle overlay 800b41b8 gates this attack voice on
+                        # 800c3622. The opening event never enables the normal
+                        # attack sound bank (800b8c04); its loader clears it.
+                        # An unknown/enabled bank remains a strict error.
+                        cursor+=1
+                        continue
                     if op == 0xa0:
                         cursor += 1  # Movement speed is independent of frame timing.
                         continue
@@ -204,7 +251,7 @@ class CharacterAssetImporter:
                         advance_motion(delay+2)
                         continue
                     if op >= 0x40:
-                        raise ValueError(f'Unsupported locomotion animation instruction {op:#x}')
+                        raise ValueError(f'Unsupported locomotion animation instruction {op:#x} at {instruction_start:#x}, following {self.data[cursor:cursor+6].hex()}')
                     if op < 0x10:frame += 1
                     elif op < 0x20:
                         table_index = (table_index+1)&63
@@ -233,4 +280,4 @@ class CharacterAssetImporter:
         for number, (image, metadata) in self.images.items():
             image.save(destination / metadata['file'])
             frames[str(number)] = metadata
-        return dict(schema=1,frames=frames,animations=animations,loops=loops,motions=motions,events=events,pixel_size=1/32)
+        return dict(schema=1,frames=frames,animations=animations,loops=loops,motions=motions,events=events,pixel_size=1/32,mirror_positive=False)

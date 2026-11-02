@@ -165,22 +165,72 @@ class BattleEventCompiler:
         return flow
 
     @classmethod
-    def from_source(cls,source,dialogs,field=2,battle=1,event=1):
+    def from_source(cls,source,dialogs,field=2,battle=1,event=1,*,compact_invocations=False):
         if len(source)<0x44:raise ValueError('Truncated battle-event header.')
         count = struct.unpack_from('<I',source,0x40)[0]
         pending,visited,requested = [(actor,slot) for actor in range(count) for slot in (0,1)],set(),set()
+        routines={}
         while pending:
             actor,slot = pending.pop(0)
             if (actor,slot) in visited:continue
             visited.add((actor,slot))
             compiler = cls(source,field,battle,actor,slot,dialogs)
-            compiler.compile()
+            routines[(actor,slot)]=compiler.compile()
             requested.update(compiler.requests)
             pending.extend(compiler.requests)
+        slot_limits={actor:7 for actor in range(count)}
+        if compact_invocations:
+            from graphlib import TopologicalSorter, CycleError
+            calls={key:[] for key in routines}
+            try:
+                for key,flow in routines.items():
+                    # Acyclic routines execute each request site at most once.
+                    tuple(TopologicalSorter({name:{edge['to'] for edge in node['transitions'] if 'to' in edge} for name,node in flow['nodes'].items()}).static_order())
+                    for node in flow['nodes'].values():
+                        sites={edge.get('source',{}).get('bytes','') for edge in node['transitions']}
+                        for encoded in sites:
+                            raw=bytes.fromhex(encoded)
+                            if len(raw)==3 and raw[0] in (3,4,5):calls[key].append((raw[1],raw[2]&31))
+                    if key[1]==1 and calls[key]:raise CycleError('Repeatable background routine creates invocations')
+                order=list(TopologicalSorter({key:set(children) for key,children in calls.items()}).static_order())
+                births={key:int(key[1]==0) for key in routines}
+                for caller in reversed(order):
+                    for callee in calls[caller]:births[callee]+=births[caller]
+                slot_limits={actor:min(7,sum(number for (owner,routine),number in births.items() if owner==actor and routine>=2)) for actor in range(count)}
+            except CycleError:
+                pass # Recursive/cyclic source retains every original slot.
         catalog=[]
         for actor,slot in sorted(visited):
-            call_slots=([0] if slot in (0,1) else [])+(list(range(1,8)) if (actor,slot) in requested else [])
+            call_slots=([0] if slot in (0,1) else [])+(list(range(1,slot_limits[actor]+1)) if (actor,slot) in requested else [])
             for call_slot in call_slots:catalog.append(cls(source,field,battle,actor,slot,dialogs,call_slot).compile())
+        if compact_invocations:
+            import copy
+            groups={}
+            retained=[]
+            for flow in catalog:
+                parts=flow['id'].split('.')
+                actor,slot=int(parts[4]),int(parts[8])
+                if slot==0:retained.append(flow)
+                else:groups.setdefault((actor,slot),[]).append(flow)
+            for (actor,slot),flows in groups.items():
+                identity=f'battle.{field}.{battle}.actor.{actor}.call.{slot}'
+                merged=copy.deepcopy(flows[0])
+                merged.update(id=identity,entry='select.routine',nodes={'select.routine':dict(transitions=[])})
+                routines=[]
+                for flow in flows:
+                    routine=int(flow['when']['value'])
+                    routines.append(routine)
+                    names={name:f'routine.{routine}.{name}' for name in flow['nodes']}
+                    def translate(value):
+                        if isinstance(value,dict):return {key:translate(item) for key,item in value.items()}
+                        if isinstance(value,list):return [translate(item) for item in value]
+                        if isinstance(value,str):return identity if value==flow['id'] else names.get(value,value)
+                        return value
+                    merged['nodes'].update({names[name]:translate(node) for name,node in flow['nodes'].items()})
+                    merged['nodes']['select.routine']['transitions'].append(dict(automatic=True,when=copy.deepcopy(flow['when']),to=names[flow['entry']]))
+                merged['when']=dict(path=['actors',str(actor),'slots',str(slot),'routine'],op='in',value=routines)
+                retained.append(merged)
+            catalog=retained
         # The source scheduler renders once before each actor's four-opcode
         # slice. Native world arithmetic selects its phase and invocation slot;
         # no source instruction dispatcher runs during gameplay.
@@ -196,10 +246,10 @@ class BattleEventCompiler:
         cadence=dict(id='battle.cadence',auto_start=True,repeatable=True,journal_transitions=False,when=dict(path=['_event_clock'],op='gt',value_path=clock),entry='schedule',enter=enter,nodes={'schedule':dict(transitions=phases)})
         selection=dict(id='battle.invocations',auto_start=True,journal_transitions=False,entry='select',nodes={'select':dict(transitions=selectors)})
         actors={str(actor):dict(last_entry=0,selected_slot=0,selected_steps=-1,slots={str(index):dict(routine=0 if index==0 else -1,priority=7) for index in range(8)}) for actor in range(count)}
-        return dict(schema=1,catalog=[cadence,selection]+catalog,actions={'battle.enter':{},'battle.tick':{}},configuration=dict(journal_lifecycle=False,transition_budget=16384),world=dict(actors=actors,cadence=dict(tick=0,phase=-1,quotient=0,steps={str(actor):0 for actor in range(count)}),presentation=dict(dialogue_style=dict(x=32767,y=32767,width=16,height=8,flags=496))),source=dict(field=field,battle=battle,event=event,script_sha256=hashlib.sha256(source).hexdigest(),actor_count=count,routines=len(visited)))
+        return dict(schema=1,catalog=[cadence,selection]+catalog,actions={'battle.enter':{},'battle.tick':{}},configuration=dict(journal_lifecycle=False,transition_budget=16384),world=dict(actors=actors,cadence=dict(tick=0,phase=-1,quotient=0,steps={str(actor):0 for actor in range(count)}),presentation=dict(dialogue_style=dict(x=32767,y=32767,width=16,height=8,flags=496))),source=dict(field=field,battle=battle,event=event,script_sha256=hashlib.sha256(source).hexdigest(),actor_count=count,routines=len(visited),invocation_slot_limits=slot_limits))
 
     @classmethod
-    def from_disc(cls,disc,field=2,battle=1):
+    def from_disc(cls,disc,field=2,battle=1,*,compact_invocations=False):
         from .battle_assets import BattleAssetImporter
         from .rig_assets import RigAssetImporter
         from .text import messages
@@ -208,4 +258,4 @@ class BattleEventCompiler:
         bank = RigAssetImporter.parts(disc.file(disc.dirs[32]))
         source = unpack(bank[arena.configuration[3]*2])
         dialogs = messages(unpack(bank[arena.configuration[3]*2+1]))
-        return cls.from_source(source,dialogs,field,battle,arena.configuration[3])
+        return cls.from_source(source,dialogs,field,battle,arena.configuration[3],compact_invocations=compact_invocations)

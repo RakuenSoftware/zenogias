@@ -40,11 +40,12 @@ class FieldAssetImporter:
             assets.update(cls.install_fields(disc,destination,(4,2,14,13,1,10,11)))
             character = CharacterAssetImporter(unpack(disc.file(disc.dirs[4] + 3)))
             assets.update(character.install(destination,'fei'))
+            assets.update(CharacterAssetImporter(unpack(disc.file(disc.dirs[4]+5))).install(destination,'citan'))
             painting = CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+60-2))
             assets.update(painting.install(destination,'special-60'))
             for resource in (0,29):assets.update(RigAssetImporter(disc,resource).install(destination))
             assets.update(BattleAssetImporter(disc,2,1).install(destination))
-            programs = [compile_disc_field(disc,4)]+[compile_disc_field(disc,field,initial_progress=progress,party=[0],reachable_only=True) for field,progress in [(2,3),(14,3),(13,6),(13,7),(1,6),(1,7),(10,7),(11,7)]]
+            programs = [compile_disc_field(disc,4)]+[compile_disc_field(disc,field,initial_progress=progress,party=disc.initial_campaign_state()['party'] if field in (2,14) else [0],reachable_only=True) for field,progress in [(2,3),(14,3),(13,6),(13,7),(1,6),(1,7),(10,7),(11,7)]]
             for program in programs:
                 field,progress = program['source']['field'],program['source']['initial_progress']
                 suffix = '' if progress is None else f'.{progress}'
@@ -82,6 +83,12 @@ class FieldAssetImporter:
                     origin = struct.unpack_from("<2h",importer.bundle,bank*8)
                     character = CharacterAssetImporter(banks[offsets[bank]:offsets[bank+1]],np.asarray(importer.vram,dtype=np.uint16).reshape(512,1024),origin)
                     assets.update(character.install(destination,f"field-{field}-{bank}"))
+                    palette_count,variants=struct.unpack_from('<2H',character.data,character.palette)
+                    if variants>15 or character.palette+4+palette_count*(variants+1)*32>len(character.data):raise ValueError('Invalid field sprite palette variants.')
+                    for variant in range(1,variants+1):
+                        character.palette_variant=variant
+                        character.images.clear()
+                        assets.update(character.install(destination,f"field-{field}-{bank}-variant-{variant}"))
                 document['textures'] = {}
                 for image in sorted(folder.glob('*.png')):
                     key = f'graphics/field.{field}.{image.stem}'
