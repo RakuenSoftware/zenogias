@@ -392,3 +392,14 @@ Field14 includes both its opening progress3 catalog and its normal progress7
 return catalog. `tests/validate_house_return.gd` physically walks downstairs,
 back upstairs, out of the house and back through the village door at progress7.
 This supplements the normal opening route and the implemented room10/11 checks.
+
+Physical Wayland monitor enumeration reads connector status and resolution lists
+through Godot’s file API. This avoids host C++ locale/stream interposition during
+startup. The shared display validator supports an explicit physical-connector
+probe without opening a visible window:
+
+```sh
+godot --headless --audio-driver Dummy --path . --script addons/wol_engine/scripts/validate_display_settings.gd -- --wayland-probe=2256x1504
+```
+
+Use the attached output’s actual native dimensions for that probe.
