@@ -43,6 +43,13 @@ class BattleAssetImporter(RigAssetImporter):
             (destination/filename).write_bytes(raw)
             document['choreography']=f'battle.{self.field}.{self.battle}.choreography'
             assets[document['choreography']]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=choreography['source'])
+            from .battle_events import BattleEventCompiler
+            events=BattleEventCompiler.from_disc(self.disc,self.field,self.battle)
+            raw=(json.dumps(events,separators=(',',':'))+'\n').encode()
+            filename=f'battle-{self.field}-{self.battle}-events.json'
+            (destination/filename).write_bytes(raw)
+            document['events']=f'battle.{self.field}.{self.battle}.events'
+            assets[document['events']]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=events['source'])
             document['combatants'] = []
             for slot in (0,3,4,5,6,7):
                 position_slot = 0 if slot==0 else self.configuration[24+slot-3]&127
@@ -98,7 +105,23 @@ class BattleAssetImporter(RigAssetImporter):
                 models.append(dict(blocks=[block]))
             objects.append(dict(id=100+offset//4,model=variants[variant],position=[x/64,-y/64,z/64],rotation_radians=[0,0,0],sprite=False,depth_mode=mode))
         points = struct.unpack_from('<6h',self.config,0x47c)
-        document = dict(schema=1,models=models,objects=objects,walkmeshes=[],entries=[],textures={},camera=dict(target=[points[0]/64,-points[1]/64,points[2]/64],eye=[points[3]/64,-points[4]/64,points[5]/64]),source=dict(field=self.field,battle=self.battle,arena=self.arena,event=self.configuration[3],model_sha256=hashlib.sha256(self.raw_model).hexdigest(),configuration_sha256=hashlib.sha256(self.raw_config).hexdigest()))
+        walkmeshes=[]
+        vertices_offset,triangles_offset=struct.unpack_from('<2I',self.config,0x50c)
+        if vertices_offset or triangles_offset:
+            if not 0x514<=vertices_offset<triangles_offset<=len(self.config)-4 or (triangles_offset-vertices_offset)%8:raise ValueError('Invalid battle terrain offsets.')
+            vertices=[]
+            for offset in range(vertices_offset,triangles_offset,8):
+                x,y,z=struct.unpack_from('<3h',self.config,offset)
+                vertices.append([x/64,-y/64,z/64])
+            count=struct.unpack_from('<I',self.config,triangles_offset)[0]
+            if not count or triangles_offset+4+count*14>len(self.config):raise ValueError('Invalid battle terrain triangle count.')
+            triangles=[]
+            for index in range(count):
+                a,b,c,n0,n1,n2,flags,_=struct.unpack_from('<6h2B',self.config,triangles_offset+4+index*14)
+                if any(vertex<0 or vertex>=len(vertices) for vertex in (a,b,c)) or any(neighbour<-1 or neighbour>=count for neighbour in (n0,n1,n2)):raise ValueError('Invalid battle terrain connectivity.')
+                triangles.append(dict(vertices=[a,b,c],neighbours=[n0,n1,n2],flags=flags,walkable=True))
+            walkmeshes.append(dict(vertices=vertices,triangles=triangles))
+        document = dict(schema=1,models=models,objects=objects,walkmeshes=walkmeshes,entries=[],textures={},camera=dict(target=[points[0]/64,-points[1]/64,points[2]/64],eye=[points[3]/64,-points[4]/64,points[5]/64]),source=dict(field=self.field,battle=self.battle,arena=self.arena,event=self.configuration[3],model_sha256=hashlib.sha256(self.raw_model).hexdigest(),configuration_sha256=hashlib.sha256(self.raw_config).hexdigest()))
         for name,picture in self.textures.items():
             picture.save(destination/(name+'.png'))
             document['textures'][name] = name+'.png'

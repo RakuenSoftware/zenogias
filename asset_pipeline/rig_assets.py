@@ -14,6 +14,9 @@ from .field_assets import FieldAssetImporter
 
 
 class RigAssetImporter(FieldAssetImporter):
+    # Retail updates bone tracks once per two VBlanks. Root motion uses a
+    # separate render-clock accumulator and is not baked into these clips.
+    ANIMATION_RATE=30
     def install(self,destination):
         destination = Path(destination)
         assets = {}
@@ -156,8 +159,8 @@ class RigAssetImporter(FieldAssetImporter):
         return samples
 
     def animation(self,name,samples,visibility=None):
-        duration = max(1,len(samples)-1)/60
-        times = [i/60 for i in range(len(samples))] if len(samples)>1 else [0.0]
+        duration = max(1,len(samples)-1)/self.ANIMATION_RATE
+        times = [i/self.ANIMATION_RATE for i in range(len(samples))] if len(samples)>1 else [0.0]
         time_accessor = self.accessor(times,'SCALAR')
         animation = dict(name=name,samplers=[],channels=[])
         for bone in range(len(samples[0][0])):

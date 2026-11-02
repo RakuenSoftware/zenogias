@@ -36,8 +36,11 @@ func _ready() -> void:
     graphics.get_node("FXAA").toggled.connect(func(value: bool) -> void: TitleLoop.fxaa = value; TitleLoop.apply_graphics())
     graphics.get_node("TextureFilter").item_selected.connect(func(value: int) -> void: TitleLoop.smooth_field = value == 1; TitleLoop.apply_graphics())
     graphics.get_node("RenderScale").value_changed.connect(func(value: float) -> void: TitleLoop.render_scale = value / 100.0; TitleLoop.apply_graphics())
-    graphics.get_node("VSync").toggled.connect(func(value: bool) -> void: TitleLoop.vsync = value; TitleLoop.apply_graphics())
-    graphics.get_node("FrameLimit").value_changed.connect(func(value: float) -> void: TitleLoop.frame_limit = int(value); TitleLoop.apply_graphics())
+    graphics.get_node("FrameLimit").item_selected.connect(func(index: int) -> void:
+        TitleLoop.frame_limit = graphics.get_node("FrameLimit").get_item_id(index)
+        TitleLoop.update_display_rate())
+    TitleLoop.display_rates_changed.connect(_refresh_frame_rates)
+    _refresh_frame_rates()
     graphics.get_node("Preset").item_selected.connect(_on_resolution_preset)
     graphics.get_node("Resolution/Apply").pressed.connect(_on_resolution_applied)
     graphics.get_node("Screen").item_selected.connect(func(value: int) -> void: TitleLoop.display_screen = value; TitleLoop.apply_display())
@@ -111,6 +114,17 @@ func _on_sound_closed() -> void:
     menu.get_node("Sound").grab_focus()
 
 
+func _refresh_frame_rates() -> void:
+    var choices: OptionButton = $Settings/Scroll/Options/Graphics/FrameLimit
+    choices.clear()
+    var refresh: float = TitleLoop.display_refresh
+    choices.add_item("Match display (%.2f Hz)" % refresh if refresh > 0.0 else "Match display", 0)
+    for rate in TitleLoop.available_frame_rates(refresh):
+        if rate == 0:continue
+        choices.add_item("30 FPS (Original)" if rate == 30 else "%d FPS" % rate, rate)
+    choices.select(maxi(0, choices.get_item_index(TitleLoop.frame_limit)))
+
+
 func _on_settings_pressed() -> void:
     TitleLoop.menu_activity()
     $Settings/Scroll/Options/Fullscreen.set_pressed_no_signal(DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN)
@@ -122,8 +136,7 @@ func _on_settings_pressed() -> void:
     graphics.get_node("FXAA").set_pressed_no_signal(TitleLoop.fxaa)
     graphics.get_node("TextureFilter").select(1 if TitleLoop.smooth_field else 0)
     graphics.get_node("RenderScale").set_value_no_signal(TitleLoop.render_scale * 100.0)
-    graphics.get_node("VSync").set_pressed_no_signal(TitleLoop.vsync)
-    graphics.get_node("FrameLimit").set_value_no_signal(TitleLoop.frame_limit)
+    _refresh_frame_rates()
     graphics.get_node("Resolution/Width").set_value_no_signal(TitleLoop.window_resolution.x)
     graphics.get_node("Resolution/Height").set_value_no_signal(TitleLoop.window_resolution.y)
     graphics.get_node("Preset").select(0)

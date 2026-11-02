@@ -80,10 +80,21 @@ geometry, original bone placements and billboard materials. The installer also
 converts the six combatant placements and three Gear rigs, including their base
 and auxiliary pose banks, to native glTF. It does not install a playable battle:
 Gear action/choreography conversion is still incomplete.
+The installed battle event catalog executes the source actor scheduler through
+native world flows: four instructions per actor turn, first-free invocation
+allocation, highest-occupied-slot selection and elapsed waits. Its control-flow
+check reaches six dialogues,21 Gear requests and the final script return using
+simulated presentation acknowledgements. This does not make those remaining
+Gear actions playable. The arena also includes the original31 ground vertices
+and37 triangles, with their source adjacency and flags.
 The installer includes all13 opening camera/flash clips as23
 native controller flows; the isolated choreography check runs them through the
 shared engine's motion and completion barriers. A separate owned-disc check
 executes original enemy action85 with native pose blending and idle restoration.
+Gear pose waits now use native clip/blend completion, including remaining time
+and interruptions, rather than replaying a full-duration timer.
+Pose clips and frame-count waits retain the retail30 Hz Gear clock; root motion
+uses its separate render-clock updates.
 Other attacks still reject their untranslated timed effects. The Gear converter
 also decodes the opening's timed sound/visibility/hit/effect records, translates
 root velocity/acceleration and static part visibility, and converts auxiliary
@@ -139,7 +150,15 @@ Do not describe this milestone as full audiovisual or gameplay parity.
 ## Display and graphics
 
 Settings exposes MSAA (Off/2×/4×/8×), anisotropic filtering (Off/2×/4×/8×/16×),
-world texture filtering, 50–200% 3D render scale, VSync and a frame limit. FXAA is
+world texture filtering and 50–200% 3D render scale. Presentation always uses
+VSync. The frame-rate dropdown defaults to Match display and offers 30
+(Original), 60, 120 and 240 FPS only when no higher than the active desktop
+refresh rate. It refreshes when moving between displays; unsupported saved
+choices reset to Match display. Unknown refresh capabilities offer only Match
+display. There is no custom or uncapped setting and no monitor mode switching.
+Source events remain at 60 logical ticks per second, with native transform
+interpolation between ticks for higher display rates. Gear clips retain their
+authored 30 Hz samples and duration. FXAA is
 only offered when the active Godot renderer supports it. Native field materials
 use anisotropic mipmap filters and imported texture pages generate mipmaps, so
 the setting affects actual scene textures. Menu smoothing remains independent.
@@ -223,6 +242,7 @@ Owned-disc battle and audio conversion checks (temporary original assets):
 ```sh
 .venv/bin/python tests/validate_battle_arena.py /path/to/owned/disc1.bin
 .venv/bin/python tests/validate_disc_audio.py /path/to/owned/disc1.bin
+.venv/bin/python tests/validate_battle_scheduler.py
 ```
 
 These checks use `.cache/installer-ui/` by default; `--installation=/path/`

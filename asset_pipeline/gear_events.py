@@ -64,7 +64,7 @@ class GearEventCompiler:
         self.initial_bank = bank
 
     def compile(self):
-        nodes,pc,wait_ticks = {},0,1
+        nodes,pc,wait_looping = {},0,False
         def pose(index,hold=False):
             if index>=0xfe:
                 if getattr(self.rig,'default_pose_dynamic',False):raise ValueError('Untranslated context-dependent Gear idle pose.')
@@ -88,7 +88,9 @@ class GearEventCompiler:
             elif op==1:
                 length=4
                 if pc+length>len(self.code):raise ValueError('Truncated Gear frame wait.')
-                ticks=struct.unpack_from('<H',self.code,pc+2)[0]+1
+                # Retail 800ab11c advances when counter >= operand, using the
+                # 30 Hz bone-update count, not render-frame delta or > operand.
+                ticks=max(1,struct.unpack_from('<H',self.code,pc+2)[0]*2)
                 blocking=True
                 commands.append(dict(type='wait',args=dict(ticks=ticks),**{'await':True}))
             elif op==4:
@@ -116,8 +118,10 @@ class GearEventCompiler:
                 commands.append(dict(type='rig.stop',args=dict(actor=self.actor)))
             elif op==0x0c:commands.append(dict(type='actor.motion_reset',args=dict(actor=self.actor)))
             elif op==0x10:
+                wait_looping=False
                 name,_ = pose(arg,True)
                 commands.append(dict(type='rig.animation',args=dict(actor=self.actor,clips=[name],loop=True)))
+                effects.append(dict(op='set',path=['rig_resources',self.actor,'wait_mode'],value='blend'))
             elif op==0x11:
                 length = 4
                 if pc+length>len(self.code):raise ValueError('Truncated Gear pose binding.')
@@ -125,20 +129,24 @@ class GearEventCompiler:
                 if control&~0x100:raise ValueError(f'Untranslated Gear animation track group at {pc:#x}')
                 name,data = pose(arg)
                 if struct.unpack_from('<h',data,18)[0]:raise ValueError(f'Untranslated timed Gear pose effects at {pc:#x}')
-                wait_ticks = max(1,struct.unpack_from('<H',data,2)[0])
                 commands.append(dict(type='rig.animation',args=dict(actor=self.actor,clips=[name],loop=bool(control&0x100))))
+                wait_looping=bool(control&0x100)
+                effects.append(dict(op='set',path=['rig_resources',self.actor,'wait_mode'],value='clip'))
             elif op==0x13:
                 length = 6
                 if pc+length>len(self.code):raise ValueError('Truncated Gear pose interpolation.')
                 frame,mode,repeat,ticks = struct.unpack_from('<4B',self.code,pc+2)
                 if arg or mode or repeat:raise ValueError(f'Untranslated Gear interpolation mode at {pc:#x}')
                 name,_ = pose(frame,True)
-                wait_ticks = max(1,ticks)
+                wait_ticks = ticks*2
+                wait_looping=False
                 commands.append(dict(type='rig.animation',args=dict(actor=self.actor,clips=[name],loop=True,blend_ticks=wait_ticks)))
+                effects.append(dict(op='set',path=['rig_resources',self.actor,'wait_mode'],value='blend'))
             elif op==0x21:
                 if arg:raise ValueError(f'Untranslated Gear animation wait group at {pc:#x}')
+                if wait_looping:raise ValueError('Untranslated completion wait on a looping Gear pose.')
                 blocking = True
-                commands.append(dict(type='wait',args=dict(ticks=wait_ticks),**{'await':True}))
+                commands.append(dict(type='rig.wait',args=dict(actor=self.actor),args_from=dict(mode=['rig_resources',self.actor,'wait_mode']),**{'await':True}))
             elif op==0x24:commands.append(dict(type='actor.rig_visible',args=dict(actor=self.actor,visible=bool(arg&1))))
             elif op==0x23:
                 length=4
@@ -181,4 +189,4 @@ class GearEventCompiler:
             pc+=length
         if not nodes or not terminal:raise ValueError('A Gear action has no verified termination.')
         flow = dict(id=self.id,start_action='gear.play',entry='pc.0000',journal_transitions=False,nodes=nodes)
-        return dict(schema=1,catalog=[flow],actions={'gear.play':{}},world=dict(rig_resources={self.actor:dict(bank=self.initial_bank,ready=self.initial_bank is not None,target=self.target)}),configuration=dict(journal_lifecycle=False),source=dict(action=self.action,actor=self.actor,target=self.target,bank=self.initial_bank,script_sha256=hashlib.sha256(self.code).hexdigest()))
+        return dict(schema=1,catalog=[flow],actions={'gear.play':{}},world=dict(rig_resources={self.actor:dict(bank=self.initial_bank,ready=self.initial_bank is not None,target=self.target,wait_mode='clip')}),configuration=dict(journal_lifecycle=False),source=dict(action=self.action,actor=self.actor,target=self.target,bank=self.initial_bank,script_sha256=hashlib.sha256(self.code).hexdigest()))

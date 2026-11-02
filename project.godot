@@ -27,4 +27,6 @@ antialiasing/quality/msaa_3d=2
 environment/defaults/default_clear_color=Color(0, 0, 0, 1)
 
 [physics]
+common/physics_ticks_per_second=60
+common/physics_interpolation=true
 common/enable_object_picking=false

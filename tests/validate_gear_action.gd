@@ -38,24 +38,34 @@ func run()->void:
     var result:Dictionary=runtime.dispatch(runtime.initial_state(program.world),"gear.play")
     assert(result.ok,str(result.get("error","")))
     var state:Dictionary=result.state
+    var presented:Dictionary={}
+    var completed:Array=[]
+    field.command_completed.connect(func(id:String,facts:Dictionary):completed.append({"id":id,"facts":facts}))
     for tick in 2000:
         for command:Dictionary in state.outbox.duplicate(true):
-            if command.type=="wait":continue
+            if command.type=="wait" or presented.has(command.id):continue
+            presented[command.id]=true
             assert(field.present_command(command)==OK,"A converted Gear presentation was unsupported: "+str(command))
-            result=runtime.complete_command(state,command.id)
-            assert(result.ok,str(result.get("error","")))
-            state=result.state
+            if not command.await:
+                result=runtime.complete_command(state,command.id)
+                assert(result.ok,str(result.get("error","")))
+                state=result.state
         field.advance_presentation()
         assert(field.actors["5"].position.is_equal_approx(field.geometry.to_local(bones[0].to_global(Vector3(1,0,0)))),"Attachment lost its original native bone transform")
         for index in bones.size():
             if not bones[index].quaternion.is_equal_approx(initial[index]):changed=true
+        for acknowledgement:Dictionary in completed:
+            result=runtime.complete_command(state,acknowledgement.id,acknowledgement.facts)
+            assert(result.ok,str(result.get("error","")))
+            state=result.state
+        completed.clear()
         result=runtime.advance_ticks(state)
         assert(result.ok,str(result.get("error","")))
         state=result.state
         if state.flows[program.catalog[0].id].status=="ended" and state.outbox.is_empty():
             assert(changed,"The Gear event ran without animating its original bones")
             assert(field.rig_players["4"].current_animation=="pose_1")
-            print("XENO_GEAR_ACTION_PASS: original action85, native pose blends and original logical waits, animated bones, idle restoration")
+            print("XENO_GEAR_ACTION_PASS: original action85, native pose blends and completion barriers, animated bones, idle restoration")
             await root.get_node("SceneManager").retire_rendered_node(field)
             quit();return
         if tick%30==0:await process_frame

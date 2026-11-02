@@ -319,22 +319,12 @@ step = 5.0
 value = 100.0
 suffix = "%"
 
-[node name="VSyncLabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
-layout_mode = 2
-text = "VSync"
-
-[node name="VSync" type="CheckButton" parent="Settings/Scroll/Options/Graphics"]
-layout_mode = 2
-text = "Enabled"
-
 [node name="FrameLimitLabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
 layout_mode = 2
-text = "Frame limit (0 = unlimited)"
+text = "Frame rate (VSync)"
 
-[node name="FrameLimit" type="SpinBox" parent="Settings/Scroll/Options/Graphics"]
+[node name="FrameLimit" type="OptionButton" parent="Settings/Scroll/Options/Graphics"]
 layout_mode = 2
-max_value = 1000.0
-suffix = "fps"
 
 [node name="DisplayHint" type="Label" parent="Settings/Scroll/Options"]
 layout_mode = 2

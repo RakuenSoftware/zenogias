@@ -20,16 +20,20 @@ class GearEventsTests(unittest.TestCase):
         compiler.poses,compiler.extra = [bytes(pose)],None
         return compiler
 
-    def test_pose_blend_and_wait_become_native_animation_and_shared_timer(self):
+    def test_pose_blend_and_wait_use_the_native_animation_barrier(self):
         program = self.compiler(bytes.fromhex('13 00 00 00 00 04 21 00 02 00')).compile()
         nodes = program['catalog'][0]['nodes']
-        self.assertEqual(nodes['pc.0000']['transitions'][0]['commands'],[dict(type='rig.animation',args=dict(actor='4',clips=['frame_0'],loop=True,blend_ticks=4))])
-        self.assertEqual(nodes['pc.0006']['transitions'][0]['commands'],[dict(type='wait',args=dict(ticks=4),**{'await':True})])
+        self.assertEqual(nodes['pc.0000']['transitions'][0]['commands'],[dict(type='rig.animation',args=dict(actor='4',clips=['frame_0'],loop=True,blend_ticks=8))])
+        self.assertEqual(nodes['pc.0006']['transitions'][0]['commands'],[dict(type='rig.wait',args=dict(actor='4'),args_from=dict(mode=['rig_resources','4','wait_mode']),**{'await':True})])
         self.assertEqual(nodes['pc.0006.waiting']['transitions'][0]['action'],'event.complete')
 
     def test_timed_pose_effects_cannot_be_discarded(self):
         with self.assertRaisesRegex(ValueError,'timed Gear pose effects'):
             self.compiler(bytes.fromhex('11 00 00 00 02 00'),1).compile()
+
+    def test_looping_pose_completion_cannot_be_approximated_by_a_timer(self):
+        with self.assertRaisesRegex(ValueError,'looping Gear pose'):
+            self.compiler(bytes.fromhex('11 00 00 01 21 00 02 00')).compile()
 
     def test_unknown_action_instructions_do_not_silently_complete(self):
         with self.assertRaisesRegex(ValueError,'unsupported opcode 70'):
@@ -42,7 +46,7 @@ class GearEventsTests(unittest.TestCase):
         self.assertEqual(velocity['type'],'actor.motion')
         self.assertEqual(velocity['args']['velocity'],[7.5,7.5,15])
         self.assertEqual(nodes['pc.0008']['transitions'][0]['commands'][0]['args']['acceleration'],[0,0,-7.03125])
-        self.assertEqual(nodes['pc.0010']['transitions'][0]['commands'][0]['args']['ticks'],3)
+        self.assertEqual(nodes['pc.0010']['transitions'][0]['commands'][0]['args']['ticks'],4)
         self.assertTrue(nodes['pc.0014']['transitions'][0]['effects'][0]['value'])
 
     def test_timed_records_preserve_same_frame_order_and_exact_boundaries(self):

@@ -6,6 +6,16 @@ from asset_pipeline.rig_assets import RigAssetImporter
 
 
 class RigAssetsTests(unittest.TestCase):
+    def test_native_pose_samples_retain_the_retail_thirty_hertz_clock(self):
+        importer=RigAssetImporter.__new__(RigAssetImporter)
+        importer.native={'accessors':[],'bufferViews':[]}
+        importer.binary=bytearray()
+        importer.mesh_nodes={}
+        sample=(np.zeros((1,3)),np.zeros((1,3)))
+        duration=importer.animation('fixture',[sample,sample,sample])
+        np.testing.assert_allclose(np.frombuffer(importer.binary,dtype='<f4',count=3),[0,1/30,2/30])
+        self.assertAlmostEqual(duration,2/30)
+
     def test_absolute_rotations_and_escaped_translation_deltas(self):
         header = bytearray(24)
         struct.pack_into('<4H',header,0,1,1,0,0)

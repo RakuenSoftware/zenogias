@@ -163,8 +163,9 @@ func audio_asset(family: String,id: String) -> AudioStreamOggVorbis:
     stream.loop_offset = float(metadata.get("loop_start",0))/float(metadata.get("sample_rate",44100)) if metadata.get("loop_start")!=null else 0.0
     return stream
 
-func field_content(id: int) -> Dictionary:
-    var path: String = resolved_assets.get("field." + str(id), "")
+func field_content(id: Variant) -> Dictionary:
+    var key: String = str(id) if id is String else "field."+str(int(id))
+    var path: String = resolved_assets.get(key, "")
     if path.is_empty():return {}
     var document: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
     if not document is Dictionary or document.get("schema") != 1 or not document.get("textures") is Dictionary:return {}
