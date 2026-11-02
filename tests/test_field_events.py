@@ -11,6 +11,22 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_interaction_point_uses_the_original_model_right_axis(self):
+        flow=FieldEventCompiler(bundle(bytes.fromhex('46 00')),field=1).compile()['flow']
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args'],dict(actor='0',distance=0.5625,direction=[1,0,0]))
+
+    def test_world_rotation_uses_the_source_compass_without_a_quarter_turn(self):
+        for heading in range(8):
+            flow=FieldEventCompiler(bundle(bytes([0x69,heading,0x80,0])),field=14).compile()['flow']
+            self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args'],dict(actor='0',angle=heading))
+
+    def test_rectangular_actor_bounds_do_not_disable_well_events(self):
+        flow=FieldEventCompiler(bundle(bytes.fromhex('f8 00 00 20 18 3c 3c 04 00 00')),field=1).compile()['flow']
+        command=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command,dict(type='actor.bounds',args=dict(actor='0',shape='box'),**{'await':False}))
+        command=flow['nodes']['pc.0004']['transitions'][0]['commands'][0]
+        self.assertEqual(command['args'],dict(actor='0',width=1.875,depth=1.875,height=0.125))
+
     def test_camera_capture_publishes_live_coordinates_to_later_event_math(self):
         flow=FieldEventCompiler(bundle(bytes.fromhex('ab 00')),field=14).compile()['flow']
         command=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]

@@ -199,6 +199,7 @@ func present_command(command: Dictionary) -> Error:
             var definition: Dictionary = content.definition.duplicate(true)
             definition["anchor_depth_bias"] = 0.125
             definition["ground_origin"] = true
+            definition["camera_facing"] = true
             var result: Error = field.set_character(actor,definition,content.images,"special." if command.type=="actor.special_animation" else "")
             if result != OK:return result
             if command.type=="actor.character" and actor=="1" and not document.entries.is_empty():

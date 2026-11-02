@@ -273,7 +273,7 @@ class FieldAssetImporter:
                 a, b, c, ab, bc, ca, material, flags = struct.unpack_from('<6h2B', data, triangles_offset + i * 14)
                 maximum = max(maximum, a, b, c)
                 material_flags = struct.unpack_from('<I', data, material_offset + material * 4)[0]
-                triangles.append(dict(vertices=[a, b, c], neighbours=[ab, bc, ca], material=material_flags, walkable=not bool(material_flags & 0x800000), flags=flags))
+                triangles.append(dict(vertices=[a, b, c], neighbours=[ab, bc, ca], material=material_flags, blocked_classes=(material_flags >> 5) & 7, jump_blocked_classes=(material_flags >> 3) & 3, jump_uphill=bool(material_flags & 0x400000), walkable=not bool(material_flags & 0x800000), flags=flags))
             vertices = []
             for i in range(maximum + 1):
                 x, y, z = struct.unpack_from('<3h', data, vertices_offset + i * 8)
@@ -293,7 +293,7 @@ class FieldAssetImporter:
         count = struct.unpack_from('<H', self.bundle, 0x18c)[0]
         for i in range(count):
             flags, rx, ry, rz, x, y, z, model = struct.unpack_from('<H6hH', self.bundle, 0x190 + i * 16)
-            objects.append(dict(id=i, flags=flags, model=model, position=[x / 64, -y / 64, z / 64], rotation_radians=[-rx * math.tau / 4096, ry * math.tau / 4096, -rz * math.tau / 4096], sprite=bool(flags & 0x40)))
+            objects.append(dict(id=i, flags=flags, model=model, position=[x / 64, -y / 64, z / 64], rotation_radians=[-rx * math.tau / 4096, ry * math.tau / 4096, -rz * math.tau / 4096], sprite=bool(flags & 0x40), grounded=bool(flags & 0x40) and not bool(flags & 0x80)))
         for name, image in self.textures.items():
             image.save(destination / (name + '.png'))
         script = self.component(0x144)
@@ -310,6 +310,7 @@ class FieldAssetImporter:
             for block in model['blocks']:
                 for group in block['groups']:group['cull']='front'
         document['presentation_hz'] = 30
+        document['movement_classes'] = dict(player=4,actor=1)
         document['actor_speed'] = 1.171875
         document['lighting'] = dict(ambient=[30/255]*3,lights=[dict(id='0',direction=[504/4096,4033/4096,-504/4096],color=[0.5]*3)])
         # Original character-shadow UVs in the shared field TIM uploads.

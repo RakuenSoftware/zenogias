@@ -130,6 +130,24 @@ lengths on the same clock and preserves remaining wall time across scene-clock
 changes. Field Gear root samples use one native tick per 30 Hz sample.
 `tests/validate_burning_clock.gd` checks one second at30/60/120/240 callback rates.
 
+Field event transactions run through the shared runtime's optional background
+`advance_ticks` execution. Rendering and input stay on the main thread; one
+snapshotted transaction runs at a time, and its ordered commands are presented
+when the result arrives. The source clock still advances once per logical tick.
+Confirm edges, interaction requests and presentation receipts are queued at that
+boundary. Title events remain synchronous. Deterministic route checks explicitly
+own their clock and use synchronous execution; the clock-batch check compares
+worker results with synchronous state, outbox, ordering and rollback.
+
+Imported movement data retains actor-class masks and jump restrictions. Both
+controlled movement and NPC steering use the engine's `move_actor` owner. Fei's
+jump impulse, gravity and takeoff delay come from his disc animation. The demo
+maps Jump to keyboard X and the controller's left face button. Initial field
+actors ground according to their source flags; explicit height placements stay
+explicit. World-facing commands and local interaction offsets retain the source
+compass basis, while stationary sprite views follow camera rotation without
+restarting their animation timelines.
+
 Battle programs already convert their source frame durations into a 60 Hz native
 timeline, which remains explicit; it must not be halved a second time. Gear poses
 retain their original samples. The nominal source sample clock is 30 Hz. The opening battle currently uses an effective 15 Hz Gear playback
@@ -329,6 +347,10 @@ pump and audio adapter before its battle boundary:
 gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- godot --audio-driver Dummy --path . --resolution 1280x720 --script tests/benchmark_burning_lahan.gd -- --ticks=360
 ```
 
+Use `--village` with the same benchmark to move through the playable village
+with its real NPC/event workload. Use the owned installation's normal graphics
+settings when comparing results; captures and timing logs remain private.
+
 The benchmark reports measured frame intervals, native ticks, draw calls,
 CPU/GPU render times, active synchronization and graphics settings. It does not
 substitute completion acknowledgements for effects or alter event timing.
@@ -403,3 +425,17 @@ godot --headless --audio-driver Dummy --path . --script addons/wol_engine/script
 ```
 
 Use the attached output’s actual native dimensions for that probe.
+
+The well and movement regression can be run against the installed assets:
+
+```sh
+godot --headless --path . --script tests/validate_lahan_well.gd -- --background
+```
+
+It physically approaches and jumps into the well repeatedly, checks the blocked
+walking/NPC approaches, recovery, random reward attempts, all three one-time
+reward flags and the exhausted-well dialogue. Referenced equipment item counters
+above 511 are initialized and merged with saved inventory on scene changes.
+`validate_battle_smoke.gd` checks visible animation and both halves of a column at
+twelve camera angles against the real panorama. The panorama draws before
+translucent world geometry so its black regions cannot cover smoke.

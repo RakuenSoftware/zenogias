@@ -16,10 +16,10 @@ func walk(target:Vector3,expected:int)->void:
  var field:Node=loop.field_view.field
  var before:int=loop.field_id
  var surface:Dictionary=field.surface_position(target)
- if not surface.ok:
+ if not surface.ok or (int(field.walk_triangles[int(surface.triangle)].get("blocked_classes",0))&int(field.movement_classes.get("player",0))):
   var distance:=INF
   for triangle:Dictionary in field.walk_triangles:
-   if not triangle.get("walkable",true):continue
+   if not triangle.get("walkable",true) or triangle.get("jump_uphill",false) or (int(triangle.get("blocked_classes",0))&int(field.movement_classes.get("player",0))):continue
    var center:Vector3=(field.walk_vertices[int(triangle.vertices[0])]+field.walk_vertices[int(triangle.vertices[1])]+field.walk_vertices[int(triangle.vertices[2])])/3.0
    if center.distance_squared_to(target)<distance:distance=center.distance_squared_to(target);surface=field.surface_position(center)
  assert(surface.ok,"Target must be on the authored walkmesh: "+str(target))
@@ -30,7 +30,7 @@ func walk(target:Vector3,expected:int)->void:
   var at:int=pending.pop_front()
   for value in field.walk_triangles[at].neighbours:
    var next:int=int(value)
-   if next<0 or parents.has(next) or not field.walk_triangles[next].get("walkable",true):continue
+   if next<0 or parents.has(next) or not field.walk_triangles[next].get("walkable",true) or field.walk_triangles[next].get("jump_uphill",false) or (int(field.walk_triangles[next].get("blocked_classes",0))&int(field.movement_classes.get("player",0))):continue
    parents[next]=at;pending.append(next)
  assert(parents.has(int(surface.triangle)),"Stairs disconnected from player")
  var route:Array=[]
@@ -52,14 +52,14 @@ func walk(target:Vector3,expected:int)->void:
    var displacement:Vector3=points[0]-field.actors["1"].position
    displacement.y=0
    if displacement.length()<0.05:points.pop_front()
-   else:field.move_player(displacement.normalized(),minf(1.0/60.0,displacement.length()/field.movement_speed))
+   else:field.move_actor(displacement.normalized(),minf(1.0/60.0,displacement.length()/field.movement_speed))
   if tick%30==0:field.request_interaction()
   await pump(1)
  await pump(30)
  assert(loop.field_id==expected,"Physical route stopped in field "+str(loop.field_id)+" at "+str(field.actors["1"].position if is_instance_valid(field) else Vector3.ZERO))
 func run()->void:
  loop=root.get_node("TitleLoop")
- loop.paused=true;loop.set_physics_process(false)
+ loop.paused=true;loop.set_physics_process(false);loop.background_events=false
  var assets:Node=root.get_node("XenogearsAssets")
  for argument in OS.get_cmdline_user_args():
   if argument.begins_with("--installation="):assets.root_path=argument.trim_prefix("--installation=")

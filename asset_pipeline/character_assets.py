@@ -156,7 +156,7 @@ class CharacterAssetImporter:
     def export(self, destination, animation_ids=(0,1)):
         destination = Path(destination)
         destination.mkdir(parents=True, exist_ok=True)
-        animations,loops,motions,events = {},{},{},{}
+        animations,loops,motions,events,locomotion = {},{},{},{},{}
         for animation_id in animation_ids:
             name = {0:'idle',1:'walk'}.get(animation_id,f'animation.{animation_id}')
             start = self.anim + struct.unpack_from('<H', self.data, self.anim + 2 + animation_id * 2)[0]
@@ -210,6 +210,8 @@ class CharacterAssetImporter:
                         continue
                     if op == 0xa1:
                         vy=struct.unpack_from('<b',self.data,cursor)[0]*8192;cursor+=1
+                        if animation_id==3 and direction==0 and vy<0 and gravity>0:
+                            locomotion['jump']=dict(animation='animation.3',takeoff_ticks=len(motion),velocity_per_tick=-vy/(65536*64),gravity_per_tick=gravity/(65536*64))
                         continue
                     if op==0xbe:
                         packed=struct.unpack_from('<H',self.data,cursor)[0];cursor+=2
@@ -280,4 +282,4 @@ class CharacterAssetImporter:
         for number, (image, metadata) in self.images.items():
             image.save(destination / metadata['file'])
             frames[str(number)] = metadata
-        return dict(schema=1,frames=frames,animations=animations,loops=loops,motions=motions,events=events,pixel_size=1/32,mirror_positive=False)
+        return dict(schema=1,frames=frames,animations=animations,loops=loops,motions=motions,events=events,locomotion=locomotion,pixel_size=1/32,mirror_positive=False)

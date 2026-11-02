@@ -6,7 +6,7 @@ func _initialize()->void:call_deferred("run")
 func run()->void:
  var loop:Node=root.get_node("TitleLoop")
  loop.paused=true
- loop.set_physics_process(false)
+ loop.set_physics_process(false);loop.background_events=false
  var assets:Node=root.get_node("XenogearsAssets")
  assets.root_path="res://assets/local/xenogears/"
  for argument in OS.get_cmdline_user_args():
@@ -97,7 +97,7 @@ func run()->void:
    if tick%15==0:field.advance_dialogue()
    if loop.field_id==1 and field.control_enabled:
     var before:Vector3=field.actors["1"].position
-    for i in 10:field.move_player(Vector3.LEFT,1.0/60.0)
+    for i in 10:field.move_actor(Vector3.LEFT,1.0/60.0)
     assert(field.actors["1"].position.distance_to(before)>0.05)
     assert(loop.state.world.vars["0"]==7)
     assert(loop.state.world.party.size()==1 and int(loop.state.world.party[0])==0,"The wake-up scene did not remove Citan from the dream party")
@@ -123,7 +123,7 @@ func run()->void:
      var nearest:float=INF
      var surface_target:Vector3=target
      for triangle:Dictionary in field.walk_triangles:
-      if not triangle.get("walkable",true):continue
+      if not triangle.get("walkable",true) or triangle.get("jump_uphill",false) or (int(triangle.get("blocked_classes",0))&int(field.movement_classes.get("player",0))):continue
       var center:Vector3=(field.walk_vertices[int(triangle.vertices[0])]+field.walk_vertices[int(triangle.vertices[1])]+field.walk_vertices[int(triangle.vertices[2])])/3.0
       var distance:float=Vector2(center.x-target.x,center.z-target.z).length_squared()
       if distance<nearest:nearest=distance;surface_target=center
@@ -138,7 +138,7 @@ func run()->void:
      var at:int=queue.pop_front()
      for n in field.walk_triangles[at].neighbours:
       n=int(n)
-      if n<0 or parents.has(n) or not field.walk_triangles[n].get("walkable",true):continue
+      if n<0 or parents.has(n) or not field.walk_triangles[n].get("walkable",true) or field.walk_triangles[n].get("jump_uphill",false) or (int(field.walk_triangles[n].get("blocked_classes",0))&int(field.movement_classes.get("player",0))):continue
       parents[n]=at
       queue.append(n)
     assert(parents.has(int(surface.triangle)),"Exit is disconnected")
@@ -163,11 +163,11 @@ func run()->void:
     var direction:Vector3=point-field.actors["1"].position
     direction.y=0
     if direction.length()<0.05:points.pop_front()
-    else:field.move_player(direction.normalized(),minf(1.0/60.0,direction.length()/field.movement_speed))
+    else:field.move_actor(direction.normalized(),minf(1.0/60.0,direction.length()/field.movement_speed))
     if points.is_empty() and loop.field_id==13:field.request_interaction()
    field._physics_process(1.0/60.0)
   if loop.field_id==13 and routed.has(13) and points.is_empty() and tick%90==0:
    loop.field_view.field.request_interaction()
   loop._physics_process(1.0/60.0)
   if tick%15==0:await process_frame
- push_error("Room-to-Lahan route stalled");quit(1)
+ push_error("Room-to-Lahan route stalled: field="+str(loop.field_id)+" position="+str(loop.field_view.field.actors["1"].position)+" triangle="+str(loop.field_view.field.player_triangle)+" control="+str(loop.field_view.field.control_enabled));quit(1)

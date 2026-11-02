@@ -99,7 +99,7 @@ func _run() -> void:
         title.sound.get_ok_button().grab_focus()
         await _confirm()
         _check(loop.sound_mode == mode, "Sound mode failed")
-    loop.set_physics_process(false)
+    loop.set_physics_process(false);loop.background_events=false
     loop.menu_activity()
     for tick in 600:loop._physics_process(1.0 / 30.0)
     _check(not loop.menu_command().is_empty(), "Menu timeout fired before tick601")
@@ -118,7 +118,7 @@ func _run() -> void:
     title = current_scene
     _check(title.menu.visible, "Disc route did not return to title/menu")
     # Only attract requests rotate movies. A second idle visit plays Stars.
-    loop.set_physics_process(false)
+    loop.set_physics_process(false);loop.background_events=false
     loop.menu_activity()
     for tick in 623:loop._physics_process(1.0/30.0)
     loop.set_physics_process(true)

@@ -5,23 +5,26 @@ func _initialize()->void:call_deferred("run")
 func run()->void:
     var target_ticks:=180
     var battle:=false
+    var village:=false
     for argument in OS.get_cmdline_user_args():
         if argument.begins_with("--ticks="):target_ticks=int(argument.trim_prefix("--ticks="))
         if argument=="--battle":battle=true
+        if argument=="--village":village=true
     var loop:Node=root.get_node("TitleLoop")
     loop.paused=true
     var assets:Node=root.get_node("XenogearsAssets")
-    assets.root_path="res://.cache/native-intro/"
+    assets.root_path="res://assets/local/xenogears/"
     for argument in OS.get_cmdline_user_args():
         if argument.begins_with("--installation="):assets.root_path=argument.trim_prefix("--installation=")
     assets.reload_assets()
     assert(assets.failure.is_empty(),assets.failure)
-    loop.state={"world":{"vars":{"0":3}}}
-    loop.change_field(2)
+    assert(not (village and battle),"Choose village or the opening battle")
+    loop.state={"world":{"vars":{"0":7 if village else 3}}}
+    loop.change_field(1 if village else 2,7 if village else 0)
     for frame in 4:await process_frame
     assert(is_instance_valid(loop.field_view))
     RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(),true)
-    Input.action_press("ui_accept")
+    Input.action_press("ui_right" if village else "ui_accept")
     if battle:
         var battle_deadline:=Time.get_ticks_usec()+20000000
         while (loop.battle_request.is_empty() or not is_instance_valid(loop.field_view) or loop.paused) and Time.get_ticks_usec()<battle_deadline:
@@ -51,7 +54,7 @@ func run()->void:
             completed_battle=true
             break
         final_clock=int(loop.state.world._event_clock)
-        final_metrics=loop.runtime.diagnostics.duplicate(true)
+        if loop.runtime.clock_job_id<0:final_metrics=loop.runtime.diagnostics.duplicate(true)
         if final_clock>=30:
             if measured_start==0:measured_start=now
             else:
@@ -62,13 +65,13 @@ func run()->void:
                 gpu_render+=RenderingServer.viewport_get_measured_render_time_gpu(root.get_viewport_rid())
                 cpu_render+=RenderingServer.viewport_get_measured_render_time_cpu(root.get_viewport_rid())
         last=now
-    Input.action_release("ui_accept")
+    Input.action_release("ui_right" if village else "ui_accept")
     print("EVENT_CPU_COUNTERS: ",final_metrics)
     assert(completed_battle or final_clock>=target_ticks,"Burning Lahan failed to advance the requested native ticks")
     assert(not samples.is_empty())
     samples.sort()
     var elapsed:float=(last-measured_start)/1000000.0
-    print("OPENING_BATTLE_BENCH: " if battle else "BURNING_LAHAN_BENCH: ",{"renderer":RenderingServer.get_current_rendering_method(),"display":DisplayServer.get_name(),"vsync":DisplayServer.window_get_vsync_mode(),"frame_cap":Engine.max_fps,"fps":samples.size()/elapsed,"median_ms":samples[samples.size()/2],"p95_ms":samples[mini(samples.size()-1,int(samples.size()*0.95))],"draw_calls":draw_calls/samples.size(),"ticks":final_clock,"completed_battle":completed_battle,"physics_ms":cpu_physics/samples.size()*1000,"process_ms":cpu_process/samples.size()*1000,"size":root.size,"msaa":root.msaa_3d,"scale":root.scaling_3d_scale,"render_gpu_ms":gpu_render/samples.size(),"render_cpu_ms":cpu_render/samples.size()})
+    print("LAHAN_VILLAGE_BENCH: " if village else "OPENING_BATTLE_BENCH: " if battle else "BURNING_LAHAN_BENCH: ",{"renderer":RenderingServer.get_current_rendering_method(),"display":DisplayServer.get_name(),"vsync":DisplayServer.window_get_vsync_mode(),"frame_cap":Engine.max_fps,"fps":samples.size()/elapsed,"median_ms":samples[samples.size()/2],"p95_ms":samples[mini(samples.size()-1,int(samples.size()*0.95))],"draw_calls":draw_calls/samples.size(),"ticks":final_clock,"completed_battle":completed_battle,"physics_ms":cpu_physics/samples.size()*1000,"process_ms":cpu_process/samples.size()*1000,"size":root.size,"msaa":root.msaa_3d,"scale":root.scaling_3d_scale,"render_gpu_ms":gpu_render/samples.size(),"render_cpu_ms":cpu_render/samples.size()})
     loop.paused=true
     await root.get_node("SceneManager").retire_rendered_node(current_scene)
     quit()

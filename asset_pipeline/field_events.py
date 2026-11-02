@@ -159,8 +159,8 @@ class FieldEventCompiler:
             elif op==0x44:
                 length = 5
                 args = dict(actor=str(self.actor),ticks=immediate(3))
-                if self.word(pc+1)&0x8000:args['radians'] = immediate(1)*math.tau/4096;command('actor.walk_heading',args,True)
-                else:commands.append(dict(type='actor.walk_heading',args=dict(**args,angle_scale=math.tau/4096),args_from=dict(radians=variable(self.word(pc+1))),**{'await':True}));wait=True
+                if self.word(pc+1)&0x8000:args['radians'] = immediate(1)*math.tau/4096+math.pi/2;command('actor.walk_heading',args,True)
+                else:commands.append(dict(type='actor.walk_heading',args=dict(**args,angle_scale=math.tau/4096,heading_offset=math.pi/2),args_from=dict(radians=variable(self.word(pc+1))),**{'await':True}));wait=True
             elif op==0xfe and ex==2:
                 length = 5
                 actor = self.code[pc+2]
@@ -317,18 +317,18 @@ class FieldEventCompiler:
             elif op in (0x5f,0x6a):
                 length = 2 if op == 0x5f else 3
                 value = self.code[pc + 1] if op == 0x5f else immediate(1)
-                angle = [0,4,6,2,7,1,5,3][value & 7] if op==0x5f else ((value & 7)+6)%8
+                angle = [0,4,6,2,7,1,5,3][value & 7] if op==0x5f else ((value & 7)+4)%8
                 command('actor.face',dict(actor=str(self.actor),angle=angle,relative_camera=op==0x6a))
             elif op in (0x67,0xaa):
                 length = 4 if op==0x67 else 2
                 target = self.code[pc+1] if op==0x67 else self.actor
                 target = self.actor if target==0xfb else 1 if target==0xff else target
                 value = immediate(2) if op==0x67 else self.code[pc+1]
-                command('actor.face',dict(actor=str(target),angle=(value+6)%8,relative_camera=op==0xaa))
+                command('actor.face',dict(actor=str(target),angle=(value+(4 if op==0xaa else 0))%8,relative_camera=op==0xaa))
             elif op==0xf8:
                 length = 4
                 if self.code[pc+1]!=0 or self.word(pc+2)!=0x2000:raise ValueError(f'Unverified actor flag change at {pc:#x}')
-                command('actor.interaction',dict(actor=str(self.actor),enabled=False))
+                command('actor.bounds',dict(actor=str(self.actor),shape='box'))
             elif op==0x17:
                 length = 18
                 if self.code[pc+17]!=255:raise ValueError(f'Dynamic movement zone at {pc:#x}')
@@ -467,7 +467,7 @@ class FieldEventCompiler:
                 command('actor.visible', dict(actor=str(self.actor), visible=op == 0x22))
             elif op == 0x69:
                 length = 3
-                command('actor.face', dict(actor=str(self.actor), angle=(immediate(1)+6)%8))
+                command('actor.face', dict(actor=str(self.actor), angle=immediate(1)%8))
             elif op == 0x2c:
                 length = 2
                 value = self.code[pc+1]
@@ -477,7 +477,7 @@ class FieldEventCompiler:
                 command('actor.animation_wait',dict(actor=str(self.actor)),True)
             elif op == 0x46:
                 length = 1
-                command('actor.interaction_offset',dict(actor=str(self.actor),distance=36/64))
+                command('actor.interaction_offset',dict(actor=str(self.actor),distance=36/64,direction=[1,0,0]))
             elif op in (0xc4,0xc5):
                 length = 2
                 command('actor.door',dict(actor=str(self.actor),open=op==0xc4,radians=(1 if self.code[pc+1] else -1)*960*6.283185307179586/4096,ticks=30),True)
@@ -1065,7 +1065,16 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
         name = f'{actor}.{slot}'
         interactions.setdefault(str(actor),{})['interact' if slot==2 else 'contact'] = True
         actions[f'field.interact.{actor}.{slot}'] = dict(when={'all':[dict(path=['entities',str(actor),'enabled'],value=True),dict(path=['requests',name,'requested'],value_path=['requests',name,'completed'])]},effects=[dict(op='add',path=['request_order'],value=1),dict(op='copy',path=['requests',name,'order'],value_path=['request_order']),dict(op='set',path=['requests',name,'priority'],value=0),dict(op='add',path=['requests',name,'requested'],value=1)])
+    # Equipment rewards share the retail item identifier space above 511.
+    # Seed every referenced counter; the native addition must remain strict.
+    inventory = {str(i):0 for i in range(512)}
+    for flow in catalog:
+        for node in flow['nodes'].values():
+            for edge in node['transitions']:
+                for effect in edge.get('effects',[]):
+                    path = effect.get('path',[])
+                    if len(path)==2 and path[0]=='inventory':inventory.setdefault(str(path[1]),0)
     return dict(schema=1,presentation_hz=30,catalog=catalog,actions=actions,interactions=interactions,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
-                world=dict(initialized_count=0,request_order=0,random_seed=0,vars={**variables,**({'0':initial_progress} if initial_progress is not None else {})}, party=party, available_party=initial['available_party'],party_restoration=dict(hp=True,ep=True), mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory={str(i):0 for i in range(512)}, gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
+                world=dict(initialized_count=0,request_order=0,random_seed=0,vars={**variables,**({'0':initial_progress} if initial_progress is not None else {})}, party=party, available_party=initial['available_party'],party_restoration=dict(hp=True,ep=True), mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0)),
                 source=dict(field=field, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest()), errors=errors)

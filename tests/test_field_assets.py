@@ -50,6 +50,9 @@ class FieldAssetTests(unittest.TestCase):
         self.assertEqual(layer['triangles'][0]['neighbours'], [-1, 7, -1])
         self.assertFalse(layer['triangles'][0]['walkable'])
         self.assertEqual(layer['triangles'][0]['flags'], 3)
+        struct.pack_into('<I',data,100,0x400038)
+        triangle=importer.walkmesh()[0]['triangles'][0]
+        self.assertEqual((triangle['blocked_classes'],triangle['jump_blocked_classes'],triangle['jump_uphill']),(1,3,True))
 
     def test_dialogue_header_is_last_index_and_preserves_timing(self):
         # Two messages, whose offsets include both offset and metric tables.

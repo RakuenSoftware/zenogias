@@ -6,7 +6,7 @@ func _initialize() -> void:call_deferred("run")
 func run() -> void:
     var loop: Node = root.get_node("TitleLoop")
     loop.paused = true
-    loop.set_physics_process(false)
+    loop.set_physics_process(false);loop.background_events=false
     var assets: Node = root.get_node("XenogearsAssets")
     for argument in OS.get_cmdline_user_args():
         if argument.begins_with("--installation="):assets.root_path = argument.trim_prefix("--installation=")
