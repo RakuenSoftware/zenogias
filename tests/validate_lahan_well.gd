@@ -33,13 +33,26 @@ func run()->void:
  for tick in 50:field.move_actor(Vector3.FORWARD,1.0/30.0,npc)
  assert(field.actors[npc].position.z>-1.0,'Wandering villagers must not enter the well')
  field.actors[npc].position=original;field.actor_steering.erase(npc)
- # The small rock/prop beside the well has a buffered native walkmesh edge.
+ # The bucket beside the well has a buffered native walkmesh edge.
  # Approaching at all supported update rates must stop before its solid body.
  var rock_start:Dictionary=field.surface_position(Vector3(0.2,-0.375,-1.47))
  for rate:int in [30,60,120,240]:
   field.actors['1'].position=rock_start.position;field.player_triangle=rock_start.triangle
   for tick in rate:field.move_actor(Vector3.LEFT,1.0/rate)
-  assert(field.actors['1'].position.x> -0.12,'Fei crossed the rock margin beside the well at '+str(rate)+' Hz')
+  assert(field.actors['1'].position.x> -0.12,'Fei crossed the bucket margin beside the well at '+str(rate)+' Hz')
+ # The large boulder south of the well has a jump-only sloped shell.
+ # Check approaches around its whole perimeter, not only the well-facing side.
+ var rock_centre:=Vector3(0,-1.359375,6.75)
+ for rate:int in [30,60,120,240]:
+  for side in 8:
+   var ray:=Vector3(sin(side*PI/4),0,cos(side*PI/4))
+   var start:Dictionary=field.surface_position(rock_centre+ray*3.0)
+   assert(start.ok)
+   field.actors['1'].position=start.position;field.player_triangle=start.triangle
+   for tick in rate:field.move_actor(-ray,1.0/rate)
+   var point:Vector3=field.actors['1'].position
+   assert(Vector2(point.x,point.z-6.75).length()>1.8,'Fei walked into the boulder beside the well')
+   assert(not field.walk_layer.triangles[field.player_triangle].jump_uphill,'Walking entered the boulder shell at '+str(rate)+' Hz / side '+str(side))
  for actor:String in field.actor_physics:
   assert(field.actor_physics[actor].get('walkmesh',true),'Source no-push flags must not let villagers bypass fences')
  var reward_ids:Array=['61','2','602']
