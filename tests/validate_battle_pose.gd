@@ -55,7 +55,26 @@ func run()->void:
     loop.state=loop.runtime.dispatch(loop.state,"pose.stop").state
     loop._present_commands()
     assert(loop.failure.is_empty() and field.rig_root_motion.is_empty())
-    print("XENO_BATTLE_POSE_PASS: native pose timeline, exact footstep boundaries, real installed audio, timed visibility, two walking loops, restored save and interruption")
+    assert(loop.state.outbox.is_empty(),"Stopping a pose must retire its pending timer immediately")
+    var restart_clock:int=loop.state.world._event_clock
+    loop.state=loop.runtime.dispatch(loop.state,"pose.start").state
+    loop._present_commands()
+    assert(field.rig_root_motion.has("0"),"A cancelled timer must not delay a restarted pose")
+    var restarted_sounds:=0
+    for tick in 14:
+        field.advance_presentation()
+        loop.audio.advance_presentation()
+        loop.state=loop.runtime.advance_ticks(loop.state).state
+        for command:Dictionary in loop.state.outbox:
+            if command.type=="sound.play":
+                restarted_sounds+=1
+                assert(int(loop.state.world._event_clock)==restart_clock+14)
+        loop._present_commands()
+    assert(restarted_sounds==2 and loop.failure.is_empty())
+    loop.state=loop.runtime.dispatch(loop.state,"pose.stop").state
+    loop._present_commands()
+    assert(loop.state.outbox.is_empty() and field.rig_root_motion.is_empty())
+    print("XENO_BATTLE_POSE_PASS: native pose timeline, exact footstep boundaries, real installed audio, timed visibility, two walking loops, restored save, interruption and immediate restart")
     for channel in 8:loop.audio.present_command({"type":"sound.stop","args":{"channel":channel}})
     loop.field_view=null
     await root.get_node("SceneManager").retire_rendered_node(field)

@@ -123,19 +123,19 @@ class GearEventsTests(unittest.TestCase):
         rig=SimpleNamespace(resource='battle-weltall',scale=1.0,parts=lambda value:value,data2=[[[data]],b''],data1=[b'',b'',struct.pack('<2h',0,-1)])
         program=GearEventCompiler.pose_program(rig,0,0,loop=True,sound_variant=0)
         nodes=program['catalog'][0]['nodes']
-        self.assertEqual(nodes['record.0']['transitions'][0]['commands'][0]['type'],'rig.part_visible')
-        self.assertFalse(nodes['record.0']['transitions'][0]['commands'][0]['args']['visible'])
-        self.assertEqual(nodes['record.1']['transitions'][0]['commands'][0]['args']['ticks'],6)
-        self.assertEqual(nodes['record.2']['transitions'][0]['commands'][0]['args']['ticks'],10)
-        self.assertEqual(nodes['finish']['transitions'][0]['commands'][0]['args']['ticks'],4)
-        self.assertEqual(nodes['finish.waiting']['transitions'][0]['to'],'record.0')
+        self.assertEqual(nodes['record.0']['transitions'][-1]['commands'][0]['type'],'rig.part_visible')
+        self.assertFalse(nodes['record.0']['transitions'][-1]['commands'][0]['args']['visible'])
+        self.assertEqual(nodes['record.1']['transitions'][-1]['commands'][0]['args']['ticks'],6)
+        self.assertEqual(nodes['record.2']['transitions'][-1]['commands'][0]['args']['ticks'],10)
+        self.assertEqual(nodes['finish']['transitions'][-1]['commands'][0]['args']['ticks'],4)
+        self.assertEqual(nodes['finish.waiting']['transitions'][-1]['to'],'record.0')
         self.assertEqual(program['audio_requests'],[('gear_base_sound',1,'sound/gear.base.battle-weltall.1'),('gear_base_sound',2,'sound/gear.base.battle-weltall.2')])
         with self.assertRaisesRegex(ValueError,'sound context'):
             GearEventCompiler.pose_program(rig,0,0,loop=True,sound_variant=3)
         masked=bytearray(data)
         masked[40]=12
         rig.data2=[[[bytes(masked)]],b'']
-        branches=GearEventCompiler.pose_program(rig,0,0,loop=True,sound_variant=0)['catalog'][0]['nodes']['record.1.emit']['transitions']
+        branches=GearEventCompiler.pose_program(rig,0,0,loop=True,sound_variant=0)['catalog'][0]['nodes']['record.1.emit']['transitions'][1:]
         self.assertEqual(branches[0]['when'],{'all':[dict(path=['pose','hit_type'],op='lt',value=6),{'not':dict(path=['pose','hit_type'],op='in',value=[2,3,4])}]})
         self.assertEqual(branches[1]['when'],{'not':branches[0]['when']})
 

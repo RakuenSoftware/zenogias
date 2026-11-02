@@ -124,7 +124,9 @@ class GearEventCompiler:
         ending=dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identifier]))
         ending.update(dict(to=entry) if loop else dict(end='complete'))
         nodes['finish.waiting']=dict(transitions=[ending])
-        flow=dict(id=identifier,start_action='pose.start',repeatable=True,entry=entry,sustain=dict(path=['pose','active'],value=True),journal_transitions=False,nodes=nodes,enter_commands=[dict(type='rig.animation',args=args)],end_commands=[dict(type='rig.stop',args=dict(actor=actor))])
+        for node in nodes.values():
+            node['transitions'].insert(0,dict(automatic=True,when=dict(path=['pose','active'],value=False),cancel_wait=True,end='stopped'))
+        flow=dict(id=identifier,start_action='pose.start',repeatable=True,entry=entry,journal_transitions=False,nodes=nodes,enter_commands=[dict(type='rig.animation',args=args)],end_commands=[dict(type='rig.stop',args=dict(actor=actor))])
         return dict(schema=1,catalog=[flow],actions={'pose.start':dict(effects=[dict(op='set',path=['pose','active'],value=True)]),'pose.stop':dict(effects=[dict(op='set',path=['pose','active'],value=False)])},world=dict(pose=dict(active=False,hit_type=0,volume=1.0)),configuration=dict(journal_lifecycle=False),audio_requests=sorted(requests),source=dict(actor=actor,pose=index,bank=bank,loop=loop,sound_variant=sound_variant,pose_sha256=hashlib.sha256(data).hexdigest()))
 
     def __init__(self,rig,action,actor,bank=None,target=None):
