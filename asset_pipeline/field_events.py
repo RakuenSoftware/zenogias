@@ -639,7 +639,7 @@ class FieldEventCompiler:
                 for offset,axis,mask,scale in [(2,'x',0x80,1/64),(4,'z',0x40,1/64),(6,'y',0x20,-1/64)]:
                     if flags&mask:set_value(path+[axis],struct.unpack_from('<h',self.code,pc+offset)[0]*scale)
                     else:effects.append(dict(op='copy',path=path+[axis],value_path=variable(self.word(pc+offset)),scale=scale))
-                commands.append(dict(type='actor.move',args=dict(actor=str(self.actor),speed=3.75),args_from=dict(destination=path),**{'await':True}))
+                commands.append(dict(type='actor.move',args=dict(actor=str(self.actor),speed=1.875),args_from=dict(destination=path),**{'await':True}))
                 wait = True
             elif op == 0x57:
                 mode = self.code[pc+1]
@@ -922,7 +922,7 @@ class FieldEventCompiler:
         flow = dict(id=self.id, journal_transitions=False, auto_start=True, when=dict(path=['boot_done'], value=True), entry=f'pc.{self.entries[0]:04x}', enter_commands=[dict(type='title.show', args={})], nodes=self.nodes)
         world = dict(boot_done=False, extra_amv_next=False, vars=self.variables, input=dict(buttons=0), presentation=dict(movie_frame=0, interpolation={}))
         boot = dict(id='boot', start_action='boot', entry='logos', enter_commands=[dict(type='movie.play', args=dict(asset='boot_movie'), **{'await': True})], nodes=dict(logos=dict(transitions=[dict(action='event.complete', when=dict(scope='facts', path=['command_id'], value_path=['_event_pending', 'boot']), effects=[dict(op='set', path=['boot_done'], value=True)], end='complete')])))
-        return dict(schema=1, catalog=[boot, flow], world=world, actions={"input.buttons": {"effects": [dict(op="copy", path=["input", "buttons"], scope="facts", value_path=["buttons"])]}}, source=dict(field=self.field, script_sha256=hashlib.sha256(self.source).hexdigest(), entries=self.entries, compiler='Xeno FieldEventCompiler; Noah field/opcodes.cpp reference'))
+        return dict(schema=1, presentation_hz=30, catalog=[boot, flow], world=world, actions={"input.buttons": {"effects": [dict(op="copy", path=["input", "buttons"], scope="facts", value_path=["buttons"])]}}, source=dict(field=self.field, script_sha256=hashlib.sha256(self.source).hexdigest(), entries=self.entries, compiler='Xeno FieldEventCompiler; Noah field/opcodes.cpp reference'))
 
     @staticmethod
     def node_name(pc, stack=()):
@@ -1065,7 +1065,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
         name = f'{actor}.{slot}'
         interactions.setdefault(str(actor),{})['interact' if slot==2 else 'contact'] = True
         actions[f'field.interact.{actor}.{slot}'] = dict(when={'all':[dict(path=['entities',str(actor),'enabled'],value=True),dict(path=['requests',name,'requested'],value_path=['requests',name,'completed'])]},effects=[dict(op='add',path=['request_order'],value=1),dict(op='copy',path=['requests',name,'order'],value_path=['request_order']),dict(op='set',path=['requests',name,'priority'],value=0),dict(op='add',path=['requests',name,'requested'],value=1)])
-    return dict(schema=1,catalog=catalog,actions=actions,interactions=interactions,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
+    return dict(schema=1,presentation_hz=30,catalog=catalog,actions=actions,interactions=interactions,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
                 world=dict(initialized_count=0,request_order=0,random_seed=0,vars={**variables,**({'0':initial_progress} if initial_progress is not None else {})}, party=party, available_party=initial['available_party'],party_restoration=dict(hp=True,ep=True), mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory={str(i):0 for i in range(512)}, gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0)),
                 source=dict(field=field, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest()), errors=errors)

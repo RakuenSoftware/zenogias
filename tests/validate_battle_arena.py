@@ -28,6 +28,9 @@ def main():
         assert document['source']['arena']==18 and document['source']['event']==1
         assert len(document['objects'])==28 and len(document['models'])==5
         assert len(document['textures'])==5
+        smoke=[group for model in document['models'] for block in model['blocks'] for group in block['groups'] if group.get('uv_animation')]
+        assert len(smoke)==3 and all(group['blend']=='add' and group['uv_animation']['ticks_per_frame']==8 for group in smoke)
+        assert sorted(len(group['uv_animation']['offsets']) for group in smoke)==[2,4,4]
         assert document['background_layers'][0]['texture']=='panorama-0'
         assert document['background_layers'][0]['pixel_size']==[256,96]
         assert len(document['walkmeshes'])==1

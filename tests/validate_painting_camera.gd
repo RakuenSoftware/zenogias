@@ -24,8 +24,8 @@ func run()->void:
  var maximum_turn:=0.0
  for tick in 1000:
   if paused or loop.paused:await process_frame;continue
-  loop._physics_process(1.0/60.0)
-  field._physics_process(1.0/60.0)
+  loop._physics_process(1.0/loop.scene_tick_hz)
+  field._physics_process(1.0/loop.scene_tick_hz)
   assert(loop.failure.is_empty(),loop.failure)
   var forward:Vector3=-field.camera.basis.z
   if tick>10:

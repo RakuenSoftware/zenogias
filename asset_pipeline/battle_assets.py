@@ -20,7 +20,7 @@ class BattleAssetImporter(RigAssetImporter):
         # Compatibility pacing for this cinematic, measured against the retail
         # opening. This is an effective playback rate, not a claim that its
         # nominal source bone clock was 15 Hz. Rendering remains independent.
-        return {identifier:RigAssetImporter(self.disc,identifier,model_data=model,animation_data=control,poses_only=True,auxiliary_data={index:self.disc.file(self.disc.dirs[42]+index-2) for index in auxiliary},animation_rate=15) for identifier,model,control,auxiliary in definitions}
+        return {identifier:RigAssetImporter(self.disc,identifier,model_data=model,animation_data=control,poses_only=True,auxiliary_data={index:self.disc.file(self.disc.dirs[42]+index-2) for index in auxiliary},animation_rate=15,presentation_rate=60) for identifier,model,control,auxiliary in definitions}
 
     def event_context(self,rigs):
         actors={}
@@ -143,6 +143,13 @@ class BattleAssetImporter(RigAssetImporter):
                 block = json.loads(json.dumps(geometry['blocks'][model]))
                 for group in block['groups']:
                     group['billboard'] = {1:'y',2:'full'}.get(mode,'none')
+                    # The retail smoke atlas contains four adjacent cloud
+                    # columns. Reconstructed flipbook playback uses those
+                    # original pixels; its eight-tick cadence is an explicit
+                    # presentation reconstruction, not recovered scene code.
+                    if model in (0,1,2) and mode==1:
+                        columns=2 if model==1 else 4
+                        group['uv_animation']=dict(offsets=[[i/columns,0] for i in range(columns)],ticks_per_frame=8,phase=model%columns)
                     group['unshaded'] = True
                     group['vertices'] = [[coordinate*scale for coordinate in vertex] for vertex in group['vertices']]
                 models.append(dict(blocks=[block]))

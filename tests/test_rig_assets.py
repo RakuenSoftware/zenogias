@@ -41,6 +41,9 @@ class RigAssetsTests(unittest.TestCase):
         self.assertEqual(motion['ticks_per_sample'],2)
         self.assertTrue(motion['loop'])
         self.assertEqual(importer.root_motion(data)['deltas'],[[0,0,0.5]])
+        importer.PRESENTATION_RATE=30
+        self.assertEqual(importer.root_motion(data,True)['ticks_per_sample'],1)
+        importer.PRESENTATION_RATE=60
         importer.ANIMATION_RATE=15
         paced=importer.root_motion(data,True)
         self.assertEqual(paced['deltas'],motion['deltas'])

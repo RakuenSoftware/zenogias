@@ -121,9 +121,18 @@ unverified, and battle frame-time hitches remain under investigation. The shared
 dialogue owner wraps and paginates against the available font metrics and panel
 area; confirmation advances pages before releasing the event's dialogue wait.
 
-Gear poses retain their original samples while the engine integrates motion at
-60 Hz independently of display refresh. The nominal source sample clock is
-30 Hz. The opening battle currently uses an effective 15 Hz Gear playback
+Imported field and title programs declare a 30 Hz source presentation clock.
+The adapter advances events, sprite frames, particles, camera jobs and reading
+holds on that clock, independently of the 60 Hz physics pump and monitor refresh.
+The shared presentation owner uses the declared clock for per-second movement,
+rig playback/blends and camera-follow duration. Persistent audio converts sound
+lengths on the same clock and preserves remaining wall time across scene-clock
+changes. Field Gear root samples use one native tick per 30 Hz sample.
+`tests/validate_burning_clock.gd` checks one second at30/60/120/240 callback rates.
+
+Battle programs already convert their source frame durations into a 60 Hz native
+timeline, which remains explicit; it must not be halved a second time. Gear poses
+retain their original samples. The nominal source sample clock is 30 Hz. The opening battle currently uses an effective 15 Hz Gear playback
 profile to restore the observed cinematic pacing, with matching pose-cue,
 blend, callback and movement timing. This is a compatibility calibration from
 [retail gameplay](https://www.youtube.com/watch?v=kNsoY6oDW98), not a recovered
@@ -336,6 +345,11 @@ subsequent camera calculations. Absolute sector turns take the shortest path.
 `tests/validate_painting_camera.gd` checks the painting pullback, bounded camera
 turns and stable player follow. Imported mesh primitives preserve their original
 semi-transparency mode, including additive arena smoke with depth writes disabled.
+The three cloud mesh materials now cycle the adjacent original atlas columns.
+Their eight-native-tick frame cadence is reconstructed presentation, not a
+recovered original animation routine. `tests/validate_battle_smoke.gd` freezes the
+camera and meshes, checks changing rendered pixels, and verifies the loop returns
+to its starting image.
 
 Gear movement and control checks:
 

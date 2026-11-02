@@ -64,10 +64,12 @@ class RigAssetImporter(FieldAssetImporter):
         # the empty slot preceding the next resource, as in field pose tables.
         return [data[offset:next((end for end in offsets[index+1:] if end),len(data))] if offset else b'' for index,offset in enumerate(offsets)]
 
-    def __init__(self,disc,resource,*,model_data=None,animation_data=None,poses_only=False,auxiliary_data=None,animation_rate=30):
+    def __init__(self,disc,resource,*,model_data=None,animation_data=None,poses_only=False,auxiliary_data=None,animation_rate=30,presentation_rate=30):
         self.disc,self.resource = disc,resource
         if animation_rate not in (15,30):raise ValueError('Unsupported imported Gear playback cadence.')
         self.ANIMATION_RATE=animation_rate
+        if presentation_rate not in (30,60):raise ValueError('Unsupported native presentation clock.')
+        self.PRESENTATION_RATE=presentation_rate
         if (model_data is None)!=(animation_data is None):raise ValueError('Both native rig source resources are required.')
         self.data1 = self.parts(disc.file(disc.dirs[4]+0x6bb+resource*2-2) if model_data is None else model_data)
         self.data2 = self.parts(disc.file(disc.dirs[4]+0x6ba+resource*2-2) if animation_data is None else animation_data)
@@ -188,7 +190,7 @@ class RigAssetImporter(FieldAssetImporter):
                     value=struct.unpack_from('<h',data,cursor)[0];cursor+=2
                 point.append(value*self.scale/64*(-1 if axis==1 else 1))
             deltas.append(point)
-        return dict(deltas=deltas,ticks_per_sample=60//getattr(self,'ANIMATION_RATE',30),loop=loop,heading_offset=math.pi)
+        return dict(deltas=deltas,ticks_per_sample=getattr(self,'PRESENTATION_RATE',60)//getattr(self,'ANIMATION_RATE',30),loop=loop,heading_offset=math.pi)
 
     def animation(self,name,samples,visibility=None):
         duration = max(1,len(samples)-1)/self.ANIMATION_RATE

@@ -101,18 +101,18 @@ func _run() -> void:
         _check(loop.sound_mode == mode, "Sound mode failed")
     loop.set_physics_process(false)
     loop.menu_activity()
-    for tick in 600:loop._physics_process(1.0 / 60.0)
+    for tick in 600:loop._physics_process(1.0 / 30.0)
     _check(not loop.menu_command().is_empty(), "Menu timeout fired before tick601")
-    loop._physics_process(1.0 / 60.0)
+    loop._physics_process(1.0 / 30.0)
     _check(loop.menu_command().is_empty(), "Engine did not expire menu on tick601")
-    for tick in 22:loop._physics_process(1.0 / 60.0)
+    for tick in 22:loop._physics_process(1.0 / 30.0)
     if not await _scene("res://scenes/movie/boot.tscn"):quit(1);return
     _check(current_scene.player.stream == assets.opening_movie, "First AMV was not Eldridge")
     _check(int(loop.active_movie.args.frames) == 4462, "Original script movie frame limit lost")
     await _capture("eldridge.png")
     await _confirm()
     if not await _scene("res://scenes/title/title.tscn"):quit(1);return
-    for tick in 20:loop._physics_process(1.0 / 60.0)
+    for tick in 20:loop._physics_process(1.0 / 30.0)
     loop.set_physics_process(true)
     await _confirm()
     title = current_scene
@@ -120,7 +120,7 @@ func _run() -> void:
     # Only attract requests rotate movies. A second idle visit plays Stars.
     loop.set_physics_process(false)
     loop.menu_activity()
-    for tick in 623:loop._physics_process(1.0/60.0)
+    for tick in 623:loop._physics_process(1.0/30.0)
     loop.set_physics_process(true)
     if not await _scene("res://scenes/movie/boot.tscn"):quit(1);return
     _check(current_scene.player.stream == assets.stars_movie, "Second attract request did not rotate to Stars")

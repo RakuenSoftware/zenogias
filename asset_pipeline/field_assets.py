@@ -306,6 +306,8 @@ class FieldAssetImporter:
                 x, z, layer, camera, facing = struct.unpack_from('<hh3B', code, 1 + index * 7)
                 entries.append(dict(position=[x / 64, 0, z / 64], layer=layer, camera=camera, facing=facing))
         document = dict(schema=1, field=self.field, models=models, objects=objects, entries=entries, walkmeshes=self.walkmesh(), source=dict(bundle_sha256=hashlib.sha256(self.bundle).hexdigest()))
+        document['presentation_hz'] = 30
+        document['actor_speed'] = 1.171875
         document['lighting'] = dict(ambient=[30/255]*3,lights=[dict(id='0',direction=[504/4096,4033/4096,-504/4096],color=[0.5]*3)])
         # Original character-shadow UVs in the shared field TIM uploads.
         shadow = self.textures[self.texture(26|(2<<5),243*64+16)].crop((0,224,16,240))
