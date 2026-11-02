@@ -14,6 +14,7 @@ func check(condition: bool, detail: String) -> void:
 func run() -> void:
     var assets := root.get_node("XenogearsAssets")
     var loop := root.get_node("TitleLoop")
+    var display := root.get_node("DisplaySettings")
     loop.paused = true
     assets.root_path = installation
     assets.reload_assets()
@@ -54,15 +55,15 @@ func run() -> void:
     environment.environment.ambient_light_color = Color.WHITE
     environment.environment.ambient_light_energy = 0.7
     world.add_child(environment)
-    loop.smooth_field = false
-    loop.anisotropy = 4
-    loop.apply_graphics()
+    display.smooth_field = false
+    display.anisotropy = 4
+    display.apply_graphics()
     check(field.texture_filter == BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS_ANISOTROPIC, "App graphics settings did not reach the shared field owner")
-    loop.smooth_field = true
-    loop.apply_graphics()
+    display.smooth_field = true
+    display.apply_graphics()
     check(field.materials[0].texture_filter == BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC, "Live filtering did not change actual field materials")
-    loop.smooth_field = false
-    loop.apply_graphics()
+    display.smooth_field = false
+    display.apply_graphics()
     field.camera.fov = 45
     field.control_enabled = true
     field.set_physics_process(false)
@@ -74,12 +75,17 @@ func run() -> void:
     check(field.actors["1"].position.distance_to(before)>0.1, "Controller input did not move Fei")
     check(field.player_triangle>=0, "Movement lost the authored walkmesh")
     field._physics_process(0.0)
+    field.reset_physics_interpolation()
     if DisplayServer.get_name() != "headless":
         for tick in 10:await process_frame
         await RenderingServer.frame_post_draw
         if not output.is_empty():
             DirAccess.make_dir_recursive_absolute(output)
-            check(root.get_texture().get_image().save_png(output.path_join("lahan.png"))==OK, "Cannot save native Lahan capture")
+            var capture := root.get_texture().get_image()
+            if root.use_hdr_2d:
+                capture.convert(Image.FORMAT_RGBA8)
+                capture.linear_to_srgb()
+            check(capture.save_png(output.path_join("lahan.png"))==OK, "Cannot save native Lahan capture")
     await root.get_node("SceneManager").retire_rendered_node(world)
     if failures.is_empty():print("XENO_LAHAN_ASSETS_PASS: five original environments, mipmaps, native shared meshes, Fei, authored entrance, controller movement and live graphics settings")
     quit(0 if failures.is_empty() else 1)
