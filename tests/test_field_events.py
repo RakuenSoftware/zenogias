@@ -11,6 +11,13 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_no_push_flag_preserves_walkmesh_for_roaming_npcs(self):
+        flow=FieldEventCompiler(bundle(bytes.fromhex('20 0d 80 00')),field=1).compile()['flow']
+        args=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args']
+        self.assertFalse(args['pushable'])
+        self.assertFalse(args['collision'])
+        self.assertNotIn('walkmesh',args)
+
     def test_interaction_point_uses_the_original_model_right_axis(self):
         flow=FieldEventCompiler(bundle(bytes.fromhex('46 00')),field=1).compile()['flow']
         self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args'],dict(actor='0',distance=0.5625,direction=[1,0,0]))

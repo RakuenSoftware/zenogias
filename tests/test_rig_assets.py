@@ -16,7 +16,7 @@ class RigAssetsTests(unittest.TestCase):
         np.testing.assert_allclose(np.frombuffer(importer.binary,dtype='<f4',count=3),[0,1/30,2/30])
         self.assertAlmostEqual(duration,2/30)
 
-    def test_absolute_rotations_and_escaped_translation_deltas(self):
+    def test_rotation_deltas_and_escaped_translation_absolutes(self):
         header = bytearray(24)
         struct.pack_into('<4H',header,0,1,1,0,0)
         struct.pack_into('<2H',header,12,1,1)
@@ -26,8 +26,21 @@ class RigAssetsTests(unittest.TestCase):
         importer = RigAssetImporter.__new__(RigAssetImporter)
         samples = importer.keyframes(bytes(header)+descriptors+initial+stream,np.zeros((1,3),dtype=np.int32),np.zeros((1,3),dtype=np.int32),True)
         self.assertEqual(samples[0][0].tolist(),[[100,200,300]])
-        self.assertEqual(samples[1][0].tolist(),[[400,500,600]])
+        self.assertEqual(samples[1][0].tolist(),[[500,700,900]])
         self.assertEqual(samples[1][1].tolist(),[[6,16,5]])
+
+    def test_full_turn_boundary_uses_the_nearby_quaternion_hemisphere(self):
+        importer=RigAssetImporter.__new__(RigAssetImporter)
+        importer.native={'accessors':[],'bufferViews':[]}
+        importer.binary=bytearray()
+        importer.mesh_nodes={}
+        samples=[(np.array([[0,angle,0]]),np.zeros((1,3))) for angle in (4090,4)]
+        importer.animation('wrap',samples)
+        accessor=importer.native['accessors'][1]
+        view=importer.native['bufferViews'][accessor['bufferView']]
+        values=np.frombuffer(importer.binary,dtype='<f4',count=8,offset=view['byteOffset']).reshape(2,4)
+        self.assertGreater(float(values[0]@values[1]),0.999)
+        self.assertLess(float(np.linalg.norm(values[1]-values[0])),0.02)
 
     def test_root_motion_retains_gear_scale_local_basis_and_sample_clock(self):
         header=bytearray(24)

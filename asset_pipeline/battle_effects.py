@@ -48,7 +48,7 @@ class BattleEffectCompiler:
             textures.vram=[0]*(512*1024)
             textures.load_textures()
             self.sources[bank]=Rig.parts(data)[0]
-            self.sprites[bank]=CharacterAssetImporter(data,textures.texture_words,(896,256))
+            self.sprites[bank]=CharacterAssetImporter(data,textures.texture_words,(896,256),motion_hz=60)
         return self.sources[bank]
 
     def compile(self,identifier,args,rig):

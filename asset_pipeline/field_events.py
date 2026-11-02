@@ -653,7 +653,7 @@ class FieldEventCompiler:
                     for offset,name,mask,scale in [(2,'x',0x80,1/64),(4,'z',0x40,1/64),(6,'y',0x20,-1/64),(8,'ticks',0x10,1)]:
                         if flags&mask:set_value(path+[name],struct.unpack_from('<h',self.code,pc+offset)[0]*scale)
                         else:effects.append(dict(op='copy',path=path+[name],value_path=variable(self.word(pc+offset)),scale=scale))
-                    commands.append(dict(type='actor.jump',args=dict(actor=str(self.actor),gravity=8192/(65536*64)),args_from=dict(destination=path,ticks=path+['ticks']),**{'await':True}))
+                    commands.append(dict(type='actor.jump',args=dict(actor=str(self.actor)),args_from=dict(destination=path,ticks=path+['ticks']),**{'await':True}))
                     if mode==0x80:commands[-1]['args']['ground_layer'] = self.word(pc+6) if flags&0x20 else 0
                     wait = True
                 else:raise ValueError(f'Unjoined ballistic movement at {pc:#x}')
@@ -689,7 +689,7 @@ class FieldEventCompiler:
                 command('wait',dict(ticks=1),True)
             elif op == 0x20:
                 length = 3
-                command('actor.physics', dict(actor=str(self.actor), collision=not bool(immediate(1)&1), gravity=not bool(immediate(1)&4), walkmesh=not bool(immediate(1)&8), elevation=not bool(immediate(1)&16)))
+                command('actor.physics', dict(actor=str(self.actor), collision=not bool(immediate(1)&1), gravity=not bool(immediate(1)&4), pushable=not bool(immediate(1)&8), elevation=not bool(immediate(1)&16)))
             elif op == 0x9d:
                 length = 4
                 command('camera.scale', dict(value=immediate(1)/4096, ticks=self.code[pc + 3]))

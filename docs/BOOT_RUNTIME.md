@@ -150,15 +150,13 @@ restarting their animation timelines.
 
 Battle programs already convert their source frame durations into a 60 Hz native
 timeline, which remains explicit; it must not be halved a second time. Gear poses
-retain their original samples. The nominal source sample clock is 30 Hz. The opening battle currently uses an effective 15 Hz Gear playback
-profile to restore the observed cinematic pacing, with matching pose-cue,
-blend, callback and movement timing. This is a compatibility calibration from
-[retail gameplay](https://www.youtube.com/watch?v=kNsoY6oDW98), not a recovered
-15 Hz source constant or a display limit. The first attack/recovery takes
-roughly six to seven seconds after dialogue dismissal instead of three to four;
-exact timing parity across the entire sequence still needs comparison.
-Music, dialogue input and display refresh retain their own clocks. Other field
-Gear imports keep their nominal cadence. Distinct one-shot and looping clips
+retain their original samples at 30 Hz, including the opening battle. Source
+16-bit rotation samples are deltas, while 16-bit translation samples are absolute;
+quaternion samples retain a continuous hemisphere across full-turn boundaries.
+Field sprite bytecode advances twice per 30 Hz field frame. Its 60 Hz animation
+clock is separate from 30 Hz field jump integration and 60 Hz battle sprite
+physics. Music, dialogue input and display refresh retain their own clocks.
+Distinct one-shot and looping clips
 preserve closing samples. Root translation includes Gear scale once and rotates
 through the actor's heading; stopping a rig also releases its root-motion track.
 Native clip/blend and heading barriers use actual presentation completion.
@@ -348,7 +346,8 @@ gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- g
 ```
 
 Use `--village` with the same benchmark to move through the playable village
-with its real NPC/event workload. Use the owned installation's normal graphics
+with its real NPC/event workload. Use `--well --ticks=420` to approach, jump
+into the well, dismiss its dialogue and recover with the first reward. Use the owned installation's normal graphics
 settings when comparing results; captures and timing logs remain private.
 
 The benchmark reports measured frame intervals, native ticks, draw calls,
@@ -373,7 +372,9 @@ conversion, preserving the original one-sided walls and painting surfaces.
 Imported mesh primitives preserve their original
 semi-transparency mode, including additive arena smoke with depth writes disabled.
 The three cloud mesh materials now cycle the adjacent original atlas columns.
-Their eight-native-tick frame cadence is reconstructed presentation, not a
+Adjacent atlas frames blend on each native presentation tick instead of
+remaining frozen for eight ticks. This cadence and blending are reconstructed
+presentation, not a
 recovered original animation routine. `tests/validate_battle_smoke.gd` freezes the
 camera and meshes, checks changing rendered pixels, and verifies the loop returns
 to its starting image.

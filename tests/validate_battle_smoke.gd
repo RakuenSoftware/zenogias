@@ -33,9 +33,10 @@ func run()->void:
  field.advance_presentation()
  var first:PackedByteArray
  var changed:=false
- for sample in 5:
+ var previous:PackedByteArray
+ for sample in 33:
   if sample>0:
-   for tick in 8:field.advance_presentation()
+   field.advance_presentation()
   assert(field.camera_eye==eye,"Smoke check must not rely on camera movement")
   for animation:Dictionary in field.material_animations:
    assert(animation.material.transparency==BaseMaterial3D.TRANSPARENCY_ALPHA and animation.material.blend_mode==BaseMaterial3D.BLEND_MODE_ADD)
@@ -45,9 +46,12 @@ func run()->void:
    var picture:=viewport.get_texture().get_image()
    var pixels:PackedByteArray=picture.get_data()
    if sample==0:first=pixels
-   elif sample<4:changed=changed or pixels!=first
+   elif sample<32:
+    assert(pixels!=previous,"Cloud presentation remained static inside its eight-tick keyframe period")
+    changed=true
    else:assert(pixels==first,"Cloud loop failed to return to its original frame")
-   if not output.is_empty():
+   previous=pixels
+   if not output.is_empty() and sample%8==0:
     DirAccess.make_dir_recursive_absolute(output)
     assert(picture.save_png(output.path_join("smoke-"+str(sample)+".png"))==OK)
  if DisplayServer.get_name()!="headless":assert(changed,"Cloud texture changed metadata but remained visibly static")

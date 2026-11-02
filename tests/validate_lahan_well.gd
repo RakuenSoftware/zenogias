@@ -33,6 +33,15 @@ func run()->void:
  for tick in 50:field.move_actor(Vector3.FORWARD,1.0/30.0,npc)
  assert(field.actors[npc].position.z>-1.0,'Wandering villagers must not enter the well')
  field.actors[npc].position=original;field.actor_steering.erase(npc)
+ # The small rock/prop beside the well has a buffered native walkmesh edge.
+ # Approaching at all supported update rates must stop before its solid body.
+ var rock_start:Dictionary=field.surface_position(Vector3(0.2,-0.375,-1.47))
+ for rate:int in [30,60,120,240]:
+  field.actors['1'].position=rock_start.position;field.player_triangle=rock_start.triangle
+  for tick in rate:field.move_actor(Vector3.LEFT,1.0/rate)
+  assert(field.actors['1'].position.x> -0.12,'Fei crossed the rock margin beside the well at '+str(rate)+' Hz')
+ for actor:String in field.actor_physics:
+  assert(field.actor_physics[actor].get('walkmesh',true),'Source no-push flags must not let villagers bypass fences')
  var reward_ids:Array=['61','2','602']
  var all_rewards:=false
  var repeat_after_rewards:=false

@@ -294,6 +294,14 @@ class FieldAssetImporter:
         for i in range(count):
             flags, rx, ry, rz, x, y, z, model = struct.unpack_from('<H6hH', self.bundle, 0x190 + i * 16)
             objects.append(dict(id=i, flags=flags, model=model, position=[x / 64, -y / 64, z / 64], rotation_radians=[-rx * math.tau / 4096, ry * math.tau / 4096, -rz * math.tau / 4096], sprite=bool(flags & 0x40), grounded=bool(flags & 0x40) and not bool(flags & 0x80)))
+        for item in objects:
+            if item['sprite'] or not item['flags'] & 0x10:continue
+            points = [vertex for block in models[item['model']]['blocks'] for group in block['groups'] for vertex in group['vertices']]
+            if points and max(p[1] for p in points)-min(p[1] for p in points)<1/4096:
+                # These authored horizontal overlays share their floor's exact
+                # depth. A visual offset replaces PS1 draw-order precedence;
+                # event origins and walkmesh/collision data remain unchanged.
+                item['surface_offset'] = 0.005
         for name, image in self.textures.items():
             image.save(destination / (name + '.png'))
         script = self.component(0x144)

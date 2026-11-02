@@ -17,10 +17,9 @@ class BattleAssetImporter(RigAssetImporter):
         for index,auxiliary in ((0,()),(2,(220,226))):
             control,model=struct.unpack_from('<2I',enemy,8+index*12)
             definitions.append((f'battle-enemy{index}',enemy[model:],enemy[control:],auxiliary))
-        # Compatibility pacing for this cinematic, measured against the retail
-        # opening. This is an effective playback rate, not a claim that its
-        # nominal source bone clock was 15 Hz. Rendering remains independent.
-        return {identifier:RigAssetImporter(self.disc,identifier,model_data=model,animation_data=control,poses_only=True,auxiliary_data={index:self.disc.file(self.disc.dirs[42]+index-2) for index in auxiliary},animation_rate=15,presentation_rate=60) for identifier,model,control,auxiliary in definitions}
+        # Bone poses use the retail 30 Hz sample clock inside the battle's
+        # 60 Hz native event timeline. Do not compensate for PS1 slowdown here.
+        return {identifier:RigAssetImporter(self.disc,identifier,model_data=model,animation_data=control,poses_only=True,auxiliary_data={index:self.disc.file(self.disc.dirs[42]+index-2) for index in auxiliary},animation_rate=30,presentation_rate=60) for identifier,model,control,auxiliary in definitions}
 
     def event_context(self,rigs):
         actors={}
@@ -53,7 +52,7 @@ class BattleAssetImporter(RigAssetImporter):
             from .character_assets import CharacterAssetImporter
             # Battle party mapping[2]={4,0x15}; file4 is an uncompressed
             # battle sprite, distinct from Citan's field animation bank.
-            citan=CharacterAssetImporter(self.disc.file(self.disc.dirs[45]+2),battle_attack_voice_enabled=False)
+            citan=CharacterAssetImporter(self.disc.file(self.disc.dirs[45]+2),battle_attack_voice_enabled=False,motion_hz=60)
             assets.update(citan.install(destination,'battle-citan',(0,1,11,17,20)))
             layout=self.configuration[5]&127
             if layout>=4:raise ValueError('Invalid on-foot party formation.')
@@ -146,10 +145,11 @@ class BattleAssetImporter(RigAssetImporter):
                     # The retail smoke atlas contains four adjacent cloud
                     # columns. Reconstructed flipbook playback uses those
                     # original pixels; its eight-tick cadence is an explicit
-                    # presentation reconstruction, not recovered scene code.
+                    # presentation reconstruction, not recovered scene code. Adjacent
+                    # atlas frames blend at the native presentation rate.
                     if model in (0,1,2) and mode==1:
                         columns=2 if model==1 else 4
-                        group['uv_animation']=dict(offsets=[[i/columns,0] for i in range(columns)],ticks_per_frame=8,phase=model%columns)
+                        group['uv_animation']=dict(offsets=[[i/columns,0] for i in range(columns)],ticks_per_frame=8,phase=model%columns,interpolation='linear')
                     group['unshaded'] = True
                     group['vertices'] = [[coordinate*scale for coordinate in vertex] for vertex in group['vertices']]
                 models.append(dict(blocks=[block]))

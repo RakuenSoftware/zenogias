@@ -32,7 +32,9 @@ class CharacterAssetImporter:
             assets['character.'+identifier] = dict(file=filename,sha256=hashlib.sha256(data).hexdigest())
         return assets
 
-    def __init__(self, data, vram=None, origin=(0,0), *, battle_attack_voice_enabled=None, palette_variant=0):
+    def __init__(self, data, vram=None, origin=(0,0), *, battle_attack_voice_enabled=None, palette_variant=0, motion_hz=30):
+        if motion_hz not in (30,60):raise ValueError("Unsupported sprite motion clock.")
+        self.motion_hz = motion_hz
         self.data = data
         self.battle_attack_voice_enabled = battle_attack_voice_enabled
         self.palette_variant = palette_variant
@@ -156,7 +158,7 @@ class CharacterAssetImporter:
     def export(self, destination, animation_ids=(0,1)):
         destination = Path(destination)
         destination.mkdir(parents=True, exist_ok=True)
-        animations,loops,motions,events,locomotion = {},{},{},{},{}
+        animations,loops,motions,events,locomotion,physics = {},{},{},{},{},{}
         for animation_id in animation_ids:
             name = {0:'idle',1:'walk'}.get(animation_id,f'animation.{animation_id}')
             start = self.anim + struct.unpack_from('<H', self.data, self.anim + 2 + animation_id * 2)[0]
@@ -172,15 +174,21 @@ class CharacterAssetImporter:
                 calls = []
                 gravity = (struct.unpack_from('<H',self.data,start)[0]>>2)&63
                 if gravity&32:gravity-=64
-                gravity*=4096
+                # Sprite scripts run at 60 Hz; field movement runs at 30 Hz.
+                # Noah scales gravity by (draw skip + 1)^2 and m82=0x2000.
+                motion_hz = getattr(self,"motion_hz",30)
+                steps = 60//motion_hz
+                gravity*=2048*steps*steps
+                physics[f"animation.{animation_id}"]=dict(hz=motion_hz,gravity_per_tick=gravity/(65536*64))
                 motion,markers = [],[]
                 def advance_motion(ticks):
                     nonlocal y,vy
                     for tick in range(ticks):
                         motion.append(-y/(65536*64))
-                        y+=vy
-                        vy+=gravity
-                        if y>=0 and vy>0:y=0;vy=0
+                        if len(motion)%steps==0:
+                            y+=vy
+                            vy+=gravity
+                            if y>=0 and vy>0:y=0;vy=0
                 for instruction in range(8192):
                     instruction_start = cursor
                     op = self.data[cursor]
@@ -209,9 +217,9 @@ class CharacterAssetImporter:
                         cursor += 1  # Movement speed is independent of frame timing.
                         continue
                     if op == 0xa1:
-                        vy=struct.unpack_from('<b',self.data,cursor)[0]*8192;cursor+=1
+                        vy=struct.unpack_from('<b',self.data,cursor)[0]*8192*steps;cursor+=1
                         if animation_id==3 and direction==0 and vy<0 and gravity>0:
-                            locomotion['jump']=dict(animation='animation.3',takeoff_ticks=len(motion),velocity_per_tick=-vy/(65536*64),gravity_per_tick=gravity/(65536*64))
+                            locomotion['jump']=dict(animation='animation.3',hz=motion_hz,takeoff_ticks=len(motion)/steps,velocity_per_tick=-vy/(65536*64),gravity_per_tick=gravity/(65536*64))
                         continue
                     if op==0xbe:
                         packed=struct.unpack_from('<H',self.data,cursor)[0];cursor+=2
@@ -282,4 +290,4 @@ class CharacterAssetImporter:
         for number, (image, metadata) in self.images.items():
             image.save(destination / metadata['file'])
             frames[str(number)] = metadata
-        return dict(schema=1,frames=frames,animations=animations,loops=loops,motions=motions,events=events,locomotion=locomotion,pixel_size=1/32,mirror_positive=False)
+        return dict(schema=1,frames=frames,animations=animations,loops=loops,motions=motions,events=events,locomotion=locomotion,physics=physics,animation_hz=60,pixel_size=1/32,mirror_positive=False)

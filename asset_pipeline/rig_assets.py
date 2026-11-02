@@ -152,7 +152,8 @@ class RigAssetImporter(FieldAssetImporter):
                 values = r if kind==0 else p
                 for axis in range(3):
                     if mode&(16<<axis):continue
-                    absolute = mode&15==0
+                    # Noah updateMechAnimSub3: s16 rotations add; translations assign.
+                    absolute = kind==1 and mode&15==0
                     if mode&15==0:value=struct.unpack_from('<h',data,cursor)[0];cursor+=2
                     else:
                         value=struct.unpack_from('<b',data,cursor)[0];cursor+=1
@@ -200,6 +201,9 @@ class RigAssetImporter(FieldAssetImporter):
         for bone in range(len(samples[0][0])):
             for kind,path in [(0,'rotation'),(1,'translation')]:
                 values = [self.rotation(sample[0][bone]) if kind==0 else [sample[1][bone][0]/64,-sample[1][bone][1]/64,sample[1][bone][2]/64] for sample in samples]
+                if kind==0:
+                    for index in range(1,len(values)):
+                        if sum(a*b for a,b in zip(values[index-1],values[index]))<0:values[index]=[-value for value in values[index]]
                 animation['samplers'].append(dict(input=time_accessor,output=self.accessor(values,'VEC4' if kind==0 else 'VEC3'),interpolation='LINEAR'))
                 animation['channels'].append(dict(sampler=len(animation['samplers'])-1,target=dict(node=bone+1,path=path)))
         for bone,visible in (visibility or {}).items():

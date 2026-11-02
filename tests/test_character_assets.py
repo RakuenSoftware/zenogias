@@ -46,6 +46,18 @@ class CharacterAssetsTests(unittest.TestCase):
             dict(frame=3,ticks=1,flip_x=True,flip_y=True)])
         self.assertFalse(document['loops']['idle.0'])
 
+    def test_sprite_ticks_and_field_battle_motion_use_separate_clocks(self):
+        for hz,expected in [(30,[0,0,0.32421875,0.32421875]),(60,[0,0.162109375,0.31640625,0.462890625])]:
+            importer=self.importer(bytes.fromhex('a1 ad 03 8e'))
+            data=bytearray(importer.data)
+            struct.pack_into('<H',data,8,0x40)  # Gravity factor 16.
+            importer.data,importer.motion_hz=bytes(data),hz
+            with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+                document=importer.export(folder,[0])
+            self.assertEqual(document['animation_hz'],60)
+            self.assertEqual(document['motions']['idle.0'][:4],expected)
+            self.assertEqual(document['physics']['animation.0']['hz'],hz)
+
     def test_external_packed_frame_lookup_cannot_be_silently_ignored(self):
         importer=self.importer(bytes.fromhex('be 01 80 8e'))
         with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
