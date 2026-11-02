@@ -90,6 +90,8 @@ class BattleEffectCompiler:
         state=dict(inherited)
         state['color']=list(inherited['color'])
         state['velocity']=list(inherited['velocity'])
+        state['opacity']=1.0
+        enter_commands.append(dict(type='sprite.style',args=dict(actor=actor,blend='mix',color=[value/(255 if mode==9 else 128) for value in state['color']]+[1.0])))
         if not flags&0x2000:state['scale']=2.0
         if root_scale is not None:state['scale']=root_scale
         gravity=(flags>>2)&63
@@ -197,7 +199,10 @@ class BattleEffectCompiler:
                 mode_value=data[pc];pc+=1
                 if mode_value not in (0,1,2,3):raise ValueError('Untranslated battle effect transparency.')
                 blend={0:'mix',1:'mix',2:'add',3:'subtract'}[mode_value]
-                emit([dict(type='sprite.style',args=dict(actor=actor,blend=blend))])
+                # PS1 ABR0 averages foreground and background. Treating this
+                # as an opaque native mix turns smoke into solid grey chunks.
+                state['opacity']=0.5 if mode_value==1 else 1.0
+                emit([dict(type='sprite.style',args=dict(actor=actor,blend=blend,color=[value/(255 if mode==9 else 128) for value in state['color']]+[state['opacity']]))])
             elif op in (0xb5,0xe7):
                 state['scale']=data[pc]/16 if op==0xb5 else state['scale']+struct.unpack_from('<h',data,pc)[0]/4096
                 pc+=1 if op==0xb5 else 2
@@ -208,7 +213,7 @@ class BattleEffectCompiler:
                     values=[value-256 if value&128 else value for value in values]
                     values=[max(0,min(255,old+delta)) for old,delta in zip(state['color'],values)]
                 state['color']=values
-                emit([dict(type='sprite.style',args=dict(actor=actor,color=[value/(255 if mode==9 else 128) for value in values]+[1.0]))])
+                emit([dict(type='sprite.style',args=dict(actor=actor,color=[value/(255 if mode==9 else 128) for value in values]+[state['opacity']]))])
             elif op==0xaa:
                 value=struct.unpack_from('<b',data,pc)[0];pc+=1
                 emit([dict(type='actor.offset',args=dict(actor=actor,offset=dict(x=0,y=-int(value*state['scale'])/64,z=0)))])

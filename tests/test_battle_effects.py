@@ -6,6 +6,15 @@ from asset_pipeline.battle_effects import BattleEffectCompiler
 
 
 class BattleEffectsTests(unittest.TestCase):
+    def test_average_transparency_survives_later_tint_changes(self):
+        data=struct.pack('<3H',0x500,4,0)+bytes.fromhex('ba01 f1808080 30 f2ff0000 30 ba00 8e')
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=data
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('smoke',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        colors=[command['args']['color'] for node in compiler.catalog[0]['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='sprite.style' and 'color' in command['args']]
+        self.assertEqual([color[3] for color in colors],[0.5,0.5,0.5,1.0])
+
     def test_bounded_child_loop_becomes_three_independent_native_flows(self):
         # Parent repeats a child spawn three times; the child shows frame1.
         data=struct.pack('<3H',0x500,4,0)+bytes.fromhex('b402 e00700 31 e4fcff 8e')+struct.pack('<3H',0x500,4,0)+bytes.fromhex('be0100 8e')

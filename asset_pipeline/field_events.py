@@ -129,7 +129,9 @@ class FieldEventCompiler:
                     join_condition = dict(path=['requests', name, 'running' if op == 0x08 else 'completed'], value_path=['requests', name, 'requested'])
             elif op in (0x60, 0x64, 0xab):
                 length = 1
-                command('camera.capture', dict(target=op != 0x64, position=op != 0x60))
+                command('camera.capture', dict(target=op != 0x64, position=op != 0x60),True)
+                for component,enabled in [('target',op!=0x64),('eye',op!=0x60)]:
+                    if enabled:completion_mutations.append(dict(op='copy',path=['presentation','camera',component,'start'],scope='facts',value_path=[component]))
             elif op in (0x52,0x53):
                 length = 2 if op==0x52 else 4
                 target = self.code[pc+1]
@@ -367,7 +369,8 @@ class FieldEventCompiler:
                 set_value(['encounters_enabled'],op == 0x15)
             elif op == 0xb5:
                 length = 5
-                command('camera.orbit',dict(sector=immediate(1),ticks=immediate(3)),True)
+                # OP_B5Sub uses the same +4 eye/target basis as OP_A0.
+                command('camera.orbit',dict(sector=(immediate(1)+4)%8,ticks=immediate(3)),True)
             elif op == 0xfe and ex == 0x07:
                 length = 3
                 command('actor.shadow',dict(actor=str(self.actor),visible=bool(self.code[pc+2])))
@@ -706,10 +709,6 @@ class FieldEventCompiler:
                 if op in (0xfc,0xd4):
                     anchor = self.code[pc+1]
                     args.update(anchor=str(self.actor if anchor==0xfb else 1 if anchor==0xff else anchor),copy_portrait=op==0xfc)
-                # The five narration panels are retired by actor12's explicit
-                # close routine after the story controller's timed input gate.
-                # An early UI dismissal must not expose a blank waiting scene.
-                if self.field == 4 and self.actor == 12:args['dismiss_on_confirm'] = False
                 command('dialogue.open', args)
                 commands[-1]['args_from'] = dict(style=['entities',str(self.actor),'dialogue_style'])
             elif op == 0x9c:
@@ -1004,6 +1003,35 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                 errors.append(dict(actor=actor, slot=slot, error=str(error)))
     if errors and not tolerate_unsupported:
         raise ValueError(f'Field{field} translation incomplete: {errors[0]}')
+    if field==4:
+        # User-directed input overlay: the five introductory paragraphs advance
+        # on their native dialogue receipt, not the original fixed reading hold.
+        # Keep the source text/order and the transition after the last paragraph.
+        main=next(flow for flow in catalog if flow['id']=='field.4.actor.0.script.1')
+        narration=[]
+        for key,node in main['nodes'].items():
+            for edge in node['transitions']:
+                requested=next((effect['path'][1] for effect in edge.get('effects',[]) if effect['op']=='add' and effect.get('path',[])[:1]==['requests'] and effect['path'][1] in {f'12.{slot}' for slot in range(5,10)}),None)
+                if requested is not None:narration.append((key,edge,requested))
+        narration.sort(key=lambda entry:int(entry[0].split('.')[1],16))
+        if len(narration)!=5:raise ValueError('Unverified prologue narration controller.')
+        for index,(key,edge,requested) in enumerate(narration):
+            joined=main['nodes'][edge['to']]['transitions'][0]
+            joined['when']=dict(path=['requests',requested,'completed'],value_path=['requests',requested,'requested'])
+            if index<4:joined['to']=narration[index+1][0]
+            else:
+                pending=[joined['to']]
+                visited_nodes=set()
+                while pending:
+                    at=pending.pop(0)
+                    if at in visited_nodes:continue
+                    visited_nodes.add(at)
+                    transitions=main['nodes'][at]['transitions']
+                    if any(command['type']=='screen.fade' and command['args']['direction']=='out' for transition in transitions for command in transition.get('commands',[])):
+                        joined['to']=at
+                        break
+                    pending.extend(transition['to'] for transition in transitions if 'to' in transition)
+                else:raise ValueError('Missing prologue narration exit transition.')
     rig_actors = sorted({int(command['args']['actor']) for flow in catalog if flow['id'].endswith('.script.0') for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.rig'})
     for flow in catalog:
         for node in flow['nodes'].values():

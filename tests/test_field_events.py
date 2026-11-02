@@ -11,6 +11,17 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_camera_capture_publishes_live_coordinates_to_later_event_math(self):
+        flow=FieldEventCompiler(bundle(bytes.fromhex('ab 00')),field=14).compile()['flow']
+        command=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertTrue(command['await'])
+        writes=flow['nodes']['pc.0000.waiting']['transitions'][0]['effects']
+        self.assertEqual(writes,[dict(op='copy',path=['presentation','camera',component,'start'],scope='facts',value_path=[component]) for component in ('target','eye')])
+    def test_camera_orbit_uses_the_same_eye_target_basis_as_geometry(self):
+        flow=FieldEventCompiler(bundle(bytes.fromhex('b5 01 80 0a 80 00')),field=14).compile()['flow']
+        command=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command['args'],dict(sector=5,ticks=10))
+
     def test_2d_placement_resets_height_using_the_active_walkmesh(self):
         flow=FieldEventCompiler(bundle(bytes.fromhex('19 40 00 80 ff c0 00')),field=2).compile()['flow']
         commands=flow['nodes']['pc.0000']['transitions'][0]['commands']

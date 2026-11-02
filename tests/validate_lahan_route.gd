@@ -56,7 +56,7 @@ func run()->void:
     battle_ticks+=1
     assert(loop.state.world.party.size()==2 and int(loop.state.world.party[0])==0 and int(loop.state.world.party[1])==2,"The opening lost Citan's kernel party slot: "+str(loop.state.world.get("party",[])))
     assert(field.character_definitions.has("1") and field.actors["1"].has_node("Sprite"),"Citan's original battle sprite is missing")
-    if battle_ticks in [330,1180] and not output.is_empty() and DisplayServer.get_name()!="headless":
+    if battle_ticks in [330,600,900,1180,1450,1700,2000,2250] and not output.is_empty() and DisplayServer.get_name()!="headless":
      await RenderingServer.frame_post_draw
      DirAccess.make_dir_recursive_absolute(output)
      var image:=root.get_texture().get_image()

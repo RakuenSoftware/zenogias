@@ -239,8 +239,13 @@ class FieldAssetImporter:
                         uv = list(zip(data[dp:dp + 4:2], data[dp + 1:dp + 4:2])) + [(command & 255, (command >> 8) & 255)]
                         dp += 4
                 texture = self.texture(tpage, clut) if textured else ''
+                blend_mode=(tpage>>5)&3 if (command>>24)&2 else -1
+                blend={-1:'opaque',0:'mix',1:'add',2:'subtract',3:'add'}[blend_mode]
+                opacity=0.5 if blend_mode==0 else 1.0
+                gain=0.25 if blend_mode==3 else 1.0
                 color = [1, 1, 1, 1] if textured else [(command >> s & 255) / 255 for s in (0, 8, 16)] + [1]
-                group = groups.setdefault(texture, dict(texture=texture, vertices=[], uv=[], colors=[],morphs=[[] for _ in morphs]))
+                color=[component*gain for component in color[:3]]+[color[3]]
+                group = groups.setdefault((texture,blend,opacity), dict(texture=texture,blend=blend,opacity=opacity,vertices=[], uv=[], colors=[],morphs=[[] for _ in morphs]))
                 order = (0, 1, 2, 3, 2, 1) if quad else (0, 1, 2)
                 for corner in order:
                     x, y, z = vertices[indices[corner]]

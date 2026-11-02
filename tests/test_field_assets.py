@@ -7,6 +7,20 @@ from asset_pipeline.text import messages
 
 
 class FieldAssetTests(unittest.TestCase):
+    def test_mesh_blending_does_not_merge_transparent_and_opaque_primitives(self):
+        for page,blend,opacity,gain in [(0,'mix',0.5,1.0),(0x20,'add',1.0,1.0),(0x40,'subtract',1.0,1.0),(0x60,'add',1.0,0.25)]:
+            data=bytearray(0xa0)
+            struct.pack_into('<I',data,0,1)
+            struct.pack_into('<4H4I',data,0x10,0,3,2,1,0x50,0,0x70,0x90)
+            for index,point in enumerate([(0,0,0),(64,0,0),(0,0,64)]):struct.pack_into('<3h',data,0x50+index*8,*point)
+            struct.pack_into('<BBH8H',data,0x70,0,0,2,0,1,2,0,0,1,2,0)
+            struct.pack_into('<3I',data,0x90,0xc4000000|page,0x20ffffff,0x22ffffff)
+            groups=FieldAssetImporter.__new__(FieldAssetImporter).model(data)['blocks'][0]['groups']
+            self.assertEqual(len(groups),2)
+            self.assertEqual(groups[0]['blend'],'opaque')
+            self.assertEqual((groups[1]['blend'],groups[1]['opacity']),(blend,opacity))
+            self.assertEqual(groups[1]['colors'][0],[gain,gain,gain,1])
+
     def test_indexed_palette_coordinates_and_transparent_black(self):
         importer = object.__new__(FieldAssetImporter)
         importer.textures = {}

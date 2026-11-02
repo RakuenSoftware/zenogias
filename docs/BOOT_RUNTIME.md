@@ -325,8 +325,17 @@ CPU/GPU render times, active synchronization and graphics settings. It does not
 substitute completion acknowledgements for effects or alter event timing.
 Shared display settings prefer mailbox VSync with enabled VSync as the backend
 fallback. Match display also caps rendering at the reported monitor rate.
-Prologue narration stays visible until its authored controller closes it; a
-Confirm prompt appears when that controller reaches its input gate.
+Prologue narration uses two-step confirmation: Confirm reveals the current
+page, then Confirm advances it immediately. The five original paragraphs retain
+their order and final scene transition; an explicit input overlay bypasses the
+fixed reading holds between them. `tests/validate_prologue.gd` checks that each
+next paragraph arrives within two logical ticks.
+
+Camera captures return live eye/target coordinates to the event state before
+subsequent camera calculations. Absolute sector turns take the shortest path.
+`tests/validate_painting_camera.gd` checks the painting pullback, bounded camera
+turns and stable player follow. Imported mesh primitives preserve their original
+semi-transparency mode, including additive arena smoke with depth writes disabled.
 
 Gear movement and control checks:
 
