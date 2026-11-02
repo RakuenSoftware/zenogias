@@ -126,8 +126,9 @@ and presents committed movie/menu/fade/handoff commands. The engine's
 SceneManager supports zero-duration cuts so its default fade does not add a
 second transition over authored disc fades.
 
-The retail field has a bare-title/input-wait stage, a separate menu timeout,
-movie branches and a New Game handoff. These now execute from the imported
+The retail field has a bare-title/input-wait stage, a separate menu timeout
+and movie branches. The resident menu return handles New Game before the
+field script resumes. These now execute from the imported
 script, replacing the previous hand-written playlist. The menu's idle threshold
 is strictly601 logical ticks. The separate bare-title counter is not replaced
 by that menu timer. The original resource13 request carries a4462-frame limit.
@@ -142,8 +143,9 @@ resources. Settings is composed from the same alphabet. Menu UI and cinematic
 presentation still require further retail parity work: original menu SFX,
 memory-card interaction, precise PS1 timing and the complete 2D-presentation
 coordinator are not yet ported. Stereo widening is native audio processing,
-not an SPU algorithm reproduction. New Game follows the original movie/handoff
-branch into the prologue; the nightmare's battle transition remains the next
+not an SPU algorithm reproduction. New Game uses the resident menu-return
+handoff directly into Field4; it does not request an opening AMV. Attract
+requests alone advance the Eldridge/Stars of Tears rotation; the nightmare's battle transition remains the next
 unimplemented scene.
 Do not describe this milestone as full audiovisual or gameplay parity.
 
@@ -168,9 +170,10 @@ only offered when the active Godot renderer supports it. Native field materials
 use anisotropic mipmap filters and imported texture pages generate mipmaps, so
 the setting affects actual scene textures. Menu smoothing remains independent.
 
-Window dimensions are arbitrary positive pixel values, with optional common
-presets including 4K and 16:10. The OS/compositor determines which window sizes
-it can honor. Fullscreen uses the selected display's native resolution; the
+The resolution dropdown contains only modes reported by the selected monitor.
+Native enumeration uses Windows display settings, macOS CoreGraphics, XRandR
+or Wayland output data with an identified DRM connector fallback. If mode
+enumeration is unavailable, only the current verified desktop size is offered. Fullscreen uses the selected display's native resolution; the
 render scale controls the 3D rendering load independently. The root canvas
 adapts to the window's aspect. Movies and the original title artwork always
 fit a centered 4:3 rectangle with black bars, including portrait and ultrawide
@@ -270,3 +273,18 @@ the original Field2 transition. It does not claim that the unimplemented
 intro battle is rendered or that village NPC interactions are complete. The
 shared native field contract also has synthetic navigation/material/HD-sprite
 checks in `scripts/validate_field_scene.gd` in the engine addon.
+
+Burning Lahan performance can be measured through the real renderer, event
+pump and audio adapter before its battle boundary:
+
+```sh
+gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- godot --audio-driver Dummy --path . --resolution 1280x720 --script tests/benchmark_burning_lahan.gd -- --ticks=360
+```
+
+The benchmark reports measured frame intervals, native ticks, draw calls,
+CPU/GPU render times, active synchronization and graphics settings. It does not
+substitute completion acknowledgements for effects or alter event timing.
+Shared display settings prefer mailbox VSync with enabled VSync as the backend
+fallback. Match display also caps rendering at the reported monitor rate.
+Prologue narration stays visible until its authored controller closes it; a
+Confirm prompt appears when that controller reaches its input gate.

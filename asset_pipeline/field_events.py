@@ -702,6 +702,10 @@ class FieldEventCompiler:
                 if op in (0xfc,0xd4):
                     anchor = self.code[pc+1]
                     args.update(anchor=str(self.actor if anchor==0xfb else 1 if anchor==0xff else anchor),copy_portrait=op==0xfc)
+                # The five narration panels are retired by actor12's explicit
+                # close routine after the story controller's timed input gate.
+                # An early UI dismissal must not expose a blank waiting scene.
+                if self.field == 4 and self.actor == 12:args['dismiss_on_confirm'] = False
                 command('dialogue.open', args)
                 commands[-1]['args_from'] = dict(style=['entities',str(self.actor),'dialogue_style'])
             elif op == 0x9c:
@@ -734,6 +738,11 @@ class FieldEventCompiler:
             elif op == 0x31:
                 length = 5
                 branches = [(pc + length, dict(path=['input', 'buttons'], op='mask', value=self.word(pc + 1))), (self.word(pc + 3), {})]
+                if self.field == 4 and self.word(pc+1) == 32:
+                    # Native content hint follows the actual authored gate;
+                    # source timing and controller conditions remain intact.
+                    branches[0][1]['_prompt_visible'] = False
+                    branches[1][1]['_prompt_visible'] = True
             elif op == 0x26:
                 length = 3
                 command('wait', dict(ticks=immediate(1) + 1), True)
@@ -830,7 +839,11 @@ class FieldEventCompiler:
             source = dict(field=self.field, actor=self.actor, pc=pc, callers=list(stack), bytes=self.code[pc:pc + length].hex())
             for target, condition in branches:
                 if recipient is not None:condition = {'all':[dict(path=recipient,value=True),dict(path=['requests',name,'requested'],value_path=['requests',name,'completed'])]}
-                edge = dict(automatic=True, when=condition, effects=effects, commands=commands, source=source)
+                branch_commands = commands
+                if '_prompt_visible' in condition:
+                    visible = condition.pop('_prompt_visible')
+                    branch_commands = commands + [dict(type='screen.prompt',args=dict(text='Confirm to continue',visible=visible),**{'await':False})]
+                edge = dict(automatic=True, when=condition, effects=effects, commands=branch_commands, source=source)
                 if terminal:
                     edge['end'] = 'handoff' if commands else 'stopped'
                 elif join_condition is not None:
@@ -847,6 +860,16 @@ class FieldEventCompiler:
                     if commands[0]['type'] == 'movie.play':
                         completion_effects.append(dict(op='set', path=['presentation', 'movie_frame'], value=commands[0]['args']['frames']))
                     self.nodes[waiting] = dict(transitions=[dict(action='event.complete', when=dict(scope='facts', path=['command_id'], value_path=['_event_pending', self.id]), to=self.node_name(target, out_stack), effects=completion_effects)])
+                    if commands[0]['type'] == 'menu.open':
+                        # The resident menu owner intercepts return 0 and
+                        # changes to Field4 before the title script resumes.
+                        # Compiling only Field490 wrongly replays the AMV.
+                        self.nodes[waiting]['transitions'].insert(0,dict(
+                            action='event.complete',
+                            when={'all':[dict(scope='facts',path=['command_id'],value_path=['_event_pending',self.id]),dict(scope='facts',path=['menu_result'],value=0)]},
+                            effects=completion_effects,
+                            commands=[dict(type='game.handoff',args=dict(mode=0),**{'await':False})],
+                            end='new_game'))
                     queue.append((target, out_stack))
                 else:
                     edge['to'] = self.node_name(target, out_stack)
@@ -1002,7 +1025,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
         name = f'{actor}.{slot}'
         interactions.setdefault(str(actor),{})['interact' if slot==2 else 'contact'] = True
         actions[f'field.interact.{actor}.{slot}'] = dict(when={'all':[dict(path=['entities',str(actor),'enabled'],value=True),dict(path=['requests',name,'requested'],value_path=['requests',name,'completed'])]},effects=[dict(op='add',path=['request_order'],value=1),dict(op='copy',path=['requests',name,'order'],value_path=['request_order']),dict(op='set',path=['requests',name,'priority'],value=0),dict(op='add',path=['requests',name,'requested'],value=1)])
-    return dict(schema=1,catalog=catalog,actions=actions,interactions=interactions,configuration=dict(transition_budget=16384,journal_lifecycle=False),
+    return dict(schema=1,catalog=catalog,actions=actions,interactions=interactions,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
                 world=dict(initialized_count=0,request_order=0,random_seed=0,vars={**variables,**({'0':initial_progress} if initial_progress is not None else {})}, party=[0] if party is None else party, available_party=[0],party_restoration=dict(hp=True,ep=True), mounted={str(i):False for i in range(11)},assigned_gears={str(i):-1 for i in range(11)}, inventory={str(i):0 for i in range(512)}, gold=0, entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0)),
                 source=dict(field=field, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest()), errors=errors)

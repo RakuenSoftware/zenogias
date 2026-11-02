@@ -11,6 +11,15 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_new_game_uses_the_resident_menu_handoff_before_title_resume(self):
+        program = FieldEventCompiler(bundle(bytes.fromhex('fe 57 00'))).compile()
+        waiting = program['catalog'][1]['nodes']['pc.0000.waiting']['transitions']
+        self.assertEqual(waiting[0]['end'],'new_game')
+        self.assertEqual(waiting[0]['when']['all'][1],dict(scope='facts',path=['menu_result'],value=0))
+        self.assertEqual(waiting[0]['commands'][0]['type'],'game.handoff')
+        self.assertNotIn('end',waiting[1])
+
+
     def test_unbounded_follow_has_no_invalid_negative_tick_count(self):
         flow = FieldEventCompiler(bundle(bytes.fromhex('52 fb 00')),field=1).compile()['flow']
         command = flow['nodes']['pc.0000']['transitions'][0]['commands'][0]

@@ -117,13 +117,22 @@ func _run() -> void:
     await _confirm()
     title = current_scene
     _check(title.menu.visible, "Disc route did not return to title/menu")
-    # Different request route, same global AMV playlist: New Game now requests Stars.
-    title.menu.get_node("NewGame").pressed.emit()
-    await create_timer(0.15).timeout
+    # Only attract requests rotate movies. A second idle visit plays Stars.
+    loop.set_physics_process(false)
+    loop.menu_activity()
+    for tick in 623:loop._physics_process(1.0/60.0)
+    loop.set_physics_process(true)
     if not await _scene("res://scenes/movie/boot.tscn"):quit(1);return
-    _check(current_scene.player.stream == assets.stars_movie, "AMV rotation diverged between idle and New Game")
+    _check(current_scene.player.stream == assets.stars_movie, "Second attract request did not rotate to Stars")
     await _capture("stars.png")
     await _confirm()
+    if not await _scene("res://scenes/title/title.tscn"):quit(1);return
+    await _confirm()
+    title = current_scene
+    _check(title.menu.visible, "Attract loop did not return to menu")
+    title.menu.get_node("NewGame").pressed.emit()
+    await create_timer(0.15).timeout
+    _check(loop.active_movie.is_empty(), "New Game incorrectly played a title-loop movie")
     if not await _scene("res://scenes/field/field.tscn"):quit(1);return
     _check(loop.failure.is_empty(), "Engine event failure: " + loop.failure)
     _check(loop.field_id==4 and not loop.state.is_empty(), "New Game did not enter the original prologue")

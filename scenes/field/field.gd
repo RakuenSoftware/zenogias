@@ -39,6 +39,25 @@ func _ready() -> void:
     DisplaySettings.apply_graphics()
     TitleLoop.field_ready(self)
 
+func prepare_for_presentation() -> void:
+    if field==null or not TitleLoop.failure.is_empty():return
+    var was_paused := TitleLoop.paused
+    var was_processing := field.is_physics_processing()
+    TitleLoop.paused = true
+    field.set_physics_process(false)
+    # Prepare the first presentation sample under the shared loading overlay.
+    # The next event tick consumes this sample rather than advancing it twice.
+    field.advance_presentation()
+    TitleLoop.presentation_prepared = true
+    visible = true
+    if DisplayServer.get_name()!="headless":
+        await RenderingServer.frame_post_draw
+        await RenderingServer.frame_post_draw
+    else:await get_tree().process_frame
+    field.reset_physics_interpolation()
+    field.set_physics_process(was_processing)
+    TitleLoop.paused = was_paused
+
 func present_command(command: Dictionary) -> Error:
     var args: Dictionary = command.args
     var actor: String = str(args.get("actor",""))
@@ -82,6 +101,7 @@ func present_command(command: Dictionary) -> Error:
         _:return field.present_command(command)
 
 func _unhandled_input(event: InputEvent) -> void:
+    if TitleLoop.paused:return
     if event.is_action_pressed("ui_accept"):
         if field.dialogues.is_empty():field.request_interaction()
         else:field.advance_dialogue()

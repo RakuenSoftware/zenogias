@@ -56,9 +56,9 @@ func run() -> void:
         var expected: int = rates.get_item_id(index)
         rates.select(index)
         rates.item_selected.emit(index)
-        check(display.frame_limit == expected and Engine.max_fps == expected, "Frame-rate dropdown did not apply " + str(expected))
+        check(display.frame_limit == expected and Engine.max_fps == (expected if expected>0 else (int(ceil(display.display_refresh)) if display.display_refresh>0 else 0)), "Frame-rate dropdown did not apply " + str(expected))
     if DisplayServer.get_name() != "headless":
-        check(DisplayServer.window_get_vsync_mode() == DisplayServer.VSYNC_ENABLED, "Display synchronization was disabled")
+        check(DisplayServer.window_get_vsync_mode() in [DisplayServer.VSYNC_ENABLED,DisplayServer.VSYNC_MAILBOX], "Display synchronization was disabled")
     rates.item_selected.emit(0)
     display.frame_limit = 240
     display.update_display_rate()
@@ -69,18 +69,18 @@ func run() -> void:
     if display.supports_fxaa:check(root.screen_space_aa == Viewport.SCREEN_SPACE_AA_FXAA, "FXAA control did not apply")
     else:check(graphics.get_node("FXAA").disabled and not graphics.get_node("FXAA").visible, "Unavailable post-process AA was offered as working")
     check(is_equal_approx(root.scaling_3d_scale, 1.5), "3D render scale did not apply")
-    check(display.smooth_field and Engine.max_fps == 0, "Texture/frame controls did not apply")
-    graphics._on_resolution_preset(7)
-    check(graphics.get_node("Resolution/Width").value == 3840 and graphics.get_node("Resolution/Height").value == 2400, "4K 16:10 preset missing")
-    # Deliberately choose a non-preset aspect and dimensions.
-    graphics.get_node("Resolution/Width").value = 1237
-    graphics.get_node("Resolution/Height").value = 811
-    graphics._on_resolution_applied()
-    check(display.window_resolution == Vector2i(1237, 811), "Custom resolution was constrained to a preset/aspect")
+    check(display.smooth_field and Engine.max_fps == (int(ceil(display.display_refresh)) if display.display_refresh>0 else 0), "Texture/frame controls did not apply")
+    var resolution: OptionButton = graphics.get_node("Resolution")
+    if DisplayServer.get_name()!="headless":
+        check(resolution.item_count==display.available_resolutions.size(),"Resolution dropdown differs from active monitor modes")
+        check(display.available_resolutions.has(DisplayServer.screen_get_size(DisplayServer.window_get_current_screen())),"Desktop mode missing")
+        resolution.item_selected.emit(0)
+        check(display.window_resolution in display.available_resolutions,"Unsupported resolution selected")
+    else:check(resolution.disabled,"Unverified resolutions offered headlessly")
     title._on_settings_closed()
     var config := ConfigFile.new()
     check(config.load(loop.PREFERENCES) == OK, "Preferences were not saved")
-    check(config.get_value("display", "resolution") == Vector2i(1237,811), "Custom resolution did not persist")
+    check(config.get_value("display", "resolution") == display.window_resolution, "Monitor resolution did not persist")
     check(config.get_value("graphics", "msaa") == 3 and config.get_value("graphics", "anisotropy") == 4 and config.get_value("graphics", "fxaa") == display.fxaa, "Graphics preferences did not persist")
     check(is_equal_approx(config.get_value("graphics", "render_scale"),1.5) and config.get_value("display", "frame_limit") == 0 and config.get_value("display", "vsync") == true, "Scale/frame preferences did not persist")
     if not output.is_empty() and DisplayServer.get_name() != "headless":
@@ -130,5 +130,5 @@ func run() -> void:
         file.store_buffer(saved_preferences)
         file.close()
     else:DirAccess.remove_absolute(ProjectSettings.globalize_path(loop.PREFERENCES))
-    if failures.is_empty():print("XENO_DISPLAY_PASS: Settings, native AA/aniso, custom resolution, persistence and 4:3 movies at 4K/16:10/ultrawide/portrait")
+    if failures.is_empty():print("XENO_DISPLAY_PASS: Settings, native AA/aniso, monitor resolutions, persistence and 4:3 movies at 4K/16:10/ultrawide/portrait")
     quit(0 if failures.is_empty() else 1)

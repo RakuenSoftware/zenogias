@@ -19,7 +19,8 @@ func run() -> void:
     assert(is_instance_valid(loop.field_view),"The opening field did not load")
     var field: Node3D = loop.field_view.field
     field.set_physics_process(false)
-    assert(not loop.field_view.visible,"An uninitialized camera must not expose a view from inside the terrain")
+    assert(loop.field_view.visible and loop.presentation_prepared,"The initialized camera must be prepared beneath the loading overlay")
+    assert(not field.camera.global_position.is_zero_approx(),"The prepared camera must not expose the world origin")
     var first_eye := Vector3.ZERO
     var camera_moved := false
     for tick in 1200:
