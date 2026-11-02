@@ -26,7 +26,7 @@ func run()->void:
     var part:MeshInstance3D=parts[0]
     assert(field.present_command({"type":"rig.part_visible","args":{"actor":"4","part":str(part.name),"visible":false}})==OK and not part.visible)
     assert(field.present_command({"type":"rig.part_visible","args":{"actor":"4","part":str(part.name),"visible":true}})==OK and part.visible)
-    assert(field.present_command({"type":"rig.animation","args":{"actor":"4","clips":["pose_1"],"loop":true}})==OK)
+    assert(field.present_command({"type":"rig.animation","args":{"actor":"4","clips":["pose_1_loop"],"loop":true}})==OK)
     field.advance_presentation()
     var bones:Array=scene.find_children("Bone*","Node3D",true,false)
     assert(field.present_command({"type":"actor.attach","args":{"actor":"5","target":"4","node":str(bones[0].name),"offset":[1,0,0]}})==OK)
@@ -64,7 +64,7 @@ func run()->void:
         state=result.state
         if state.flows[program.catalog[0].id].status=="ended" and state.outbox.is_empty():
             assert(changed,"The Gear event ran without animating its original bones")
-            assert(field.rig_players["4"].current_animation=="pose_1")
+            assert(field.rig_players["4"].current_animation=="pose_1_loop")
             print("XENO_GEAR_ACTION_PASS: original action85, native pose blends and completion barriers, animated bones, idle restoration")
             await root.get_node("SceneManager").retire_rendered_node(field)
             quit();return

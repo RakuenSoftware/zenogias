@@ -16,6 +16,7 @@ class GearEventsTests(unittest.TestCase):
         compiler.id = 'gear.4.action.85'
         pose = bytearray(24)
         struct.pack_into('<H',pose,2,12)
+        struct.pack_into('<H',pose,6,1)
         struct.pack_into('<h',pose,18,events)
         compiler.poses,compiler.extra = [bytes(pose)],None
         return compiler
@@ -36,8 +37,8 @@ class GearEventsTests(unittest.TestCase):
             self.compiler(bytes.fromhex('11 00 00 01 21 00 02 00')).compile()
 
     def test_unknown_action_instructions_do_not_silently_complete(self):
-        with self.assertRaisesRegex(ValueError,'unsupported opcode 70'):
-            self.compiler(bytes.fromhex('70 00 02 00')).compile()
+        with self.assertRaisesRegex(ValueError,'unsupported opcode 7f'):
+            self.compiler(bytes.fromhex('7f 00 02 00')).compile()
 
     def test_local_velocity_acceleration_and_source_wait(self):
         program=self.compiler(bytes.fromhex('4b00 4000 c0ff 8000 4d00 0000 0000 ffff 0100 0200 6d01 0200')).compile()
@@ -69,3 +70,46 @@ class GearEventsTests(unittest.TestCase):
     def test_timed_records_reject_unknown_truncated_and_reordered_input(self):
         for data,count in [(bytes.fromhex('0000 0a00'),1),(bytes.fromhex('0000 0100'),1),(bytes.fromhex('0200 0700 0101 0100 0700 0100'),2)]:
             with self.assertRaises(ValueError):GearEventCompiler.timed_events(data,0,count)
+
+    def test_relative_branch_can_skip_unreachable_instructions(self):
+        program=self.compiler(bytes.fromhex('3200 0600 ff00 0200')).compile()
+        nodes=program['catalog'][0]['nodes']
+        self.assertEqual(nodes['pc.0000']['transitions'][0]['to'],'pc.0006')
+        self.assertNotIn('pc.0004',nodes)
+        with self.assertRaisesRegex(ValueError,'Invalid Gear action branch'):
+            self.compiler(bytes.fromhex('3200 ffff')).compile()
+
+    def test_target_snapshot_branch_retains_both_native_paths(self):
+        compiler=self.compiler(bytes.fromhex('7000 0a00 6f01 0100 0200 0200'))
+        compiler.target='5'
+        program=compiler.compile()
+        branches=program['catalog'][0]['nodes']['pc.0000']['transitions']
+        self.assertEqual([edge['to'] for edge in branches],['pc.0000.branch.0.waiting','pc.0004'])
+        self.assertEqual(branches[0]['commands'][0]['args']['ticks'],1)
+        self.assertEqual(program['catalog'][0]['nodes']['pc.0000.branch.0.waiting']['transitions'][0]['to'],'pc.000a')
+        self.assertEqual(branches[0]['when']['value'],'5')
+        self.assertEqual(branches[1]['when'],{'not':branches[0]['when']})
+
+    def test_target_busy_wait_is_a_native_guard_instead_of_a_timer(self):
+        compiler=self.compiler(bytes.fromhex('6eff 0100 0200'))
+        compiler.target='5'
+        edge=compiler.compile()['catalog'][0]['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['when'],dict(path=['rig_resources','5','busy'],op='ne',value=True))
+        self.assertEqual(edge['commands'],[])
+
+    def test_root_motion_is_bound_to_the_native_looping_clip(self):
+        compiler=self.compiler(bytes.fromhex('1100 0001 0200'))
+        pose=bytearray(24)
+        struct.pack_into('<3H',pose,2,2,3,0)
+        compiler.poses=[bytes(pose)+struct.pack('<hh2B',-1,0,255,0x32)+struct.pack('<2h',64,128)]
+        command=compiler.compile()['catalog'][0]['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command['args']['clips'],['pose_0_loop'])
+        self.assertEqual(command['args']['root_motion']['deltas'],[[0,0,0.125],[0,0,0.25]])
+        self.assertEqual(command['args']['root_motion']['ticks_per_sample'],2)
+        self.assertTrue(command['args']['loop'])
+
+    def test_branch_cannot_enter_an_instruction_operand(self):
+        compiler=self.compiler(bytes.fromhex('7000 0600 0100 0200 0200'))
+        compiler.target='5'
+        with self.assertRaisesRegex(ValueError,'overlaps an instruction'):
+            compiler.compile()

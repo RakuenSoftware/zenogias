@@ -93,8 +93,15 @@ shared engine's motion and completion barriers. A separate owned-disc check
 executes original enemy action85 with native pose blending and idle restoration.
 Gear pose waits now use native clip/blend completion, including remaining time
 and interruptions, rather than replaying a full-duration timer.
-Pose clips and frame-count waits retain the retail30 Hz Gear clock; root motion
-uses its separate render-clock updates.
+Pose clips and frame-count waits retain the retail30 Hz Gear clock. Pose
+conversion includes distinct one-shot and looping clips, so a looping walk
+retains its closing sample. Root translation is exported separately with its
+sample period and Gear scale; the shared renderer integrates it at60 Hz and
+rotates local deltas through the Gear's current heading. `rig.stop` releases
+that track without leaving an actor moving after an interruption.
+The action compiler follows relative control flow, target snapshots and target
+busy guards. Taken target-cache branches retain their one-frame yield; target
+waits depend on native world state rather than a guessed timeout.
 Other attacks still reject their untranslated timed effects. The Gear converter
 also decodes the opening's timed sound/visibility/hit/effect records, translates
 root velocity/acceleration and static part visibility, and converts auxiliary
@@ -288,3 +295,16 @@ Shared display settings prefer mailbox VSync with enabled VSync as the backend
 fallback. Match display also caps rendering at the reported monitor rate.
 Prologue narration stays visible until its authored controller closes it; a
 Confirm prompt appears when that controller reaches its input gate.
+
+Gear movement and control checks:
+
+```sh
+godot --headless --audio-driver Dummy --path . --script addons/wol_engine/scripts/validate_rig_root_motion.gd
+.venv/bin/python tests/validate_gear_control.py
+```
+
+The owned-disc arena check also executes the original Weltall walking loop in
+the shared renderer. For visual inspection, use its privately converted asset
+folder with `tests/validate_battle_motion.gd -- --content=/path/to/converted
+--output=/path/to/local-capture.png` on an isolated display. This checks movement
+and bone playback, not the full attack sequence or battle handoff.

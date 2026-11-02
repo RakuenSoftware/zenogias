@@ -158,6 +158,36 @@ class RigAssetImporter(FieldAssetImporter):
             samples.append((r.copy(),p.copy()))
         return samples
 
+    def root_motion(self,data,loop=False):
+        """Convert the root's local delta stream, separately from bone poses.
+
+        The first descriptor belongs to the movable actor root; subsequent
+        descriptors animate bones. Native distances include Gear scale exactly
+        once. The stream retains its authored 30 Hz period.
+        """
+        if len(data)<24:raise ValueError('Truncated Gear root-motion header.')
+        duration,flags,encoding=struct.unpack_from('<3H',data,2)
+        if encoding!=0:return None
+        if len(data)<30:raise ValueError('Truncated Gear root-motion descriptor.')
+        rotation,offset,rotation_mode,mode=struct.unpack_from('<hh2B',data,24)
+        if rotation>=0:raise ValueError('Untranslated Gear root rotation stream.')
+        if offset<0:return None
+        if mode&15!=2:raise ValueError('Untranslated Gear root translation stream.')
+        nr,nt=struct.unpack_from('<2H',data,12)
+        payload=24+(nr+1)*6+(0 if flags&1 else nr*6)+(0 if flags&2 else nt*6)
+        cursor=payload+offset
+        deltas=[]
+        for _ in range(max(1,duration if loop else duration-1)):
+            point=[]
+            for axis in range(3):
+                value=0
+                if not mode&(16<<axis):
+                    if cursor+2>len(data):raise ValueError('Truncated Gear root translation sample.')
+                    value=struct.unpack_from('<h',data,cursor)[0];cursor+=2
+                point.append(value*self.scale/64*(-1 if axis==1 else 1))
+            deltas.append(point)
+        return dict(deltas=deltas,ticks_per_sample=2,loop=loop,heading_offset=math.pi)
+
     def animation(self,name,samples,visibility=None):
         duration = max(1,len(samples)-1)/self.ANIMATION_RATE
         times = [i/self.ANIMATION_RATE for i in range(len(samples))] if len(samples)>1 else [0.0]
@@ -278,22 +308,27 @@ class RigAssetImporter(FieldAssetImporter):
         if self.poses_only:
             for index,data in enumerate(poses):
                 if not data:continue
-                loop = index==self.default_pose
-                samples = self.keyframes(data,base_r,base_p,loop)
-                name = 'pose_'+str(index)
-                self.animation(name,samples)
-                plans[name] = dict(clips=[name],loop=loop)
+                for loop in (False,True):
+                    samples = self.keyframes(data,base_r,base_p,loop)
+                    name = 'pose_'+str(index)+('_loop' if loop else '')
+                    self.animation(name,samples)
+                    plans[name] = dict(clips=[name],loop=loop)
+                    motion=self.root_motion(data,loop)
+                    if motion is not None:plans[name]['root_motion']=motion
                 hold = 'frame_'+str(index)
                 self.animation(hold,[samples[0],samples[0]])
                 plans[hold] = dict(clips=[hold],loop=True)
-            plans['0'] = dict(clips=['pose_'+str(self.default_pose)],loop=True)
+            plans['0'] = dict(clips=['pose_'+str(self.default_pose)+'_loop'],loop=True)
             for bank,resource in self.auxiliary_data.items():
                 extra = self.parts(self.parts(self.parts(resource)[0])[0])
                 for index,data in enumerate(extra):
                     if not data:continue
-                    name = f'bank{bank}_pose{64+index}'
-                    self.animation(name,self.keyframes(data,base_r,base_p,False))
-                    plans[name] = dict(clips=[name],loop=False)
+                    for loop in (False,True):
+                        name = f'bank{bank}_pose{64+index}'+('_loop' if loop else '')
+                        self.animation(name,self.keyframes(data,base_r,base_p,loop))
+                        plans[name] = dict(clips=[name],loop=loop)
+                        motion=self.root_motion(data,loop)
+                        if motion is not None:plans[name]['root_motion']=motion
                     hold = f'bank{bank}_frame{64+index}'
                     first = self.keyframes(data,base_r,base_p,False)[0]
                     self.animation(hold,[first,first])

@@ -64,8 +64,8 @@ class GearEventCompiler:
         self.initial_bank = bank
 
     def compile(self):
-        nodes,pc,wait_looping = {},0,False
-        def pose(index,hold=False):
+        nodes,contexts,spans,pending = {},{},{},[(0,self.initial_bank,False)]
+        def pose(index,hold=False,loop=False):
             if index>=0xfe:
                 if getattr(self.rig,'default_pose_dynamic',False):raise ValueError('Untranslated context-dependent Gear idle pose.')
                 index=self.rig.default_pose
@@ -77,13 +77,24 @@ class GearEventCompiler:
             else:
                 data = self.poses[index]
                 name = ('frame_' if hold else 'pose_')+str(index)
+            if loop and not hold:name+='_loop'
             if len(data)<24:raise ValueError('The Gear action references an absent pose.')
             return name,data
-        while pc<len(self.code):
-            if pc+2>len(self.code):raise ValueError('Truncated Gear instruction.')
+        while pending:
+            pc,bank,wait_looping=pending.pop()
+            if pc in contexts:
+                if contexts[pc][0]!=bank or (contexts[pc][1]!=wait_looping and self.code[pc] not in (0,2,3)):raise ValueError('Incompatible Gear action branch state.')
+                continue
+            if pc<0 or pc+2>len(self.code):raise ValueError('Invalid Gear action branch.')
+            if any(start<pc<end for start,end in spans.items()):raise ValueError('Gear branch overlaps an instruction.')
+            contexts[pc]=(bank,wait_looping)
+            self.bank=bank
+            self.extra=None if bank is None else self.rig.parts(self.rig.parts(self.rig.auxiliary_data[bank])[0])
             word = struct.unpack_from('<H',self.code,pc)[0]
             op,arg = word&255,word>>8
             commands,effects,length,blocking,terminal = [],[],2,False,False
+            branches=None
+            guard=None
             if op in (0,2,3):terminal=True
             elif op==1:
                 length=4
@@ -127,9 +138,12 @@ class GearEventCompiler:
                 if pc+length>len(self.code):raise ValueError('Truncated Gear pose binding.')
                 control = struct.unpack_from('<H',self.code,pc+2)[0]
                 if control&~0x100:raise ValueError(f'Untranslated Gear animation track group at {pc:#x}')
-                name,data = pose(arg)
+                name,data = pose(arg,loop=bool(control&0x100))
                 if struct.unpack_from('<h',data,18)[0]:raise ValueError(f'Untranslated timed Gear pose effects at {pc:#x}')
                 commands.append(dict(type='rig.animation',args=dict(actor=self.actor,clips=[name],loop=bool(control&0x100))))
+                from .rig_assets import RigAssetImporter
+                motion=RigAssetImporter.root_motion(self.rig,data,bool(control&0x100))
+                if motion is not None:commands[-1]['args']['root_motion']=motion
                 wait_looping=bool(control&0x100)
                 effects.append(dict(op='set',path=['rig_resources',self.actor,'wait_mode'],value='clip'))
             elif op==0x13:
@@ -174,19 +188,53 @@ class GearEventCompiler:
                 # same basis while actor headings face their native target.
                 value=[vector[0]*factor,-vector[1]*factor,vector[2]*factor]
                 commands.append(dict(type='actor.motion',args=dict(actor=self.actor,local=True,heading_offset=math.pi,**{'velocity' if op==0x4b else 'acceleration':value})))
+            elif op in (0x32,0x70):
+                length=4
+                if pc+length>len(self.code):raise ValueError('Truncated Gear branch.')
+                destination=pc+struct.unpack_from('<h',self.code,pc+2)[0]
+                if destination<0 or destination%2 or destination>=len(self.code):raise ValueError('Invalid Gear action branch.')
+                if op==0x32:branches=[(destination,{},False)]
+                else:
+                    if self.target is None:raise ValueError('A Gear target branch requires a bound target.')
+                    condition=dict(path=['rig_resources',self.actor,'target_snapshot'],value=self.target)
+                    branches=[(destination,condition,True),(pc+length,{'not':condition},False)]
+            elif op==0x6f:
+                if arg>1 or (arg and self.target is None):raise ValueError('Unresolved Gear target snapshot.')
+                effects.append(dict(op='set',path=['rig_resources',self.actor,'target_snapshot'],value=self.target if arg else None))
+            elif op==0x6e:
+                length=4
+                if pc+length>len(self.code):raise ValueError('Truncated Gear target wait.')
+                if arg!=0xff or self.target is None:raise ValueError('Unresolved Gear target wait selector.')
+                value=struct.unpack_from('<H',self.code,pc+2)[0]
+                guard=dict(path=['rig_resources',self.target,'busy'],op='ne',value=bool(value&1))
             elif op==0x6d:
                 effects.append(dict(op='set',path=['rig_resources',self.actor,'busy'],value=bool(arg&1)))
             else:raise ValueError(f'Gear action {self.action}: unsupported opcode {op:02x} at {pc:#06x}')
+            if any(pc<start<pc+length for start in spans):raise ValueError('Gear branch overlaps an instruction.')
+            spans[pc]=pc+length
             edge = dict(automatic=True,effects=effects,commands=commands,source=dict(pc=pc,bytes=self.code[pc:pc+length].hex()))
             key,next_key = f'pc.{pc:04x}',f'pc.{pc+length:04x}'
+            if guard is not None:edge['when']=guard
+            if branches is not None:
+                transitions=[]
+                for index,(destination,condition,yield_frame) in enumerate(branches):
+                    branch=dict(edge,to=f'pc.{destination:04x}',when=condition)
+                    if yield_frame:
+                        waiting=key+f'.branch.{index}.waiting'
+                        branch['to']=waiting
+                        branch['commands']=[dict(type='wait',args=dict(ticks=1),**{'await':True})]
+                        nodes[waiting]=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',self.id]),to=f'pc.{destination:04x}')])
+                    transitions.append(branch)
+                    pending.append((destination,self.bank,wait_looping))
+                nodes[key]=dict(transitions=transitions)
+                continue
             if terminal:edge['end']='complete'
             elif blocking:
                 edge['to']=key+'.waiting'
                 nodes[edge['to']] = dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',self.id]),to=next_key)])
             else:edge['to']=next_key
             nodes[key]=dict(transitions=[edge])
-            if terminal:break
-            pc+=length
-        if not nodes or not terminal:raise ValueError('A Gear action has no verified termination.')
+            if not terminal:pending.append((pc+length,self.bank,wait_looping))
+        if not nodes or not any(any("end" in edge for edge in node["transitions"]) for node in nodes.values()):raise ValueError('A Gear action has no verified termination.')
         flow = dict(id=self.id,start_action='gear.play',entry='pc.0000',journal_transitions=False,nodes=nodes)
-        return dict(schema=1,catalog=[flow],actions={'gear.play':{}},world=dict(rig_resources={self.actor:dict(bank=self.initial_bank,ready=self.initial_bank is not None,target=self.target,wait_mode='clip')}),configuration=dict(journal_lifecycle=False),source=dict(action=self.action,actor=self.actor,target=self.target,bank=self.initial_bank,script_sha256=hashlib.sha256(self.code).hexdigest()))
+        return dict(schema=1,catalog=[flow],actions={'gear.play':{}},world=dict(rig_resources={self.actor:dict(bank=self.initial_bank,ready=self.initial_bank is not None,target=self.target,target_snapshot=None,busy=False,wait_mode='clip')}),configuration=dict(journal_lifecycle=False),source=dict(action=self.action,actor=self.actor,target=self.target,bank=self.initial_bank,script_sha256=hashlib.sha256(self.code).hexdigest()))

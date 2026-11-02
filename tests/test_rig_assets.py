@@ -29,6 +29,30 @@ class RigAssetsTests(unittest.TestCase):
         self.assertEqual(samples[1][0].tolist(),[[400,500,600]])
         self.assertEqual(samples[1][1].tolist(),[[6,16,5]])
 
+    def test_root_motion_retains_gear_scale_local_basis_and_sample_clock(self):
+        header=bytearray(24)
+        struct.pack_into('<3H',header,2,2,3,0)
+        descriptors=struct.pack('<hh2B',-1,0,255,0x32)
+        data=bytes(header)+descriptors+struct.pack('<2h',64,128)
+        importer=RigAssetImporter.__new__(RigAssetImporter)
+        importer.scale=0.5
+        motion=importer.root_motion(data,True)
+        self.assertEqual(motion['deltas'],[[0,0,0.5],[0,0,1.0]])
+        self.assertEqual(motion['ticks_per_sample'],2)
+        self.assertTrue(motion['loop'])
+        self.assertEqual(importer.root_motion(data)['deltas'],[[0,0,0.5]])
+        with self.assertRaisesRegex(ValueError,'Truncated Gear root translation sample'):
+            importer.root_motion(data[:-1],True)
+
+    def test_root_motion_cannot_discard_unknown_root_tracks(self):
+        importer=RigAssetImporter.__new__(RigAssetImporter)
+        importer.scale=1.0
+        header=bytearray(24)
+        struct.pack_into('<3H',header,2,2,3,0)
+        for descriptor in [struct.pack('<hh2B',0,-1,0,255),struct.pack('<hh2B',-1,0,255,0)]:
+            with self.assertRaisesRegex(ValueError,'Untranslated Gear root'):
+                importer.root_motion(bytes(header)+descriptor)
+
     def test_duplicate_offsets_preserve_empty_keyframe_slots(self):
         resource = struct.pack('<4I',3,16,20,20)+b'ABCD'+b'EFGH'
         self.assertEqual(RigAssetImporter.parts(resource),[b'ABCD',b'',b'EFGH'])
