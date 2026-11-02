@@ -15,6 +15,7 @@ func check(condition: bool, detail: String) -> void:
 
 func run() -> void:
     var loop := root.get_node("TitleLoop")
+    var display := root.get_node("DisplaySettings")
     var assets := root.get_node("XenogearsAssets")
     loop.paused = true
     had_preferences = FileAccess.file_exists(loop.PREFERENCES)
@@ -28,64 +29,68 @@ func run() -> void:
     var graphics: GridContainer = title.get_node("Settings/Scroll/Options/Graphics")
     graphics.get_node("MSAA").item_selected.emit(3)
     graphics.get_node("Anisotropy").item_selected.emit(4)
-    if loop.supports_fxaa:graphics.get_node("FXAA").button_pressed = true
+    if display.supports_fxaa:graphics.get_node("FXAA").button_pressed = true
     graphics.get_node("TextureFilter").item_selected.emit(1)
     graphics.get_node("RenderScale").value = 150
-    check(loop.available_frame_rates(60.0) == [0,30,60], "60 Hz display offers unsupported high frame rates")
-    check(loop.available_frame_rates(120.0) == [0,30,60,120], "120 Hz display choices incorrect")
-    check(loop.available_frame_rates(240.0) == [0,30,60,120,240], "240 Hz display choices incorrect")
-    check(loop.available_frame_rates(59.94) == [0,30,60], "Fractional desktop refresh lost its nominal rate")
-    check(loop.available_frame_rates(-1.0) == [0], "Unknown display offers unverified capabilities")
+    check(display.available_frame_rates(60.0) == [0,30,60], "60 Hz display offers unsupported high frame rates")
+    check(display.available_frame_rates(120.0) == [0,30,60,120], "120 Hz display choices incorrect")
+    check(display.available_frame_rates(240.0) == [0,30,60,120,240], "240 Hz display choices incorrect")
+    check(display.available_frame_rates(59.94) == [0,30,60], "Fractional desktop refresh lost its nominal rate")
+    check(display.available_frame_rates(-1.0) == [0], "Unknown display offers unverified capabilities")
     var rates: OptionButton = graphics.get_node("FrameLimit")
     # Exercise the actual dropdown when the active display changes, including
     # a native 144 Hz desktop represented by Match display rather than 240.
     for refresh in [60.0,120.0,240.0,144.0,-1.0]:
-        loop.display_refresh = refresh
-        loop.frame_limit = 0
-        loop.display_rates_changed.emit()
+        display.display_refresh = refresh
+        display.frame_limit = 0
+        display.display_rates_changed.emit()
         var offered: Array[int] = []
         for index in rates.item_count:offered.append(rates.get_item_id(index))
-        check(offered == loop.available_frame_rates(refresh), "Settings did not rebuild choices for " + str(refresh))
-    loop.update_display_rate()
-    title._refresh_frame_rates()
+        check(offered == display.available_frame_rates(refresh), "Settings did not rebuild choices for " + str(refresh))
+    display.update_display_rate()
+    graphics._refresh_frame_rates()
     check(ProjectSettings.get_setting("physics/common/physics_interpolation",false) and Engine.physics_ticks_per_second == 60, "Display rates must not replace the fixed interpolated simulation clock")
     for index in rates.item_count:
-        check(rates.get_item_id(index) == 0 or rates.get_item_id(index) <= ceil(loop.display_refresh), "Settings offers a rate above the active display")
+        check(rates.get_item_id(index) == 0 or rates.get_item_id(index) <= ceil(display.display_refresh), "Settings offers a rate above the active display")
     for index in rates.item_count:
         var expected: int = rates.get_item_id(index)
         rates.select(index)
         rates.item_selected.emit(index)
-        check(loop.frame_limit == expected and Engine.max_fps == expected, "Frame-rate dropdown did not apply " + str(expected))
+        check(display.frame_limit == expected and Engine.max_fps == expected, "Frame-rate dropdown did not apply " + str(expected))
     if DisplayServer.get_name() != "headless":
         check(DisplayServer.window_get_vsync_mode() == DisplayServer.VSYNC_ENABLED, "Display synchronization was disabled")
     rates.item_selected.emit(0)
-    loop.frame_limit = 240
-    loop.update_display_rate()
-    check(loop.available_frame_rates(loop.display_refresh).has(loop.frame_limit), "Unsupported saved rate survived display change")
+    display.frame_limit = 240
+    display.update_display_rate()
+    check(display.available_frame_rates(display.display_refresh).has(display.frame_limit), "Unsupported saved rate survived display change")
     rates.item_selected.emit(0)
     check(root.msaa_3d == Viewport.MSAA_8X, "MSAA control did not update the root viewport")
     check(root.get("anisotropic_filtering_level") == 4, "Anisotropy control did not update the root viewport")
-    if loop.supports_fxaa:check(root.screen_space_aa == Viewport.SCREEN_SPACE_AA_FXAA, "FXAA control did not apply")
+    if display.supports_fxaa:check(root.screen_space_aa == Viewport.SCREEN_SPACE_AA_FXAA, "FXAA control did not apply")
     else:check(graphics.get_node("FXAA").disabled and not graphics.get_node("FXAA").visible, "Unavailable post-process AA was offered as working")
     check(is_equal_approx(root.scaling_3d_scale, 1.5), "3D render scale did not apply")
-    check(loop.smooth_field and Engine.max_fps == 0, "Texture/frame controls did not apply")
-    title._on_resolution_preset(7)
+    check(display.smooth_field and Engine.max_fps == 0, "Texture/frame controls did not apply")
+    graphics._on_resolution_preset(7)
     check(graphics.get_node("Resolution/Width").value == 3840 and graphics.get_node("Resolution/Height").value == 2400, "4K 16:10 preset missing")
     # Deliberately choose a non-preset aspect and dimensions.
     graphics.get_node("Resolution/Width").value = 1237
     graphics.get_node("Resolution/Height").value = 811
-    title._on_resolution_applied()
-    check(loop.window_resolution == Vector2i(1237, 811), "Custom resolution was constrained to a preset/aspect")
+    graphics._on_resolution_applied()
+    check(display.window_resolution == Vector2i(1237, 811), "Custom resolution was constrained to a preset/aspect")
     title._on_settings_closed()
     var config := ConfigFile.new()
     check(config.load(loop.PREFERENCES) == OK, "Preferences were not saved")
     check(config.get_value("display", "resolution") == Vector2i(1237,811), "Custom resolution did not persist")
-    check(config.get_value("graphics", "msaa") == 3 and config.get_value("graphics", "anisotropy") == 4 and config.get_value("graphics", "fxaa") == loop.fxaa, "Graphics preferences did not persist")
+    check(config.get_value("graphics", "msaa") == 3 and config.get_value("graphics", "anisotropy") == 4 and config.get_value("graphics", "fxaa") == display.fxaa, "Graphics preferences did not persist")
     check(is_equal_approx(config.get_value("graphics", "render_scale"),1.5) and config.get_value("display", "frame_limit") == 0 and config.get_value("display", "vsync") == true, "Scale/frame preferences did not persist")
     if not output.is_empty() and DisplayServer.get_name() != "headless":
         title._on_settings_pressed()
         await RenderingServer.frame_post_draw
-        root.get_texture().get_image().save_png(output.path_join("settings.png"))
+        var capture := root.get_texture().get_image()
+        if root.use_hdr_2d:
+            capture.convert(Image.FORMAT_RGBA8)
+            capture.linear_to_srgb()
+        capture.save_png(output.path_join("settings.png"))
         title.settings.hide()
     await root.get_node("SceneManager").retire_rendered_node(title)
     loop.paused = true

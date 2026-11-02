@@ -36,7 +36,7 @@ func _ready() -> void:
     field.command_completed.connect(TitleLoop.field_command_completed)
     # Retail field vertices already contain their lighting.
     for material: StandardMaterial3D in field.materials:material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-    TitleLoop.apply_graphics()
+    DisplaySettings.apply_graphics()
     TitleLoop.field_ready(self)
 
 func present_command(command: Dictionary) -> Error:

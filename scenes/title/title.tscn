@@ -1,16 +1,27 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=7 format=3]
 
 [ext_resource type="Script" path="res://scenes/title/title.gd" id="1"]
 
 [ext_resource type="Script" path="res://scenes/title/title_menu.gd" id="2"]
 
+[ext_resource type="PackedScene" path="res://addons/wol_engine/runtime/display/graphics_settings.tscn" id="3"]
+
 [sub_resource type="StyleBoxEmpty" id="Empty"]
 
 [sub_resource type="Shader" id="BackdropShader"]
 code = "shader_type canvas_item;
+uniform bool linear_input = false;
 void fragment() {
     vec4 original = texture(TEXTURE, UV);
-    COLOR = vec4(max(original.rgb - vec3(128.0 / 255.0), vec3(0.0)), original.a);
+    vec3 encoded = original.rgb;
+    if (linear_input) {
+        encoded = mix(encoded * 12.92, 1.055 * pow(max(encoded, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), encoded));
+    }
+    vec3 result = max(encoded - vec3(128.0 / 255.0), vec3(0.0));
+    if (linear_input) {
+        result = mix(result / 12.92, pow((result + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), result));
+    }
+    COLOR = vec4(result, original.a);
 }"
 
 [sub_resource type="ShaderMaterial" id="BackdropMaterial"]
@@ -179,152 +190,9 @@ layout_mode = 2
 text = "Display and graphics"
 
 
-[node name="Fullscreen" type="CheckButton" parent="Settings/Scroll/Options"]
+[node name="Graphics" parent="Settings/Scroll/Options" instance=ExtResource("3")]
 layout_mode = 2
-text = "Fullscreen"
-
-[node name="Graphics" type="GridContainer" parent="Settings/Scroll/Options"]
-layout_mode = 2
-columns = 2
-theme_override_constants/h_separation = 16
-theme_override_constants/v_separation = 8
-
-[node name="ScreenLabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
-layout_mode = 2
-text = "Display"
-
-[node name="Screen" type="OptionButton" parent="Settings/Scroll/Options/Graphics"]
-layout_mode = 2
-size_flags_horizontal = 3
-item_count = 0
-
-[node name="PresetLabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
-layout_mode = 2
-text = "Window size preset"
-
-[node name="Preset" type="OptionButton" parent="Settings/Scroll/Options/Graphics"]
-layout_mode = 2
-size_flags_horizontal = 3
-item_count = 9
-popup/item_0/text = "Custom"
-popup/item_0/id = 0
-popup/item_1/text = "1280 × 720"
-popup/item_1/id = 1
-popup/item_2/text = "1920 × 1080"
-popup/item_2/id = 2
-popup/item_3/text = "1920 × 1200 (16:10)"
-popup/item_3/id = 3
-popup/item_4/text = "2560 × 1440"
-popup/item_4/id = 4
-popup/item_5/text = "2560 × 1600 (16:10)"
-popup/item_5/id = 5
-popup/item_6/text = "3840 × 2160 (4K)"
-popup/item_6/id = 6
-popup/item_7/text = "3840 × 2400 (16:10)"
-popup/item_7/id = 7
-popup/item_8/text = "Desktop size"
-popup/item_8/id = 8
-
-[node name="ResolutionLabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
-layout_mode = 2
-text = "Window size"
-
-[node name="Resolution" type="HBoxContainer" parent="Settings/Scroll/Options/Graphics"]
-layout_mode = 2
-[node name="Width" type="SpinBox" parent="Settings/Scroll/Options/Graphics/Resolution"]
-layout_mode = 2
-size_flags_horizontal = 3
-min_value = 1.0
-max_value = 2147483647.0
-value = 1280.0
-[node name="By" type="Label" parent="Settings/Scroll/Options/Graphics/Resolution"]
-layout_mode = 2
-text = "×"
-[node name="Height" type="SpinBox" parent="Settings/Scroll/Options/Graphics/Resolution"]
-layout_mode = 2
-size_flags_horizontal = 3
-min_value = 1.0
-max_value = 2147483647.0
-value = 720.0
-[node name="Apply" type="Button" parent="Settings/Scroll/Options/Graphics/Resolution"]
-layout_mode = 2
-text = "Apply"
-
-[node name="MSAALabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
-layout_mode = 2
-text = "Anti-aliasing (3D)"
-
-[node name="MSAA" type="OptionButton" parent="Settings/Scroll/Options/Graphics"]
-layout_mode = 2
-size_flags_horizontal = 3
-item_count = 4
-popup/item_0/text = "Off"
-popup/item_0/id = 0
-popup/item_1/text = "MSAA 2×"
-popup/item_1/id = 1
-popup/item_2/text = "MSAA 4×"
-popup/item_2/id = 2
-popup/item_3/text = "MSAA 8×"
-popup/item_3/id = 3
-
-[node name="AnisotropyLabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
-layout_mode = 2
-text = "Anisotropic filtering"
-
-[node name="Anisotropy" type="OptionButton" parent="Settings/Scroll/Options/Graphics"]
-layout_mode = 2
-size_flags_horizontal = 3
-item_count = 5
-popup/item_0/text = "Off"
-popup/item_0/id = 0
-popup/item_1/text = "2×"
-popup/item_1/id = 1
-popup/item_2/text = "4×"
-popup/item_2/id = 2
-popup/item_3/text = "8×"
-popup/item_3/id = 3
-popup/item_4/text = "16×"
-popup/item_4/id = 4
-
-[node name="FXAALabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
-layout_mode = 2
-text = "Post-process AA"
-
-[node name="FXAA" type="CheckButton" parent="Settings/Scroll/Options/Graphics"]
-layout_mode = 2
-text = "FXAA"
-
-[node name="TextureFilterLabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
-layout_mode = 2
-text = "World textures"
-
-[node name="TextureFilter" type="OptionButton" parent="Settings/Scroll/Options/Graphics"]
-layout_mode = 2
-size_flags_horizontal = 3
-item_count = 2
-popup/item_0/text = "Pixel sharp"
-popup/item_0/id = 0
-popup/item_1/text = "Smooth"
-popup/item_1/id = 1
-
-[node name="RenderScaleLabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
-layout_mode = 2
-text = "3D render scale"
-
-[node name="RenderScale" type="SpinBox" parent="Settings/Scroll/Options/Graphics"]
-layout_mode = 2
-min_value = 50.0
-max_value = 200.0
-step = 5.0
-value = 100.0
-suffix = "%"
-
-[node name="FrameLimitLabel" type="Label" parent="Settings/Scroll/Options/Graphics"]
-layout_mode = 2
-text = "Frame rate (VSync)"
-
-[node name="FrameLimit" type="OptionButton" parent="Settings/Scroll/Options/Graphics"]
-layout_mode = 2
+original_frame_rate = 30
 
 [node name="DisplayHint" type="Label" parent="Settings/Scroll/Options"]
 layout_mode = 2
@@ -340,10 +208,6 @@ text = "Master volume"
 layout_mode = 2
 max_value = 100.0
 value = 100.0
-
-[node name="Filter" type="CheckButton" parent="Settings/Scroll/Options"]
-layout_mode = 2
-text = "Smooth menu lettering"
 
 [node name="BackdropMaterialHolder" type="Control" parent="."]
 visible = false

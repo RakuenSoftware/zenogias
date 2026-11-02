@@ -21,6 +21,9 @@ func _capture(filename: String) -> void:
     if output.is_empty() or DisplayServer.get_name() == "headless":return
     await RenderingServer.frame_post_draw
     var picture := root.get_texture().get_image()
+    if root.use_hdr_2d:
+        picture.convert(Image.FORMAT_RGBA8)
+        picture.linear_to_srgb()
     _check(picture.save_png(output.path_join(filename)) == OK, "Cannot save rendered capture")
 
 func _scene(path: String) -> bool:
@@ -66,6 +69,15 @@ func _run() -> void:
     await _confirm()
     _check(title.menu.visible and not loop.menu_command().is_empty(), "Disc confirm branch did not open menu")
     _check(title.menu.get_child_count() == 4 and title.menu.get_child(3).text == "Settings", "Menu differs beyond requested Settings")
+    var menu_scale: Vector2 = title.menu.size / Vector2(320,224)
+    for index in 4:
+        var button: Button = title.menu.get_child(index)
+        _check(absf(button.position.x / menu_scale.x - 64.0) <= 6.0, "A title choice left the common menu path")
+        if index > 0:
+            var previous: Button = title.menu.get_child(index-1)
+            _check(is_equal_approx((button.position.y-previous.position.y)/menu_scale.y,20.0), "Title choices do not share vertical spacing")
+        var next: Button = title.menu.get_child((index+1)%4)
+        _check(button.get_node(button.focus_neighbor_bottom)==next, "Title focus order differs from visual order")
     await _capture("menu.png")
     title.menu.get_node("Settings").pressed.emit()
     var clock: int = int(loop.state.world._event_clock)

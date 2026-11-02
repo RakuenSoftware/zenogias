@@ -149,6 +149,11 @@ Do not describe this milestone as full audiovisual or gameplay parity.
 
 ## Display and graphics
 
+The shared wol-engine `DisplaySettings` autoload owns graphics preferences,
+monitor detection, output synchronization and HDR. Xeno embeds the engine’s
+`runtime/display/graphics_settings.tscn` directly; its title adapter owns only
+game-specific menu lifecycle, audio and content packs.
+
 Settings exposes MSAA (Off/2×/4×/8×), anisotropic filtering (Off/2×/4×/8×/16×),
 world texture filtering and 50–200% 3D render scale. Presentation always uses
 VSync. The frame-rate dropdown defaults to Match display and offers 30
@@ -170,6 +175,19 @@ render scale controls the 3D rendering load independently. The root canvas
 adapts to the window's aspect. Movies and the original title artwork always
 fit a centered 4:3 rectangle with black bars, including portrait and ultrawide
 windows. These settings do not crop movies or alter the AMV event rotation.
+
+HDR uses Godot 4.7 native display output with Forward+ (and native graphics
+backend fallback). Windows selects D3D12; Linux prefers Wayland and falls back
+when unavailable. HDR is requested only when the active output reports support.
+The shared panel shows actual HDR/SDR state and exposes paper-white and peak
+luminance in nits; zero uses system calibration. Menus and original SDR FMVs
+retain SDR reference white. This does not reconstruct HDR detail or add HDR
+video decoding. HDR intermediate precision, capability fallback, settings and
+persistence are tested on an isolated GPU; physical HDR calibration still needs
+an HDR display with OS HDR enabled. See the upstream engine README for usage.
+
+New Game, Continue, Sound and Settings now share the left-hand title-menu arc,
+with equal vertical spacing and matching focus order.
 
 ## Community content packs
 

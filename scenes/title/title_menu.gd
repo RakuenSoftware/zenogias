@@ -1,9 +1,9 @@
 extends Control
 ## Original US menu glyphs in the title's 320x224 coordinate space.
 
-const POSITIONS := [Vector2(69, 160), Vector2(74, 179), Vector2(75, 199), Vector2(213, 199)]
-const ORBS := [Vector2(60, 157), Vector2(65, 176), Vector2(66, 196), Vector2(204, 196)]
-const CURSORS := [Vector2(67, 130), Vector2(72, 149), Vector2(73, 169), Vector2(211, 169)]
+const POSITIONS := [Vector2(69, 140), Vector2(74, 160), Vector2(75, 180), Vector2(74, 200)]
+const ORBS := [Vector2(60, 137), Vector2(65, 157), Vector2(66, 177), Vector2(65, 197)]
+const CURSORS := [Vector2(67, 110), Vector2(72, 130), Vector2(73, 150), Vector2(72, 170)]
 const LABELS := ["new_game", "continue", "sound", "settings"]
 var selected := 0
 var reveal_ticks := 0

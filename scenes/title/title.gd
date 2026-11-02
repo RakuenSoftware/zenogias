@@ -12,6 +12,7 @@ var pack_worker: Thread
 
 
 func _ready() -> void:
+    $BackdropMaterialHolder.material.set_shader_parameter("linear_input", get_viewport().use_hdr_2d)
     picture.texture = XenogearsAssets.title_texture
     menu.get_node("NewGame").pressed.connect(_on_new_game_pressed)
     menu.get_node("Continue").pressed.connect(_on_continue_pressed)
@@ -24,27 +25,9 @@ func _ready() -> void:
     $PackPicker.file_selected.connect(_install_pack)
     settings.confirmed.connect(_on_settings_closed)
     settings.canceled.connect(_on_settings_closed)
-    $Settings/Scroll/Options/Fullscreen.toggled.connect(_on_fullscreen_toggled)
     $Settings/Scroll/Options/Volume.value_changed.connect(_on_volume_changed)
-    $Settings/Scroll/Options/Filter.toggled.connect(_on_filter_toggled)
-    var graphics := $Settings/Scroll/Options/Graphics
-    graphics.get_node("FXAA").disabled = not TitleLoop.supports_fxaa
-    graphics.get_node("FXAALabel").visible = TitleLoop.supports_fxaa
-    graphics.get_node("FXAA").visible = TitleLoop.supports_fxaa
-    graphics.get_node("MSAA").item_selected.connect(func(value: int) -> void: TitleLoop.msaa = value; TitleLoop.apply_graphics())
-    graphics.get_node("Anisotropy").item_selected.connect(func(value: int) -> void: TitleLoop.anisotropy = value; TitleLoop.apply_graphics())
-    graphics.get_node("FXAA").toggled.connect(func(value: bool) -> void: TitleLoop.fxaa = value; TitleLoop.apply_graphics())
-    graphics.get_node("TextureFilter").item_selected.connect(func(value: int) -> void: TitleLoop.smooth_field = value == 1; TitleLoop.apply_graphics())
-    graphics.get_node("RenderScale").value_changed.connect(func(value: float) -> void: TitleLoop.render_scale = value / 100.0; TitleLoop.apply_graphics())
-    graphics.get_node("FrameLimit").item_selected.connect(func(index: int) -> void:
-        TitleLoop.frame_limit = graphics.get_node("FrameLimit").get_item_id(index)
-        TitleLoop.update_display_rate())
-    TitleLoop.display_rates_changed.connect(_refresh_frame_rates)
-    _refresh_frame_rates()
-    graphics.get_node("Preset").item_selected.connect(_on_resolution_preset)
-    graphics.get_node("Resolution/Apply").pressed.connect(_on_resolution_applied)
-    graphics.get_node("Screen").item_selected.connect(func(value: int) -> void: TitleLoop.display_screen = value; TitleLoop.apply_display())
-    menu.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if TitleLoop.smooth_menu else CanvasItem.TEXTURE_FILTER_NEAREST
+    menu.add_to_group("wol_ui")
+    menu.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if DisplaySettings.smooth_ui else CanvasItem.TEXTURE_FILTER_NEAREST
     for button: Button in menu.get_children():
         button.focus_entered.connect(_on_menu_focus_changed)
     menu.visible = false
@@ -114,78 +97,19 @@ func _on_sound_closed() -> void:
     menu.get_node("Sound").grab_focus()
 
 
-func _refresh_frame_rates() -> void:
-    var choices: OptionButton = $Settings/Scroll/Options/Graphics/FrameLimit
-    choices.clear()
-    var refresh: float = TitleLoop.display_refresh
-    choices.add_item("Match display (%.2f Hz)" % refresh if refresh > 0.0 else "Match display", 0)
-    for rate in TitleLoop.available_frame_rates(refresh):
-        if rate == 0:continue
-        choices.add_item("30 FPS (Original)" if rate == 30 else "%d FPS" % rate, rate)
-    choices.select(maxi(0, choices.get_item_index(TitleLoop.frame_limit)))
-
-
 func _on_settings_pressed() -> void:
     TitleLoop.menu_activity()
-    $Settings/Scroll/Options/Fullscreen.set_pressed_no_signal(DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN)
     $Settings/Scroll/Options/Volume.set_value_no_signal(TitleLoop.volume * 100.0)
-    $Settings/Scroll/Options/Filter.set_pressed_no_signal(TitleLoop.smooth_menu)
-    var graphics := $Settings/Scroll/Options/Graphics
-    graphics.get_node("MSAA").select(TitleLoop.msaa)
-    graphics.get_node("Anisotropy").select(TitleLoop.anisotropy)
-    graphics.get_node("FXAA").set_pressed_no_signal(TitleLoop.fxaa)
-    graphics.get_node("TextureFilter").select(1 if TitleLoop.smooth_field else 0)
-    graphics.get_node("RenderScale").set_value_no_signal(TitleLoop.render_scale * 100.0)
-    _refresh_frame_rates()
-    graphics.get_node("Resolution/Width").set_value_no_signal(TitleLoop.window_resolution.x)
-    graphics.get_node("Resolution/Height").set_value_no_signal(TitleLoop.window_resolution.y)
-    graphics.get_node("Preset").select(0)
-    var screens: OptionButton = graphics.get_node("Screen")
-    screens.clear()
-    for index in DisplayServer.get_screen_count():
-        var dimensions := DisplayServer.screen_get_size(index)
-        screens.add_item("Display %d — %d × %d" % [index + 1, dimensions.x, dimensions.y])
-    if screens.item_count > 0:screens.select(DisplayServer.window_get_current_screen())
-    graphics.get_node("Preset").disabled = TitleLoop.fullscreen
-    graphics.get_node("Resolution/Apply").disabled = TitleLoop.fullscreen
-    graphics.get_node("Resolution/Width").editable = not TitleLoop.fullscreen
-    graphics.get_node("Resolution/Height").editable = not TitleLoop.fullscreen
+    $Settings/Scroll/Options/Graphics.refresh()
     _refresh_packs()
     settings.popup_centered_clamped(Vector2i(620, 600), 0.9)
     TitleLoop.paused = true
-    $Settings/Scroll/Options/Fullscreen.grab_focus()
-
-
-func _on_fullscreen_toggled(enabled: bool) -> void:
-    TitleLoop.fullscreen = enabled
-    TitleLoop.apply_display()
-    var graphics := $Settings/Scroll/Options/Graphics
-    graphics.get_node("Preset").disabled = enabled
-    graphics.get_node("Resolution/Apply").disabled = enabled
-    graphics.get_node("Resolution/Width").editable = not enabled
-    graphics.get_node("Resolution/Height").editable = not enabled
-
-func _on_resolution_preset(index: int) -> void:
-    if index == 0:return
-    var sizes := [Vector2i.ZERO, Vector2i(1280,720), Vector2i(1920,1080), Vector2i(1920,1200), Vector2i(2560,1440), Vector2i(2560,1600), Vector2i(3840,2160), Vector2i(3840,2400)]
-    var dimensions: Vector2i = DisplayServer.screen_get_size(DisplayServer.window_get_current_screen()) if index == 8 else sizes[index]
-    $Settings/Scroll/Options/Graphics/Resolution/Width.value = dimensions.x
-    $Settings/Scroll/Options/Graphics/Resolution/Height.value = dimensions.y
-
-func _on_resolution_applied() -> void:
-    TitleLoop.window_resolution = Vector2i(int($Settings/Scroll/Options/Graphics/Resolution/Width.value), int($Settings/Scroll/Options/Graphics/Resolution/Height.value))
-    TitleLoop.apply_display()
-    TitleLoop.save_preferences()
+    $Settings/Scroll/Options/Graphics/Fullscreen.grab_focus()
 
 
 func _on_volume_changed(value: float) -> void:
     TitleLoop.volume = value / 100.0
     TitleLoop.apply_audio()
-
-
-func _on_filter_toggled(enabled: bool) -> void:
-    TitleLoop.smooth_menu = enabled
-    menu.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if enabled else CanvasItem.TEXTURE_FILTER_NEAREST
 
 
 func _on_settings_closed() -> void:
