@@ -41,6 +41,10 @@ class RigAssetsTests(unittest.TestCase):
         self.assertEqual(motion['ticks_per_sample'],2)
         self.assertTrue(motion['loop'])
         self.assertEqual(importer.root_motion(data)['deltas'],[[0,0,0.5]])
+        importer.ANIMATION_RATE=15
+        paced=importer.root_motion(data,True)
+        self.assertEqual(paced['deltas'],motion['deltas'])
+        self.assertEqual(paced['ticks_per_sample'],4)
         with self.assertRaisesRegex(ValueError,'Truncated Gear root translation sample'):
             importer.root_motion(data[:-1],True)
 

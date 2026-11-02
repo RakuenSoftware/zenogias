@@ -50,6 +50,14 @@ class GearEventsTests(unittest.TestCase):
         self.assertEqual(nodes['pc.0010']['transitions'][0]['commands'][0]['args']['ticks'],4)
         self.assertTrue(nodes['pc.0014']['transitions'][0]['effects'][0]['value'])
 
+    def test_cinematic_cadence_scales_motion_and_waits_together(self):
+        compiler=self.compiler(bytes.fromhex('4b00 4000 c0ff 8000 4d00 0000 0000 ffff 0100 0200 0200'))
+        compiler.rig.ANIMATION_RATE=15
+        nodes=compiler.compile()['catalog'][0]['nodes']
+        self.assertEqual(nodes['pc.0000']['transitions'][0]['commands'][0]['args']['velocity'],[3.75,3.75,7.5])
+        self.assertEqual(nodes['pc.0008']['transitions'][0]['commands'][0]['args']['acceleration'],[0,0,-1.7578125])
+        self.assertEqual(nodes['pc.0010']['transitions'][0]['commands'][0]['args']['ticks'],8)
+
     def test_timed_records_preserve_same_frame_order_and_exact_boundaries(self):
         data=bytes.fromhex('0000 0700 1e01 0000 0501 0c02 0202 0b00 0800 000c 0c08 0901')
         records,end=GearEventCompiler.timed_events(data,0,3)

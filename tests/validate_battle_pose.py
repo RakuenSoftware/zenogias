@@ -18,7 +18,7 @@ def main():
     with XenogearsDisc(sys.argv[1]) as disc,tempfile.TemporaryDirectory(prefix='xeno-battle-pose-') as temporary:
         folder=Path(temporary)
         assets=BattleAssetImporter(disc).install(folder)
-        rig=RigAssetImporter(disc,'battle-weltall',model_data=disc.file(disc.dirs[41]),animation_data=disc.file(disc.dirs[41]+1),poses_only=True)
+        rig=BattleAssetImporter(disc).rig_importers()['battle-weltall']
         program=GearEventCompiler.pose_program(rig,2,0,loop=True,sound_variant=0)
         requests=[tuple(request) for request in program['audio_requests']]+[('gear_base_sound',1,'sound/alternate-step')]
         assets.update(AudioAssetImporter.install(disc,folder,requests))

@@ -14,8 +14,8 @@ from .field_assets import FieldAssetImporter
 
 
 class RigAssetImporter(FieldAssetImporter):
-    # Retail updates bone tracks once per two VBlanks. Root motion uses a
-    # separate render-clock accumulator and is not baked into these clips.
+    # Nominal source bone samples use 30 Hz. A scene can select an effective
+    # playback cadence without changing sample values or the renderer's clock.
     ANIMATION_RATE=30
     def install(self,destination):
         destination = Path(destination)
@@ -64,8 +64,10 @@ class RigAssetImporter(FieldAssetImporter):
         # the empty slot preceding the next resource, as in field pose tables.
         return [data[offset:next((end for end in offsets[index+1:] if end),len(data))] if offset else b'' for index,offset in enumerate(offsets)]
 
-    def __init__(self,disc,resource,*,model_data=None,animation_data=None,poses_only=False,auxiliary_data=None):
+    def __init__(self,disc,resource,*,model_data=None,animation_data=None,poses_only=False,auxiliary_data=None,animation_rate=30):
         self.disc,self.resource = disc,resource
+        if animation_rate not in (15,30):raise ValueError('Unsupported imported Gear playback cadence.')
+        self.ANIMATION_RATE=animation_rate
         if (model_data is None)!=(animation_data is None):raise ValueError('Both native rig source resources are required.')
         self.data1 = self.parts(disc.file(disc.dirs[4]+0x6bb+resource*2-2) if model_data is None else model_data)
         self.data2 = self.parts(disc.file(disc.dirs[4]+0x6ba+resource*2-2) if animation_data is None else animation_data)
@@ -163,7 +165,7 @@ class RigAssetImporter(FieldAssetImporter):
 
         The first descriptor belongs to the movable actor root; subsequent
         descriptors animate bones. Native distances include Gear scale exactly
-        once. The stream retains its authored 30 Hz period.
+        once. Its period follows the same playback cadence as the bone clips.
         """
         if len(data)<24:raise ValueError('Truncated Gear root-motion header.')
         duration,flags,encoding=struct.unpack_from('<3H',data,2)
@@ -186,7 +188,7 @@ class RigAssetImporter(FieldAssetImporter):
                     value=struct.unpack_from('<h',data,cursor)[0];cursor+=2
                 point.append(value*self.scale/64*(-1 if axis==1 else 1))
             deltas.append(point)
-        return dict(deltas=deltas,ticks_per_sample=2,loop=loop,heading_offset=math.pi)
+        return dict(deltas=deltas,ticks_per_sample=60//getattr(self,'ANIMATION_RATE',30),loop=loop,heading_offset=math.pi)
 
     def animation(self,name,samples,visibility=None):
         duration = max(1,len(samples)-1)/self.ANIMATION_RATE
@@ -333,7 +335,7 @@ class RigAssetImporter(FieldAssetImporter):
                     first = self.keyframes(data,base_r,base_p,False)[0]
                     self.animation(hold,[first,first])
                     plans[hold] = dict(clips=[hold],loop=True)
-        self.native['extras'] = dict(animation_plans=plans,source_resource=self.resource)
+        self.native['extras'] = dict(animation_plans=plans,source_resource=self.resource,gear_playback_rate=self.ANIMATION_RATE)
         self.native['buffers'] = [dict(uri='rig.bin',byteLength=len(self.binary))]
         (destination/'rig.bin').write_bytes(self.binary)
         (destination/'rig.gltf').write_text(json.dumps(self.native,separators=(',',':'))+'\n')

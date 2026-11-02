@@ -31,24 +31,24 @@ func run()->void:
     loop.state=loop.runtime.dispatch(loop.runtime.initial_state(program.world),"pose.start").state
     var sounds:Array=[]
     var initial:Vector3=field.actors["0"].position
-    for tick in 89:
+    for tick in 177:
         for command:Dictionary in loop.state.outbox:
             if command.type=="sound.play":sounds.append({"clock":int(loop.state.world._event_clock),"asset":command.args.asset})
         loop._present_commands()
         assert(loop.failure.is_empty(),loop.failure)
         if tick==0:
             assert(not rig.scene.find_child("Part23",true,false).visible and not rig.scene.find_child("Part29",true,false).visible)
-        if tick==88:break
+        if tick==176:break
         field.advance_presentation()
         loop.audio.advance_presentation()
         var result:Dictionary=loop.runtime.advance_ticks(loop.state)
         assert(result.ok,str(result.get("error","")))
         loop.state=result.state
-        if tick==43:loop.state=JSON.parse_string(JSON.stringify(loop.state))
+        if tick==87:loop.state=JSON.parse_string(JSON.stringify(loop.state))
         if tick%10==0:await process_frame
     assert(sounds.size()==8,str(sounds))
     for index in sounds.size():
-        assert(sounds[index].clock==[14,34,58,78][index/2])
+        assert(sounds[index].clock==[28,68,116,156][index/2])
         assert(sounds[index].asset=="gear.base.battle-weltall."+str(1+index%2))
     assert(field.actors["0"].position.is_equal_approx(initial+Vector3(0,0,27.578125)))
     assert(loop.audio.channels["3"].stream is AudioStreamOggVorbis and loop.audio.channels["4"].stream is AudioStreamOggVorbis)
@@ -61,14 +61,14 @@ func run()->void:
     loop._present_commands()
     assert(field.rig_root_motion.has("0"),"A cancelled timer must not delay a restarted pose")
     var restarted_sounds:=0
-    for tick in 14:
+    for tick in 28:
         field.advance_presentation()
         loop.audio.advance_presentation()
         loop.state=loop.runtime.advance_ticks(loop.state).state
         for command:Dictionary in loop.state.outbox:
             if command.type=="sound.play":
                 restarted_sounds+=1
-                assert(int(loop.state.world._event_clock)==restart_clock+14)
+                assert(int(loop.state.world._event_clock)==restart_clock+28)
         loop._present_commands()
     assert(restarted_sounds==2 and loop.failure.is_empty())
     loop.state=loop.runtime.dispatch(loop.state,"pose.stop").state

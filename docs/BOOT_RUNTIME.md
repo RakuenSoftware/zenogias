@@ -121,8 +121,17 @@ unverified, and battle frame-time hitches remain under investigation. The shared
 dialogue owner wraps and paginates against the available font metrics and panel
 area; confirmation advances pages before releasing the event's dialogue wait.
 
-Gear poses retain their authored30 Hz samples while the engine integrates motion
-at60 Hz independently of display refresh. Distinct one-shot and looping clips
+Gear poses retain their original samples while the engine integrates motion at
+60 Hz independently of display refresh. The nominal source sample clock is
+30 Hz. The opening battle currently uses an effective 15 Hz Gear playback
+profile to restore the observed cinematic pacing, with matching pose-cue,
+blend, callback and movement timing. This is a compatibility calibration from
+[retail gameplay](https://www.youtube.com/watch?v=kNsoY6oDW98), not a recovered
+15 Hz source constant or a display limit. The first attack/recovery takes
+roughly six to seven seconds after dialogue dismissal instead of three to four;
+exact timing parity across the entire sequence still needs comparison.
+Music, dialogue input and display refresh retain their own clocks. Other field
+Gear imports keep their nominal cadence. Distinct one-shot and looping clips
 preserve closing samples. Root translation includes Gear scale once and rotates
 through the actor's heading; stopping a rig also releases its root-motion track.
 Native clip/blend and heading barriers use actual presentation completion.
@@ -189,7 +198,7 @@ choices reset to Match display. Unknown refresh capabilities offer only Match
 display. There is no custom or uncapped setting and no monitor mode switching.
 Source events remain at 60 logical ticks per second, with native transform
 interpolation between ticks for higher display rates. Gear clips retain their
-authored 30 Hz samples and duration. FXAA is
+original samples and the scene's selected playback duration. FXAA is
 only offered when the active Godot renderer supports it. Native field materials
 use anisotropic mipmap filters and imported texture pages generate mipmaps, so
 the setting affects actual scene textures. Menu smoothing remains independent.

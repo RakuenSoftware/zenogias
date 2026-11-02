@@ -17,7 +17,10 @@ class BattleAssetImporter(RigAssetImporter):
         for index,auxiliary in ((0,()),(2,(220,226))):
             control,model=struct.unpack_from('<2I',enemy,8+index*12)
             definitions.append((f'battle-enemy{index}',enemy[model:],enemy[control:],auxiliary))
-        return {identifier:RigAssetImporter(self.disc,identifier,model_data=model,animation_data=control,poses_only=True,auxiliary_data={index:self.disc.file(self.disc.dirs[42]+index-2) for index in auxiliary}) for identifier,model,control,auxiliary in definitions}
+        # Compatibility pacing for this cinematic, measured against the retail
+        # opening. This is an effective playback rate, not a claim that its
+        # nominal source bone clock was 15 Hz. Rendering remains independent.
+        return {identifier:RigAssetImporter(self.disc,identifier,model_data=model,animation_data=control,poses_only=True,auxiliary_data={index:self.disc.file(self.disc.dirs[42]+index-2) for index in auxiliary},animation_rate=15) for identifier,model,control,auxiliary in definitions}
 
     def event_context(self,rigs):
         actors={}

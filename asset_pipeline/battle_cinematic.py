@@ -20,6 +20,7 @@ class BattleCinematicCompiler:
         self.rigs=self.arena.rig_importers()
         self.context=self.arena.event_context(self.rigs)
         self.program=BattleEventCompiler.from_disc(disc,compact_invocations=True)
+        self.program['source']['gear_playback_rate']=self.rigs['battle-weltall'].ANIMATION_RATE
         self.program['configuration']['batch_clock_completions']=True
         self.variants={}
         self.pending=[]

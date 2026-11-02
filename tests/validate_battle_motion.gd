@@ -29,7 +29,7 @@ func run()->void:
     var rig:Dictionary=assets.rig_content("battle-weltall")
     assert(field.set_rig("0",rig.scene)==OK)
     var plan:Dictionary=rig.plans.pose_2_loop
-    assert(plan.root_motion.deltas.size()==22 and plan.root_motion.ticks_per_sample==2)
+    assert(plan.root_motion.deltas.size()==22 and plan.root_motion.ticks_per_sample==4)
     assert(field.present_command({"type":"actor.face","args":{"actor":"0","radians":0.0}})==OK)
     assert(field.present_command({"type":"rig.animation","args":{"actor":"0","clips":plan.clips,"loop":true,"root_motion":plan.root_motion}})==OK)
     var initial:Vector3=field.actors["0"].position
@@ -37,12 +37,12 @@ func run()->void:
     var poses:Array=[]
     for bone:Node3D in bones:poses.append(bone.quaternion)
     var changed:=false
-    for tick in 88:
+    for tick in 176:
         field.advance_presentation()
         for index in bones.size():
             if not poses[index].is_equal_approx(bones[index].quaternion):changed=true
-        if tick==0:assert(is_equal_approx(field.actors["0"].position.z-initial.z,0.3515625))
-        if tick==43:assert(is_equal_approx(field.actors["0"].position.z-initial.z,13.7890625))
+        if tick==0:assert(is_equal_approx(field.actors["0"].position.z-initial.z,0.17578125))
+        if tick==87:assert(is_equal_approx(field.actors["0"].position.z-initial.z,13.7890625))
         if tick%2==0:await process_frame
     assert(changed,"Root movement must retain the original bone animation")
     assert(field.actors["0"].position.is_equal_approx(initial+Vector3(0,0,27.578125)),"Walking drifted across loop boundaries or applied scale twice")
@@ -61,6 +61,6 @@ func run()->void:
                 if picture.get_pixel(x,y).get_luminance()>0.02:visible_pixels+=1
         assert(visible_pixels>100,"The arena and Gear must actually reach the rendered viewport")
         assert(picture.save_png(output)==OK)
-    print("XENO_BATTLE_MOTION_PASS: original Weltall walk, animated bones, two exact 30 Hz loops, 60 Hz root progression and interruption")
+    print("XENO_BATTLE_MOTION_PASS: original Weltall walk, cinematic clip cadence, two exact loops, 60 Hz root progression and interruption")
     await root.get_node("SceneManager").retire_rendered_node(field)
     quit()
