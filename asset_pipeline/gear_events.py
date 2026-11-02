@@ -49,6 +49,84 @@ class GearEventCompiler:
         offset = struct.unpack_from('<I',data,20)[0]
         return cls.timed_events(data,offset,count)[0]
 
+    @classmethod
+    def pose_program(cls,rig,index,actor,bank=None,loop=False,*,sound_variant):
+        """Compile pose playback and verified timed records to native flows.
+
+        This is a presentation program, not a replacement for its enclosing
+        battle action. Unknown effects/reactions/voice variants remain explicit
+        conversion failures until their corresponding native owners exist.
+        """
+        from .rig_assets import RigAssetImporter
+        # Battle overlay 800ae958..800aea64 has alternate step/voice branches.
+        # This presentation program binds context zero explicitly; it must not
+        # silently reuse that program for one of the unconverted contexts.
+        if type(sound_variant) is not int or sound_variant!=0:raise ValueError('Untranslated Gear pose sound context.')
+        if type(index) is not int or index<0 or (bank is not None and index<64):raise ValueError('Invalid Gear pose index.')
+        actor=str(actor)
+        animation=rig.parts(rig.data2[-2])
+        poses=rig.parts(animation[0]) if bank is None else rig.parts(rig.parts(rig.parts(rig.auxiliary_data[bank])[0])[0])
+        data=poses[index if bank is None else index-64]
+        records=cls.pose_events(data)
+        duration=struct.unpack_from('<H',data,2)[0]
+        final_frame=max(1,duration if loop else duration-1)
+        if any(record['frame']>=final_frame for record in records):raise ValueError('A Gear event lies outside its pose timeline.')
+        name=('pose_'+str(index) if bank is None else f'bank{bank}_pose{index}')+('_loop' if loop else '')
+        args=dict(actor=actor,clips=[name],loop=loop)
+        motion=RigAssetImporter.root_motion(rig,data,loop)
+        if motion is not None:args['root_motion']=motion
+        identifier=f'gear.{actor}.pose.{bank}.{index}'
+        nodes={}
+        requests=set()
+        links=rig.data1[2]
+        frame=0
+        for number,record in enumerate(records):
+            key=f'record.{number}'
+            following=f'record.{number+1}' if number+1<len(records) else 'finish'
+            if record['frame']>frame:
+                nodes[key]=dict(transitions=[dict(automatic=True,commands=[dict(type='wait',args=dict(ticks=(record['frame']-frame)*2),**{'await':True})],to=key+'.waiting')])
+                nodes[key+'.waiting']=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identifier]),to=key+'.emit')])
+                key+='.emit'
+            frame=record['frame']
+            commands=[]
+            branches=None
+            if record['type']==7:
+                bone=record['bone']
+                if bone*4>len(links):raise ValueError('Timed Gear visibility references an absent bone.')
+                if bone and struct.unpack_from('<h',links,(bone-1)*4)[0]>=0:
+                    commands.append(dict(type='rig.part_visible',args=dict(actor=actor,part=f'Part{bone-1}',visible=record['visible'])))
+            elif record['type']==5:
+                if record['variant'] not in (0,1,2):raise ValueError('Untranslated timed Gear voice variant.')
+                excluded=[state for state,bit in enumerate((1,1,8,8,4,2)) if record['filter_flags']&bit]
+                # Retail 800b12d0 permits all states for mask zero. A nonzero
+                # mask permits only source result types 0..5, excluding each
+                # type whose dispatch bit is present in the record.
+                allowed={'all':[dict(path=['pose','hit_type'],op='lt',value=6),{'not':dict(path=['pose','hit_type'],op='in',value=excluded)}]} if record['filter_flags'] else {}
+                branches=[]
+                sounds=[]
+                for sound in [record['sound']]+([record['secondary_sound']] if record['secondary_sound'] else []):
+                    selector=record['bank_selector']
+                    if selector==0:asset,kind,resource=f'resident.{sound}','sound',sound
+                    elif selector==1:
+                        model={'battle-weltall':0,'battle-enemy0':1,'battle-enemy2':2}.get(rig.resource)
+                        if model is None:raise ValueError('Unverified timed Gear base sound source.')
+                        asset,kind,resource=f'gear.base.{rig.resource}.{sound}','gear_base_sound',model*256+sound
+                    elif selector==2 and bank is not None:asset,kind,resource=f'gear.aux.{bank}.{sound}','gear_sound',bank*256+sound
+                    else:raise ValueError('Unresolved timed Gear sound bank.')
+                    requests.add((kind,resource,'sound/'+asset))
+                    sounds.append(dict(type='sound.play',args=dict(asset=asset,channel=3+len(sounds),pan=0.0),args_from=dict(volume=['pose','volume'])))
+                branches.append(dict(automatic=True,when=allowed,commands=sounds,to=following))
+                if record['filter_flags']:branches.append(dict(automatic=True,when={'not':allowed},to=following))
+            else:raise ValueError(f"Untranslated timed Gear pose effect type {record['type']}.")
+            nodes[key]=dict(transitions=branches if branches is not None else [dict(automatic=True,commands=commands,to=following)])
+        entry='record.0' if records else 'finish'
+        nodes['finish']=dict(transitions=[dict(automatic=True,commands=[dict(type='wait',args=dict(ticks=(final_frame-frame)*2),**{'await':True})],to='finish.waiting')])
+        ending=dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identifier]))
+        ending.update(dict(to=entry) if loop else dict(end='complete'))
+        nodes['finish.waiting']=dict(transitions=[ending])
+        flow=dict(id=identifier,start_action='pose.start',repeatable=True,entry=entry,sustain=dict(path=['pose','active'],value=True),journal_transitions=False,nodes=nodes,enter_commands=[dict(type='rig.animation',args=args)],end_commands=[dict(type='rig.stop',args=dict(actor=actor))])
+        return dict(schema=1,catalog=[flow],actions={'pose.start':dict(effects=[dict(op='set',path=['pose','active'],value=True)]),'pose.stop':dict(effects=[dict(op='set',path=['pose','active'],value=False)])},world=dict(pose=dict(active=False,hit_type=0,volume=1.0)),configuration=dict(journal_lifecycle=False),audio_requests=sorted(requests),source=dict(actor=actor,pose=index,bank=bank,loop=loop,sound_variant=sound_variant,pose_sha256=hashlib.sha256(data).hexdigest()))
+
     def __init__(self,rig,action,actor,bank=None,target=None):
         self.rig,self.action,self.actor,self.bank = rig,action,str(actor),bank
         self.target = None if target is None else str(target)

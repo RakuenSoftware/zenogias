@@ -25,14 +25,25 @@ class AudioAssetImporter:
         destination = Path(destination)
         destination.mkdir(parents=True,exist_ok=True)
         assets = {}
+        converted = {}
         with tempfile.TemporaryDirectory(prefix='xeno-audio-') as temporary:
-            for kind,identifier in sorted(set(requests)):
+            for request in sorted(set(requests)):
+                if len(request) not in (2,3):raise ValueError('Invalid audio installation request.')
+                kind,identifier=request[:2]
+                asset_key=request[2] if len(request)==3 else f'{kind}/{identifier}'
+                if not isinstance(asset_key,str):raise ValueError('Invalid installed audio asset key.')
+                if len(request)==3 and not asset_key.startswith('music/' if kind=='music' else 'sound/'):raise ValueError('Invalid installed audio asset family.')
                 if not isinstance(identifier,int) or identifier<0:raise ValueError('Invalid audio identifier.')
+                identity=(kind,identifier)
+                if identity in converted:
+                    assets[asset_key]=converted[identity]
+                    continue
                 original = Path(temporary)/f'{kind}-{identifier}.wav'
                 with cls(disc) as converter:metadata = converter.render(kind,identifier,original)
                 filename = f'{kind}-{identifier}.ogg'
                 subprocess.run(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-y','-i',str(original),'-c:a','libvorbis','-q:a','6',str(destination/filename)],check=True)
-                assets[f'{kind}/{identifier}'] = dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest(),**metadata)
+                converted[identity] = dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest(),**metadata)
+                assets[asset_key] = converted[identity]
         return assets
 
     def __init__(self, disc):
@@ -144,11 +155,29 @@ class AudioAssetImporter:
         return self.cpu.reg_read(r.UC_MIPS_REG_V0)
 
     def render(self,kind,identifier,destination,maximum_seconds=300):
-        if kind not in ('music','sound','gear_sound'):raise ValueError('Unknown audio asset family.')
+        if kind not in ('music','sound','gear_sound','gear_base_sound'):raise ValueError('Unknown audio asset family.')
         sound_id=identifier
         if kind=='sound':
             bank = self.disc.file(24)
             sequence = self.disc.file(self.disc.dirs[4]+0xa8-2)
+        elif kind=='gear_base_sound':
+            from .rig_assets import RigAssetImporter
+            model,sound_id=divmod(identifier,256)
+            if model==0:control=self.disc.file(self.disc.dirs[41]+1)
+            elif model in (1,2):
+                # Verified opening enemy set: models 0 and 2. Its model and
+                # control pointers are independent within the battle bundle.
+                enemies=self.disc.file(self.disc.dirs[13]+19)
+                index=0 if model==1 else 2
+                offset=struct.unpack_from('<I',enemies,8+index*12)[0]
+                control=enemies[offset:]
+            else:raise ValueError('Unverified base Gear sound resource.')
+            container=RigAssetImporter.parts(control)
+            sequence=RigAssetImporter.parts(container[-1])[1]
+            bank=self.disc.file(24)
+            if sequence[:4]!=b'seds' or struct.unpack_from('<H',sequence,22)[0]!=0 or bank[:4]!=b'wds ' or struct.unpack_from('<H',bank,32)[0]!=0:
+                raise ValueError('Base Gear sound sequence does not match the verified sample bank.')
+            sound_id|=struct.unpack_from('<H',sequence,20)[0]<<16
         elif kind=='gear_sound':
             from .rig_assets import RigAssetImporter
             auxiliary,sound_id=divmod(identifier,256)

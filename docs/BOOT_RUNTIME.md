@@ -308,3 +308,14 @@ the shared renderer. For visual inspection, use its privately converted asset
 folder with `tests/validate_battle_motion.gd -- --content=/path/to/converted
 --output=/path/to/local-capture.png` on an isolated display. This checks movement
 and bone playback, not the full attack sequence or battle handoff.
+
+The pose timeline converter also emits native wait/sound/visibility events. Its
+current verified sound context is explicitly zero; other contexts and timed
+hit/effect records reject conversion. The owned-disc check below plays the
+original walking pose through the game's actual audio asset binding, checks the
+footstep pairs at ticks14,34,58 and78, and verifies non-silent installed audio.
+This is an isolated pose check, not a replacement battle sequence:
+
+```sh
+.venv/bin/python tests/validate_battle_pose.py /path/to/owned/disc1.bin
+```

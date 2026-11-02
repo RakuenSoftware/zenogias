@@ -113,3 +113,37 @@ class GearEventsTests(unittest.TestCase):
         compiler.target='5'
         with self.assertRaisesRegex(ValueError,'overlaps an instruction'):
             compiler.compile()
+
+    def test_pose_timeline_uses_native_waits_visibility_and_sound_assets(self):
+        header=bytearray(24)
+        struct.pack_into('<3H',header,2,10,3,0)
+        struct.pack_into('<hI',header,18,3,30)
+        events=bytes.fromhex('0000 0700 0100 0300 0501 0001 0201 0800 0700 0101')
+        data=bytes(header)+struct.pack('<hh2B',-1,-1,255,255)+events
+        rig=SimpleNamespace(resource='battle-weltall',scale=1.0,parts=lambda value:value,data2=[[[data]],b''],data1=[b'',b'',struct.pack('<2h',0,-1)])
+        program=GearEventCompiler.pose_program(rig,0,0,loop=True,sound_variant=0)
+        nodes=program['catalog'][0]['nodes']
+        self.assertEqual(nodes['record.0']['transitions'][0]['commands'][0]['type'],'rig.part_visible')
+        self.assertFalse(nodes['record.0']['transitions'][0]['commands'][0]['args']['visible'])
+        self.assertEqual(nodes['record.1']['transitions'][0]['commands'][0]['args']['ticks'],6)
+        self.assertEqual(nodes['record.2']['transitions'][0]['commands'][0]['args']['ticks'],10)
+        self.assertEqual(nodes['finish']['transitions'][0]['commands'][0]['args']['ticks'],4)
+        self.assertEqual(nodes['finish.waiting']['transitions'][0]['to'],'record.0')
+        self.assertEqual(program['audio_requests'],[('gear_base_sound',1,'sound/gear.base.battle-weltall.1'),('gear_base_sound',2,'sound/gear.base.battle-weltall.2')])
+        with self.assertRaisesRegex(ValueError,'sound context'):
+            GearEventCompiler.pose_program(rig,0,0,loop=True,sound_variant=3)
+        masked=bytearray(data)
+        masked[40]=12
+        rig.data2=[[[bytes(masked)]],b'']
+        branches=GearEventCompiler.pose_program(rig,0,0,loop=True,sound_variant=0)['catalog'][0]['nodes']['record.1.emit']['transitions']
+        self.assertEqual(branches[0]['when'],{'all':[dict(path=['pose','hit_type'],op='lt',value=6),{'not':dict(path=['pose','hit_type'],op='in',value=[2,3,4])}]})
+        self.assertEqual(branches[1]['when'],{'not':branches[0]['when']})
+
+    def test_unknown_timed_hit_effects_cannot_be_silently_omitted(self):
+        header=bytearray(24)
+        struct.pack_into('<3H',header,2,10,3,0)
+        struct.pack_into('<hI',header,18,1,30)
+        data=bytes(header)+struct.pack('<hh2B',-1,-1,255,255)+bytes.fromhex('0100 0800 000c 0c08 0901')
+        rig=SimpleNamespace(resource='battle-weltall',scale=1.0,parts=lambda value:value,data2=[[[data]],b''],data1=[b'',b'',struct.pack('<2h',0,-1)])
+        with self.assertRaisesRegex(ValueError,'effect type 8'):
+            GearEventCompiler.pose_program(rig,0,0,loop=True,sound_variant=0)
