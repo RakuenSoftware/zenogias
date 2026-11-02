@@ -85,7 +85,7 @@ class GearEventsTests(unittest.TestCase):
         program=compiler.compile()
         branches=program['catalog'][0]['nodes']['pc.0000']['transitions']
         self.assertEqual([edge['to'] for edge in branches],['pc.0000.branch.0.waiting','pc.0004'])
-        self.assertEqual(branches[0]['commands'][0]['args']['ticks'],1)
+        self.assertEqual(branches[0]['commands'][0]['args']['ticks'],2)
         self.assertEqual(program['catalog'][0]['nodes']['pc.0000.branch.0.waiting']['transitions'][0]['to'],'pc.000a')
         self.assertEqual(branches[0]['when']['value'],'5')
         self.assertEqual(branches[1]['when'],{'not':branches[0]['when']})

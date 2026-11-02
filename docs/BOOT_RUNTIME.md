@@ -100,7 +100,8 @@ sample period and Gear scale; the shared renderer integrates it at60 Hz and
 rotates local deltas through the Gear's current heading. `rig.stop` releases
 that track without leaving an actor moving after an interruption.
 The action compiler follows relative control flow, target snapshots and target
-busy guards. Taken target-cache branches retain their one-frame yield; target
+busy guards. Taken target-cache branches retain their one Gear-update yield (two native
+ticks); target
 waits depend on native world state rather than a guessed timeout.
 Other attacks still reject their untranslated timed effects. The Gear converter
 also decodes the opening's timed sound/visibility/hit/effect records, translates

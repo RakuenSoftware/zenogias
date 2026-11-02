@@ -297,12 +297,15 @@ class GearEventCompiler:
             if guard is not None:edge['when']=guard
             if branches is not None:
                 transitions=[]
-                for index,(destination,condition,yield_frame) in enumerate(branches):
+                for index,(destination,condition,yield_update) in enumerate(branches):
                     branch=dict(edge,to=f'pc.{destination:04x}',when=condition)
-                    if yield_frame:
+                    if yield_update:
                         waiting=key+f'.branch.{index}.waiting'
                         branch['to']=waiting
-                        branch['commands']=[dict(type='wait',args=dict(ticks=1),**{'await':True})]
+                        # Retail 800aaab0..800aab00 runs the Gear VM only on
+                        # bone updates. A taken 70 branch yields one 30 Hz
+                        # update, independently of the 60 Hz presentation.
+                        branch['commands']=[dict(type='wait',args=dict(ticks=2),**{'await':True})]
                         nodes[waiting]=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',self.id]),to=f'pc.{destination:04x}')])
                     transitions.append(branch)
                     pending.append((destination,self.bank,wait_looping))
