@@ -322,7 +322,11 @@ class GearEventCompiler:
                 if pc+length>len(self.code):raise ValueError('Truncated Gear heading track.')
                 if not geometry:raise ValueError('A Gear heading track requires its battle geometry.')
                 if struct.unpack_from('<H',self.code,pc+2)[0]!=0x2040:raise ValueError('Untranslated Gear heading-track options.')
-                commands.append(dict(type='actor.face_actor',args=dict(actor=self.actor,target=self.target,ticks=arg*sample_ticks)))
+                # Original OP39 builds a persistent distance-dependent angular-rate
+                # track (US 0x800ae098, update 0x800a0d9c), not a timed lerp.
+                options=struct.unpack_from('<H',self.code,pc+2)[0]
+                rate=math.tau/4096*self.rig.ANIMATION_RATE
+                commands.append(dict(type='actor.face_actor',args=dict(actor=self.actor,target=self.target,rate=arg*rate,distance_rate=(options&255)*rate,distance_growth=(options>>8)*self.rig.ANIMATION_RATE/64,distance_bias=1/64)))
             elif op==0x41:
                 length=8
                 angles=struct.unpack_from('<3h',self.code,pc+2)
@@ -330,7 +334,7 @@ class GearEventCompiler:
                 commands.append(dict(type='actor.turn',args=dict(actor=self.actor,radians=angles[1]*math.tau/4096)))
             elif op==0x4f:
                 if not geometry or not arg:raise ValueError('Unresolved Gear destination velocity.')
-                commands.append(dict(type='actor.motion',args=dict(actor=self.actor,local=True,heading_offset=math.pi,ticks=arg*sample_ticks),args_from=dict(destination=resource+['anchor'])))
+                commands.append(dict(type='actor.motion',args=dict(actor=self.actor,local=True,heading_offset=getattr(self.rig,"model_yaw",math.pi),ticks=arg*sample_ticks),args_from=dict(destination=resource+['anchor'])))
             elif op==0x4a:
                 if arg==0xfb:
                     commands.append(dict(type='actor.position',args=dict(actor=self.actor,epsilon=1/64),args_from=dict(anchor=resource+['anchor'],radius=resource+['step'])))
@@ -389,7 +393,7 @@ class GearEventCompiler:
                 # its 180-degree basis conversion, so local motion needs the
                 # same basis while actor headings face their native target.
                 value=[vector[0]*factor,-vector[1]*factor,vector[2]*factor]
-                commands.append(dict(type='actor.motion',args=dict(actor=self.actor,local=True,heading_offset=math.pi,**{'velocity' if op==0x4b else 'acceleration':value})))
+                commands.append(dict(type='actor.motion',args=dict(actor=self.actor,local=True,heading_offset=getattr(self.rig,"model_yaw",math.pi),**{'velocity' if op==0x4b else 'acceleration':value})))
             elif op==0x14:
                 length=4
                 packed=struct.unpack_from('<H',self.code,pc+2)[0]

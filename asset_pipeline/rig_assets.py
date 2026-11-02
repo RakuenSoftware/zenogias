@@ -64,8 +64,9 @@ class RigAssetImporter(FieldAssetImporter):
         # the empty slot preceding the next resource, as in field pose tables.
         return [data[offset:next((end for end in offsets[index+1:] if end),len(data))] if offset else b'' for index,offset in enumerate(offsets)]
 
-    def __init__(self,disc,resource,*,model_data=None,animation_data=None,poses_only=False,auxiliary_data=None,animation_rate=30,presentation_rate=30):
+    def __init__(self,disc,resource,*,model_data=None,animation_data=None,poses_only=False,auxiliary_data=None,animation_rate=30,presentation_rate=30,model_yaw=math.pi):
         self.disc,self.resource = disc,resource
+        self.model_yaw = model_yaw
         if animation_rate not in (15,30):raise ValueError('Unsupported imported Gear playback cadence.')
         self.ANIMATION_RATE=animation_rate
         if presentation_rate not in (30,60):raise ValueError('Unsupported native presentation clock.')
@@ -152,8 +153,9 @@ class RigAssetImporter(FieldAssetImporter):
                 values = r if kind==0 else p
                 for axis in range(3):
                     if mode&(16<<axis):continue
-                    # Noah updateMechAnimSub3: s16 rotations add; translations assign.
-                    absolute = kind==1 and mode&15==0
+                    # US battle overlay 0x800a08cc..0934 assigns s16 rotations.
+                    # Noah currently adds here, which disagrees with the disc.
+                    absolute = mode&15==0
                     if mode&15==0:value=struct.unpack_from('<h',data,cursor)[0];cursor+=2
                     else:
                         value=struct.unpack_from('<b',data,cursor)[0];cursor+=1
@@ -191,7 +193,7 @@ class RigAssetImporter(FieldAssetImporter):
                     value=struct.unpack_from('<h',data,cursor)[0];cursor+=2
                 point.append(value*self.scale/64*(-1 if axis==1 else 1))
             deltas.append(point)
-        return dict(deltas=deltas,ticks_per_sample=getattr(self,'PRESENTATION_RATE',60)//getattr(self,'ANIMATION_RATE',30),loop=loop,heading_offset=math.pi)
+        return dict(deltas=deltas,ticks_per_sample=getattr(self,'PRESENTATION_RATE',60)//getattr(self,'ANIMATION_RATE',30),loop=loop,heading_offset=getattr(self,"model_yaw",math.pi))
 
     def animation(self,name,samples,visibility=None):
         duration = max(1,len(samples)-1)/self.ANIMATION_RATE
@@ -233,7 +235,7 @@ class RigAssetImporter(FieldAssetImporter):
                     material.update(alphaMode='MASK',alphaCutoff=0.5)
                     material['name'] = 'rig_texture_'+group['texture'].replace('-','_')
                 self.native['materials'].append(material)
-                primitives.append(dict(attributes=dict(POSITION=self.accessor(group['vertices'],'VEC3'),TEXCOORD_0=self.accessor(group['uv'],'VEC2'),COLOR_0=self.accessor(group['colors'],'VEC4')),material=len(self.native['materials'])-1,mode=4))
+                primitives.append(dict(attributes=dict(POSITION=self.accessor(group['vertices'],'VEC3'),NORMAL=self.accessor(group['normals'],'VEC3'),TEXCOORD_0=self.accessor(group['uv'],'VEC2'),COLOR_0=self.accessor(group['colors'],'VEC4')),material=len(self.native['materials'])-1,mode=4))
             self.native['meshes'].append(dict(primitives=primitives))
         animation = self.parts(self.data2[-2])
         poses = self.parts(animation[0])
@@ -241,7 +243,7 @@ class RigAssetImporter(FieldAssetImporter):
         _,_,flags,encoding = struct.unpack_from('<4H',pose)
         rotations,translations = struct.unpack_from('<2H',pose,12)
         if encoding!=1 or flags&3:raise ValueError('Gear base pose requires a complete uncompressed pose.')
-        self.native['nodes'] = [dict(name='Gear',scale=[self.scale]*3,rotation=[0,1,0,0],children=[])]
+        self.native['nodes'] = [dict(name='Gear',scale=[self.scale]*3,rotation=[0,math.sin(self.model_yaw/2),0,math.cos(self.model_yaw/2)],children=[])]
         cursor = 24
         links = []
         for offset in range(0,len(self.data1[2]),4):

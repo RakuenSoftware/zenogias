@@ -26,7 +26,7 @@ func _ready() -> void:
     # events then disable/enable it for their own cinematics.
     field.control_enabled = not battle
     var lighting: Dictionary = document.get("lighting",{})
-    if lighting.has("ambient"):field.present_command({"type":"environment.ambient","args":{"color":lighting.ambient}})
+    if lighting.has("ambient"):field.present_command({"type":"environment.ambient","args":{"color":lighting.ambient,"color_space":lighting.get("color_space","")}})
     for light: Dictionary in lighting.get("lights",[]):field.present_command({"type":"lighting.directional","args":light})
     if battle:
         field.present_command({"type":"camera.script","args":{"enabled":true}})
@@ -40,7 +40,7 @@ func _ready() -> void:
             var rig: Dictionary = XenogearsAssets.rig_content(combatant.rig)
             if rig.is_empty() or field.set_rig(actor,rig.scene)!=OK:TitleLoop.field_failed("Missing opening battle rig: "+combatant.rig);return
             field.present_command({"type":"rig.animation","args":{"actor":actor,"clips":rig.plans["0"].clips,"loop":true}})
-            field.present_command({"type":"actor.face","args":{"actor":actor,"radians":0.0 if actor=="0" else PI}})
+            field.present_command({"type":"actor.face_actor","args":{"actor":actor,"target":str(int(combatant.target))}})
         for character: Dictionary in document.get("characters",[]):
             var actor := str(int(character.id))
             var sprite_content: Dictionary = XenogearsAssets.character_content(character.asset)
@@ -63,6 +63,11 @@ func _ready() -> void:
         var shape: Dictionary = document.particle_shapes[name].duplicate(true)
         shape.texture = content.textures[shape.texture]
         field.particle_shapes[name] = shape
+    for emitter: Dictionary in document.get("ambient_particles",[]):
+        field.present_command({"type":"particles.reset","args":{"actor":emitter.actor,"attachment":emitter.actor}})
+        field.present_command({"type":"particles.bank","args":{"bank":0,"count":emitter.count,"values":[emitter.delay,emitter.emission_ticks]}})
+        field.present_command({"type":"particles.parameters","args":emitter})
+        field.present_command({"type":"particles.start","args":{"actor":emitter.actor}})
     field.command_completed.connect(TitleLoop.field_command_completed)
     # Retail field vertices already contain their lighting.
     for material: StandardMaterial3D in field.materials:material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -189,7 +194,7 @@ func present_command(command: Dictionary) -> Error:
             var identifier: String
             if command.type=="actor.character":
                 if int(args.asset) not in [0,2]:return ERR_UNAVAILABLE
-                identifier = "fei" if int(args.asset)==0 else "citan"
+                identifier = document.get("character_assets",{}).get(str(int(args.asset)),"fei" if int(args.asset)==0 else "citan")
             elif command.type=="actor.sprite":
                 identifier = "field-"+str(TitleLoop.field_id)+"-"+str(int(args.asset))
                 if int(args.get("variant",0))!=0:identifier += "-variant-"+str(int(args.variant))

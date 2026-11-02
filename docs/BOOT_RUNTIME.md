@@ -151,7 +151,8 @@ restarting their animation timelines.
 Battle programs already convert their source frame durations into a 60 Hz native
 timeline, which remains explicit; it must not be halved a second time. Gear poses
 retain their original samples at 30 Hz, including the opening battle. Source
-16-bit rotation samples are deltas, while 16-bit translation samples are absolute;
+16-bit rotation and translation samples are absolute (verified against the US
+battle overlay, where Noah currently disagrees about rotation samples);
 quaternion samples retain a continuous hemisphere across full-turn boundaries.
 Field sprite bytecode advances twice per 30 Hz field frame. Its 60 Hz animation
 clock is separate from 30 Hz field jump integration and 60 Hz battle sprite
@@ -369,15 +370,22 @@ geometry also supplies the original focal-dependent character near threshold;
 Fei stays clipped out of the painting close-up until the pullback reveals him.
 Converted field triangles declare front-face culling after the coordinate-system
 conversion, preserving the original one-sided walls and painting surfaces.
-Imported mesh primitives preserve their original
-semi-transparency mode, including additive arena smoke with depth writes disabled.
-The three cloud mesh materials now cycle the adjacent original atlas columns.
-Adjacent atlas frames blend on each native presentation tick instead of
-remaining frozen for eight ticks. This cadence and blending are reconstructed
-presentation, not a
-recovered original animation routine. `tests/validate_battle_smoke.gd` freezes the
-camera and meshes, checks changing rendered pixels, and verifies the loop returns
-to its starting image.
+Imported mesh primitives preserve their original semi-transparency modes.
+Arena smoke uses the shared native particle owner, with puffs derived locally
+from the disc cloud atlas. Puffs prewarm, rise, expand, fade and recycle. This
+presentation is reconstructed; it is not a recovered original effect routine.
+`tests/validate_battle_smoke.gd` freezes the camera and checks particle motion,
+expansion, opacity, recycling and changing rendered pixels on every source tick.
+The panoramic background draws before translucent geometry.
+
+Imported Gear meshes retain authored smooth normals and generated flat normals.
+Source light-matrix coefficients declare linear color space, preventing the
+native sRGB color conversion from dimming them a second time. Battle prefabs
+normalize their model axes before target-facing commands are applied. The
+original OP39 turns continuously toward a moving target at a distance-dependent
+angular rate rather than finishing a fixed-duration heading interpolation.
+The southern well fences retain their original height; their thin rail faces
+render from both sides in the native depth-buffer renderer.
 
 Gear movement and control checks:
 
@@ -437,6 +445,16 @@ It physically approaches and jumps into the well repeatedly, checks the blocked
 walking/NPC approaches, recovery, random reward attempts, all three one-time
 reward flags and the exhausted-well dialogue. Referenced equipment item counters
 above 511 are initialized and merged with saved inventory on scene changes.
-`validate_battle_smoke.gd` checks visible animation and both halves of a column at
-twelve camera angles against the real panorama. The panorama draws before
-translucent world geometry so its black regions cannot cover smoke.
+The opening world map installs source terrain, textures, landmark meshes,
+player sprites, spawn records, collision regions and location bounds. Shared
+engine flows show the location prompt and handle confirmed town entry. Walking
+uses the original movement table, where set entries permit movement. Mountain
+Path events and random battles remain unfinished; loading the map does not
+establish that the subsequent campaign is complete.
+
+```sh
+godot --headless --path . --script tests/validate_worldmap.gd
+```
+
+That check walks from the source spawn into the Lahan entry region, confirms the
+original entry 9 and checks inventory/gold preservation across the transition.

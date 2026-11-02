@@ -5,6 +5,9 @@ is also checked against the owned US loader at 0x801e7338..0x801e73a8.
 """
 import hashlib
 import json
+import math
+import numpy as np
+from PIL import Image
 from pathlib import Path
 import struct
 from .rig_assets import RigAssetImporter
@@ -19,7 +22,7 @@ class BattleAssetImporter(RigAssetImporter):
             definitions.append((f'battle-enemy{index}',enemy[model:],enemy[control:],auxiliary))
         # Bone poses use the retail 30 Hz sample clock inside the battle's
         # 60 Hz native event timeline. Do not compensate for PS1 slowdown here.
-        return {identifier:RigAssetImporter(self.disc,identifier,model_data=model,animation_data=control,poses_only=True,auxiliary_data={index:self.disc.file(self.disc.dirs[42]+index-2) for index in auxiliary},animation_rate=30,presentation_rate=60) for identifier,model,control,auxiliary in definitions}
+        return {identifier:RigAssetImporter(self.disc,identifier,model_data=model,animation_data=control,poses_only=True,auxiliary_data={index:self.disc.file(self.disc.dirs[42]+index-2) for index in auxiliary},animation_rate=30,presentation_rate=60,model_yaw=math.pi if identifier=="battle-weltall" else math.pi/2) for identifier,model,control,auxiliary in definitions}
 
     def event_context(self,rigs):
         actors={}
@@ -97,7 +100,7 @@ class BattleAssetImporter(RigAssetImporter):
                 position_slot = 0 if slot==0 else self.configuration[24+slot-3]&127
                 x,z = struct.unpack_from('<2h',self.config,0x100+position_slot*8+(0 if slot==0 else 4))
                 rig = 'battle-weltall' if slot==0 else f'battle-enemy{self.configuration[slot+5]&127}'
-                document['combatants'].append(dict(id=slot,rig=rig,position=[x/64,0,z/64]))
+                document['combatants'].append(dict(id=slot,rig=rig,position=[x/64,0,z/64],target=int(program['world']['rig_resources'][str(slot)]['target'])))
                 document['objects'].append(dict(id=slot,model=-1,position=[x/64,0,z/64],sprite=True))
             filename = f'battle-{self.field}-{self.battle}.json'
             raw = (json.dumps(document,separators=(',',':'))+'\n').encode()
@@ -130,6 +133,19 @@ class BattleAssetImporter(RigAssetImporter):
         geometry = self.model(self.data1[1])
         scale = struct.unpack_from('<h',self.parts(self.data1[3])[0],8)[0]/4096
         models,objects,variants = [],[],{}
+        smoke_emitters=[]
+        smoke_shapes={}
+        # Native smoke reconstruction uses puffs from the original cloud atlas.
+        # Rising, expanding, fading particles replace the rigid column cards;
+        # this is an audiovisual enhancement, not recovered PS1 effect code.
+        geometry_smoke=geometry['blocks'][0]['groups'][0]
+        cloud=self.textures[geometry_smoke['texture']].convert('RGBA').crop((8,102,52,144))
+        pixels=np.asarray(cloud).copy()
+        alpha=np.clip(pixels[:,:,:3].max(axis=2).astype(float)*4,0,255).astype(np.uint8)
+        pixels[:,:,:3]=72
+        pixels[:,:,3]=alpha
+        self.textures['smoke-puff']=Image.fromarray(pixels)
+        smoke_shapes['smoke']=dict(texture='smoke-puff',size=[1,1],offset=[0,0],filter='linear')
         for offset in range(0,len(self.data1[2]),4):
             model,parent = struct.unpack_from('<2h',self.data1[2],offset)
             if model==-2:break
@@ -142,18 +158,15 @@ class BattleAssetImporter(RigAssetImporter):
                 block = json.loads(json.dumps(geometry['blocks'][model]))
                 for group in block['groups']:
                     group['billboard'] = {1:'y',2:'full'}.get(mode,'none')
-                    # The retail smoke atlas contains four adjacent cloud
-                    # columns. Reconstructed flipbook playback uses those
-                    # original pixels; its eight-tick cadence is an explicit
-                    # presentation reconstruction, not recovered scene code. Adjacent
-                    # atlas frames blend at the native presentation rate.
-                    if model in (0,1,2) and mode==1:
-                        columns=2 if model==1 else 4
-                        group['uv_animation']=dict(offsets=[[i/columns,0] for i in range(columns)],ticks_per_frame=8,phase=model%columns,interpolation='linear')
                     group['unshaded'] = True
                     group['vertices'] = [[coordinate*scale for coordinate in vertex] for vertex in group['vertices']]
                 models.append(dict(blocks=[block]))
-            objects.append(dict(id=100+offset//4,model=variants[variant],position=[x/64,-y/64,z/64],rotation_radians=[0,0,0],sprite=False,depth_mode=mode))
+            identifier=100+offset//4
+            smoke=model in (0,1,2) and mode==1
+            objects.append(dict(id=identifier,model=-1 if smoke else variants[variant],position=[x/64,-y/64,z/64],rotation_radians=[0,0,0],sprite=smoke,depth_mode=mode))
+            if smoke:
+                height=max(v[1] for b in models[variants[variant]]['blocks'] for g in b['groups'] for v in g['vertices'])
+                smoke_emitters.append(dict(actor=str(identifier),shape='smoke',count=8,delay=0,emission_ticks=32767,start_delay=0,end_delay=160,prewarm=True,blend='mix',start_range=0.35,end_range=1.5,start_x=0,start_y=0.5,start_z=0,end_x=0,end_y=height,end_z=0,speed=height/160,width=1.5,height=1.5,width_delta=0.018,height_delta=0.018,alpha=0.7,fade_in=16,fade_out=64,random_rotation=True,rotation_speed=0.002))
         points = struct.unpack_from('<6h',self.config,0x47c)
         walkmeshes=[]
         vertices_offset,triangles_offset=struct.unpack_from('<2I',self.config,0x50c)
@@ -171,7 +184,7 @@ class BattleAssetImporter(RigAssetImporter):
                 if any(vertex<0 or vertex>=len(vertices) for vertex in (a,b,c)) or any(neighbour<-1 or neighbour>=count for neighbour in (n0,n1,n2)):raise ValueError('Invalid battle terrain connectivity.')
                 triangles.append(dict(vertices=[a,b,c],neighbours=[n0,n1,n2],flags=flags,walkable=True))
             walkmeshes.append(dict(vertices=vertices,triangles=triangles))
-        document = dict(schema=1,models=models,objects=objects,walkmeshes=walkmeshes,entries=[],textures={},camera=dict(target=[points[0]/64,-points[1]/64,points[2]/64],eye=[points[3]/64,-points[4]/64,points[5]/64]),source=dict(field=self.field,battle=self.battle,arena=self.arena,event=self.configuration[3],model_sha256=hashlib.sha256(self.raw_model).hexdigest(),configuration_sha256=hashlib.sha256(self.raw_config).hexdigest()))
+        document = dict(particle_shapes=smoke_shapes,ambient_particles=smoke_emitters,schema=1,models=models,objects=objects,walkmeshes=walkmeshes,entries=[],textures={},camera=dict(target=[points[0]/64,-points[1]/64,points[2]/64],eye=[points[3]/64,-points[4]/64,points[5]/64]),source=dict(field=self.field,battle=self.battle,arena=self.arena,event=self.configuration[3],model_sha256=hashlib.sha256(self.raw_model).hexdigest(),configuration_sha256=hashlib.sha256(self.raw_config).hexdigest()))
         document['background_layers'] = []
         # Retail loader 801e7580: six 40-byte environment descriptors.
         for index in range(6):

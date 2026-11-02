@@ -21,6 +21,18 @@ class GearEventsTests(unittest.TestCase):
         compiler.poses,compiler.extra = [bytes(pose)],None
         return compiler
 
+    def test_target_tracking_is_an_angular_rate_not_a_fixed_duration(self):
+        compiler=self.compiler(bytes.fromhex('39 10 40 20 02 00'))
+        compiler.rig.ANIMATION_RATE=30
+        compiler.context={'actors':{'4':{'position':{'x':0,'y':0,'z':0}},'5':{'position':{'x':1,'y':0,'z':0}}}}
+        compiler.target='5'
+        command=compiler.compile()['catalog'][0]['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command['type'],'actor.face_actor')
+        self.assertEqual(command['args']['target'],'5')
+        self.assertNotIn('ticks',command['args'])
+        self.assertAlmostEqual(command['args']['rate'],16*30*6.283185307179586/4096)
+        self.assertAlmostEqual(command['args']['distance_growth'],15)
+
     def test_pose_blend_and_wait_use_the_native_animation_barrier(self):
         program = self.compiler(bytes.fromhex('13 00 00 00 00 04 21 00 02 00')).compile()
         nodes = program['catalog'][0]['nodes']

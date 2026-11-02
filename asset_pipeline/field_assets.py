@@ -45,6 +45,8 @@ class FieldAssetImporter:
             assets.update(painting.install(destination,'special-60'))
             for resource in (0,29):assets.update(RigAssetImporter(disc,resource).install(destination))
             assets.update(BattleAssetImporter(disc,2,1).install(destination))
+            from .worldmap_assets import WorldMapAssetImporter
+            assets.update(WorldMapAssetImporter(disc).install(destination))
             programs = [compile_disc_field(disc,4)]+[compile_disc_field(disc,field,initial_progress=progress,party=disc.initial_campaign_state()['party'] if field in (2,14) else [0],reachable_only=True) for field,progress in [(2,3),(14,3),(14,7),(13,6),(13,7),(1,6),(1,7),(10,7),(11,7)]]
             for program in programs:
                 field,progress = program['source']['field'],program['source']['initial_progress']
@@ -245,11 +247,22 @@ class FieldAssetImporter:
                 gain=0.25 if blend_mode==3 else 1.0
                 color = [1, 1, 1, 1] if textured else [(command >> s & 255) / 255 for s in (0, 8, 16)] + [1]
                 color=[component*gain for component in color[:3]]+[color[3]]
-                group = groups.setdefault((texture,blend,opacity), dict(texture=texture,blend=blend,opacity=opacity,vertices=[], uv=[], colors=[],morphs=[[] for _ in morphs]))
+                group = groups.setdefault((texture,blend,opacity), dict(texture=texture,blend=blend,opacity=opacity,vertices=[], normals=[], uv=[], colors=[],morphs=[[] for _ in morphs]))
                 order = (0, 1, 2, 3, 2, 1) if quad else (0, 1, 2)
+                face = np.asarray([vertices[i] for i in indices[:3]],dtype=float)
+                normal = np.cross(face[1]-face[0],face[2]-face[0])
+                normal = normal/np.linalg.norm(normal) if np.linalg.norm(normal)>0 else np.array([0,1,0])
+                # Reflecting Y reverses winding; negate the source face normal
+                # to retain the native triangle's geometric front orientation.
+                flat_normal = [float(-normal[0]),float(normal[1]),float(-normal[2])]
                 for corner in order:
                     x, y, z = vertices[indices[corner]]
                     group['vertices'].append([x / 64, -y / 64, z / 64])
+                    if flags&0x10 and normals_offset!=vertices_offset:
+                        nx,ny,nz=struct.unpack_from('<3h',data,normals_offset+indices[corner]*8)
+                        length=math.sqrt(nx*nx+ny*ny+nz*nz)
+                        group['normals'].append([nx/length,-ny/length,nz/length] if length else flat_normal)
+                    else:group['normals'].append(flat_normal)
                     group['uv'].append([uv[corner][0] / 256, uv[corner][1] / 256])
                     group['colors'].append(color)
                     for shape,values in enumerate(morphs):group['morphs'][shape].append(values[indices[corner]])
@@ -317,10 +330,17 @@ class FieldAssetImporter:
         for model in models:
             for block in model['blocks']:
                 for group in block['groups']:group['cull']='front'
+        if self.field==1:
+            # The southern well fences contain open, thin rail faces. Keep
+            # both sides in the native depth-buffer renderer; changing their
+            # height would detach the posts from the authored terrain.
+            for model in (42,44):
+                for block in models[model]['blocks']:
+                    for group in block['groups']:group['cull']='none'
         document['presentation_hz'] = 30
         document['movement_classes'] = dict(player=4,actor=1)
         document['actor_speed'] = 1.171875
-        document['lighting'] = dict(ambient=[30/255]*3,lights=[dict(id='0',direction=[504/4096,4033/4096,-504/4096],color=[0.5]*3)])
+        document['lighting'] = dict(color_space='linear',ambient=[30/255]*3,lights=[dict(color_space='linear',id='0',direction=[504/4096,4033/4096,-504/4096],color=[0.5]*3)])
         # Original character-shadow UVs in the shared field TIM uploads.
         shadow = self.textures[self.texture(26|(2<<5),243*64+16)].crop((0,224,16,240))
         shadow.save(destination/'actor-shadow.png')

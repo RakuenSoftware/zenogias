@@ -1,0 +1,137 @@
+"""Install the opening world map as native WoL terrain and event flows.
+
+Format reference: Noah's MIT worldmap.cpp, worldmapWorldStreaming.cpp and
+worldmapPlayer.cpp. Disc coordinates, tiles, materials and exits stay private.
+"""
+import hashlib
+import json
+import math
+import struct
+from pathlib import Path
+import numpy as np
+from .field_assets import FieldAssetImporter
+from .character_assets import CharacterAssetImporter
+from .xenogears_disc import unpack
+
+
+class WorldMapAssetImporter(FieldAssetImporter):
+    def __init__(self,disc):
+        self.disc=disc
+        self.vram=[0]*(1024*512)
+        self.textures={}
+
+    def install(self,destination):
+        destination=Path(destination)
+        assets={}
+        directory=self.disc.dirs[0x24]
+        metadata=unpack(self.disc.file(directory+44-2))
+        for number in (46,45):
+            data=unpack(self.disc.file(directory+number-2))
+            count=struct.unpack_from('<I',data)[0]
+            for offset in struct.unpack_from(f'<{count}I',data,4):
+                magic,flags=struct.unpack_from('<2I',data,offset)
+                if magic!=16:raise ValueError('Invalid world map TIM.')
+                offset+=8
+                for palette in ([True,False] if flags&8 else [False]):
+                    size,x,y,width,height=struct.unpack_from('<I4H',data,offset)
+                    if size!=12+width*height*2 or x+width>1024 or y+height>512:raise ValueError('Invalid world map texture extent.')
+                    for row in range(height):self.vram[(y+row)*1024+x:(y+row)*1024+x+width]=struct.unpack_from(f'<{width}H',data,offset+12+row*width*2)
+                    offset+=size
+        self.texture_words=np.asarray(self.vram,dtype=np.uint16).reshape(512,1024)
+        terrain_sector,terrain_size=self.disc.entries[directory+52-2]
+        if terrain_size<256*2048:raise ValueError('Truncated world map terrain.')
+        vertices=[];triangles=[];groups={};vertex_ids={};edges={}
+        # Native half-plane material regions preserve the original collision
+        # partition inside each cell, independently of its visual diagonal.
+        origins=[(65535,0),(0,0),(32768,0),(32767,0),(65535,32768),(0,32768),(0,0),(65535,0),(65535,0),(0,0),(32768,0),(0,32768),(32767,0),(32768,0),(0,32768),(65535,32768)]
+        normals=[(3664,1832),(-3664,1832),(3664,-1832),(-3664,-1832),(1832,3664),(-1832,3664),(1832,-3664),(-1832,-3664),(2896,2896),(2896,2896),(4096,0),(0,-4096),(-2896,-2896),(2896,-2896),(-2896,2896),(2896,2896)]
+        # Retail overlay 0x80094060 indexes the movement table. Its 1 entries
+        # permit walking: the outer collision routine returns success when the
+        # inner edge test returns 0 (0x800951d8..0x80095218).
+        passable={0,3,4}
+        for chunk in range(256):
+            data=self.disc.read(terrain_sector+chunk,0x710)
+            chunk_x,chunk_z=chunk%16,chunk//16
+            for tile in range(4):
+                words=struct.unpack_from('<81I',data,tile*0x144)
+                tile_x,tile_z=tile%2,tile//2
+                for row in range(8):
+                    for col in range(8):
+                        word=words[row*9+col]
+                        page=(word>>8)&7
+                        status=128|((512+page*128)//64) if page<4 else 128|16|((384+(page-4)*128)//64)
+                        texture=self.texture(status,(480+bool(word&0x800))*64)
+                        group=groups.setdefault(texture,dict(texture=texture,vertices=[],uv=[],colors=[],cull='none',unshaded=True))
+                        u,v=(word>>12)&240,(word>>16)&240
+                        uv=[(u,v),(u+15,v),(u,v+15),(u+15,v+15)]
+                        mirror=(word>>13)&3
+                        if mirror&1:uv=[uv[1],uv[0],uv[3],uv[2]]
+                        if mirror&2:uv=[uv[2],uv[3],uv[0],uv[1]]
+                        points=[];ids=[]
+                        cell_x=chunk_x*2048+tile_x*1024+col*128
+                        cell_z=chunk_z*2048+tile_z*1024+row*128
+                        for dx,dz in ((0,0),(1,0),(0,1),(1,1)):
+                            height=words[(row+dz)*9+col+dx]&255
+                            if height&128:height-=256
+                            point=[(cell_x+dx*128)/64,-height/8,-(cell_z+dz*128)/64]
+                            points.append(point)
+                            key=tuple(point)
+                            if key not in vertex_ids:vertex_ids[key]=len(vertices);vertices.append(point)
+                            ids.append(vertex_ids[key])
+                        material=struct.unpack_from('<H',data,0x510+2*((tile_z*8+row)*16+tile_x*8+col))[0]
+                        low,high=(material>>4)&7,(material>>7)&7
+                        for order in (((0,3,2),(0,1,3)) if word&0x8000 else ((0,1,2),(1,3,2))):
+                            for corner in order:
+                                group['vertices'].append(points[corner]);group['uv'].append([uv[corner][0]/256,uv[corner][1]/256]);group['colors'].append([1,1,1,1])
+                            triangle=dict(vertices=[ids[c] for c in order],neighbours=[-1,-1,-1],walkable=True,source_material=material)
+                            if low==high:triangle['blocked_classes']=0 if low in passable else 4
+                            else:
+                                ox,oz=origins[material&15];nx,nz=normals[material&15]
+                                triangle['regions']=[dict(normal=[nx,-nz],origin=[cell_x/64+ox/32768,-cell_z/64-oz/32768],positive_blocked=0 if low in passable else 4,negative_blocked=0 if high in passable else 4)]
+                            index=len(triangles);triangles.append(triangle)
+                            for side in range(3):
+                                edge=tuple(sorted((triangle['vertices'][side],triangle['vertices'][(side+1)%3])))
+                                if edge in edges:
+                                    other,other_side=edges.pop(edge);triangles[other]['neighbours'][other_side]=index;triangle['neighbours'][side]=other
+                                else:edges[edge]=(index,side)
+        models=[dict(blocks=[dict(groups=list(groups.values()))])]
+        objects=[dict(id=0,model=0,position=[0,0,0],sprite=False),dict(id=1,model=-1,position=[0,0,0],sprite=True)]
+        # Town/mountain landmarks use the original model placements.
+        model_offset,model_end=struct.unpack_from('<2I',metadata,8)
+        landmarks=self.model(metadata[model_offset:model_end])
+        config=struct.unpack_from('<I',metadata,16)[0]
+        for index in range(struct.unpack_from('<H',metadata,config)[0]):
+            model,flags,x,y,z,rx,ry,rz=struct.unpack_from('<2H6h',metadata,config+2+index*16)
+            if index==4:continue  # Original initialization hides this model.
+            models.append(dict(blocks=[landmarks['blocks'][model]]))
+            for group in models[-1]['blocks'][0]['groups']:group['cull']='none';group['unshaded']=True
+            objects.append(dict(id=100+index,model=len(models)-1,position=[x/64,-y/64,z/64],rotation_radians=[-rx*math.tau/4096,ry*math.tau/4096,-rz*math.tau/4096],sprite=False))
+        table=struct.unpack_from('<I',metadata,4)[0]
+        cursor=table+struct.unpack_from('<I',metadata,table)[0]
+        entries=[dict(position=[0,0,0],layer=0,camera=0,facing=0)]
+        while struct.unpack_from('<h',metadata,cursor+2)[0]!=-1:
+            x,identifier,z,_=struct.unpack_from('<4h',metadata,cursor);cursor+=8
+            while len(entries)<=identifier:entries.append(dict(entries[0]))
+            entries[identifier]=dict(position=[x/64,0,-z/64],layer=0,camera=0,facing=0)
+        exit_group=table+struct.unpack_from('<I',metadata,table+4)[0]
+        cursor=table+struct.unpack_from('<I',metadata,exit_group)[0]
+        exits=[]
+        while struct.unpack_from('<h',metadata,cursor+8)[0]!=-1:
+            x,z,w,h,field,entry,mode,kind=struct.unpack_from('<8h',metadata,cursor);cursor+=16
+            exits.append(dict(x=x/64,z=-(z+h)/64,width=w/64,depth=h/64,field=field,entry=entry,mode=mode,kind=kind))
+        document=dict(schema=1,presentation_hz=30,models=models,objects=objects,walkmeshes=[dict(vertices=vertices,triangles=triangles)],entries=entries,textures={},character_assets={'0':'worldmap-fei'},movement_classes=dict(player=4),source=dict(worldmap=0,metadata_sha256=hashlib.sha256(metadata).hexdigest()),worldmap_exits=exits)
+        for name,image in self.textures.items():
+            filename='worldmap-0-'+name+'.png';image.save(destination/filename);key='graphics/worldmap.0.'+name;raw=(destination/filename).read_bytes();assets[key]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest());document['textures'][name]=key
+        assets.update(CharacterAssetImporter(self.disc.file(directory),motion_hz=60).install(destination,'worldmap-fei',(0,1)))
+        initial=self.disc.initial_campaign_state()
+        commands=[dict(type='actor.character',args=dict(actor='1',asset=0)),dict(type='camera.geometry',args=dict(distance=18,vertical_fov=45,azimuth=0,pitch=38)),dict(type='camera.follow',args=dict(actor='1')),dict(type='screen.fade',args=dict(direction='in',ticks=15))]
+        catalog=[dict(id='worldmap.init',start_action='field.enter',entry='done',enter_commands=commands,nodes={'done':dict(transitions=[dict(automatic=True,end='ready')])})]
+        for index,exit in enumerate(exits):
+            if exit['kind']!=0:raise ValueError('Untranslated opening world map exit type.')
+            inside={'all':[dict(path=['entities','1','position','x'],op='gte',value=exit['x']),dict(path=['entities','1','position','x'],op='lte',value=exit['x']+exit['width']),dict(path=['entities','1','position','z'],op='gte',value=exit['z']),dict(path=['entities','1','position','z'],op='lte',value=exit['z']+exit['depth'])]}
+            title='Lahan' if exit['field']==1 else 'Mountain Path' if exit['field']==15 else str(exit['field'])
+            catalog.append(dict(id='worldmap.exit.'+str(index),auto_start=True,repeatable=True,when=inside,entry='prompt',enter_commands=[dict(type='screen.prompt',args=dict(text=title,visible=True))],nodes={'prompt':dict(transitions=[dict(automatic=True,when={'not':inside},commands=[dict(type='screen.prompt',args=dict(visible=False))],end='left'),dict(automatic=True,when=dict(path=['input','buttons'],op='eq',value=32),commands=[dict(type='field.change',args=dict(field=exit['field'],entry=exit['entry']),**{'await':True})],to='depart')]),'depart':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending','worldmap.exit.'+str(index)]),end='departed')])}))
+        program=dict(schema=1,presentation_hz=30,catalog=catalog,actions={'field.enter':{},'field.tick':dict(effects=[dict(op='copy',path=['entities','1','position'],scope='facts',value_path=['positions','1'])]),'input.buttons':dict(effects=[dict(op='copy',path=['input','buttons'],scope='facts',value_path=['buttons'])])},world=dict(vars={'0':7,'2':1},party=[0],inventory={str(i):0 for i in range(512)},gold=initial['gold'],entities={'1':dict(enabled=True,position=dict(x=0,y=0,z=0))},requests={},input=dict(buttons=0)),source=dict(worldmap=0),configuration=dict(journal_lifecycle=False,batch_clock_completions=True),errors=[])
+        for key,filename,value in [('field.1024','worldmap-0.json',document),('field.1024.events','worldmap-0-events.json',program)]:
+            raw=(json.dumps(value,separators=(',',':'))+'\n').encode();(destination/filename).write_bytes(raw);assets[key]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=document['source'])
+        return assets

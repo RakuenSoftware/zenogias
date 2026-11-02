@@ -502,7 +502,7 @@ class FieldEventCompiler:
             elif op == 0xe5:
                 length = 17
                 command('environment.fog',dict(color=[immediate(i)/255 for i in (7,9,11)],near=immediate(13)/64,far=immediate(15)/64))
-                command('environment.ambient',dict(color=[immediate(i)/255 for i in (1,3,5)]))
+                command('environment.ambient',dict(color=[immediate(i)/255 for i in (1,3,5)],color_space='linear'))
             elif op == 0xfe and ex == 0x0c:
                 length = 14
                 # These six globals have no read references in the retail field
@@ -516,7 +516,7 @@ class FieldEventCompiler:
                 if row>2:raise ValueError(f'Invalid light matrix row at {pc:#x}')
                 values = [struct.unpack_from('<h',self.code,pc+i)[0]/4096 for i in (4,6,8)]
                 if ex==0x3d:values[1] = -values[1]
-                command('lighting.directional',dict(id=str(row),**{'direction' if ex==0x3d else 'color':values}))
+                command('lighting.directional',dict(id=str(row),**({'direction':values} if ex==0x3d else {'color':values,'color_space':'linear'})))
             elif op == 0xfe and ex == 0x04:
                 length = 4
                 command('actor.sprite_scale',dict(actor=str(self.actor),value=immediate(2)*2/4096))

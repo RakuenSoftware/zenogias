@@ -16,7 +16,7 @@ class RigAssetsTests(unittest.TestCase):
         np.testing.assert_allclose(np.frombuffer(importer.binary,dtype='<f4',count=3),[0,1/30,2/30])
         self.assertAlmostEqual(duration,2/30)
 
-    def test_rotation_deltas_and_escaped_translation_absolutes(self):
+    def test_s16_rotations_and_escaped_translations_are_absolute(self):
         header = bytearray(24)
         struct.pack_into('<4H',header,0,1,1,0,0)
         struct.pack_into('<2H',header,12,1,1)
@@ -26,7 +26,7 @@ class RigAssetsTests(unittest.TestCase):
         importer = RigAssetImporter.__new__(RigAssetImporter)
         samples = importer.keyframes(bytes(header)+descriptors+initial+stream,np.zeros((1,3),dtype=np.int32),np.zeros((1,3),dtype=np.int32),True)
         self.assertEqual(samples[0][0].tolist(),[[100,200,300]])
-        self.assertEqual(samples[1][0].tolist(),[[500,700,900]])
+        self.assertEqual(samples[1][0].tolist(),[[400,500,600]])
         self.assertEqual(samples[1][1].tolist(),[[6,16,5]])
 
     def test_full_turn_boundary_uses_the_nearby_quaternion_hemisphere(self):

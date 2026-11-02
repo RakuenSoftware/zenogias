@@ -1,5 +1,6 @@
 """Independent, synthetic expectations for disc-to-native conversion."""
 import struct
+import json
 import unittest
 import numpy as np
 from asset_pipeline.field_assets import FieldAssetImporter
@@ -20,6 +21,30 @@ class FieldAssetTests(unittest.TestCase):
             self.assertEqual(groups[0]['blend'],'opaque')
             self.assertEqual((groups[1]['blend'],groups[1]['opacity']),(blend,opacity))
             self.assertEqual(groups[1]['colors'][0],[gain,gain,gain,1])
+
+    def test_flat_and_authored_smooth_normals_survive_model_conversion(self):
+        data=bytearray(0xc0)
+        struct.pack_into('<I',data,0,1)
+        struct.pack_into('<4H4I',data,0x10,0,3,1,1,0x50,0x50,0x88,0xa0)
+        for i,point in enumerate([(0,0,0),(64,0,0),(0,0,64)]):struct.pack_into('<3h',data,0x50+i*8,*point)
+        struct.pack_into('<BBH4H',data,0x88,0,0,1,0,1,2,0)
+        struct.pack_into('<I',data,0xa0,0x20ffffff)
+        group=FieldAssetImporter.__new__(FieldAssetImporter).model(data)['blocks'][0]['groups'][0]
+        np.testing.assert_allclose(group['normals'],[[0,-1,0]]*3)
+        struct.pack_into('<H',data,0x10,0x10)
+        struct.pack_into('<I',data,0x1c,0x68)
+        for i in range(3):struct.pack_into('<3h',data,0x68+i*8,0,-4096,0)
+        group=FieldAssetImporter.__new__(FieldAssetImporter).model(data)['blocks'][0]['groups'][0]
+        np.testing.assert_allclose(group['normals'],[[0,1,0]]*3)
+
+    def test_degenerate_flat_face_still_exports_json_normals(self):
+        data=bytearray(0xa0)
+        struct.pack_into('<I',data,0,1)
+        struct.pack_into('<4H4I',data,0x10,0,3,1,1,0x50,0x50,0x70,0x90)
+        struct.pack_into('<BBH4H',data,0x70,0,0,1,0,1,2,0)
+        struct.pack_into('<I',data,0x90,0x20ffffff)
+        converted=FieldAssetImporter.__new__(FieldAssetImporter).model(data)
+        self.assertEqual(len(json.loads(json.dumps(converted))['blocks'][0]['groups'][0]['normals']),3)
 
     def test_indexed_palette_coordinates_and_transparent_black(self):
         importer = object.__new__(FieldAssetImporter)
