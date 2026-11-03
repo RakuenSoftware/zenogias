@@ -21,7 +21,7 @@ from asset_pipeline.rig_assets import RigAssetImporter
 
 def world():
     value=copy.deepcopy(BattleRulesCompiler.damage_application()['initial_world'])
-    value['battle_slots']={str(i):dict(filled=True,mounted=False,hidden=False,hp=40,max_hp=100,ep=20,max_ep=60,gear_hp=400,gear_max_hp=1000,gear_status7c=0,status7c=0,status88=0,status8a=0,fuel=40,max_fuel=90,row=0,member=i-3 if i>2 else i,special_accuracy=100) for i in range(11)}
+    value['battle_slots']={str(i):dict(filled=True,mounted=False,hidden=False,hp=40,max_hp=100,ep=20,max_ep=60,gear_hp=400,gear_max_hp=1000,gear_status7c=0,status7c=0,status88=0,status8a=0,status32=0,status34=0,status36=0,status38=0,status80=0,status84=0,status86=0,status8c=0,status8e=0,command_loadout=0,commands_enabled=0,commands_default=0,kill_tracker=0,fuel=40,max_fuel=90,row=0,member=i-3 if i>2 else i,special_accuracy=100) for i in range(11)}
     value['battle_formations']={str(i):dict(count=8,member_mask=255) for i in range(32)}
     value['random_seed']=0
     return value
@@ -195,7 +195,7 @@ def main():
         record=records[9*40:10*40];seed_after,damage=retail_drain(overlay,record,state,4,0)
         calculated=copy.deepcopy(state);calculated['random_seed']=seed_after;calculated['battle']['damage']=damage
         add('installed_mountain_drain',state,installed['catalog'],apply_reference(calculated))
-        assert installed['source']['pending_damage_kinds']==[0]
+        assert installed['source']['pending_damage_kinds']==[] and not installed['source']['pending_post_attack_rules'] and installed['source']['pending_counter_and_death_scripts']
     with tempfile.TemporaryDirectory(prefix='xeno-battle-rules-') as temporary:
         fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(cases))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(Path(__file__).resolve().parents[1]),'res://tests/validate_field_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=120)

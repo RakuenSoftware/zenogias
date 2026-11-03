@@ -1,5 +1,7 @@
 using Godot;
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using Wol.Engine.Events;
 using GDictionary = Godot.Collections.Dictionary;
 
@@ -11,15 +13,29 @@ public partial class ValidateFieldValues : Node
     {
         try
         {
-            GetNode<TitleLoop>("/root/TitleLoop").Paused = true; string path = "";
-            foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--cases=")) path = arg[8..];
-            var cases = Json.ParseString(FileAccess.GetFileAsString(path)).AsGodotArray();
+            GetNode<TitleLoop>("/root/TitleLoop").Paused = true; string path = ""; bool profile = false; long elapsedTicks = 0, maximumTicks = 0;
+            foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--cases=")) path = arg[8..]; else if (arg == "--profile") profile = true;
+            var parsed = Json.ParseString(FileAccess.GetFileAsString(path));
+            var fixture = parsed.VariantType == Variant.Type.Dictionary ? parsed.AsGodotDictionary() : new GDictionary();
+            var cases = fixture.Count == 0 ? parsed.AsGodotArray() : fixture["cases"].AsGodotArray();
+            var catalogs = fixture.GetValueOrDefault("catalogs", new GDictionary()).AsGodotDictionary();
+            var runtimes = new Dictionary<string, WorldEventRuntime>();
             foreach (var value in cases)
             {
-                var test = value.AsGodotDictionary(); var runtime = new WorldEventRuntime(test["catalog"].AsGodotArray(), new() { ["field.test"] = new GDictionary() }, configuration: test.GetValueOrDefault("configuration", new GDictionary()).AsGodotDictionary());
+                var test = value.AsGodotDictionary();
+                var catalog = test.ContainsKey("catalog_id") ? catalogs[test["catalog_id"]].AsGodotArray() : test["catalog"].AsGodotArray();
+                var configuration = test.GetValueOrDefault("configuration", new GDictionary()).AsGodotDictionary();
+                string identity = test.ContainsKey("catalog_id") ? test["catalog_id"].AsString() + "|" + Json.Stringify(configuration) : "";
+                if (!runtimes.TryGetValue(identity, out var runtime))
+                {
+                    runtime = new WorldEventRuntime(catalog, new() { ["field.test"] = new GDictionary() }, configuration: configuration);
+                    if (identity != "") runtimes[identity] = runtime;
+                }
                 if (runtime.Errors.Count > 0) throw new InvalidOperationException(string.Join("; ", runtime.Errors));
                 var initial = runtime.InitialState(test["world"].AsGodotDictionary()); string unchanged = Json.Stringify(initial);
+                long started = Stopwatch.GetTimestamp();
                 var result = runtime.Dispatch(initial, "field.test");
+                long ticks = Stopwatch.GetTimestamp() - started; elapsedTicks += ticks; maximumTicks = Math.Max(maximumTicks, ticks);
                 if (!result["ok"].AsBool()) throw new InvalidOperationException(test["name"].AsString() + ": " + result["error"].AsString());
                 var world=result["state"].AsGodotDictionary()["world"].AsGodotDictionary();
                 foreach (var assertion in test["expected"].AsGodotArray())
@@ -29,6 +45,7 @@ public partial class ValidateFieldValues : Node
                 }
                 if (Json.Stringify(initial) != unchanged) throw new InvalidOperationException("Field execution mutated caller state: " + test["name"]);
             }
+            if (profile) GD.Print($"XENO_RULES_TIMING cases={cases.Count} average_ms={elapsedTicks * 1000.0 / Stopwatch.Frequency / cases.Count:F3} max_ms={maximumTicks * 1000.0 / Stopwatch.Frequency:F3}");
             GD.Print($"XENO_FIELD_VALUES_PASS cases={cases.Count} live_party_slots=1 nonlethal_damage=1 recovery_all_characters=1 inventory=1"); GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }

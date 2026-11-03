@@ -541,9 +541,46 @@ the game. The converter verifies the US overlay hash before linking these rules.
 .venv/bin/python tests/validate_battle_rules.py --owned-disc
 ```
 
-Ordinary physical damage calculation, consumption/presentation of action plans,
-counter/death routines, ATB and player menus remain pending. The drain transaction
-is verified as a linked native component, not as a playable mountain encounter.
+Ordinary on-foot physical damage now has a native calculation graph checked
+against US `80094ee4` and its original hit/stat/element helper functions. It keeps
+full 15-bit RNG rolls (distinct from the enemy AI's low-byte draws), misses,
+guarded hits, buffs/debuffs, desperation, temporary stat breaks, weapon-element
+weakness/resistance/absorption, variance, minimum damage and the 9999 cap. Integer
+widths and division order are explicit. The owned-disc check covers all three
+common mountain physical strengths and Fei's seven source basic records across
+seed/status cases, plus the linked installer catalogue.
+
+The linker now includes the referenced mountain physical records alongside the
+drain and result-application graphs. Pass `party=[0]` to include Fei's basic AP
+attack records against this encounter's enemies. Learned deathblows and special
+commands are separate; other player characters have not been linked here yet.
+This handler accepts ordinary physical records without weapon-component or
+explicit element/break selectors. Gear participants and alternate class handlers
+4/7 leave the request unacknowledged, allowing the battle host to reject an
+unsupported request without applying an incorrect result. Live battle slots
+supply the canonical stat/status fields; this linker does not fabricate them.
+
+```sh
+.venv/bin/python tests/validate_physical_damage.py
+.venv/bin/python tests/validate_physical_damage.py --owned-disc
+```
+
+The linker additionally compiles the on-foot post-result handler `800946f4`.
+It retains conditional status-clearing rolls, damage/healing inversion, healing
+multipliers, copied-back damage, command restoration and the source exact-HP
+counter. Native receipts order calculation, post-result reactions and HP
+application; a calculation cannot restart while its post-result graph is running.
+The owned-disc check compares both stages and their final RNG state to the retail
+functions. Fixture catalogues are pooled and reused across cases to exercise the
+same immutable graph against changing battle states without duplicating it in
+fixture memory.
+
+`pending_post_attack_rules` is false for the linked records. Pre-hit counterattack
+selection, enemy counter/death scripts, action-plan consumption/presentation,
+ATB and player menus remain pending (`pending_counter_and_death_scripts` stays
+true). Ether-specific reactions and other special handlers remain outside this
+conversion. These are verified battle components, not a playable mountain
+encounter yet.
 
 The campaign remains incomplete beyond the installed opening/Lahan/world-map
 milestone. Mountain Path events and battles, remaining village interactions and

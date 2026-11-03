@@ -24,3 +24,25 @@ class BattleRulesTests(unittest.TestCase):
         self.assertEqual(flow['when'],dict(path=['battle','damage_request'],op='gt',value_path=['battle','damage_completed']))
         self.assertEqual(flow['on_end'],[dict(op='copy',path=['battle','damage_completed'],value_path=['battle','damage_request'])])
         self.assertEqual(len(package['initial_world']['battle']['damage']),11)
+
+    def test_nonbasic_physical_records_are_rejected(self):
+        base=bytearray(40);base[0x11]=20
+        for offset,value in ((10,1),(11,1),(0x10,128),(0x16,3),(0x1a,1),(0x1b,1),(0x22,1)):
+            record=base.copy();record[offset]=value
+            with self.subTest(offset=offset,value=value),self.assertRaises(ValueError):BattleRulesCompiler.physical(bytes(record),3,0,1)
+        with self.assertRaises(ValueError):BattleRulesCompiler.physical(bytes(base[:39]),3,0,1)
+        with self.assertRaises(ValueError):BattleRulesCompiler.physical(bytes(base),11,0,1)
+
+    def test_basic_damage_graph_uses_native_primitives(self):
+        record=bytearray(40);record[0x11]=20
+        flow=BattleRulesCompiler.physical(bytes(record),3,0,1)
+        self.assertEqual(flow['source']['stage'],'calculation')
+        self.assertFalse(any(edge.get('commands') for node in flow['nodes'].values() for edge in node['transitions']))
+        self.assertEqual(flow['on_end'][-1],dict(op='add',path=['battle','damage_request'],value=1))
+
+    def test_post_result_rejects_ether_and_invalid_records(self):
+        record=bytearray(40);record[0x16]=3
+        with self.assertRaises(ValueError):BattleRulesCompiler.post_attack(bytes(record[:39]),3,0,9)
+        with self.assertRaises(ValueError):BattleRulesCompiler.post_attack(bytes(record),11,0,9)
+        record[11]=1
+        with self.assertRaises(ValueError):BattleRulesCompiler.post_attack(bytes(record),3,0,9)

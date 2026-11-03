@@ -8,12 +8,12 @@ The game receives predicates and integer mutations, not a source-code VM.
 
 class BattleRulesCompiler:
     @classmethod
-    def from_disc(cls,disc,field,battle):
+    def from_disc(cls,disc,field,battle,*,party=()):
         """Link converted encounter decisions and implemented damage rules.
 
         The battle host supplies live battle_slots and battle_formations. This
-        catalogue remains gated from campaign entry until normal combat's other
-        damage calculations and presentation have been converted.
+        catalogue remains gated from campaign entry until normal combat's
+        post-hit reactions, action playback and player controls are connected.
         """
         import hashlib
         from .battle_assets import BattleAssetImporter
@@ -22,26 +22,50 @@ class BattleRulesCompiler:
         program=BattleAssetImporter(disc,field,battle).enemy_decisions()
         damage=cls.damage_application()
         program['initial_world'].update(damage['initial_world'])
-        program['initial_world']['battle'].update(attack_request=0,attack_completed=0,attack_actor=-1,attack_target=-1,attack_id=-1)
-        data=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[3])
+        program['initial_world']['battle'].update(attack_request=0,attack_completed=0,calculation_completed=0,attack_actor=-1,attack_target=-1,attack_id=-1)
+        banks=RigAssetImporter.parts(disc.file(disc.dirs[12]+1))
+        data=unpack(banks[3])
         if len(data)<11*40:raise ValueError('Truncated common enemy attack records.')
-        drains=[];pending=set()
+        drains=[];physicals=[];pending=set()
         for flow in list(program['catalog']):
             actor=flow['source']['slot']
             for attack_id in flow['source']['attack_ids']:
                 if attack_id>=11:raise ValueError('Unverified common enemy attack index.')
                 record=data[attack_id*40:(attack_id+1)*40]
-                if record[0x16]!=3:
-                    pending.add(record[0x16]);continue
-                for target in range(3):program['catalog'].append(cls.drain(record,actor,target,attack_id))
-                drains.append(dict(actor=actor,attack=attack_id))
-        if drains:
+                kind=record[0x16]
+                if kind not in (0,3):pending.add(kind);continue
+                compiler=cls.physical if kind==0 else cls.drain
+                for target in range(3):
+                    flow=compiler(record,actor,target,attack_id)
+                    flow['when']['all'][0]['value_path']=['battle','calculation_completed']
+                    flow['on_end']=[dict(op='copy',path=['battle','calculation_completed'],value_path=['battle','attack_request'])]
+                    program['catalog'] += [flow,cls.post_attack(record,actor,target,attack_id)]
+                (physicals if kind==0 else drains).append(dict(actor=actor,attack=attack_id))
+        if len(party)>3 or any(character!=0 for character in party):
+            raise ValueError('Only Fei basic player attacks are verified for this battle linker.')
+        player_hashes={}
+        targets=[flow['source']['slot'] for flow in program['catalog'] if flow['id'].startswith('battle.enemy.')]
+        for actor,character in enumerate(party):
+            player_data=unpack(banks[4+character])
+            if len(player_data)<7*40:raise ValueError('Truncated basic player attack records.')
+            player_hashes[str(character)]=hashlib.sha256(player_data).hexdigest()
+            # Source perApTable selects the first seven basic records. Later
+            # learned deathblows and special commands are not imported as basics.
+            for attack_id in range(7):
+                record=player_data[attack_id*40:(attack_id+1)*40]
+                for target in targets:
+                    flow=cls.physical(record,actor,target,attack_id)
+                    flow['when']['all'][0]['value_path']=['battle','calculation_completed']
+                    flow['on_end']=[dict(op='copy',path=['battle','calculation_completed'],value_path=['battle','attack_request'])]
+                    program['catalog'] += [flow,cls.post_attack(record,actor,target,attack_id)]
+                physicals.append(dict(actor=actor,attack=attack_id,character=character))
+        if drains or physicals:
             overlay=unpack(disc.file(disc.dirs[1]+14))
             digest=hashlib.sha256(overlay).hexdigest()
             if digest!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':raise ValueError('Unverified retail battle-rule implementation.')
             program['source']['handler_sha256']=digest
         program['catalog']+=damage['catalog']
-        program['source'].update(attack_data_sha256=hashlib.sha256(data).hexdigest(),drain_attacks=drains,pending_damage_kinds=sorted(pending))
+        program['source'].update(attack_data_sha256=hashlib.sha256(data).hexdigest(),drain_attacks=drains,physical_attacks=physicals,player_attack_data_sha256=player_hashes,pending_damage_kinds=sorted(pending),pending_post_attack_rules=False,pending_counter_and_death_scripts=True)
         return program
 
     @staticmethod
@@ -163,3 +187,176 @@ class BattleRulesCompiler:
                     when={'all':[dict(path=own+['attack_request'],op='gt',value_path=own+['attack_completed']),dict(path=own+['attack_actor'],value=attacker),dict(path=own+['attack_target'],value=target),dict(path=own+['attack_id'],value=attack_id)]},
                     on_end=[effect('copy',own+['attack_completed'],value_path=own+['attack_request']),effect('add',own+['damage_request'],value=1)],nodes=nodes,
                     source=dict(handler=0x80095d4c,result_kind=3,accuracy_mode=chance_mode,stat_selector=mode))
+
+    @staticmethod
+    def physical(attack,attacker,target,attack_id):
+        """Compile ordinary on-foot physical damage (US 80094ee4).
+
+        Basic records use physical offence/defence, no weapon-component selector
+        or explicit element/break payload. Live stat/status modifiers and weapon
+        elements are retained. Alternate class/weapon/ether handlers are separate
+        conversions; this is the calculation stage before post-hit reactions.
+        """
+        import struct
+        if len(attack)!=40 or attack[0x16]!=0 or not 0<=attacker<11 or not 0<=target<11:
+            raise ValueError('Invalid physical record or battle slot.')
+        flags=struct.unpack_from('<H',attack,10)[0]
+        if flags&~0x800 or any(attack[i] for i in (0x10,0x1a,0x1b,0x22)):
+            raise ValueError('Physical record requires another weapon, element or damage handler.')
+        own=['battle'];a=['battle_slots',str(attacker)];t=['battle_slots',str(target)];p=own+['physical'];nodes={};steps=[]
+        def set_(path,value):return dict(op='set',path=path,value=value)
+        def cp(path,source,**kwargs):return dict(op='copy',path=path,value_path=source,**kwargs)
+        def m(path,operator,value=None,value_path=None,bits=32,signed=True):
+            return dict(op='math',path=path,operator=operator,bits=bits,signed=signed,**(dict(value_path=value_path) if value_path is not None else dict(value=value)))
+        def edge(to=None,when=None,effects=()):
+            result=dict(automatic=True,effects=list(effects))
+            if when is not None:result['when']=when
+            if to is None:result['end']='complete'
+            else:result['to']=to
+            return result
+        def test(path,value,op='eq'):return dict(path=path,value=value,op=op)
+        def bit(path,value):return test(path,value,'mask')
+        def step(name,effects,when=None):steps.append((name,list(effects),when))
+        def modulo(path,denominator=None,denominator_path=None):
+            operand=dict(value_path=denominator_path) if denominator_path is not None else dict(value=denominator)
+            q=p+['quotient']
+            return [cp(q,path),m(q,'div',**operand),m(q,'mul',**operand),m(path,'sub',value_path=q)]
+        def roll(denominator=100,denominator_path=None):
+            path=p+['roll']
+            return [dict(op='random',path=path,maximum=32767,seed_path=['random_seed'])]+modulo(path,denominator,denominator_path)
+        hit=p+['hit'];off=p+['offence'];defence=p+['defence'];amount=p+['amount'];temp=p+['temp']
+        reset=[set_(own+['damage',str(i)],dict(type=-1,amount=0)) for i in range(11)]+[set_(p,{})]
+        for who,path in (('a',a),('t',t)):
+            for label,first,second in (('accuracy','status84','status86'),('power','status88','status8a'),('element','status8c','status8e')):
+                reset += [cp(p+[who+'.'+label],path+[first]),m(p+[who+'.'+label],'bit_or',value_path=path+[second])]
+        nodes['start']=dict(transitions=[edge('immune',effects=reset)])
+        nodes['immune']=dict(transitions=[edge(when=bit(t+['status34'],0x8000),effects=[set_(own+['damage',str(target),'type'],0)]),edge('hit.fast')])
+        nodes['hit.fast']=dict(transitions=[edge('offence',bit(p+['t.accuracy'],0x100),[set_(hit,3)]),edge('offence',{'any':[bit(t+['status7c'],0x2000),bit(t+['status80'],0x1000)]},[set_(hit,1)]),edge('hit.init')])
+        nodes['hit.init']=dict(transitions=[edge('hit.blind',effects=[set_(p+['hit_modifier'],0),set_(p+['avoid_modifier'],0),cp(p+['hit_difference'],a+['hit']),m(p+['hit_difference'],'add',struct.unpack_from('<b',attack,0x15)[0]),m(p+['hit_difference'],'sub',value_path=t+['evade'])])])
+        for name,path,mask,effects,following in (
+            ('hit.blind',a+['status7c'],0x400,[m(p+['hit_modifier'],'sub',50)],'hit.boost'),
+            ('hit.boost',p+['a.accuracy'],0x1000,[m(p+['hit_modifier'],'add',30)],'hit.avoid'),
+            ('hit.avoid',p+['t.accuracy'],0x800,[set_(p+['avoid_modifier'],50)],'hit.draw'),
+        ):
+            nodes[name]=dict(transitions=[edge(following,bit(path,mask),effects),edge(following)])
+        nodes['hit.draw']=dict(transitions=[edge('hit.guard',effects=roll()+[cp(p+['delta'],p+['roll']),m(p+['delta'],'sub',value_path=p+['hit_difference'],bits=16)])])
+        nodes['hit.guard']=dict(transitions=[edge('hit.guard.result',bit(t+['entity_flags'],1)),edge('hit.single.evade')])
+        nodes['hit.guard.result']=dict(transitions=[edge('offence',test(p+['roll'],94,'gt'),[set_(hit,1)]),edge('offence',effects=[set_(hit,2)])])
+        for name,mask,failure,following in (('hit.single.evade',0x20,3,'hit.single.guard'),('hit.single.guard',0x40,2,'hit.normal')):
+            nodes[name]=dict(transitions=[edge(name+'.result',bit(p+['t.accuracy'],mask)),edge(following)])
+            nodes[name+'.result']=dict(transitions=[edge('offence',test(p+['delta'],50,'lt'),[set_(hit,1)]),edge('offence',effects=[set_(hit,failure)])])
+        nodes['hit.normal']=dict(transitions=[edge('hit.normal.check',effects=[cp(p+['threshold'],p+['hit_modifier']),m(p+['threshold'],'sub',value_path=p+['avoid_modifier']),m(p+['threshold'],'add',90,bits=16)])])
+        nodes['hit.normal.check']=dict(transitions=[edge('hit.second',dict(path=p+['delta'],op='lt',value_path=p+['threshold'])),edge('offence',effects=[set_(hit,3)])])
+        nodes['hit.second']=dict(transitions=[edge('hit.second.check',effects=roll()+[cp(p+['delta'],p+['roll']),m(p+['delta'],'sub',value_path=p+['hit_difference'],bits=16),m(p+['threshold'],'sub',5,bits=16)])])
+        nodes['hit.second.check']=dict(transitions=[edge('offence',dict(path=p+['delta'],op='gte',value_path=p+['threshold']),[set_(hit,2)]),edge('offence',effects=[set_(hit,1)])])
+        step('offence',[set_(p+['factor'],4)])
+        step('offence.boost',[m(p+['factor'],'add',1)],bit(p+['a.accuracy'],0x2000))
+        step('offence.penalty',[m(p+['factor'],'sub',1)],bit(a+['status7c'],0x200))
+        step('offence.desperate',[cp(temp,a+['max_hp']),m(temp,'div',10),cp(p+['hp_ratio'],a+['hp']),m(p+['hp_ratio'],'div',value_path=temp),m(p+['factor'],'add',10),m(p+['factor'],'sub',value_path=p+['hp_ratio'])],bit(p+['a.accuracy'],0x400))
+        step('offence.base',[m(p+['factor'],'bit_and',255),cp(off,a+['attack']),m(off,'mul',value_path=p+['factor']),m(off,'div',4,bits=16,signed=False)])
+        if attacker<3:step('offence.class',[cp(temp,off),m(temp,'div',5),m(off,'add',value_path=temp,bits=16,signed=False)],test(a+['command_loadout'],10))
+        step('defence.base',[cp(defence,t+['defence'])])
+        step('defence.boost',[m(defence,'mul',3),m(defence,'div',2)],bit(p+['t.accuracy'],0x100))
+        step('defence.armour',[m(defence,'add',value_path=t+['armour'],bits=16,signed=False),set_(p+['party_dead'],0)])
+        for i in range(3):step(f'defence.dead.{i}',[m(p+['party_dead'],'add',1)],bit(['battle_slots',str(i),'status7c'],0x8000))
+        dead=dict(path=p+['party_dead'],op='gt',value=0)
+        step('defence.trait4',[set_(temp,4),m(temp,'sub',value_path=p+['party_dead']),m(defence,'mul',value_path=temp),m(defence,'div',4,bits=16,signed=False)],{'all':[dead,bit(t+['status32'],4)]})
+        for flag in (2,1):
+            step(f'defence.trait{flag}',[cp(temp,p+['party_dead']),m(temp,'add',2),m(defence,'mul',value_path=temp),m(defence,'div',2,bits=16,signed=False)],{'all':[dead,bit(t+['status32'],flag)]})
+        for name,value,path in (('attack',off,p+['a.power']),('defence',defence,p+['t.power'])):
+            for mask,operator,divisor in ((8 if name=='attack' else 4,'add',5),(2 if name=='attack' else 1,'add',10),(4 if name=='attack' else 8,'sub',5),(1 if name=='attack' else 2,'sub',10)):
+                step(f'{name}.buff.{mask}',[cp(temp,value),m(temp,'div',divisor),m(value,operator,value_path=temp,bits=16,signed=False)],bit(path,mask))
+        step('defence.break',[cp(temp,defence),m(temp,'div',4),m(defence,'sub',value_path=temp,bits=16,signed=False),m(t+['status80'],'bit_and',0xffbf,bits=16,signed=False)],bit(t+['status80'],0x40))
+        step('offence.break',[cp(temp,off),m(temp,'div',4),m(off,'sub',value_path=temp,bits=16,signed=False),m(a+['status80'],'bit_and',0xff7f,bits=16,signed=False)],bit(a+['status80'],0x80))
+        # A basic record has no explicit element; an equipped element comes
+        # from the live weapon flags. Preserve weakness/resistance ordering.
+        element=p+['element'];resistance=p+['resistance'];factor=p+['element_factor']
+        step('element.init',[cp(element,p+['a.element']),m(element,'shift_right',12),cp(resistance,p+['t.element']),m(resistance,'shift_right',8),m(resistance,'bit_and',15),cp(temp,t+['status38']),m(temp,'bit_and',value_path=element),m(temp,'bit_and',63),set_(factor,10)])
+        step('element.weak',[set_(factor,15)],test(temp,0,'ne'))
+        step('element.weak.extra',[set_(factor,18)],{'all':[test(temp,0,'ne'),bit(t+['status38'],0x40)]})
+        step('element.weak.weapon',[m(factor,'add',2)],test(temp,0,'ne'))
+        step('element.match',[cp(temp,resistance),m(temp,'bit_and',value_path=element)])
+        match={'all':[test(temp,0,'ne'),bit(p+['t.element'],2)]}
+        step('element.resist',[m(factor,'sub',3)],match)
+        step('element.resist.extra',[m(factor,'sub',3)],{'all':[match,bit(p+['t.element'],4)]})
+        step('element.absorb',[set_(hit,4)],{'all':[match,bit(p+['t.element'],8)]})
+        for el,opposite in ((2,1),(1,2),(4,8),(8,4)):
+            step(f'element.opposite.{el}',[m(factor,'add',3)],{'all':[test(element,el),bit(resistance,opposite)]})
+        step('element.minimum',[set_(factor,1)],test(factor,1,'lt'))
+        step('element.apply',[m(off,'mul',value_path=factor),m(off,'div',10,bits=16,signed=False)])
+        for label,value,path in (('offence',off,a),('defence',defence,t)):
+            step(label+'.trait16',[cp(temp,value),m(temp,'div',5),m(value,'add',value_path=temp,bits=16,signed=False)],bit(path+['status32'],16))
+        step('damage.base',[cp(amount,off),m(amount,'mul',4),cp(temp,defence),m(temp,'mul',3),m(amount,'sub',value_path=temp),m(amount,'mul',attack[0x11]),m(amount,'div',20)])
+        for index,(name,effects,condition) in enumerate(steps):
+            following=steps[index+1][0] if index+1<len(steps) else 'variance'
+            nodes[name]=dict(transitions=[edge(following,condition,effects)]+([edge(following)] if condition is not None else []))
+        nodes['variance']=dict(transitions=[edge('result',test(amount,1,'lt'),[set_(amount,0)]),edge('variance.small',test(amount,10,'lt')),edge('variance.large')])
+        nodes['variance.small']=dict(transitions=[edge('result',effects=roll(2)+[m(amount,'add',value_path=p+['roll'])])])
+        nodes['variance.large']=dict(transitions=[edge('result',effects=[cp(p+['spread'],amount),m(p+['spread'],'div',10),m(p+['spread'],'add',2)]+roll(denominator_path=p+['spread'])+[m(amount,'add',value_path=p+['roll'])])])
+        result=own+['damage',str(target)]
+        nodes['result']=dict(transitions=[edge('result.full',test(hit,1)),edge('result.cap',test(hit,2),[m(amount,'div',2),set_(result+['type'],5)]),edge('result.cap',test(hit,3),[set_(amount,0),set_(result+['type'],4)]),edge('result.cap',test(hit,4),[set_(result+['type'],2)])])
+        nodes['result.full']=dict(transitions=[edge('result.cap',test(amount,1,'lt'),[set_(amount,1),set_(result+['type'],0)]),edge('result.cap',effects=[set_(result+['type'],0)])])
+        nodes['result.cap']=dict(transitions=[edge(effects=[cp(result+['amount'],amount)],when=test(amount,9999,'lte')),edge(effects=[set_(result+['amount'],9999)])])
+        return dict(id=f'battle.rules.physical.{attacker}.{target}.{attack_id}',auto_start=True,repeatable=True,journal_transitions=False,entry='start',
+                    when={'all':[dict(path=own+['attack_request'],op='gt',value_path=own+['attack_completed']),test(own+['attack_actor'],attacker),test(own+['attack_target'],target),test(own+['attack_id'],attack_id),test(a+['mounted'],False),test(t+['mounted'],False),test(a+['command_loadout'],4,'ne'),test(a+['command_loadout'],7,'ne')]},
+                    on_end=[cp(own+['attack_completed'],own+['attack_request']),dict(op='add',path=own+['damage_request'],value=1)],nodes=nodes,
+                    source=dict(handler=0x80094ee4,result_kind=0,stage='calculation',on_foot=True,unsupported_command_loadouts=[4,7]))
+
+    @staticmethod
+    def post_attack(attack,attacker,target,attack_id):
+        """Native on-foot post-result reactions, retail US 800946f4.
+
+        Counterattack selection and enemy counter/death scripts are separate
+        stages. Explicit ether-result conversions require their own handler.
+        """
+        import struct
+        if len(attack)!=40 or struct.unpack_from('<H',attack,10)[0]&0x100 or not 0<=attacker<11 or not 0<=target<11:
+            raise ValueError('Unverified post-attack record or participant.')
+        own=['battle'];a=['battle_slots',str(attacker)];t=['battle_slots',str(target)];r=own+['damage',str(target)];scratch=own+['post'];nodes={};steps=[]
+        def st(path,value):return dict(op='set',path=path,value=value)
+        def cp(path,source):return dict(op='copy',path=path,value_path=source)
+        def m(path,operator,value=None,value_path=None,bits=32):return dict(op='math',path=path,operator=operator,bits=bits,signed=False,**(dict(value_path=value_path) if value_path is not None else dict(value=value)))
+        def edge(to=None,when=None,effects=()):
+            result=dict(automatic=True,effects=list(effects))
+            if when is not None:result['when']=when
+            if to is None:result['end']='complete'
+            else:result['to']=to
+            return result
+        def test(path,value,op='eq'):return dict(path=path,value=value,op=op)
+        def bit(path,mask):return test(path,mask,'mask')
+        def step(name,effects,when=None):steps.append((name,list(effects),when))
+        def roll():
+            path=scratch+['roll'];q=scratch+['quotient']
+            return [dict(op='random',path=path,maximum=32767,seed_path=['random_seed']),cp(q,path),m(q,'div',100),m(q,'mul',100),m(path,'sub',value_path=q)]
+        nodes['start']=dict(transitions=[edge('damage',test(r+['type'],0),[st(scratch,{})]),edge('polarity')])
+        step('damage',[])
+        if attacker<3:
+            step('tracker',[cp(scratch+['tracker'],a+['kill_tracker']),m(scratch+['tracker'],'add',1,bits=16)],dict(path=r+['amount'],value_path=t+['hp']))
+            step('tracker.store',[cp(a+['kill_tracker'],scratch+['tracker'])],{'all':[dict(path=r+['amount'],value_path=t+['hp']),test(scratch+['tracker'],65000,'lte')]})
+        step('wake',[m(t+['status80'],'bit_and',0xefff,bits=16)])
+        # These conditional rolls are emitted as graph branches to retain the
+        # original draw count. They are not per-frame presentation randomness.
+        step('status.roll',roll(),bit(t+['status80'],0x2000))
+        step('status.clear',[m(t+['status80'],'bit_and',0xdfff,bits=16)],{'all':[bit(t+['status80'],0x2000),test(scratch+['roll'],70,'lt')]})
+        step('trait.roll',roll()+[st(scratch+['threshold'],60)],bit(t+['status32'],0x80))
+        step('trait.threshold',[st(scratch+['threshold'],80)],{'all':[bit(t+['status32'],0x80),test(t+['command_loadout'],0)]})
+        step('trait.half',[cp(scratch+['half'],r+['amount']),m(scratch+['half'],'div',2)],bit(t+['status32'],0x80))
+        nodes['trait.adjust']=dict(transitions=[edge('reflection',{'all':[bit(t+['status32'],0x80),dict(path=scratch+['roll'],op='lt',value_path=scratch+['threshold'])]},[cp(r+['amount'],scratch+['half'])]),edge('reflection',bit(t+['status32'],0x80),[m(r+['amount'],'add',value_path=scratch+['half'])]),edge('reflection')])
+        # Link the sequential portion into the conditional trait adjustment.
+        for i,(name,effects,condition) in enumerate(steps):
+            following=steps[i+1][0] if i+1<len(steps) else 'trait.adjust'
+            nodes[name]=dict(transitions=[edge(following,condition,effects)]+([edge(following)] if condition is not None else []))
+        steps=[]
+        step('reflection',[st(own+['damage',str(attacker),'type'],0),cp(own+['damage',str(attacker),'amount'],r+['amount'])],bit(t+['status32'],0x20))
+        if attacker<3 and attacker!=target:
+            step('commands.restore',[m(t+['status7c'],'bit_and',0xfffd,bits=16),cp(t+['commands_enabled'],t+['commands_default'])],bit(t+['status7c'],2))
+        step('formation.status',[m(['battle_slots',str(i),'status80'],'bit_and',0xffdf,bits=16) for i in range(3,11)],{'all':[test(t+['command_loadout'],3),dict(path=t+['hp'],op='lte',value_path=r+['amount'])]})
+        for i,(name,effects,condition) in enumerate(steps):
+            following=steps[i+1][0] if i+1<len(steps) else 'polarity'
+            nodes[name]=dict(transitions=[edge(following,condition,effects)]+([edge(following)] if condition is not None else []))
+        nodes['polarity']=dict(transitions=[edge('healing.multiplier',{'all':[bit(t+['status36'],0x8000),test(r+['type'],2)]},[st(r+['type'],0)]),edge('healing.multiplier',{'all':[bit(t+['status36'],0x8000),{'any':[test(r+['type'],0),test(r+['type'],5)]}]},[st(r+['type'],2)]),edge('healing.multiplier')])
+        nodes['healing.multiplier']=dict(transitions=[edge('ep.immunity',{'all':[bit(t+['status86'],0x80),test(r+['type'],2)]},[m(r+['amount'],'mul',2)]),edge('ep.immunity')])
+        nodes['ep.immunity']=dict(transitions=[edge(when={'all':[bit(t+['status8a'],0x200),test(r+['type'],1)]},effects=[st(r+['amount'],0)]),edge()])
+        return dict(id=f'battle.rules.post.{attacker}.{target}.{attack_id}',auto_start=True,repeatable=True,journal_transitions=False,entry='start',nodes=nodes,
+                    when={'all':[dict(path=own+['calculation_completed'],op='gt',value_path=own+['attack_completed']),test(own+['attack_actor'],attacker),test(own+['attack_target'],target),test(own+['attack_id'],attack_id)]},
+                    on_end=[cp(own+['attack_completed'],own+['calculation_completed']),dict(op='add',path=own+['damage_request'],value=1)],source=dict(handler=0x800946f4,on_foot=True))

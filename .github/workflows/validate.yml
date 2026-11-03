@@ -71,3 +71,6 @@ jobs:
       - name: Check native combat damage and drain rules without retail content
         if: steps.engine.outputs.available == 'true'
         run: GODOT_BIN="$GODOT_DOTNET" python tests/validate_battle_rules.py
+      - name: Check native physical attacks without retail content
+        if: steps.engine.outputs.available == 'true'
+        run: GODOT_BIN="$GODOT_DOTNET" python tests/validate_physical_damage.py
