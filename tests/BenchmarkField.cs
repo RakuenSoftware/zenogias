@@ -23,6 +23,7 @@ public partial class BenchmarkField : Node
             {
                 if (loop.Failure != "" || Time.GetTicksUsec() > deadline) throw new InvalidOperationException("Benchmark initialization failed: " + loop.Failure); if (IsInstanceValid(loop.FieldView)) loop.FieldView!.Field.AdvanceDialogue(); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
+            RenderingServer.ViewportSetMeasureRenderTime(GetViewport().GetViewportRid(),true);
             loop.Runtime!.Diagnostics = new() { ["enabled"] = true }; var samples = new List<double>(); var jobs = new List<double>(); ulong last = Time.GetTicksUsec(); deadline = last+90000000; int firstClock = loop.State["world"].AsGodotDictionary()["_event_clock"].AsInt32(); int lastClock = firstClock; ulong measuredStart = last; int measuredClock = firstClock;
             while (Time.GetTicksUsec() < deadline && loop.State["world"].AsGodotDictionary()["_event_clock"].AsInt32()-firstClock < ticks)
             {

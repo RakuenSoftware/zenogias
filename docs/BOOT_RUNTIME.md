@@ -290,6 +290,8 @@ dotnet build
 godot-dotnet --headless --path . res://tests/validate_clocks.tscn
 godot-dotnet --headless --path . res://tests/validate_frontend.tscn
 godot-dotnet --headless --path . res://tests/validate_opening.tscn
+godot-dotnet --headless --path . res://tests/validate_painting.tscn
+godot-dotnet --headless --path . res://tests/validate_interiors.tscn
 godot-dotnet --headless --path . res://tests/validate_well.tscn
 godot-dotnet --headless --path . res://tests/validate_worldmap.tscn
 ```
@@ -300,6 +302,11 @@ exact receipts across 30/60/120/240 callback cadences.
 The opening check presses the real New Game menu button and follows the actual
 prologue, Gear battle, painting, stairs and house exit into playable Lahan. It
 checks the dream party, Citan's sprite, citizen grounding and dialogue bounds.
+The separate painting check verifies the close-up hides Fei until the pullback,
+bounded camera turns and stable idle framing. The interior check invokes original
+doors, conversations and secondary events for fields10/11, then checks their
+authored village return entrances; it does not establish physical path coverage
+for every room.
 The well check physically jumps through the rim and repeats the recovery script
 until all three one-time rewards and exhausted dialogue occur. It also checks
 NPC exclusion, the bucket margin and eight boulder approaches at 30/60/120/240
@@ -360,3 +367,9 @@ Run these from the independent engine project, which builds their managed hosts.
 The campaign remains incomplete beyond the installed opening/Lahan/world-map
 milestone. Mountain Path events and battles, remaining village interactions and
 later progression still require chronological implementation and verification.
+
+The game runs authored ticks independently from monitor refresh. Under heavy CPU
+load the event worker can still exceed its source-tick budget; a roughly 60 FPS
+renderer does not guarantee a real-time logical clock. Further event CPU work is
+tracked separately from the completed C# language migration and functional route
+checks.

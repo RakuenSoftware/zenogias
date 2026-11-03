@@ -117,6 +117,15 @@ public partial class TitleLoop : Node
         }
         AudioServer.AddBusEffect(0, SoundWidth); ApplyAudio();
     }
+    public override void _ExitTree()
+    {
+        Paused = true;
+        if (Runtime?.ClockTask != null)
+        {
+            Runtime.ClockTask.GetAwaiter().GetResult();
+            using var completed = Runtime.AdvanceTicks(new(), background: true);
+        }
+    }
     public void Start()
     {
         if (State.Count > 0 || _assets.Failure != "") return; SceneTickHz = _assets.EventProgram.GetValueOrDefault("presentation_hz", 60).AsInt32(); SceneTickAccumulator = 0; Audio.PresentationHz = SceneTickHz;
@@ -127,7 +136,7 @@ public partial class TitleLoop : Node
     }
     public override void _PhysicsProcess(double delta)
     {
-        if (State.Count == 0 || Paused || Failure != "") return; SceneTickAccumulator += delta * SceneTickHz; var runtime = Runtime!; var metrics = runtime.Diagnostics; GDictionary result; long fieldStarted, eventsStarted; bool completedWorker = runtime.ClockTask != null;
+        if (Paused || Failure != "" || State.Count == 0) return; SceneTickAccumulator += delta * SceneTickHz; var runtime = Runtime!; var metrics = runtime.Diagnostics; GDictionary result; long fieldStarted, eventsStarted; bool completedWorker = runtime.ClockTask != null;
         if (runtime.ClockTask != null)
         {
             result = runtime.AdvanceTicks(new(), background: true); if (result.GetValueOrDefault("pending", false).AsBool()) { result.Dispose(); return; }
