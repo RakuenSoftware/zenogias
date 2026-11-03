@@ -121,6 +121,8 @@ public partial class XenogearsAssets : Node
     }
     public GDictionary FieldContent(Variant id)
     {
+        // Reuse decoded poses within a field without retaining prior regions.
+        _characterImages.Clear();
         string key = id.VariantType == Variant.Type.String ? id.AsString() : "field." + id.AsInt32(); string path = ResolvedAssets.GetValueOrDefault(key, "").AsString(); if (path == "") return new();
         var parsed = Json.ParseString(FileAccess.GetFileAsString(path)); if (parsed.VariantType != Variant.Type.Dictionary) return new(); var document = parsed.AsGodotDictionary();
         if (document.GetValueOrDefault("schema").AsInt32() != 1 || document.GetValueOrDefault("textures").VariantType != Variant.Type.Dictionary) return new();
@@ -153,19 +155,19 @@ public partial class XenogearsAssets : Node
                 // Scale2x operates on the user's decoded pixels. Community
                 // images above the authored size bypass the built-in filter.
                 image.Convert(Image.Format.Rgba8); int width = image.GetWidth(), height = image.GetHeight();
-                var source = MemoryMarshal.Cast<byte, uint>(image.GetData()); var bytes = new byte[checked(width*height*16)]; var output = MemoryMarshal.Cast<byte, uint>(bytes.AsSpan()); int stride = width*2;
+                var source = MemoryMarshal.Cast<byte, uint>(image.GetData()); var bytes = new byte[checked(width * height * 16)]; var output = MemoryMarshal.Cast<byte, uint>(bytes.AsSpan()); int stride = width * 2;
                 for (int y = 0; y < height; y++) for (int x = 0; x < width; x++)
                 {
-                    uint center = source[y*width+x], above = source[Math.Max(0,y-1)*width+x], below = source[Math.Min(height-1,y+1)*width+x];
-                    uint left = source[y*width+Math.Max(0,x-1)], right = source[y*width+Math.Min(width-1,x+1)]; int index = y*2*stride+x*2;
-                    output[index] = output[index+1] = output[index+stride] = output[index+stride+1] = center;
+                    uint center = source[y * width + x], above = source[Math.Max(0, y - 1) * width + x], below = source[Math.Min(height - 1, y + 1) * width + x];
+                    uint left = source[y * width + Math.Max(0, x - 1)], right = source[y * width + Math.Min(width - 1, x + 1)]; int index = y * 2 * stride + x * 2;
+                    output[index] = output[index + 1] = output[index + stride] = output[index + stride + 1] = center;
                     if (above != below && left != right)
                     {
-                        if (left == above) output[index] = left; if (above == right) output[index+1] = right;
-                        if (left == below) output[index+stride] = left; if (below == right) output[index+stride+1] = right;
+                        if (left == above) output[index] = left; if (above == right) output[index + 1] = right;
+                        if (left == below) output[index + stride] = left; if (below == right) output[index + stride + 1] = right;
                     }
                 }
-                using var enhanced = Image.CreateFromData(width*2,height*2,false,Image.Format.Rgba8,bytes); texture = ImageTexture.CreateFromImage(enhanced);
+                using var enhanced = Image.CreateFromData(width * 2, height * 2, false, Image.Format.Rgba8, bytes); texture = ImageTexture.CreateFromImage(enhanced);
             }
             else texture = ImageTexture.CreateFromImage(image);
             _characterImages[cacheKey] = texture; images[key] = texture;
@@ -192,7 +194,8 @@ public partial class XenogearsAssets : Node
         using var document = new GltfDocument(); using var gltf = new GltfState(); if (document.AppendFromBuffer(FileAccess.GetFileAsBytes(path), "", gltf) != Error.Ok) return new(); var scene = document.GenerateScene(gltf); if (scene == null) return new(); var textures = new GDictionary();
         foreach (var pair in definition.GetValueOrDefault("materials", new GDictionary()).AsGodotDictionary())
         {
-            string texturePath = ResolvedAssets.GetValueOrDefault(pair.Value, "").AsString(); using var image = new Image(); if (texturePath == "" || image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok) { scene.Free(); return new(); } image.GenerateMipmaps(); textures[pair.Key] = ImageTexture.CreateFromImage(image);
+            string texturePath = ResolvedAssets.GetValueOrDefault(pair.Value, "").AsString(); using var image = new Image(); if (texturePath == "" || image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok) { scene.Free(); return new(); }
+            image.GenerateMipmaps(); textures[pair.Key] = ImageTexture.CreateFromImage(image);
         }
         foreach (var child in scene.FindChildren("*", "MeshInstance3D", true, false))
         {

@@ -44,6 +44,47 @@ godot-dotnet --headless --editor --import --path . --quit
 godot-dotnet --path .
 ```
 
+## Character sprite enhancement
+
+The Xenogears Settings dialog includes **Enhanced sprites**. It applies Scale2x
+to native-sized character images in memory, without modifying the installed
+files. Disable it for unfiltered source pixels. Higher-resolution content-pack
+images bypass this filter. The shared renderer retains the authored sprite size
+and foot anchor when image resolution increases. Decoded/enhanced images are
+reused within a field and released from the loader cache at the next field load.
+
+The synthetic check needs no original sprite content:
+
+```sh
+godot-dotnet --headless --path . res://tests/validate_sprite_enhancement.tscn
+```
+
+## Shared frame interpolation
+
+The shared graphics dialog includes **Frame interpolation**. Source events keep
+their authored tick rate; rendering samples the movement, camera transforms and
+existing skeletal poses between source samples. Original sprite drawings remain
+unchanged. At 30 Hz source and 120 Hz output, source anchors occupy frames
+1, 5, 9, with three intermediate frames per interval; 240 Hz adds seven.
+Explicitly timed anchors can instead occupy frames 1, 4, 8. Each anchor is sampled
+exactly, and rotations follow the shortest arc. Cuts and teleports do not sweep
+through intermediate positions.
+
+`SceneManager` owns the shared sampler. Producers restore authoritative poses
+before simulation and capture completed source poses afterward. Imported fields
+and painted-frame characters consume this same sampler; collision roots and
+source event state remain authoritative. Same-tick asynchronous revisions update
+the endpoint without restarting its interpolation. Visual sampling buffers one
+source interval, rather than predicting future movement. If rendering falls
+below the source rate, it catches up to the newest pose instead of accumulating
+an unbounded queue. Display rates remain restricted to monitor-supported modes.
+
+Run `scripts/interpolation_contracts.tscn` from the independent engine project for
+exact-anchor checks at 30/60/120/240 FPS, explicit frames 1/4/8, shortest-path rig
+rotation, unchanged source transforms and bounded steady-state allocation. The
+Xeno frontend check verifies the setting and preference round trip; the rendered
+opening check exercises the battle, painting camera and transition to Lahan.
+
 ## Translated title events
 
 `asset_pipeline/field_events.py` reads the real field script, follows its branch
