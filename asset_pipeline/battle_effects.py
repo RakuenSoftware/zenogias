@@ -26,6 +26,7 @@ class BattleEffectCompiler:
         self.catalog=[]
         self.world={}
         self.roots=[]
+        self.audio_requests=set()
         self.next_actor=1000
 
     def source(self,bank):
@@ -93,6 +94,8 @@ class BattleEffectCompiler:
         state['velocity']=list(inherited['velocity'])
         state['opacity']=1.0
         state['local_allocated']=False
+        state.pop('data_window',None)
+        state['external_values']={}
         enter_commands.append(dict(type='sprite.style',args=dict(actor=actor,blend='mix',color=[value/(255 if mode==9 else 128) for value in state['color']]+[1.0])))
         if not flags&0x2000:state['scale']=2.0
         if root_scale is not None:state['scale']=root_scale
@@ -116,6 +119,7 @@ class BattleEffectCompiler:
         emit(ticks=1)
         pc=header+2+relative
         stack=[]
+        calls=[]
         frame=0
         blend='mix'
         for instruction in range(4096):
@@ -123,6 +127,14 @@ class BattleEffectCompiler:
             op=data[pc]
             start=pc
             pc+=1
+            sound_operand=None
+            sound_primary=False
+            if op in (0xc8,0xe8) and data[pc] == (0xb9 if op==0xc8 else 0x4f):
+                sound_primary=op==0xe8
+                selector=data[pc+1]
+                address=state.get('data_window',-len(data)-128)+(selector&127)
+                if not selector&128 or not 0<=address<len(data):raise ValueError('Untranslated indexed battle sprite sound local.')
+                sound_operand=state['external_values'].get(address,data[address]);pc+=2;op=0xb9
             if op in (0x8e,0x8f,0x80,0x81):break
             if op<0x80:
                 if op<0x10:frame=0 if mode==9 else frame+1
@@ -151,6 +163,23 @@ class BattleEffectCompiler:
                 child['flow']['enter_commands']=child['enter_commands']
                 emit(effects=[dict(op='copy',path=child['request'][:-1]+['move_speed'],value_path=own+['move_speed']),dict(op='add',path=child['request'],value=1)])
             elif op==0xb4:stack.append(data[pc]);pc+=1
+            elif op in (0xe1,0xe2):
+                if op==0xe2:
+                    if len(calls)>=32:raise ValueError('Battle sprite call stack overflow.')
+                    calls.append((pc+2,state['local_allocated']))
+                    state['local_allocated']=False
+                pc=start+struct.unpack_from('<h',data,pc)[0]
+            elif op==0x85:
+                if not calls:raise ValueError('Battle sprite return stack underflow.')
+                pc,state['local_allocated']=calls.pop()
+            elif op==0xf8:
+                damage=context.get('damage_type');kind=data[pc+2]&127
+                if not isinstance(damage,int) or kind not in (0,4,5):raise ValueError('Untranslated battle sprite result branch.')
+                # Retail800c19f4 groups damage kinds4 and7 in the same branch.
+                # The source's high bit inverts the selected predicate.
+                selected=damage in (4,7) if kind==4 else damage==kind
+                if data[pc+2]&128:selected=not selected
+                pc=start+struct.unpack_from('<h',data,pc)[0] if selected else pc+3
             elif op==0xe4:
                 if not stack:raise ValueError('Battle effect loop stack underflow.')
                 remaining=stack.pop()
@@ -162,7 +191,7 @@ class BattleEffectCompiler:
                 if delay&128:raise ValueError('Untranslated battle effect global cadence.')
                 emit(ticks=delay+2)
             elif op==0xb8:
-                if data[pc]!=1:raise ValueError('Untranslated battle effect local allocation.')
+                if data[pc]!=1 or calls:raise ValueError('Untranslated battle effect local allocation.')
                 state['local_allocated']=True;pc+=1
             elif op==0xe5:
                 if data[pc]!=0 or not state['local_allocated']:raise ValueError('Untranslated battle effect random local.')
@@ -171,8 +200,17 @@ class BattleEffectCompiler:
             elif op in (0xa0,0xa5,0xc8):
                 indexed=op==0xc8;operation=data[pc] if indexed else op
                 if indexed:
-                    if operation not in (0xa0,0xa5) or data[pc+1]!=0 or not state['local_allocated']:raise ValueError('Untranslated indexed battle effect operation.')
-                    effects=[dict(op='copy',path=own+['move_operand'],value_path=own+['scratch'])];pc+=2
+                    selector=data[pc+1]
+                    if selector&128:
+                        address=state.get('data_window',-len(data)-128)+(selector&127)
+                        if not 0<=address<len(data):raise ValueError('Missing battle sprite external local window.')
+                        operand=state['external_values'].get(address,data[address])
+                        effects=[dict(op='set',path=own+['move_operand'],value=operand)]
+                    elif selector==0 and state['local_allocated']:
+                        effects=[dict(op='copy',path=own+['move_operand'],value_path=own+['scratch'])]
+                    else:raise ValueError('Untranslated indexed battle effect operation.')
+                    if operation not in (0xa0,0xa5):raise ValueError('Untranslated indexed battle effect operation.')
+                    pc+=2
                 else:
                     effects=[dict(op='set',path=own+['move_operand'],value=data[pc])];pc+=1
                 # Battle's C8 handler (800c1fc8) resolves the selected local and
@@ -184,6 +222,23 @@ class BattleEffectCompiler:
                 # animation bundle. Only high-bit local operands dereference it.
                 state['data_window']=start+struct.unpack_from('<h',data,pc)[0]
                 pc+=2
+            elif op==0xdf:
+                selector,value=data[pc:pc+2];pc+=2
+                address=state.get('data_window',-len(data)-128)+(selector&127)
+                if not selector&128 or not 0<=address<len(data):raise ValueError('Untranslated battle sprite literal local write.')
+                state['external_values'][address]=value
+            elif op in (0xb0,0xb9):
+                if sound_operand is None:sound_operand=data[pc];pc+=1
+                sound=dict(kind='sprite_sound') if op==0xb0 else context.get('sound',{})
+                kind=sound.get('kind')
+                if kind=='character_sound' and sound.get('character') in (0,2):
+                    asset=f'character.{sound["character"]}.{sound_operand}';number=sound['character']*256+sound_operand
+                elif kind=='sprite_sound':asset=f'battle.sprite.{sound_operand}';number=sound_operand
+                else:raise ValueError('Untranslated battle sprite sound bank.')
+                self.audio_requests.add((kind,number,'sound/'+asset))
+                parameters=dict(asset=asset,channel=7 if sound_primary else -1)
+                if not sound_primary:parameters['channels']=list(range(7))
+                emit([dict(type='sound.play',args=parameters)])
             elif op==0xbc:
                 kind=data[pc];pc+=1
                 if kind!=0x94:raise ValueError('Untranslated battle effect target attachment.')

@@ -6,6 +6,45 @@ from asset_pipeline.battle_effects import BattleEffectCompiler
 
 
 class BattleEffectsTests(unittest.TestCase):
+    def test_source_sound_banks_and_external_locals_survive_calls(self):
+        code=bytes.fromhex('cc2000 df810a b901 b040 e20400 8e c8b981 e84f81 85').ljust(34,b'\x00')
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+code
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(sound=dict(kind='character_sound',character=0)))
+        commands=[command for node in compiler.catalog[0]['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='sound.play']
+        self.assertEqual([command['args']['asset'] for command in commands],['character.0.1','battle.sprite.64','character.0.10','character.0.10'])
+        self.assertEqual([command['args']['channel'] for command in commands],[-1,-1,-1,7])
+        self.assertTrue(all(command['args']['channels']==list(range(7)) for command in commands[:3]))
+        self.assertNotIn('channels',commands[-1]['args'])
+        self.assertEqual(compiler.audio_requests,{('character_sound',1,'sound/character.0.1'),('character_sound',10,'sound/character.0.10'),('sprite_sound',64,'sound/battle.sprite.64')})
+
+    def test_calls_do_not_reuse_the_callers_stack_local(self):
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('b801 e20400 8e c8a000 85')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        with self.assertRaisesRegex(ValueError,'Untranslated indexed battle effect operation'):
+            compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+
+    def test_shared_sprite_subroutine_returns_to_its_caller(self):
+        # The first call skips over the caller's finish instruction. Its body
+        # jumps over an invalid instruction, displays a frame, then returns.
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('e20400 8e e10400 ff be0100 85')
+        frames=[]
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:frames.append(number))
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        self.assertEqual(frames,[1])
+        self.assertTrue(any(edge.get('end')=='complete' for node in compiler.catalog[0]['nodes'].values() for edge in node['transitions']))
+
+    def test_invalid_sprite_calls_fail_conversion(self):
+        for code,message in (('85','return stack underflow'),('e20000','call stack overflow'),('e10000','Unbounded battle effect program')):
+            compiler=BattleEffectCompiler(None)
+            compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex(code)
+            compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+            with self.assertRaisesRegex(ValueError,message):
+                compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+
     def test_indexed_speed_requires_an_allocated_supported_local(self):
         for code in ('c8a000', 'b801 c8a001', 'b801 c8a300'):
             compiler=BattleEffectCompiler(None)

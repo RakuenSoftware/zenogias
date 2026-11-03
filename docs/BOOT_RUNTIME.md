@@ -697,7 +697,14 @@ speed, including inherited child speed and horizontal stops. E5, AC and C4 use
 the low byte of the original fifteen-bit RNG result; spread is quantized before
 angle conversion. Native component motion updates preserve vertical velocity.
 Clearing owned effects also stops their linear motion. The owned-executable
-check compares 512 native cases against retail E5/C8/A0/A5/8A handlers. The real
+check compares 590 native cases against retail movement, subroutine, sound and
+result-branch handlers. Sprite calls/jumps/returns are expanded offline. External
+literal locals retain CC/DF addressing across calls; unsupported stack-local
+allocation within a subroutine remains a conversion error. Source B9/B0 sounds
+use a native channel pool, while E8/4F retains a separate primary channel.
+The F8 result branch groups damage kinds 4 and 7, as the retail handler does;
+the linker must supply an explicit result variant. Global sprite-queue delays
+remain gated until their effect on concurrent playback is translated. The real
 opening route is checked headlessly and on an isolated rendered display.
 
 ```sh

@@ -15,24 +15,37 @@ from asset_pipeline.battle_effects import BattleEffectCompiler
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 
 
-def retail_movement(executable,overlay,seed,maximum,reset):
+def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None):
     from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
     from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0
     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
     load,size=struct.unpack_from('<2I',executable,24);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cpu.mem_write(0x6faf0,overlay)
     actor,args=0x80120000,0x80130000
     cpu.mem_write(0x59198,bytes(4));cpu.mem_write(0x120082,struct.pack('<h',0x2000))
+    # Retail initialization starts the sixteen-byte stack at16. B8/1 reserves
+    # one local below its end; calls can then push pointers without clobbering
+    # the actor's external-window pointer at88.
+    cpu.mem_write(0x12008c,bytes([15]))
+    if damage_type is not None:
+        cpu.mem_write(0x120074,struct.pack('<I',0x80150000));cpu.mem_write(0x1500a8,struct.pack('<I',3<<30))
+        cpu.mem_write(0xc360c,struct.pack('<I',1));cpu.mem_write(0xc4003,bytes([damage_type]))
     def rng(machine,address,size,data):
         nonlocal seed
         seed=(seed*1103515245+12345)&0xffffffff
         machine.reg_write(UC_MIPS_REG_V0,(seed>>16)&32767);machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
     cpu.hook_add(UC_HOOK_CODE,rng,begin=0x8003fa38,end=0x8003fa38)
+    if audio_result is not None:
+        cpu.mem_write(0x120050,struct.pack('<I',0x80140000));cpu.mem_write(0x140014,struct.pack('<H',7))
+        cpu.mem_write(0x5919c,struct.pack('<I',0x80141000));cpu.mem_write(0x141014,struct.pack('<H',1))
+        def sound(machine,address,size,data):
+            audio_result.append(machine.reg_read(UC_MIPS_REG_A0));machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+        for address in (0x80039e60,0x80039db8):cpu.hook_add(UC_HOOK_CODE,sound,begin=address,end=address)
     cpu.mem_write(0x130000,bytes([0,maximum]))
     for pc,a0,a1,a2 in ((0x80021bcc,actor,256,0),(0x8001fbe4,actor,0xe5,args)):
         for register,value in ((UC_MIPS_REG_A0,a0),(UC_MIPS_REG_A1,a1),(UC_MIPS_REG_A2,a2),(UC_MIPS_REG_RA,0x801ff000),(UC_MIPS_REG_SP,0x801fe000)):cpu.reg_write(register,value)
         cpu.emu_start(pc,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
-    local=cpu.mem_read(0x12008e,1)[0]
-    cpu.mem_write(0x130000,bytes.fromhex('c8a000 '+('8a ' if reset else '')+'c8a500 8e'));cpu.mem_write(0x120064,struct.pack('<I',args))
+    local=cpu.mem_read(0x12009d,1)[0]
+    cpu.mem_write(0x130000,program if program is not None else bytes.fromhex('c8a000 '+('8a ' if reset else '')+'c8a500 8e'));cpu.mem_write(0x120064,struct.pack('<I',args))
     for register,value in ((UC_MIPS_REG_A0,actor),(UC_MIPS_REG_RA,0x801ff000),(UC_MIPS_REG_SP,0x801fe000)):cpu.reg_write(register,value)
     cpu.emu_start(0x800c11cc,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
     return local,struct.unpack('<i',cpu.mem_read(0x120018,4))[0],seed
@@ -57,11 +70,46 @@ def main():
             world=dict(random_seed=seed,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world));world['battle_effects']['effect']['requested']=1
             expected=[dict(path=['random_seed'],value=rng),dict(path=['battle_effects','effect','scratch'],value=local),dict(path=['battle_effects','effect','move_speed'],value=speed),dict(path=['battle_effects','effect','motion_speed'],value=speed*60/(65536*64)),dict(path=['battle_effects','effect','completed'],value=1),dict(path=['presentation','effects_active'],value=0)]
             cases.append(dict(name=f'indexed_movement_{identity}_{seed}',catalog_id=identity,world=world,ticks=8,expected=expected,configuration=dict(transition_budget=1024)))
+    for value in (0,1,127,128,255):
+        # Calls push return addresses onto the source animation stack. These
+        # routines use immediate operands, independent of local-frame offsets.
+        code=bytes([0xa0,value])+bytes.fromhex('e20400 8e')+bytes([0xa5,value,0x85])
+        compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+code
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        identity=f'call_{value}';catalogs[identity]=compiler.catalog
+        speed=(value-256 if value&128 else value)*8192*2
+        if executable is not None:assert retail_movement(executable,overlay,1,0,False,code)[1]==speed
+        world=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world));world['battle_effects']['effect']['requested']=1
+        expected=[dict(path=['battle_effects','effect','move_speed'],value=speed),dict(path=['battle_effects','effect','completed'],value=1),dict(path=['presentation','effects_active'],value=0)]
+        cases.append(dict(name=identity,catalog_id=identity,world=world,ticks=8,expected=expected,configuration=dict(transition_budget=1024)))
+    code=bytes.fromhex('cc2000 df810a b901 b040 e20400 8e c8b981 e84f81 85').ljust(34,b'\x00')
+    compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+code;compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+    compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(sound=dict(kind='character_sound',character=0)))
+    if executable is not None:
+        sounds=[];retail_movement(executable,overlay,1,0,False,code,sounds)
+        assert sounds==[7<<16|1,1<<16|64,7<<16|10,7<<16|10],sounds
+    catalogs['audio_calls']=compiler.catalog
+    world=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world));world['battle_effects']['effect']['requested']=1
+    cases.append(dict(name='audio_calls',catalog_id='audio_calls',world=world,ticks=8,expected=[dict(path=['battle_effects','effect','completed'],value=1),dict(path=['presentation','effects_active'],value=0)],configuration=dict(transition_budget=1024)))
+    for damage in range(12):
+        for kind in (0,4,5,128,132,133):
+            code=bytes([0xf8,8,0,kind,0xb9,1,0x8e,0xff,0xb9,2,0x8e])
+            compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+code;compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+            compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(sound=dict(kind='character_sound',character=0),damage_type=damage))
+            selected=(damage in (4,7) if kind&127==4 else damage==(kind&127)) ^ bool(kind&128);sound_id=2 if selected else 1
+            assert compiler.audio_requests=={('character_sound',sound_id,f'sound/character.0.{sound_id}')}
+            if executable is not None:
+                sounds=[];retail_movement(executable,overlay,1,0,False,code,sounds,damage)
+                assert sounds==[7<<16|sound_id],(damage,kind,sounds)
+            identity=f'result_{damage}_{kind}';catalogs[identity]=compiler.catalog
+            world=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world));world['battle_effects']['effect']['requested']=1
+            cases.append(dict(name=identity,catalog_id=identity,world=world,ticks=8,expected=[dict(path=['battle_effects','effect','completed'],value=1)],configuration=dict(transition_budget=1024)))
     with tempfile.TemporaryDirectory(prefix='xeno-effect-movement-') as temporary:
         path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=catalogs,cases=cases)))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
         assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
-    print(f'XENO_EFFECT_MOVEMENT_PASS cases={len(cases)} indexed_operations=1 signed_speed=1 low_byte_rng=1 retail_handlers={int(executable_path is not None)}')
+    print(f'XENO_EFFECT_MOVEMENT_PASS cases={len(cases)} indexed_operations=1 signed_speed=1 low_byte_rng=1 source_calls=1 retail_handlers={int(executable_path is not None)}')
 
 
 if __name__=='__main__':main()

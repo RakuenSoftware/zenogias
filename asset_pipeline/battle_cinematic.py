@@ -166,6 +166,7 @@ class BattleCinematicCompiler:
             for node in flow['nodes'].values():
                 for edge in node['transitions']:
                     if any(command['type'].startswith('compiler.') for command in edge.get('commands',[])):raise ValueError('Unlinked battle conversion operation survived installation.')
+        self.audio_requests.update(self.effects.audio_requests)
         self.program['audio_requests']=sorted(self.audio_requests)
         self.program['effect_requests']=self.effect_requests
         if self.compact_identifiers:
