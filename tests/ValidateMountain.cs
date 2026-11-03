@@ -1,5 +1,6 @@
 using Godot;
 using System;
+using System.Collections.Generic;
 using Wol.Engine;
 using GDictionary = Godot.Collections.Dictionary;
 
@@ -19,8 +20,26 @@ public partial class ValidateMountain : Node
             if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
             var program = Json.ParseString(FileAccess.GetFileAsString(assets.ResolvedAssets["field.17.events.7"].AsString())).AsGodotDictionary();
             var stats = program["world"].AsGodotDictionary()["character_stats"].AsGodotDictionary().Duplicate(true); stats["0"].AsGodotDictionary()["hp"] = 10;
-            bool path = System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--path");
-            loop.State = new() { ["world"] = new GDictionary { ["vars"] = new GDictionary { ["0"] = System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--story") ? 9 : 7 }, ["party"] = new Godot.Collections.Array { 0 }, ["character_stats"] = stats } }; loop.ChangeField(path ? 15 : 17, 0);
+            bool traverse = System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--traverse");
+            bool path = traverse || System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--path");
+            if (path) stats["0"].AsGodotDictionary()["hp"] = stats["0"].AsGodotDictionary()["max_hp"];
+            loop.State = new() { ["world"] = new GDictionary { ["vars"] = new GDictionary { ["0"] = System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--story") ? 9 : 7 }, ["party"] = new Godot.Collections.Array { 0 }, ["character_stats"] = stats } };
+            if (traverse)
+            {
+                // The mountain visit follows Alice's original scene. Its source
+                // event, rather than a test-written progress flag, unlocks it.
+                loop.ChangeField(12, 0); bool aliceComplete = false;
+                for (int tick = 0; tick < 9000; tick++)
+                {
+                    if (IsInstanceValid(loop.FieldView)) { loop.FieldView!.Field.SetPhysicsProcess(false); loop.FieldView.Field.AdvanceDialogue(); }
+                    loop._PhysicsProcess(1d / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    if (loop.FieldId == 11 && IsInstanceValid(loop.FieldView) && !loop.Paused && loop.FieldView!.Field.ControlEnabled && loop.State["world"].AsGodotDictionary()["vars"].AsGodotDictionary()["0"].AsInt32() == 8) { aliceComplete = true; break; }
+                }
+                if (!aliceComplete) throw new InvalidOperationException($"Alice prerequisite did not finish: field={loop.FieldId} progress={loop.State["world"].AsGodotDictionary()["vars"].AsGodotDictionary()["0"]}.");
+                GD.Print("XENO_MOUNTAIN_PREREQUISITE_PASS alice_scene=1 source_progress=8");
+            }
+            loop.ChangeField(path ? 15 : 17, traverse ? 2 : 0);
             for (int tick = 0; tick < 900; tick++)
             {
                 if (IsInstanceValid(loop.FieldView)) { loop.FieldView!.Field.SetPhysicsProcess(false); loop.FieldView.Field.AdvanceDialogue(); }
@@ -38,6 +57,99 @@ public partial class ValidateMountain : Node
                 for (int tick = 0; tick < 240; tick++) { field._PhysicsProcess(1d / 30); loop._PhysicsProcess(1d / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
                 if (!field.Actors[field.PlayerId].GetNode<AnimatedSprite3D>("Sprite").Visible) throw new InvalidOperationException("Mountain Path camera hides the controllable player.");
                 GD.Print($"XENO_MOUNTAIN_PATH_PASS initialization=1 modeled_effects={modelEffects} player_visible=1");
+                if (traverse)
+                {
+                    // The original actor37 exit polygon, rather than an actor
+                    // teleport or scripted field-change request.
+                    var target = new Vector3(-1.390625f, 0, 36.5546875f);
+                    var source = field.SurfacePosition(field.Actors[field.PlayerId].Position); var destination = field.SurfacePosition(target);
+                    if (!source["ok"].AsBool() || !destination["ok"].AsBool()) throw new InvalidOperationException("Mountain ascent endpoints have no original walk surface.");
+                    int playerClass = field.MovementClasses.GetValueOrDefault("player", 0).AsInt32();
+                    var jump = field.CharacterDefinitions[field.PlayerId]["locomotion"].AsGodotDictionary()["jump"].AsGodotDictionary();
+                    float velocity = jump["velocity_per_tick"].AsSingle(), gravity = jump["gravity_per_tick"].AsSingle();
+                    float jumpHeight = (velocity + gravity / 2) * (velocity + gravity / 2) / (2 * gravity);
+                    var vertices = new Dictionary<int, Vector3[]>(); var triangles = new Dictionary<int, Godot.Collections.Array>();
+                    foreach (int layerId in field.MovementLayers)
+                    {
+                        var layer = field.WalkmeshLayers[layerId].AsGodotDictionary(); var raw = layer["vertices"].AsGodotArray(); var positions = new Vector3[raw.Count];
+                        for (int index = 0; index < raw.Count; index++) { var point = raw[index].AsGodotArray(); positions[index] = new(point[0].AsSingle(), point[1].AsSingle(), point[2].AsSingle()); }
+                        vertices[layerId] = positions; triangles[layerId] = layer["triangles"].AsGodotArray();
+                    }
+                    var graph = new Dictionary<(int Layer, int Triangle), List<((int Layer, int Triangle) Target, Vector3 Point, bool Jump)>>();
+                    foreach (int layerId in field.MovementLayers) for (int index = 0; index < triangles[layerId].Count; index++)
+                    {
+                        var triangle = triangles[layerId][index].AsGodotDictionary();
+                        if (!triangle.GetValueOrDefault("walkable", true).AsBool() || (triangle.GetValueOrDefault("blocked_classes", 0).AsInt32() & playerClass) != 0) continue;
+                        graph[(layerId, index)] = new();
+                    }
+                    foreach (var node in graph.Keys)
+                    {
+                        var triangle = triangles[node.Layer][node.Triangle].AsGodotDictionary();
+                        foreach (var adjacent in triangle["neighbours"].AsGodotArray())
+                        {
+                            int next = adjacent.AsInt32(); if (!graph.ContainsKey((node.Layer, next))) continue;
+                            var shared = new List<int>(); var other = triangles[node.Layer][next].AsGodotDictionary();
+                            foreach (var vertex in triangle["vertices"].AsGodotArray()) if (other["vertices"].AsGodotArray().Contains(vertex)) shared.Add(vertex.AsInt32());
+                            if (shared.Count != 2) throw new InvalidOperationException("Mountain ascent contains nonadjacent surfaces.");
+                            graph[node].Add(((node.Layer, next), (vertices[node.Layer][shared[0]] + vertices[node.Layer][shared[1]]) / 2, other.GetValueOrDefault("jump_uphill", false).AsBool()));
+                        }
+                        foreach (var vertex in triangle["vertices"].AsGodotArray()) foreach (int otherLayer in field.MovementLayers)
+                        {
+                            if (otherLayer == node.Layer) continue; var point = vertices[node.Layer][vertex.AsInt32()];
+                            var overlap = field.SurfacePosition(point + Vector3.Up * jumpHeight, -1, field.WalkmeshLayers[otherLayer].AsGodotDictionary(), new() { ["class"] = playerClass });
+                            if (!overlap["ok"].AsBool()) continue; var otherPoint = overlap["position"].AsVector3(); var otherNode = (otherLayer, overlap["triangle"].AsInt32());
+                            if (!graph.ContainsKey(otherNode) || Math.Abs(otherPoint.Y - point.Y) > jumpHeight) continue;
+                            graph[node].Add((otherNode, otherPoint, otherPoint.Y > point.Y + .00001f));
+                        }
+                    }
+                    var first = (Layer: field.ActorWalkmeshes.GetValueOrDefault(field.PlayerId), Triangle: source["triangle"].AsInt32()); var finish = (Layer: 0, Triangle: destination["triangle"].AsInt32());
+                    var queue = new PriorityQueue<(int Layer, int Triangle), int>(); queue.Enqueue(first, 0);
+                    var costs = new Dictionary<(int Layer, int Triangle), int> { [first] = 0 };
+                    var parents = new Dictionary<(int Layer, int Triangle), ((int Layer, int Triangle) Previous, Vector3 Point, bool Jump)> { [first] = (first, Vector3.Zero, false) };
+                    while (queue.TryDequeue(out var at, out int cost))
+                    {
+                        if (cost > costs[at]) continue; if (at == finish) break;
+                        foreach (var edge in graph[at])
+                        {
+                            int nextCost = cost + 1 + (edge.Jump ? 100 : 0);
+                            if (costs.TryGetValue(edge.Target, out int previousCost) && previousCost <= nextCost) continue;
+                            costs[edge.Target] = nextCost; parents[edge.Target] = (at, edge.Point, edge.Jump); queue.Enqueue(edge.Target, nextCost);
+                        }
+                    }
+                    if (!parents.ContainsKey(finish)) throw new InvalidOperationException($"Mountain ascent is disconnected: {first} to {finish}.");
+                    var points = new List<(Vector3 Position, bool Jump)>(); int routeCount = 0;
+                    for (var at = finish; at != first; routeCount++) { var edge = parents[at]; points.Insert(0, (edge.Point, edge.Jump)); at = edge.Previous; }
+                    points.Add((destination["position"].AsVector3(), false));
+                    GD.Print($"MOUNTAIN_ASCENT_ROUTE start={field.Actors[field.PlayerId].Position} segments={routeCount} target={destination["position"]}");
+                    bool reached = false; int jumps = 0, stationary = 0; Vector3 last = field.Actors[field.PlayerId].Position;
+                    for (int tick = 0; tick < 18000; tick++)
+                    {
+                        foreach (string action in new[] { "ui_left", "ui_right", "ui_up", "ui_down", "field_jump" }) Input.ActionRelease(action);
+                        if (IsInstanceValid(loop.FieldView))
+                        {
+                            var current = loop.FieldView!.Field; current.SetPhysicsProcess(false); current.AdvanceDialogue();
+                            if (loop.FieldId == 15 && current.ControlEnabled && current.Dialogues.Count == 0)
+                            {
+                                var player = current.Actors[current.PlayerId];
+                                while (points.Count > 0 && new Vector2(points[0].Position.X - player.Position.X, points[0].Position.Z - player.Position.Z).Length() < .05f) points.RemoveAt(0);
+                                var direction = points.Count > 0 ? points[0].Position - player.Position : Vector3.Back; direction.Y = 0;
+                                var right = current.Camera.GlobalBasis.X; var back = current.Camera.GlobalBasis.Z; float determinant = right.X * back.Z - right.Z * back.X;
+                                var axis = new Vector2((direction.X * back.Z - direction.Z * back.X) / determinant, (right.X * direction.Z - right.Z * direction.X) / determinant).Normalized();
+                                Input.ActionPress(axis.X > 0 ? "ui_right" : "ui_left", Math.Abs(axis.X)); Input.ActionPress(axis.Y > 0 ? "ui_down" : "ui_up", Math.Abs(axis.Y));
+                                if (points.Count > 0 && points[0].Jump && current.PlayerJump.Count == 0 && direction.Length() < .6f) { Input.ActionPress("field_jump"); jumps++; }
+                                current._PhysicsProcess(1d / 30);
+                                stationary = new Vector2(player.Position.X - last.X, player.Position.Z - last.Z).Length() < .0001f ? stationary + 1 : 0; last = player.Position;
+                                if (stationary > 240) throw new InvalidOperationException($"Mountain ascent stuck at {player.Position}, triangle={current.PlayerTriangle}, next={(points.Count > 0 ? points[0].ToString() : "exit")}, jumps={jumps}, jump={Json.Stringify(current.PlayerJump)}, layer={current.ActorWalkmeshes.GetValueOrDefault(current.PlayerId)}.");
+                            }
+                            if (loop.FieldId == 17 && !loop.Paused && current.ControlEnabled) { reached = true; break; }
+                        }
+                        loop._PhysicsProcess(1d / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                        if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    }
+                    foreach (string action in new[] { "ui_left", "ui_right", "ui_up", "ui_down", "field_jump" }) Input.ActionRelease(action);
+                    if (!reached) throw new InvalidOperationException($"Mountain ascent did not reach Citan: field={loop.FieldId} position={last} remaining={points.Count}.");
+                    GD.Print($"XENO_MOUNTAIN_ASCENT_PASS original_south_entry=1 physical_traversal=1 native_exit=1 citan_control=1 jumps={jumps}");
+                }
             }
             else
             {
@@ -81,7 +193,8 @@ public partial class ValidateMountain : Node
                 if (loop.FieldId != 17 || loop.FieldEntry != route.Entry || !loop.FieldView!.Field.ControlEnabled) throw new InvalidOperationException($"Citan interior {route.Room} failed to return through entrance {route.Entry}.");
                 GD.Print($"XENO_MOUNTAIN_INTERIOR_PASS field={route.Room} door={route.Door} return={route.Entry}");
             }
-            if (System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--story")) foreach (var stage in new[] { (Exit:48, Field:19, Talk:13, Progress:10, ResultField:19), (Exit:18, Field:17, Talk:13, Progress:12, ResultField:17), (Exit:51, Field:21, Talk:15, Progress:15, ResultField:17) })
+            }
+            if (traverse || System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--story")) foreach (var stage in new[] { (Exit:48, Field:19, Talk:13, Progress:10, ResultField:19), (Exit:18, Field:17, Talk:13, Progress:12, ResultField:17), (Exit:51, Field:21, Talk:15, Progress:15, ResultField:17) })
             {
                 loop.FieldInteractionRequested(stage.Exit.ToString(), false);
                 for (int tick = 0; tick < 240; tick++)
@@ -104,7 +217,6 @@ public partial class ValidateMountain : Node
                 if (!finished) throw new InvalidOperationException($"Story scene in {stage.Field} did not reach progress {stage.Progress}: field={loop.FieldId} progress={loop.State["world"].AsGodotDictionary()["vars"].AsGodotDictionary()["0"]}.");
                 if (stage.Field == 21 && !sawMusicBoxProgress) throw new InvalidOperationException("The music-box scene skipped its original story transition.");
                 GD.Print($"XENO_MOUNTAIN_STORY_PASS field={stage.Field} progress={stage.Progress} result={stage.ResultField}");
-            }
             }
             foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--capture=") && DisplayServer.GetName() != "headless")
             { for (int tick = 0; tick < 30; tick++) { loop.FieldView!.Field._PhysicsProcess(1d / 30); loop.FieldView.Field.AdvancePresentation(); } await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(arg[10..]); }

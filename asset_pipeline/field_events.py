@@ -17,7 +17,7 @@ class FieldEventCompiler:
         if len(script) < 0x84:
             raise ValueError('Truncated field script header.')
         self.actors = struct.unpack_from('<I', script, 0x80)[0]
-        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 14, 13, 1, 10, 11, 15, 16, 17, 18, 19, 20, 21) or (field == 490 and self.actors != 1):
+        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21) or (field == 490 and self.actors != 1):
             raise ValueError('Only verified opening, Lahan and mountain fields are currently enabled.')
         self.code = script[0x84 + self.actors * 0x40:]
         self.actor, self.slot = actor, slot
@@ -132,6 +132,13 @@ class FieldEventCompiler:
                 command('camera.capture', dict(target=op != 0x64, position=op != 0x60),True)
                 for component,enabled in [('target',op!=0x64),('eye',op!=0x60)]:
                     if enabled:completion_mutations.append(dict(op='copy',path=['presentation','camera',component,'start'],scope='facts',value_path=[component]))
+            elif op==0x62:
+                length=2;target=self.code[pc+1]
+                target=self.actor if target==0xfb else 1 if target==0xff else target
+                if target>=self.actors:raise ValueError(f'Untranslated camera target actor {target:#x} at {pc:#x}')
+                path=['presentation','camera','target','end']
+                effects.append(dict(op='copy',path=path,value_path=['entities',str(target),'position']))
+                commands.append(dict(type='camera.point',args=dict(component='target',role='end'),args_from=dict(position=path)))
             elif op in (0x52,0x53):
                 length = 2 if op==0x52 else 4
                 target = self.code[pc+1]
@@ -335,7 +342,7 @@ class FieldEventCompiler:
             elif op == 0x1f:
                 length = 2
                 value = self.code[pc + 1]
-                command('actor.collision_layers',dict(actor=str(self.actor),layer=value & 7,mask=(value >> 1) & 0x38))
+                command('actor.collision_layers',dict(actor=str(self.actor),disabled_layers=[layer for layer in range(3) if value&(1<<layer)],unrestricted_layers=[layer for layer in range(3) if value&(1<<(layer+4))]))
             elif op == 0x21:
                 length = 3
                 command('actor.time_scale',dict(actor=str(self.actor),value=256/max(1,immediate(1))))
@@ -870,9 +877,23 @@ class FieldEventCompiler:
                 self.nodes[key]=dict(transitions=[dict(automatic=True,effects=effects,to=key+'.give')])
                 self.nodes[key+'.give']=dict(transitions=[dict(automatic=True,when=dict(path=scratch,op='lt',value=99),effects=[dict(op='math',path=scratch,operator='add',value=1,bits=8,signed=False),dict(op='copy',path=['inventory'],target_index_path=selected,value_path=scratch)],to=following),dict(automatic=True,to=following)])
                 queue.append((pc+length,stack));continue
-            elif op == 0x8f:
-                length = 3
-                effects.append(dict(op='add',path=['gold'],value=immediate(1)))
+            elif op in (0x8f,0x90):
+                length=3;operand=self.word(pc+1)
+                amount=dict(value=operand&0x7fff)
+                if not operand&0x8000:
+                    scratch=['entities',str(self.actor),'gold_operand']
+                    effects.append(dict(op='copy',path=scratch,value_path=variable(operand),bits=16,signed=False))
+                    amount=dict(value_path=scratch)
+                effects.append(dict(op='math',path=['gold'],operator='add' if op==0x8f else 'sub',bits=32,signed=True,**amount))
+                following=self.node_name(pc+length,stack);clamp=key+'.clamp'
+                self.nodes[key]=dict(transitions=[dict(automatic=True,effects=effects,to=clamp)])
+                limit=9999999 if op==0x8f else 0
+                self.nodes[clamp]=dict(transitions=[dict(automatic=True,when=dict(path=['gold'],op='gt' if op==0x8f else 'lt',value=limit),effects=[dict(op='set',path=['gold'],value=limit)],to=following),dict(automatic=True,to=following)])
+                queue.append((pc+length,stack));continue
+            elif op==0x8e:
+                length=7
+                amount=struct.unpack_from('<I',self.code,pc+1)[0]
+                branches=[(pc+length,dict(path=['gold'],op='gte',value=amount)),(self.word(pc+5),{})]
             elif op==0x59 or (op==0xfe and ex==0x01):
                 length = 1 if op==0x59 else 2
                 command('actor.steer',dict(actor=str(self.actor),period=16,turn_radians=math.pi/4,turn_probability=0.25 if op==0x59 else 1.0,stop_when_straight=op==0x59))

@@ -12,6 +12,23 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_camera_actor_snapshot_sets_only_the_desired_target(self):
+        edge=FieldEventCompiler(bundle(bytes.fromhex('62fb00')),field=9).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['effects'],[dict(op='copy',path=['presentation','camera','target','end'],value_path=['entities','0','position'])])
+        self.assertEqual(edge['commands'],[dict(type='camera.point',args=dict(component='target',role='end'),args_from=dict(position=['presentation','camera','target','end']))])
+
+    def test_gold_comparison_retains_the_full_unsigned_amount(self):
+        code=bytes.fromhex('8effffffff0b00 87098000 87088000')
+        flow=FieldEventCompiler(bundle(code),field=5).compile()['flow']
+        edges=flow['nodes']['pc.0000']['transitions']
+        self.assertEqual(edges[0]['when'],dict(path=['gold'],op='gte',value=4294967295))
+        self.assertEqual(edges[1]['to'],'pc.000b')
+
+    def test_walkmesh_flags_separate_disabled_and_unrestricted_layers(self):
+        for value,disabled,unrestricted in ((0,[],[]),(1,[0],[]),(0x10,[],[0]),(0x24,[2],[1]),(0x77,[0,1,2],[0,1,2]),(0x88,[],[])):
+            command=FieldEventCompiler(bundle(bytes([0x1f,value,0])),field=15).compile()['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]
+            self.assertEqual(command,dict(type='actor.collision_layers',args=dict(actor='0',disabled_layers=disabled,unrestricted_layers=unrestricted),**{'await':False}))
+
     def test_empty_dialogue_bank_does_not_expand_the_minus_one_sentinel(self):
         from asset_pipeline.text import messages
         self.assertEqual(messages(bytes.fromhex('ffff000000000000')),[])

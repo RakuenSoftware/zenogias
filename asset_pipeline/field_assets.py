@@ -362,6 +362,8 @@ class FieldAssetImporter:
         # culls each member of a coplanar pair to its own side to avoid z-fighting.
         document['presentation_hz'] = 30
         document['movement_classes'] = dict(player=4,actor=1)
+        # Retail movement evaluates every layer except the final camera mesh.
+        document['movement_layers'] = list(range(max(0,len(document['walkmeshes'])-1)))
         document['actor_speed'] = 1.171875
         document['lighting'] = dict(color_space='linear',ambient=[30/255]*3,lights=[dict(color_space='linear',id='0',direction=[504/4096,4033/4096,-504/4096],color=[0.5]*3)])
         # Original character-shadow UVs in the shared field TIM uploads.
@@ -378,7 +380,7 @@ class FieldAssetImporter:
             image.save(destination/(name+'.png'))
             document['particle_shapes'][str(index)] = dict(texture=name,size=[width/2,height/2],offset=[dx/4,-dy/4])
         document['texture_patches'] = {}
-        if self.field in (11,13,19):
+        if self.field in (11,12,13,19):
             from .field_events import compile_disc_field
             program = compile_disc_field(self.disc,self.field,initial_progress=6 if self.field==13 else 7,party=[0],reachable_only=True)
             operations = {}

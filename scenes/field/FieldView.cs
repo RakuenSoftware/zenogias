@@ -195,7 +195,7 @@ public partial class FieldView : Node3D, IScenePresentation
                 if (type == "actor.character") PartyActors[asset] = actor;
                 var entries = Document["entries"].AsGodotArray(); if (type == "actor.character" && actor == "1" && entries.Count > 0)
                 {
-                    if (_loop.FieldEntry >= entries.Count) return Error.InvalidData; var entry = entries[_loop.FieldEntry].AsGodotDictionary(); var point = entry["position"].AsGodotArray(); Field.Actors[actor].Position = new Vector3(point[0].AsSingle(), point[1].AsSingle(), point[2].AsSingle()); return Field.AttachPlayer(actor, Document["walkmeshes"].AsGodotArray()[entry["layer"].AsInt32()].AsGodotDictionary());
+                    if (_loop.FieldEntry >= entries.Count) return Error.InvalidData; var entry = entries[_loop.FieldEntry].AsGodotDictionary(); var point = entry["position"].AsGodotArray(); Field.Actors[actor].Position = new Vector3(point[0].AsSingle(), point[1].AsSingle(), point[2].AsSingle()); return Field.AttachPlayer(actor, Field.WalkmeshLayers[entry["layer"].AsInt32()].AsGodotDictionary(), entry["layer"].AsInt32());
                 }
                 return Error.Ok;
             }

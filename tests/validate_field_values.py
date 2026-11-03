@@ -79,6 +79,19 @@ def main():
         header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1)
         compiled=FieldEventCompiler(bytes(header)+bytes.fromhex(code),field=15,party=[0]).compile()
         cases.append(dict(name=name,catalog=[compiled['flow']],world=dict(vars=compiled['variables'],entities={'0':dict(initialized=False,flags0=flags0,flags4=flags4,position=dict(y=3))},initialized_count=0),expected=[dict(path=['entities','0','flags0'],value=expected0),dict(path=['entities','0','flags4'],value=expected4)]))
+    for opcode in (0x8f,0x90):
+        for gold in (0,9,9999998,9999999):
+            for amount in (0,10,32767,65535):
+                header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1)
+                code=bytes([opcode])+struct.pack('<H',0x400)+bytes([0])
+                compiled=FieldEventCompiler(bytes(header)+code,field=5).compile();compiled['variables']['1024']=amount
+                expected=min(9999999,gold+amount) if opcode==0x8f else max(0,gold-amount)
+                cases.append(dict(name=f'gold_{opcode}_{gold}_{amount}',catalog=[compiled['flow']],world=dict(gold=gold,vars=compiled['variables'],entities={'0':dict(initialized=False)},initialized_count=0),expected=[dict(path=['gold'],value=expected)]))
+    for gold,amount in ((0,0),(0,1),(99,99),(99,100),(9999999,4294967295)):
+        header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1)
+        code=bytes([0x8e])+struct.pack('<IH',amount,11)+bytes.fromhex('87098000 87088000')
+        compiled=FieldEventCompiler(bytes(header)+code,field=5).compile()
+        cases.append(dict(name=f'gold_compare_{gold}_{amount}',catalog=[compiled['flow']],world=dict(gold=gold,vars=compiled['variables'],entities={'0':dict(initialized=False)},initialized_count=0),expected=[dict(path=['vars','0'],value=9 if gold>=amount else 8)]))
     with tempfile.TemporaryDirectory(prefix='xeno-field-values-') as temporary:
         fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(cases))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(Path(__file__).resolve().parents[1]),'res://tests/validate_field_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=30)

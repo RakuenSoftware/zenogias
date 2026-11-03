@@ -719,3 +719,27 @@ Child effects retain inherited render modes and can snapshot their parent sprite
 unmodified subgroup origin. Four owned-executable probes verify fractional parent
 positions for these attachments. Subgroup transform writers remain gated until
 their offsets and drawing changes are translated together.
+
+Field conversion identifies the original movement surfaces separately from the
+last camera mesh. The shared engine preserves the active surface while walking,
+selects eligible overlapping surfaces during jumps, and applies actor layer and
+material masks independently. A bounded owned-overlay check supplies geometric
+hits to the retail layer selector; shared contracts exercise native bridge
+geometry, exclusions and coplanar priority. This does not validate the original
+GTE walker or reproduce slope sliding physics.
+
+```sh
+.venv/bin/python tests/validate_field_layer_selection.py /path/to/disc1.bin
+.venv/bin/python tests/validate_field_values.py
+godot-dotnet --headless --audio-driver Dummy --path . res://tests/validate_mountain.tscn -- --assets-root=/path/to/private/candidate --traverse
+```
+
+The traversal check first runs Alice's source scene to obtain progress eight,
+then walks and jumps from Mountain Path's south entrance to Citan's area using
+player input and the original exit event. It continues through the meal, Citan
+conversation, music box and night scenes. The prerequisite requires Alice's
+fields nine/twelve and the progress-eight return catalogs; field twelve also
+requires its animated texture patches. Gold instructions retain unsigned source
+operands, the 9,999,999 ceiling, and subtraction's zero floor. Native value tests
+cover those boundaries. Normal encounters and their playable battle host remain
+unfinished; passing this traversal check does not establish combat completion.
