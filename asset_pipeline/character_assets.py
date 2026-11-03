@@ -32,8 +32,12 @@ class CharacterAssetImporter:
             assets['character.'+identifier] = dict(file=filename,sha256=hashlib.sha256(data).hexdigest())
         return assets
 
-    def __init__(self, data, vram=None, origin=(0,0), *, battle_attack_voice_enabled=None, palette_variant=0, motion_hz=30):
+    def __init__(self, data, vram=None, origin=(0,0), *, battle_attack_voice_enabled=None, palette_variant=0, motion_hz=30, view_axis="camera", mirror_positive=False):
         if motion_hz not in (30,60):raise ValueError("Unsupported sprite motion clock.")
+        if view_axis not in ("camera","x","z"):raise ValueError("Unsupported sprite view axis.")
+        self.view_axis = view_axis
+        if not isinstance(mirror_positive,bool):raise ValueError("Sprite mirror basis must be boolean.")
+        self.mirror_positive = mirror_positive
         self.motion_hz = motion_hz
         self.data = data
         self.battle_attack_voice_enabled = battle_attack_voice_enabled
@@ -300,4 +304,4 @@ class CharacterAssetImporter:
         for number, (image, metadata) in self.images.items():
             image.save(destination / metadata['file'])
             frames[str(number)] = metadata
-        return dict(schema=1,frames=frames,animations=animations,loops=loops,motions=motions,events=events,locomotion=locomotion,physics=physics,animation_hz=60,pixel_size=1/32,mirror_positive=False)
+        return dict(**(dict(view_axis=self.view_axis) if getattr(self,"view_axis","camera")!="camera" else {}),schema=1,frames=frames,animations=animations,loops=loops,motions=motions,events=events,locomotion=locomotion,physics=physics,animation_hz=60,pixel_size=1/32,mirror_positive=getattr(self,"mirror_positive",False))

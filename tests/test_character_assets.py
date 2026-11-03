@@ -48,6 +48,13 @@ class CharacterAssetsTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'),self.assertRaisesRegex(ValueError,'Nonpositive sprite drawing scale'):
                 importer.export(folder,[0])
 
+    def test_profile_axis_is_explicit_asset_metadata(self):
+        importer=self.importer(bytes.fromhex('03 8e'));importer.view_axis='x';importer.mirror_positive=True
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            document=importer.export(folder,[0])
+        self.assertEqual(document['view_axis'],'x');self.assertTrue(document['mirror_positive'])
+        with self.assertRaisesRegex(ValueError,'view axis'):CharacterAssetImporter(b'',view_axis='y')
+
     def test_packed_frame_wait_and_both_flips_survive_native_conversion(self):
         importer=self.importer(bytes.fromhex('be 03 4e 30 8e'))
         with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):

@@ -17,6 +17,14 @@ def main():
         folder=Path(temporary);assets={}
         with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
             for encounter in (0,3):assets.update(BattleAssetImporter(disc,15,encounter).install_enemy_sprites(folder,(0,1)))
+            if os.environ.get('XENO_ARENA_TEST')=='1':
+                document=BattleAssetImporter(disc,15,5).export(folder)
+                assert len(document['enemy_characters'])==3 and not document['ambient_particles']
+                assert document['background_layers'][0]['pixel_size']==[320,192]
+                assets.update(BattleAssetImporter(disc,15,5).install_party_sprites(folder,[0],(0,1)))
+                document['characters']=document['enemy_characters']+[dict(id=0,asset='battle-fei',position=document['party_slots'][0]['position'])]
+                document['objects'].extend(dict(id=item['id'],model=-1,sprite=True,position=item['position']) for item in document['characters'])
+                (folder/'arena.json').write_text(json.dumps(document));assets['arena']=dict(file='arena.json')
         manifest=folder/'assets.json';manifest.write_text(json.dumps(assets))
         command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
         if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')

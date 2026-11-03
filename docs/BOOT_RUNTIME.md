@@ -466,14 +466,21 @@ godot-dotnet --headless --audio-driver Dummy --path . res://tests/validate_mount
 ```
 
 The owned-disc enemy sprite check converts the two enemy types used by Mountain
-Path encounters into native idle/walk clips, including shared atlas references
+Path encounters into native base clips, including shared atlas references
 and authored changes to drawing scale. It prepares and verifies character assets;
-it does not establish playable normal combat or a completed battle arena.
+it does not establish playable normal combat. `XENO_ARENA_TEST=1` additionally
+stages the original encounter5 formation, terrain, panorama and cloud texture,
+with Fei loaded through the source party-file mapping. Source battle sprites use
+world-X profile facing rather than field-camera direction selection, with native
+mirror calibration kept separately for the two enemy drawings. The cloud
+plane uses source height, tiling, scroll and a sampled pitch-warp curve; native
+colour bands and full retail projection/pixel parity remain unverified.
 
 ```sh
 .venv/bin/python tests/validate_mountain_enemies.py /path/disc1.bin
+XENO_ARENA_TEST=1 .venv/bin/python tests/validate_mountain_enemies.py /path/disc1.bin
 # Render inspection uses the same check on an isolated display:
-gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- env XENO_RENDER_TEST=1 XENO_CAPTURE=/tmp/xeno-enemies.png .venv/bin/python tests/validate_mountain_enemies.py /path/disc1.bin
+gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- env XENO_ARENA_TEST=1 XENO_RENDER_TEST=1 XENO_CAPTURE=/tmp/xeno-enemies.png .venv/bin/python tests/validate_mountain_enemies.py /path/disc1.bin
 ```
 
 The campaign remains incomplete beyond the installed opening/Lahan/world-map

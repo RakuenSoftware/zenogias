@@ -46,6 +46,23 @@ class BattleAssetImporter(RigAssetImporter):
             points.append(dict(x=x/64,y=-y/64,z=z/64))
         return dict(actors=actors,camera_points=points,camera_scale=struct.unpack_from('<h',self.config,0x344)[0]/4096,cinematic_without_damage_display=True)
 
+    def install_party_sprites(self,destination,party,animation_ids=None,*,battle_attack_voice_enabled=None):
+        """Install source-mapped human battle sprites, including directory file1."""
+        from .character_assets import CharacterAssetImporter
+        destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
+        animation_ids=None if animation_ids is None else tuple(animation_ids)
+        # Noah battleSpriteLoader.cpp: character0 is file1, not file2.
+        # The disc directory base points at file2; Citan's file4 remains +2.
+        files=(1,2,4,3,5,6,7,8,9,10,11)
+        assets={}
+        for character in sorted(set(party)):
+            if not isinstance(character,int) or not 0<=character<len(files):raise ValueError('Invalid human battle character.')
+            raw=self.disc.file(self.disc.dirs[45]+files[character]-2)
+            identifier={0:'battle-fei',2:'battle-citan'}.get(character,f'battle-character-{character}')
+            assets.update(CharacterAssetImporter(raw,battle_attack_voice_enabled=battle_attack_voice_enabled,motion_hz=60,view_axis="x").install(destination,identifier,animation_ids))
+            assets['character.'+identifier]['source']=dict(character=character,directory=45,file_number=files[character],sha256=hashlib.sha256(raw).hexdigest())
+        return assets
+
     def install_enemy_sprites(self,destination,animation_ids=None):
         """Convert the selected on-foot encounter roster from its original atlases.
 
@@ -87,10 +104,13 @@ class BattleAssetImporter(RigAssetImporter):
             if selected>=len(entries):raise ValueError('Encounter enemy exceeds its sprite roster.')
             if any(value&128 for value in self.configuration[8:16] if value&127==selected):raise ValueError('Gear combatant cannot use an on-foot sprite.')
             control,origin=entries[selected]
-            character=CharacterAssetImporter(data[control:],vram,origin,motion_hz=60)
+            # Native profile calibration: this bank's blue enemy artwork
+            # faces right; the other verified mountain enemy faces left.
+            # Retain the original pixels and keep their bases separate.
+            character=CharacterAssetImporter(data[control:],vram,origin,motion_hz=60,view_axis="x",mirror_positive=(enemy_set,selected)==(1,0))
             identifier=f'enemy-{enemy_set}-{selected}'
             assets.update(character.install(destination,identifier,animation_ids))
-            assets['character.'+identifier]['source']=dict(enemy_set=enemy_set,enemy=selected,roster_sha256=hashlib.sha256(data).hexdigest(),animation_ids=None if animation_ids is None else list(animation_ids))
+            assets['character.'+identifier]['source']=dict(enemy_set=enemy_set,enemy=selected,roster_sha256=hashlib.sha256(data).hexdigest(),default_animation=data[8+selected*12+11],animation_ids=None if animation_ids is None else list(animation_ids))
         return assets
 
     def install(self,destination):
@@ -103,11 +123,7 @@ class BattleAssetImporter(RigAssetImporter):
         with tempfile.TemporaryDirectory(prefix='xeno-battle-') as temporary:
             temporary = Path(temporary)
             document = self.export(temporary)
-            from .character_assets import CharacterAssetImporter
-            # Battle party mapping[2]={4,0x15}; file4 is an uncompressed
-            # battle sprite, distinct from Citan's field animation bank.
-            citan=CharacterAssetImporter(self.disc.file(self.disc.dirs[45]+2),battle_attack_voice_enabled=False,motion_hz=60)
-            assets.update(citan.install(destination,'battle-citan',(0,1,11,17,20)))
+            assets.update(self.install_party_sprites(destination,[2],(0,1,11,17,20),battle_attack_voice_enabled=False))
             layout=self.configuration[5]&127
             if layout>=4:raise ValueError('Invalid on-foot party formation.')
             x,z=struct.unpack_from('<2h',self.config,4+layout*32)
@@ -185,17 +201,19 @@ class BattleAssetImporter(RigAssetImporter):
         models,objects,variants = [],[],{}
         smoke_emitters=[]
         smoke_shapes={}
-        # Native smoke reconstruction uses puffs from the original cloud atlas.
-        # Rising, expanding, fading particles replace the rigid column cards;
-        # this is an audiovisual enhancement, not recovered PS1 effect code.
-        geometry_smoke=geometry['blocks'][0]['groups'][0]
-        cloud=self.textures[geometry_smoke['texture']].convert('RGBA').crop((8,102,52,144))
-        pixels=np.asarray(cloud).copy()
-        alpha=np.clip(pixels[:,:,:3].max(axis=2).astype(float)*4,0,255).astype(np.uint8)
-        pixels[:,:,:3]=72
-        pixels[:,:,3]=alpha
-        self.textures['smoke-puff']=Image.fromarray(pixels)
-        smoke_shapes['smoke']=dict(texture='smoke-puff',size=[1,1],offset=[0,0],filter='linear')
+        opening=(self.field,self.battle)==(2,1)
+        if opening:
+            # Native smoke reconstruction uses puffs from the original cloud atlas.
+            # Rising, expanding, fading particles replace the rigid column cards;
+            # this is an audiovisual enhancement, not recovered PS1 effect code.
+            geometry_smoke=geometry['blocks'][0]['groups'][0]
+            cloud=self.textures[geometry_smoke['texture']].convert('RGBA').crop((8,102,52,144))
+            pixels=np.asarray(cloud).copy()
+            alpha=np.clip(pixels[:,:,:3].max(axis=2).astype(float)*4,0,255).astype(np.uint8)
+            pixels[:,:,:3]=72
+            pixels[:,:,3]=alpha
+            self.textures['smoke-puff']=Image.fromarray(pixels)
+            smoke_shapes['smoke']=dict(texture='smoke-puff',size=[1,1],offset=[0,0],filter='linear')
         for offset in range(0,len(self.data1[2]),4):
             model,parent = struct.unpack_from('<2h',self.data1[2],offset)
             if model==-2:break
@@ -212,7 +230,7 @@ class BattleAssetImporter(RigAssetImporter):
                     group['vertices'] = [[coordinate*scale for coordinate in vertex] for vertex in group['vertices']]
                 models.append(dict(blocks=[block]))
             identifier=100+offset//4
-            smoke=model in (0,1,2) and mode==1
+            smoke=opening and model in (0,1,2) and mode==1
             objects.append(dict(id=identifier,model=-1 if smoke else variants[variant],position=[x/64,-y/64,z/64],rotation_radians=[0,0,0],sprite=smoke,depth_mode=mode))
             if smoke:
                 height=max(v[1] for b in models[variants[variant]]['blocks'] for g in b['groups'] for v in g['vertices'])
@@ -235,20 +253,60 @@ class BattleAssetImporter(RigAssetImporter):
                 triangles.append(dict(vertices=[a,b,c],neighbours=[n0,n1,n2],flags=flags,walkable=True))
             walkmeshes.append(dict(vertices=vertices,triangles=triangles))
         document = dict(particle_shapes=smoke_shapes,ambient_particles=smoke_emitters,schema=1,models=models,objects=objects,walkmeshes=walkmeshes,entries=[],textures={},camera=dict(target=[points[0]/64,-points[1]/64,points[2]/64],eye=[points[3]/64,-points[4]/64,points[5]/64]),source=dict(field=self.field,battle=self.battle,arena=self.arena,event=self.configuration[3],model_sha256=hashlib.sha256(self.raw_model).hexdigest(),configuration_sha256=hashlib.sha256(self.raw_config).hexdigest()))
+        if not opening:
+            document['party_slots']=[];document['enemy_characters']=[]
+            roster=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2+1)
+            for side in ('party','enemy'):
+                counts={}
+                for index in range(3 if side=='party' else 8):
+                    value=self.configuration[4+index] if side=='party' else self.configuration[8+index]
+                    if value&127==127:continue
+                    if value&128:raise ValueError('Gear placement requires its formation table.')
+                    layout=value&127 if side=='party' else self.configuration[24+index]&127
+                    member=counts.get(layout,0);counts[layout]=member+1
+                    if layout>=4 or member>=(3 if side=='party' else 5):raise ValueError('Unsupported on-foot formation.')
+                    x,z=struct.unpack_from('<2h',self.config,4+layout*32+(member+(0 if side=='party' else 3))*4)
+                    if side=='party':document['party_slots'].append(dict(slot=index,position=[x/64,0,z/64]))
+                    else:document['enemy_characters'].append(dict(id=3+index,enemy=value&127,animation=roster[8+(value&127)*12+11],asset=f'enemy-{self.configuration[0]}-{value&127}',position=[x/64,0,z/64]))
         document['background_layers'] = []
         # Retail loader 801e7580: six 40-byte environment descriptors.
         for index in range(6):
             base = 0x360+index*40
             kind = struct.unpack_from('<H',self.config,base+24)[0]
             if kind==0:continue
-            if kind!=1:raise ValueError('Unconverted battle background layer type.')
             anchor=struct.unpack_from('<3i',self.config,base)
+            if kind==3:
+                x,y,tile,altitude,_,cx,cy,spacing,_,_,_,_=struct.unpack_from('<12H',self.config,base+16)
+                if not tile or tile>256 or tile&(tile-1) or not spacing or x%64 or y%256:raise ValueError('Unsupported cloud-plane texture layout.')
+                texture=self.texture((x//64)|((y//256)<<4),cy*64+cx//16)
+                name=f'clouds-{index}';self.textures[name]=self.textures[texture].crop((0,0,tile,tile))
+                colors=[[channel/255 for channel in self.config[0x458+band*4:0x45b+band*4]] for band in range(3)]
+                u,v=struct.unpack_from('<2h',self.config,0x454)
+                pitch_gain=struct.unpack_from('<h',self.config,0x452)[0]
+                tilt_curve=[]
+                for step in range(65):
+                    pitch=-math.pi/2+step*math.pi/64
+                    source_pitch=round(-pitch*4096/math.tau)
+                    angle=math.trunc((source_pitch-256)*pitch_gain/512)
+                    angle=math.trunc(angle*(1024-abs(source_pitch))/1024)
+                    tilt_curve.append([pitch,-angle*math.tau/4096])
+                document['background_layers'].extend([
+                    dict(mode='gradient',colors=colors,reference_size=[320,224],height=-anchor[1]/64,distance=anchor[2]/64,band_width=64,priority=-128),
+                    dict(mode='plane',texture=name,height=altitude/64,camera_height_scale=0.25,world_period=spacing*2/64,uv_velocity=[u*60/(16*tile),v*60/(16*tile)],pitch_tilt_curve=tilt_curve,priority=-127)])
+                document['source']['sky_projection']='Native plane with sampled source pitch warp; colour-band and retail pixel parity remain unverified.'
+                continue
+            if kind!=1:raise ValueError('Unconverted battle background layer type.')
             x,y,width,height,_,cx,cy,depth,turns,_,_,_=struct.unpack_from('<12H',self.config,base+16)
             if depth!=1 or x%64 or y%256:raise ValueError('Unsupported battle panorama texture placement.')
-            texture=self.texture((x//64)|((y//256)<<4)|(depth<<7),cy*64+cx//16)
-            name=f'panorama-{index}'
-            self.textures[name]=self.textures[texture].crop((0,0,width,height))
-            document['background_layers'].append(dict(texture=name,pixel_size=[width,height],reference_size=[320,224],height=-anchor[1]/64,distance=anchor[2]/64,turns=turns))
+            if not width or not 0<height<=256 or x+width//2>1024:raise ValueError('Invalid battle panorama extent.')
+            name=f'panorama-{index}';panorama=Image.new('RGBA',(width,height))
+            for left in range(0,width,256):
+                texture=self.texture(((x+left//2)//64)|((y//256)<<4)|(depth<<7),cy*64+cx//16)
+                panorama.paste(self.textures[texture].convert('RGBA').crop((0,0,min(256,width-left),height)),(left,0))
+            self.textures[name]=panorama
+            layer=dict(texture=name,pixel_size=[width,height],reference_size=[320,224],height=-anchor[1]/64,distance=anchor[2]/64,turns=turns)
+            if not opening:layer['priority']=-126
+            document['background_layers'].append(layer)
         for name,picture in self.textures.items():
             picture.save(destination/(name+'.png'))
             document['textures'][name] = name+'.png'
