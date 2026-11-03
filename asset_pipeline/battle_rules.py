@@ -41,8 +41,8 @@ class BattleRulesCompiler:
                     flow['on_end']=[dict(op='copy',path=['battle','calculation_completed'],value_path=['battle','attack_request'])]
                     program['catalog'] += [flow,cls.post_attack(record,actor,target,attack_id)]
                 (physicals if kind==0 else drains).append(dict(actor=actor,attack=attack_id))
-        if len(party)>3 or any(character!=0 for character in party):
-            raise ValueError('Only Fei basic player attacks are verified for this battle linker.')
+        if len(party)>3 or any(character not in (0,2) for character in party):
+            raise ValueError('Only Fei and Citan basic player attacks are verified for this battle linker.')
         player_hashes={}
         targets=sorted({flow['source']['slot'] for flow in program['catalog'] if flow['id'].startswith('battle.enemy.')})
         for actor,character in enumerate(party):
@@ -64,9 +64,39 @@ class BattleRulesCompiler:
             digest=hashlib.sha256(overlay).hexdigest()
             if digest!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':raise ValueError('Unverified retail battle-rule implementation.')
             program['source']['handler_sha256']=digest
+        timing=cls.readiness();program['catalog']+=timing['catalog'];program['initial_world']['battle'].update(timing['initial_world']['battle'])
         program['catalog']+=damage['catalog']
         program['source'].update(attack_data_sha256=hashlib.sha256(data).hexdigest(),drain_attacks=drains,physical_attacks=physicals,player_attack_data_sha256=player_hashes,pending_damage_kinds=sorted(pending),pending_post_attack_rules=False,pending_reaction_and_end_turn_host=True)
         return program
+
+    @staticmethod
+    def readiness():
+        """One original BattleTimeProgress update (retail US 8007171c).
+
+        The host requests source ticks independently of display cadence. Stop
+        duration wraps as an unsigned byte; readiness tests the signed low word.
+        Slots and their readiness fields are supplied by battle initialization.
+        """
+        own=['battle'];nodes={};step=own+['time_step']
+        def edge(to,when=None,effects=()):
+            result=dict(automatic=True,effects=list(effects),**({'to':to} if to else {'end':'complete'}))
+            if when is not None:result['when']=when
+            return result
+        def set_(path,value):return dict(op='set',path=path,value=value)
+        def math(path,operator,value=None,value_path=None,bits=16,signed=False):return dict(op='math',path=path,operator=operator,bits=bits,signed=signed,**(dict(value_path=value_path) if value_path else dict(value=value)))
+        nodes['start']=dict(transitions=[edge('slot.0',dict(path=own+['time_enabled'],value=True)),edge(None)])
+        for slot in range(11):
+            prefix=f'slot.{slot}';following=f'slot.{slot+1}' if slot<10 else None;actor=['battle_slots',str(slot)]
+            nodes[prefix]=dict(transitions=[edge(prefix+'.speed',{'all':[dict(path=actor+['filled'],value=True),dict(path=actor+['readiness_ready'],value=0)]},[set_(step,1)]),edge(following)])
+            nodes[prefix+'.speed']=dict(transitions=[edge(prefix+'.slow',{'any':[dict(path=actor+[status],op='mask',value=0x8000) for status in ('status84','status86')]},[set_(step,2)]),edge(prefix+'.slow')])
+            nodes[prefix+'.slow']=dict(transitions=[edge(prefix+'.slow.check',dict(path=actor+['status7c'],op='mask',value=0x1000),[math(actor+['readiness_half'],'bit_xor',1)]),edge(prefix+'.stop')])
+            nodes[prefix+'.slow.check']=dict(transitions=[edge(following,dict(path=actor+['readiness_half'],op='ne',value=0)),edge(prefix+'.stop')])
+            nodes[prefix+'.stop']=dict(transitions=[edge(prefix+'.stop.check',dict(path=actor+['status7c'],op='mask',value=0x2000),[math(actor+['stop_ticks'],'sub',value_path=step,bits=8)]),edge(prefix+'.hold')])
+            nodes[prefix+'.stop.check']=dict(transitions=[edge(following,dict(path=actor+['stop_ticks'],value=0),[math(actor+['status7c'],'bit_and',0xdfff)]),edge(following)])
+            nodes[prefix+'.hold']=dict(transitions=[edge(following,{'any':[dict(path=actor+['status7c'],op='mask',value=0x80),dict(path=actor+['status80'],op='mask',value=0x1000)]}),edge(prefix+'.count',effects=[math(actor+['readiness'],'sub',value_path=step,signed=True)])])
+            nodes[prefix+'.count']=dict(transitions=[edge(following,dict(path=actor+['readiness'],op='lte',value=0),[set_(actor+['readiness'],0),set_(actor+['readiness_ready'],1)]),edge(following)])
+        flow=dict(id='battle.readiness',auto_start=True,repeatable=True,when=dict(path=own+['time_request'],op='gt',value_path=own+['time_completed']),entry='start',nodes=nodes,on_end=[dict(op='copy',path=own+['time_completed'],value_path=own+['time_request'])],journal_transitions=False)
+        return dict(catalog=[flow],initial_world=dict(battle=dict(time_request=0,time_completed=0,time_enabled=False,time_step=0)))
 
     @staticmethod
     def damage_application():

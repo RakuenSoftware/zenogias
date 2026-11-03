@@ -195,7 +195,7 @@ def main():
         record=records[9*40:10*40];seed_after,damage=retail_drain(overlay,record,state,4,0)
         calculated=copy.deepcopy(state);calculated['random_seed']=seed_after;calculated['battle']['damage']=damage
         add('installed_mountain_drain',state,installed['catalog'],apply_reference(calculated))
-        assert installed['source']['pending_damage_kinds']==[] and not installed['source']['pending_post_attack_rules'] and installed['source']['pending_counter_and_death_scripts']
+        assert installed['source']['pending_damage_kinds']==[] and not installed['source']['pending_post_attack_rules'] and installed['source']['pending_reaction_and_end_turn_host']
     with tempfile.TemporaryDirectory(prefix='xeno-battle-rules-') as temporary:
         fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(cases))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(Path(__file__).resolve().parents[1]),'res://tests/validate_field_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=120)

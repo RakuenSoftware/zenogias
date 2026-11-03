@@ -590,8 +590,8 @@ same immutable graph against changing battle states without duplicating it in
 fixture memory.
 
 `pending_post_attack_rules` is false for the linked records. Pre-hit counterattack
-selection, enemy counter/death scripts, action-plan consumption/presentation,
-ATB and player menus remain pending (`pending_counter_and_death_scripts` stays
+dispatch, enemy reaction/end-turn execution in the live host, action-plan
+consumption/presentation, turn scheduling and player menus remain pending (`pending_reaction_and_end_turn_host` stays
 true). Ether-specific reactions and other special handlers remain outside this
 conversion. These are verified battle components, not a playable mountain
 encounter yet.
@@ -623,3 +623,20 @@ The owned-disc decision check also tests alive/dead HP boundaries, descriptor
 combinations, normal-HP mask selection, item-drop writes and lifecycle dispatch.
 Encounter scheduling, interactive action playback and results remain required
 before these catalogues are admitted into the playable campaign.
+
+The native rules linker also includes Citan's seven basic attack records.
+Their calculation and linked post-attack paths are checked against the retail
+routine separately from Fei's records. The readiness catalogue consumes explicit
+`battle.time_request` updates, guarded by `battle.time_enabled`, and acknowledges
+`time_completed`. Source ticks are independent from render cadence. Live slots
+supply `readiness`, `readiness_ready`, `readiness_half`, and `stop_ticks` alongside
+normal statuses. Slow, speed-up, Stop, sleep, hold, empty slots and unavailable
+slots preserve their retail behavior, including byte-wrapped Stop durations and
+signed low-word readiness comparisons. The host still needs to request ticks
+and connect turn selection and action playback.
+
+```sh
+.venv/bin/python tests/validate_battle_readiness.py
+.venv/bin/python tests/validate_physical_damage.py --owned-disc
+.venv/bin/python tests/validate_battle_rules.py --owned-disc
+```

@@ -98,8 +98,8 @@ def main():
     if '--owned-disc' in sys.argv:
         with XenogearsDisc(Path(__file__).resolve().parents[1]/'disc1.bin') as disc:
             overlay=unpack(disc.file(disc.dirs[1]+14));assert hashlib.sha256(overlay).hexdigest()=='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291'
-            banks=RigAssetImporter.parts(disc.file(disc.dirs[12]+1));records=unpack(banks[3]);fei_records=unpack(banks[4])
-            installed=BattleRulesCompiler.from_disc(disc,15,5,party=[0])
+            banks=RigAssetImporter.parts(disc.file(disc.dirs[12]+1));records=unpack(banks[3]);fei_records=unpack(banks[4]);citan_records=unpack(banks[6])
+            installed=BattleRulesCompiler.from_disc(disc,15,5,party=[0]);paired=BattleRulesCompiler.from_disc(disc,15,5,party=[0,2])
         variants=[('plain',{}),('blind',{'a.status7c':0x400}),('hit_boost',{'a.status84':0x1000}),('avoid',{'t.status86':0x800}),('guard',{'t.entity_flags':1}),('immune',{'t.status34':0x8000}),('barrier',{'t.status84':0x100}),('paralysis',{'t.status7c':0x2000}),('guaranteed',{'t.status80':0x1000}),('evade',{'t.status84':0x20}),('guard_status',{'t.status86':0x40}),('attack_up',{'a.status84':0x2000}),('attack_down',{'a.status7c':0x200}),('desperation',{'a.status86':0x400}),('power_buffs',{'a.status88':15,'t.status8a':15}),('breaks',{'a.status80':0x80,'t.status80':0x40}),('trait_power',{'a.status32':16,'t.status32':16}),('element_weak',{'a.status8c':0x1000,'t.status38':1}),('element_strong_weak',{'a.status8c':0x1000,'t.status38':0x41}),('element_resist',{'a.status8c':0x1000,'t.status8e':0x102}),('element_absorb',{'a.status8c':0x1000,'t.status8e':0x10e}),('element_opposite',{'a.status8c':0x1000,'t.status8e':0x200}),('class_bonus',{'a.command_loadout':10}),('dead_traits',{'t.status32':7,'party_dead':1})]
         for index in (1,2,3):
             record=records[index*40:(index+1)*40]
@@ -118,6 +118,14 @@ def main():
                 for loadout in (0,10):
                     state=battle_world();state['random_seed']=seed;state['battle_slots']['0']['command_loadout']=loadout
                     add(f'fei_{index}_{seed}_{loadout}',record,state,retail_physical(overlay,record,state,0,3),actor=0,target=3,index=index)
+        for index in range(7):
+            record=citan_records[index*40:(index+1)*40]
+            for seed in (0,7,31):
+                state=battle_world();state['random_seed']=seed;state['battle_slots']['1']['command_loadout']=2
+                add(f'citan_{index}_{seed}',record,state,retail_physical(overlay,record,state,1,3),actor=1,target=3,index=index)
+                if seed==0:
+                    state.update(copy.deepcopy(paired['initial_world']))
+                    add(f'installed_citan_{index}',record,state,retail_physical(overlay,record,state,1,3,post=True),actor=1,target=3,index=index,catalog=paired['catalog'])
         record=records[3*40:4*40]
         for label,changes in (('minimum',{'t.defence':255,'t.armour':255}),('low_damage',{'a.attack':12,'t.defence':14,'t.armour':0}),('cap',{'a.attack':255,'a.hp':1,'a.status84':0x400,'a.status88':10,'a.status8c':0x1000,'a.status32':16,'t.defence':0,'t.armour':0,'t.status38':0x41})):
             state=battle_world()
@@ -137,7 +145,7 @@ def main():
         for actor,target,index,record in ((3,0,1,records[40:80]),(0,3,0,fei_records[:40])):
             state=battle_world();state.update(copy.deepcopy(installed['initial_world']))
             add(f'installed_{actor}_{index}',record,state,retail_physical(overlay,record,state,actor,target,post=True),actor=actor,target=target,index=index,catalog=installed['catalog'])
-        assert installed['source']['pending_damage_kinds']==[] and not installed['source']['pending_post_attack_rules'] and installed['source']['pending_counter_and_death_scripts']
+        assert installed['source']['pending_damage_kinds']==[] and not installed['source']['pending_post_attack_rules'] and installed['source']['pending_reaction_and_end_turn_host']
     prefix=next((arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--case-prefix=')),'')
     if prefix:cases=[case for case in cases if case['name'].startswith(prefix)]
     assert cases,'No matching physical-damage cases.'
