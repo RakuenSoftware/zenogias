@@ -44,11 +44,15 @@ public partial class XenogearsAudioInstallation : Node
                 sandbox.Call("call", 0x80037b88L, new int[] { 0 }, 1_000_000L);
                 if (sandbox.Call("get_last_error").AsString() is { Length: > 0 } initError) throw new InvalidDataException(initError);
                 sandbox.Call("spu_write", 0x1aa / 2, 0xc000);
-                byte[] bank = FileAccess.ReadAllBytes(request.GetProperty("bank").GetString()!);
+                var banks = new List<string> { request.GetProperty("bank").GetString()! };
+                if (request.TryGetProperty("additional_banks", out var additionalBanks)) foreach (var bank in additionalBanks.EnumerateArray()) banks.Add(bank.GetString()!);
                 byte[] sequence = FileAccess.ReadAllBytes(request.GetProperty("sequence").GetString()!);
-                sandbox.Call("write_memory", 0x80100000L, bank);
-                sandbox.Call("call", 0x80037fd8L, new int[] { unchecked((int)0x80100000) }, 1_000_000L);
-                if (sandbox.Call("get_last_error").AsString() is { Length: > 0 } bankError) throw new InvalidDataException(bankError);
+                foreach (string path in banks)
+                {
+                    sandbox.Call("write_memory", 0x80100000L, FileAccess.ReadAllBytes(path));
+                    sandbox.Call("call", 0x80037fd8L, new int[] { unchecked((int)0x80100000) }, 1_000_000L);
+                    if (sandbox.Call("get_last_error").AsString() is { Length: > 0 } bankError) throw new InvalidDataException(bankError);
+                }
                 sandbox.Call("write_memory", 0x80140000L, sequence);
                 bool music = request.GetProperty("kind").GetString() == "music";
                 long manager;

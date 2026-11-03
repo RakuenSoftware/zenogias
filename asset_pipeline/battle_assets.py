@@ -14,6 +14,8 @@ from .rig_assets import RigAssetImporter
 
 
 class BattleAssetImporter(RigAssetImporter):
+    PARTY_SPRITE_FILES=(1,2,4,3,5,6,7,8,9,10,11)
+
     def rig_importers(self):
         if (self.field,self.battle)!=(2,1):raise ValueError('Only the verified opening Gear roster is enabled.')
         enemy=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2+1)
@@ -82,14 +84,13 @@ class BattleAssetImporter(RigAssetImporter):
         animation_ids=None if animation_ids is None else tuple(animation_ids)
         # Noah battleSpriteLoader.cpp: character0 is file1, not file2.
         # The disc directory base points at file2; Citan's file4 remains +2.
-        files=(1,2,4,3,5,6,7,8,9,10,11)
         assets={}
         for character in sorted(set(party)):
-            if not isinstance(character,int) or not 0<=character<len(files):raise ValueError('Invalid human battle character.')
-            raw=self.disc.file(self.disc.dirs[45]+files[character]-2)
+            if not isinstance(character,int) or not 0<=character<len(self.PARTY_SPRITE_FILES):raise ValueError('Invalid human battle character.')
+            raw=self.disc.file(self.disc.dirs[45]+self.PARTY_SPRITE_FILES[character]-2)
             identifier={0:'battle-fei',2:'battle-citan'}.get(character,f'battle-character-{character}')
             assets.update(CharacterAssetImporter(raw,battle_attack_voice_enabled=battle_attack_voice_enabled,motion_hz=60,view_axis="x").install(destination,identifier,animation_ids))
-            assets['character.'+identifier]['source']=dict(character=character,directory=45,file_number=files[character],sha256=hashlib.sha256(raw).hexdigest())
+            assets['character.'+identifier]['source']=dict(character=character,directory=45,file_number=self.PARTY_SPRITE_FILES[character],sha256=hashlib.sha256(raw).hexdigest())
         return assets
 
     def install_enemy_sprites(self,destination,animation_ids=None):

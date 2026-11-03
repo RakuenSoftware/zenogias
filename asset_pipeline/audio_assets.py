@@ -55,8 +55,8 @@ class AudioAssetImporter:
             folder = Path(temporary)
             jobs,provenance = [],[]
             for request_index,(kind,identifier,destination) in enumerate(requests):
-                if kind not in ('music','sound','gear_sound','gear_base_sound','battle_sound'):raise ValueError('Unknown audio asset family.')
-                sound_id=identifier
+                if kind not in ('music','sound','gear_sound','gear_base_sound','battle_sound','character_sound','sprite_sound'):raise ValueError('Unknown audio asset family.')
+                sound_id=identifier;additional_banks=[]
                 if kind=='sound':
                     bank = self.disc.file(24)
                     sequence = self.disc.file(self.disc.dirs[4]+0xa8-2)
@@ -67,6 +67,31 @@ class AudioAssetImporter:
                     bank=self.disc.file(24)
                     if sequence[:4]!=b'seds' or struct.unpack_from('<H',sequence,22)[0]!=0 or bank[:4]!=b'wds ' or struct.unpack_from('<H',bank,32)[0]!=0:
                         raise ValueError('Battle sound sequence does not match the resident sample bank.')
+                    sound_id|=struct.unpack_from('<H',sequence,20)[0]<<16
+                elif kind in ('character_sound','sprite_sound'):
+                    if kind=='character_sound':
+                        from .battle_assets import BattleAssetImporter
+                        from .rig_assets import RigAssetImporter
+                        character,sound_id=divmod(identifier,256)
+                        if character not in (0,2):raise ValueError('Unverified character attack sound resource.')
+                        # Basic attack fragments use the character sprite's file
+                        # number +17, in directory2D (battleSpriteLoader.cpp).
+                        bundle=self.disc.file(self.disc.dirs[45]+BattleAssetImporter.PARTY_SPRITE_FILES[character]+15)
+                        resources=RigAssetImporter.parts(bundle)
+                        sequences=[part for part in resources[3:] if part[:4]==b'seds']
+                        banks=[part for part in resources[3:] if part[:4]==b'wds ']
+                        if len(sequences)!=1 or len(banks)!=1:raise ValueError('Ambiguous character attack audio resources.')
+                        sequence,embedded=sequences[0],banks[0]
+                    else:
+                        # mainBattleSpriteCallback_phase2 loads directory2C/file3.
+                        # The on-foot enemy action path additionally loads file7.
+                        sequence=self.disc.file(self.disc.dirs[44]+1)
+                        embedded=self.disc.file(self.disc.dirs[44]+5)
+                    bank=self.disc.file(24)
+                    # Sequences start on resident bank0 and may select their
+                    # separately loaded fragment/voice bank internally.
+                    if len(sequence)<24 or sequence[:4]!=b'seds' or len(bank)<34 or len(embedded)<34 or bank[:4]!=b'wds ' or embedded[:4]!=b'wds ' or struct.unpack_from('<H',sequence,22)[0]!=struct.unpack_from('<H',bank,32)[0] or struct.unpack_from('<H',embedded,32)[0]==struct.unpack_from('<H',bank,32)[0]:raise ValueError('Sprite attack banks do not match the resident-plus-fragment layout.')
+                    additional_banks=[embedded]
                     sound_id|=struct.unpack_from('<H',sequence,20)[0]<<16
                 elif kind=='gear_base_sound':
                     from .rig_assets import RigAssetImporter
@@ -111,9 +136,12 @@ class AudioAssetImporter:
                 destination = Path(destination).resolve()
                 bank_path,sequence_path=folder/f'bank-{request_index}.bin',folder/f'sequence-{request_index}.bin'
                 bank_path.write_bytes(bank);sequence_path.write_bytes(sequence)
-                jobs.append(dict(kind=kind,sound_id=sound_id,bank=str(bank_path),sequence=str(sequence_path),
+                additional_paths=[]
+                for index,additional in enumerate(additional_banks):
+                    path=folder/f'bank-{request_index}-additional-{index}.bin';path.write_bytes(additional);additional_paths.append(str(path))
+                jobs.append(dict(kind=kind,sound_id=sound_id,bank=str(bank_path),sequence=str(sequence_path),additional_banks=additional_paths,
                                  destination=str(destination),maximum_seconds=maximum_seconds))
-                provenance.append(dict(sequence_sha256=hashlib.sha256(sequence).hexdigest(),bank_sha256=hashlib.sha256(bank).hexdigest()))
+                provenance.append(dict(sequence_sha256=hashlib.sha256(sequence).hexdigest(),bank_sha256=hashlib.sha256(bank).hexdigest(),**(dict(additional_bank_sha256=[hashlib.sha256(value).hexdigest() for value in additional_banks]) if additional_banks else {})))
             (folder/'job.json').write_text(json.dumps(dict(disc=str(self.disc.path.resolve()),requests=jobs,result=str(folder/'result.json'))))
             result = subprocess.run([godot,'--headless','--audio-driver','Dummy','--path',str(root),
                 'res://installation/audio_installation.tscn','--','--audio-job='+str(folder/'job.json')],

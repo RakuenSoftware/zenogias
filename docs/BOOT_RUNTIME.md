@@ -675,3 +675,18 @@ immediate/variable flag bits and the complete sixteen-bit yaw sentinel.
 ```sh
 godot-dotnet --headless --audio-driver Dummy --path . res://tests/validate_worldmap.tscn -- --installation=/path/to/installation/ --mountain
 ```
+
+Attack audio conversion supports `character_sound` (character ID *256 + local
+sound ID) and on-foot enemy `sprite_sound` resources. Fei and Citan's basic
+fragments use directory2D's sprite mapping plus17. They retain resident bank0
+and load the embedded sample/voice bank alongside it. Common on-foot sprite
+sounds use directory2C/file3 and its action-path bank from file7. Installation
+jobs accept additional sample banks in the same original driver instance;
+gameplay still receives ordinary replaceable Ogg streams. Provenance records
+include every loaded bank digest. The owned-disc check renders thirteen Fei/
+Citan sounds, a common enemy sound, and a resident looping effect, then decodes
+all fifteen streams and verifies nonempty audio and loop metadata.
+
+```sh
+.venv/bin/python tests/validate_character_attack_audio.py /path/to/disc1.bin
+```
