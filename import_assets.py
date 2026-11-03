@@ -25,6 +25,7 @@ def main():
     if not shutil.which('ffmpeg') or not shutil.which('ffprobe'):
         parser.error('Install FFmpeg (including ffprobe) before importing.')
     args.output.mkdir(parents=True, exist_ok=True)
+    (args.output / ".gdignore").touch()  # Runtime decodes private content; the editor must not import it.
     manifest = dict(schema=4, display_aspect=[4, 3], assets={}, source_discs={})
     with XenogearsDisc(args.disc) as disc, XenogearsDisc(args.disc2) as disc2, tempfile.TemporaryDirectory(
             prefix='xeno-import-', dir=args.output.parent) as temp:

@@ -50,3 +50,7 @@ build/
 *.log
 *.translation
 /test-results/
+
+# Managed compiler output
+/bin/
+/obj/

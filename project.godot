@@ -4,13 +4,13 @@ config_version=5
 config/name="Xeno"
 config/description="Xenogears reconstruction on the shared WoL engine."
 run/main_scene="res://scenes/startup.tscn"
-config/features=PackedStringArray("4.7", "Forward Plus")
+config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 
 [autoload]
-DisplaySettings="*res://addons/wol_engine/runtime/display/display_settings.gd"
-SceneManager="*res://addons/wol_engine/runtime/scene_manager.gd"
-XenogearsAssets="*res://runtime/xenogears_assets.gd"
-TitleLoop="*res://runtime/title_loop.gd"
+DisplaySettings="*res://addons/wol_engine/runtime/display/DisplaySettings.cs"
+SceneManager="*res://addons/wol_engine/runtime/SceneManager.cs"
+XenogearsAssets="*res://runtime/XenogearsAssets.cs"
+TitleLoop="*res://runtime/TitleLoop.cs"
 
 [display]
 display_server/driver.linuxbsd="wayland"
@@ -40,3 +40,6 @@ field_jump={
 "deadzone": 0.5,
 "events": [Object(InputEventKey,"physical_keycode":88), Object(InputEventJoypadButton,"button_index":2)]
 }
+
+[dotnet]
+project/assembly_name="Xeno"

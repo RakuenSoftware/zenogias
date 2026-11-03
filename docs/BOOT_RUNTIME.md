@@ -8,7 +8,7 @@ owners. Xeno owns conversion, original/translated content and scene adapters.
 
 ## Installation
 
-Launch `godot --path .`. With no valid installation, the first-run screen asks
+Launch `godot-dotnet --path .`. With no valid installation, the first-run screen asks
 for Disc1 and Disc2 BIN/CUE images. The installer validates the disc identities,
 converts the original movies, title graphics, the five intro/Lahan environments
 (fields4,2,14,13,1,10,11) and the original field sprite banks. It compiles the title controller
@@ -24,7 +24,7 @@ manifest and content. Original data, manifests, archives and captures stay local
 and ignored. The default first-run destination is `user://xenogears/`; developers
 can also use the ignored `assets/local/xenogears/` installation.
 
-Development requirements are Python3.11+, the packages in `requirements.txt`, FFmpeg/ffprobe, Godot4.5+ and
+Development requirements are Python3.11+, the packages in `requirements.txt`, FFmpeg/ffprobe, Godot4.7.2 .NET, .NET10.0.403 and
 the native shared engine build. A packaged build must ship the installer scripts
 and Python/FFmpeg dependencies beside the executable (or provision them during
 application installation). Include the offline `xeno_audio` DSP library beside
@@ -39,8 +39,9 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python import_assets.py /path/to/disc1.bin --disc2 /path/to/disc2.bin
 python3 -m SCons -C addons/wol_engine game_root=../.. platform=linux target=template_release arch=x86_64 precision=single -j4
-godot --headless --editor --import --path . --quit
-godot --path .
+dotnet build
+godot-dotnet --headless --editor --import --path . --quit
+godot-dotnet --path .
 ```
 
 ## Translated title events
@@ -77,8 +78,8 @@ mountain, return to Lahan, then Blackmoon Forest. Movement, interactions, story
 and battles must work in each section before advancing.
 
 The opening camera remains hidden until its first native presentation sample.
-`validate_nightmare.gd` checks the real nightmare-to-battle handoff.
-`validate_lahan_route.gd` starts from New Game and walks the complete opening
+`tests/validate_opening.tscn` checks the real nightmare-to-battle handoff.
+`tests/validate_opening.tscn` starts from New Game and walks the complete opening
 route through the battle, painting, stairs and door to playable village movement.
 It can capture the battle and village with `--output=/private/capture/folder`.
 
@@ -128,7 +129,7 @@ The shared presentation owner uses the declared clock for per-second movement,
 rig playback/blends and camera-follow duration. Persistent audio converts sound
 lengths on the same clock and preserves remaining wall time across scene-clock
 changes. Field Gear root samples use one native tick per 30 Hz sample.
-`tests/validate_burning_clock.gd` checks one second at30/60/120/240 callback rates.
+the engine field contracts checks one second at30/60/120/240 callback rates.
 
 Field event transactions run through the shared runtime's optional background
 `advance_ticks` execution. Rendering and input stay on the main thread; one
@@ -279,182 +280,83 @@ original data and tests rather than assuming every implementation is complete.
 
 ## Verification
 
-```sh
-python3 -m unittest discover -s tests -v
-godot --headless --audio-driver Dummy --path . --script tests/validate_install.gd
-godot --headless --audio-driver Dummy --path . --script tests/validate_packs.gd
-godot --headless --audio-driver Dummy --path . --script tests/validate_boot.gd
-gamescope --backend headless -w 1280 -h 720 -W 1280 -H 720 -- godot --audio-driver Dummy --path . --script tests/validate_boot.gd -- --output=.cache/disc-event-captures
-```
-
-The install integration test needs local `disc1.bin`/`disc2.bin`; pack playback
-fixtures are generated locally with FFmpeg as documented in CONTENT_PACKS.md.
-Engine-only contracts are `scripts/validate_events.gd` and
-`scripts/validate_event_sequences.gd` in the addon. Synthetic test fixtures
-contain no retail content. Inspect logs for script errors as well as PASS output.
-
-Display validation (uses the synthetic blue movie fixture above):
+Use Godot 4.7.2 .NET and .NET 10.0.403. The game compiles the pinned engine's
+runtime C# sources directly into Xeno; addon contract hosts and build directories
+are excluded. Python remains the offline disc converter. Native C++ spatial,
+world-predicate and display-mode owners remain in the shared extension.
 
 ```sh
-godot --headless --audio-driver Dummy --path . --script tests/validate_display.gd
-gamescope --backend headless -w 1280 -h 720 -W 1280 -H 720 -- godot --audio-driver Dummy --path . --resolution 1280x720 --script tests/validate_display.gd -- --output=.cache/display-captures
+dotnet build
+godot-dotnet --headless --path . res://tests/validate_clocks.tscn
+godot-dotnet --headless --path . res://tests/validate_frontend.tscn
+godot-dotnet --headless --path . res://tests/validate_opening.tscn
+godot-dotnet --headless --path . res://tests/validate_well.tscn
+godot-dotnet --headless --path . res://tests/validate_worldmap.tscn
 ```
 
-The render check verifies actual movie rectangles and center/bar pixels at
-3840×2160, 1920×1200, 3440×1440, 900×1200 and a custom 1237×811 size. It also
-exercises the Settings controls, their viewport effects and persistence.
-The five native environments plus Fei's 45 locomotion frames converted locally
-in approximately 0.5 seconds; this is not a whole-game/full-install benchmark.
+The clock check needs no retail content and verifies 30/60 Hz source ticks and
+exact receipts across 30/60/120/240 callback cadences.
 
-After the local installer check, validate native Lahan assets and controller
-movement independently of the full New Game route:
+The opening check presses the real New Game menu button and follows the actual
+prologue, Gear battle, painting, stairs and house exit into playable Lahan. It
+checks the dream party, Citan's sprite, citizen grounding and dialogue bounds.
+The well check physically jumps through the rim and repeats the recovery script
+until all three one-time rewards and exhausted dialogue occur. It also checks
+NPC exclusion, the bucket margin and eight boulder approaches at 30/60/120/240
+movement cadences. `--background` exercises managed worker event scheduling.
+The world-map check stages Fei at the eastern boundary, then executes the source
+exit flow, walks the converted terrain and confirms Lahan entry9 while preserving
+inventory and gold. This isolates the transition; it is not an end-to-end walk
+from the well to the eastern boundary.
+
+The frontend check verifies original idle AMV rotation, the four menu choices,
+monitor refresh/resolution choices, actual AA/aniso controls, saved preferences,
+and centered 4:3 movie rectangles at 4K, 16:10, ultrawide, portrait and custom sizes.
+It restores the user's preferences. A headless check cannot establish HDR panel
+output or visual parity with a retail console.
+
+First-run installation can be checked against private owned discs:
 
 ```sh
-godot --headless --audio-driver Dummy --path . --script tests/validate_intro_events.gd
-godot --headless --audio-driver Dummy --path . --script tests/validate_nightmare.gd -- --installation=/path/to/local/installation/
-godot --headless --audio-driver Dummy --path . --script tests/validate_lahan.gd
-godot --headless --audio-driver Dummy --path . --script tests/validate_lahan_route.gd -- --installation=/path/to/local/installation/
-godot --headless --audio-driver Dummy --path . --script tests/validate_lahan_interiors.gd -- --installation=/path/to/local/installation/
-gamescope --backend headless -w 1280 -h 720 -W 1280 -H 720 -- godot --audio-driver Dummy --path . --resolution 1280x720 --script tests/validate_lahan.gd -- --output=.cache/lahan-captures
+godot-dotnet --headless --path . res://tests/validate_install.tscn -- --disc1=/path/disc1.bin --disc2=/path/disc2.bin
 ```
 
-The interior check invokes the original village doors and NPC events for fields
-10/11, including their secondary interactions, sound and return entrances. It
-supplements the movement route; it does not establish that every village room
-or every physical approach is complete.
+It drives the real selection/worker UI, publishes a new ignored generation and
+verifies that the resulting installation starts the retail logo movie. Failed
+installation keeps the previous complete manifest. The editor ignores private
+installation roots; runtime loads their images, audio and event documents directly.
 
-Owned-disc battle and audio conversion checks (temporary original assets):
+Content-pack validation uses synthetic audiovisual fixtures:
 
 ```sh
-.venv/bin/python tests/validate_battle_arena.py /path/to/owned/disc1.bin
-.venv/bin/python tests/validate_disc_audio.py /path/to/owned/disc1.bin
-.venv/bin/python tests/validate_battle_scheduler.py
+mkdir -p .cache/pack-fixtures
+ffmpeg -y -f lavfi -i color=blue:s=320x240:r=15 -t 1 -c:v libtheora -an .cache/pack-fixtures/movie.ogv
+ffmpeg -y -f lavfi -i anullsrc=r=44100:cl=mono -t 1 -c:a libvorbis .cache/pack-fixtures/music.ogg
+godot-dotnet --headless --path . res://tests/validate_packs.tscn
 ```
 
-These checks use `.cache/installer-ui/` by default; `--installation=/path/`
-selects another private install. The intro event check simulates presentation
-acknowledgements, verifies absent party placeholders stay disabled and confirms
-the original Field2 transition. Full battle/scene integration is checked by
-`validate_lahan_route.gd`; village NPC interactions remain incomplete. The
-shared native field contract also has synthetic navigation/material/HD-sprite
-checks in `scripts/validate_field_scene.gd` in the engine addon.
+The check verifies ordered overrides, original fallback, high-resolution menu
+footprints, music/movie lookup and rejection of executable event overrides.
+No retail content is committed by these checks.
 
-Burning Lahan performance can be measured through the real renderer, event
-pump and audio adapter before its battle boundary:
+Render checks use an isolated display:
 
 ```sh
-gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- godot --audio-driver Dummy --path . --resolution 1280x720 --script tests/benchmark_burning_lahan.gd -- --ticks=360
+gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- godot-dotnet --audio-driver Dummy --path . --resolution 1280x720 res://tests/validate_opening.tscn -- --output=.cache/csharp-opening-captures
+gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- godot-dotnet --audio-driver Dummy --path . --resolution 1280x720 res://tests/benchmark_field.tscn -- --ticks=180
 ```
 
-Use `--village` with the same benchmark to move through the playable village
-with its real NPC/event workload. Use `--well --ticks=420` to approach, jump
-into the well, dismiss its dialogue and recover with the first reward. Use the owned installation's normal graphics
-settings when comparing results; captures and timing logs remain private.
+The benchmark runs the real renderer and background event pump. Default is the
+village with NPCs and player movement; `--battle` follows the nightmare handoff
+into the first Gear battle. Frame rate and event-job duration are reported
+separately so a smooth renderer cannot conceal a slow source clock. Measurements
+and captures stay private. No synthetic presentation completions are substituted.
 
-The benchmark reports measured frame intervals, native ticks, draw calls,
-CPU/GPU render times, active synchronization and graphics settings. It does not
-substitute completion acknowledgements for effects or alter event timing.
-Shared display settings prefer mailbox VSync with enabled VSync as the backend
-fallback. Match display also caps rendering at the reported monitor rate.
-Prologue narration uses two-step confirmation: Confirm reveals the current
-page, then Confirm advances it immediately. The five original paragraphs retain
-their order and final scene transition; an explicit input overlay bypasses the
-fixed reading holds between them. `tests/validate_prologue.gd` checks that each
-next paragraph arrives within two logical ticks.
+Engine-only contracts are maintained in the addon repository: native contracts,
+durable engine contracts, imported-event clocks/receipts/dependencies, field
+movement/logical-camera contracts, and rig/dialogue/audio presentation contracts.
+Run these from the independent engine project, which builds their managed hosts.
 
-Camera captures return live eye/target coordinates to the event state before
-subsequent camera calculations. Absolute sector turns take the shortest path.
-`tests/validate_painting_camera.gd` checks the painting pullback, bounded camera
-turns, close-up/pullback sprite visibility and stable player follow. Field camera
-geometry also supplies the original focal-dependent character near threshold;
-Fei stays clipped out of the painting close-up until the pullback reveals him.
-Converted field triangles declare front-face culling after the coordinate-system
-conversion, preserving the original one-sided walls and painting surfaces.
-Imported mesh primitives preserve their original semi-transparency modes.
-Arena smoke uses the shared native particle owner, with puffs derived locally
-from the disc cloud atlas. Puffs prewarm, rise, expand, fade and recycle. This
-presentation is reconstructed; it is not a recovered original effect routine.
-`tests/validate_battle_smoke.gd` freezes the camera and checks particle motion,
-expansion, opacity, recycling and changing rendered pixels on every source tick.
-The panoramic background draws before translucent geometry.
-
-Imported Gear meshes retain authored smooth normals and generated flat normals.
-Source light-matrix coefficients declare linear color space, preventing the
-native sRGB color conversion from dimming them a second time. Battle prefabs
-normalize their model axes before target-facing commands are applied. The
-original OP39 turns continuously toward a moving target at a distance-dependent
-angular rate rather than finishing a fixed-duration heading interpolation.
-The southern well fences retain their original height; their thin rail faces
-render from both sides in the native depth-buffer renderer.
-
-Gear movement and control checks:
-
-```sh
-godot --headless --audio-driver Dummy --path . --script addons/wol_engine/scripts/validate_rig_root_motion.gd
-.venv/bin/python tests/validate_gear_control.py
-```
-
-The owned-disc arena check also executes the original Weltall walking loop in
-the shared renderer. For visual inspection, use its privately converted asset
-folder with `tests/validate_battle_motion.gd -- --content=/path/to/converted
---output=/path/to/local-capture.png` on an isolated display. This checks movement
-and bone playback, not the full attack sequence or battle handoff.
-
-The pose timeline converter also emits native wait/sound/visibility events. Its
-current verified sound context is explicitly zero; other contexts and timed
-hit/effect records reject conversion. The owned-disc check below plays the
-original walking pose through the game's actual audio asset binding, checks the
-footstep pairs at ticks14,34,58 and78, and verifies non-silent installed audio.
-This isolated pose check supplements the complete opening route:
-
-```sh
-.venv/bin/python tests/validate_battle_pose.py /path/to/owned/disc1.bin
-```
-
-The native dialogue owner takes an explicit `frameless` flag. Xeno derives it
-from field window flag0x40; positioning mode3 alone never removes the panel.
-Prologue narration stays frameless and Fei’s pre-battle portrait line keeps its
-border/background. Field sprites use a grounded visual pivot and anchored depth
-with the source ordering bias; their logical walkmesh position and source frame
-offsets remain intact. Movement projects blocked diagonal steps along authored
-boundary edges so door approaches do not require exact alignment.
-
-Field14 includes both its opening progress3 catalog and its normal progress7
-return catalog. `tests/validate_house_return.gd` physically walks downstairs,
-back upstairs, out of the house and back through the village door at progress7.
-This supplements the normal opening route and the implemented room10/11 checks.
-
-Physical Wayland monitor enumeration reads connector status and resolution lists
-through Godot’s file API. This avoids host C++ locale/stream interposition during
-startup. The shared display validator supports an explicit physical-connector
-probe without opening a visible window:
-
-```sh
-godot --headless --audio-driver Dummy --path . --script addons/wol_engine/scripts/validate_display_settings.gd -- --wayland-probe=2256x1504
-```
-
-Use the attached output’s actual native dimensions for that probe.
-
-The well and movement regression can be run against the installed assets:
-
-```sh
-godot --headless --path . --script tests/validate_lahan_well.gd -- --background
-```
-
-It physically approaches and jumps into the well repeatedly, checks the blocked
-walking/NPC approaches, recovery, random reward attempts, all three one-time
-reward flags and the exhausted-well dialogue. Referenced equipment item counters
-above 511 are initialized and merged with saved inventory on scene changes.
-The opening world map installs source terrain, textures, landmark meshes,
-player sprites, spawn records, collision regions and location bounds. Shared
-engine flows show the location prompt and handle confirmed town entry. Walking
-uses the original movement table, where set entries permit movement. Mountain
-Path events and random battles remain unfinished; loading the map does not
-establish that the subsequent campaign is complete.
-
-```sh
-godot --headless --path . --script tests/validate_worldmap.gd
-```
-
-That check walks from the source spawn into the Lahan entry region, confirms the
-original entry 9 and checks inventory/gold preservation across the transition.
+The campaign remains incomplete beyond the installed opening/Lahan/world-map
+milestone. Mountain Path events and battles, remaining village interactions and
+later progression still require chronological implementation and verification.

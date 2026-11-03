@@ -1,8 +1,8 @@
 [gd_scene load_steps=7 format=3]
 
-[ext_resource type="Script" path="res://scenes/title/title.gd" id="1"]
+[ext_resource type="Script" path="res://scenes/title/TitleScreen.cs" id="1"]
 
-[ext_resource type="Script" path="res://scenes/title/title_menu.gd" id="2"]
+[ext_resource type="Script" path="res://scenes/title/TitleMenu.cs" id="2"]
 
 [ext_resource type="PackedScene" path="res://addons/wol_engine/runtime/display/graphics_settings.tscn" id="3"]
 
@@ -192,7 +192,7 @@ text = "Display and graphics"
 
 [node name="Graphics" parent="Settings/Scroll/Options" instance=ExtResource("3")]
 layout_mode = 2
-original_frame_rate = 30
+OriginalFrameRate = 30
 
 [node name="DisplayHint" type="Label" parent="Settings/Scroll/Options"]
 layout_mode = 2

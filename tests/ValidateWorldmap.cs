@@ -1,0 +1,40 @@
+using Godot;
+using System;
+using Wol.Engine;
+using GDictionary = Godot.Collections.Dictionary;
+using GArray = Godot.Collections.Array;
+
+namespace Xeno.Tests;
+
+/// <summary>Isolates the authored eastern exit, original terrain and town return.</summary>
+public partial class ValidateWorldmap : Node
+{
+    public override async void _Ready()
+    {
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); GetTree().CurrentScene = null;
+        try
+        {
+            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false); loop.BackgroundEvents = false;
+            var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--installation=")) assets.RootPath = arg[15..]; assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
+            loop.State = new() { ["world"] = Json.ParseString("""{"vars":{"0":7},"party":[0],"inventory":{"61":1},"gold":123}""") }; loop.ChangeField(1, 8);
+            for (int tick = 0; tick < 100; tick++) { if (IsInstanceValid(loop.FieldView)) loop.FieldView!.Field.SetPhysicsProcess(false); loop._PhysicsProcess(1.0 / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); if (tick % 10 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
+            if (!IsInstanceValid(loop.FieldView) || loop.FieldId != 1) throw new InvalidOperationException("Village setup failed.");
+            // Stage outside the eastern boundary. The source actor-50 flow owns the transition.
+            var village = loop.FieldView!.Field; village.Actors["1"].Position = new(31, -.375f, 0);
+            village.PresentCommand(Json.ParseString("""{"type":"camera.script","args":{"enabled":true}}""").AsGodotDictionary());
+            village.PresentCommand(Json.ParseString("""{"type":"camera.snap","args":{"component":"eye","destination":{"x":0,"y":15,"z":14}}}""").AsGodotDictionary());
+            village.PresentCommand(Json.ParseString("""{"type":"camera.snap","args":{"component":"target","destination":{"x":0,"y":0,"z":0}}}""").AsGodotDictionary()); village.AdvancePresentation();
+            for (int tick = 0; tick < 500; tick++) { if (IsInstanceValid(loop.FieldView)) loop.FieldView!.Field.SetPhysicsProcess(false); loop._PhysicsProcess(1.0 / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); if (loop.FieldId == 1024 && IsInstanceValid(loop.FieldView) && !loop.Paused) break; if (tick % 10 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
+            if (!IsInstanceValid(loop.FieldView) || loop.FieldId != 1024) throw new InvalidOperationException("Authored exit failed to enter world map."); var field = loop.FieldView!.Field; var world = loop.State["world"].AsGodotDictionary();
+            if (!field.ControlEnabled || field.PlayerId != "1" || world["inventory"].AsGodotDictionary()["61"].AsInt32() != 1 || world["gold"].AsInt32() != 123) throw new InvalidOperationException("World map lost control or campaign state.");
+            var start = field.Actors["1"].Position; for (int tick = 0; tick < 10; tick++) field.MoveActor(Vector3.Right, 1.0 / 30); if (field.Actors["1"].Position.X <= start.X + .5f) throw new InvalidOperationException("World map spawn cannot walk."); for (int tick = 0; tick < 10; tick++) field.MoveActor(Vector3.Left, 1.0 / 30);
+            for (int tick = 0; tick < 55; tick++) { field.MoveActor(Vector3.Back, 1.0 / 30); loop._PhysicsProcess(1.0 / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); if (tick % 10 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
+            if (field.InputPrompt == null || !field.InputPrompt.Visible || field.InputPrompt.Text != "Lahan") throw new InvalidOperationException("Original town region has no entry prompt."); Input.ActionPress("ui_accept");
+            for (int tick = 0; tick < 200; tick++) { loop._PhysicsProcess(1.0 / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); if (loop.FieldId == 1 && IsInstanceValid(loop.FieldView)) { loop.FieldView!.Field.SetPhysicsProcess(false); if (!loop.Paused) break; } if (tick % 10 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
+            Input.ActionRelease("ui_accept"); world = loop.State["world"].AsGodotDictionary();
+            if (loop.FieldId != 1 || loop.FieldEntry != 9 || !IsInstanceValid(loop.FieldView) || world["inventory"].AsGodotDictionary()["61"].AsInt32() != 1 || world["gold"].AsInt32() != 123) throw new InvalidOperationException("Town return lost its entry or state.");
+            GD.Print("XENO_CSHARP_WORLDMAP_PASS authored_exit=1 source_terrain=1 movement=1 town_return=9 campaign_state=1"); loop.Paused = true; await GetNode<SceneManager>("/root/SceneManager").RetireRenderedNode(GetTree().CurrentScene); GetTree().Quit();
+        }
+        catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
+    }
+}
