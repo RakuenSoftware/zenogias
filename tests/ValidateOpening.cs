@@ -41,6 +41,15 @@ public partial class ValidateOpening : Node
                     if (loop.BattleRequest.Count > 0)
                     {
                         sawBattle = true; battleTicks++; var party = loop.State["world"].AsGodotDictionary()["party"].AsGodotArray();
+                        foreach (var rig in field.Rigs)
+                        {
+                            // Retail OP43 uses atan2(-dx,-dz), so native -Z must
+                            // follow the shared actor heading for every model.
+                            var forward = -((Node3D)rig.Value.FindChild("Gear", true, false)).GlobalBasis.Z.Normalized();
+                            float heading = field.ActorHeadings.GetValueOrDefault(rig.Key);
+                            var expected = new Vector3(Mathf.Sin(heading), 0, Mathf.Cos(heading));
+                            if (forward.Dot(expected) < .9999f) throw new InvalidOperationException($"Gear {rig.Key} visual forward disagrees with its commanded heading at battle tick {battleTicks}.");
+                        }
                         if (party.Count != 2 || party[0].AsInt32() != 0 || party[1].AsInt32() != 2 || !field.CharacterDefinitions.ContainsKey("1") || !field.Actors["1"].HasNode("Sprite")) throw new InvalidOperationException("Opening lost Citan's kernel party or sprite.");
                         if (output != "" && DisplayServer.GetName() != "headless" && Array.IndexOf(new[] { 330,600,900,1180,1450,1700,2000,2250 }, battleTicks) >= 0)
                         {
@@ -63,7 +72,7 @@ public partial class ValidateOpening : Node
                         for (int frame = 0; frame < 120; frame++) { field._PhysicsProcess(1.0 / 60); loop._PhysicsProcess(1.0 / 60); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); if (frame % 15 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
                         if (!sawBattle || !visited.IsSupersetOf(new[] { 4,2,14,13,1 }) || field.CameraEye.IsZeroApprox() || field.CameraEye.DistanceTo(field.Actors["1"].Position) <= 1) throw new InvalidOperationException("Opening bypassed an authored scene or lost its camera.");
                         if (output != "" && DisplayServer.GetName() != "headless") { await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(output.PathJoin("lahan-route.png")); }
-                        GD.Print("XENO_CSHARP_OPENING_PASS actual_new_game=1 battle=1 painting=1 stairs=1 house_exit=1 lahan_movement=1"); loop.Paused = true; loop.FieldView = null; await GetNode<SceneManager>("/root/SceneManager").RetireRenderedNode(GetTree().CurrentScene); GetTree().Quit(); return;
+                        GD.Print("XENO_CSHARP_OPENING_PASS actual_new_game=1 battle=1 painting=1 stairs=1 house_exit=1 lahan_movement=1 gear_facing=1"); loop.Paused = true; loop.FieldView = null; await GetNode<SceneManager>("/root/SceneManager").RetireRenderedNode(GetTree().CurrentScene); GetTree().Quit(); return;
                     }
                     if (loop.FieldId is 14 or 13 && field.ControlEnabled && field.Dialogues.Count == 0 && !routed.Contains(loop.FieldId))
                     {

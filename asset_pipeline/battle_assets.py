@@ -22,7 +22,10 @@ class BattleAssetImporter(RigAssetImporter):
             definitions.append((f'battle-enemy{index}',enemy[model:],enemy[control:],auxiliary))
         # Bone poses use the retail 30 Hz sample clock inside the battle's
         # 60 Hz native event timeline. Do not compensate for PS1 slowdown here.
-        return {identifier:RigAssetImporter(self.disc,identifier,model_data=model,animation_data=control,poses_only=True,auxiliary_data={index:self.disc.file(self.disc.dirs[42]+index-2) for index in auxiliary},animation_rate=30,presentation_rate=60,model_yaw=math.pi if identifier=="battle-weltall" else math.pi/2) for identifier,model,control,auxiliary in definitions}
+        # Source OP43 faces the root using atan2(-dx,-dz): every Gear
+        # shares the native -Z forward convention. The native +Z heading
+        # therefore needs the same half-turn basis for allies and enemies.
+        return {identifier:RigAssetImporter(self.disc,identifier,model_data=model,animation_data=control,poses_only=True,auxiliary_data={index:self.disc.file(self.disc.dirs[42]+index-2) for index in auxiliary},animation_rate=30,presentation_rate=60,model_yaw=math.pi) for identifier,model,control,auxiliary in definitions}
 
     def event_context(self,rigs):
         actors={}
