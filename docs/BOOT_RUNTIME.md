@@ -640,3 +640,23 @@ and connect turn selection and action playback.
 .venv/bin/python tests/validate_physical_damage.py --owned-disc
 .venv/bin/python tests/validate_battle_rules.py --owned-disc
 ```
+
+Readiness reload and startup ordering also execute as native rules.
+`battle.reload_slot` requests a delay calculation; `reload_completed_slot`
+and `reload_value` publish the result. Party delays retain signed action
+modifiers and select character/Gear agility, while enemy delays use normal
+agility. The source byte return and RNG modulo-eight displacement are retained.
+`initialize_request` initializes occupied/empty timers, clears readiness and
+half-speed latches, builds the eleven-entry order with rejected duplicate draws,
+applies enemy startup flags, and offsets current timers to the earliest turn.
+It acknowledges `initialize_completed` and leaves time progression disabled.
+`select_request` selects the first ready actor in circular order, returning
+`active_slot` or `-1`, updating the cursor only after selection, and acknowledging
+`select_completed`. The lowest-countdown presentation-facing routine does not
+choose the gameplay turn.
+The optional executable argument executes the complete original loader and its
+original random-range routine for comparison, alongside the battle overlay:
+
+```sh
+.venv/bin/python tests/validate_battle_readiness.py --executable=/path/to/owned/SLUS_006.64
+```

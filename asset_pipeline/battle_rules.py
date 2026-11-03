@@ -64,10 +64,100 @@ class BattleRulesCompiler:
             digest=hashlib.sha256(overlay).hexdigest()
             if digest!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':raise ValueError('Unverified retail battle-rule implementation.')
             program['source']['handler_sha256']=digest
-        timing=cls.readiness();program['catalog']+=timing['catalog'];program['initial_world']['battle'].update(timing['initial_world']['battle'])
+        for timing in (cls.readiness(),cls.readiness_reload(),cls.readiness_initialize(),cls.turn_selection()):
+            program['catalog']+=timing['catalog'];program['initial_world']['battle'].update(timing['initial_world']['battle'])
         program['catalog']+=damage['catalog']
         program['source'].update(attack_data_sha256=hashlib.sha256(data).hexdigest(),drain_attacks=drains,physical_attacks=physicals,player_attack_data_sha256=player_hashes,pending_damage_kinds=sorted(pending),pending_post_attack_rules=False,pending_reaction_and_end_turn_host=True)
         return program
+
+    @staticmethod
+    def turn_selection():
+        """Select the first ready entry in circular order (retail 80072458).
+
+        The lowest-countdown helper is used for presentation facing, not this
+        gameplay decision. Unavailable entries are skipped without moving the
+        persistent cursor when no actor is ready.
+        """
+        own=['battle'];scan=own+['selection'];nodes={}
+        def edge(to=None,when=None,effects=()):
+            result=dict(automatic=True,effects=list(effects),**({'to':to} if to else {'end':'complete'}))
+            if when is not None:result['when']=when
+            return result
+        def set_(path,value):return dict(op='set',path=path,value=value)
+        def copy(path,value_path,**options):return dict(op='copy',path=path,value_path=value_path,**options)
+        def math(path,operator,value):return dict(op='math',path=path,operator=operator,value=value,bits=32,signed=True)
+        nodes['start']=dict(transitions=[edge('read',effects=[set_(own+['active_slot'],-1),set_(scan,dict(count=0)),copy(scan+['cursor'],own+['turn_cursor'])])])
+        nodes['read']=dict(transitions=[edge('check',effects=[copy(scan+['candidate'],own+['turn_order'],index_path=scan+['cursor'])])])
+        choices=[]
+        for slot in range(11):
+            choices.append(edge('selected',{'all':[dict(path=scan+['candidate'],value=slot),dict(path=['battle_slots',str(slot),'readiness_ready'],value=1)]},[set_(own+['active_slot'],slot),copy(own+['turn_cursor'],scan+['cursor']),math(own+['turn_cursor'],'add',1)]))
+        choices.append(edge('advance',effects=[math(scan+['count'],'add',1),math(scan+['cursor'],'add',1)]));nodes['check']=dict(transitions=choices)
+        nodes['selected']=dict(transitions=[edge(when=dict(path=own+['turn_cursor'],value=11),effects=[set_(own+['turn_cursor'],0)]),edge()])
+        nodes['advance']=dict(transitions=[edge(when=dict(path=scan+['count'],value=11)),edge('read',dict(path=scan+['cursor'],value=11),[set_(scan+['cursor'],0)]),edge('read')])
+        flow=dict(id='battle.turn_selection',auto_start=True,repeatable=True,when=dict(path=own+['select_request'],op='gt',value_path=own+['select_completed']),entry='start',nodes=nodes,on_end=[copy(own+['select_completed'],own+['select_request'])],journal_transitions=False)
+        return dict(catalog=[flow],initial_world=dict(battle=dict(select_request=0,select_completed=0,active_slot=-1,selection={})))
+
+    @staticmethod
+    def readiness_initialize():
+        """Startup timers, rejected-duplicate turn order and earliest-turn offset.
+
+        Retail loader 801e4e7c calls readiness_reload for each occupied slot.
+        Its shared random-range routine uses low-byte modulo11, not scaling.
+        """
+        own=['battle'];scratch=own+['initiative'];nodes={}
+        def edge(to=None,when=None,effects=()):
+            result=dict(automatic=True,effects=list(effects),**({'to':to} if to else {'end':'complete'}))
+            if when is not None:result['when']=when
+            return result
+        def set_(path,value):return dict(op='set',path=path,value=value)
+        def copy(path,value_path):return dict(op='copy',path=path,value_path=value_path)
+        def math(path,operator,value=None,value_path=None,bits=32,signed=True):return dict(op='math',path=path,operator=operator,bits=bits,signed=signed,**(dict(value_path=value_path) if value_path else dict(value=value)))
+        nodes['start']=dict(transitions=[edge('timer.0',effects=[set_(own+['time_enabled'],False),set_(own+['turn_order'],[]),set_(own+['turn_cursor'],0),set_(scratch,dict(used=0,count=0,roll=0,quotient=0,minimum=65535,offset=0))])])
+        for slot in range(11):
+            actor=['battle_slots',str(slot)];prefix=f'timer.{slot}';following=f'timer.{slot+1}' if slot<10 else 'order.draw'
+            reset=[set_(actor+['readiness_ready'],0),set_(actor+['readiness_half'],0)]
+            nodes[prefix]=dict(transitions=[edge(prefix+'.wait',dict(path=actor+['filled'],value=True),reset+[set_(own+['reload_completed_slot'],-1),set_(own+['reload_slot'],slot)]),edge(following,effects=reset+[set_(actor+['readiness'],255),set_(actor+['readiness_saved'],255)])])
+            nodes[prefix+'.wait']=dict(transitions=[edge(following,dict(path=own+['reload_completed_slot'],value=slot),[copy(actor+['readiness'],own+['reload_value']),copy(actor+['readiness_saved'],own+['reload_value'])])])
+        roll=scratch+['roll'];quotient=scratch+['quotient'];used=scratch+['used']
+        nodes['order.draw']=dict(transitions=[edge('order.check',effects=[dict(op='random',path=roll,maximum=32767,seed_path=['random_seed']),math(roll,'bit_and',255),copy(quotient,roll),math(quotient,'div',11),math(quotient,'mul',11),math(roll,'sub',value_path=quotient),set_(scratch+['bit'],1),math(scratch+['bit'],'shift_left',value_path=roll)])])
+        nodes['order.check']=dict(transitions=[edge('order.draw',dict(path=used,op='mask',value_path=scratch+['bit'])),edge('order.count',effects=[math(used,'bit_or',value_path=scratch+['bit']),dict(op='array_add',path=own+['turn_order'],value_path=roll,maximum_count=11),math(scratch+['count'],'add',1)])])
+        nodes['order.count']=dict(transitions=[edge('flag.3',dict(path=scratch+['count'],value=11)),edge('order.draw')])
+        for slot in range(3,11):
+            actor=['battle_slots',str(slot)];following=f'flag.{slot+1}' if slot<10 else 'minimum.0'
+            nodes[f'flag.{slot}']=dict(transitions=[edge(following,{'all':[dict(path=actor+['filled'],value=True),dict(path=actor+['status34'],op='mask',value=0x200)]},[set_(actor+['readiness'],1),set_(actor+['readiness_saved'],1)]),edge(following)])
+        for slot in range(11):
+            actor=['battle_slots',str(slot)];following=f'minimum.{slot+1}' if slot<10 else 'offset'
+            nodes[f'minimum.{slot}']=dict(transitions=[edge(following,{'all':[dict(path=actor+['filled'],value=True),dict(path=actor+['readiness'],op='lt',value_path=scratch+['minimum'])]},[copy(scratch+['minimum'],actor+['readiness'])]),edge(following)])
+        nodes['offset']=dict(transitions=[edge('normalize.0',effects=[copy(scratch+['offset'],scratch+['minimum']),math(scratch+['offset'],'sub',1)])])
+        for slot in range(11):
+            actor=['battle_slots',str(slot)];following=f'normalize.{slot+1}' if slot<10 else None
+            nodes[f'normalize.{slot}']=dict(transitions=[edge(following,dict(path=actor+['filled'],value=True),[math(actor+['readiness'],'sub',value_path=scratch+['offset'],bits=16,signed=False)]),edge(following)])
+        flow=dict(id='battle.readiness_initialize',auto_start=True,repeatable=True,when=dict(path=own+['initialize_request'],op='gt',value_path=own+['initialize_completed']),entry='start',nodes=nodes,on_end=[copy(own+['initialize_completed'],own+['initialize_request'])],journal_transitions=False)
+        return dict(catalog=[flow],initial_world=dict(battle=dict(initialize_request=0,initialize_completed=0,turn_order=[],turn_cursor=0,initiative={})))
+
+    @staticmethod
+    def readiness_reload():
+        """Translate the source delay calculation (retail US 80098af8)."""
+        own=['battle'];scratch=own+['reload'];catalog=[]
+        for slot in range(11):
+            actor=['battle_slots',str(slot)];nodes={}
+            def edge(to=None,when=None,effects=()):
+                result=dict(automatic=True,effects=list(effects),**({'to':to} if to else {'end':'complete'}))
+                if when is not None:result['when']=when
+                return result
+            def set_(path,value):return dict(op='set',path=path,value=value)
+            def copy(path,value_path):return dict(op='copy',path=path,value_path=value_path)
+            def math(path,operator,value=None,value_path=None,bits=32,signed=True):return dict(op='math',path=path,operator=operator,bits=bits,signed=signed,**(dict(value_path=value_path) if value_path else dict(value=value)))
+            score=scratch+['score'];roll=scratch+['roll'];result=own+['reload_value']
+            if slot<3:
+                nodes['start']=dict(transitions=[edge('delta',dict(path=actor+['mounted'],value=True),[copy(score,actor+['gear_agility'])]),edge('delta',effects=[copy(score,actor+['agility'])])])
+                nodes['delta']=dict(transitions=[edge('delta.check',effects=[math(score,'sub',value_path=actor+['action_modifier'])])])
+                nodes['delta.check']=dict(transitions=[edge('normalize',dict(path=score,op='lte',value=0),[set_(score,9)]),edge('normalize',effects=[math(score,'mul',9)])])
+            else:nodes['start']=dict(transitions=[edge('normalize',effects=[copy(score,actor+['agility']),math(score,'mul',9)])])
+            nodes['normalize']=dict(transitions=[edge('draw',dict(path=score,op='gt',value=165),[set_(score,160)]),edge('draw')])
+            nodes['draw']=dict(transitions=[edge(effects=[dict(op='random',path=roll,maximum=32767,seed_path=['random_seed']),math(roll,'bit_and',7),math(roll,'sub',4),set_(result,165),math(result,'sub',value_path=score),math(result,'sub',value_path=roll,bits=8,signed=False)])])
+            catalog.append(dict(id=f'battle.readiness_reload.{slot}',auto_start=True,repeatable=True,when=dict(path=own+['reload_slot'],value=slot),entry='start',nodes=nodes,on_end=[set_(own+['reload_slot'],-1),set_(own+['reload_completed_slot'],slot)],journal_transitions=False))
+        return dict(catalog=catalog,initial_world=dict(battle=dict(reload_slot=-1,reload_completed_slot=-1,reload_value=0,reload={})))
 
     @staticmethod
     def readiness():
