@@ -714,3 +714,8 @@ opening route is checked headlessly and on an isolated rendered display.
 .venv/bin/python tests/validate_effect_movement.py --executable=/path/to/owned/SLUS_006.64
 .venv/bin/python tests/validate_sprite_clock.py
 ```
+
+Child effects retain inherited render modes and can snapshot their parent sprite's
+unmodified subgroup origin. Four owned-executable probes verify fractional parent
+positions for these attachments. Subgroup transform writers remain gated until
+their offsets and drawing changes are translated together.

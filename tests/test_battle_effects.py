@@ -6,6 +6,25 @@ from asset_pipeline.battle_effects import BattleEffectCompiler
 
 
 class BattleEffectsTests(unittest.TestCase):
+    def test_child_render_mode_can_inherit_its_parent(self):
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('e00400 31 8e')+struct.pack('<3H',0x300,4,0)+bytes.fromhex('8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        self.assertEqual([actor['effect_asset'] for actor in compiler.actors],['battle-effect.None','battle-effect.None'])
+
+    def test_subgroup_origin_uses_the_parent_sprite(self):
+        for mode,attachments in ((5,2),(4,1)):
+            compiler=BattleEffectCompiler(None)
+            compiler.sources[None]=struct.pack('<3H',mode<<8,4,0)+bytes.fromhex('e00400 31 8e')+struct.pack('<3H',0x500,4,0)+bytes.fromhex('bc07 8e')
+            compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+            compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+            child=compiler.catalog[1]
+            commands=child['enter_commands']+[command for node in child['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
+            snaps=[command for command in commands if command['type']=='actor.attach']
+            self.assertEqual(len(snaps),attachments)
+            self.assertTrue(all(command['args']['target']=='1000' and command['args']['follow'] is False for command in snaps))
+
     def test_source_sound_banks_and_external_locals_survive_calls(self):
         code=bytes.fromhex('cc2000 df810a b901 b040 e20400 8e c8b981 e84f81 85').ljust(34,b'\x00')
         compiler=BattleEffectCompiler(None)

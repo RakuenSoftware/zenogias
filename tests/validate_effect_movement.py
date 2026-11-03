@@ -15,7 +15,7 @@ from asset_pipeline.battle_effects import BattleEffectCompiler
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 
 
-def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None):
+def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None,attachment_result=None):
     from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
     from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0
     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
@@ -29,6 +29,9 @@ def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_res
     if damage_type is not None:
         cpu.mem_write(0x120074,struct.pack('<I',0x80150000));cpu.mem_write(0x1500a8,struct.pack('<I',3<<30))
         cpu.mem_write(0xc360c,struct.pack('<I',1));cpu.mem_write(0xc4003,bytes([damage_type]))
+    if attachment_result is not None:
+        cpu.mem_write(0x120070,struct.pack('<I',0x80160000));cpu.mem_write(0x160000,struct.pack('<3i',229376,-147456,278528))
+        cpu.mem_write(0x160020,struct.pack('<I',0x80170000));cpu.mem_write(0x16003c,struct.pack('<I',1));cpu.mem_write(0x16002c,struct.pack('<h',0x2000))
     def rng(machine,address,size,data):
         nonlocal seed
         seed=(seed*1103515245+12345)&0xffffffff
@@ -48,6 +51,7 @@ def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_res
     cpu.mem_write(0x130000,program if program is not None else bytes.fromhex('c8a000 '+('8a ' if reset else '')+'c8a500 8e'));cpu.mem_write(0x120064,struct.pack('<I',args))
     for register,value in ((UC_MIPS_REG_A0,actor),(UC_MIPS_REG_RA,0x801ff000),(UC_MIPS_REG_SP,0x801fe000)):cpu.reg_write(register,value)
     cpu.emu_start(0x800c11cc,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+    if attachment_result is not None:attachment_result.extend(struct.unpack('<3i',cpu.mem_read(0x120000,12)))
     return local,struct.unpack('<i',cpu.mem_read(0x120018,4))[0],seed
 
 
@@ -105,6 +109,10 @@ def main():
             identity=f'result_{damage}_{kind}';catalogs[identity]=compiler.catalog
             world=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world));world['battle_effects']['effect']['requested']=1
             cases.append(dict(name=identity,catalog_id=identity,world=world,ticks=8,expected=[dict(path=['battle_effects','effect','completed'],value=1)],configuration=dict(transition_budget=1024)))
+    if executable is not None:
+        for subgroup in (0,1,7,127):
+            attached=[];retail_movement(executable,overlay,1,0,False,bytes([0xbc,subgroup,0x8e]),attachment_result=attached)
+            assert attached==[229376,-147456,278528],(subgroup,attached)
     with tempfile.TemporaryDirectory(prefix='xeno-effect-movement-') as temporary:
         path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=catalogs,cases=cases)))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)

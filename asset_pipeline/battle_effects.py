@@ -76,6 +76,7 @@ class BattleEffectCompiler:
         data=self.source(bank)
         flags,relative=struct.unpack_from('<2H',data,header)
         mode=((flags>>8)&7)+(8 if flags&0x4000 else 0)
+        if mode==3 and parent is not None:mode=inherited.get('render_mode')
         if mode not in (0,4,5,9):raise ValueError(f'Untranslated battle effect render mode {mode}.')
         actor=str(self.next_actor)
         self.next_actor+=1
@@ -97,6 +98,7 @@ class BattleEffectCompiler:
         state['local_allocated']=False
         state.pop('data_window',None)
         state['external_values']={}
+        state['render_mode']=mode
         enter_commands.append(dict(type='sprite.style',args=dict(actor=actor,blend='mix',color=[value/(255 if mode==9 else 128) for value in state['color']]+[1.0])))
         if not flags&0x2000:state['scale']=2.0
         if root_scale is not None:state['scale']=root_scale
@@ -194,7 +196,7 @@ class BattleEffectCompiler:
                     emit([dict(type='presentation.pause',args=dict(domain='actors',ticks=(delay&127)+1))],ticks=1)
                 else:emit(ticks=delay+2)
             elif op==0xb8:
-                if data[pc]!=1 or calls:raise ValueError('Untranslated battle effect local allocation.')
+                if data[pc]!=1 or calls:raise ValueError(f'Untranslated battle effect local allocation {data[pc]} at {start:#x}.')
                 state['local_allocated']=True;pc+=1
             elif op==0xe5:
                 if data[pc]!=0 or not state['local_allocated']:raise ValueError('Untranslated battle effect random local.')
@@ -244,6 +246,13 @@ class BattleEffectCompiler:
                 emit([dict(type='sound.play',args=parameters)])
             elif op==0xbc:
                 kind=data[pc];pc+=1
+                if kind<128 and parent is not None:
+                    # The source reads the parent's subgroup translation, or
+                    # zero when its optional transform table is absent. CF and
+                    # other subgroup writers remain strict conversion errors.
+                    if inherited.get('render_mode') in (0,5):
+                        emit([dict(type='actor.attach',args=dict(actor=actor,target=parent,offset=[0,0,0],follow=False))])
+                    continue
                 if kind!=0x94:raise ValueError(f'Untranslated battle effect target attachment {kind:#x} at {start:#x}.')
                 target=context['context']['target']
                 if target not in self.geometry:raise ValueError('Battle effect target dimensions were not supplied.')
