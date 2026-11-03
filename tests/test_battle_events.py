@@ -1,0 +1,58 @@
+"""Synthetic battle instruction contracts; no retail event data or text."""
+import struct
+import unittest
+from asset_pipeline.battle_events import BattleEventCompiler
+
+
+class BattleEventsTests(unittest.TestCase):
+    def source(self,code):
+        header=bytearray(0x54)
+        struct.pack_into('<I',header,0x40,1)
+        return bytes(header)+code
+
+    def test_source_wait_uses_elapsed_time_and_native_actor_budget(self):
+        flow=BattleEventCompiler(self.source(bytes.fromhex('2b 02 80 00')),2,1).compile()
+        edge=flow['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='wait',args=dict(ticks=4,pause_clock=False),**{'await':True})])
+        self.assertEqual(edge['effects'][0],dict(op='add',path=['cadence','steps','0'],value=-1))
+        self.assertEqual(flow['nodes']['pc.0003']['transitions'][0]['effects'][0],dict(op='set',path=['cadence','steps','0'],value=0))
+
+    def test_request_allocates_first_free_slot_and_joins_original_entry(self):
+        flow=BattleEventCompiler(self.source(bytes.fromhex('04 00 62 00')),2,1).compile()
+        edges=flow['nodes']['pc.0000']['transitions']
+        self.assertEqual([edge['when']['path'][-2] for edge in edges],[str(i) for i in range(1,8)])
+        self.assertTrue(all(edge['effects'][-1]['value']==3 for edge in edges))
+        self.assertEqual(flow['nodes']['pc.0000.joining']['transitions'][0]['when'],dict(path=['actors','0','last_entry'],value=2))
+
+    def test_compact_invocations_keep_every_routine_and_owned_wait(self):
+        source=bytearray(self.source(bytes.fromhex('03 00 02 03 00 03 00 2b 01 80 00 2b 02 80 00')))
+        struct.pack_into('<8H',source,0x44,0,6,7,11,0,0,0,0)
+        original=BattleEventCompiler.from_source(bytes(source),[])
+        compact=BattleEventCompiler.from_source(bytes(source),[],compact_invocations=True)
+        self.assertEqual((len(original['catalog']),len(compact['catalog'])),(18,6))
+        self.assertEqual(compact['source']['invocation_slot_limits'],{0:2})
+        for slot in range(1,3):
+            identity=f'battle.2.1.actor.0.call.{slot}'
+            flow=next(flow for flow in compact['catalog'] if flow['id']==identity)
+            self.assertEqual([edge['when']['value'] for edge in flow['nodes']['select.routine']['transitions']],[2,3])
+            waits=[command['args']['ticks'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='wait']
+            self.assertEqual(waits,[2,4])
+            completions=[edge for node in flow['nodes'].values() for edge in node['transitions'] if edge.get('action')=='event.complete']
+            self.assertTrue(all(edge['when']['value_path']==['_event_pending',identity] for edge in completions))
+
+    def test_recursive_source_keeps_the_complete_invocation_capacity(self):
+        source=bytearray(self.source(bytes.fromhex('03 00 02 00 03 00 02 00')))
+        struct.pack_into('<8H',source,0x44,0,3,4,0,0,0,0,0)
+        compact=BattleEventCompiler.from_source(bytes(source),[],compact_invocations=True)
+        self.assertEqual(compact['source']['invocation_slot_limits'],{0:7})
+        self.assertEqual(len(compact['catalog']),11)
+
+    def test_dialogue_defaults_keep_auto_placement_and_original_column_units(self):
+        flow=BattleEventCompiler(self.source(bytes.fromhex('1a 00 80 00 80 0e 80 04 80 04 80 00')),2,1).compile()
+        style=flow['nodes']['pc.0000']['transitions'][0]['effects'][-1]['value']
+        self.assertEqual(style,dict(x=32767,y=32767,width=14,height=4,flags=4))
+
+    def test_unknown_dynamic_or_truncated_instructions_fail_conversion(self):
+        for code in (b'\xff',bytes.fromhex('2b 02 00 00'),bytes.fromhex('2b 02')):
+            with self.assertRaises(ValueError):BattleEventCompiler(self.source(code),2,1).compile()
+        with self.assertRaises(ValueError):BattleEventCompiler.from_source(b'',[])

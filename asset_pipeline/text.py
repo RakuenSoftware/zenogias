@@ -1,0 +1,111 @@
+"""Decode the disc character set and preserve message timing as native data."""
+import struct
+
+
+def messages(bundle):
+    count = struct.unpack_from('<I', bundle)[0] + 1
+    offsets = struct.unpack_from(f'<{count}H', bundle, 4)
+    result = []
+    punctuation = {16:' ',17:'+',18:',',19:'-',20:'.',21:'/',58:'[',59:']',60:'=',87:'!',88:'"',89:'#',90:'%',91:'&',92:"'",93:'(',94:')',95:':',96:'?'}
+    for index, offset in enumerate(offsets):
+        cursor, text, tokens, automatic = offset, '', [], 0
+        while cursor < len(bundle):
+            value = bundle[cursor]
+            cursor += 1
+            if value == 0:
+                break
+            if value == 1:text += '\n'
+            elif value == 2:
+                text += '\n\n'
+                tokens.append(dict(type='page', offset=len(text)))
+            elif value == 15:
+                sub = bundle[cursor]
+                cursor += 1
+                operand = bundle[cursor]
+                cursor += 1
+                if sub == 0:tokens.append(dict(type='pause', offset=len(text), ticks=operand))
+                elif sub == 2:
+                    automatic += operand
+                    tokens.append(dict(type='auto_close', offset=len(text), ticks=operand))
+                elif sub == 1:tokens.append(dict(type='style', offset=len(text), value=operand))
+                elif sub == 5:
+                    names = ['Fei','Citan','Elly','Bart','Billy','Rico','Emeralda','Chu-Chu','Maria']
+                    text += names[operand] if operand < len(names) else '{character:' + str(operand) + '}'
+                else:tokens.append(dict(type='unresolved', offset=len(text), sub=sub, value=operand))
+            elif 22 <= value <= 31:text += chr(value - 22 + 48)
+            elif 32 <= value <= 57:text += chr(value - 32 + 65)
+            elif 61 <= value <= 86:text += chr(value - 61 + 97)
+            elif value in punctuation:text += punctuation[value]
+            else:tokens.append(dict(type='unresolved_character', offset=len(text), value=value))
+        metadata = 4+count*2+index*2
+        dimensions = dict(width=bundle[metadata],height=bundle[metadata+1]) if metadata+2<=min(offsets) else {}
+        result.append(dict(text=text, tokens=tokens, auto_close_ticks=automatic,dimensions=dimensions))
+    return result
+
+class DialogueFontImporter:
+    """Original 16x11 boot glyphs as a native bitmap-font atlas."""
+    @staticmethod
+    def export(disc, destination):
+        import hashlib
+        import json
+        from pathlib import Path
+        from PIL import Image
+        from .xenogears_disc import unpack
+        raw = unpack(disc.file(disc.dirs[1] + 6 - 2))
+        highest, offset, lead, wide_offset, narrow, trail, base = struct.unpack_from('<7H',raw)
+        if offset != 14 or base != 16 or len(raw) < offset+(highest-base+1)*22:
+            raise ValueError('Unrecognized original dialogue font.')
+        atlas = Image.new('RGBA',(256,((highest-base)//16+1)*12))
+        mapping = {16:' ',17:'+',18:',',19:'-',20:'.',21:'/',58:'[',59:']',60:'=',87:'!',88:'"',89:'#',90:'%',91:'&',92:"'",93:'(',94:')',95:':',96:'?'}
+        mapping.update({i:chr(i-22+48) for i in range(22,32)})
+        mapping.update({i:chr(i-32+65) for i in range(32,58)})
+        mapping.update({i:chr(i-61+97) for i in range(61,87)})
+        glyphs = {}
+        for code in range(base,highest+1):
+            index = code-base
+            x,y = (index%16)*16,(index//16)*12
+            for row in range(11):
+                bits = struct.unpack_from('<H',raw,offset+index*22+row*2)[0]
+                for column in range(16):
+                    bit = 7-column if column<8 else 23-column
+                    if bits & (1<<bit):atlas.putpixel((x+column,y+row),(255,255,255,255))
+            character = mapping.get(code,chr(0xe000+code))
+            glyphs[str(ord(character))] = dict(rect=[x,y,16,11],advance=8 if index<narrow else 12)
+        destination = Path(destination)
+        destination.mkdir(parents=True,exist_ok=True)
+        atlas.save(destination/'dialogue-font.png')
+        document = dict(schema=1,size=11,ascent=11,descent=1,glyphs=glyphs,texture='graphics/dialogue.font',source_sha256=hashlib.sha256(raw).hexdigest())
+        (destination/'dialogue-font.json').write_text(json.dumps(document,separators=(',',':'))+'\n')
+        return document
+
+
+class DialoguePortraitImporter:
+    """Disc TIM portraits; character/file mapping follows Noah (MIT)."""
+    mapping = ((0, 0), (6, 6), (17, 17), (19, 20), (21, 21), (23, 23), (24, 24), (28, 28), (27, 27), (17, 17), (25, 25), (34, 34), (35, 35), (36, 36), (37, 37), (79, 79), (82, 82), (83, 83), (26, 26), (52, 52), (81, 81), (77, 77), (78, 78), (33, 33), (41, 41), (29, 29), (43, 43), (50, 51), (42, 42), (53, 53), (56, 56), (38, 38), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (7, 7), (8, 8), (9, 9), (10, 10), (11, 11), (12, 12), (13, 13), (14, 14), (15, 15), (16, 16), (18, 18), (30, 30), (31, 31), (32, 32), (39, 39), (40, 40), (44, 44), (45, 45), (46, 46), (47, 47), (48, 48), (49, 49), (54, 54), (22, 22), (57, 57), (58, 58), (59, 59), (60, 60), (61, 61), (62, 62), (63, 63), (64, 64), (65, 65), (66, 66), (67, 67), (68, 68), (69, 69), (70, 70), (71, 71), (72, 72), (73, 73), (74, 74), (75, 75), (76, 76), (80, 80), (55, 55), (84, 84), (85, 85), (86, 86), (87, 87), (88, 88), (89, 89), (90, 90))
+
+    @classmethod
+    def install(cls, disc, destination):
+        import hashlib
+        from pathlib import Path
+        from PIL import Image
+        destination = Path(destination)
+        assets = {}
+        for index in sorted({number for pair in cls.mapping for number in pair}):
+            blob = disc.file(disc.dirs[4]+0x46+index-2)
+            magic, flags = struct.unpack_from('<2I',blob)
+            if magic!=16 or flags!=9:raise ValueError('Unrecognized 8-bit dialogue portrait TIM.')
+            size,_,_,colors,rows = struct.unpack_from('<I4H',blob,8)
+            palette = struct.unpack_from(f'<{colors*rows}H',blob,20)
+            offset=8+size
+            size,_,_,width,height=struct.unpack_from('<I4H',blob,offset)
+            if size!=12+width*height*2 or width*2!=64 or height!=64:raise ValueError('Unexpected dialogue portrait dimensions.')
+            pixels=[]
+            for value in blob[offset+12:offset+size]:
+                color=palette[value]
+                pixels.append(tuple(((color>>shift)&31)*255//31 for shift in (0,5,10))+(0 if color==0 else 255,))
+            image=Image.new('RGBA',(64,64)); image.putdata(pixels)
+            name=f'portrait-{index}.png'; image.save(destination/name)
+            assets[f'graphics/portrait.{index}']=dict(file=name,sha256=hashlib.sha256((destination/name).read_bytes()).hexdigest())
+        for character,pair in enumerate(cls.mapping):
+            for side,index in zip(('left','right'),pair):assets[f'graphics/dialogue.portrait.{character}.{side}']=assets[f'graphics/portrait.{index}'].copy()
+        return assets

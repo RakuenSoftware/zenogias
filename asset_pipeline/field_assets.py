@@ -1,0 +1,390 @@
+"""Offline conversion of original field models/textures/walkmeshes to native scene data.
+
+Noah's MIT field/model loaders are the format reference. Runtime rendering uses
+ordinary Godot mesh/material/collision primitives through the shared WoL engine.
+"""
+import hashlib
+import json
+import math
+from pathlib import Path
+import struct
+import numpy as np
+from PIL import Image
+from .xenogears_disc import unpack
+
+
+class FieldAssetImporter:
+    @classmethod
+    def install_intro(cls, disc, destination):
+        """Install the opening/Lahan native asset set into a private generation.
+
+        Publish native catalogs for the opening, scripted Gear battle and verified
+        village fields. Unsupported source commands remain installation errors.
+        """
+        import tempfile
+        from .character_assets import CharacterAssetImporter
+        from .field_events import compile_disc_field
+        from .text import DialogueFontImporter, DialoguePortraitImporter
+        from .rig_assets import RigAssetImporter
+        from .battle_assets import BattleAssetImporter
+        from .audio_assets import AudioAssetImporter
+        destination = Path(destination)
+        destination.mkdir(parents=True, exist_ok=True)
+        assets = {}
+        font = DialogueFontImporter.export(disc,destination)
+        assets.update(DialoguePortraitImporter.install(disc,destination))
+        for key,filename in [('font.dialogue','dialogue-font.json'),('graphics/dialogue.font','dialogue-font.png')]:
+            assets[key] = dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
+        with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:
+            temporary = Path(temporary)
+            assets.update(cls.install_fields(disc,destination,(4,2,14,13,1,10,11)))
+            character = CharacterAssetImporter(unpack(disc.file(disc.dirs[4] + 3)))
+            assets.update(character.install(destination,'fei'))
+            assets.update(CharacterAssetImporter(unpack(disc.file(disc.dirs[4]+5))).install(destination,'citan'))
+            painting = CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+60-2))
+            assets.update(painting.install(destination,'special-60'))
+            for resource in (0,29):assets.update(RigAssetImporter(disc,resource).install(destination))
+            assets.update(BattleAssetImporter(disc,2,1).install(destination))
+            from .worldmap_assets import WorldMapAssetImporter
+            assets.update(WorldMapAssetImporter(disc).install(destination))
+            programs = [compile_disc_field(disc,4)]+[compile_disc_field(disc,field,initial_progress=progress,party=disc.initial_campaign_state()['party'] if field in (2,14) else [0],reachable_only=True) for field,progress in [(2,3),(14,3),(14,7),(13,6),(13,7),(1,6),(1,7),(10,7),(11,7)]]
+            for program in programs:
+                field,progress = program['source']['field'],program['source']['initial_progress']
+                suffix = '' if progress is None else f'.{progress}'
+                filename = f'field-{field}-events{suffix}.json'
+                data = (json.dumps(program,separators=(',',':'))+'\n').encode()
+                (destination/filename).write_bytes(data)
+                assets[f'field.{field}.events{suffix}'] = dict(file=filename,sha256=hashlib.sha256(data).hexdigest(),source=program['source'])
+            requests = {(command['type'].split('.')[0],int(command['args']['asset']))
+                        for program in programs for flow in program['catalog'] for node in flow['nodes'].values()
+                        for edge in node['transitions'] for command in edge.get('commands',[])
+                        if (command['type']=='music.play' and int(command['args']['asset'])!=255) or (command['type']=='sound.play' and int(command['args']['asset'])!=0)}
+            cinematic=json.loads((destination/assets['battle.2.1.cinematic']['file']).read_text())
+            requests.update(tuple(request) for request in cinematic['audio_requests'])
+            assets.update(AudioAssetImporter.install(disc,destination,requests))
+        return assets
+
+    @classmethod
+    def install_fields(cls, disc, destination, fields):
+        """Convert selected fields and their complete original sprite banks."""
+        import tempfile
+        from .character_assets import CharacterAssetImporter
+        destination = Path(destination)
+        destination.mkdir(parents=True, exist_ok=True)
+        assets = {}
+        with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:
+            temporary = Path(temporary)
+            for field in fields:
+                folder = temporary / str(field)
+                importer = cls(disc, field)
+                document = importer.export(folder)
+                banks = importer.component(0x13c)
+                count = struct.unpack_from("<I",banks)[0]
+                offsets = list(struct.unpack_from(f"<{count}I",banks,4))+[len(banks)]
+                for bank in range(count):
+                    origin = struct.unpack_from("<2h",importer.bundle,bank*8)
+                    character = CharacterAssetImporter(banks[offsets[bank]:offsets[bank+1]],np.asarray(importer.vram,dtype=np.uint16).reshape(512,1024),origin)
+                    assets.update(character.install(destination,f"field-{field}-{bank}"))
+                    palette_count,variants=struct.unpack_from('<2H',character.data,character.palette)
+                    if variants>15 or character.palette+4+palette_count*(variants+1)*32>len(character.data):raise ValueError('Invalid field sprite palette variants.')
+                    for variant in range(1,variants+1):
+                        character.palette_variant=variant
+                        character.images.clear()
+                        assets.update(character.install(destination,f"field-{field}-{bank}-variant-{variant}"))
+                document['textures'] = {}
+                for image in sorted(folder.glob('*.png')):
+                    key = f'graphics/field.{field}.{image.stem}'
+                    filename = f'field-{field}-{image.name}'
+                    (destination / filename).write_bytes(image.read_bytes())
+                    assets[key] = dict(file=filename, sha256=hashlib.sha256(image.read_bytes()).hexdigest())
+                    document['textures'][image.stem] = key
+                filename = f'field-{field}.json'
+                data = (json.dumps(document, separators=(',', ':')) + '\n').encode()
+                (destination / filename).write_bytes(data)
+                key = f'field.{field}'
+                assets[key] = dict(file=filename, sha256=hashlib.sha256(data).hexdigest(), source=document['source'])
+        return assets
+
+    def __init__(self, disc, field):
+        self.disc, self.field = disc, field
+        self.bundle = disc.field(field)
+        self.vram = [0] * (1024 * 512)
+        self.textures = {}
+
+    def component(self, offset):
+        return unpack(self.bundle[struct.unpack_from('<I', self.bundle, offset)[0]:])
+
+    def load_textures(self):
+        # The shared compass bundle also owns the field particle atlas. These
+        # uploads precede map-specific uploads in the original field loader.
+        common = self.disc.file(self.disc.dirs[4]+0xa7-2)
+        placements = [(672,448,0,251),(640,480,256,243),(668,448,256,245),(640,448,256,242),(640,496,256,244),(960,320,256,247),(664,448,256,246),(648,448,256,246)]
+        for index,(ix,iy,cx,cy) in enumerate(placements):
+            base = struct.unpack_from('<I',common,4+index*4)[0]
+            magic,flags = struct.unpack_from('<2I',common,base)
+            if magic!=16:raise ValueError('Invalid shared field TIM.')
+            offset = base+8
+            for palette in ([True,False] if flags&8 else [False]):
+                size,x,y,width,height = struct.unpack_from('<I4H',common,offset)
+                x,y = (cx,cy) if palette else (ix,iy)
+                if x+width>1024 or y+height>512 or size!=12+2*width*height:raise ValueError('Invalid shared field texture bounds.')
+                for row in range(height):
+                    start = (y+row)*1024+x
+                    self.vram[start:start+width] = struct.unpack_from(f'<{width}H',common,offset+12+row*width*2)
+                offset+=size
+        data = self.disc.file(self.disc.dirs[4] + 183 + self.field * 2)
+        offset = 0
+        while offset + 28 <= len(data):
+            kind, x, y, mx, my, width, height = struct.unpack_from('<H2x6H', data, offset)
+            chunks = struct.unpack_from('<H', data, offset + 18)[0]
+            if not width or not height:
+                break
+            if kind not in (0x1200, 0x1201) or width > 1024 or height > 512 or chunks > 1024:
+                raise ValueError(f'Unrecognized field texture upload at {offset:#x}')
+            heights = struct.unpack_from(f'<{chunks}H', data, offset + 28)
+            offset += (28 + chunks * 2 + 2047) & ~2047
+            for h in heights:
+                if x + mx + width > 1024 or y + my + h > 512:
+                    raise ValueError('Field texture upload out of VRAM bounds.')
+                for row in range(h):
+                    start = (y + my + row) * 1024 + x + mx
+                    self.vram[start:start + width] = struct.unpack_from(f'<{width}H', data, offset + row * width * 2)
+                y += h
+                offset += (width * h * 2 + 2047) & ~2047
+        self.texture_words = np.asarray(self.vram, dtype=np.uint16).reshape(512, 1024)
+
+    def texture(self, status, clut):
+        key = f'texture-{status:04x}-{clut:04x}'
+        if key in self.textures:
+            return key
+        tx, ty, depth = (status & 15) * 64, ((status >> 4) & 1) * 256, (status >> 7) & 3
+        px, py = (clut & 63) * 16, clut >> 6
+        if depth > 2 or py >= 512:
+            raise ValueError('Unsupported field texture page.')
+        x = np.arange(256, dtype=np.int32)[None, :]
+        y = np.arange(256, dtype=np.int32)[:, None]
+        if depth in (0, 1):
+            packing = 4 if depth == 0 else 2
+            bits = 4 if depth == 0 else 8
+            words = self.texture_words[y + ty, tx + x // packing]
+            indices = ((words >> ((x % packing) * bits)) & ((1 << bits) - 1)).astype(np.uint8)
+            palette = self.texture_words[py, px:px + (1 << bits)]
+            colors = np.zeros((256, 3), dtype=np.uint8)
+            for channel, shift in enumerate((0, 5, 10)):
+                colors[:len(palette), channel] = (((palette >> shift) & 31) * 255 // 31).astype(np.uint8)
+            image = Image.fromarray(indices).convert('P')
+            image.putpalette(colors.tobytes())
+            alpha = np.full(256, 255, dtype=np.uint8)
+            alpha[:len(palette)][palette == 0] = 0
+            image.info['transparency'] = alpha.tobytes()
+        else:
+            values = self.texture_words[y + ty, tx + x]
+            pixels = np.empty((256, 256, 4), dtype=np.uint8)
+            for channel, shift in enumerate((0, 5, 10)):
+                pixels[:, :, channel] = ((values >> shift) & 31) * 255 // 31
+            pixels[:, :, 3] = np.where(values == 0, 0, 255)
+            image = Image.fromarray(pixels)
+        self.textures[key] = image
+        return key
+
+    def model(self, data):
+        blocks = []
+        count = struct.unpack_from('<I', data)[0]
+        for index in range(count):
+            header = 0x10 + index * 0x38
+            flags, vertices_count, primitives_count, mesh_count = struct.unpack_from('<4H', data, header)
+            vertices_offset, normals_offset, mesh_offset, commands_offset = struct.unpack_from('<4I', data, header + 8)
+            vertices = [struct.unpack_from('<3h', data, vertices_offset + i * 8) for i in range(vertices_count)]
+            morphs = []
+            dynamic = struct.unpack_from('<I',data,header+0x1c)[0]
+            if dynamic:
+                for shape in range(struct.unpack_from('<I',data,dynamic)[0]):
+                    amount,offset,_ = struct.unpack_from('<3I',data,dynamic+4+shape*12)
+                    values = [[0,0,0] for _ in vertices]
+                    for entry in range(amount):
+                        x,y,z,index = struct.unpack_from('<3hH',data,offset+entry*8)
+                        values[index] = [x/64,-y/64,z/64]
+                    morphs.append(values)
+            groups = {}
+            mp, dp, remaining, tpage, clut = mesh_offset, commands_offset, 0, 0, 0
+            parsed = 0
+            while remaining or mesh_count:
+                if not remaining:
+                    _, _, remaining = struct.unpack_from('<BBH', data, mp)
+                    mp += 4
+                    mesh_count -= 1
+                command = struct.unpack_from('<I', data, dp)[0]
+                dp += 4
+                kind = (command >> 24) & ~(16 | 2 | 1)
+                if kind == 0xc4:
+                    tpage = command & 0xffff
+                    continue
+                if kind == 0xc8:
+                    clut = command & 0xffff
+                    continue
+                if kind not in (0x20, 0x24, 0x28, 0x2c):
+                    raise ValueError(f'Unrecognized model primitive {kind:#x}')
+                quad, textured = bool(kind & 8), bool(kind & 4)
+                n = 4 if quad else 3
+                indices = struct.unpack_from('<4H', data, mp)
+                mp += 8
+                remaining -= 1
+                parsed += 1
+                if any(i >= len(vertices) for i in indices[:n]):
+                    raise ValueError('Field model vertex index out of bounds.')
+                uv = [(0, 0)] * n
+                if textured:
+                    if quad:
+                        uv = list(zip(data[dp:dp + 8:2], data[dp + 1:dp + 8:2]))
+                        dp += 8
+                    else:
+                        uv = list(zip(data[dp:dp + 4:2], data[dp + 1:dp + 4:2])) + [(command & 255, (command >> 8) & 255)]
+                        dp += 4
+                texture = self.texture(tpage, clut) if textured else ''
+                blend_mode=(tpage>>5)&3 if (command>>24)&2 else -1
+                blend={-1:'opaque',0:'mix',1:'add',2:'subtract',3:'add'}[blend_mode]
+                opacity=0.5 if blend_mode==0 else 1.0
+                gain=0.25 if blend_mode==3 else 1.0
+                color = [1, 1, 1, 1] if textured else [(command >> s & 255) / 255 for s in (0, 8, 16)] + [1]
+                color=[component*gain for component in color[:3]]+[color[3]]
+                group = groups.setdefault((texture,blend,opacity), dict(texture=texture,blend=blend,opacity=opacity,vertices=[], normals=[], uv=[], colors=[],morphs=[[] for _ in morphs]))
+                order = (0, 1, 2, 3, 2, 1) if quad else (0, 1, 2)
+                face = np.asarray([vertices[i] for i in indices[:3]],dtype=float)
+                normal = np.cross(face[1]-face[0],face[2]-face[0])
+                normal = normal/np.linalg.norm(normal) if np.linalg.norm(normal)>0 else np.array([0,1,0])
+                # Reflecting Y reverses winding; negate the source face normal
+                # to retain the native triangle's geometric front orientation.
+                flat_normal = [float(-normal[0]),float(normal[1]),float(-normal[2])]
+                for corner in order:
+                    x, y, z = vertices[indices[corner]]
+                    group['vertices'].append([x / 64, -y / 64, z / 64])
+                    if flags&0x10 and normals_offset!=vertices_offset:
+                        nx,ny,nz=struct.unpack_from('<3h',data,normals_offset+indices[corner]*8)
+                        length=math.sqrt(nx*nx+ny*ny+nz*nz)
+                        group['normals'].append([nx/length,-ny/length,nz/length] if length else flat_normal)
+                    else:group['normals'].append(flat_normal)
+                    group['uv'].append([uv[corner][0] / 256, uv[corner][1] / 256])
+                    group['colors'].append(color)
+                    for shape,values in enumerate(morphs):group['morphs'][shape].append(values[indices[corner]])
+            if parsed != primitives_count:
+                raise ValueError('Field primitive count mismatch.')
+            blocks.append(dict(groups=list(groups.values()), flags=flags))
+        return dict(blocks=blocks)
+
+    def walkmesh(self):
+        data = self.component(0x134)
+        count = struct.unpack_from('<I', data)[0]
+        if not 0 <= count <= 4:
+            raise ValueError('Invalid walkmesh layer count.')
+        layers = []
+        material_offset = struct.unpack_from('<I', data, 20)[0]
+        for index in range(count):
+            size = struct.unpack_from('<I', data, 4 + index * 4)[0]
+            triangles_offset, vertices_offset = struct.unpack_from('<2I', data, 24 + index * 8)
+            triangles, maximum = [], -1
+            for i in range(size // 14):
+                a, b, c, ab, bc, ca, material, flags = struct.unpack_from('<6h2B', data, triangles_offset + i * 14)
+                maximum = max(maximum, a, b, c)
+                material_flags = struct.unpack_from('<I', data, material_offset + material * 4)[0]
+                triangles.append(dict(vertices=[a, b, c], neighbours=[ab, bc, ca], material=material_flags, blocked_classes=(material_flags >> 5) & 7, jump_blocked_classes=(material_flags >> 3) & 3, jump_uphill=bool(material_flags & 0x400000), walkable=not bool(material_flags & 0x800000), flags=flags))
+            vertices = []
+            for i in range(maximum + 1):
+                x, y, z = struct.unpack_from('<3h', data, vertices_offset + i * 8)
+                vertices.append([x / 64, -y / 64, z / 64])
+            layers.append(dict(vertices=vertices, triangles=triangles))
+        return layers
+
+    def export(self, destination):
+        destination = Path(destination)
+        destination.mkdir(parents=True, exist_ok=True)
+        self.load_textures()
+        raw = self.component(0x138)
+        count = struct.unpack_from('<I', raw)[0]
+        offsets = list(struct.unpack_from(f'<{count}I', raw, 4)) + [len(raw)]
+        models = [self.model(raw[offsets[i]:offsets[i + 1]]) for i in range(count)]
+        objects = []
+        count = struct.unpack_from('<H', self.bundle, 0x18c)[0]
+        for i in range(count):
+            flags, rx, ry, rz, x, y, z, model = struct.unpack_from('<H6hH', self.bundle, 0x190 + i * 16)
+            objects.append(dict(id=i, flags=flags, model=model, position=[x / 64, -y / 64, z / 64], rotation_radians=[-rx * math.tau / 4096, ry * math.tau / 4096, -rz * math.tau / 4096], sprite=bool(flags & 0x40), grounded=bool(flags & 0x40) and not bool(flags & 0x80)))
+        for item in objects:
+            if item['sprite'] or not item['flags'] & 0x10:continue
+            points = [vertex for block in models[item['model']]['blocks'] for group in block['groups'] for vertex in group['vertices']]
+            if points and max(p[1] for p in points)-min(p[1] for p in points)<1/4096:
+                # These authored horizontal overlays share their floor's exact
+                # depth. A visual offset replaces PS1 draw-order precedence;
+                # event origins and walkmesh/collision data remain unchanged.
+                item['surface_offset'] = 0.005
+        for name, image in self.textures.items():
+            image.save(destination / (name + '.png'))
+        script = self.component(0x144)
+        actors = struct.unpack_from('<I', script, 0x80)[0]
+        code = script[0x84 + 64 * actors:]
+        first_init = struct.unpack_from('<H', script, 0x84)[0]
+        entries = []
+        if code[0] == 0xff and first_init > 0 and (first_init - 1) % 7 == 0:
+            for index in range((first_init - 1) // 7):
+                x, z, layer, camera, facing = struct.unpack_from('<hh3B', code, 1 + index * 7)
+                entries.append(dict(position=[x / 64, 0, z / 64], layer=layer, camera=camera, facing=facing))
+        document = dict(schema=1, field=self.field, models=models, objects=objects, entries=entries, walkmeshes=self.walkmesh(), source=dict(bundle_sha256=hashlib.sha256(self.bundle).hexdigest()))
+        for model in models:
+            for block in model['blocks']:
+                for group in block['groups']:group['cull']='front'
+        if self.field==1:
+            # The southern well fences contain open, thin rail faces. Keep
+            # both sides in the native depth-buffer renderer; changing their
+            # height would detach the posts from the authored terrain.
+            for model in (42,44):
+                for block in models[model]['blocks']:
+                    for group in block['groups']:group['cull']='none'
+        document['presentation_hz'] = 30
+        document['movement_classes'] = dict(player=4,actor=1)
+        document['actor_speed'] = 1.171875
+        document['lighting'] = dict(color_space='linear',ambient=[30/255]*3,lights=[dict(color_space='linear',id='0',direction=[504/4096,4033/4096,-504/4096],color=[0.5]*3)])
+        # Original character-shadow UVs in the shared field TIM uploads.
+        shadow = self.textures[self.texture(26|(2<<5),243*64+16)].crop((0,224,16,240))
+        shadow.save(destination/'actor-shadow.png')
+        document['shadow'] = dict(texture='actor-shadow',size=[0.75,0.75])
+        atlas = self.textures[self.texture(31,15824)]
+        # Shape dimensions and UVs: Noah field/particles/particles.cpp (MIT).
+        shapes = [(64,64,0,0,0,0),(64,64,0,-64,64,0),(64,64,0,-64,64,0),(32,32,0,0,32,64),(32,32,0,0,64,64),(254,31,256,0,0,96),(16,32,0,-32,224,0),(16,96,0,-96,240,0),(96,16,-96,0,240,1),(64,64,0,0,128,0),(32,32,0,0,96,64),(64,64,0,0,0,128),(64,64,0,0,64,128),(32,32,0,0,128,64),(32,32,0,0,160,64),(32,32,0,0,192,0),(32,32,0,0,192,32),(64,64,0,-64,128,128),(32,32,0,0,192,64),(64,64,0,0,192,128),(16,16,0,0,224,32)]
+        document['particle_shapes'] = {}
+        for index,(width,height,dx,dy,u,v) in enumerate(shapes):
+            image = atlas.crop((u,v+64,u+width,v+64+height))
+            name = f'particle-{index}'
+            image.save(destination/(name+'.png'))
+            document['particle_shapes'][str(index)] = dict(texture=name,size=[width/2,height/2],offset=[dx/4,-dy/4])
+        document['texture_patches'] = {}
+        if self.field in (11,13):
+            from .field_events import compile_disc_field
+            program = compile_disc_field(self.disc,self.field,initial_progress=6 if self.field==13 else 7,party=[0],reachable_only=True)
+            operations = {}
+            for flow in program['catalog']:
+                for node in flow['nodes'].values():
+                    for edge in node['transitions']:
+                        for command in edge.get('commands',[]):
+                            if command['type']=='textures.patch':operations[command['args']['patch']] = bytes.fromhex(edge['source']['bytes'])
+            originals = dict(self.textures)
+            words = self.texture_words.copy()
+            target = None
+            for patch,operation in operations.items():
+                sx,sy,width,height,dx,dy = struct.unpack_from('<6H',operation,1)
+                if sx+width>1024 or dx+width>1024 or sy+height>512 or dy+height>512:raise ValueError('Texture animation exceeds its atlas.')
+                if target is not None and target!=(dx,dy,width,height):raise ValueError('Interacting texture animation regions need combined conversion.')
+                target = dx,dy,width,height
+                self.texture_words = words.copy()
+                self.texture_words[dy:dy+height,dx:dx+width] = words[sy:sy+height,sx:sx+width]
+                self.textures = {}
+                replacements = {}
+                for texture in originals:
+                    _,status,clut = texture.split('-')
+                    self.texture(int(status,16),int(clut,16))
+                    if self.textures[texture].tobytes()==originals[texture].tobytes():continue
+                    name = f'patch-{patch}-{texture}'
+                    self.textures[texture].save(destination/(name+'.png'))
+                    replacements[texture] = name
+                document['texture_patches'][patch] = replacements
+            self.texture_words = words
+            self.textures = originals
+        (destination / 'field.json').write_text(json.dumps(document, separators=(',', ':')) + '\n')
+        return document

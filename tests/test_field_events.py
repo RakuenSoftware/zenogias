@@ -1,0 +1,171 @@
+"""Compiler contracts use synthetic source instructions; retail integration is local."""
+import struct
+import unittest
+from asset_pipeline.field_events import FieldEventCompiler
+
+
+def bundle(code):
+    result = bytearray(0xc4)
+    struct.pack_into('<I', result, 0x80, 1)
+    return bytes(result) + code
+
+
+class FieldEventsTests(unittest.TestCase):
+    def test_no_push_flag_preserves_walkmesh_for_roaming_npcs(self):
+        flow=FieldEventCompiler(bundle(bytes.fromhex('20 0d 80 00')),field=1).compile()['flow']
+        args=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args']
+        self.assertFalse(args['pushable'])
+        self.assertFalse(args['collision'])
+        self.assertNotIn('walkmesh',args)
+
+    def test_interaction_point_uses_the_original_model_right_axis(self):
+        flow=FieldEventCompiler(bundle(bytes.fromhex('46 00')),field=1).compile()['flow']
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args'],dict(actor='0',distance=0.5625,direction=[1,0,0]))
+
+    def test_world_rotation_uses_the_source_compass_without_a_quarter_turn(self):
+        for heading in range(8):
+            flow=FieldEventCompiler(bundle(bytes([0x69,heading,0x80,0])),field=14).compile()['flow']
+            self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args'],dict(actor='0',angle=heading))
+
+    def test_rectangular_actor_bounds_do_not_disable_well_events(self):
+        flow=FieldEventCompiler(bundle(bytes.fromhex('f8 00 00 20 18 3c 3c 04 00 00')),field=1).compile()['flow']
+        command=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command,dict(type='actor.bounds',args=dict(actor='0',shape='box'),**{'await':False}))
+        command=flow['nodes']['pc.0004']['transitions'][0]['commands'][0]
+        self.assertEqual(command['args'],dict(actor='0',width=1.875,depth=1.875,height=0.125))
+
+    def test_camera_capture_publishes_live_coordinates_to_later_event_math(self):
+        flow=FieldEventCompiler(bundle(bytes.fromhex('ab 00')),field=14).compile()['flow']
+        command=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertTrue(command['await'])
+        writes=flow['nodes']['pc.0000.waiting']['transitions'][0]['effects']
+        self.assertEqual(writes,[dict(op='copy',path=['presentation','camera',component,'start'],scope='facts',value_path=[component]) for component in ('target','eye')])
+    def test_camera_orbit_uses_the_same_eye_target_basis_as_geometry(self):
+        flow=FieldEventCompiler(bundle(bytes.fromhex('b5 01 80 0a 80 00')),field=14).compile()['flow']
+        command=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command['args'],dict(sector=5,ticks=10))
+
+    def test_2d_placement_resets_height_using_the_active_walkmesh(self):
+        flow=FieldEventCompiler(bundle(bytes.fromhex('19 40 00 80 ff c0 00')),field=2).compile()['flow']
+        commands=flow['nodes']['pc.0000']['transitions'][0]['commands']
+        self.assertEqual([command['type'] for command in commands],['actor.position','actor.ground'])
+        self.assertEqual(commands[1]['args'],dict(actor='0'))
+
+    def test_new_game_uses_the_resident_menu_handoff_before_title_resume(self):
+        program = FieldEventCompiler(bundle(bytes.fromhex('fe 57 00'))).compile()
+        waiting = program['catalog'][1]['nodes']['pc.0000.waiting']['transitions']
+        self.assertEqual(waiting[0]['end'],'new_game')
+        self.assertEqual(waiting[0]['when']['all'][1],dict(scope='facts',path=['menu_result'],value=0))
+        self.assertEqual(waiting[0]['commands'][0]['type'],'game.handoff')
+        self.assertNotIn('end',waiting[1])
+
+
+    def test_portrait_clear_and_party_slots_are_not_asset_identifiers(self):
+        for source,expected in [('fc',dict(clear=True)),('fd',dict(character=0)),('fe',dict(clear=True))]:
+            flow=FieldEventCompiler(bundle(bytes.fromhex('fe 0d '+source+' 80 00')),field=1,party=[0]).compile()['flow']
+            command=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
+            self.assertEqual(command['args'],dict(actor='0',**expected))
+
+    def test_unbounded_follow_has_no_invalid_negative_tick_count(self):
+        flow = FieldEventCompiler(bundle(bytes.fromhex('52 fb 00')),field=1).compile()['flow']
+        command = flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command['args'],dict(actor='0',target='0'))
+        self.assertTrue(command['await'])
+
+    def test_view_branch_reads_actor_before_the_branch_address(self):
+        flow = FieldEventCompiler(bundle(bytes.fromhex('fe 02 fb 06 00 00 00')),field=1).compile()['flow']
+        command = flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command['args']['actor'],'0')
+        branches = flow['nodes']['pc.0000.waiting']['transitions']
+        self.assertEqual([edge['to'] for edge in branches],['pc.0005','pc.0006'])
+
+    def test_parked_invocation_does_not_end_or_publish_frame_timers(self):
+        flow = FieldEventCompiler(bundle(bytes.fromhex('5b ff')),field=4).compile()['flow']
+        edge = flow['nodes']['pc.0000']['transitions'][0]
+        self.assertNotIn('end',edge)
+        self.assertEqual(edge['commands'],[dict(type='actor.stop',args=dict(actor='0'))])
+        self.assertEqual(flow['nodes'][edge['to']]['transitions'],[])
+
+    def test_unsupported_opcode_is_not_silently_skipped(self):
+        with self.assertRaisesRegex(ValueError, 'unsupported opcode ff.*0x0000'):
+            FieldEventCompiler(bundle(b'\xff')).compile()
+
+    def test_truncated_operands_stop_installation(self):
+        with self.assertRaisesRegex(ValueError, 'truncated operand'):
+            FieldEventCompiler(bundle(b'\x26\x01')).compile()
+
+    def test_translates_mutations_to_engine_operations(self):
+        source = bundle(bytes.fromhex('35 00 04 03 00 40 3c 00 04 00'))
+        program = FieldEventCompiler(source).compile()
+        flow = program['catalog'][1]
+        first = flow['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(first['effects'], [dict(op='set', path=['vars', '1024'], value=3)])
+        self.assertEqual(first['to'], 'pc.0006')
+        self.assertTrue(first['automatic'])
+        self.assertEqual(first['source']['bytes'], '350004030040')
+        self.assertNotIn('bytecode', program)
+
+    def test_rejects_unverified_field_or_multi_actor_execution(self):
+        with self.assertRaisesRegex(ValueError, 'verified'):
+            FieldEventCompiler(bundle(b'\0'), field=20)
+
+    def test_script_requests_distinguish_start_from_completion(self):
+        for opcode, joined in [(8, 'running'), (9, 'completed')]:
+            compiled = FieldEventCompiler(bundle(bytes([opcode, 0, 4, 0])), field=4).compile()
+            node = compiled['flow']['nodes']['pc.0000.joining']
+            self.assertEqual(node['transitions'][0]['when']['path'], ['requests', '0.4', joined])
+
+    def test_dialogue_open_and_wait_are_distinct_operations(self):
+        flow = FieldEventCompiler(bundle(bytes.fromhex('f5 00 00 41 9c 00')), field=4, dialogs=[dict(text='Fixture')]).compile()['flow']
+        opened = flow['nodes']['pc.0000']['transitions'][0]
+        self.assertFalse(opened['commands'][0]['await'])
+        waiting = flow['nodes']['pc.0004']['transitions'][0]
+        self.assertEqual(waiting['commands'][0]['type'], 'dialogue.wait')
+        self.assertTrue(waiting['commands'][0]['await'])
+
+    def test_polling_cycle_yields_without_delaying_an_acyclic_jump(self):
+        loop = FieldEventCompiler(bundle(bytes.fromhex('01 00 00')), field=4).compile()['flow']
+        edge = loop['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'], [dict(type='wait', args=dict(ticks=1), **{'await':True})])
+        barrier = loop['nodes'][edge['to']]['transitions'][0]
+        self.assertEqual(barrier['action'], 'event.complete')
+        self.assertEqual(barrier['to'], 'pc.0000')
+        straight = FieldEventCompiler(bundle(bytes.fromhex('01 03 00 00')), field=4).compile()['flow']
+        self.assertEqual(straight['nodes']['pc.0000']['transitions'][0]['commands'], [])
+
+    def test_camera_axes_and_native_units_are_converted_at_installation(self):
+        flow = FieldEventCompiler(bundle(bytes.fromhex('63 40 00 80 00 c0 ff e0 00')), field=4).compile()['flow']
+        edge = flow['nodes']['pc.0000']['transitions'][0]
+        values = {op['path'][-1]:op['value'] for op in edge['effects']}
+        self.assertEqual(values, dict(x=1, z=2, y=1))
+        self.assertEqual(edge['commands'][0]['type'], 'camera.point')
+
+    def test_absent_party_placeholders_end_without_spawning_a_character(self):
+        flow = FieldEventCompiler(bundle(bytes.fromhex('16 02 80 00')), field=4).compile()['flow']
+        present, absent = flow['nodes']['pc.0000']['transitions']
+        self.assertEqual(present['when'], dict(path=['party'],op='contains',value=2))
+        self.assertEqual(absent['end'], 'absent_party')
+        self.assertEqual(absent['commands'], [dict(type='actor.visible',args=dict(actor='0',visible=False))])
+        requested = FieldEventCompiler(bundle(bytes.fromhex('09 00 04 00')), field=4).compile()['flow']
+        skipped = requested['nodes']['pc.0000']['transitions'][1]
+        self.assertNotIn('when', skipped)
+        accepted = requested['nodes']['pc.0000']['transitions'][0]
+        self.assertIn(dict(path=['entities','0','enabled'],value=True),accepted['when']['all'])
+        self.assertIn(dict(path=['requests','0.4','requested'],value_path=['requests','0.4','completed']),accepted['when']['all'])
+        self.assertNotIn('effects', skipped)
+
+    def test_bit_commands_are_not_misread_as_multiplication(self):
+        flow = FieldEventCompiler(bundle(bytes.fromhex('3a 00 04 03 00 40 3b 00 04 01 00 40 00')),field=4).compile()['flow']
+        for pc,operator,value in [('pc.0000','set_bit',3),('pc.0006','clear_bit',1)]:
+            effect = flow['nodes'][pc]['transitions'][0]['effects'][0]
+            self.assertEqual((effect['operator'],effect['value'],effect['bits']),(operator,value,16))
+
+    def test_animation_complements_select_the_special_bundle(self):
+        flow = FieldEventCompiler(bundle(bytes.fromhex('fe 4d 01 5e 00')),field=14).compile()['flow']
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args'],dict(actor='0',animation=1,special=True))
+        self.assertTrue(flow['nodes']['pc.0003']['transitions'][0]['commands'][0]['await'])
+
+    def test_time_scale_controls_animation_rate_instead_of_world_speed(self):
+        flow = FieldEventCompiler(bundle(bytes.fromhex('21 00 82 00')),field=4).compile()['flow']
+        command = flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command,dict(type='actor.time_scale',args=dict(actor='0',value=0.5),**{'await':False}))

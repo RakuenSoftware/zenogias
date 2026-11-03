@@ -1,0 +1,382 @@
+# Original discs as a shared-engine testbed
+
+Xeno installs the user's US Xenogears discs, translates event scripts into
+wol-engine flow definitions, and presents the engine's resulting commands.
+There is no Xenogears opcode interpreter in the runtime. Rendering, event
+resolution, waits, branching, mutations and scene lifecycle have shared engine
+owners. Xeno owns conversion, original/translated content and scene adapters.
+
+## Installation
+
+Launch `godot-dotnet --path .`. With no valid installation, the first-run screen asks
+for Disc1 and Disc2 BIN/CUE images. The installer validates the disc identities,
+converts the original movies, title graphics, the five intro/Lahan environments
+(fields4,2,14,13,1,10,11) and the original field sprite banks. It compiles the title controller
+and the introductory text field, and archives all positive FAT resources from
+both discs.
+Movie entries preserve raw2352-byte XA sectors. The local US builds contain
+3,728 Disc1 resources and 3,723 Disc2 resources. Installed content subsequently
+loads without the source images.
+
+The worker publishes a complete `content/<generation>/` before atomically
+replacing the root manifest. A failed/rejected installation keeps the previous
+manifest and content. Original data, manifests, archives and captures stay local
+and ignored. The default first-run destination is `user://xenogears/`; developers
+can also use the ignored `assets/local/xenogears/` installation.
+
+Development requirements are Python3.11+, the packages in `requirements.txt`, FFmpeg/ffprobe, Godot4.7.2 .NET, .NET10.0.403 and
+the native shared engine build. A packaged build must ship the installer scripts
+and Python/FFmpeg dependencies beside the executable (or provision them during
+application installation). Include the offline `xeno_audio` DSP library beside
+`audio_assets.py`; development builds can compile it once using a C++20 compiler.
+The first-run worker prefers `.venv/bin/python` (or `.venv/Scripts/python.exe`).
+This repository is a working development installer,
+not a claim that a self-contained distributable has been packaged.
+
+```sh
+git submodule update --init --recursive
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python import_assets.py /path/to/disc1.bin --disc2 /path/to/disc2.bin
+python3 -m SCons -C addons/wol_engine game_root=../.. platform=linux target=template_release arch=x86_64 precision=single -j4
+dotnet build
+godot-dotnet --headless --editor --import --path . --quit
+godot-dotnet --path .
+```
+
+## Translated title events
+
+`asset_pipeline/field_events.py` reads the real field script, follows its branch
+targets, and emits existing shared world flows, predicates, atomic operations and
+presentation commands. Nodes retain original field/actor/instruction offsets and
+source bytes for private diagnostic attribution. Unsupported instructions or
+unverified fields reject conversion with an offset; they never silently succeed.
+New Game enters the original multi-actor prologue and Field2 nightmare, plays
+the opening scripted Gear battle through native WoL events, and returns to the
+painting scene. The original stair and house-door events then reach Lahan at
+entrance7, with player movement enabled. The full route runs through the actual
+title-menu choice and scene/audio adapter; both headless and isolated GPU checks
+exercise the battle rather than replacing its completion with a simulated result.
+Other village interiors, NPC interactions and later campaign progression remain
+incomplete. This does not establish full retail audiovisual or timing parity.
+
+The kernel's New Game save resource supplies the opening party and Gear
+assignments. Fei and Citan are both present during the dream; the painting
+scene's own event removes Citan. His field sprite and separate battle sprite
+are imported from their original banks. The battle uses his authored on-foot
+formation position and animation requests. New Game discards title-only state
+before applying these campaign defaults.
+
+Field 2D placement also samples the active walkmesh height, matching the
+source placement routine. Keeping the actor's old Y here buried villagers
+under the burning village. Graphic-variant requests bind separately installed
+original palette variants. Native imported facing metadata is shared by player
+movement and scripted actors.
+
+Work proceeds chronologically: complete Lahan, exiting Lahan/world map,
+mountain, return to Lahan, then Blackmoon Forest. Movement, interactions, story
+and battles must work in each section before advancing.
+
+The opening camera remains hidden until its first native presentation sample.
+`tests/validate_opening.tscn` checks the real nightmare-to-battle handoff.
+`tests/validate_opening.tscn` starts from New Game and walks the complete opening
+route through the battle, painting, stairs and door to playable village movement.
+It can capture the battle and village with `--output=/private/capture/folder`.
+
+`BattleAssetImporter` converts the original arena, its31 ground vertices and37
+connected triangles, six combatant placements, and three Gear rigs to native
+geometry, textures and glTF animation. `BattleCinematicCompiler` links the source
+battle actor scheduler, Gear action graphs, pose timelines, reaction queues and
+camera/effect controllers into one native event catalog. The shared runtime
+executes this catalog; Xeno binds the installed assets and preserves party,
+inventory and story variables across the battle's original Field14 return.
+
+The source scheduler retains four instructions per actor turn, first-free
+invocation allocation and highest-occupied-slot selection. Gear requests retain
+four pending slots, deferral, recovery tail calls, target guards and native
+completion barriers. Timer and distance callbacks can interrupt a pending motion
+or animation wait. The battle includes six dialogue panels,21 original main
+Gear requests,13 camera/flash clips and eight timed effect requests. Nested effect
+controllers expand to146 native actors driven by eight linked effect timelines;
+sprite frames, tints, scales,
+child timing and original sound-bank selection are installed from the discs.
+Untextured square particles remain untextured primitives represented by a solid
+native sprite. Unknown source instructions fail conversion.
+
+The install-time linker merges requested routines by invocation slot and bounds
+slot allocation only when the finite request graph proves that bound. Cyclic
+requests retain all seven slots. Effect argument snapshots remain when later
+same-clock writes overlap; unnecessary snapshots and unread private effect state
+are removed. Compact identifiers retain a reversible source-symbol map. These
+passes reduce graph/state work without changing actor order or presentation
+completion barriers.
+
+The installer also exports the original dialogue portraits, including asymmetric
+left/right images. The Xeno presentation binding resolves authored field and battle
+window dimensions, automatic-position sentinels and portrait sides into native
+WoL panels. The opening arena includes the 256×96 burning-village panorama from
+its environment descriptor; the shared field owner renders its camera-linked
+background layer. The route check asserts battle boxes stay within 320×224 and
+can capture a visible-text portrait panel. Retail pixel/timing parity remains
+unverified, and battle frame-time hitches remain under investigation. The shared
+dialogue owner wraps and paginates against the available font metrics and panel
+area; confirmation advances pages before releasing the event's dialogue wait.
+
+Imported field and title programs declare a 30 Hz source presentation clock.
+The adapter advances events, sprite frames, particles, camera jobs and reading
+holds on that clock, independently of the 60 Hz physics pump and monitor refresh.
+The shared presentation owner uses the declared clock for per-second movement,
+rig playback/blends and camera-follow duration. Persistent audio converts sound
+lengths on the same clock and preserves remaining wall time across scene-clock
+changes. Field Gear root samples use one native tick per 30 Hz sample.
+the engine field contracts checks one second at30/60/120/240 callback rates.
+
+Field event transactions run through the shared runtime's optional background
+`advance_ticks` execution. Rendering and input stay on the main thread; one
+snapshotted transaction runs at a time, and its ordered commands are presented
+when the result arrives. The source clock still advances once per logical tick.
+Confirm edges, interaction requests and presentation receipts are queued at that
+boundary. Title events remain synchronous. Deterministic route checks explicitly
+own their clock and use synchronous execution; the clock-batch check compares
+worker results with synchronous state, outbox, ordering and rollback.
+
+Imported movement data retains actor-class masks and jump restrictions. Both
+controlled movement and NPC steering use the engine's `move_actor` owner. Fei's
+jump impulse, gravity and takeoff delay come from his disc animation. The demo
+maps Jump to keyboard X and the controller's left face button. Initial field
+actors ground according to their source flags; explicit height placements stay
+explicit. World-facing commands and local interaction offsets retain the source
+compass basis, while stationary sprite views follow camera rotation without
+restarting their animation timelines.
+
+Battle programs already convert their source frame durations into a 60 Hz native
+timeline, which remains explicit; it must not be halved a second time. Gear poses
+retain their original samples at 30 Hz, including the opening battle. Source
+16-bit rotation and translation samples are absolute (verified against the US
+battle overlay, where Noah currently disagrees about rotation samples);
+quaternion samples retain a continuous hemisphere across full-turn boundaries.
+Field sprite bytecode advances twice per 30 Hz field frame. Its 60 Hz animation
+clock is separate from 30 Hz field jump integration and 60 Hz battle sprite
+physics. Music, dialogue input and display refresh retain their own clocks.
+Distinct one-shot and looping clips
+preserve closing samples. Root translation includes Gear scale once and rotates
+through the actor's heading; stopping a rig also releases its root-motion track.
+Native clip/blend and heading barriers use actual presentation completion.
+
+The independent scheduler test simulates presentation acknowledgements and is
+only a control-flow check. The full route test uses native animation, camera,
+effect and dialogue receipts, with automated player dialogue input. Converted
+assets, original text, generated catalogs and captures remain private and ignored.
+
+Audio conversion reads the verified US executable from the supplied disc and
+runs its sound subsystem in an offline Unicorn MIPS sandbox at 240 Hz. The DSP
+uses Noah's separately credited BSD-3-Clause SPU component. It renders original
+sample banks and sequences to Ogg/Vorbis with loop offsets derived from driver
+track boundaries. No original executable, samples or converted audio is shipped.
+Runtime music, effects, panning, fades and channel waits belong to the shared
+engine audio owner; the offline sound driver never runs during gameplay.
+Run `.venv/bin/python tests/validate_disc_audio.py /path/to/disc1.bin` to check
+finite effects, ambience/music loop boundaries, Ogg timing and deterministic
+independent conversions against owned data without retaining generated assets.
+
+`WorldEventRuntime` owns automatic settling, transactional command publication,
+command identity/completion barriers and logical-tick deadlines. Its generic
+`copy`, integer `bit_and` and `mask` operations support translated data without
+PS1 opcode handling. Xeno's title adapter forwards input, pumps logical ticks,
+and presents committed movie/menu/fade/handoff commands. The engine's
+SceneManager supports zero-duration cuts so its default fade does not add a
+second transition over authored disc fades.
+
+The retail field has a bare-title/input-wait stage, a separate menu timeout
+and movie branches. The resident menu return handles New Game before the
+field script resumes. These now execute from the imported
+script, replacing the previous hand-written playlist. The menu's idle threshold
+is strictly601 logical ticks. The separate bare-title counter is not replaced
+by that menu timer. The original resource13 request carries a4462-frame limit.
+The first AMV request plays Eldridge, the second Stars of Tears, then they
+alternate globally across every requesting branch. Studio logos are outside
+this user-requested rotation. The rotation modifies compiled flow data, not a
+second runtime dispatcher. The extra WoL splash from the prototype was removed
+under the instruction to keep only Settings and the extra AMV as additions.
+
+Menu labels, pointer and selection orbs come from US FAT2593 menu TIM/font
+resources. Settings is composed from the same alphabet. Menu UI and cinematic
+presentation still require further retail parity work: original menu SFX,
+memory-card interaction, precise PS1 timing and the complete 2D-presentation
+coordinator are not yet ported. Stereo widening is native audio processing,
+not an SPU algorithm reproduction. New Game uses the resident menu-return
+handoff directly into Field4; it does not request an opening AMV. Attract
+requests alone advance the Eldridge/Stars of Tears rotation; New Game's battle transition now enters the native opening cinematic.
+Do not describe this milestone as full audiovisual or gameplay parity.
+
+## Display and graphics
+
+The shared wol-engine `DisplaySettings` autoload owns graphics preferences,
+monitor detection, output synchronization and HDR. Xeno embeds the engine’s
+`runtime/display/graphics_settings.tscn` directly; its title adapter owns only
+game-specific menu lifecycle, audio and content packs.
+
+Settings exposes MSAA (Off/2×/4×/8×), anisotropic filtering (Off/2×/4×/8×/16×),
+world texture filtering and 50–200% 3D render scale. Presentation always uses
+VSync. The frame-rate dropdown defaults to Match display and offers 30
+(Original), 60, 120 and 240 FPS only when no higher than the active desktop
+refresh rate. It refreshes when moving between displays; unsupported saved
+choices reset to Match display. Unknown refresh capabilities offer only Match
+display. There is no custom or uncapped setting and no monitor mode switching.
+Source events remain at 60 logical ticks per second, with native transform
+interpolation between ticks for higher display rates. Gear clips retain their
+original samples and the scene's selected playback duration. FXAA is
+only offered when the active Godot renderer supports it. Native field materials
+use anisotropic mipmap filters and imported texture pages generate mipmaps, so
+the setting affects actual scene textures. Menu smoothing remains independent.
+
+The resolution dropdown contains only modes reported by the selected monitor.
+Native enumeration uses Windows display settings, macOS CoreGraphics, XRandR
+or Wayland output data with an identified DRM connector fallback. If mode
+enumeration is unavailable, only the current verified desktop size is offered. Fullscreen uses the selected display's native resolution; the
+render scale controls the 3D rendering load independently. The root canvas
+adapts to the window's aspect. Movies and the original title artwork always
+fit a centered 4:3 rectangle with black bars, including portrait and ultrawide
+windows. These settings do not crop movies or alter the AMV event rotation.
+
+HDR uses Godot 4.7 native display output with Forward+ (and native graphics
+backend fallback). Windows selects D3D12; Linux prefers Wayland and falls back
+when unavailable. HDR is requested only when the active output reports support.
+The shared panel shows actual HDR/SDR state and exposes paper-white and peak
+luminance in nits; zero uses system calibration. Menus and original SDR FMVs
+retain SDR reference white. This does not reconstruct HDR detail or add HDR
+video decoding. HDR intermediate precision, capability fallback, settings and
+persistence are tested on an isolated GPU; physical HDR calibration still needs
+an HDR display with OS HDR enabled. See the upstream engine README for usage.
+
+New Game, Continue, Sound and Settings now share the left-hand title-menu arc,
+with equal vertical spacing and matching focus order.
+
+## Community content packs
+
+See [the pack format](CONTENT_PACKS.md). Ordered, independently enabled packs
+replace logical audiovisual IDs; originals remain underneath. Event definitions,
+script variables and AMV selection do not change when an asset is replaced.
+Packs are installed outside original content and can be disabled without
+re-extracting discs. Settings installs ZIP packs, selects them and changes their
+priority. High-resolution menu replacements retain their original logical size.
+
+## Provenance
+
+| Installed content | Owned US source |
+| --- | --- |
+| Original logos | Disc1 directory25/file18, FAT17 |
+| Eldridge | Disc1 directory25/file15, FAT14 |
+| Stars of Tears | Disc2 directory25/file8, FAT7 |
+| Title image | Field490 first RGB555 graphics upload, FAT1587 |
+| Menu images/font descriptors | FAT2593 components0/1/2 |
+| Translated title graph | Field490 bundle script component at0x144 |
+
+Loader and script semantics use [Noah](https://github.com/yaz0r/Noah), checked
+locally at `d725fe231e56a895c17df0554042b9e2bd1acb78`. Its MIT notice is retained
+in `third_party/noah/LICENSE`. Noah is a source reference, not an alternate
+renderer/runtime dependency. Its own README documents missing features; use
+original data and tests rather than assuming every implementation is complete.
+
+## Verification
+
+Use Godot 4.7.2 .NET and .NET 10.0.403. The game compiles the pinned engine's
+runtime C# sources directly into Xeno; addon contract hosts and build directories
+are excluded. Python remains the offline disc converter. Native C++ spatial,
+world-predicate and display-mode owners remain in the shared extension.
+
+```sh
+dotnet build
+godot-dotnet --headless --path . res://tests/validate_clocks.tscn
+godot-dotnet --headless --path . res://tests/validate_frontend.tscn
+godot-dotnet --headless --path . res://tests/validate_opening.tscn
+godot-dotnet --headless --path . res://tests/validate_painting.tscn
+godot-dotnet --headless --path . res://tests/validate_interiors.tscn
+godot-dotnet --headless --path . res://tests/validate_well.tscn
+godot-dotnet --headless --path . res://tests/validate_worldmap.tscn
+```
+
+The clock check needs no retail content and verifies 30/60 Hz source ticks and
+exact receipts across 30/60/120/240 callback cadences.
+
+The opening check presses the real New Game menu button and follows the actual
+prologue, Gear battle, painting, stairs and house exit into playable Lahan. It
+checks the dream party, Citan's sprite, citizen grounding and dialogue bounds.
+The separate painting check verifies the close-up hides Fei until the pullback,
+bounded camera turns and stable idle framing. The interior check invokes original
+doors, conversations and secondary events for fields10/11, then checks their
+authored village return entrances; it does not establish physical path coverage
+for every room.
+The well check physically jumps through the rim and repeats the recovery script
+until all three one-time rewards and exhausted dialogue occur. It also checks
+NPC exclusion, the bucket margin and eight boulder approaches at 30/60/120/240
+movement cadences. `--background` exercises managed worker event scheduling.
+The world-map check stages Fei at the eastern boundary, then executes the source
+exit flow, walks the converted terrain and confirms Lahan entry9 while preserving
+inventory and gold. This isolates the transition; it is not an end-to-end walk
+from the well to the eastern boundary.
+
+The frontend check verifies original idle AMV rotation, the four menu choices,
+monitor refresh/resolution choices, actual AA/aniso controls, saved preferences,
+and centered 4:3 movie rectangles at 4K, 16:10, ultrawide, portrait and custom sizes.
+It restores the user's preferences. A headless check cannot establish HDR panel
+output or visual parity with a retail console.
+
+First-run installation can be checked against private owned discs:
+
+```sh
+godot-dotnet --headless --path . res://tests/validate_install.tscn -- --disc1=/path/disc1.bin --disc2=/path/disc2.bin
+```
+
+It drives the real selection/worker UI, publishes a new ignored generation and
+verifies that the resulting installation starts the retail logo movie. Failed
+installation keeps the previous complete manifest. The editor ignores private
+installation roots; runtime loads their images, audio and event documents directly.
+
+Content-pack validation uses synthetic audiovisual fixtures:
+
+```sh
+mkdir -p .cache/pack-fixtures
+ffmpeg -y -f lavfi -i color=blue:s=320x240:r=15 -t 1 -c:v libtheora -an .cache/pack-fixtures/movie.ogv
+ffmpeg -y -f lavfi -i anullsrc=r=44100:cl=mono -t 1 -c:a libvorbis .cache/pack-fixtures/music.ogg
+godot-dotnet --headless --path . res://tests/validate_packs.tscn
+```
+
+The check verifies ordered overrides, original fallback, high-resolution menu
+footprints, music/movie lookup and rejection of executable event overrides.
+No retail content is committed by these checks.
+
+Render checks use an isolated display:
+
+```sh
+gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- godot-dotnet --audio-driver Dummy --path . --resolution 1280x720 res://tests/validate_opening.tscn -- --output=.cache/csharp-opening-captures
+gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- godot-dotnet --audio-driver Dummy --path . --resolution 1280x720 res://tests/benchmark_field.tscn -- --ticks=180
+```
+
+The benchmark runs the real renderer and background event pump. Default is the
+village with NPCs and player movement; `--battle` follows the nightmare handoff
+into the first Gear battle. Frame rate and event-job duration are reported
+separately so a smooth renderer cannot conceal a slow source clock. Measurements
+and captures stay private. No synthetic presentation completions are substituted.
+
+Engine-only contracts are maintained in the addon repository: native contracts,
+durable engine contracts, imported-event clocks/receipts/dependencies, field
+movement/logical-camera contracts, and rig/dialogue/audio presentation contracts.
+Run these from the independent engine project, which builds their managed hosts.
+
+The campaign remains incomplete beyond the installed opening/Lahan/world-map
+milestone. Mountain Path events and battles, remaining village interactions and
+later progression still require chronological implementation and verification.
+
+The game runs authored ticks independently from monitor refresh. Under heavy CPU
+load the event worker can still exceed its source-tick budget; a roughly 60 FPS
+renderer does not guarantee a real-time logical clock. Further event CPU work is
+tracked separately from the completed C# language migration and functional route
+checks.
+
+GitHub Actions always runs the offline conversion contracts. A workflow token
+for Xeno cannot read the private engine repository. Configure the optional
+`WOL_ENGINE_READ_TOKEN` Actions secret with read access to `RakuenSoftware/wol-engine`
+to enable the pinned native/C# build and source-clock checks in Xeno CI. Without
+that credential, those steps are visibly skipped and the job summary states why;
+the shared engine still has its own independent managed/native CI.

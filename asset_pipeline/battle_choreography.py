@@ -1,0 +1,117 @@
+"""Translate the opening's camera/effect controller bundle to native flows.
+
+The bundle contains invisible controllers, not character images. Camera motion,
+completion barriers, flashes and waits belong to wol-engine at runtime. Format
+reference: Noah (MIT); fader and camera callbacks are verified in the owned US
+Battle overlay (800c1390 and 800bb...), not inferred from opcode labels.
+"""
+import hashlib
+import struct
+from .rig_assets import RigAssetImporter
+from .xenogears_disc import unpack
+
+
+class BattleChoreographyCompiler:
+    def __init__(self,data):
+        self.data = data
+        self.animation = RigAssetImporter.parts(data)[0]
+
+    def header(self,offset):
+        if not 0<=offset<=len(self.animation)-6:raise ValueError('Invalid choreography animation header.')
+        flags,relative = struct.unpack_from('<2H',self.animation,offset)
+        return ((flags>>8)&7)+(8 if flags&0x4000 else 0),offset+2+relative
+
+    def controller(self,header):
+        mode,pc = self.header(header)
+        if mode not in (4,10,11):raise ValueError('Untranslated choreography controller type.')
+        component = 'eye' if mode==10 else 'target'
+        commands,goal,speed,moving,timeout,branch,radius = [],None,0,False,0,None,0
+        for instruction in range(512):
+            if not 0<=pc<len(self.animation):raise ValueError('Choreography controller exceeds its resource.')
+            op = self.animation[pc]
+            if op in (0x8e,0x98):
+                if moving:raise ValueError('An unfinished camera controller has no stop condition.')
+                if op==0x98 and self.animation[pc+1]!=0x8e:raise ValueError('Untranslated camera parent barrier continuation.')
+                return mode,commands
+            if op<0x80 or op==0xa7:
+                ticks = ((op&15)+1 if op<0x40 else 1) if op<0x80 else self.animation[pc+1]+2
+                if op==0xa7 and self.animation[pc+1]&0x80:raise ValueError('Untranslated global sprite cadence change.')
+                if moving:timeout+=ticks
+                else:commands.append(dict(type='wait',args=dict(ticks=ticks),**{'await':True}))
+                pc+=2 if op==0xa7 else 1
+            elif op==0xf9 and self.animation[pc+1] in (0x2d,0x2e):
+                offset = pc+2+struct.unpack_from('<h',self.animation,pc+2)[0]
+                point = struct.unpack_from('<3h',self.animation,offset)
+                value = dict(x=point[0]/64,y=-point[1]/64,z=point[2]/64)
+                if self.animation[pc+1]==0x2d:commands.append(dict(type='camera.snap',args=dict(component=component,destination=value)))
+                else:goal=value
+                pc+=4
+            elif op==0x9d:pc+=1 # The preceding native snap publishes the same value.
+            elif op in (0xa0,0xa5):
+                value = struct.unpack_from('<b',self.animation,pc+1)[0]*60/(8*64)
+                speed = value if op==0xa0 else speed+value
+                pc+=2
+            elif op==0xc3 and self.animation[pc+1]==0x1c:
+                if goal is None or speed<=0:raise ValueError('A camera motion has no target or positive speed.')
+                moving=True
+                timeout=0
+                pc+=2
+            elif op==0xfb:
+                if not moving:raise ValueError('A camera distance callback has no motion.')
+                branch = pc+struct.unpack_from('<h',self.animation,pc+1)[0]
+                radius = self.animation[pc+3]*2/64
+                pc+=4
+            elif op==0x8a:
+                if not moving or branch!=pc or timeout<1:raise ValueError('Untranslated camera motion termination.')
+                commands.append(dict(type='camera.motion',args=dict(component=component,destination=goal,speed=speed,stop_distance=radius,max_ticks=timeout),**{'await':True}))
+                moving=False
+                pc+=1
+            elif op==0xa1 and self.animation[pc+1]==0:pc+=2
+            elif op==0xca:
+                if mode!=4:raise ValueError('A camera controller contains a non-camera fader.')
+                offset = pc+1+struct.unpack_from('<h',self.animation,pc+1)[0]
+                red,green,blue,duration,blend = self.animation[offset:offset+5]
+                if blend not in (1,2,3,4):raise ValueError('Untranslated inherited Battle fader mode.')
+                commands.append(dict(type='screen.color_effect',args=dict(blend={1:'mix',2:'add',3:'subtract',4:'add'}[blend],color=[value/255*(0.25 if blend==4 else 1) for value in (red,green,blue)],opacity=0.5 if blend==1 else 1,ticks=max(1,duration>>1))))
+                pc+=3
+            else:raise ValueError(f'Untranslated choreography opcode {op:02x} at {pc:#x}')
+        raise ValueError('Choreography controller instruction limit exceeded.')
+
+    def compile(self):
+        catalog,instances = [],{}
+        count = struct.unpack_from('<H',self.animation)[0]
+        for clip in range(count):
+            offset = struct.unpack_from('<H',self.animation,2+clip*2)[0]
+            _,pc = self.header(offset)
+            child=0
+            while self.animation[pc]!=0x81:
+                if self.animation[pc]!=0xe0:raise ValueError('Untranslated choreography parent program.')
+                header = pc+1+struct.unpack_from('<h',self.animation,pc+1)[0]
+                mode,commands = self.controller(header)
+                identifier = f'choreography.{clip}.{child}'
+                instances[identifier] = dict(running=0,completed=0)
+                request = ['choreography','requests',str(clip)]
+                own = ['choreography','instances',identifier]
+                nodes = {}
+                for index,command in enumerate(commands):
+                    key,next_key = str(index),str(index+1)
+                    edge = dict(automatic=True,commands=[command])
+                    if command.get('await',False):
+                        edge['to']=key+'.waiting'
+                        nodes[edge['to']] = dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identifier]),to=next_key)])
+                    else:edge['to']=next_key
+                    nodes[key] = dict(transitions=[edge])
+                nodes[str(len(commands))] = dict(transitions=[dict(automatic=True,end='complete')])
+                flow = dict(id=identifier,auto_start=True,repeatable=True,journal_transitions=False,entry='0',when=dict(path=request,op='gt',value_path=own+['completed']),enter=[dict(op='copy',path=own+['running'],value_path=request)],on_end=[dict(op='copy',path=own+['completed'],value_path=own+['running'])],nodes=nodes)
+                if mode in (10,11):flow['enter_commands']=[dict(type='camera.script',args=dict(enabled=True))]
+                catalog.append(flow)
+                pc+=3
+                child+=1
+                if child>8:raise ValueError('Unbounded choreography controller creation.')
+        actions = {f'choreography.{clip}':dict(effects=[dict(op='add',path=['choreography','requests',str(clip)],value=1)]) for clip in range(count)}
+        return dict(schema=1,catalog=catalog,actions=actions,world=dict(choreography=dict(requests={str(clip):0 for clip in range(count)},instances=instances)),configuration=dict(journal_lifecycle=False),source=dict(bundle_sha256=hashlib.sha256(self.data).hexdigest(),clips=count))
+
+    @classmethod
+    def from_disc(cls,disc):
+        data = unpack(RigAssetImporter.parts(disc.file(disc.dirs[32]+1))[0])
+        return cls(data).compile()

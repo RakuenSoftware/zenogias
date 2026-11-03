@@ -1,0 +1,351 @@
+"""Install-time conversion of Gear meshes and bones to native glTF.
+
+Format reference: Noah's MIT mecha loader and model renderer. Original data is
+read only from the supplied disc; generated models remain in the installation.
+"""
+import json
+import hashlib
+import math
+from pathlib import Path
+import struct
+import tempfile
+import numpy as np
+from .field_assets import FieldAssetImporter
+
+
+class RigAssetImporter(FieldAssetImporter):
+    # Nominal source bone samples use 30 Hz. A scene can select an effective
+    # playback cadence without changing sample values or the renderer's clock.
+    ANIMATION_RATE=30
+    def install(self,destination):
+        destination = Path(destination)
+        assets = {}
+        with tempfile.TemporaryDirectory(prefix='xeno-rig-') as temporary:
+            temporary = Path(temporary)
+            self.export(temporary)
+            document = json.loads(json.dumps(self.native))
+            binary = bytearray(self.binary)
+            for image in document['images']:
+                filename = image.pop('uri')
+                raw = (temporary/filename).read_bytes()
+                binary.extend(bytes((-len(binary))%4))
+                image['bufferView'] = len(document['bufferViews'])
+                image['mimeType'] = 'image/png'
+                document['bufferViews'].append(dict(buffer=0,byteOffset=len(binary),byteLength=len(raw)))
+                binary.extend(raw)
+                installed = f'rig-{self.resource}-{filename}'
+                (destination/installed).write_bytes(raw)
+                assets[f'graphics/rig.{self.resource}.{Path(filename).stem}'] = dict(file=installed,sha256=hashlib.sha256(raw).hexdigest())
+            document['buffers'] = [dict(byteLength=len(binary))]
+            encoded = json.dumps(document,separators=(',',':')).encode()
+            encoded += b' '*((-len(encoded))%4)
+            binary.extend(bytes((-len(binary))%4))
+            glb = struct.pack('<5I',0x46546c67,2,28+len(encoded)+len(binary),len(encoded),0x4e4f534a)+encoded+struct.pack('<2I',len(binary),0x004e4942)+binary
+            filename = f'rig-{self.resource}.glb'
+            (destination/filename).write_bytes(glb)
+            assets[f'rig.{self.resource}'] = dict(file=filename,sha256=hashlib.sha256(glb).hexdigest())
+            definition = json.loads((temporary/'rig.json').read_text())
+            definition['materials'] = {f'rig_texture_{name.replace("-","_")}':f'graphics/rig.{self.resource}.{name}' for name in self.textures}
+            filename = f'rig-{self.resource}.json'
+            raw = (json.dumps(definition,separators=(',',':'))+'\n').encode()
+            (destination/filename).write_bytes(raw)
+            assets[f'rig.{self.resource}.definition'] = dict(file=filename,sha256=hashlib.sha256(raw).hexdigest())
+        return assets
+
+    @staticmethod
+    def parts(data):
+        count = struct.unpack_from('<I',data)[0]
+        if not 0<count<256:raise ValueError('Invalid Gear resource container.')
+        offsets = list(struct.unpack_from(f'<{count}I',data,4))
+        if any(offset and not 4+count*4<=offset<=len(data) for offset in offsets):raise ValueError('Invalid Gear resource offsets.')
+        nonnull = [offset for offset in offsets if offset]
+        if nonnull!=sorted(nonnull):raise ValueError('Invalid Gear resource offsets.')
+        # Battle tables contain null animation slots. Repeated offsets retain
+        # the empty slot preceding the next resource, as in field pose tables.
+        return [data[offset:next((end for end in offsets[index+1:] if end),len(data))] if offset else b'' for index,offset in enumerate(offsets)]
+
+    def __init__(self,disc,resource,*,model_data=None,animation_data=None,poses_only=False,auxiliary_data=None,animation_rate=30,presentation_rate=30,model_yaw=math.pi):
+        self.disc,self.resource = disc,resource
+        self.model_yaw = model_yaw
+        if animation_rate not in (15,30):raise ValueError('Unsupported imported Gear playback cadence.')
+        self.ANIMATION_RATE=animation_rate
+        if presentation_rate not in (30,60):raise ValueError('Unsupported native presentation clock.')
+        self.PRESENTATION_RATE=presentation_rate
+        if (model_data is None)!=(animation_data is None):raise ValueError('Both native rig source resources are required.')
+        self.data1 = self.parts(disc.file(disc.dirs[4]+0x6bb+resource*2-2) if model_data is None else model_data)
+        self.data2 = self.parts(disc.file(disc.dirs[4]+0x6ba+resource*2-2) if animation_data is None else animation_data)
+        self.poses_only = poses_only
+        self.auxiliary_data = auxiliary_data or {}
+        config = self.parts(self.data1[3])[0]
+        self.default_pose = config[10]&127
+        self.default_pose_dynamic = bool(config[10]&128)
+        self.scale = struct.unpack_from('<h',config,8)[0]/4096
+        self.relocate = not bool(struct.unpack_from('<H',config,12)[0]&4)
+        self.vram = [0]*(512*1024)
+        self.textures = {}
+        self.native = dict(asset=dict(version='2.0'),scene=0,scenes=[dict(nodes=[0])],nodes=[],meshes=[],materials=[],textures=[],images=[],samplers=[dict(magFilter=9728,minFilter=9987,wrapS=10497,wrapT=10497)],buffers=[],bufferViews=[],accessors=[])
+        self.binary = bytearray()
+
+    def load_textures(self):
+        data = self.data1[0]
+        count = struct.unpack_from('<I',data)[0]
+        offset = 4+count*4
+        for _ in range(count):
+            kind,x,y,dx,dy,width,height = struct.unpack_from('<I6H',data,offset)
+            if kind not in (0x1100,0x1101):raise ValueError('Invalid Gear texture upload.')
+            if self.relocate:x,y = (576,256) if kind==0x1100 else (0,252)
+            x,y = x+dx,y+dy
+            if x+width>1024 or y+height>512:raise ValueError('Gear texture upload exceeds its atlas.')
+            for row in range(height):self.vram[(y+row)*1024+x:(y+row)*1024+x+width] = struct.unpack_from(f'<{width}H',data,offset+16+row*width*2)
+            offset += 16+width*height*2
+        self.texture_words = np.asarray(self.vram,dtype=np.uint16).reshape(512,1024)
+
+    def texture(self,status,clut):
+        if self.relocate:status,clut = (status&~31)|25,(clut&15)|(252*64)
+        return super().texture(status,clut)
+
+    def accessor(self,values,kind):
+        values = np.asarray(values,dtype='<f4')
+        self.binary.extend(bytes((-len(self.binary))%4))
+        offset = len(self.binary)
+        self.binary.extend(values.tobytes())
+        view = len(self.native['bufferViews'])
+        self.native['bufferViews'].append(dict(buffer=0,byteOffset=offset,byteLength=values.nbytes))
+        index = len(self.native['accessors'])
+        minimum,maximum = values.min(axis=0).tolist(),values.max(axis=0).tolist()
+        if kind=='SCALAR':minimum,maximum=[minimum],[maximum]
+        self.native['accessors'].append(dict(bufferView=view,componentType=5126,count=len(values),type=kind,min=minimum,max=maximum))
+        return index
+
+    @staticmethod
+    def rotation(angles):
+        x,y,z = [-angles[0]*math.tau/8192,angles[1]*math.tau/8192,-angles[2]*math.tau/8192]
+        sx,sy,sz,cx,cy,cz = math.sin(x),math.sin(y),math.sin(z),math.cos(x),math.cos(y),math.cos(z)
+        return [sx*cy*cz+cx*sy*sz,cx*sy*cz-sx*cy*sz,cx*cy*sz+sx*sy*cz,cx*cy*cz-sx*sy*sz]
+
+    def pose(self,data,rotations,positions):
+        rotations,positions = rotations.copy(),positions.copy()
+        duration,flags,encoding = struct.unpack_from('<3H',data,2)
+        nr,nt = struct.unpack_from('<2H',data,12)
+        cursor = 24+(nr+1)*6 if encoding==0 else 24
+        for bone in range(len(rotations)):
+            if not flags&1 and bone<nr:rotations[bone] = struct.unpack_from('<3h',data,cursor);cursor+=6
+            if not flags&2 and bone<nt:positions[bone] = struct.unpack_from('<3h',data,cursor);cursor+=6
+        return rotations,positions,cursor
+
+    def keyframes(self,data,rotations,positions,loop):
+        duration,flags,encoding = struct.unpack_from('<3H',data,2)
+        rotations,positions,payload = self.pose(data,rotations,positions)
+        samples = [(np.asarray(rotations,dtype=np.int32).copy(),np.asarray(positions,dtype=np.int32).copy())]
+        if encoding!=0:return samples
+        nr = struct.unpack_from('<H',data,12)[0]
+        tracks = []
+        for bone in range(min(len(rotations),nr)):
+            roff,toff,rmode,tmode = struct.unpack_from('<hh2B',data,24+(bone+1)*6)
+            for kind,offset,mode in [(0,roff,rmode),(1,toff,tmode)]:
+                if offset<0:continue
+                if mode&15 not in (0,1):raise ValueError('Unconverted Gear animation channel.')
+                tracks.append([bone,kind,payload+offset,mode])
+        r,p = samples[0][0].copy(),samples[0][1].copy()
+        for tick in range(max(1,duration if loop else duration-1)):
+            for track in tracks:
+                bone,kind,cursor,mode = track
+                values = r if kind==0 else p
+                for axis in range(3):
+                    if mode&(16<<axis):continue
+                    # US battle overlay 0x800a08cc..0934 assigns s16 rotations.
+                    # Noah currently adds here, which disagrees with the disc.
+                    absolute = mode&15==0
+                    if mode&15==0:value=struct.unpack_from('<h',data,cursor)[0];cursor+=2
+                    else:
+                        value=struct.unpack_from('<b',data,cursor)[0];cursor+=1
+                        if value==-128:value=struct.unpack_from('<h',data,cursor)[0];cursor+=2;absolute=True
+                    values[bone,axis] = value if absolute else int(values[bone,axis])+value
+                track[2] = cursor
+            samples.append((r.copy(),p.copy()))
+        return samples
+
+    def root_motion(self,data,loop=False):
+        """Convert the root's local delta stream, separately from bone poses.
+
+        The first descriptor belongs to the movable actor root; subsequent
+        descriptors animate bones. Native distances include Gear scale exactly
+        once. Its period follows the same playback cadence as the bone clips.
+        """
+        if len(data)<24:raise ValueError('Truncated Gear root-motion header.')
+        duration,flags,encoding=struct.unpack_from('<3H',data,2)
+        if encoding!=0:return None
+        if len(data)<30:raise ValueError('Truncated Gear root-motion descriptor.')
+        rotation,offset,rotation_mode,mode=struct.unpack_from('<hh2B',data,24)
+        if rotation>=0:raise ValueError('Untranslated Gear root rotation stream.')
+        if offset<0:return None
+        if mode&15!=2:raise ValueError('Untranslated Gear root translation stream.')
+        nr,nt=struct.unpack_from('<2H',data,12)
+        payload=24+(nr+1)*6+(0 if flags&1 else nr*6)+(0 if flags&2 else nt*6)
+        cursor=payload+offset
+        deltas=[]
+        for _ in range(max(1,duration if loop else duration-1)):
+            point=[]
+            for axis in range(3):
+                value=0
+                if not mode&(16<<axis):
+                    if cursor+2>len(data):raise ValueError('Truncated Gear root translation sample.')
+                    value=struct.unpack_from('<h',data,cursor)[0];cursor+=2
+                point.append(value*self.scale/64*(-1 if axis==1 else 1))
+            deltas.append(point)
+        return dict(deltas=deltas,ticks_per_sample=getattr(self,'PRESENTATION_RATE',60)//getattr(self,'ANIMATION_RATE',30),loop=loop,heading_offset=getattr(self,"model_yaw",math.pi))
+
+    def animation(self,name,samples,visibility=None):
+        duration = max(1,len(samples)-1)/self.ANIMATION_RATE
+        times = [i/self.ANIMATION_RATE for i in range(len(samples))] if len(samples)>1 else [0.0]
+        time_accessor = self.accessor(times,'SCALAR')
+        animation = dict(name=name,samplers=[],channels=[])
+        for bone in range(len(samples[0][0])):
+            for kind,path in [(0,'rotation'),(1,'translation')]:
+                values = [self.rotation(sample[0][bone]) if kind==0 else [sample[1][bone][0]/64,-sample[1][bone][1]/64,sample[1][bone][2]/64] for sample in samples]
+                if kind==0:
+                    for index in range(1,len(values)):
+                        if sum(a*b for a,b in zip(values[index-1],values[index]))<0:values[index]=[-value for value in values[index]]
+                animation['samplers'].append(dict(input=time_accessor,output=self.accessor(values,'VEC4' if kind==0 else 'VEC3'),interpolation='LINEAR'))
+                animation['channels'].append(dict(sampler=len(animation['samplers'])-1,target=dict(node=bone+1,path=path)))
+        for bone,visible in (visibility or {}).items():
+            if bone not in self.mesh_nodes:continue
+            animation['samplers'].append(dict(input=time_accessor,output=self.accessor([[1 if visible else 0]*3]*len(samples),'VEC3'),interpolation='STEP'))
+            animation['channels'].append(dict(sampler=len(animation['samplers'])-1,target=dict(node=self.mesh_nodes[bone],path='scale')))
+        self.native.setdefault('animations',[]).append(animation)
+        return duration
+
+    def export(self,destination):
+        destination = Path(destination)
+        destination.mkdir(parents=True,exist_ok=True)
+        self.load_textures()
+        geometry = self.model(self.data1[1])
+        texture_ids = {}
+        for name,image in self.textures.items():
+            image.save(destination/(name+'.png'))
+            texture_ids[name] = len(self.native['textures'])
+            self.native['images'].append(dict(uri=name+'.png'))
+            self.native['textures'].append(dict(sampler=0,source=len(self.native['images'])-1))
+        for block in geometry['blocks']:
+            primitives = []
+            for group in block['groups']:
+                material = dict(pbrMetallicRoughness=dict(metallicFactor=0,roughnessFactor=1),doubleSided=True)
+                if group['texture']:
+                    material['pbrMetallicRoughness']['baseColorTexture'] = dict(index=texture_ids[group['texture']])
+                    material.update(alphaMode='MASK',alphaCutoff=0.5)
+                    material['name'] = 'rig_texture_'+group['texture'].replace('-','_')
+                self.native['materials'].append(material)
+                primitives.append(dict(attributes=dict(POSITION=self.accessor(group['vertices'],'VEC3'),NORMAL=self.accessor(group['normals'],'VEC3'),TEXCOORD_0=self.accessor(group['uv'],'VEC2'),COLOR_0=self.accessor(group['colors'],'VEC4')),material=len(self.native['materials'])-1,mode=4))
+            self.native['meshes'].append(dict(primitives=primitives))
+        animation = self.parts(self.data2[-2])
+        poses = self.parts(animation[0])
+        pose = poses[0]
+        _,_,flags,encoding = struct.unpack_from('<4H',pose)
+        rotations,translations = struct.unpack_from('<2H',pose,12)
+        if encoding!=1 or flags&3:raise ValueError('Gear base pose requires a complete uncompressed pose.')
+        self.native['nodes'] = [dict(name='Gear',scale=[self.scale]*3,rotation=[0,math.sin(self.model_yaw/2),0,math.cos(self.model_yaw/2)],children=[])]
+        cursor = 24
+        links = []
+        for offset in range(0,len(self.data1[2]),4):
+            model,parent = struct.unpack_from('<2h',self.data1[2],offset)
+            if model!=-1 and not 0<=model<len(geometry['blocks']):break
+            links.append((model,parent))
+        for index,(model,parent) in enumerate(links):
+            angles = struct.unpack_from('<3h',pose,cursor) if index<rotations else (0,0,0)
+            if index<rotations:cursor+=6
+            position = struct.unpack_from('<3h',pose,cursor) if index<translations else (0,0,0)
+            if index<translations:cursor+=6
+            node = dict(name=f'Bone{index}',rotation=self.rotation(angles),translation=[position[0]/64,-position[1]/64,position[2]/64],children=[])
+            self.native['nodes'].append(node)
+        for index,(_,parent) in enumerate(links):
+            if parent>=len(links) or parent==index:raise ValueError('Invalid Gear bone hierarchy.')
+            self.native['nodes'][parent+1 if parent>=0 else 0]['children'].append(index+1)
+        self.mesh_nodes = {}
+        for index,(model,_) in enumerate(links):
+            if model<0:continue
+            child = len(self.native['nodes'])
+            self.native['nodes'].append(dict(name=f'Part{index}',mesh=model))
+            self.native['nodes'][index+1]['children'].append(child)
+            self.mesh_nodes[index+1] = child
+        base_r,base_p,_ = self.pose(pose,np.zeros((len(links),3),dtype=np.int32),np.zeros((len(links),3),dtype=np.int32))
+        plans = {}
+        # The opening first binds a static Gear, then replaces it with Weltall.
+        # Resource 29 has three programs; the opening also requests its pose-2
+        # transition. Later Weltall clips belong to the replacement resource.
+        for identifier in ([] if self.poses_only else ((0,2) if self.resource==29 else (0,2,3))):
+            code = animation[identifier+1]
+            pc,visibility,r,p = 0,{},np.asarray(base_r),np.asarray(base_p)
+            clips,loop = [],False
+            while pc<len(code):
+                instruction = struct.unpack_from('<H',code,pc)[0]
+                op,arg = instruction&255,instruction>>8
+                pc+=2
+                if op==0:break
+                if op in (0x08,0x0a,0x0c,0x48):continue
+                if op==0x23:
+                    bone = struct.unpack_from('<H',code,pc)[0];pc+=2
+                    visibility[bone] = bool(arg&1)
+                elif op==0x10:r,p,_ = self.pose(poses[arg],r,p)
+                elif op==0x13:
+                    frame,options,repeat,ticks = struct.unpack_from('<4B',code,pc);pc+=4
+                    if arg!=0 or options!=0 or repeat!=0:raise ValueError('Unconverted Gear transition mode.')
+                    target_r,target_p,_ = self.pose(poses[frame],r,p)
+                    delta_r = (np.asarray(target_r)-r+2048)%4096-2048
+                    samples = [(r+delta_r*t/max(1,ticks),p+(np.asarray(target_p)-p)*t/max(1,ticks)) for t in range(max(1,ticks)+1)]
+                    name = f'{identifier}_enter'
+                    self.animation(name,samples,visibility)
+                    clips.append(name)
+                    r,p = np.asarray(target_r),np.asarray(target_p)
+                elif op==0x21:continue # The preceding native transition clip owns this wait.
+                elif op==0x11:
+                    control = struct.unpack_from('<H',code,pc)[0];pc+=2
+                    loop = bool((control>>8)&1)
+                    samples = self.keyframes(poses[arg],r,p,loop)
+                    name = f'{identifier}_loop' if loop else f'{identifier}_play'
+                    self.animation(name,samples,visibility)
+                    clips.append(name)
+                elif op==0x4b:
+                    # Field rendering rebinds root XZ to the field actor every
+                    # frame. Root locomotion belongs to the translated field
+                    # movement command; retain its source velocity separately.
+                    pc+=6
+                else:raise ValueError(f'Unconverted Gear animation command {op:#x}.')
+            if not clips:
+                name = str(identifier)
+                self.animation(name,[(r,p)],visibility)
+                clips.append(name)
+            plans[str(identifier)] = dict(clips=clips,loop=loop)
+        if self.poses_only:
+            for index,data in enumerate(poses):
+                if not data:continue
+                for loop in (False,True):
+                    samples = self.keyframes(data,base_r,base_p,loop)
+                    name = 'pose_'+str(index)+('_loop' if loop else '')
+                    self.animation(name,samples)
+                    plans[name] = dict(clips=[name],loop=loop)
+                    motion=self.root_motion(data,loop)
+                    if motion is not None:plans[name]['root_motion']=motion
+                hold = 'frame_'+str(index)
+                self.animation(hold,[samples[0],samples[0]])
+                plans[hold] = dict(clips=[hold],loop=True)
+            plans['0'] = dict(clips=['pose_'+str(self.default_pose)+'_loop'],loop=True)
+            for bank,resource in self.auxiliary_data.items():
+                extra = self.parts(self.parts(self.parts(resource)[0])[0])
+                for index,data in enumerate(extra):
+                    if not data:continue
+                    for loop in (False,True):
+                        name = f'bank{bank}_pose{64+index}'+('_loop' if loop else '')
+                        self.animation(name,self.keyframes(data,base_r,base_p,loop))
+                        plans[name] = dict(clips=[name],loop=loop)
+                        motion=self.root_motion(data,loop)
+                        if motion is not None:plans[name]['root_motion']=motion
+                    hold = f'bank{bank}_frame{64+index}'
+                    first = self.keyframes(data,base_r,base_p,False)[0]
+                    self.animation(hold,[first,first])
+                    plans[hold] = dict(clips=[hold],loop=True)
+        self.native['extras'] = dict(animation_plans=plans,source_resource=self.resource,gear_playback_rate=self.ANIMATION_RATE)
+        self.native['buffers'] = [dict(uri='rig.bin',byteLength=len(self.binary))]
+        (destination/'rig.bin').write_bytes(self.binary)
+        (destination/'rig.gltf').write_text(json.dumps(self.native,separators=(',',':'))+'\n')
+        (destination/'rig.json').write_text(json.dumps(dict(schema=1,plans=plans),separators=(',',':'))+'\n')
+        return dict(bones=len(links),meshes=len(geometry['blocks']),textures=len(self.textures),animations=len(plans))

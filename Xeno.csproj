@@ -1,0 +1,14 @@
+<Project Sdk="Godot.NET.Sdk/4.7.2">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <Optimize>true</Optimize>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Xeno</RootNamespace>
+    <AssemblyName>Xeno</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="addons/wol_engine/scripts/**/*.cs;addons/wol_engine/tests/**/*.cs;addons/wol_engine/.godot/**/*.cs;addons/wol_engine/.dependencies/**/*.cs;addons/wol_engine/obj/**/*.cs;addons/wol_engine/bin/**/*.cs" />
+    <Using Include="System.Collections.Generic" />
+  </ItemGroup>
+</Project>

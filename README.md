@@ -1,1 +1,34 @@
 # xeno
+
+A Xenogears reconstruction project, beginning with the scenario, official-source research and a more accurate English script. The main focus is expanding Disc 2 into a coherent playable campaign while preserving its central story and ending. Disc 1 receives the setup and character work needed to support it.
+
+Xeno will consume [RakuenSoftware/wol-engine](https://github.com/RakuenSoftware/wol-engine) and use the same underlying **HD2.5D rendering foundation** as its other consumers. Shared rendering belongs in that engine. Xeno owns its game rules, scenario, script, scenes and content. See [the engine boundary](docs/ENGINE_BOUNDARY.txt) and the engine's [repository boundaries](https://github.com/RakuenSoftware/wol-engine/blob/main/docs/repository_boundaries.md).
+
+The runtime is C# on Godot 4.7.2 .NET, with the pinned engine sources compiled directly into Xeno and native C++ extensions retained. Python handles offline disc conversion. Build with `dotnet build` and launch with `godot-dotnet --path .`.
+
+The runtime is a testbed for the shared engine. First-run installation extracts the user's US discs and translates original events into wol-engine flows. The shared engine executes them; Xeno has no runtime Xenogears opcode interpreter. The title/menu uses original artwork with Settings added, and all AMV requests share an Eldridge → Stars of Tears rotation. Ordered community packs can upgrade audiovisual assets without changing events. See [installation and validation](docs/BOOT_RUNTIME.md) and [content packs](docs/CONTENT_PACKS.md). New Game reaches playable Lahan through the prologue, nightmare, native Gear battle, painting scene and house. The opening world map supports walking and returning to Lahan. Mountain Path events and battles remain unfinished. Village interiors, NPC interactions and subsequent campaign progression remain incomplete; this is not full retail parity. Unsupported scenes show an explicit error with a return to title. Settings supports native graphics quality controls and detected display modes, with movies always fitted to 4:3.
+
+## Reading the reconstruction
+
+- [Playable campaign brief](restoration/PLAYABLE_CAMPAIGN_BRIEF.txt): the continuous fifteen-chapter route.
+- [Scenario](restoration/SCENARIO.txt): preserved events, proposed gameplay and revelation gates.
+- [Expansion drafts](restoration/EXPANSION_DRAFT_01.txt): numbered scene drafts continue through the other `EXPANSION_DRAFT_*.txt` files.
+- [Perfect Works audit](restoration/PERFECT_WORKS_BOTH_DISCS.txt): omissions, supplementary history and material already present in the game.
+- [Restoration register](restoration/RESTORATION_REGISTER.json) and [source catalogue](restoration/SOURCES.json): evidence and remaining verification.
+- [English revision records](restoration/script/ENGLISH_REVISIONS.json) and [editorial policy](restoration/script/EDITORIAL_POLICY.txt): targeted corrections, preservation locks, optional choices and holds.
+- [Chronology checks](restoration/CHRONOLOGY_PASS_03.txt) and [character knowledge](restoration/CHARACTER_KNOWLEDGE.txt): context that new scenes must respect.
+- [Emeralda's character arc](restoration/EMERALDA_SCENE_PASS.txt) and [antagonist scene plan](restoration/ANTAGONIST_SCENE_PLAN.txt): source-based integration and dialogue order for the latest pass.
+
+New staging is identified separately from released dialogue, surviving unused material, official supplementary writing and explicit developer statements. The drafts are not presented as a recovered Takahashi screenplay. Playable Margie is the lowest priority; the current scenes use her established NPC role. Hammer's iconic `MAD SKILLZ` moment is preserved.
+
+## Local editorial tools
+
+Build the combined manuscript from the authored scene drafts:
+
+```sh
+python3 restoration/build_manuscript.py
+```
+
+The script extraction and comparison tools additionally require local source inputs described in their files. Disc images, the book scan, extracted retail scripts, third-party checkouts, downloaded transcripts and generated reports are kept out of Git. Their absence from a checkout does not mean that they were recovered cuts or that the translation is complete.
+
+The English work remains a targeted revision pass. Full Japanese review, runtime order checks, party/location consistency and literary revision are ongoing.

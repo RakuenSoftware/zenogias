@@ -1,0 +1,85 @@
+"""Synthetic nested-effect conversion contracts; no retail scripts or images."""
+import struct
+from types import SimpleNamespace
+import unittest
+from asset_pipeline.battle_effects import BattleEffectCompiler
+
+
+class BattleEffectsTests(unittest.TestCase):
+    def test_average_transparency_survives_later_tint_changes(self):
+        data=struct.pack('<3H',0x500,4,0)+bytes.fromhex('ba01 f1808080 30 f2ff0000 30 ba00 8e')
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=data
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('smoke',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        colors=[command['args']['color'] for node in compiler.catalog[0]['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='sprite.style' and 'color' in command['args']]
+        self.assertEqual([color[3] for color in colors],[0.5,0.5,0.5,1.0])
+
+    def test_bounded_child_loop_becomes_three_independent_native_flows(self):
+        # Parent repeats a child spawn three times; the child shows frame1.
+        data=struct.pack('<3H',0x500,4,0)+bytes.fromhex('b402 e00700 31 e4fcff 8e')+struct.pack('<3H',0x500,4,0)+bytes.fromhex('be0100 8e')
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=data
+        frames=[]
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:frames.append(number))
+        root=compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        self.assertEqual(len(compiler.catalog),4)
+        self.assertEqual(len(compiler.actors),4)
+        self.assertEqual(frames,[1,1,1])
+        self.assertEqual(root['request'],['battle_effects','effect','requested'])
+        for flow in compiler.catalog:
+            self.assertEqual(flow['enter'][-1],dict(op='add',path=['presentation','effects_active'],value=1))
+            self.assertEqual(flow['on_end'][-1],dict(op='add',path=['presentation','effects_active'],value=-1))
+            self.assertTrue(any(edge.get('end')=='complete' for node in flow['nodes'].values() for edge in node['transitions']))
+        compiler.roots=['effect']
+        compiler.link_timelines()
+        self.assertEqual(len(compiler.catalog),1)
+        commands=[command for node in compiler.catalog[0]['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
+        self.assertEqual(sum(command['type']=='actor.animation' for command in commands),3)
+        self.assertFalse(any(command['type'].startswith('compiler.') for command in commands))
+
+    def test_snapshots_exist_only_for_later_overlapping_writes(self):
+        for overwrite in (False,True):
+            compiler=BattleEffectCompiler(None)
+            path=['battle_effects','effect','point']
+            compiler.world={'effect':dict(requested=0,running=0,completed=0,point={'x':0},unused=123)}
+            compiler.roots=['effect']
+            compiler.catalog=[dict(id='effect',entry='first',when=dict(path=['battle_effects','effect','requested'],op='gt',value_path=['battle_effects','effect','completed']),enter=[],on_end=[],nodes={
+                'first':dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=path,value={'x':1})],commands=[dict(type='actor.position',args=dict(actor='1000'),args_from=dict(position=path))],to='last')]),
+                'last':dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=path,value={'x':2})] if overwrite else [],commands=[],end='complete')])})]
+            compiler.link_timelines()
+            flow=compiler.catalog[0]
+            commands=[command for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
+            binding=commands[0]['args_from']['position']
+            self.assertEqual(binding!=path,overwrite)
+            compiler.prune_state(compiler.catalog)
+            self.assertNotIn('unused',compiler.world['effect'])
+            self.assertEqual('bound' in compiler.world['effect'],overwrite)
+
+    def test_unused_random_output_retains_the_seed_consumption(self):
+        compiler=BattleEffectCompiler(None)
+        compiler.world={'effect':dict(unused=0,literal=0)}
+        operation=dict(op='random',path=['battle_effects','effect','unused'],maximum=7,seed_path=['random_seed'])
+        compiler.catalog=[dict(id='effect',entry='end',nodes={'end':dict(transitions=[dict(automatic=True,effects=[operation,dict(op='set',path=['battle_effects','effect','literal'],value=4)],end='complete')])})]
+        compiler.prune_state(compiler.catalog)
+        self.assertEqual(compiler.catalog[0]['nodes']['end']['transitions'][0]['effects'],[operation])
+        self.assertEqual(compiler.world,{'effect':{'unused':0}})
+
+    def test_untextured_square_uses_its_authored_size_and_direct_color(self):
+        data=struct.pack('<3H',0x4100,4,0)+bytes.fromhex('bf0a f1ff8000 be0000 8e')
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=data
+        compiler.controller('square',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        self.assertEqual(compiler.actors[0]['effect_asset'],'battle-effect.solid')
+        commands=[command for node in compiler.catalog[0]['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
+        self.assertIn(dict(type='sprite.style',args=dict(actor='1000',scale=10)),commands)
+        self.assertIn(dict(type='sprite.style',args=dict(actor='1000',color=[1,128/255,0,1])),commands)
+        self.assertIn(dict(type='actor.visible',args=dict(actor='1000',visible=True)),commands)
+        self.assertEqual(compiler.sprites['solid'].images[0][0].getpixel((0,0)),(255,255,255,255))
+
+    def test_unknown_effect_instruction_cannot_be_silently_skipped(self):
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('ff 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        with self.assertRaisesRegex(ValueError,'opcode ff'):
+            compiler.controller('unknown',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})

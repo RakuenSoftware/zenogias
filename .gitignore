@@ -1,0 +1,56 @@
+# Local disc images and source inputs
+/*.bin
+/*.chd
+/*.cue
+/*.iso
+/analysis/
+/make_report.py
+/Noah/
+/XenoREADER/
+/tools/
+/restoration/sources/
+/restoration/tmp/
+
+# Generated editorial outputs and full extracted retail text
+/restoration/MANIFEST.sha256
+/restoration/CHAPTER_MANUSCRIPT.txt
+/restoration/CHAPTER_ORDER.json
+/restoration/EXPANSION_INDEX.json
+/restoration/RESTORATION_REGISTER.csv
+/restoration/PERFECT_WORKS_AUDIT.csv
+/restoration/script/retail-disc*.jsonl
+/restoration/script/BASELINE_STATUS.json
+/restoration/script/baseline-build-log.txt
+/restoration/script/ENGLISH_REVISIONS.csv
+/restoration/script/ENGLISH_REVISIONS.txt
+/restoration/script/SCRIPT_READTHROUGH_*.json
+/restoration/script/SCRIPT_READTHROUGH_*.txt
+/restoration/script/CHAPTER01_OPENING.json
+/restoration/script/CHAPTER01_OPENING.txt
+/restoration/script/REVISION_LOCAL_CROSSCHECK.json
+/restoration/script/RENDER_ERRORS.json
+/restoration/script/PARALLEL_ALIGNMENT.json
+/restoration/script/JAPANESE_PRESENTATION_ALIGNMENT.json
+/restoration/script/PRESENTATION_*.json
+/restoration/script/PRESENTATION_*.txt
+/restoration/script/PROGRESS.json
+
+# Tool caches and future engine import/build output
+__pycache__/
+*.py[cod]
+.godot/
+.cache/
+.venv/
+/asset_pipeline/xeno_audio.so
+/asset_pipeline/xeno_audio.dylib
+/asset_pipeline/xeno_audio.dll
+build/
+/assets/local/
+*.import
+*.log
+*.translation
+/test-results/
+
+# Managed compiler output
+/bin/
+/obj/

@@ -1,0 +1,45 @@
+config_version=5
+
+[application]
+config/name="Xeno"
+config/description="Xenogears reconstruction on the shared WoL engine."
+run/main_scene="res://scenes/startup.tscn"
+config/features=PackedStringArray("4.7", "C#", "Forward Plus")
+
+[autoload]
+DisplaySettings="*res://addons/wol_engine/runtime/display/DisplaySettings.cs"
+SceneManager="*res://addons/wol_engine/runtime/SceneManager.cs"
+XenogearsAssets="*res://runtime/XenogearsAssets.cs"
+TitleLoop="*res://runtime/TitleLoop.cs"
+
+[display]
+display_server/driver.linuxbsd="wayland"
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/dpi/allow_hidpi=true
+
+[rendering]
+rendering_device/driver.windows="d3d12"
+viewport/hdr_2d=true
+renderer/rendering_method="forward_plus"
+renderer/rendering_method.mobile="mobile"
+textures/vram_compression/compress_with_gpu=false
+textures/default_filters/anisotropic_filtering_level=3
+antialiasing/quality/msaa_3d=2
+environment/defaults/default_clear_color=Color(0, 0, 0, 1)
+
+[physics]
+common/physics_ticks_per_second=60
+common/physics_interpolation=true
+common/enable_object_picking=false
+
+[input]
+field_jump={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"physical_keycode":88), Object(InputEventJoypadButton,"button_index":2)]
+}
+
+[dotnet]
+project/assembly_name="Xeno"

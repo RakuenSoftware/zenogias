@@ -1,0 +1,206 @@
+"""Convert original battle arenas to native geometry and authored placements.
+
+Model/texture format reference: Noah (MIT). The environment side-table layout
+is also checked against the owned US loader at 0x801e7338..0x801e73a8.
+"""
+import hashlib
+import json
+import math
+import numpy as np
+from PIL import Image
+from pathlib import Path
+import struct
+from .rig_assets import RigAssetImporter
+
+
+class BattleAssetImporter(RigAssetImporter):
+    def rig_importers(self):
+        enemy=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2+1)
+        definitions=[('battle-weltall',self.disc.file(self.disc.dirs[41]),self.disc.file(self.disc.dirs[41]+1),(2,))]
+        for index,auxiliary in ((0,()),(2,(220,226))):
+            control,model=struct.unpack_from('<2I',enemy,8+index*12)
+            definitions.append((f'battle-enemy{index}',enemy[model:],enemy[control:],auxiliary))
+        # Bone poses use the retail 30 Hz sample clock inside the battle's
+        # 60 Hz native event timeline. Do not compensate for PS1 slowdown here.
+        return {identifier:RigAssetImporter(self.disc,identifier,model_data=model,animation_data=control,poses_only=True,auxiliary_data={index:self.disc.file(self.disc.dirs[42]+index-2) for index in auxiliary},animation_rate=30,presentation_rate=60,model_yaw=math.pi if identifier=="battle-weltall" else math.pi/2) for identifier,model,control,auxiliary in definitions}
+
+    def event_context(self,rigs):
+        actors={}
+        for slot in (0,3,4,5,6,7):
+            layout=0 if slot==0 else self.configuration[24+slot-3]&127
+            px,pz,ex,ez=struct.unpack_from('<4h',self.config,0x100+layout*8)
+            x,z=(px,pz) if slot==0 else (ex,ez)
+            rig='battle-weltall' if slot==0 else f'battle-enemy{self.configuration[slot+5]&127}'
+            definition=self.parts(rigs[rig].data1[3])[0]
+            bounds=struct.unpack_from('<3h',definition,2)
+            flags=struct.unpack_from('<H',definition,12)[0]
+            scale=rigs[rig].scale
+            actors[str(slot)]=dict(rig=rig,position=dict(x=x/64,y=0,z=z/64),layout=layout,center=dict(x=(px+ex)/128,y=0,z=(pz+ez)/128),radius=int(bounds[0 if flags&8 else 2]*scale)/64,height=int(bounds[0]*scale)/64)
+        points=[]
+        for index in range(12):
+            x,y,z=struct.unpack_from('<3h',self.config,0x47c+index*12)
+            points.append(dict(x=x/64,y=-y/64,z=z/64))
+        return dict(actors=actors,camera_points=points,camera_scale=struct.unpack_from('<h',self.config,0x344)[0]/4096,cinematic_without_damage_display=True)
+
+    def install(self,destination):
+        """Install native arena/rig resources; event playback is a separate layer."""
+        if (self.field,self.battle)!=(2,1):raise ValueError('Only the verified opening battle resources are enabled.')
+        import tempfile
+        destination = Path(destination)
+        destination.mkdir(parents=True,exist_ok=True)
+        assets = {}
+        with tempfile.TemporaryDirectory(prefix='xeno-battle-') as temporary:
+            temporary = Path(temporary)
+            document = self.export(temporary)
+            from .character_assets import CharacterAssetImporter
+            # Battle party mapping[2]={4,0x15}; file4 is an uncompressed
+            # battle sprite, distinct from Citan's field animation bank.
+            citan=CharacterAssetImporter(self.disc.file(self.disc.dirs[45]+2),battle_attack_voice_enabled=False,motion_hz=60)
+            assets.update(citan.install(destination,'battle-citan',(0,1,11,17,20)))
+            layout=self.configuration[5]&127
+            if layout>=4:raise ValueError('Invalid on-foot party formation.')
+            x,z=struct.unpack_from('<2h',self.config,4+layout*32)
+            document['characters']=[dict(id=1,character=2,asset='battle-citan',position=[x/64,0,z/64])]
+            document['objects'].append(dict(id=1,model=-1,position=[x/64,0,z/64],sprite=True))
+            for name,filename in list(document['textures'].items()):
+                raw = (temporary/filename).read_bytes()
+                installed = f'battle-{self.field}-{self.battle}-{filename}'
+                (destination/installed).write_bytes(raw)
+                key = f'graphics/battle.{self.field}.{self.battle}.{name}'
+                assets[key] = dict(file=installed,sha256=hashlib.sha256(raw).hexdigest())
+                document['textures'][name] = key
+            for rig in self.rig_importers().values():assets.update(rig.install(destination))
+            from .battle_choreography import BattleChoreographyCompiler
+            choreography=BattleChoreographyCompiler.from_disc(self.disc)
+            raw=(json.dumps(choreography,separators=(',',':'))+'\n').encode()
+            filename=f'battle-{self.field}-{self.battle}-choreography.json'
+            (destination/filename).write_bytes(raw)
+            document['choreography']=f'battle.{self.field}.{self.battle}.choreography'
+            assets[document['choreography']]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=choreography['source'])
+            from .battle_events import BattleEventCompiler
+            events=BattleEventCompiler.from_disc(self.disc,self.field,self.battle)
+            raw=(json.dumps(events,separators=(',',':'))+'\n').encode()
+            filename=f'battle-{self.field}-{self.battle}-events.json'
+            (destination/filename).write_bytes(raw)
+            document['events']=f'battle.{self.field}.{self.battle}.events'
+            assets[document['events']]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=events['source'])
+            from .battle_cinematic import BattleCinematicCompiler
+            cinematic=BattleCinematicCompiler(self.disc)
+            program=cinematic.compile()
+            assets.update(cinematic.effects.install(destination))
+            raw=(json.dumps(program,separators=(',',':'))+'\n').encode()
+            filename=f'battle-{self.field}-{self.battle}-cinematic.json'
+            (destination/filename).write_bytes(raw)
+            document['cinematic']=f'battle.{self.field}.{self.battle}.cinematic'
+            assets[document['cinematic']]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=program['source'])
+            document['effect_actors']=program['effect_actors']
+            document['objects'].extend(program['effect_actors'])
+            document['combatants'] = []
+            for slot in (0,3,4,5,6,7):
+                position_slot = 0 if slot==0 else self.configuration[24+slot-3]&127
+                x,z = struct.unpack_from('<2h',self.config,0x100+position_slot*8+(0 if slot==0 else 4))
+                rig = 'battle-weltall' if slot==0 else f'battle-enemy{self.configuration[slot+5]&127}'
+                document['combatants'].append(dict(id=slot,rig=rig,position=[x/64,0,z/64],target=int(program['world']['rig_resources'][str(slot)]['target'])))
+                document['objects'].append(dict(id=slot,model=-1,position=[x/64,0,z/64],sprite=True))
+            filename = f'battle-{self.field}-{self.battle}.json'
+            raw = (json.dumps(document,separators=(',',':'))+'\n').encode()
+            (destination/filename).write_bytes(raw)
+            assets[f'battle.{self.field}.{self.battle}'] = dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=document['source'])
+        return assets
+
+    def __init__(self,disc,field=2,battle=1):
+        self.disc,self.field,self.battle = disc,field,battle
+        bundle = disc.field(field)
+        from .xenogears_disc import unpack
+        encounters = unpack(bundle[struct.unpack_from('<I',bundle,0x148)[0]:])
+        if not 0<=battle<16 or len(encounters)<512:raise ValueError('Invalid battle configuration.')
+        self.configuration = encounters[battle*32:(battle+1)*32]
+        if not self.configuration[1]&32:raise ValueError('This battle is not a scripted event.')
+        self.arena = self.configuration[2]
+        self.raw_model = disc.file(disc.dirs[15]+4+self.arena*2)
+        self.raw_config = disc.file(disc.dirs[15]+5+self.arena*2)
+        self.data1 = self.parts(self.raw_model)
+        self.config = self.raw_config[4:]
+        if len(self.data1)!=5 or len(self.config)<0x514:raise ValueError('Unsupported battle environment resource layout.')
+        self.relocate = False
+        self.vram = [0]*(512*1024)
+        self.textures = {}
+
+    def export(self,destination):
+        destination = Path(destination)
+        destination.mkdir(parents=True,exist_ok=True)
+        self.load_textures()
+        geometry = self.model(self.data1[1])
+        scale = struct.unpack_from('<h',self.parts(self.data1[3])[0],8)[0]/4096
+        models,objects,variants = [],[],{}
+        smoke_emitters=[]
+        smoke_shapes={}
+        # Native smoke reconstruction uses puffs from the original cloud atlas.
+        # Rising, expanding, fading particles replace the rigid column cards;
+        # this is an audiovisual enhancement, not recovered PS1 effect code.
+        geometry_smoke=geometry['blocks'][0]['groups'][0]
+        cloud=self.textures[geometry_smoke['texture']].convert('RGBA').crop((8,102,52,144))
+        pixels=np.asarray(cloud).copy()
+        alpha=np.clip(pixels[:,:,:3].max(axis=2).astype(float)*4,0,255).astype(np.uint8)
+        pixels[:,:,:3]=72
+        pixels[:,:,3]=alpha
+        self.textures['smoke-puff']=Image.fromarray(pixels)
+        smoke_shapes['smoke']=dict(texture='smoke-puff',size=[1,1],offset=[0,0],filter='linear')
+        for offset in range(0,len(self.data1[2]),4):
+            model,parent = struct.unpack_from('<2h',self.data1[2],offset)
+            if model==-2:break
+            if parent!=-1 or not 0<=model<len(geometry['blocks']):raise ValueError('Unsupported battle environment bone hierarchy.')
+            x,y,z,mode = struct.unpack_from('<3hH',self.data1[4],offset*2)
+            if mode not in (0,1,2,4,5,6,7):raise ValueError('Unknown battle environment presentation mode.')
+            variant = (model,mode)
+            if variant not in variants:
+                variants[variant] = len(models)
+                block = json.loads(json.dumps(geometry['blocks'][model]))
+                for group in block['groups']:
+                    group['billboard'] = {1:'y',2:'full'}.get(mode,'none')
+                    group['unshaded'] = True
+                    group['vertices'] = [[coordinate*scale for coordinate in vertex] for vertex in group['vertices']]
+                models.append(dict(blocks=[block]))
+            identifier=100+offset//4
+            smoke=model in (0,1,2) and mode==1
+            objects.append(dict(id=identifier,model=-1 if smoke else variants[variant],position=[x/64,-y/64,z/64],rotation_radians=[0,0,0],sprite=smoke,depth_mode=mode))
+            if smoke:
+                height=max(v[1] for b in models[variants[variant]]['blocks'] for g in b['groups'] for v in g['vertices'])
+                smoke_emitters.append(dict(actor=str(identifier),shape='smoke',count=8,delay=0,emission_ticks=32767,start_delay=0,end_delay=160,prewarm=True,blend='mix',start_range=0.35,end_range=1.5,start_x=0,start_y=0.5,start_z=0,end_x=0,end_y=height,end_z=0,speed=height/160,width=1.5,height=1.5,width_delta=0.018,height_delta=0.018,alpha=0.7,fade_in=16,fade_out=64,random_rotation=True,rotation_speed=0.002))
+        points = struct.unpack_from('<6h',self.config,0x47c)
+        walkmeshes=[]
+        vertices_offset,triangles_offset=struct.unpack_from('<2I',self.config,0x50c)
+        if vertices_offset or triangles_offset:
+            if not 0x514<=vertices_offset<triangles_offset<=len(self.config)-4 or (triangles_offset-vertices_offset)%8:raise ValueError('Invalid battle terrain offsets.')
+            vertices=[]
+            for offset in range(vertices_offset,triangles_offset,8):
+                x,y,z=struct.unpack_from('<3h',self.config,offset)
+                vertices.append([x/64,-y/64,z/64])
+            count=struct.unpack_from('<I',self.config,triangles_offset)[0]
+            if not count or triangles_offset+4+count*14>len(self.config):raise ValueError('Invalid battle terrain triangle count.')
+            triangles=[]
+            for index in range(count):
+                a,b,c,n0,n1,n2,flags,_=struct.unpack_from('<6h2B',self.config,triangles_offset+4+index*14)
+                if any(vertex<0 or vertex>=len(vertices) for vertex in (a,b,c)) or any(neighbour<-1 or neighbour>=count for neighbour in (n0,n1,n2)):raise ValueError('Invalid battle terrain connectivity.')
+                triangles.append(dict(vertices=[a,b,c],neighbours=[n0,n1,n2],flags=flags,walkable=True))
+            walkmeshes.append(dict(vertices=vertices,triangles=triangles))
+        document = dict(particle_shapes=smoke_shapes,ambient_particles=smoke_emitters,schema=1,models=models,objects=objects,walkmeshes=walkmeshes,entries=[],textures={},camera=dict(target=[points[0]/64,-points[1]/64,points[2]/64],eye=[points[3]/64,-points[4]/64,points[5]/64]),source=dict(field=self.field,battle=self.battle,arena=self.arena,event=self.configuration[3],model_sha256=hashlib.sha256(self.raw_model).hexdigest(),configuration_sha256=hashlib.sha256(self.raw_config).hexdigest()))
+        document['background_layers'] = []
+        # Retail loader 801e7580: six 40-byte environment descriptors.
+        for index in range(6):
+            base = 0x360+index*40
+            kind = struct.unpack_from('<H',self.config,base+24)[0]
+            if kind==0:continue
+            if kind!=1:raise ValueError('Unconverted battle background layer type.')
+            anchor=struct.unpack_from('<3i',self.config,base)
+            x,y,width,height,_,cx,cy,depth,turns,_,_,_=struct.unpack_from('<12H',self.config,base+16)
+            if depth!=1 or x%64 or y%256:raise ValueError('Unsupported battle panorama texture placement.')
+            texture=self.texture((x//64)|((y//256)<<4)|(depth<<7),cy*64+cx//16)
+            name=f'panorama-{index}'
+            self.textures[name]=self.textures[texture].crop((0,0,width,height))
+            document['background_layers'].append(dict(texture=name,pixel_size=[width,height],reference_size=[320,224],height=-anchor[1]/64,distance=anchor[2]/64,turns=turns))
+        for name,picture in self.textures.items():
+            picture.save(destination/(name+'.png'))
+            document['textures'][name] = name+'.png'
+        (destination/'arena.json').write_text(json.dumps(document,separators=(',',':'))+'\n')
+        return document

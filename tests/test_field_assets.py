@@ -1,0 +1,93 @@
+"""Independent, synthetic expectations for disc-to-native conversion."""
+import struct
+import json
+import unittest
+import numpy as np
+from asset_pipeline.field_assets import FieldAssetImporter
+from asset_pipeline.text import messages
+
+
+class FieldAssetTests(unittest.TestCase):
+    def test_mesh_blending_does_not_merge_transparent_and_opaque_primitives(self):
+        for page,blend,opacity,gain in [(0,'mix',0.5,1.0),(0x20,'add',1.0,1.0),(0x40,'subtract',1.0,1.0),(0x60,'add',1.0,0.25)]:
+            data=bytearray(0xa0)
+            struct.pack_into('<I',data,0,1)
+            struct.pack_into('<4H4I',data,0x10,0,3,2,1,0x50,0,0x70,0x90)
+            for index,point in enumerate([(0,0,0),(64,0,0),(0,0,64)]):struct.pack_into('<3h',data,0x50+index*8,*point)
+            struct.pack_into('<BBH8H',data,0x70,0,0,2,0,1,2,0,0,1,2,0)
+            struct.pack_into('<3I',data,0x90,0xc4000000|page,0x20ffffff,0x22ffffff)
+            groups=FieldAssetImporter.__new__(FieldAssetImporter).model(data)['blocks'][0]['groups']
+            self.assertEqual(len(groups),2)
+            self.assertEqual(groups[0]['blend'],'opaque')
+            self.assertEqual((groups[1]['blend'],groups[1]['opacity']),(blend,opacity))
+            self.assertEqual(groups[1]['colors'][0],[gain,gain,gain,1])
+
+    def test_flat_and_authored_smooth_normals_survive_model_conversion(self):
+        data=bytearray(0xc0)
+        struct.pack_into('<I',data,0,1)
+        struct.pack_into('<4H4I',data,0x10,0,3,1,1,0x50,0x50,0x88,0xa0)
+        for i,point in enumerate([(0,0,0),(64,0,0),(0,0,64)]):struct.pack_into('<3h',data,0x50+i*8,*point)
+        struct.pack_into('<BBH4H',data,0x88,0,0,1,0,1,2,0)
+        struct.pack_into('<I',data,0xa0,0x20ffffff)
+        group=FieldAssetImporter.__new__(FieldAssetImporter).model(data)['blocks'][0]['groups'][0]
+        np.testing.assert_allclose(group['normals'],[[0,-1,0]]*3)
+        struct.pack_into('<H',data,0x10,0x10)
+        struct.pack_into('<I',data,0x1c,0x68)
+        for i in range(3):struct.pack_into('<3h',data,0x68+i*8,0,-4096,0)
+        group=FieldAssetImporter.__new__(FieldAssetImporter).model(data)['blocks'][0]['groups'][0]
+        np.testing.assert_allclose(group['normals'],[[0,1,0]]*3)
+
+    def test_degenerate_flat_face_still_exports_json_normals(self):
+        data=bytearray(0xa0)
+        struct.pack_into('<I',data,0,1)
+        struct.pack_into('<4H4I',data,0x10,0,3,1,1,0x50,0x50,0x70,0x90)
+        struct.pack_into('<BBH4H',data,0x70,0,0,1,0,1,2,0)
+        struct.pack_into('<I',data,0x90,0x20ffffff)
+        converted=FieldAssetImporter.__new__(FieldAssetImporter).model(data)
+        self.assertEqual(len(json.loads(json.dumps(converted))['blocks'][0]['groups'][0]['normals']),3)
+
+    def test_indexed_palette_coordinates_and_transparent_black(self):
+        importer = object.__new__(FieldAssetImporter)
+        importer.textures = {}
+        importer.texture_words = np.zeros((512, 1024), dtype=np.uint16)
+        importer.texture_words[0, 64] = 0x0001
+        # CLUT X is measured in sixteen-word units, independently of texture X.
+        importer.texture_words[10, 33] = 0x001f
+        key = importer.texture(1, (10 << 6) | 2)
+        image = importer.textures[key].convert('RGBA')
+        self.assertEqual(image.getpixel((0, 0)), (255, 0, 0, 255))
+        self.assertEqual(image.getpixel((1, 0)), (0, 0, 0, 0))
+
+    def test_walkmesh_preserves_authored_neighbours_and_blocked_material(self):
+        data = bytearray(128)
+        struct.pack_into('<I', data, 0, 1)
+        struct.pack_into('<I', data, 4, 14)
+        struct.pack_into('<I', data, 20, 100)
+        struct.pack_into('<2I', data, 24, 56, 72)
+        struct.pack_into('<6h2B', data, 56, 0, 1, 2, -1, 7, -1, 0, 3)
+        for i, point in enumerate([(0, 64, 0), (64, 0, 0), (0, 0, 64)]):
+            struct.pack_into('<3h', data, 72 + i * 8, *point)
+        struct.pack_into('<I', data, 100, 0x800000)
+        importer = object.__new__(FieldAssetImporter)
+        importer.component = lambda offset: bytes(data)
+        layer = importer.walkmesh()[0]
+        self.assertEqual(layer['vertices'], [[0, -1, 0], [1, 0, 0], [0, 0, 1]])
+        self.assertEqual(layer['triangles'][0]['neighbours'], [-1, 7, -1])
+        self.assertFalse(layer['triangles'][0]['walkable'])
+        self.assertEqual(layer['triangles'][0]['flags'], 3)
+        struct.pack_into('<I',data,100,0x400038)
+        triangle=importer.walkmesh()[0]['triangles'][0]
+        self.assertEqual((triangle['blocked_classes'],triangle['jump_blocked_classes'],triangle['jump_uphill']),(1,3,True))
+
+    def test_dialogue_header_is_last_index_and_preserves_timing(self):
+        # Two messages, whose offsets include both offset and metric tables.
+        data = struct.pack('<I2H4x', 1, 12, 19) + bytes([32, 15, 0, 30, 15, 2, 20, 0, 33, 0])
+        # First message terminates at byte20; second starts at21.
+        data = bytearray(data)
+        struct.pack_into('<H', data, 6, 20)
+        decoded = messages(bytes(data))
+        self.assertEqual(len(decoded), 2)
+        self.assertEqual(decoded[0]['text'], 'A')
+        self.assertEqual(decoded[0]['auto_close_ticks'], 20)
+        self.assertEqual(decoded[0]['tokens'][0], dict(type='pause', offset=1, ticks=30))
+        self.assertEqual(decoded[1]['text'], 'B')

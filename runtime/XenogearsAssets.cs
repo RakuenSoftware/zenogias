@@ -1,0 +1,166 @@
+using Godot;
+using System;
+using System.Linq;
+using GDictionary = Godot.Collections.Dictionary;
+using GArray = Godot.Collections.Array;
+
+namespace Xeno;
+
+/// <summary>Installed disc formats and audiovisual overrides belong to the game.</summary>
+public partial class XenogearsAssets : Node
+{
+    public string RootPath = "res://assets/local/xenogears/", Failure = "", PackRoot = "user://packs/";
+    public GDictionary EventProgram = new(), MenuTextures = new(), MenuSizes = new(), ResolvedAssets = new(), AssetMetadata = new();
+    public VideoStream? BootMovie, OpeningMovie, StarsMovie;
+    public Texture2D? TitleTexture;
+    public GArray Packs = new(), EnabledPacks = new(), PackErrors = new();
+    public override void _Ready()
+    {
+        if (FileAccess.FileExists("user://xenogears/manifest.json")) RootPath = "user://xenogears/";
+        ReloadAssets();
+    }
+    public void ReloadAssets()
+    {
+        Failure = "";
+        if (!FileAccess.FileExists(RootPath + "manifest.json")) { Failure = "Provide your US Xenogears Disc1 and Disc2 images to install the game content."; return; }
+        var parsed = Json.ParseString(FileAccess.GetFileAsString(RootPath + "manifest.json"));
+        if (parsed.VariantType != Variant.Type.Dictionary) { Failure = "The installation is invalid or needs updating. Reinstall your discs."; return; }
+        var manifest = parsed.AsGodotDictionary();
+        if (manifest.GetValueOrDefault("schema").AsInt32() != 4 || manifest.GetValueOrDefault("assets").VariantType != Variant.Type.Dictionary) { Failure = "The installation is invalid or needs updating. Reinstall your discs."; return; }
+        string content = manifest.GetValueOrDefault("content_dir", "").AsString();
+        if (content != "" && (content.GetBaseDir() != "content" || content.GetFile().Length != 32 || !content.GetFile().All(Uri.IsHexDigit))) { Failure = "The installation content directory is invalid."; return; }
+        string sourceRoot = RootPath + (content == "" ? "" : content + "/"); var assets = manifest["assets"].AsGodotDictionary();
+        foreach (string key in new[] { "boot_movie", "opening_movie", "stars_movie", "title", "menu_new_game", "menu_continue", "menu_sound", "menu_settings", "menu_cursor", "menu_orb", "menu_orb_selected", "title_events" })
+            if (!assets.ContainsKey(key)) { Failure = "Invalid installed asset record: " + key; return; }
+        foreach (var pair in assets)
+        {
+            if (pair.Value.VariantType != Variant.Type.Dictionary || pair.Value.AsGodotDictionary().GetValueOrDefault("file").VariantType != Variant.Type.String) { Failure = "Invalid installed content: " + pair.Key; return; }
+            var record = pair.Value.AsGodotDictionary(); string file = record["file"].AsString();
+            if (file != file.GetFile() || !FileAccess.FileExists(sourceRoot + file)) { Failure = "Missing installed asset: " + pair.Key; return; }
+            if (pair.Key.AsString() is not ("disc1_archive" or "disc2_archive") && FileAccess.GetSha256(sourceRoot + file) != record.GetValueOrDefault("sha256", "").AsString()) { Failure = "Installed asset checksum failed: " + pair.Key; return; }
+        }
+        ResolvedAssets.Clear(); AssetMetadata = assets.Duplicate(true);
+        foreach (var pair in assets) ResolvedAssets[pair.Key] = sourceRoot + pair.Value.AsGodotDictionary()["file"].AsString();
+        foreach (string key in new[] { "new_game", "continue", "sound", "settings", "cursor", "orb", "orb_selected" })
+        {
+            using var image = new Image();
+            if (image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(ResolvedAssets["menu_" + key].AsString())) != Error.Ok) { Failure = "Invalid original menu image: " + key; return; }
+            MenuSizes[key] = (Vector2)image.GetSize();
+        }
+        ScanPacks();
+        foreach (var id in EnabledPacks) foreach (var entry in Packs)
+        {
+            var pack = entry.AsGodotDictionary(); if (pack["id"].AsString() != id.AsString()) continue;
+            foreach (var pair in pack["assets"].AsGodotDictionary()) { ResolvedAssets[pair.Key] = pair.Value; AssetMetadata[pair.Key] = pack["records"].AsGodotDictionary()[pair.Key]; }
+        }
+        parsed = Json.ParseString(FileAccess.GetFileAsString(sourceRoot + assets["title_events"].AsGodotDictionary()["file"].AsString()));
+        if (parsed.VariantType != Variant.Type.Dictionary) { Failure = "Installed title events are invalid."; return; }
+        var program = parsed.AsGodotDictionary();
+        if (program.GetValueOrDefault("schema").AsInt32() != 1 || program.GetValueOrDefault("catalog").VariantType != Variant.Type.Array || program.GetValueOrDefault("world").VariantType != Variant.Type.Dictionary || program.GetValueOrDefault("actions").VariantType != Variant.Type.Dictionary) { Failure = "Installed title events are invalid."; return; }
+        EventProgram = program;
+        BootMovie = new VideoStreamTheora { File = ResolvedAssets["boot_movie"].AsString() }; OpeningMovie = new VideoStreamTheora { File = ResolvedAssets["opening_movie"].AsString() }; StarsMovie = new VideoStreamTheora { File = ResolvedAssets["stars_movie"].AsString() };
+        foreach (string key in new[] { "title", "menu_new_game", "menu_continue", "menu_sound", "menu_settings", "menu_cursor", "menu_orb", "menu_orb_selected" })
+        {
+            using var image = new Image();
+            if (image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(ResolvedAssets[key].AsString())) != Error.Ok || image.IsEmpty()) { Failure = "Cannot decode installed image: " + key; return; }
+            var texture = ImageTexture.CreateFromImage(image); if (key == "title") TitleTexture = texture; else MenuTextures[key[5..]] = texture;
+        }
+    }
+    public void ScanPacks()
+    {
+        Packs.Clear(); PackErrors.Clear(); if (!DirAccess.DirExistsAbsolute(PackRoot)) return;
+        foreach (string folder in DirAccess.GetDirectoriesAt(PackRoot).Order(StringComparer.Ordinal))
+        {
+            string basePath = PackRoot.PathJoin(folder) + "/"; if (!FileAccess.FileExists(basePath + "pack.json")) continue;
+            var parsed = Json.ParseString(FileAccess.GetFileAsString(basePath + "pack.json"));
+            if (parsed.VariantType != Variant.Type.Dictionary) { PackErrors.Add(folder + ": invalid manifest"); continue; }
+            var pack = parsed.AsGodotDictionary();
+            if (pack.GetValueOrDefault("schema").AsInt32() != 1 || pack.GetValueOrDefault("id", "").AsString() != folder || pack.GetValueOrDefault("name").VariantType != Variant.Type.String || pack.GetValueOrDefault("assets").VariantType != Variant.Type.Dictionary) { PackErrors.Add(folder + ": invalid manifest"); continue; }
+            var overrides = new GDictionary(); bool valid = true;
+            foreach (var pair in pack["assets"].AsGodotDictionary())
+            {
+                string key = pair.Key.AsString(); bool supported = key is "boot_movie" or "opening_movie" or "stars_movie" or "title" || new[] { "menu_", "music/", "sound/", "graphics/", "fmv/" }.Any(key.StartsWith);
+                if (!supported || pair.Value.VariantType != Variant.Type.Dictionary || pair.Value.AsGodotDictionary().GetValueOrDefault("file").VariantType != Variant.Type.String) { valid = false; break; }
+                var record = pair.Value.AsGodotDictionary(); string file = record["file"].AsString(); string expected = key.EndsWith("_movie") || key.StartsWith("fmv/") ? "ogv" : key.StartsWith("music/") || key.StartsWith("sound/") ? "ogg" : "png";
+                if (expected == "ogg" && record.GetValueOrDefault("loop_start").VariantType != Variant.Type.Nil)
+                {
+                    var start = record["loop_start"]; var rate = record.GetValueOrDefault("sample_rate", 44100);
+                    if (start.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(start.AsDouble()) || start.AsDouble() < 0 || rate.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(rate.AsDouble()) || rate.AsDouble() <= 0) { valid = false; break; }
+                }
+                if (file.IsAbsolutePath() || file.Split('/').Contains("..") || file.Contains('\\') || file.GetExtension().ToLowerInvariant() != expected || !FileAccess.FileExists(basePath + file) || FileAccess.GetSha256(basePath + file) != record.GetValueOrDefault("sha256", "").AsString()) { valid = false; break; }
+                if (expected == "png") { using var image = new Image(); if (image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(basePath + file)) != Error.Ok) { valid = false; break; } }
+                else
+                {
+                    using var stream = FileAccess.Open(basePath + file, FileAccess.ModeFlags.Read); byte[] header = stream?.GetBuffer(8192) ?? Array.Empty<byte>(); string codec = expected == "ogv" ? "7468656F7261" : "766F72626973";
+                    if (header.Length < 4 || System.Text.Encoding.ASCII.GetString(header, 0, 4) != "OggS" || !Convert.ToHexString(header).Contains(codec)) { valid = false; break; }
+                }
+                overrides[key] = basePath + file;
+            }
+            if (!valid) { PackErrors.Add(folder + ": invalid asset or checksum; using original content"); continue; }
+            Packs.Add(new GDictionary { ["id"] = pack["id"], ["name"] = pack["name"], ["assets"] = overrides, ["records"] = pack["assets"].AsGodotDictionary().Duplicate(true) });
+        }
+    }
+    public void SetEnabledPacks(GArray ids) { EnabledPacks = ids.Duplicate(); ReloadAssets(); }
+    public AudioStreamOggVorbis? AudioAsset(string family, string id)
+    {
+        if (family is not ("music" or "sound")) return null;
+        string key = family + "/" + id, path = ResolvedAssets.GetValueOrDefault(key, "").AsString(); if (path == "") return null;
+        var stream = AudioStreamOggVorbis.LoadFromFile(path); if (stream == null) return null;
+        var metadata = AssetMetadata.GetValueOrDefault(key, new GDictionary()).AsGodotDictionary(); bool hasLoop = metadata.GetValueOrDefault("loop_start").VariantType != Variant.Type.Nil;
+        stream.Loop = metadata.ContainsKey("loop_start") ? hasLoop : family == "music";
+        stream.LoopOffset = hasLoop ? metadata["loop_start"].AsDouble() / metadata.GetValueOrDefault("sample_rate", 44100).AsDouble() : 0; return stream;
+    }
+    public GDictionary FieldContent(Variant id)
+    {
+        string key = id.VariantType == Variant.Type.String ? id.AsString() : "field." + id.AsInt32(); string path = ResolvedAssets.GetValueOrDefault(key, "").AsString(); if (path == "") return new();
+        var parsed = Json.ParseString(FileAccess.GetFileAsString(path)); if (parsed.VariantType != Variant.Type.Dictionary) return new(); var document = parsed.AsGodotDictionary();
+        if (document.GetValueOrDefault("schema").AsInt32() != 1 || document.GetValueOrDefault("textures").VariantType != Variant.Type.Dictionary) return new();
+        var textures = new GDictionary();
+        foreach (var pair in document["textures"].AsGodotDictionary())
+        {
+            string texturePath = ResolvedAssets.GetValueOrDefault(pair.Value, "").AsString(); using var image = new Image();
+            if (texturePath == "" || image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok || image.GenerateMipmaps() != Error.Ok) return new();
+            textures[pair.Key] = ImageTexture.CreateFromImage(image);
+        }
+        return new() { ["document"] = document, ["textures"] = textures };
+    }
+    public GDictionary CharacterContent(string id)
+    {
+        string path = ResolvedAssets.GetValueOrDefault("character." + id, "").AsString(); if (path == "") return new(); var parsed = Json.ParseString(FileAccess.GetFileAsString(path)); if (parsed.VariantType != Variant.Type.Dictionary) return new();
+        var definition = parsed.AsGodotDictionary(); if (definition.GetValueOrDefault("schema").AsInt32() != 1 || definition.GetValueOrDefault("frames").VariantType != Variant.Type.Dictionary) return new(); var images = new GDictionary();
+        foreach (var pair in definition["frames"].AsGodotDictionary())
+        {
+            string texturePath = ResolvedAssets.GetValueOrDefault(pair.Value.AsGodotDictionary().GetValueOrDefault("asset", ""), "").AsString(); using var image = new Image();
+            if (texturePath == "" || image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok) return new(); images[pair.Key] = ImageTexture.CreateFromImage(image);
+        }
+        return new() { ["definition"] = definition, ["images"] = images };
+    }
+    public Font? FontAsset(string id)
+    {
+        string path = ResolvedAssets.GetValueOrDefault("font." + id, "").AsString(); if (path == "") return null; var parsed = Json.ParseString(FileAccess.GetFileAsString(path)); if (parsed.VariantType != Variant.Type.Dictionary) return null;
+        var definition = parsed.AsGodotDictionary(); if (definition.GetValueOrDefault("schema").AsInt32() != 1 || definition.GetValueOrDefault("glyphs").VariantType != Variant.Type.Dictionary) return null;
+        using var image = new Image(); string texturePath = ResolvedAssets.GetValueOrDefault(definition.GetValueOrDefault("texture", ""), "").AsString(); if (texturePath == "" || image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok) return null;
+        int size = definition["size"].AsInt32(); var font = new FontFile { FixedSize = size }; var cache = new Vector2I(size, 0); font.SetTextureImage(0, cache, 0, image); font.SetCacheAscent(0, size, definition["ascent"].AsSingle()); font.SetCacheDescent(0, size, definition["descent"].AsSingle());
+        foreach (var pair in definition["glyphs"].AsGodotDictionary())
+        {
+            int character = int.Parse(pair.Key.AsString()); var glyph = pair.Value.AsGodotDictionary(); var rect = glyph["rect"].AsGodotArray();
+            font.SetGlyphAdvance(0, size, character, new Vector2(glyph["advance"].AsSingle(), 0)); font.SetGlyphOffset(0, cache, character, new Vector2(0, -definition["ascent"].AsSingle())); font.SetGlyphSize(0, cache, character, new Vector2(rect[2].AsSingle(), rect[3].AsSingle())); font.SetGlyphUVRect(0, cache, character, new Rect2(rect[0].AsSingle(), rect[1].AsSingle(), rect[2].AsSingle(), rect[3].AsSingle())); font.SetGlyphTextureIdx(0, cache, character, 0);
+        }
+        return font;
+    }
+    public GDictionary RigContent(Variant id)
+    {
+        string key = "rig." + (id.VariantType is Variant.Type.Int or Variant.Type.Float ? id.AsInt32().ToString() : id.AsString()); string path = ResolvedAssets.GetValueOrDefault(key, "").AsString(), definitionPath = ResolvedAssets.GetValueOrDefault(key + ".definition", "").AsString(); if (path == "" || definitionPath == "") return new();
+        var parsed = Json.ParseString(FileAccess.GetFileAsString(definitionPath)); if (parsed.VariantType != Variant.Type.Dictionary) return new(); var definition = parsed.AsGodotDictionary(); if (definition.GetValueOrDefault("schema").AsInt32() != 1) return new();
+        using var document = new GltfDocument(); using var gltf = new GltfState(); if (document.AppendFromBuffer(FileAccess.GetFileAsBytes(path), "", gltf) != Error.Ok) return new(); var scene = document.GenerateScene(gltf); if (scene == null) return new(); var textures = new GDictionary();
+        foreach (var pair in definition.GetValueOrDefault("materials", new GDictionary()).AsGodotDictionary())
+        {
+            string texturePath = ResolvedAssets.GetValueOrDefault(pair.Value, "").AsString(); using var image = new Image(); if (texturePath == "" || image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok) { scene.Free(); return new(); } image.GenerateMipmaps(); textures[pair.Key] = ImageTexture.CreateFromImage(image);
+        }
+        foreach (var child in scene.FindChildren("*", "MeshInstance3D", true, false))
+        {
+            var mesh = (MeshInstance3D)child; for (int surface = 0; surface < mesh.Mesh.GetSurfaceCount(); surface++) if (mesh.Mesh.SurfaceGetMaterial(surface) is StandardMaterial3D material && textures.ContainsKey(material.ResourceName)) material.AlbedoTexture = textures[material.ResourceName].AsGodotObject() as Texture2D;
+        }
+        return new() { ["scene"] = scene, ["plans"] = definition.GetValueOrDefault("plans", new GDictionary()) };
+    }
+}

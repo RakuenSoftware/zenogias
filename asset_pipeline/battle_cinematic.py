@@ -1,0 +1,289 @@
+"""Link the opening battle into one native WoL event catalog at installation.
+
+No source instruction dispatch survives this linker. Requests, four-entry Gear
+queues, animation timelines and interruptions become ordinary world conditions
+and effects consumed by the shared event runtime.
+"""
+from copy import deepcopy
+import struct
+from .battle_assets import BattleAssetImporter
+from .battle_events import BattleEventCompiler
+from .battle_choreography import BattleChoreographyCompiler
+from .gear_events import GearEventCompiler
+
+
+class BattleCinematicCompiler:
+    def __init__(self,disc,*,compact_identifiers=True):
+        self.disc=disc
+        self.compact_identifiers=compact_identifiers
+        self.arena=BattleAssetImporter(disc)
+        self.rigs=self.arena.rig_importers()
+        self.context=self.arena.event_context(self.rigs)
+        self.program=BattleEventCompiler.from_disc(disc,compact_invocations=True)
+        self.program['source']['gear_playback_rate']=self.rigs['battle-weltall'].ANIMATION_RATE
+        self.program['configuration']['batch_clock_completions']=True
+        self.variants={}
+        self.pending=[]
+        self.audio_requests=set()
+        self.effect_requests={}
+        world=self.program['world']
+        world.update(rig_resources={},gear_instances={},gear_timelines={},callback_instances={},gear_positions={},gear_home={},random_seed=0,gear_ticket=0)
+        world['presentation']['effects_active']=0
+        for actor,geometry in self.context['actors'].items():
+            world['gear_positions'][actor]=deepcopy(geometry['position'])
+            world['gear_home'][actor]=deepcopy(geometry['position'])
+            world['gear_timelines'][actor]=dict(key='',serial=0,active=False,hit_type=0,volume=1.0)
+
+    def variant(self,actor,origin,target,action):
+        actor,origin,target=str(actor),str(origin),str(target)
+        bank=(226 if action>=80 else 220 if actor!='0' else 2) if action in (32,34,85) else None
+        identity=f'gear.{actor}.from.{origin}.to.{target}.action.{action}'
+        if identity not in self.variants:
+            self.variants[identity]=(actor,origin,target,action,bank)
+            self.pending.append(identity)
+        return identity
+
+    def request(self,flow,key,edge,index,args,awaited=False):
+        """Replace one invocation with explicit native allocation branches."""
+        nodes=flow['nodes']
+        actor=str(args['actor'])
+        path=['rig_resources',actor]
+        identity=self.variant(actor,args.get('origin',actor),args['target'],args.get('action',args.get('animation')))
+        tail=bool(args.get('tail',False))
+        prefix=key+f'.invoke.{index}'
+        suffix=prefix+'.continue'
+        local=['gear_requests',flow['id'],prefix]
+        self.program['world'].setdefault('gear_requests',{}).setdefault(flow['id'],{})[prefix]=0
+        commands=edge.get('commands',[])
+        remaining=deepcopy(edge)
+        remaining.pop('when',None)
+        remaining.pop('source',None)
+        remaining['commands']=commands[index+1:]
+        remaining['effects']=[]
+        nodes[suffix]=dict(transitions=[remaining])
+        edge['commands']=commands[:index]
+        edge.pop('end',None)
+        edge['to']=prefix
+        edge.setdefault('effects',[]).extend([dict(op='add',path=['gear_ticket'],value=1),dict(op='copy',path=local,value_path=['gear_ticket'])])
+        ticket=[dict(op='copy',path=path+['ticket'],value_path=local)] if awaited else [dict(op='set',path=path+['ticket'],value=0)]
+        if tail:ticket=[] # Original awaited owner follows the recovery tail.
+        activation=[dict(op='set',path=path+['owner'],value=identity),dict(op='add',path=path+['generation'],value=1)]+ticket
+        choices=[dict(automatic=True,when={} if tail else dict(path=path+['defer'],value=False),effects=activation,to=prefix+'.initialized')]
+        if not tail:
+            for slot in range(4):
+                queue=path+['queue',str(slot)]
+                condition={'all':[dict(path=path+['defer'],value=True)]+([dict(path=queue+['variant'],value='')] if slot<3 else [])}
+                effects=[dict(op='set',path=queue+['variant'],value=identity),dict(op='set',path=queue+['action'],value=args.get('action',args.get('animation'))),dict(op='copy',path=queue+['ticket'],value_path=local) if awaited else dict(op='set',path=queue+['ticket'],value=0)]
+                choices.append(dict(automatic=True,when=condition,effects=effects,to=suffix))
+        nodes[prefix]=dict(transitions=choices)
+        nodes[prefix+'.initialized']=dict(transitions=[dict(automatic=True,when=dict(path=path+['initialized'],value_path=path+['generation']),to=suffix)])
+        if awaited:
+            waiting=remaining.get('to')
+            if waiting not in nodes:raise ValueError('Missing awaited Gear continuation.')
+            for completion in nodes[waiting]['transitions']:
+                if completion.get('action')=='event.complete':
+                    completion.pop('action')
+                    completion['automatic']=True
+                    completion['when']=dict(path=path+['completed_ticket'],op='gte',value_path=local)
+        if tail:
+            # OP14's caller has already transferred its owner. Ending that old
+            # graph must not publish a second completion for the new action.
+            remaining['tail_transfer']=True
+
+    def compile(self):
+        choreography=BattleChoreographyCompiler.from_disc(self.disc)
+        self.program['catalog']=choreography['catalog']+self.program['catalog']
+        self.program['world'].update(deepcopy(choreography['world']))
+        for flow in list(self.program['catalog']):
+            for key,node in list(flow['nodes'].items()):
+                for edge in node['transitions']:
+                    for index,command in enumerate(edge.get('commands',[])):
+                        if command['type'] in ('battle.rig_action','battle.rig_animation'):
+                            self.request(flow,key,edge,index,command['args'],command.get('await',False))
+                            break
+            self.link_flow(flow)
+        while self.pending:
+            identity=self.pending.pop(0)
+            actor,origin,target,action,bank=self.variants[identity]
+            rig=self.rigs[self.context['actors'][actor]['rig']]
+            program=GearEventCompiler(rig,action,actor,bank,target,origin=origin,context=self.context,identity=identity).compile()
+            self.audio_requests.update(program['audio_requests'])
+            resource=['rig_resources',actor]
+            own=['gear_instances',identity]
+            self.program['world']['gear_instances'][identity]=dict(generation=0,cancelled='')
+            if actor not in self.program['world']['rig_resources']:
+                state=deepcopy(program['world']['rig_resources'][actor])
+                state.update(owner='',generation=0,initialized=0,done=0,ticket=0,completed_ticket=0,queue={str(slot):dict(variant='',action=-1,ticket=0) for slot in range(4)})
+                self.program['world']['rig_resources'][actor]=state
+            self.program['world']['callback_instances'].update(program['world']['callback_instances'])
+            main=program['catalog'][-1]
+            main.pop('start_action')
+            main.update(auto_start=True,repeatable=True,when={'all':[dict(path=resource+['owner'],value=identity),dict(path=resource+['generation'],op='gt',value_path=own+['generation'])]})
+            main['enter'].insert(0,dict(op='copy',path=own+['generation'],value_path=resource+['generation']))
+            self.link_flow(main)
+            for node in main['nodes'].values():
+                original=list(node['transitions'])
+                for edge in original:
+                    if edge.get('end') and not edge.pop('tail_transfer',False):
+                        if edge.get('source',{}).get('bytes','')[:2] in ('02','03'):
+                            finished={'any':[dict(path=resource+['ticket'],value=0),dict(path=['presentation','effects_active'],value=0)]}
+                            edge['when']={'all':[edge['when'],finished]} if edge.get('when') else finished
+                        edge.setdefault('effects',[]).extend([dict(op='copy',path=resource+['initialized'],value_path=own+['generation']),dict(op='copy',path=resource+['done'],value_path=own+['generation'])])
+                    elif any(command.get('await',False) for command in edge.get('commands',[])):
+                        edge.setdefault('effects',[]).append(dict(op='copy',path=resource+['initialized'],value_path=own+['generation']))
+                stalled=[edge.get('when',{}) for edge in original if edge.get('automatic')]
+                if stalled and all(condition for condition in stalled):
+                    node['transitions'].append(dict(automatic=True,when={'all':[{'not':{'any':stalled}},dict(path=resource+['initialized'],op='ne',value_path=own+['generation'])]},effects=[dict(op='copy',path=resource+['initialized'],value_path=own+['generation'])],to=next(key for key,value in main['nodes'].items() if value is node)))
+                cancelled={'any':[dict(path=resource+['owner'],op='ne',value=identity),dict(path=resource+['generation'],op='ne',value_path=own+['generation'])]}
+                pending=dict(path=['_event_pending',identity],op='exists')
+                node['transitions'][0:0]=[dict(automatic=True,when={'all':[cancelled,pending]},cancel_wait=True,effects=[dict(op='copy',path=own+['cancelled'],value_path=['_event_pending',identity])],commands=[dict(type='presentation.cancel_wait',args={},args_from=dict(command_id=own+['cancelled']))],end='replaced'),dict(automatic=True,when=cancelled,end='replaced')]
+            self.program['catalog'].extend(program['catalog'])
+            for timeline_id,timeline in program['timelines'].items():self.timeline(actor,timeline_id,timeline)
+        for actor in self.program['world']['rig_resources']:self.director(actor)
+        self.program['actions']['battle.tick']['effects']=[dict(op='copy',path=['gear_positions',actor],scope='facts',value_path=['positions',actor]) for actor in self.context['actors']]
+        for actor in self.context['actors']:
+            resource=['rig_resources',actor]
+            choices=[]
+            for target in self.context['actors']:
+                choices.append(dict(automatic=True,when={'all':[dict(path=resource+['anchor_actor'],value=target),dict(path=resource+['anchor'],op='ne',value_path=['gear_positions',target])]},effects=[dict(op='copy',path=resource+['anchor'],value_path=['gear_positions',target])],to='sample'))
+            self.program['catalog'].insert(0,dict(id='gear.anchor.'+actor,auto_start=True,journal_transitions=False,entry='sample',nodes={'sample':dict(transitions=choices)}))
+        from .battle_effects import BattleEffectCompiler
+        self.effects=BattleEffectCompiler(self.disc,self.context['actors'])
+        effect_paths={identifier:self.effects.compile(identifier,args,self.rigs[self.context['actors'][args['actor']]['rig']]) for identifier,args in self.effect_requests.items()}
+        self.effects.link_timelines()
+        for flow in self.program['catalog']:
+            for node in flow['nodes'].values():
+                for edge in node['transitions']:
+                    for command in list(edge.get('commands',[])):
+                        if command['type']=='compiler.effect_request':
+                            edge.setdefault('effects',[]).append(dict(op='add',path=effect_paths[command['args']['effect']],value=1))
+                            edge['commands'].remove(command)
+        self.program['catalog'].extend(self.effects.catalog)
+        self.effects.prune_state(self.program['catalog'])
+        self.program['world']['battle_effects']=self.effects.world
+        self.program['effect_actors']=self.effects.actors
+        for flow in self.program['catalog']:
+            for node in flow['nodes'].values():
+                for edge in node['transitions']:
+                    if any(command['type'].startswith('compiler.') for command in edge.get('commands',[])):raise ValueError('Unlinked battle conversion operation survived installation.')
+        self.program['audio_requests']=sorted(self.audio_requests)
+        self.program['effect_requests']=self.effect_requests
+        if self.compact_identifiers:
+            # Bijection only: graph structure, timing, random order and commands
+            # stay unchanged. Long source names remain in the debug symbol map.
+            symbols={flow['id']:f'b{index}' for index,flow in enumerate(self.program['catalog'])}
+            for identifier in self.effects.world:
+                if identifier not in symbols:symbols[identifier]=f'p{len(symbols)}'
+            def rename(value):
+                if isinstance(value,list):return [rename(item) for item in value]
+                if isinstance(value,dict):return {symbols.get(key,key):item if key=='message' else rename(item) for key,item in value.items()}
+                return symbols.get(value,value) if isinstance(value,str) else value
+            for key in ('catalog','actions','world'):self.program[key]=rename(self.program[key])
+            self.program['source']['symbols']={short:original for original,short in symbols.items()}
+        return self.program
+
+    def timeline(self,actor,identifier,program):
+        self.audio_requests.update(program['audio_requests'])
+        path=['gear_timelines',actor]
+        own=['gear_timeline_instances',identifier]
+        self.program['world'].setdefault('gear_timeline_instances',{})[identifier]=dict(serial=0,cancelled='')
+        flow=program['catalog'][0]
+        old_id=flow['id']
+        flow.update(id=identifier,auto_start=True,repeatable=True,when={'all':[dict(path=path+['key'],value=identifier),dict(path=path+['active'],value=True),dict(path=path+['serial'],op='gt',value_path=own+['serial'])]},enter=[dict(op='copy',path=own+['serial'],value_path=path+['serial'])])
+        flow.pop('start_action',None)
+        flow.pop('end_commands',None)
+        def rebind(value):
+            if isinstance(value,dict):
+                return {key:rebind(item) for key,item in value.items()}
+            if isinstance(value,list):
+                if value[:1]==['pose']:return path+value[1:]
+                if value==['_event_pending',old_id]:return ['_event_pending',identifier]
+                return [rebind(item) for item in value]
+            return value
+        flow=rebind(flow)
+        cancelled={'any':[dict(path=path+['active'],value=False),dict(path=path+['key'],op='ne',value=identifier),dict(path=path+['serial'],op='ne',value_path=own+['serial'])]}
+        for node in flow['nodes'].values():
+            node['transitions']=node['transitions'][1:] # Replace standalone cancellation.
+            node['transitions'].insert(0,dict(automatic=True,when=cancelled,cancel_wait=True,end='replaced'))
+        self.program['catalog'].append(flow)
+
+        self.link_flow(flow)
+
+    def link_flow(self,flow):
+        pending=list(flow['nodes'])
+        while pending:
+            key=pending.pop(0)
+            node=flow['nodes'][key]
+            for edge in list(node['transitions']):
+                for index,command in enumerate(list(edge.get('commands',[]))):
+                    kind=command['type']
+                    args=command.get('args',{})
+                    if kind in ('compiler.gear_timeline','compiler.gear_timeline_stop'):
+                        path=['gear_timelines',args['actor']]
+                        effects=[dict(op='add',path=path+['serial'],value=1),dict(op='set',path=path+['active'],value=kind=='compiler.gear_timeline')]
+                        if kind=='compiler.gear_timeline':effects.append(dict(op='set',path=path+['key'],value=args['timeline']))
+                        edge.setdefault('effects',[]).extend(effects)
+                        edge['commands'].remove(command)
+                    elif kind in ('compiler.gear_request','compiler.gear_reaction'):
+                        if kind=='compiler.gear_reaction':
+                            record=args['record']
+                            if record['animated']:raise ValueError('Untranslated animated Gear reaction dispatch.')
+                            recipient=str(args['context']['target'])
+                            rig=self.rigs[self.context['actors'][recipient]['rig']]
+                            flags=struct.unpack_from('<H',rig.parts(rig.data1[3])[0],12)[0]
+                            args=dict(actor=recipient,origin=recipient,target=str(args['context']['origin']),action=record['reactions'][1 if flags&2 else 0])
+                        self.request(flow,key,edge,edge['commands'].index(command),args)
+                        pending.extend(name for name in flow['nodes'] if name.startswith(key+'.invoke.') and name not in pending)
+                        break
+                    elif kind=='compiler.gear_flush_if':
+                        path=['rig_resources',args['actor']]
+                        condition={'any':[{'all':[dict(path=path+['queue',str(slot),'variant'],op='ne',value=''),dict(path=path+['queue',str(slot),'action'],value=args['action'])]} for slot in range(4)]}
+                        # One native conditional flow handles this resource's
+                        # explicit flush request; no game callback interprets it.
+                        request=['gear_flush',flow['id'],key]
+                        self.program['world'].setdefault('gear_flush',{}).setdefault(flow['id'],{})[key]=0
+                        edge.setdefault('effects',[]).append(dict(op='add',path=request,value=1))
+                        edge['commands'].remove(command)
+                        consumed=['gear_flush_consumed',flow['id'],key]
+                        self.program['world'].setdefault('gear_flush_consumed',{}).setdefault(flow['id'],{})[key]=0
+                        self.program['catalog'].append(dict(id=flow['id']+'.flush.'+key,auto_start=True,repeatable=True,journal_transitions=False,when=dict(path=request,op='gt',value_path=consumed),entry='flush',nodes={'flush':dict(transitions=[dict(automatic=True,when=condition,effects=[dict(op='copy',path=consumed,value_path=request),dict(op='set',path=path+['defer'],value=False)],end='flushed'),dict(automatic=True,effects=[dict(op='copy',path=consumed,value_path=request)],end='absent')])}))
+                    elif kind=='compiler.gear_effect':
+                        effect_id=flow['id']+'.'+key
+                        self.effect_requests[effect_id]=args
+                        command['type']='compiler.effect_request'
+                        command['args']=dict(effect=effect_id)
+                    elif kind=='battle.choreography':
+                        edge.setdefault('effects',[]).append(dict(op='add',path=['choreography','requests',str(args['clip'])],value=1))
+                        edge['commands'].remove(command)
+                    elif kind=='battle.choreography_bind':
+                        if args['asset']!=0:raise ValueError('Unconverted battle choreography bundle.')
+                        edge['commands'].remove(command)
+                    elif kind=='battle.choreography_remove':
+                        edge.setdefault('effects',[]).append(dict(op='set',path=['choreography','bound'],value=False))
+                        if args.get('reset_camera',False):command.update(type='camera.restore',args={})
+                        else:edge['commands'].remove(command)
+                    elif kind in ('battle.combat_result','battle.result_presentation'):
+                        edge.setdefault('effects',[]).append(dict(op='set',path=['battle_result' if kind=='battle.combat_result' else 'battle_result_presentation'],value=args))
+                        edge['commands'].remove(command)
+                    elif kind=='sound.play' and args.get('bank') in ('battle','battle_event'):
+                        sound=int(args['asset'])
+                        family='battle_sound' if args.pop('bank')=='battle_event' else 'sound'
+                        asset=('battle.event.' if family=='battle_sound' else 'resident.')+str(sound)
+                        self.audio_requests.add((family,sound,'sound/'+asset))
+                        args['asset']=asset
+                    elif kind=='battle.character_animation':
+                        if args['character']!=2 or args['animation'] not in (11,17,20):raise ValueError('Unverified opening sprite animation target.')
+                        command.update(type='actor.animation',args=dict(actor='1',animation=args['animation']))
+
+    def director(self,actor):
+        path=['rig_resources',actor]
+        transitions=[]
+        for slot in range(4):
+            queue=path+['queue',str(slot)]
+            condition={'all':[dict(path=path+['defer'],value=False),dict(path=queue+['variant'],op='ne',value=''),dict(path=path+['initialized'],value_path=path+['generation'])]}
+            effects=[dict(op='copy',path=path+['owner'],value_path=queue+['variant']),dict(op='copy',path=path+['ticket'],value_path=queue+['ticket']),dict(op='set',path=queue+['variant'],value=''),dict(op='add',path=path+['generation'],value=1)]
+            transitions.append(dict(automatic=True,when=condition,effects=effects,to='select'))
+        condition={'all':[dict(path=path+['owner'],op='ne',value=''),dict(path=path+['done'],value_path=path+['generation']),dict(path=path+['ticket'],op='gt',value=0)]}
+        transitions.append(dict(automatic=True,when=condition,effects=[dict(op='copy',path=path+['completed_ticket'],value_path=path+['ticket']),dict(op='set',path=path+['owner'],value='')],to='select'))
+        transitions.append(dict(automatic=True,when={'all':[dict(path=path+['owner'],op='ne',value=''),dict(path=path+['done'],value_path=path+['generation'])]},effects=[dict(op='set',path=path+['owner'],value='')],to='select'))
+        self.program['catalog'].insert(0,dict(id='gear.director.'+actor,auto_start=True,journal_transitions=False,entry='select',nodes={'select':dict(transitions=transitions)}))

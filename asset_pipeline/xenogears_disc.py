@@ -1,0 +1,164 @@
+"""Read Xenogears' disc table, raw STR movies and title image.
+
+The FAT uses 2048-byte reads for normal files, but movie lengths count 2336-byte
+XA sectors. Preserve entire 2352-byte sectors when handing movies to FFmpeg.
+No PlayStation renderer or emulator is used by the game.
+"""
+from pathlib import Path
+import struct
+
+
+def unpack(b):
+ n=struct.unpack_from('<I',b,0)[0]
+ b=b+bytes(32)
+ if n>16000000: raise ValueError('implausible output size')
+ out=bytearray(); p=4
+ while len(out)<n:
+  flags=b[p];p+=1
+  for bit in range(8):
+   if flags&(1<<bit):
+    lo,hi=b[p:p+2];p+=2; off=lo+((hi&15)<<8); length=(hi>>4)+3
+    if off==0 or off>len(out):raise ValueError('invalid backreference')
+    for _ in range(length):out.append(out[-off])
+   else:out.append(b[p]);p+=1
+   if len(out)>=n:break
+ return bytes(out[:n])
+
+class XenogearsDisc:
+    def __init__(self, path):
+        self.path = Path(path)
+        if self.path.suffix.lower() == '.cue':
+            import re
+            tracks = re.findall(r'^\s*FILE\s+"([^"\n]+)"\s+BINARY\s*$', self.path.read_text(), re.MULTILINE | re.IGNORECASE)
+            if len(tracks) != 1:
+                raise ValueError('Provide a single-track raw BIN/CUE disc image.')
+            self.path = self.path.parent / tracks[0]
+        self.f = self.path.open('rb')
+        try:
+            if self.f.read(12) != bytes.fromhex('00ffffffffffffffffffff00'):
+                raise ValueError('A raw 2352-byte BIN is required, including XA movie sectors.')
+            if self.path.stat().st_size % 2352:
+                raise ValueError('Truncated raw disc: size is not a multiple of 2352.')
+            self.identifier = self.read(23, 32).split(b'\0', 1)[0].decode('ascii')
+            if self.identifier not in ('DS01_XENOGEARS', 'DS02_XENOGEARS'):
+                raise ValueError('This is not a recognized Xenogears disc.')
+            table = self.read(24, 32768)
+            self.entries = [(int.from_bytes(table[i:i + 3], 'little'),
+                             struct.unpack_from('<i', table, i + 3)[0])
+                            for i in range(0, len(table) - 6, 7)]
+            self.dirs = struct.unpack('<61h', self.read(40, 122))
+        except Exception:
+            self.f.close()
+            raise
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.f.close()
+
+    def read(self, sector, size):
+        if sector < 0 or size < 0:
+            raise ValueError('Negative disc range.')
+        result = bytearray()
+        while size:
+            count = min(size, 2048)
+            self.f.seek(sector * 2352 + 24)
+            data = self.f.read(count)
+            if len(data) != count:
+                raise ValueError('Disc range runs past the image.')
+            result.extend(data)
+            size -= count
+            sector += 1
+        return bytes(result)
+
+    def file(self, index):
+        sector, size = self.entries[index]
+        if size < 0 or sector in (0, 0xffffff):
+            return b''
+        return self.read(sector, size)
+
+    def field(self, index):
+        return self.file(self.dirs[4] + index * 2 + 182)
+
+    def initial_campaign_state(self):
+        """Decode the kernel's New Game party, not a guessed opening roster.
+
+        Directory 0x10/file3 and offsets follow kernel/gameState.cpp/.h in
+        Noah. Character stats and save-only fields remain outside this view.
+        """
+        data = self.file(self.dirs[16] + 1)
+        if len(data)<0x231c:raise ValueError('Truncated initial campaign state.')
+        party = [member for member in data[0x1d34:0x1d37] if member!=255]
+        if not party or any(member>10 for member in party):raise ValueError('Invalid initial party.')
+        available = struct.unpack_from('<H',data,0x1d30)[0]
+        return dict(party=party,available_party=[i for i in range(11) if available&(1<<i)],
+                    assigned_gears={str(i):struct.unpack_from('<b',data,0x26c+i*0xa4+0xa0)[0] for i in range(11)},
+                    gold=struct.unpack_from('<I',data,0x1924)[0])
+
+    def movie(self, file_number):
+        index = self.dirs[25] + file_number - 2
+        sector, size = self.entries[index]
+        if size <= 0 or size % 2336:
+            raise ValueError('Movie entry has an invalid XA sector count.')
+        length = size // 2336 * 2352
+        self.f.seek(sector * 2352)
+        data = self.f.read(length)
+        if len(data) != length or data[24:28] != bytes.fromhex('60010180'):
+            raise ValueError('Movie entry is truncated or is not an STR stream.')
+        return data, dict(fat_index=index, sector=sector, xa_bytes=size,
+                          raw_bytes=length, directory=25, file_number=file_number)
+
+    def install_archive(self, destination):
+        """Preserve every positive FAT resource and raw XA movie sectors."""
+        import hashlib
+        import json
+        import zipfile
+        records = []
+        with zipfile.ZipFile(destination, 'w', compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
+            for index, (sector, size) in enumerate(self.entries):
+                if sector == 0xffffff:
+                    break
+                if sector == 0 or size <= 0:
+                    continue
+                movie = self.dirs[25] - 1 <= index < self.dirs[26] - 1
+                if movie:
+                    data, _ = self.movie(index - self.dirs[25] + 2)
+                else:
+                    data = self.file(index)
+                name = f'fat/{index:04d}.bin'
+                archive.writestr(name, data)
+                records.append(dict(file=name, fat_index=index, sector=sector, table_size=size,
+                                    bytes=len(data), raw_xa=movie,
+                                    sha256=hashlib.sha256(data).hexdigest()))
+            metadata = dict(schema=1, disc=self.identifier, directories=self.dirs, files=records)
+            archive.writestr('index.json', json.dumps(metadata, separators=(',', ':')))
+        return dict(disc=self.identifier, resources=len(records), format='ZIP_STORED FAT resources; XA movies retain raw2352 sectors')
+
+    def title_image(self):
+        from PIL import Image
+
+        index = self.dirs[4] + 183 + 490 * 2
+        data = self.file(index)
+        # Field490's first upload is the full RGB555 title at VRAM(512,0).
+        kind, x, y, move_x, move_y, width, nominal_height = struct.unpack_from('<H2x6H', data)
+        chunks = struct.unpack_from('<H', data, 18)[0]
+        if (kind, x, y, move_x, move_y, width, nominal_height, chunks) != (
+                0x1200, 512, 0, 0, 0, 320, 3, 75):
+            raise ValueError('Unrecognized title texture layout; this importer targets the US release.')
+        heights = struct.unpack_from(f'<{chunks}H', data, 28)
+        if sum(heights) != 224 or any(h <= 0 or h > 3 for h in heights):
+            raise ValueError('Invalid title upload heights.')
+        offset = (28 + chunks * 2 + 2047) // 2048 * 2048
+        pixels = []
+        for height in heights:
+            size = width * height * 2
+            if offset + size > len(data):
+                raise ValueError('Truncated title pixels.')
+            for value in struct.unpack_from(f'<{width * height}H', data, offset):
+                pixels.append(tuple(((value >> shift) & 31) * 255 // 31 for shift in (0, 5, 10)))
+            offset += (size + 2047) // 2048 * 2048
+        image = Image.new('RGB', (320, 224))
+        image.putdata(pixels)
+        return image, dict(fat_index=index, field=490, source_bytes=len(data),
+                           format='RGB555 chunked VRAM upload', size=[320, 224])
