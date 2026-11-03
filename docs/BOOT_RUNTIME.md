@@ -358,11 +358,25 @@ village with NPCs and player movement; `--battle` follows the nightmare handoff
 into the first Gear battle. Frame rate and event-job duration are reported
 separately so a smooth renderer cannot conceal a slow source clock. Measurements
 and captures stay private. No synthetic presentation completions are substituted.
+Use `--no-diagnostics` for the production event path, `--presentation-profile`
+for managed presentation stage/allocation counters, and `--flows` for the busiest
+translated flows. Allocation per completed event job is reported alongside timing.
+
+Immutable event dependencies and command metadata compile once. Pending deadlines
+use an ID index rather than repeated outbox scans. Public saved-state entry points
+still validate caller data; cursor reuse belongs to the detached transaction and
+does not authorize stale caller-owned state. Particle state and sprite animation
+timelines compile to C# data when their source commands/assets arrive, avoiding
+per-particle and per-frame Godot dictionary conversion.
 
 Engine-only contracts are maintained in the addon repository: native contracts,
 durable engine contracts, imported-event clocks/receipts/dependencies, field
 movement/logical-camera contracts, and rig/dialogue/audio presentation contracts.
 Run these from the independent engine project, which builds their managed hosts.
+`scripts/event_performance_contracts.tscn` additionally enforces a repeated-predicate
+allocation budget and linear pending-command allocation growth without game data.
+The presentation contracts cover particle prewarm, fading, lifetime drain and
+steady-state allocation, alongside the source-clock presentation checks.
 
 The campaign remains incomplete beyond the installed opening/Lahan/world-map
 milestone. Mountain Path events and battles, remaining village interactions and

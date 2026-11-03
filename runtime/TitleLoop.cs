@@ -112,6 +112,7 @@ public partial class TitleLoop : Node
         _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); _scenes = GetNode<SceneManager>("/root/SceneManager"); Audio = new AudioDirector(); AddChild(Audio); Audio.CommandCompleted += FieldCommandCompleted;
         using var config = new ConfigFile(); if (config.Load(Preferences) == Error.Ok)
         {
+            _assets.EnhanceSprites = config.GetValue("xeno", "enhance_sprites", true).AsBool();
             SoundMode = Math.Clamp(config.GetValue("audio", "mode", 0).AsInt32(), 0, 2); Volume = Mathf.Clamp(config.GetValue("audio", "volume", 1f).AsSingle(), 0, 1);
             var packs = config.GetValue("content", "packs", new GArray()); if (packs.VariantType == Variant.Type.Array) { foreach (var id in packs.AsGodotArray()) if (id.VariantType == Variant.Type.String) _assets.EnabledPacks.Add(id); if (_assets.Failure == "") _assets.ReloadAssets(); }
         }
@@ -253,6 +254,6 @@ public partial class TitleLoop : Node
     public void ApplyAudio() { SoundWidth.PanPullout = new[] { 1f, 1.5f, 0f }[SoundMode]; AudioServer.SetBusVolumeDb(0, Mathf.LinearToDb(Math.Max(Volume, .0001f))); AudioServer.SetBusMute(0, Volume == 0); }
     public void SavePreferences()
     {
-        GetNode<DisplaySettings>("/root/DisplaySettings").SavePreferences(); using var config = new ConfigFile(); config.Load(Preferences); config.SetValue("audio", "mode", SoundMode); config.SetValue("audio", "volume", Volume); config.SetValue("content", "packs", _assets.EnabledPacks); var result = config.Save(Preferences); if (result != Error.Ok) GD.PushWarning("Could not save settings: " + result);
+        GetNode<DisplaySettings>("/root/DisplaySettings").SavePreferences(); using var config = new ConfigFile(); config.Load(Preferences); config.SetValue("audio", "mode", SoundMode); config.SetValue("audio", "volume", Volume); config.SetValue("content", "packs", _assets.EnabledPacks); config.SetValue("xeno", "enhance_sprites", _assets.EnhanceSprites); var result = config.Save(Preferences); if (result != Error.Ok) GD.PushWarning("Could not save settings: " + result);
     }
 }
