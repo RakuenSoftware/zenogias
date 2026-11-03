@@ -68,3 +68,6 @@ jobs:
       - name: Check translated enemy decision events without retail content
         if: steps.engine.outputs.available == 'true'
         run: GODOT_BIN="$GODOT_DOTNET" python tests/validate_enemy_decisions.py
+      - name: Check native combat damage and drain rules without retail content
+        if: steps.engine.outputs.available == 'true'
+        run: GODOT_BIN="$GODOT_DOTNET" python tests/validate_battle_rules.py

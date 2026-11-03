@@ -503,13 +503,47 @@ not change the field clock or run enemy decisions every field tick. The owned-di
 check covers complete plans and RNG states for both mountain enemy types across
 64 seeds and six party-state cases, plus installer catalogue activation. Ordinary
 CI runs synthetic cases without discs. Decisions are not yet wired to playable
-normal combat: ATB, player menus, damage, counter/death routines and presentation
+normal combat: ATB, player menus, remaining damage calculations, counter/death routines and presentation
 of the generated action plans remain work for the battle integration.
 
 ```sh
 .venv/bin/python tests/validate_enemy_decisions.py
 .venv/bin/python tests/validate_enemy_decisions.py --owned-disc
 ```
+
+`BattleRulesCompiler.from_disc()` now links the encounter's decision catalogue
+with native damage-result application and its referenced drain attack. Reachable
+attack indices are recorded during source-plan conversion; the linker loads those
+records from directory12/file3 rather than assigning invented attack strengths.
+It identifies ordinary damage calculations still pending in its source metadata.
+The caller must supply live battle slots and formations; this component does not
+enable campaign entry into normal combat yet.
+
+The HP/EP/fuel application graph preserves the retail result types, death bits,
+enemy formation count/member removal, healing limits and UI change flags. It is
+checked against the original US `80085618` function, including calls to the
+original formation-removal routine `800883ac`. Retail signed intermediate reads
+and unsigned storage/healing comparisons differ from Noah in some boundary cases;
+the graph follows the executable. Formation rows must be valid source rows0–7.
+
+The mountain insect's HP drain uses result-kind3, which Noah leaves unimplemented.
+The converter implements the US handler `80095d4c` directly: one full 15-bit RNG
+roll, inclusive accuracy, the selected maximum-stat fraction, paired drain/heal
+results, and EP-drain immunity. Defined HP/EP/leave-one-HP selectors are checked;
+undefined selectors fail conversion. The owned-disc test runs bounded copies of
+the original functions in Unicorn as an offline reference, comparing results to
+the native WoL graphs. Original instructions and emulation are not installed into
+the game. The converter verifies the US overlay hash before linking these rules.
+
+```sh
+.venv/bin/python tests/validate_battle_rules.py
+# Additional owned-disc reference check requires the optional Python unicorn package:
+.venv/bin/python tests/validate_battle_rules.py --owned-disc
+```
+
+Ordinary physical damage calculation, consumption/presentation of action plans,
+counter/death routines, ATB and player menus remain pending. The drain transaction
+is verified as a linked native component, not as a playable mountain encounter.
 
 The campaign remains incomplete beyond the installed opening/Lahan/world-map
 milestone. Mountain Path events and battles, remaining village interactions and
