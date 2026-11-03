@@ -27,8 +27,10 @@ can also use the ignored `assets/local/xenogears/` installation.
 Development requirements are Python3.11+, the packages in `requirements.txt`, FFmpeg/ffprobe, Godot4.7.2 .NET, .NET10.0.403 and
 the native shared engine build. A packaged build must ship the installer scripts
 and Python/FFmpeg dependencies beside the executable (or provision them during
-application installation). Include the offline `xeno_audio` DSP library beside
-`audio_assets.py`; development builds can compile it once using a C++20 compiler.
+application installation). Audio conversion uses the pinned shared native engine
+library and a headless Godot .NET installation scene; it does not build a separate
+Xeno DSP library. The first-run UI passes its Godot executable to the worker;
+for standalone Python imports set `GODOT_BIN` if `godot-dotnet` is not on PATH.
 The first-run worker prefers `.venv/bin/python` (or `.venv/Scripts/python.exe`).
 This repository is a working development installer,
 not a claim that a self-contained distributable has been packaged.
@@ -210,11 +212,18 @@ effect and dialogue receipts, with automated player dialogue input. Converted
 assets, original text, generated catalogs and captures remain private and ignored.
 
 Audio conversion reads the verified US executable from the supplied disc and
-runs its sound subsystem in an offline Unicorn MIPS sandbox at 240 Hz. The DSP
-uses Noah's separately credited BSD-3-Clause SPU component. It renders original
+loads it through the shared `PlayStationDisc` reader, verifying the retail
+SYSTEM.CNF and executable digests. Xeno supplies sound-driver entry points, bank
+selection and loop rules to WoL Engine's `NativePs1AudioSandbox` at 240 Hz. CPU
+execution and the BSD-3-Clause SPU DSP have one owner in the engine; no Unicorn or
+separate Xeno SPU implementation is used. The installer renders original
 sample banks and sequences to Ogg/Vorbis with loop offsets derived from driver
-track boundaries. No original executable, samples or converted audio is shipped.
-Runtime music, effects, panning, fades and channel waits belong to the shared
+track boundaries. Requests run in one headless host per installation batch, with a
+fresh driver and DSP per asset, avoiding repeated loading of installed game data.
+No original executable, samples or converted audio is shipped.
+The existing Xenogears FAT parser still owns the game-specific resource layout;
+this change uses the shared ISO reader for the executable, not for hidden FAT
+resources or movies. Runtime music, effects, panning, fades and channel waits belong to the shared
 engine audio owner; the offline sound driver never runs during gameplay.
 Run `.venv/bin/python tests/validate_disc_audio.py /path/to/disc1.bin` to check
 finite effects, ambience/music loop boundaries, Ogg timing and deterministic

@@ -27,17 +27,22 @@ if __name__=='__main__':
             if key in ('sound/8','music/12'):assert record['loop_start'] is None
             else:assert 0<record['loop_start']<record['frames'],key
             if key=='music/12':assert 1<record['frames']/44100<20,'Finite reverb tail must not cause an endless conversion'
-        with AudioAssetImporter(disc) as converter:converter.render('sound',8,folder/'first.wav')
-        with AudioAssetImporter(disc) as converter:converter.render('sound',8,folder/'second.wav')
-        assert (folder/'first.wav').read_bytes()==(folder/'second.wav').read_bytes(),'Independent DSP/driver instances must render deterministically'
+        AudioAssetImporter(disc).render([('sound',8,folder/'first.wav'),('sound',8,folder/'second.wav')])
+        AudioAssetImporter(disc).render([('sound',8,folder/'third.wav')])
+        assert (folder/'first.wav').read_bytes()==(folder/'second.wav').read_bytes()==(folder/'third.wav').read_bytes(),'Independent DSP/driver instances must match within a batch and across hosts'
         # Weltall's opening attack uses the auxiliary sequence's own ID, not
         # the field's effect table. Validate real non-silent, distinct effects.
         for number in (1,2):
-            with AudioAssetImporter(disc) as converter:
-                record=converter.render('gear_sound',2*256+number,folder/f'gear-{number}.wav')
+            record=AudioAssetImporter(disc).render([('gear_sound',2*256+number,folder/f'gear-{number}.wav')])[0]
             assert record['loop_start'] is None and record['frames']<44100*10
             with wave.open(str(folder/f'gear-{number}.wav')) as audio:
                 samples=array.array('h',audio.readframes(audio.getnframes()))
             assert max(map(abs,samples))>1000,'A Gear effect resolved to silence'
         assert (folder/'gear-1.wav').read_bytes()!=(folder/'gear-2.wav').read_bytes()
-    print(f'XENO_DISC_AUDIO_PASS: finite effect, looping ambience, two scores, Ogg timing and isolated deterministic conversion ({time.monotonic()-started:.2f}s)')
+        for kind,number in [('gear_base_sound',1),('battle_sound',3)]:
+            record=AudioAssetImporter(disc).render([(kind,number,folder/f'{kind}.wav')])[0]
+            assert record['loop_start'] is None and record['frames']<44100*10
+            with wave.open(str(folder/f'{kind}.wav')) as audio:
+                samples=array.array('h',audio.readframes(audio.getnframes()))
+            assert max(map(abs,samples))>1000,kind+' resolved to silence'
+    print(f'XENO_DISC_AUDIO_PASS: finite effect, looping ambience, two scores, all battle sound families, Ogg timing and isolated deterministic shared-engine conversion ({time.monotonic()-started:.2f}s)')
