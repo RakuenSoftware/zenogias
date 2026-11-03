@@ -6,6 +6,14 @@ from asset_pipeline.battle_effects import BattleEffectCompiler
 
 
 class BattleEffectsTests(unittest.TestCase):
+    def test_indexed_speed_requires_an_allocated_supported_local(self):
+        for code in ('c8a000', 'b801 c8a001', 'b801 c8a300'):
+            compiler=BattleEffectCompiler(None)
+            compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex(code+' 8e')
+            compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+            with self.assertRaisesRegex(ValueError,'Untranslated indexed battle effect operation'):
+                compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+
     def test_average_transparency_survives_later_tint_changes(self):
         data=struct.pack('<3H',0x500,4,0)+bytes.fromhex('ba01 f1808080 30 f2ff0000 30 ba00 8e')
         compiler=BattleEffectCompiler(None)

@@ -1,0 +1,67 @@
+"""Execute converted sprite movement and compare owned retail C8/E5 handlers."""
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from asset_pipeline.battle_effects import BattleEffectCompiler
+from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
+
+
+def retail_movement(executable,overlay,seed,maximum,reset):
+    from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
+    from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0
+    cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
+    load,size=struct.unpack_from('<2I',executable,24);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cpu.mem_write(0x6faf0,overlay)
+    actor,args=0x80120000,0x80130000
+    cpu.mem_write(0x59198,bytes(4));cpu.mem_write(0x120082,struct.pack('<h',0x2000))
+    def rng(machine,address,size,data):
+        nonlocal seed
+        seed=(seed*1103515245+12345)&0xffffffff
+        machine.reg_write(UC_MIPS_REG_V0,(seed>>16)&32767);machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+    cpu.hook_add(UC_HOOK_CODE,rng,begin=0x8003fa38,end=0x8003fa38)
+    cpu.mem_write(0x130000,bytes([0,maximum]))
+    for pc,a0,a1,a2 in ((0x80021bcc,actor,256,0),(0x8001fbe4,actor,0xe5,args)):
+        for register,value in ((UC_MIPS_REG_A0,a0),(UC_MIPS_REG_A1,a1),(UC_MIPS_REG_A2,a2),(UC_MIPS_REG_RA,0x801ff000),(UC_MIPS_REG_SP,0x801fe000)):cpu.reg_write(register,value)
+        cpu.emu_start(pc,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+    local=cpu.mem_read(0x12008e,1)[0]
+    cpu.mem_write(0x130000,bytes.fromhex('c8a000 '+('8a ' if reset else '')+'c8a500 8e'));cpu.mem_write(0x120064,struct.pack('<I',args))
+    for register,value in ((UC_MIPS_REG_A0,actor),(UC_MIPS_REG_RA,0x801ff000),(UC_MIPS_REG_SP,0x801fe000)):cpu.reg_write(register,value)
+    cpu.emu_start(0x800c11cc,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+    return local,struct.unpack('<i',cpu.mem_read(0x120018,4))[0],seed
+
+
+def main():
+    root=Path(__file__).resolve().parents[1];cases=[];catalogs={}
+    executable_path=next((Path(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--executable=')),None)
+    executable=overlay=None
+    if executable_path is not None:
+        executable=executable_path.read_bytes();assert hashlib.sha256(executable).hexdigest()=='dc0b2dd786203d4cce5927c5a3fc85a18f39a3f7406078860076ebb0bbae7119'
+        with XenogearsDisc(root/'disc1.bin') as disc:overlay=unpack(disc.file(disc.dirs[1]+14))
+    for maximum,reset in ((maximum,reset) for maximum in (0,1,64,255) for reset in (False,True)):
+        compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('b801 e500')+bytes([maximum])+bytes.fromhex('c8a000 31 '+('8a ' if reset else '')+'c8a500 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        identity=f'{maximum}_{int(reset)}';catalogs[identity]=compiler.catalog
+        for seed in range(64):
+            rng=(seed*1103515245+12345)&0xffffffff;local=(((rng>>16)&255)*maximum)>>8
+            signed=local-256 if local&128 else local;speed=signed*8192*(1 if reset else 2)
+            if executable is not None:assert retail_movement(executable,overlay,seed,maximum,reset)==(local,speed,rng)
+            world=dict(random_seed=seed,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world));world['battle_effects']['effect']['requested']=1
+            expected=[dict(path=['random_seed'],value=rng),dict(path=['battle_effects','effect','scratch'],value=local),dict(path=['battle_effects','effect','move_speed'],value=speed),dict(path=['battle_effects','effect','motion_speed'],value=speed*60/(65536*64)),dict(path=['battle_effects','effect','completed'],value=1),dict(path=['presentation','effects_active'],value=0)]
+            cases.append(dict(name=f'indexed_movement_{identity}_{seed}',catalog_id=identity,world=world,ticks=8,expected=expected,configuration=dict(transition_budget=1024)))
+    with tempfile.TemporaryDirectory(prefix='xeno-effect-movement-') as temporary:
+        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=catalogs,cases=cases)))
+        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
+        assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
+    print(f'XENO_EFFECT_MOVEMENT_PASS cases={len(cases)} indexed_operations=1 signed_speed=1 low_byte_rng=1 retail_handlers={int(executable_path is not None)}')
+
+
+if __name__=='__main__':main()

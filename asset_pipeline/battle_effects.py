@@ -81,8 +81,9 @@ class BattleEffectCompiler:
         self.source(sprite_bank)
         self.actors.append(dict(id=int(actor),model=-1,sprite=True,position=[0,0,0],effect_asset='battle-effect.'+str(sprite_bank)))
         own=['battle_effects',identifier]
-        self.world[identifier]=dict(requested=0,running=0,completed=0,position=dict(x=0,y=0,z=0),heading=0.0,pitch=0.0,radius=0.0,random=0,rotation=dict(x=0,y=0,z=0),scratch=0)
+        self.world[identifier]=dict(requested=0,running=0,completed=0,position=dict(x=0,y=0,z=0),heading=0.0,pitch=0.0,radius=0.0,random=0,rotation=dict(x=0,y=0,z=0),scratch=0,move_speed=0,move_operand=0,motion_speed=0.0)
         flow=dict(id=identifier,auto_start=True,repeatable=True,journal_transitions=False,entry='0',when=dict(path=own+['requested'],op='gt',value_path=own+['completed']),enter=[dict(op='copy',path=own+['running'],value_path=own+['requested']),dict(op='add',path=['presentation','effects_active'],value=1)],on_end=[dict(op='copy',path=own+['completed'],value_path=own+['running']),dict(op='add',path=['presentation','effects_active'],value=-1)],end_commands=[dict(type='actor.visible',args=dict(actor=actor,visible=False)),dict(type='actor.motion_reset',args=dict(actor=actor)),dict(type='actor.detach',args=dict(actor=actor))],nodes={})
+        if parent is None:flow['enter'].insert(1,dict(op='set',path=own+['move_speed'],value=0))
         self.catalog.append(flow)
         enter_commands=[dict(type='actor.visible',args=dict(actor=actor,visible=mode!=9)),dict(type='actor.motion_reset',args=dict(actor=actor))]
         if mode==9:enter_commands.append(dict(type='sprite.style',args=dict(actor=actor,scale=3)))
@@ -91,6 +92,7 @@ class BattleEffectCompiler:
         state['color']=list(inherited['color'])
         state['velocity']=list(inherited['velocity'])
         state['opacity']=1.0
+        state['local_allocated']=False
         enter_commands.append(dict(type='sprite.style',args=dict(actor=actor,blend='mix',color=[value/(255 if mode==9 else 128) for value in state['color']]+[1.0])))
         if not flags&0x2000:state['scale']=2.0
         if root_scale is not None:state['scale']=root_scale
@@ -147,7 +149,7 @@ class BattleEffectCompiler:
                 pc+=2
                 child=self.controller(identifier+'.child.'+str(step),bank,child_header,actor,state,context)
                 child['flow']['enter_commands']=child['enter_commands']
-                emit(effects=[dict(op='add',path=child['request'],value=1)])
+                emit(effects=[dict(op='copy',path=child['request'][:-1]+['move_speed'],value_path=own+['move_speed']),dict(op='add',path=child['request'],value=1)])
             elif op==0xb4:stack.append(data[pc]);pc+=1
             elif op==0xe4:
                 if not stack:raise ValueError('Battle effect loop stack underflow.')
@@ -161,15 +163,22 @@ class BattleEffectCompiler:
                 emit(ticks=delay+2)
             elif op==0xb8:
                 if data[pc]!=1:raise ValueError('Untranslated battle effect local allocation.')
-                pc+=1
+                state['local_allocated']=True;pc+=1
             elif op==0xe5:
-                if data[pc]!=0:raise ValueError('Untranslated battle effect random local.')
-                emit(effects=[dict(op='random',path=own+['scratch'],seed_path=['random_seed'],maximum=255),dict(op='copy',path=own+['scratch'],value_path=own+['scratch'],scale=data[pc+1]/256,rounding='floor')])
+                if data[pc]!=0 or not state['local_allocated']:raise ValueError('Untranslated battle effect random local.')
+                emit(effects=[dict(op='random',path=own+['scratch'],seed_path=['random_seed'],maximum=32767),dict(op='math',path=own+['scratch'],operator='bit_and',value=255,bits=32),dict(op='copy',path=own+['scratch'],value_path=own+['scratch'],scale=data[pc+1]/256,rounding='floor')])
                 pc+=2
-            elif op==0xc8:
-                # The verified US resident jump table at 800183d8 routes C8
-                # directly to 80021ab8 (return), consuming its two operands.
-                pc+=2
+            elif op in (0xa0,0xa5,0xc8):
+                indexed=op==0xc8;operation=data[pc] if indexed else op
+                if indexed:
+                    if operation not in (0xa0,0xa5) or data[pc+1]!=0 or not state['local_allocated']:raise ValueError('Untranslated indexed battle effect operation.')
+                    effects=[dict(op='copy',path=own+['move_operand'],value_path=own+['scratch'])];pc+=2
+                else:
+                    effects=[dict(op='set',path=own+['move_operand'],value=data[pc])];pc+=1
+                # Battle's C8 handler (800c1fc8) resolves the selected local and
+                # dispatches its generic operation. A0/A5 read that byte signed.
+                effects += [dict(op='math',path=own+['move_operand'],operator='bit_and',value=255,bits=8,signed=True),dict(op='math',path=own+['move_operand'],operator='mul',value=8192,bits=32,signed=True),dict(op='copy',path=own+['move_speed'],value_path=own+['move_operand']) if operation==0xa0 else dict(op='math',path=own+['move_speed'],operator='add',value_path=own+['move_operand'],bits=32,signed=True),dict(op='copy',path=own+['motion_speed'],value_path=own+['move_speed'],scale=60/(65536*64))]
+                emit([dict(type='actor.motion',args=dict(actor=actor,velocity_z=0,local=True,integration='explicit'),args_from=dict(velocity_x=own+['motion_speed']))],effects)
             elif op==0xcc:
                 # CC selects the external local-data window, not a texture or
                 # animation bundle. Only high-bit local operands dereference it.
@@ -228,17 +237,15 @@ class BattleEffectCompiler:
                 emit([dict(type='actor.offset',args=dict(actor=actor),args_from=dict(offset=own+['position']))],effects)
             elif op==0xc4:
                 spread=data[pc];pc+=1
-                effects=[dict(op='random',path=own+['random'],seed_path=['random_seed'],maximum=255),dict(op='copy',path=own+['rotation','z'],value_path=own+['random'],scale=spread*math.tau/(256*256),offset=-(spread//2)*math.tau/256)]
+                effects=[dict(op='random',path=own+['random'],seed_path=['random_seed'],maximum=32767),dict(op='math',path=own+['random'],operator='bit_and',value=255,bits=32),dict(op='copy',path=own+['random'],value_path=own+['random'],scale=spread/256,rounding='floor'),dict(op='copy',path=own+['rotation','z'],value_path=own+['random'],scale=math.tau/256,offset=-(spread//2)*math.tau/256)]
                 emit([dict(type='actor.motion',args=dict(actor=actor),args_from=dict(velocity_rotation=own+['rotation']))],effects)
             elif op==0xac:
                 spread=data[pc];pc+=1
-                effects=[dict(op='random',path=own+['random'],seed_path=['random_seed'],maximum=255),dict(op='copy',path=own+['random'],value_path=own+['random'],scale=spread/256,rounding='floor'),dict(op='copy',path=own+['heading'],value_path=own+['random'],scale=math.tau/256,offset=-(spread//2)*math.tau/256)]
+                effects=[dict(op='random',path=own+['random'],seed_path=['random_seed'],maximum=32767),dict(op='math',path=own+['random'],operator='bit_and',value=255,bits=32),dict(op='copy',path=own+['random'],value_path=own+['random'],scale=spread/256,rounding='floor'),dict(op='copy',path=own+['heading'],value_path=own+['random'],scale=math.tau/256,offset=-(spread//2)*math.tau/256)]
                 emit([dict(type='actor.turn',args=dict(actor=actor),args_from=dict(radians=own+['heading']))],effects)
-            elif op==0xa0:
-                speed=struct.unpack_from('<b',data,pc)[0]*60/(8*64);pc+=1
-                state['velocity']=[speed,0,0]
-                emit([dict(type='actor.motion',args=dict(actor=actor,velocity=state['velocity'],local=True,integration='explicit'))])
-            elif op==0x8a:emit([dict(type='actor.motion_reset',args=dict(actor=actor))])
+            elif op==0x8a:
+                emit([dict(type='actor.motion',args=dict(actor=actor,velocity_x=0,velocity_z=0))],
+                     [dict(op='set',path=own+['move_speed'],value=0),dict(op='set',path=own+['motion_speed'],value=0)])
             elif op==0xec and data[pc]==0x34:
                 value=struct.unpack_from('<b',data,pc+1)[0];pc+=2
                 gravity=-int(value*2*2)*32/(65536*64)*3600

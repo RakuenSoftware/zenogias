@@ -35,6 +35,7 @@ public partial class ValidateFieldValues : Node
                 var initial = runtime.InitialState(test["world"].AsGodotDictionary()); string unchanged = Json.Stringify(initial);
                 long started = Stopwatch.GetTimestamp();
                 var result = runtime.Dispatch(initial, "field.test");
+                for (int tick = 0; result["ok"].AsBool() && tick < test.GetValueOrDefault("ticks", 0).AsInt32(); tick++) result = runtime.AdvanceTicks(result["state"].AsGodotDictionary(), 1);
                 long ticks = Stopwatch.GetTimestamp() - started; elapsedTicks += ticks; maximumTicks = Math.Max(maximumTicks, ticks);
                 if (!result["ok"].AsBool()) throw new InvalidOperationException(test["name"].AsString() + ": " + result["error"].AsString());
                 var world=result["state"].AsGodotDictionary()["world"].AsGodotDictionary();

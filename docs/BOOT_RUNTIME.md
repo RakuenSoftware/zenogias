@@ -690,3 +690,16 @@ all fifteen streams and verifies nonempty audio and loop metadata.
 ```sh
 .venv/bin/python tests/validate_character_attack_audio.py /path/to/disc1.bin
 ```
+
+Battle sprite indexed instructions use the battle-specific C8 dispatcher,
+then the generic operation handler. Indexed A0/A5 now preserve signed fixed-point
+speed, including inherited child speed and horizontal stops. E5, AC and C4 use
+the low byte of the original fifteen-bit RNG result; spread is quantized before
+angle conversion. Native component motion updates preserve vertical velocity.
+Clearing owned effects also stops their linear motion. The owned-executable
+check compares 512 native cases against retail E5/C8/A0/A5/8A handlers. The real
+opening route is checked headlessly and on an isolated rendered display.
+
+```sh
+.venv/bin/python tests/validate_effect_movement.py --executable=/path/to/owned/SLUS_006.64
+```
