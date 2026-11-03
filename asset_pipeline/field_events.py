@@ -154,7 +154,12 @@ class FieldEventCompiler:
                 effects.append(dict(op='set',path=['scene_flags'],value=0x8000 if op==0x77 else 0))
             elif op==0x56:
                 length = 10
-                command('worldmap.enter',dict(return_field=self.word(pc+1),position=self.word(pc+3),yaw=self.word(pc+5),mode=self.word(pc+7)),True)
+                args,bindings={},{}
+                for name,offset,mask in (('return_field',1,0x80),('position',3,0x40),('yaw',5,0x20),('mode',7,0x10)):
+                    operand=self.word(pc+offset)
+                    if self.code[pc+9]&mask:args[name]=operand
+                    else:bindings[name]=variable(operand)
+                command('worldmap.enter',args,True,bindings)
                 terminal = True
             elif op==0x44:
                 length = 5

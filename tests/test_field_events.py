@@ -29,6 +29,14 @@ class FieldEventsTests(unittest.TestCase):
             flag=next(value for value in edge['effects'] if value['path'][-1]=='flags4')
             self.assertEqual(flag['value'],0x400 if enabled else -0x401)
 
+    def test_worldmap_handoff_resolves_operand_flags_and_preserves_full_yaw(self):
+        for flags in (0xf0,0x90):
+            command=FieldEventCompiler(bundle(bytes.fromhex('56 0004 0200')+bytes.fromhex('ffff' if flags==0xf0 else 'fe00')+bytes.fromhex('0100')+bytes([flags])),field=15).compile()['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]
+            self.assertEqual(command['type'],'worldmap.enter');self.assertTrue(command['await'])
+            self.assertEqual(command['args']['return_field'],1024)
+            if flags==0xf0:self.assertEqual(command['args'],dict(return_field=1024,position=2,yaw=65535,mode=1))
+            else:self.assertEqual(command['args_from'],dict(position=['vars','2'],yaw=['vars','254']))
+
     def test_party_formation_preserves_source_coordinates_and_end_angles(self):
         code=bytes.fromhex('fe23 c0ff 8000 0001 00ff 4000 c0fe fc fd80 ff80 0280 00')
         edge=FieldEventCompiler(bundle(code),field=21).compile()['flow']['nodes']['pc.0000']['transitions'][0]

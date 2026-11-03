@@ -38,6 +38,57 @@ public partial class ValidateWorldmap : Node
             if (loop.FieldId != 1 || loop.FieldEntry != 9 || !IsInstanceValid(loop.FieldView) || world["inventory"].AsGodotDictionary()["61"].AsInt32() != 1 || world["gold"].AsInt32() != 123) throw new InvalidOperationException("Town return lost its entry or state.");
             var returnedStats = world["character_stats"].AsGodotDictionary()["0"].AsGodotDictionary();
             if (returnedStats["hp"].AsInt32() != 7 || returnedStats["ep"].AsInt32() != 3) throw new InvalidOperationException("World map travel reset character HP/EP.");
+            if (System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--mountain"))
+            {
+                loop.ChangeField(1024, 1);
+                for (int tick = 0; tick < 180; tick++)
+                {
+                    if (IsInstanceValid(loop.FieldView)) { loop.FieldView!.Field.SetPhysicsProcess(false); loop.FieldView.Field._PhysicsProcess(1d / 30); }
+                    loop._PhysicsProcess(1d / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                }
+                field = loop.FieldView!.Field;
+                // Walk around Lahan's authored terrain obstruction to the eastern approach.
+                foreach (var waypoint in new[] { new Vector3(467, 0, -171), new Vector3(472, 0, -171), new Vector3(472, 0, -163) })
+                for (int tick = 0; tick < 360; tick++)
+                {
+                    var direction = waypoint - field.Actors[field.PlayerId].Position; direction.Y = 0;
+                    if (direction.Length() < .2f) break;
+                    field.MoveActor(direction.Normalized(), 1d / 30); field._PhysicsProcess(1d / 30); loop._PhysicsProcess(1d / 30);
+                    if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                }
+                if (field.InputPrompt == null || !field.InputPrompt.Visible || field.InputPrompt.Text != "Mountain Path") throw new InvalidOperationException("Walking did not reach the original Mountain Path exit region.");
+                Input.ActionPress("ui_accept");
+                for (int tick = 0; tick < 240; tick++)
+                {
+                    if (IsInstanceValid(loop.FieldView)) { loop.FieldView!.Field.SetPhysicsProcess(false); loop.FieldView.Field.AdvanceDialogue(); loop.FieldView.Field._PhysicsProcess(1d / 30); }
+                    loop._PhysicsProcess(1d / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    if (loop.FieldId == 15 && IsInstanceValid(loop.FieldView) && !loop.Paused && loop.FieldView!.Field.ControlEnabled) break;
+                }
+                Input.ActionRelease("ui_accept");
+                if (loop.FieldId != 15 || loop.FieldEntry != 2 || !IsInstanceValid(loop.FieldView)) throw new InvalidOperationException("The map did not use Mountain Path's original entrance.");
+                field = loop.FieldView!.Field;
+                for (int tick = 0; tick < 150; tick++)
+                {
+                    field.AdvanceDialogue(); if (field.ControlEnabled) field.MoveActor(Vector3.Forward, 1d / 30); field._PhysicsProcess(1d / 30); loop._PhysicsProcess(1d / 30);
+                    if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    if (loop.FieldId != 15) break;
+                }
+                for (int tick = 0; tick < 240; tick++)
+                {
+                    if (IsInstanceValid(loop.FieldView)) { loop.FieldView!.Field.SetPhysicsProcess(false); loop.FieldView.Field.AdvanceDialogue(); loop.FieldView.Field._PhysicsProcess(1d / 30); }
+                    loop._PhysicsProcess(1d / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    if (loop.FieldId == 1 && IsInstanceValid(loop.FieldView) && !loop.Paused && loop.FieldView!.Field.ControlEnabled) break;
+                }
+                if (loop.FieldId != 1 || loop.FieldEntry != 8 || !IsInstanceValid(loop.FieldView)) throw new InvalidOperationException("Early Mountain Path descent did not take its original direct Lahan return.");
+                var campaign = loop.State["world"].AsGodotDictionary();
+                if (campaign["gold"].AsInt32() != 123 || campaign["inventory"].AsGodotDictionary()["61"].AsInt32() != 1) throw new InvalidOperationException("Mountain approach lost the campaign inventory.");
+                GD.Print("XENO_WORLDMAP_MOUNTAIN_APPROACH_PASS walking=1 terrain_detour=1 original_mountain_entry=2 original_lahan_return=8");
+            }
             GD.Print("XENO_CSHARP_WORLDMAP_PASS authored_exit=1 source_terrain=1 movement=1 town_return=9 campaign_state=1 health_persisted=1"); loop.Paused = true; await GetNode<SceneManager>("/root/SceneManager").RetireRenderedNode(GetTree().CurrentScene); GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }

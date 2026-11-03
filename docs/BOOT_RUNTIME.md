@@ -660,3 +660,18 @@ original random-range routine for comparison, alongside the battle overlay:
 ```sh
 .venv/bin/python tests/validate_battle_readiness.py --executable=/path/to/owned/SLUS_006.64
 ```
+
+The owned-disc world-map check supports `--mountain` with an installation that
+includes field15. It walks around the original Lahan terrain obstruction,
+enters Mountain Path through source entry2, and walks its southern exit.
+At early progress this returns directly to Lahan entry8; the source does not
+return to World at that point. The intermediate story branch returns to burning
+Lahan, and the later branch requests World entry2 after the World configuration
+changes. Configuration0 defines only indexed spawn1; configuration1 also defines
+spawn2. Do not treat that later request as a missing early-map spawn or override
+it with an inferred saved-position restore. World handoff operands retain their
+immediate/variable flag bits and the complete sixteen-bit yaw sentinel.
+
+```sh
+godot-dotnet --headless --audio-driver Dummy --path . res://tests/validate_worldmap.tscn -- --installation=/path/to/installation/ --mountain
+```
