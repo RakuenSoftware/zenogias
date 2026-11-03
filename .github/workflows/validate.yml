@@ -62,3 +62,6 @@ jobs:
       - name: Check source clocks without retail content
         if: steps.engine.outputs.available == 'true'
         run: '"$GODOT_DOTNET" --headless --path . res://tests/validate_clocks.tscn'
+      - name: Check translated HP/EP and inventory events without retail content
+        if: steps.engine.outputs.available == 'true'
+        run: GODOT_BIN="$GODOT_DOTNET" python tests/validate_field_values.py

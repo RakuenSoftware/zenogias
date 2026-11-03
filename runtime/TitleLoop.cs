@@ -233,6 +233,7 @@ public partial class TitleLoop : Node
                 case "sound.play":
                 case "sound.stop":
                 case "sound.volume":
+                case "sound.pan":
                 case "sound.wait":
                     {
                         var native = command.Duplicate(true); if (type is "music.play" or "sound.play")

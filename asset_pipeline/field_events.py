@@ -368,20 +368,22 @@ class FieldEventCompiler:
                 set_value(['entities',str(actor),'enabled'],op == 0x28)
                 if op == 0x29:command('actor.visible',dict(actor=str(actor),visible=False))
                 command('actor.stop',dict(actor=str(actor)))
-            elif op == 0x6f:
-                length = 2
-                actor = self.code[pc+1]
-                actor = self.actor if actor == 0xfb else 1 if actor == 0xff else actor
-                command('actor.face_actor',dict(actor=str(self.actor),target=str(actor)))
-            elif op in (0x4a,0x4b):
-                length = 6 if op==0x4a else 8
+            elif op == 0x6f or (op==0xfe and ex==0x17):
+                length = 2 if op==0x6f else 4
+                actor = self.actor if op==0x6f else self.code[pc+2]
+                target = self.code[pc+1 if op==0x6f else pc+3]
+                actor = self.actor if actor==0xfb else 1 if actor==0xff else actor
+                target = self.actor if target==0xfb else 1 if target==0xff else target
+                command('actor.face_actor',dict(actor=str(actor),target=str(target)))
+            elif op in (0x4a,0x4b,0x4d):
+                length = {0x4a:6,0x4b:8,0x4d:10}[op]
                 flags = self.code[pc+5]
                 destination = ['entities',str(self.actor),'destination']
-                for axis,offset,mask in [('x',1,0x80),('z',3,0x40)]:
-                    if flags & mask:set_value(destination+[axis],struct.unpack_from('<h',self.code,pc+offset)[0]/64)
-                    else:effects.append(dict(op='copy',path=destination+[axis],value_path=variable(self.word(pc+offset)),scale=1/64))
-                commands.append(dict(type='actor.move',args=dict(actor=str(self.actor),follow_surface=True),args_from=dict(destination=destination),**{'await':True}))
-                if op==0x4b:commands[-1]['args']['max_ticks'] = immediate(6)
+                for axis,offset,mask in [('x',1,0x80),('z',3,0x40)]+([('y',6,0x20)] if op==0x4d else []):
+                    if flags & mask:set_value(destination+[axis],struct.unpack_from('<h',self.code,pc+offset)[0]*(-1 if axis=='y' else 1)/64)
+                    else:effects.append(dict(op='copy',path=destination+[axis],value_path=variable(self.word(pc+offset)),scale=(-1 if axis=='y' else 1)/64))
+                commands.append(dict(type='actor.move',args=dict(actor=str(self.actor),follow_surface=op!=0x4d),args_from=dict(destination=destination),**{'await':True}))
+                if op in (0x4b,0x4d):commands[-1]['args']['max_ticks'] = immediate(6 if op==0x4b else 8)
                 wait = True
             elif op in (0x14,0x15):
                 length = 1
@@ -430,6 +432,11 @@ class FieldEventCompiler:
             elif op == 0x74:
                 length = 3
                 command('sound.play',dict(asset=immediate(1),volume=1.0,pan=0.0,channel=3))
+            elif op == 0xfe and ex == 0x63:
+                # US 8008f4a0 -> 8003a55c: update the selected sound pair's
+                # m74_pan (value << 8), never its volume or playback position.
+                length=6
+                command('sound.pan',dict(channel=immediate(4),pan=(immediate(2)-64)/64))
             elif op == 0xfe and ex in (0x13,0x14,0x65):
                 length = 6
                 command('sound.play',dict(asset=immediate(2),volume=immediate(4)/127 if ex!=0x65 else 1.0,pan=0.0,channel=immediate(4) if ex==0x65 else 0,actor=str(self.actor)))
@@ -486,7 +493,9 @@ class FieldEventCompiler:
                 command('actor.visible', dict(actor=str(self.actor), visible=op == 0x22))
             elif op == 0x69:
                 length = 3
-                command('actor.face', dict(actor=str(self.actor), angle=immediate(1)%8))
+                operand=self.word(pc+1)
+                if operand&0x8000:command('actor.face',dict(actor=str(self.actor),angle=(operand&0x7fff)%8))
+                else:command('actor.face',dict(actor=str(self.actor)),bindings=dict(angle=variable(operand)))
             elif op == 0x2c:
                 length = 2
                 value = self.code[pc+1]
@@ -719,6 +728,25 @@ class FieldEventCompiler:
             elif op == 0x9a:
                 length = 6 if immediate(1)==0 else 3
                 command('camera.follow',dict(actor='1',ticks=immediate(1)))
+            elif op == 0x34:
+                # US 80096214 resolves the current inventory stack and reads
+                # its quantity, or zero when no matching stack exists.
+                length=5
+                operand=self.word(pc+1)
+                selected=variable(operand) if not operand&0x8000 else ['entities',str(self.actor),'item_query']
+                if operand&0x8000:set_value(selected,operand&0x7fff)
+                effects.append(dict(op='copy',path=variable(self.word(pc+3)),value_path=['inventory'],index_path=selected,default=0))
+            elif op == 0x8d:
+                length=3
+                item=immediate(1);path=['inventory',str(item)]
+                target=self.node_name(pc+length,stack)
+                source=dict(field=self.field,actor=self.actor,pc=pc,callers=list(stack),bytes=self.code[pc:pc+length].hex())
+                # Retail only decrements an existing stack and removes its
+                # item ID when the count reaches zero. Native inventory is
+                # keyed by item ID, with zero representing an absent stack.
+                self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=path,op='gt',value=0),effects=[dict(op='add',path=path,value=-1)],to=target,source=source),dict(automatic=True,to=target,source=source)])
+                queue.append((pc+length,stack))
+                continue
             elif op == 0x8c:
                 length = 3
                 effects.append(dict(op='add',path=['inventory',str(immediate(1))],value=1))

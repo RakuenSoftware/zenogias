@@ -170,6 +170,7 @@ class CharacterAssetImporter:
                 cursor = start + 2 + struct.unpack_from('<H', self.data, start + 2)[0]
                 sequence, frame, table_index, stack = [], 0, 63, []
                 mirror,flip_y = False,False
+                drawing_scale=None
                 y,vy = 0,0
                 calls = []
                 gravity = (struct.unpack_from('<H',self.data,start)[0]>>2)&63
@@ -213,6 +214,13 @@ class CharacterAssetImporter:
                         # An unknown/enabled bank remains a strict error.
                         cursor+=1
                         continue
+                    if op==0xb5:
+                        # Sprite-entity scale is signed 8-bit << 8, in 12.12
+                        # units. Keep positive authored scale on frame samples;
+                        # unsupported mirrored/zero scales remain strict errors.
+                        drawing_scale=struct.unpack_from('<b',self.data,cursor)[0]/16;cursor+=1
+                        if drawing_scale<=0:raise ValueError('Nonpositive sprite drawing scale requires conversion.')
+                        continue
                     if op == 0xa0:
                         cursor += 1  # Movement speed is independent of frame timing.
                         continue
@@ -228,6 +236,7 @@ class CharacterAssetImporter:
                         mirror,flip_y=bool(packed&0x200),bool(packed&0x400)
                         ticks=((packed>>11)&15)+1
                         sequence.append(dict(frame=frame,ticks=ticks,flip_x=mirror,flip_y=flip_y))
+                        if drawing_scale is not None:sequence[-1]['scale']=drawing_scale
                         advance_motion(ticks)
                         self.frame(frame)
                         continue
@@ -272,6 +281,7 @@ class CharacterAssetImporter:
                         frame-=1
                     if frame>self.frame_count:frame=0
                     sequence.append(dict(frame=frame,ticks=(op&15)+1,flip_x=mirror,flip_y=flip_y))
+                    if drawing_scale is not None:sequence[-1]['scale']=drawing_scale
                     advance_motion((op&15)+1)
                     self.frame(frame)
                 else:raise ValueError('Unterminated locomotion animation.')

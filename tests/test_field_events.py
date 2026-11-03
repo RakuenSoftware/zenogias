@@ -46,6 +46,43 @@ class FieldEventsTests(unittest.TestCase):
             self.assertEqual(len(copies),11)
             self.assertEqual(copies[-1],dict(op='copy',path=['character_stats','10',resource],value_path=['character_stats','10','max_'+resource]))
 
+    def test_item_quantity_resolves_the_current_selected_item_and_defaults_to_zero(self):
+        nodes=FieldEventCompiler(bundle(bytes.fromhex('34 1005 1405 00')),field=17).compile()['flow']['nodes']
+        effect=nodes['pc.0000']['transitions'][0]['effects'][0]
+        self.assertEqual(effect,dict(op='copy',path=['vars','1300'],value_path=['inventory'],index_path=['vars','1296'],default=0,rounding='floor',bits=16,signed=True))
+        immediate=FieldEventCompiler(bundle(bytes.fromhex('34 5880 1405 00')),field=17).compile()['flow']['nodes']['pc.0000']['transitions'][0]['effects']
+        self.assertEqual(immediate[0],dict(op='set',path=['entities','0','item_query'],value=88))
+        self.assertEqual(immediate[1]['index_path'],immediate[0]['path'])
+
+    def test_item_removal_never_decrements_an_absent_stack(self):
+        edge,absent=FieldEventCompiler(bundle(bytes.fromhex('8d 5880 00')),field=17).compile()['flow']['nodes']['pc.0000']['transitions']
+        self.assertEqual(edge['when'],dict(path=['inventory','88'],op='gt',value=0))
+        self.assertEqual(edge['effects'],[dict(op='add',path=['inventory','88'],value=-1)])
+        self.assertNotIn('effects',absent)
+        self.assertEqual(absent['to'],'pc.0003')
+
+    def test_variable_facing_is_read_from_live_event_state(self):
+        command=FieldEventCompiler(bundle(bytes.fromhex('69 0e05 00')),field=17).compile()['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command,dict(type='actor.face',args=dict(actor='0'),args_from=dict(angle=['vars','1294']),**{'await':False}))
+
+    def test_active_sound_pan_does_not_restart_or_change_volume(self):
+        command=FieldEventCompiler(bundle(bytes.fromhex('fe63 7f80 0380 00')),field=17).compile()['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command,dict(type='sound.pan',args=dict(channel=3,pan=63/64),**{'await':False}))
+
+    def test_flight_keeps_signed_xyz_and_its_source_deadline(self):
+        edge=FieldEventCompiler(bundle(bytes.fromhex('4d 7efd c405 e0 30fd 1e80 00')),field=17).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        position={effect['path'][-1]:effect['value'] for effect in edge['effects']}
+        self.assertEqual(position,dict(x=-642/64,z=1476/64,y=720/64))
+        self.assertEqual(edge['commands'][0],dict(type='actor.move',args=dict(actor='0',follow_surface=False,max_ticks=30),args_from=dict(destination=['entities','0','destination']),**{'await':True}))
+        dynamic=FieldEventCompiler(bundle(bytes.fromhex('4d 0004 0204 00 0404 1e80 00')),field=17).compile()['flow']['nodes']['pc.0000']['transitions'][0]['effects']
+        self.assertEqual([effect['scale'] for effect in dynamic],[1/64,1/64,-1/64])
+        self.assertEqual([effect['value_path'] for effect in dynamic],[['vars','1024'],['vars','1026'],['vars','1028']])
+
+    def test_two_actor_facing_preserves_the_requested_actor_and_target(self):
+        edge=FieldEventCompiler(bundle(bytes.fromhex('fe17 01 02 00')),field=17).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'][0],dict(type='actor.face_actor',args=dict(actor='1',target='2'),**{'await':False}))
+        self.assertEqual(edge['to'],'pc.0004')
+
     def test_no_push_flag_preserves_walkmesh_for_roaming_npcs(self):
         flow=FieldEventCompiler(bundle(bytes.fromhex('20 0d 80 00')),field=1).compile()['flow']
         args=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args']

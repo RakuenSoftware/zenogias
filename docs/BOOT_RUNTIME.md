@@ -454,10 +454,26 @@ seven-point, nonlethal HP cost. It is not connected around the unfinished
 Mountain Path: that approach still requires its remaining events and battles.
 Kernel HP/EP records persist across scene and world-map travel. Recovery restores
 all eleven character records; field damage selects the current party slots.
+The synthetic value check also executes live item-count queries, stack removal,
+missing-stack behavior and changing item selectors through the native event
+runtime. Mountain event translation supports variable facing, absolute XYZ flight
+with source deadlines, and active sound panning without playback restarts.
+The approach remains gated by its other source commands and normal battles.
 
 ```sh
-.venv/bin/python tests/validate_field_health.py
+.venv/bin/python tests/validate_field_values.py
 godot-dotnet --headless --audio-driver Dummy --path . res://tests/validate_mountain.tscn
+```
+
+The owned-disc enemy sprite check converts the two enemy types used by Mountain
+Path encounters into native idle/walk clips, including shared atlas references
+and authored changes to drawing scale. It prepares and verifies character assets;
+it does not establish playable normal combat or a completed battle arena.
+
+```sh
+.venv/bin/python tests/validate_mountain_enemies.py /path/disc1.bin
+# Render inspection uses the same check on an isolated display:
+gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- env XENO_RENDER_TEST=1 XENO_CAPTURE=/tmp/xeno-enemies.png .venv/bin/python tests/validate_mountain_enemies.py /path/disc1.bin
 ```
 
 The campaign remains incomplete beyond the installed opening/Lahan/world-map

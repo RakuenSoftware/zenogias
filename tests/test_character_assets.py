@@ -37,6 +37,17 @@ class CharacterAssetsTests(unittest.TestCase):
         importer.data,importer.anim,importer.images,importer.frame_count=bytes(data),0,{},10
         return importer
 
+    def test_drawing_scale_is_absolute_and_retained_on_both_frame_encodings(self):
+        importer=self.importer(bytes.fromhex('b5 20 be 03 00 30 b5 10 30 8e'))
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            document=importer.export(folder,[0])
+        self.assertEqual([sample['scale'] for sample in document['animations']['idle.0']],[2,2,1])
+        self.assertEqual([sample['frame'] for sample in document['animations']['idle.0']],[3,3,3])
+        for value in (0,128,255):
+            importer=self.importer(bytes([0xb5,value,0x03,0x8e]))
+            with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'),self.assertRaisesRegex(ValueError,'Nonpositive sprite drawing scale'):
+                importer.export(folder,[0])
+
     def test_packed_frame_wait_and_both_flips_survive_native_conversion(self):
         importer=self.importer(bytes.fromhex('be 03 4e 30 8e'))
         with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):

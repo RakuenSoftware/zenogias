@@ -15,6 +15,7 @@ from .rig_assets import RigAssetImporter
 
 class BattleAssetImporter(RigAssetImporter):
     def rig_importers(self):
+        if (self.field,self.battle)!=(2,1):raise ValueError('Only the verified opening Gear roster is enabled.')
         enemy=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2+1)
         definitions=[('battle-weltall',self.disc.file(self.disc.dirs[41]),self.disc.file(self.disc.dirs[41]+1),(2,))]
         for index,auxiliary in ((0,()),(2,(220,226))):
@@ -44,6 +45,53 @@ class BattleAssetImporter(RigAssetImporter):
             x,y,z=struct.unpack_from('<3h',self.config,0x47c+index*12)
             points.append(dict(x=x/64,y=-y/64,z=z/64))
         return dict(actors=actors,camera_points=points,camera_scale=struct.unpack_from('<h',self.config,0x344)[0]/4096,cinematic_without_damage_display=True)
+
+    def install_enemy_sprites(self,destination,animation_ids=None):
+        """Convert the selected on-foot encounter roster from its original atlases.
+
+        This prepares character assets only. Normal battle rules and arena
+        presentation remain separately gated until their source is translated.
+        """
+        from .character_assets import CharacterAssetImporter
+        destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
+        animation_ids=None if animation_ids is None else tuple(animation_ids)
+        enemy_set=self.configuration[0]
+        data=self.disc.file(self.disc.dirs[13]+enemy_set*2+1)
+        if len(data)<8:raise ValueError('Truncated battle sprite roster.')
+        count,start_page=struct.unpack_from('<2B',data)
+        if not 1<=count<=8 or 8+count*12>len(data):raise ValueError('Invalid battle sprite roster.')
+        vram=np.zeros((512,1024),dtype=np.uint16);origins=[];entries=[];x=start_page*64+320
+        for index in range(count):
+            control,atlas,gear=struct.unpack_from('<2IB',data,8+index*12)
+            if gear:raise ValueError('Mixed Gear/sprite enemy rosters require conversion.')
+            if not 8+count*12<=control<len(data):raise ValueError('Invalid enemy sprite control offset.')
+            if atlas>7:
+                if not 8+count*12<=atlas<=len(data)-4:raise ValueError('Invalid enemy sprite atlas offset.')
+                strips=struct.unpack_from('<I',data,atlas)[0]
+                if not 1<=strips<=16 or atlas+4+strips*4>len(data):raise ValueError('Invalid enemy atlas strip table.')
+                origin=(x,256)
+                for strip in range(strips):
+                    offset=atlas+struct.unpack_from('<I',data,atlas+4+strip*4)[0]
+                    if not atlas+4+strips*4<=offset<=len(data)-4:raise ValueError('Invalid enemy atlas strip offset.')
+                    width,height=struct.unpack_from('<2H',data,offset);left=x+strip*64
+                    if not width or not height or left<0 or left+width>1024 or height>256 or offset+4+width*height*2>len(data):raise ValueError('Enemy atlas strip exceeds its texture page.')
+                    vram[256:256+height,left:left+width]=np.frombuffer(data,dtype='<u2',count=width*height,offset=offset+4).reshape(height,width)
+                origins.append(origin);x+=strips*64
+                if x>704:x=0
+            else:
+                if atlas>=len(origins):raise ValueError('Enemy atlas alias does not reference a loaded page.')
+                origin=origins[atlas]
+            entries.append((control,origin))
+        assets={}
+        for selected in sorted(set(value&127 for value in self.configuration[8:16] if value&127!=127)):
+            if selected>=len(entries):raise ValueError('Encounter enemy exceeds its sprite roster.')
+            if any(value&128 for value in self.configuration[8:16] if value&127==selected):raise ValueError('Gear combatant cannot use an on-foot sprite.')
+            control,origin=entries[selected]
+            character=CharacterAssetImporter(data[control:],vram,origin,motion_hz=60)
+            identifier=f'enemy-{enemy_set}-{selected}'
+            assets.update(character.install(destination,identifier,animation_ids))
+            assets['character.'+identifier]['source']=dict(enemy_set=enemy_set,enemy=selected,roster_sha256=hashlib.sha256(data).hexdigest(),animation_ids=None if animation_ids is None else list(animation_ids))
+        return assets
 
     def install(self,destination):
         """Install native arena/rig resources; event playback is a separate layer."""
@@ -118,7 +166,6 @@ class BattleAssetImporter(RigAssetImporter):
         encounters = unpack(bundle[struct.unpack_from('<I',bundle,0x148)[0]:])
         if not 0<=battle<16 or len(encounters)<512:raise ValueError('Invalid battle configuration.')
         self.configuration = encounters[battle*32:(battle+1)*32]
-        if not self.configuration[1]&32:raise ValueError('This battle is not a scripted event.')
         self.arena = self.configuration[2]
         self.raw_model = disc.file(disc.dirs[15]+4+self.arena*2)
         self.raw_config = disc.file(disc.dirs[15]+5+self.arena*2)
