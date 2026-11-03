@@ -38,6 +38,23 @@ class BattleEffectsTests(unittest.TestCase):
         self.assertEqual(sum(command['type']=='actor.animation' for command in commands),3)
         self.assertFalse(any(command['type'].startswith('compiler.') for command in commands))
 
+    def test_same_instant_literal_styles_coalesce_without_crossing_motion_or_bound_reads(self):
+        compiler=BattleEffectCompiler(None)
+        compiler.world={'effect':dict(requested=0,running=0,completed=0,angle=0)}
+        compiler.roots=['effect']
+        commands=[dict(type='sprite.style',args=dict(actor='1000',color=[1,0,0,1])),
+                  dict(type='sprite.style',args=dict(actor='1000',scale=10)),
+                  dict(type='sprite.style',args=dict(actor='1000',blend='add',color=[1,1,0,1])),
+                  dict(type='actor.motion',args=dict(actor='1000',velocity=[1,0,0])),
+                  dict(type='sprite.style',args=dict(actor='1000',align_velocity=True)),
+                  dict(type='sprite.style',args=dict(actor='1000'),args_from=dict(angle=['battle_effects','effect','angle']))]
+        compiler.catalog=[dict(id='effect',entry='first',enter=[],on_end=[],nodes={'first':dict(transitions=[dict(automatic=True,commands=commands,end='complete')])})]
+        compiler.link_timelines()
+        result=compiler.catalog[0]['nodes']['0']['transitions'][0]['commands']
+        self.assertEqual(len(result),4)
+        self.assertEqual(result[0]['args'],dict(actor='1000',color=[1,1,0,1],scale=10,blend='add'))
+        self.assertEqual(result[1:],commands[3:])
+
     def test_snapshots_exist_only_for_later_overlapping_writes(self):
         for overwrite in (False,True):
             compiler=BattleEffectCompiler(None)

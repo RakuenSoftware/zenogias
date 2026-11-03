@@ -175,7 +175,7 @@ public partial class TitleLoop : Node
                 var interaction = pair.Value.AsGodotDictionary(); var request = world.GetValueOrDefault("requests", new GDictionary()).AsGodotDictionary().GetValueOrDefault(pair.Key, new GDictionary()).AsGodotDictionary();
                 if (request.Count > 0 && request["requested"].AsInt32() == request["completed"].AsInt32() && world["entities"].AsGodotDictionary().GetValueOrDefault(interaction["actor"], new GDictionary()).AsGodotDictionary().GetValueOrDefault("enabled", false).AsBool()) operations.Add(new GDictionary { ["action"] = "field.interact." + pair.Key.AsString() });
             }
-            FieldInteractions.Clear(); eventsStarted = metrics.Count > 0 ? (long)Time.GetTicksUsec() : 0; EventFrameTimings = new() { ["field"] = fieldStarted, ["events"] = eventsStarted }; result = runtime.AdvanceTicks(State, before: operations, background: BackgroundEvents && FieldId >= 0); if (result.GetValueOrDefault("pending", false).AsBool()) { result.Dispose(); return; }
+            FieldInteractions.Clear(); eventsStarted = metrics.Count > 0 ? (long)Time.GetTicksUsec() : 0; EventFrameTimings = new() { ["field"] = fieldStarted, ["events"] = eventsStarted }; result = runtime.AdvanceTicks(State, before: operations, background: BackgroundEvents && FieldId >= 0, copyOnWorker: true); if (result.GetValueOrDefault("pending", false).AsBool()) { result.Dispose(); return; }
         }
         if (!result["ok"].AsBool()) { FieldFailed(result["error"].AsString()); result.Dispose(); return; }
         var previousState = State; State = result["state"].AsGodotDictionary(); previousState.Dispose(); result.Dispose();
@@ -224,6 +224,7 @@ public partial class TitleLoop : Node
         foreach (var value in State["outbox"].AsGodotArray().Duplicate(true))
         {
             var command = value.AsGodotDictionary(); string id = command["id"].AsString(), type = command["type"].AsString(); if (Presented.ContainsKey(id) || type == "wait") continue; Presented[id] = true; var args = command["args"].AsGodotDictionary(); bool blocking = command["await"].AsBool();
+            var diagnostics = Runtime!.Diagnostics; long commandStarted = diagnostics.Count > 0 ? (long)Time.GetTicksUsec() : 0;
             switch (type)
             {
                 case "music.play":
@@ -259,6 +260,11 @@ public partial class TitleLoop : Node
                     if (!IsInstanceValid(FieldView)) { FieldFailed("Unimplemented presentation command: " + type); return; }
                     var result = FieldView!.PresentCommand(command); if (result != Error.Ok) { FieldFailed($"Field {FieldId} command {type} {args}: {result}"); return; }
                     break;
+            }
+            if (diagnostics.Count > 0)
+            {
+                if (!diagnostics.ContainsKey("adapter_command_usec")) diagnostics["adapter_command_usec"] = new GDictionary();
+                var timings = diagnostics["adapter_command_usec"].AsGodotDictionary(); timings[type] = timings.GetValueOrDefault(type, 0).AsInt64() + (long)Time.GetTicksUsec() - commandStarted;
             }
             if (!blocking) acknowledged.Add(id);
         }

@@ -361,7 +361,19 @@ class BattleEffectCompiler:
                 if clock>previous:
                     flow['nodes'][key]=dict(transitions=[dict(automatic=True,commands=[dict(type='wait',args=dict(ticks=clock-previous),**{'await':True})],to=key+'.waiting')])
                     flow['nodes'][key+'.waiting']=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',root]),to=emit)])
-                edge=dict(automatic=True,effects=bucket['effects'],commands=bucket['commands'])
+                # Consecutive literal style writes share one source instant;
+                # only their final combined state can reach the renderer. Keep
+                # motion-derived angles and bound values as ordering barriers.
+                commands=[]
+                for command in bucket['commands']:
+                    plain=command['type']=='sprite.style' and not command.get('args_from') and set(command['args'])<={'actor','blend','color','scale','angle'}
+                    if plain and commands:
+                        prior=commands[-1]
+                        if prior['type']=='sprite.style' and not prior.get('args_from') and set(prior['args'])<={'actor','blend','color','scale','angle'} and prior['args']['actor']==command['args']['actor']:
+                            prior['args'].update(command['args'])
+                            continue
+                    commands.append(command)
+                edge=dict(automatic=True,effects=bucket['effects'],commands=commands)
                 if index+1<len(bins):edge['to']=str(index+1)
                 else:edge['end']='complete'
                 flow['nodes'][emit]=dict(transitions=[edge])

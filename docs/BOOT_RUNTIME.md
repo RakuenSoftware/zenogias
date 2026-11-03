@@ -411,9 +411,17 @@ gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- g
 
 This runs the production asynchronous event pump for twelve seconds and requires
 the 60 Hz battle clock to keep pace without a growing tick backlog. Repeat with
-`--max-fps 60` to check the normal display cadence. At the next source deadline,
+`--max-fps 60` to check the normal display cadence. Add `-- --full` to run
+through the finishing strike and verify its frame-time window; `-- --full
+--profile` also records command timings and presentation counters. At the next source deadline,
 the game adapter consumes the previous worker result before starting the next
 tick; rendering continuations must not stretch animation or motion time.
+Xeno holds the input state graph unchanged while a worker is pending and opts
+into the engine's `copyOnWorker` mode. This leaves transactional copying on the
+worker and avoids a second deep copy on the render thread. The default API still
+detaches input immediately for callers that cannot hold that guarantee.
+Consecutive literal effect-style writes at one source instant coalesce during
+installation; motion-derived angles and bound values preserve their ordering.
 
 The benchmark runs the real renderer and background event pump. Default is the
 village with NPCs and player movement; `--battle` follows the nightmare handoff
