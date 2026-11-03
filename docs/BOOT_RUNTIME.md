@@ -483,6 +483,34 @@ XENO_ARENA_TEST=1 .venv/bin/python tests/validate_mountain_enemies.py /path/disc
 gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- env XENO_ARENA_TEST=1 XENO_RENDER_TEST=1 XENO_CAPTURE=/tmp/xeno-enemies.png .venv/bin/python tests/validate_mountain_enemies.py /path/disc1.bin
 ```
 
+Mountain enemy turn decisions now have an install-time native compiler.
+`BattleAssetImporter.enemy_decisions()` selects the encounter's original turn
+subentries, retains reachable conditional clauses beyond early returns, and
+emits WoL predicates/effects with a selected-turn gate and completed-plan receipt.
+Persistent enemy variables remain separate from the reset 32-entry action plan.
+Target checks use live party rows, mounted state, visibility and status flags;
+random target retries preserve the original low-byte modulo draws and seed.
+Unknown reachable instructions fail conversion. Semantics currently follow
+Noah's enemy-script implementation; this is not a claim that every enemy opcode
+or the whole retail battle system has been independently verified. The zero-mask
+row-count edge reads beyond the eleven source slots in Noah; the graph requires
+an explicit slot11 row from its host. Synthetic cases supply that row, without
+claiming its retail memory value is known.
+
+The isolated decision transaction explicitly uses WoL's existing 1024-transition
+budget: source target retries can exceed the default 128 transitions. This does
+not change the field clock or run enemy decisions every field tick. The owned-disc
+check covers complete plans and RNG states for both mountain enemy types across
+64 seeds and six party-state cases, plus installer catalogue activation. Ordinary
+CI runs synthetic cases without discs. Decisions are not yet wired to playable
+normal combat: ATB, player menus, damage, counter/death routines and presentation
+of the generated action plans remain work for the battle integration.
+
+```sh
+.venv/bin/python tests/validate_enemy_decisions.py
+.venv/bin/python tests/validate_enemy_decisions.py --owned-disc
+```
+
 The campaign remains incomplete beyond the installed opening/Lahan/world-map
 milestone. Mountain Path events and battles, remaining village interactions and
 later progression still require chronological implementation and verification.

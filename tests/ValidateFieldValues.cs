@@ -16,11 +16,11 @@ public partial class ValidateFieldValues : Node
             var cases = Json.ParseString(FileAccess.GetFileAsString(path)).AsGodotArray();
             foreach (var value in cases)
             {
-                var test = value.AsGodotDictionary(); var runtime = new WorldEventRuntime(test["catalog"].AsGodotArray(), new() { ["field.test"] = new GDictionary() });
+                var test = value.AsGodotDictionary(); var runtime = new WorldEventRuntime(test["catalog"].AsGodotArray(), new() { ["field.test"] = new GDictionary() }, configuration: test.GetValueOrDefault("configuration", new GDictionary()).AsGodotDictionary());
                 if (runtime.Errors.Count > 0) throw new InvalidOperationException(string.Join("; ", runtime.Errors));
                 var initial = runtime.InitialState(test["world"].AsGodotDictionary()); string unchanged = Json.Stringify(initial);
                 var result = runtime.Dispatch(initial, "field.test");
-                if (!result["ok"].AsBool()) throw new InvalidOperationException(result["error"].AsString());
+                if (!result["ok"].AsBool()) throw new InvalidOperationException(test["name"].AsString() + ": " + result["error"].AsString());
                 var world=result["state"].AsGodotDictionary()["world"].AsGodotDictionary();
                 foreach (var assertion in test["expected"].AsGodotArray())
                 {

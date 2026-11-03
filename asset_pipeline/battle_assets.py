@@ -46,6 +46,31 @@ class BattleAssetImporter(RigAssetImporter):
             points.append(dict(x=x/64,y=-y/64,z=z/64))
         return dict(actors=actors,camera_points=points,camera_scale=struct.unpack_from('<h',self.config,0x344)[0]/4096,cinematic_without_damage_display=True)
 
+    def enemy_decisions(self):
+        """Convert this encounter's enemy turn routines, gated by live turn slot.
+
+        The battle host supplies battle_slots (live rows/status/visibility),
+        dispatches a selected turn, then consumes contexts when ready_slot is
+        published. This installs decisions, not damage or a battle scheduler.
+        """
+        from .battle_enemy import BattleEnemyCompiler
+        source=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2)
+        catalog=[];enemies={}
+        for index,value in enumerate(self.configuration[8:16]):
+            enemy_type=value&127
+            if enemy_type==127:continue
+            if value&128:raise ValueError('Gear enemy decisions require verified battle state.')
+            slot=index+3
+            flow=BattleEnemyCompiler.from_enemy_set(source,enemy_type,slot).compile()
+            flow.update(repeatable=True,when=dict(path=['battle_ai','turn_slot'],value=slot),
+                        on_end=[dict(op='set',path=['battle_ai','turn_slot'],value=-1),
+                                dict(op='set',path=['battle_ai','ready_slot'],value=slot)])
+            catalog.append(flow)
+            enemies[str(slot)]=dict(bytes={str(i):0 for i in range(16)},words={str(i):0 for i in range(8)})
+        return dict(catalog=catalog,initial_world=dict(battle_ai=dict(turn_slot=-1,ready_slot=-1,enemies=enemies)),
+                    configuration=dict(transition_budget=1024),
+                    source=dict(enemy_set=self.configuration[0],sha256=hashlib.sha256(source).hexdigest()))
+
     def install_party_sprites(self,destination,party,animation_ids=None,*,battle_attack_voice_enabled=None):
         """Install source-mapped human battle sprites, including directory file1."""
         from .character_assets import CharacterAssetImporter

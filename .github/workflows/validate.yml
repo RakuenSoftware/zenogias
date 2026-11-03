@@ -65,3 +65,6 @@ jobs:
       - name: Check translated HP/EP and inventory events without retail content
         if: steps.engine.outputs.available == 'true'
         run: GODOT_BIN="$GODOT_DOTNET" python tests/validate_field_values.py
+      - name: Check translated enemy decision events without retail content
+        if: steps.engine.outputs.available == 'true'
+        run: GODOT_BIN="$GODOT_DOTNET" python tests/validate_enemy_decisions.py
