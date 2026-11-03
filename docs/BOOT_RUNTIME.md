@@ -373,3 +373,10 @@ load the event worker can still exceed its source-tick budget; a roughly 60 FPS
 renderer does not guarantee a real-time logical clock. Further event CPU work is
 tracked separately from the completed C# language migration and functional route
 checks.
+
+GitHub Actions always runs the offline conversion contracts. A workflow token
+for Xeno cannot read the private engine repository. Configure the optional
+`WOL_ENGINE_READ_TOKEN` Actions secret with read access to `RakuenSoftware/wol-engine`
+to enable the pinned native/C# build and source-clock checks in Xeno CI. Without
+that credential, those steps are visibly skipped and the job summary states why;
+the shared engine still has its own independent managed/native CI.
