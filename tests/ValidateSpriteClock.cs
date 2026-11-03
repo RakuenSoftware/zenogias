@@ -1,0 +1,52 @@
+using Godot;
+using System;
+using Wol.Engine.Events;
+using Wol.Engine.World;
+using GArray = Godot.Collections.Array;
+using GDictionary = Godot.Collections.Dictionary;
+
+namespace Xeno.Tests;
+
+public partial class ValidateSpriteClock : Node
+{
+    public override void _Ready()
+    {
+        try
+        {
+            GetNode<TitleLoop>("/root/TitleLoop").Paused = true;
+            string path = ""; foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--program=")) path = arg[10..];
+            var program = Json.ParseString(FileAccess.GetFileAsString(path)).AsGodotDictionary();
+            var field = new FieldScene(); AddChild(field); field.SetPhysicsProcess(false);
+            if (field.LoadField(new() { ["schema"] = 1, ["presentation_hz"] = 60, ["models"] = new GArray(), ["walkmeshes"] = new GArray(), ["objects"] = program["actors"] }, new()) != Error.Ok) throw new InvalidOperationException("Synthetic sprite scene failed to load.");
+            using var pixels = Image.CreateEmpty(2, 2, false, Image.Format.Rgba8); pixels.Fill(Colors.White); using var texture = ImageTexture.CreateFromImage(pixels);
+            var definition = Json.ParseString("""{"schema":1,"pixel_size":0.015625,"frames":{"0":{"size":[2,2],"offset":[0,0]}},"animations":{}}""").AsGodotDictionary();
+            for (int direction = 0; direction < 5; direction++) definition["animations"].AsGodotDictionary()["idle." + direction] = Json.ParseString("""[{"frame":0,"ticks":1}]""");
+            foreach (string actor in field.Actors.Keys) if (field.SetCharacter(actor, definition, new() { ["0"] = texture }) != Error.Ok) throw new InvalidOperationException("Synthetic sprite binding failed.");
+            var actions = Json.ParseString("""{"test.tick":{"effects":[{"op":"copy","path":["presentation","actor_tick"],"scope":"facts","value_path":["actor_tick"]}]}}""").AsGodotDictionary();
+            var runtime = new WorldEventRuntime(program["catalog"].AsGodotArray(), actions, configuration: new() { ["transition_budget"] = 1024 });
+            if (runtime.Errors.Count > 0) throw new InvalidOperationException(string.Join("; ", runtime.Errors));
+            var state = runtime.InitialState(program["world"].AsGodotDictionary());
+            float orbit = field.OrbitHeading;
+            field.PresentCommand(new() { ["type"] = "camera.orbit_by", ["args"] = new GDictionary { ["radians"] = .8, ["ticks"] = 8 } });
+            int[] clocks = { 0, 1, 2, 3, 3, 3, 4, 5, 6 }, distance = { 0, 0, 1, 2, 2, 2, 3, 5, 7 };
+            for (int tick = 0; tick < clocks.Length; tick++)
+            {
+                if (tick > 0) field.AdvancePresentation();
+                var result = runtime.Dispatch(state, "test.tick", new() { ["actor_tick"] = field.ActorPresentationTick });
+                if (!result["ok"].AsBool()) throw new InvalidOperationException(result["error"].AsString()); state = result["state"].AsGodotDictionary();
+                for (int commandIndex = 0; commandIndex < 1024 && state["outbox"].AsGodotArray().Count > 0; commandIndex++)
+                {
+                    var command = state["outbox"].AsGodotArray()[0].AsGodotDictionary();
+                    var error = field.PresentCommand(command); if (error != Error.Ok) throw new InvalidOperationException(command["type"] + ": " + error);
+                    result = runtime.CompleteCommand(state, command["id"].AsString());
+                    if (!result["ok"].AsBool()) throw new InvalidOperationException(result["error"].AsString()); state = result["state"].AsGodotDictionary();
+                }
+                if (state["outbox"].AsGodotArray().Count > 0 || field.ActorPresentationTick != clocks[tick] || !Mathf.IsEqualApprox(field.Actors["1000"].Position.X, distance[tick] / 512f)) throw new InvalidOperationException($"Sprite clock diverged at tick{tick}: clock={field.ActorPresentationTick}, position={field.Actors["1000"].Position}.");
+            }
+            var world = state["world"].AsGodotDictionary();
+            if (world["battle_effects"].AsGodotDictionary()["effect"].AsGodotDictionary()["completed"].AsInt32() != 1 || world["presentation"].AsGodotDictionary()["effects_active"].AsInt32() != 0 || !Mathf.IsEqualApprox(field.OrbitHeading, orbit + .8f)) throw new InvalidOperationException("Sprite pause lost completion or camera timing.");
+            field.Free(); GD.Print("XENO_SPRITE_CLOCK_PASS native_events=1 shared_actor_clock=1 concurrent_motion=1 camera_continues=1 exact_resume=1"); GetTree().Quit();
+        }
+        catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
+    }
+}

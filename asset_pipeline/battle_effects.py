@@ -17,9 +17,10 @@ from .character_assets import CharacterAssetImporter
 
 
 class BattleEffectCompiler:
-    def __init__(self,disc,geometry=None):
+    def __init__(self,disc,geometry=None,*,clock_path=None):
         self.disc=disc
         self.geometry=geometry or {}
+        self.clock_path=list(clock_path) if clock_path is not None else None
         self.sources={}
         self.sprites={}
         self.actors=[]
@@ -188,8 +189,10 @@ class BattleEffectCompiler:
                 else:pc+=2
             elif op==0xa7:
                 delay=data[pc];pc+=1
-                if delay&128:raise ValueError('Untranslated battle effect global cadence.')
-                emit(ticks=delay+2)
+                if delay&128:
+                    if self.clock_path is None:raise ValueError('Untranslated battle effect global cadence.')
+                    emit([dict(type='presentation.pause',args=dict(domain='actors',ticks=(delay&127)+1))],ticks=1)
+                else:emit(ticks=delay+2)
             elif op==0xb8:
                 if data[pc]!=1 or calls:raise ValueError('Untranslated battle effect local allocation.')
                 state['local_allocated']=True;pc+=1
@@ -241,7 +244,7 @@ class BattleEffectCompiler:
                 emit([dict(type='sound.play',args=parameters)])
             elif op==0xbc:
                 kind=data[pc];pc+=1
-                if kind!=0x94:raise ValueError('Untranslated battle effect target attachment.')
+                if kind!=0x94:raise ValueError(f'Untranslated battle effect target attachment {kind:#x} at {start:#x}.')
                 target=context['context']['target']
                 if target not in self.geometry:raise ValueError('Battle effect target dimensions were not supplied.')
                 half=int(self.geometry[target]['height']*64)//2
@@ -313,7 +316,7 @@ class BattleEffectCompiler:
                 offset=pc+struct.unpack_from('<h',data,pc)[0];pc+=2
                 red,green,blue,ticks,mode_value=data[offset:offset+5]
                 if mode_value not in (1,2,3,4):raise ValueError('Untranslated battle effect fader.')
-                emit([dict(type='screen.color_effect',args=dict(blend={1:'mix',2:'add',3:'subtract',4:'add'}[mode_value],color=[value/255*(0.25 if mode_value==4 else 1) for value in (red,green,blue)],opacity=0.5 if mode_value==1 else 1.0,ticks=max(1,ticks>>1)))])
+                emit([dict(type='screen.color_effect',args=dict(blend={1:'mix',2:'add',3:'subtract',4:'add'}[mode_value],color=[value/255*(0.25 if mode_value==4 else 1) for value in (red,green,blue)],opacity=0.5 if mode_value==1 else 1.0,ticks=max(1,ticks>>1),clock='actors' if self.clock_path is not None else 'presentation'))])
             else:raise ValueError(f'Untranslated battle effect opcode {op:02x} at {start:#x}.')
         else:raise ValueError('Unbounded battle effect program.')
         nodes[str(step)]=dict(transitions=[dict(automatic=True,end='complete')])
@@ -416,13 +419,20 @@ class BattleEffectCompiler:
             # The root counter is retired at its authored end above, while
             # this combined program waits for the last remaining child.
             flow['on_end']=[]
+            if self.clock_path is not None:
+                self.world[root].update(clock_start=0,deadline=0)
+                flow['enter'].append(dict(op='copy',path=['battle_effects',root,'clock_start'],value_path=self.clock_path))
             previous=0
             for index,(clock,bucket) in enumerate(sorted(bins.items())):
                 key=str(index)
                 emit=key+'.emit' if clock>previous else key
                 if clock>previous:
-                    flow['nodes'][key]=dict(transitions=[dict(automatic=True,commands=[dict(type='wait',args=dict(ticks=clock-previous),**{'await':True})],to=key+'.waiting')])
-                    flow['nodes'][key+'.waiting']=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',root]),to=emit)])
+                    if self.clock_path is not None:
+                        flow['nodes'][key]=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=['battle_effects',root,'deadline'],value_path=['battle_effects',root,'clock_start'],offset=clock)],to=key+'.waiting')])
+                        flow['nodes'][key+'.waiting']=dict(transitions=[dict(automatic=True,when=dict(path=self.clock_path,op='gte',value_path=['battle_effects',root,'deadline']),to=emit)])
+                    else:
+                        flow['nodes'][key]=dict(transitions=[dict(automatic=True,commands=[dict(type='wait',args=dict(ticks=clock-previous),**{'await':True})],to=key+'.waiting')])
+                        flow['nodes'][key+'.waiting']=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',root]),to=emit)])
                 # Consecutive literal style writes share one source instant;
                 # only their final combined state can reach the renderer. Keep
                 # motion-derived angles and bound values as ordering barriers.

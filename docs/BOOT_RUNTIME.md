@@ -703,10 +703,14 @@ literal locals retain CC/DF addressing across calls; unsupported stack-local
 allocation within a subroutine remains a conversion error. Source B9/B0 sounds
 use a native channel pool, while E8/4F retains a separate primary channel.
 The F8 result branch groups damage kinds 4 and 7, as the retail handler does;
-the linker must supply an explicit result variant. Global sprite-queue delays
-remain gated until their effect on concurrent playback is translated. The real
+the linker must supply an explicit result variant. Converted global sprite-queue
+delays use the shared actor presentation clock. Native timeline predicates hold
+all event offsets while that clock pauses; actor motion and animation pause with
+it, while the camera continues. The scene adapter publishes the shared actor tick
+as a fact. The real
 opening route is checked headlessly and on an isolated rendered display.
 
 ```sh
 .venv/bin/python tests/validate_effect_movement.py --executable=/path/to/owned/SLUS_006.64
+.venv/bin/python tests/validate_sprite_clock.py
 ```
