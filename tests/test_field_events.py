@@ -83,6 +83,12 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(edge['commands'][0],dict(type='actor.face_actor',args=dict(actor='1',target='2'),**{'await':False}))
         self.assertEqual(edge['to'],'pc.0004')
 
+    def test_current_actor_id_is_not_decoded_as_a_character_selector(self):
+        script=bytearray(0x84+256*64);struct.pack_into('<I',script,0x80,256)
+        script.extend(bytes.fromhex('6f fb 00'))
+        command=FieldEventCompiler(bytes(script),field=17,actor=255).compile()['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command['args'],dict(actor='255',target='255'))
+
     def test_no_push_flag_preserves_walkmesh_for_roaming_npcs(self):
         flow=FieldEventCompiler(bundle(bytes.fromhex('20 0d 80 00')),field=1).compile()['flow']
         args=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args']

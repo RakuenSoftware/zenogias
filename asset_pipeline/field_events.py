@@ -370,9 +370,11 @@ class FieldEventCompiler:
                 command('actor.stop',dict(actor=str(actor)))
             elif op == 0x6f or (op==0xfe and ex==0x17):
                 length = 2 if op==0x6f else 4
-                actor = self.actor if op==0x6f else self.code[pc+2]
+                actor = self.actor
+                if op!=0x6f:
+                    actor = self.code[pc+2]
+                    actor = self.actor if actor==0xfb else 1 if actor==0xff else actor
                 target = self.code[pc+1 if op==0x6f else pc+3]
-                actor = self.actor if actor==0xfb else 1 if actor==0xff else actor
                 target = self.actor if target==0xfb else 1 if target==0xff else target
                 command('actor.face_actor',dict(actor=str(actor),target=str(target)))
             elif op in (0x4a,0x4b,0x4d):
