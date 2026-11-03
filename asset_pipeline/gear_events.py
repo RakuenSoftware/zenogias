@@ -285,7 +285,7 @@ class GearEventCompiler:
                 name,_ = pose(frame,True)
                 wait_ticks = ticks*sample_ticks
                 wait_looping=False
-                commands.append(dict(type='rig.animation',args=dict(actor=self.actor,clips=[name],loop=True,blend_ticks=wait_ticks)))
+                commands.append(dict(type='rig.animation',args=dict(actor=self.actor,clips=[name],loop=True,blend_ticks=wait_ticks,pose_transition=True,rotation_order='xyz')))
                 effects.append(dict(op='set',path=['rig_resources',self.actor,'wait_mode'],value='blend'))
                 if geometry:commands.append(dict(type='compiler.gear_timeline_stop',args=dict(actor=self.actor)))
             elif op==0x21:

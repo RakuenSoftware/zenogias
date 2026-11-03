@@ -17,8 +17,8 @@ class FieldEventCompiler:
         if len(script) < 0x84:
             raise ValueError('Truncated field script header.')
         self.actors = struct.unpack_from('<I', script, 0x80)[0]
-        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 14, 13, 1, 10, 11) or (field == 490 and self.actors != 1):
-            raise ValueError('Only verified intro/Lahan fields are currently enabled.')
+        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 14, 13, 1, 10, 11, 16) or (field == 490 and self.actors != 1):
+            raise ValueError('Only verified opening, Lahan and mountain-interior fields are currently enabled.')
         self.code = script[0x84 + self.actors * 0x40:]
         self.actor, self.slot = actor, slot
         self.title = field == 490
@@ -69,9 +69,9 @@ class FieldEventCompiler:
                     raise ValueError(f'Unaligned field variable at {pc:#x}')
                 self.variables.setdefault(str(value), 0)
                 return ['vars', str(value)]
-            def command(kind, args=None, blocking=False):
+            def command(kind, args=None, blocking=False, bindings=None):
                 nonlocal wait
-                commands.append(dict(type=kind, args=args or {}, **{'await': blocking}))
+                commands.append(dict(type=kind, args=args or {}, **({'args_from':bindings} if bindings else {}), **{'await': blocking}))
                 wait = blocking
             if op == 0x00:
                 length = 1
@@ -185,6 +185,17 @@ class FieldEventCompiler:
                 length = 1
                 command('actor.stop', dict(actor=str(self.actor)))
                 command('wait', dict(ticks=1), True)
+            elif op in (0xd7,0xd9):
+                # Source swivel is absolute and composes with the authored
+                # model matrix; it does not move the actor or its collision.
+                length = 3
+                operand = self.word(pc+1)
+                args = dict(actor=str(self.actor),axis='x' if op==0xd7 else 'z')
+                if operand&0x8000:command('actor.model_rotation',dict(**args,radians=(operand&0x7fff)*-math.tau/4096))
+                else:
+                    path=['entities',str(self.actor),'model_rotation']
+                    effects.append(dict(op='copy',path=path,value_path=variable(operand),scale=-math.tau/4096))
+                    command('actor.model_rotation',args,bindings=dict(radians=path))
             elif op in (0xbe, 0xbf, 0xc0, 0xc1, 0xc2):
                 length = 3
                 args = dict(actor=str(self.actor),axis={0xbe:'x',0xbf:'y',0xc0:'y',0xc1:'z',0xc2:'z'}[op])
@@ -272,26 +283,34 @@ class FieldEventCompiler:
                 command('screen.color_effect',dict(blend={0:'mix',1:'add',2:'subtract',3:'add'}[mode],color=[immediate(i)/255*(0.25 if mode==3 else 1) for i in (3,5,7)],opacity=0.5 if mode==0 else 1.0,ticks=immediate(9)))
             elif op == 0x16 or (op==0xfe and ex==0x21):
                 length = 3 if op==0x16 else 4
-                character = immediate(1 if op==0x16 else 2)
-                if character > 10:raise ValueError(f'Unresolved party character selector at {pc:#x}')
-                # PC initialization terminates absent characters' scripts. It
-                # must not spawn every party placeholder in an opening scene.
+                operand = self.word(pc+(1 if op==0x16 else 2))
+                character = operand&0x7fff if operand&0x8000 else None
+                selected = None if character is not None else variable(operand)
+                if character in (0xfd,0xfe,0xff):
+                    if self.party is None:raise ValueError('Party character selector requires a verified party context.')
+                    slot = character-0xfd
+                    character = self.party[slot] if slot<len(self.party) else 255
+                if character is not None and character not in (*range(11),255):raise ValueError(f'Unresolved party character selector at {pc:#x}')
+                # Absent party members terminate their actor's initialization.
+                # Variable selectors are read when this native flow executes.
                 source = dict(field=self.field, actor=self.actor, pc=pc, callers=list(stack), bytes=self.code[pc:pc + length].hex())
+                membership = dict(path=['party'],op='contains',**(dict(value=character) if selected is None else dict(value_path=selected)))
+                bind = dict(type='actor.character',args=dict(actor=str(self.actor),**(dict(asset=character) if selected is None else {})),**(dict(args_from=dict(asset=selected)) if selected is not None else {}))
                 self.nodes[key] = dict(transitions=[
-                    dict(automatic=True, when=dict(path=['party'], op='contains', value=character),
+                    dict(automatic=True, when=membership,
                          effects=[dict(op='set',path=['entities',str(self.actor),'enabled'],value=True)],
-                         commands=[dict(type='actor.character',args=dict(actor=str(self.actor),asset=character))],
-                         to=self.node_name(pc + length, stack), source=source),
+                         commands=[bind],to=self.node_name(pc + length, stack), source=source),
                     dict(automatic=True, effects=[dict(op='set',path=['entities',str(self.actor),'enabled'],value=False)],
                          commands=[dict(type='actor.visible',args=dict(actor=str(self.actor),visible=False))],
                          end='absent_party', source=source)])
-                if self.party is not None and character not in self.party:
+                if character is not None and self.party is not None and character not in self.party:
                     self.nodes[key]['transitions'] = [self.nodes[key]['transitions'][1]]
                 else:queue.append((pc + length, stack))
                 continue
             elif op == 0x0b:
                 length = 3
-                command('actor.sprite', dict(actor=str(self.actor), asset=immediate(1)))
+                value = self.word(pc+1)
+                command('actor.sprite',dict(actor=str(self.actor),**(dict(asset=value&0x7fff) if value&0x8000 else {})),bindings=None if value&0x8000 else dict(asset=variable(value)))
             elif op == 0x93:
                 length = 3
                 command('actor.rig', dict(actor=str(self.actor), asset=immediate(1)))
@@ -361,7 +380,7 @@ class FieldEventCompiler:
                 for axis,offset,mask in [('x',1,0x80),('z',3,0x40)]:
                     if flags & mask:set_value(destination+[axis],struct.unpack_from('<h',self.code,pc+offset)[0]/64)
                     else:effects.append(dict(op='copy',path=destination+[axis],value_path=variable(self.word(pc+offset)),scale=1/64))
-                commands.append(dict(type='actor.move',args=dict(actor=str(self.actor)),args_from=dict(destination=destination),**{'await':True}))
+                commands.append(dict(type='actor.move',args=dict(actor=str(self.actor),follow_surface=True),args_from=dict(destination=destination),**{'await':True}))
                 if op==0x4b:commands[-1]['args']['max_ticks'] = immediate(6)
                 wait = True
             elif op in (0x14,0x15):
@@ -394,10 +413,10 @@ class FieldEventCompiler:
             elif op == 0xa2:
                 length = 2
                 command('camera.wait',dict(components=[name for bit,name in [(1,'scale'),(8,'pitch'),(16,'focal')] if self.code[pc+1]&bit]),True)
-            elif op in (0x38,0x39,0x3a,0x3b,0x3f,0x40,0x41,0x42):
+            elif op in (0x38,0x39,0x3a,0x3b,0x3f,0x40,0x41,0x42,0xde):
                 length = 5 if op in (0x41,0x42) else 6
                 dest = self.word(pc+1)
-                effect = dict(op='math',path=variable(dest),operator={0x38:'add',0x39:'sub',0x3a:'set_bit',0x3b:'clear_bit',0x3f:'bit_or',0x40:'bit_xor',0x41:'shift_left',0x42:'shift_right'}[op],bits=16,signed=not bool(self.source[dest//16] & (1<<((dest//2)%8))))
+                effect = dict(op='math',path=variable(dest),operator={0x38:'add',0x39:'sub',0x3a:'set_bit',0x3b:'clear_bit',0x3f:'bit_or',0x40:'bit_xor',0x41:'shift_left',0x42:'shift_right',0xde:'mul'}[op],bits=16,signed=not bool(self.source[dest//16] & (1<<((dest//2)%8))))
                 if op in (0x41,0x42) and self.word(pc+3)&0x8000:effect['value']=immediate(3)
                 elif op not in (0x41,0x42) and self.code[pc+5]&0x40:effect['value']=struct.unpack_from('<h',self.code,pc+3)[0]
                 else:effect['value_path']=variable(self.word(pc+3))
@@ -718,13 +737,17 @@ class FieldEventCompiler:
             elif op == 0xfe and ex in (0x0d, 0x0e, 0x54, 0x8e):
                 length = {0x0d: 4, 0x0e: 6, 0x54: 2, 0x8e: 6}[ex]
                 if ex == 0x0d:
-                    portrait = immediate(2)
+                    operand = self.word(pc+2)
+                    if not operand&0x8000:
+                        command('dialogue.portrait',dict(actor=str(self.actor)),bindings=dict(character=variable(operand)))
+                        portrait = None
+                    else:portrait = operand&0x7fff
                     if portrait==0xfc:portrait=-1
                     elif portrait in (0xfd,0xfe,0xff):
                         slot=portrait-0xfd
                         if self.party is None:raise ValueError('Party portrait requires a verified party context.')
                         portrait=self.party[slot] if slot<len(self.party) else -1
-                    command('dialogue.portrait', dict(actor=str(self.actor), **(dict(clear=True) if portrait<0 else dict(character=portrait))))
+                    if portrait is not None:command('dialogue.portrait', dict(actor=str(self.actor), **(dict(clear=True) if portrait<0 else dict(character=portrait))))
                 elif ex == 0x0e:
                     command('music.fade', dict(volume=immediate(2) / 127, ticks=immediate(4)))
                 elif ex == 0x54:
@@ -977,7 +1000,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
         triggers.append(points)
     actor_count = struct.unpack_from('<I', script, 0x80)[0]
     catalog, errors, variables, requests = [], [], {}, {}
-    pending = [(actor,slot) for slot in (range(4) if field in (1,10,11,13,14) else range(2)) for actor in range(actor_count)] if reachable_only else [(actor,slot) for slot in range(32) for actor in range(actor_count)]
+    pending = [(actor,slot) for slot in (range(4) if field not in (490,4,2) else range(2)) for actor in range(actor_count)] if reachable_only else [(actor,slot) for slot in range(32) for actor in range(actor_count)]
     visited = set()
     while pending:
             actor,slot = pending.pop(0)
@@ -1075,6 +1098,6 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                     path = effect.get('path',[])
                     if len(path)==2 and path[0]=='inventory':inventory.setdefault(str(path[1]),0)
     return dict(schema=1,presentation_hz=30,catalog=catalog,actions=actions,interactions=interactions,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
-                world=dict(initialized_count=0,request_order=0,random_seed=0,vars={**variables,**({'0':initial_progress} if initial_progress is not None else {})}, party=party, available_party=initial['available_party'],party_restoration=dict(hp=True,ep=True), mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
+                world=dict(initialized_count=0,request_order=0,random_seed=0,vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party, available_party=initial['available_party'],party_restoration=dict(hp=True,ep=True), mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0)),
                 source=dict(field=field, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest()), errors=errors)

@@ -191,7 +191,9 @@ public partial class XenogearsAssets : Node
     {
         string key = "rig." + (id.VariantType is Variant.Type.Int or Variant.Type.Float ? id.AsInt32().ToString() : id.AsString()); string path = ResolvedAssets.GetValueOrDefault(key, "").AsString(), definitionPath = ResolvedAssets.GetValueOrDefault(key + ".definition", "").AsString(); if (path == "" || definitionPath == "") return new();
         var parsed = Json.ParseString(FileAccess.GetFileAsString(definitionPath)); if (parsed.VariantType != Variant.Type.Dictionary) return new(); var definition = parsed.AsGodotDictionary(); if (definition.GetValueOrDefault("schema").AsInt32() != 1) return new();
-        using var document = new GltfDocument(); using var gltf = new GltfState(); if (document.AppendFromBuffer(FileAccess.GetFileAsBytes(path), "", gltf) != Error.Ok) return new(); var scene = document.GenerateScene(gltf); if (scene == null) return new(); var textures = new GDictionary();
+        using var document = new GltfDocument(); using var gltf = new GltfState(); if (document.AppendFromBuffer(FileAccess.GetFileAsBytes(path), "", gltf) != Error.Ok) return new(); // Complete source clips include constant joint channels: removing them
+        // lets previous attack poses leak into later holds and blends.
+        var scene = document.GenerateScene(gltf, 30, false, false); if (scene == null) return new(); var textures = new GDictionary();
         foreach (var pair in definition.GetValueOrDefault("materials", new GDictionary()).AsGodotDictionary())
         {
             string texturePath = ResolvedAssets.GetValueOrDefault(pair.Value, "").AsString(); using var image = new Image(); if (texturePath == "" || image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok) { scene.Free(); return new(); }

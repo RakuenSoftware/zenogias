@@ -1,5 +1,6 @@
 """Compiler contracts use synthetic source instructions; retail integration is local."""
 import struct
+import math
 import unittest
 from asset_pipeline.field_events import FieldEventCompiler
 
@@ -21,6 +22,31 @@ class FieldEventsTests(unittest.TestCase):
     def test_interaction_point_uses_the_original_model_right_axis(self):
         flow=FieldEventCompiler(bundle(bytes.fromhex('46 00')),field=1).compile()['flow']
         self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args'],dict(actor='0',distance=0.5625,direction=[1,0,0]))
+
+    def test_variable_character_selection_is_bound_at_execution(self):
+        flow=FieldEventCompiler(bundle(bytes.fromhex('16 3e 00 00')),field=14,party=[0]).compile()['flow']
+        present,absent=flow['nodes']['pc.0000']['transitions']
+        self.assertEqual(present['when'],dict(path=['party'],op='contains',value_path=['vars','62']))
+        self.assertEqual(present['commands'][0],dict(type='actor.character',args=dict(actor='0'),args_from=dict(asset=['vars','62'])))
+        self.assertEqual(absent['end'],'absent_party')
+        self.assertIn('pc.0003',flow['nodes'])
+
+    def test_variable_sprites_and_portraits_do_not_bake_in_the_initial_variable(self):
+        flow=FieldEventCompiler(bundle(bytes.fromhex('0b 06 04 fe 0d 3e 00 00')),field=14).compile()['flow']
+        sprite=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        portrait=flow['nodes']['pc.0003']['transitions'][0]['commands'][0]
+        self.assertEqual(sprite['args_from'],dict(asset=['vars','1030']))
+        self.assertNotIn('asset',sprite['args'])
+        self.assertEqual(portrait['args_from'],dict(character=['vars','62']))
+
+    def test_model_swivel_uses_signed_source_axis_and_absolute_visual_command(self):
+        flow=FieldEventCompiler(bundle(bytes.fromhex('d9 08 04 d7 00 84 00')),field=14).compile()['flow']
+        edge=flow['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['effects'][0],dict(op='copy',path=['entities','0','model_rotation'],value_path=['vars','1032'],scale=-math.tau/4096))
+        self.assertEqual(edge['commands'][0]['type'],'actor.model_rotation')
+        self.assertEqual(edge['commands'][0]['args_from'],dict(radians=['entities','0','model_rotation']))
+        command=flow['nodes']['pc.0003']['transitions'][0]['commands'][0]
+        self.assertEqual(command['args'],dict(actor='0',axis='x',radians=-math.pi/2))
 
     def test_world_rotation_uses_the_source_compass_without_a_quarter_turn(self):
         for heading in range(8):

@@ -22,6 +22,20 @@ class FieldAssetTests(unittest.TestCase):
             self.assertEqual((groups[1]['blend'],groups[1]['opacity']),(blend,opacity))
             self.assertEqual(groups[1]['colors'][0],[gain,gain,gain,1])
 
+    def test_thin_rails_keep_single_faces_and_cull_coplanar_back_faces(self):
+        data=bytearray(0xd0)
+        struct.pack_into('<I',data,0,1)
+        struct.pack_into('<4H4I',data,0x10,0,4,3,1,0x50,0x50,0x80,0xb0)
+        for i,point in enumerate([(0,0,0),(64,0,0),(0,64,0),(64,64,0)]):struct.pack_into('<3h',data,0x50+i*8,*point)
+        struct.pack_into('<BBH12H',data,0x80,0,0,3,0,1,2,0,0,2,1,0,1,3,2,0)
+        struct.pack_into('<3I',data,0xb0,0x20ffffff,0x200000ff,0x20ffffff)
+        importer=FieldAssetImporter.__new__(FieldAssetImporter)
+        original=importer.model(data)['blocks'][0]['groups'][0]
+        groups=importer.model(data,double_sided=True)['blocks'][0]['groups']
+        self.assertEqual({g['cull']:len(g['vertices']) for g in groups},{'none':3,'front':6})
+        for key in ('vertices','normals','uv','colors'):
+            self.assertCountEqual([tuple(v) for g in groups for v in g[key]],[tuple(v) for v in original[key]])
+
     def test_flat_and_authored_smooth_normals_survive_model_conversion(self):
         data=bytearray(0xc0)
         struct.pack_into('<I',data,0,1)

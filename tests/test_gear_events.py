@@ -36,7 +36,7 @@ class GearEventsTests(unittest.TestCase):
     def test_pose_blend_and_wait_use_the_native_animation_barrier(self):
         program = self.compiler(bytes.fromhex('13 00 00 00 00 04 21 00 02 00')).compile()
         nodes = program['catalog'][0]['nodes']
-        self.assertEqual(nodes['pc.0000']['transitions'][0]['commands'],[dict(type='rig.animation',args=dict(actor='4',clips=['frame_0'],loop=True,blend_ticks=8))])
+        self.assertEqual(nodes['pc.0000']['transitions'][0]['commands'],[dict(type='rig.animation',args=dict(actor='4',clips=['frame_0'],loop=True,blend_ticks=8,pose_transition=True,rotation_order='xyz'))])
         self.assertEqual(nodes['pc.0006']['transitions'][0]['commands'],[dict(type='rig.wait',args=dict(actor='4'),args_from=dict(mode=['rig_resources','4','wait_mode']),**{'await':True})])
         self.assertEqual(nodes['pc.0006.waiting']['transitions'][0]['action'],'event.complete')
 

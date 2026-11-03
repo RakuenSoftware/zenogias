@@ -187,7 +187,7 @@ class FieldAssetImporter:
         self.textures[key] = image
         return key
 
-    def model(self, data):
+    def model(self, data, *, double_sided=False):
         blocks = []
         count = struct.unpack_from('<I', data)[0]
         for index in range(count):
@@ -268,7 +268,29 @@ class FieldAssetImporter:
                     for shape,values in enumerate(morphs):group['morphs'][shape].append(values[indices[corner]])
             if parsed != primitives_count:
                 raise ValueError('Field primitive count mismatch.')
-            blocks.append(dict(groups=list(groups.values()), flags=flags))
+            render_groups=list(groups.values())
+            if double_sided:
+                faces={}
+                for gi,group in enumerate(render_groups):
+                    for start in range(0,len(group['vertices']),3):
+                        points=group['vertices'][start:start+3]
+                        normal=np.cross(np.subtract(points[1],points[0]),np.subtract(points[2],points[0]))
+                        faces.setdefault(tuple(sorted(map(tuple,points))),[]).append((gi,start,normal))
+                paired=set()
+                for records in faces.values():
+                    for gi,start,normal in records:
+                        if any(float(normal@other)<0 for _,_,other in records):paired.add((gi,start))
+                split=[]
+                for gi,group in enumerate(render_groups):
+                    for backed in (False,True):
+                        indices=[i for start in range(0,len(group['vertices']),3) if ((gi,start) in paired)==backed for i in range(start,start+3)]
+                        if not indices:continue
+                        item=dict(group,cull='front' if backed else 'none')
+                        for name in ('vertices','normals','uv','colors'):item[name]=[group[name][i] for i in indices]
+                        item['morphs']=[[shape[i] for i in indices] for shape in group['morphs']]
+                        split.append(item)
+                render_groups=split
+            blocks.append(dict(groups=render_groups, flags=flags))
         return dict(blocks=blocks)
 
     def walkmesh(self):
@@ -301,7 +323,7 @@ class FieldAssetImporter:
         raw = self.component(0x138)
         count = struct.unpack_from('<I', raw)[0]
         offsets = list(struct.unpack_from(f'<{count}I', raw, 4)) + [len(raw)]
-        models = [self.model(raw[offsets[i]:offsets[i + 1]]) for i in range(count)]
+        models = [self.model(raw[offsets[i]:offsets[i + 1]],double_sided=self.field==1 and i in (42,44)) for i in range(count)]
         objects = []
         count = struct.unpack_from('<H', self.bundle, 0x18c)[0]
         for i in range(count):
@@ -329,14 +351,10 @@ class FieldAssetImporter:
         document = dict(schema=1, field=self.field, models=models, objects=objects, entries=entries, walkmeshes=self.walkmesh(), source=dict(bundle_sha256=hashlib.sha256(self.bundle).hexdigest()))
         for model in models:
             for block in model['blocks']:
-                for group in block['groups']:group['cull']='front'
-        if self.field==1:
-            # The southern well fences contain open, thin rail faces. Keep
-            # both sides in the native depth-buffer renderer; changing their
-            # height would detach the posts from the authored terrain.
-            for model in (42,44):
-                for block in models[model]['blocks']:
-                    for group in block['groups']:group['cull']='none'
+                for group in block['groups']:group.setdefault('cull','front')
+        # Thin fence rails can be single faces, or separately textured front/
+        # back pairs. The model converter keeps single faces two-sided and
+        # culls each member of a coplanar pair to its own side to avoid z-fighting.
         document['presentation_hz'] = 30
         document['movement_classes'] = dict(player=4,actor=1)
         document['actor_speed'] = 1.171875
