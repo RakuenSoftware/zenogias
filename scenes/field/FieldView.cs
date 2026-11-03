@@ -67,7 +67,7 @@ public partial class FieldView : Node3D, IScenePresentation
     }
     public async Task PrepareForPresentation()
     {
-        if (Field == null || _loop.Failure != "") return; bool paused = _loop.Paused, processing = Field.IsPhysicsProcessing(); _loop.Paused = true; Field.SetPhysicsProcess(false); Field.AdvancePresentation(); _loop.PresentationPrepared = true; Visible = true;
+        if (Field == null || _loop.Failure != "" || _loop.FieldView != this) return; bool paused = _loop.Paused, processing = Field.IsPhysicsProcessing(); _loop.Paused = true; Field.SetPhysicsProcess(false); Field.AdvancePresentation(); _loop.PresentationPrepared = true; Visible = true;
         var warm = new List<(string Actor, Vector3 Position, bool Visible)>();
         if (DisplayServer.GetName() != "headless") foreach (var value in Document.GetValueOrDefault("effect_actors", new GArray()).AsGodotArray())
         {
@@ -75,6 +75,7 @@ public partial class FieldView : Node3D, IScenePresentation
             Field.PresentCommand(new() { ["type"] = "sprite.style", ["args"] = new GDictionary { ["actor"] = actor, ["blend"] = "add", ["color"] = new GArray { 0, 0, 0, 0 } } });
         }
         if (DisplayServer.GetName() != "headless") { await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); } else await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        if (!IsInstanceValid(this) || !IsInstanceValid(Field) || _loop.FieldView != this) return;
         foreach (var particle in warm) { Field.Actors[particle.Actor].Position = particle.Position; Field.Actors[particle.Actor].Visible = particle.Visible; Field.PresentCommand(new() { ["type"] = "sprite.style", ["args"] = new GDictionary { ["actor"] = particle.Actor, ["color"] = new GArray { 1, 1, 1, 1 } } }); }
         Field.ResetPhysicsInterpolation(); Field.SetPhysicsProcess(processing); _loop.Paused = paused;
     }

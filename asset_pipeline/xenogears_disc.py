@@ -85,7 +85,7 @@ class XenogearsDisc:
         """Decode the kernel's New Game party, not a guessed opening roster.
 
         Directory 0x10/file3 and offsets follow kernel/gameState.cpp/.h in
-        Noah. Character stats and save-only fields remain outside this view.
+        Noah. Read base HP/EP alongside the party and assigned Gears.
         """
         data = self.file(self.dirs[16] + 1)
         if len(data)<0x231c:raise ValueError('Truncated initial campaign state.')
@@ -94,7 +94,8 @@ class XenogearsDisc:
         available = struct.unpack_from('<H',data,0x1d30)[0]
         return dict(party=party,available_party=[i for i in range(11) if available&(1<<i)],
                     assigned_gears={str(i):struct.unpack_from('<b',data,0x26c+i*0xa4+0xa0)[0] for i in range(11)},
-                    gold=struct.unpack_from('<I',data,0x1924)[0])
+                    gold=struct.unpack_from('<I',data,0x1924)[0],
+                    character_stats={str(i):dict(zip(('hp','max_hp','ep','max_ep'),struct.unpack_from('<4H',data,0x26c+i*0xa4+0x4c))) for i in range(11)})
 
     def movie(self, file_number):
         index = self.dirs[25] + file_number - 2

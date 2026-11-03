@@ -16,7 +16,10 @@ public partial class ValidateWorldmap : Node
         {
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false); loop.BackgroundEvents = false;
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--installation=")) assets.RootPath = arg[15..]; assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
-            loop.State = new() { ["world"] = Json.ParseString("""{"vars":{"0":7},"party":[0],"inventory":{"61":1},"gold":123}""") }; loop.ChangeField(1, 8);
+            loop.State = new() { ["world"] = Json.ParseString("""{"vars":{"0":7},"party":[0],"inventory":{"61":1},"gold":123}""") };
+            var sourceProgram = Json.ParseString(FileAccess.GetFileAsString(assets.ResolvedAssets["field.1.events.7"].AsString())).AsGodotDictionary();
+            var stats = sourceProgram["world"].AsGodotDictionary()["character_stats"].AsGodotDictionary().Duplicate(true); stats["0"].AsGodotDictionary()["hp"] = 7; stats["0"].AsGodotDictionary()["ep"] = 3;
+            loop.State["world"].AsGodotDictionary()["character_stats"] = stats; loop.ChangeField(1, 8);
             for (int tick = 0; tick < 100; tick++) { if (IsInstanceValid(loop.FieldView)) loop.FieldView!.Field.SetPhysicsProcess(false); loop._PhysicsProcess(1.0 / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); if (tick % 10 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
             if (!IsInstanceValid(loop.FieldView) || loop.FieldId != 1) throw new InvalidOperationException("Village setup failed.");
             // Stage outside the eastern boundary. The source actor-50 flow owns the transition.
@@ -33,7 +36,9 @@ public partial class ValidateWorldmap : Node
             for (int tick = 0; tick < 200; tick++) { loop._PhysicsProcess(1.0 / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); if (loop.FieldId == 1 && IsInstanceValid(loop.FieldView)) { loop.FieldView!.Field.SetPhysicsProcess(false); if (!loop.Paused) break; } if (tick % 10 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
             Input.ActionRelease("ui_accept"); world = loop.State["world"].AsGodotDictionary();
             if (loop.FieldId != 1 || loop.FieldEntry != 9 || !IsInstanceValid(loop.FieldView) || world["inventory"].AsGodotDictionary()["61"].AsInt32() != 1 || world["gold"].AsInt32() != 123) throw new InvalidOperationException("Town return lost its entry or state.");
-            GD.Print("XENO_CSHARP_WORLDMAP_PASS authored_exit=1 source_terrain=1 movement=1 town_return=9 campaign_state=1"); loop.Paused = true; await GetNode<SceneManager>("/root/SceneManager").RetireRenderedNode(GetTree().CurrentScene); GetTree().Quit();
+            var returnedStats = world["character_stats"].AsGodotDictionary()["0"].AsGodotDictionary();
+            if (returnedStats["hp"].AsInt32() != 7 || returnedStats["ep"].AsInt32() != 3) throw new InvalidOperationException("World map travel reset character HP/EP.");
+            GD.Print("XENO_CSHARP_WORLDMAP_PASS authored_exit=1 source_terrain=1 movement=1 town_return=9 campaign_state=1 health_persisted=1"); loop.Paused = true; await GetNode<SceneManager>("/root/SceneManager").RetireRenderedNode(GetTree().CurrentScene); GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
     }

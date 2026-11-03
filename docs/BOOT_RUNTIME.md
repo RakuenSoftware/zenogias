@@ -11,7 +11,7 @@ owners. Xeno owns conversion, original/translated content and scene adapters.
 Launch `godot-dotnet --path .`. With no valid installation, the first-run screen asks
 for Disc1 and Disc2 BIN/CUE images. The installer validates the disc identities,
 converts the original movies, title graphics, the five intro/Lahan environments
-(fields4,2,14,13,1,10,11) and the original field sprite banks. It compiles the title controller
+(fields4,2,14,13,1,10,11,17) and the original field sprite banks. It compiles the title controller
 and the introductory text field, and archives all positive FAT resources from
 both discs.
 Movie entries preserve raw2352-byte XA sectors. The local US builds contain
@@ -447,6 +447,18 @@ Run these from the independent engine project, which builds their managed hosts.
 allocation budget and linear pending-command allocation growth without game data.
 The presentation contracts cover particle prewarm, fading, lifetime drain and
 steady-state allocation, alongside the source-clock presentation checks.
+
+Mountain field17 is installed as a separately validated component. Its owned-disc
+check covers initialization, player movement and the bird-seed interaction’s
+seven-point, nonlethal HP cost. It is not connected around the unfinished
+Mountain Path: that approach still requires its remaining events and battles.
+Kernel HP/EP records persist across scene and world-map travel. Recovery restores
+all eleven character records; field damage selects the current party slots.
+
+```sh
+.venv/bin/python tests/validate_field_health.py
+godot-dotnet --headless --audio-driver Dummy --path . res://tests/validate_mountain.tscn
+```
 
 The campaign remains incomplete beyond the installed opening/Lahan/world-map
 milestone. Mountain Path events and battles, remaining village interactions and

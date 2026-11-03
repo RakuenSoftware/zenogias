@@ -1,0 +1,51 @@
+using Godot;
+using System;
+using Wol.Engine;
+using GDictionary = Godot.Collections.Dictionary;
+
+namespace Xeno.Tests;
+
+/// <summary>Owned-disc mountain field initialization and the original bird-seed event.</summary>
+public partial class ValidateMountain : Node
+{
+    public override async void _Ready()
+    {
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); GetTree().CurrentScene = null;
+        try
+        {
+            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false); loop.BackgroundEvents = false;
+            var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
+            var program = Json.ParseString(FileAccess.GetFileAsString(assets.ResolvedAssets["field.17.events.7"].AsString())).AsGodotDictionary();
+            var stats = program["world"].AsGodotDictionary()["character_stats"].AsGodotDictionary().Duplicate(true); stats["0"].AsGodotDictionary()["hp"] = 10;
+            loop.State = new() { ["world"] = new GDictionary { ["vars"] = new GDictionary { ["0"] = 7 }, ["party"] = new Godot.Collections.Array { 0 }, ["character_stats"] = stats } }; loop.ChangeField(17, 0);
+            for (int tick = 0; tick < 900; tick++)
+            {
+                if (IsInstanceValid(loop.FieldView)) { loop.FieldView!.Field.SetPhysicsProcess(false); loop.FieldView.Field.AdvanceDialogue(); }
+                loop._PhysicsProcess(1d / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                if (tick > 180 && IsInstanceValid(loop.FieldView) && !loop.Paused && !GetTree().Paused && loop.FieldView!.Field.ControlEnabled) break;
+            }
+            if (!IsInstanceValid(loop.FieldView) || !loop.FieldView!.Field.ControlEnabled) throw new InvalidOperationException("Mountain did not grant player control.");
+            var field = loop.FieldView!.Field; var world = loop.State["world"].AsGodotDictionary();
+            if (world["initialized_count"].AsInt32() != world["entities"].AsGodotDictionary().Count) throw new InvalidOperationException("Mountain initialization left an actor unfinished.");
+            if (!field.ActorInteractions.GetValueOrDefault("32", true)) throw new InvalidOperationException("The bird-seed basket cannot be selected.");
+            var start = field.Actors[field.PlayerId].Position; foreach (var direction in new[] { Vector3.Left, Vector3.Forward, Vector3.Right, Vector3.Back }) { for (int tick = 0; tick < 6; tick++) field.MoveActor(direction, 1d / 30); if (field.Actors[field.PlayerId].Position.DistanceTo(start) > .1f) break; }
+            if (field.Actors[field.PlayerId].Position.DistanceTo(start) <= .1f) throw new InvalidOperationException("Mountain player spawn cannot move.");
+            loop.FieldInteractionRequested("32", false);
+            for (int tick = 0; tick < 400; tick++)
+            {
+                field.AdvanceDialogue(); loop._PhysicsProcess(1d / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                var request = loop.State["world"].AsGodotDictionary()["requests"].AsGodotDictionary()["32.2"].AsGodotDictionary();
+                if (request["requested"].AsInt32() > 0 && request["completed"].AsInt32() == request["requested"].AsInt32()) break;
+            }
+            world = loop.State["world"].AsGodotDictionary(); int hp = world["character_stats"].AsGodotDictionary()["0"].AsGodotDictionary()["hp"].AsInt32();
+            if (hp != 3) throw new InvalidOperationException($"Bird seed did not apply the original seven HP cost: {hp}.");
+            foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--capture=") && DisplayServer.GetName() != "headless")
+            { await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(arg[10..]); }
+            GD.Print("XENO_MOUNTAIN_FIELD17_PASS initialization=1 movement=1 source_bird_seed_event=1 hp=3"); loop.Paused = true;
+            await GetNode<SceneManager>("/root/SceneManager").RetireRenderedNode(GetTree().CurrentScene); GetTree().Quit();
+        }
+        catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
+    }
+}

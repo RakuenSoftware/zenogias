@@ -82,7 +82,7 @@ public partial class TitleLoop : Node
         if (Runtime.Errors.Count > 0) { FieldFailed(string.Join("; ", Runtime.Errors)); return; }
         foreach (var pair in FieldWorld.GetValueOrDefault("vars", new GDictionary()).AsGodotDictionary()) if (int.Parse(pair.Key.AsString()) < 0x400) world["vars"].AsGodotDictionary()[pair.Key] = pair.Value;
         if (FieldWorld.GetValueOrDefault("inventory").VariantType == Variant.Type.Dictionary && world.GetValueOrDefault("inventory").VariantType == Variant.Type.Dictionary) world["inventory"].AsGodotDictionary().Merge(FieldWorld["inventory"].AsGodotDictionary(), true);
-        foreach (string name in new[] { "party", "available_party", "gold", "party_restoration" }) if (FieldWorld.ContainsKey(name)) { var value = FieldWorld[name]; world[name] = value.VariantType == Variant.Type.Array ? value.AsGodotArray().Duplicate(true) : value.VariantType == Variant.Type.Dictionary ? value.AsGodotDictionary().Duplicate(true) : value; }
+        foreach (string name in new[] { "party", "available_party", "gold", "character_stats" }) if (FieldWorld.ContainsKey(name)) { var value = FieldWorld[name]; world[name] = value.VariantType == Variant.Type.Array ? value.AsGodotArray().Duplicate(true) : value.VariantType == Variant.Type.Dictionary ? value.AsGodotDictionary().Duplicate(true) : value; }
         world["vars"].AsGodotDictionary()["2"] = FieldEntry;
         var initial = program.GetValueOrDefault("source", new GDictionary()).AsGodotDictionary().GetValueOrDefault("initial_progress");
         if (initial.VariantType != Variant.Type.Nil && initial.AsInt32() != world["vars"].AsGodotDictionary().GetValueOrDefault("0", 0).AsInt32()) { FieldFailed("The installed scene does not match the current story progress."); return; }
@@ -141,7 +141,7 @@ public partial class TitleLoop : Node
     }
     public override void _PhysicsProcess(double delta)
     {
-        if (Paused || Failure != "" || State.Count == 0) return; SceneTickAccumulator += delta * SceneTickHz; var runtime = Runtime!; var metrics = runtime.Diagnostics; GDictionary result; long fieldStarted, eventsStarted; bool completedWorker = runtime.ClockTask != null;
+        if (Paused || Failure != "" || State.Count == 0 || GetTree().Paused) return; SceneTickAccumulator += delta * SceneTickHz; var runtime = Runtime!; var metrics = runtime.Diagnostics; GDictionary result; long fieldStarted, eventsStarted; bool completedWorker = runtime.ClockTask != null;
         if (runtime.ClockTask != null)
         {
             // A worker may span two physics steps within the same rendered

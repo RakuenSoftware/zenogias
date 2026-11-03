@@ -16,11 +16,19 @@ public partial class ValidateBattleTiming : Node
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.FieldId = 2;
             loop.State = new() { ["world"] = Json.ParseString("""{"vars":{"0":3},"party":[0,2]}""") };
             loop.StartBattle(new GDictionary { ["asset"] = 1, ["return_field"] = 14, ["entry"] = 0 }); ulong deadline = Time.GetTicksMsec() + 30000;
-            while (loop.Paused || !IsInstanceValid(loop.FieldView))
+            while (loop.Paused || GetTree().Paused || GetNode<SceneManager>("/root/SceneManager").IsTransitioning || !IsInstanceValid(loop.FieldView))
             {
                 if (loop.Failure != "" || Time.GetTicksMsec() > deadline) throw new InvalidOperationException("Battle setup: " + loop.Failure);
                 await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
+            // ClockReady is a synchronization-context continuation, so it must
+            // respect a paused tree even though Godot has stopped physics calls.
+            loop.SetPhysicsProcess(false);
+            if (loop.Runtime!.ClockTask == null) loop._PhysicsProcess(1d / loop.SceneTickHz);
+            int pausedClock = loop.State["world"].AsGodotDictionary()["_event_clock"].AsInt32(); GetTree().Paused = true;
+            for (int frame = 0; frame < 4; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (loop.State["world"].AsGodotDictionary()["_event_clock"].AsInt32() != pausedClock) throw new InvalidOperationException("A worker advanced the game while the scene tree was paused.");
+            GetTree().Paused = false; loop.SetPhysicsProcess(true);
             var field = loop.FieldView!.Field; bool profile = Array.IndexOf(OS.GetCmdlineUserArgs(), "--profile") >= 0; loop.Runtime!.Diagnostics = profile ? new() { ["enabled"] = true } : new(); field.CpuTimings = profile ? new() : null; RenderingServer.ViewportSetMeasureRenderTime(GetViewport().GetViewportRid(), true); double start = Time.GetTicksMsec() / 1000d; int tick = field.PresentationTick; double next = start + 1, previous = start, lastHitWorst = 0; int lastHitStart = -1, lastHitFrames = 0; long lastPresent = 0, lastEvent = 0; bool full = Array.IndexOf(OS.GetCmdlineUserArgs(), "--full") >= 0;
             while (Time.GetTicksMsec() / 1000d - start < (full ? 80 : 12))
             {
@@ -40,6 +48,12 @@ public partial class ValidateBattleTiming : Node
             if (rate < field.PresentationHz * .95 || loop.SceneTickAccumulator > 6) throw new InvalidOperationException($"Battle source clock fell behind wall time: {rate:F2} Hz; backlog {loop.SceneTickAccumulator:F2}.");
             if (full && (lastHitFrames == 0 || !profile && lastHitWorst > 50)) throw new InvalidOperationException($"Finishing strike did not retain smooth rendering: frames={lastHitFrames}, worst_ms={lastHitWorst:F2}.");
             GD.Print($"XENO_BATTLE_TIMING_PASS last_hit_frames={lastHitFrames} last_hit_max_ms={lastHitWorst:F2} source_hz={rate:F2} backlog={loop.SceneTickAccumulator:F2}"); loop.Paused = true;
+            if(Array.IndexOf(OS.GetCmdlineUserArgs(),"--close")>=0)
+            {
+                loop.Paused=false;loop.SceneTickAccumulator+=3;
+                if(loop.Runtime!.ClockTask==null)loop._PhysicsProcess(0);
+                GetNode<SceneManager>("/root/SceneManager")._Notification((int)NotificationWMCloseRequest);return;
+            }
             await GetNode<SceneManager>("/root/SceneManager").RetireRenderedNode(GetTree().CurrentScene); GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }

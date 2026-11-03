@@ -12,6 +12,40 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_temporary_upload_release_and_debug_print_preserve_the_visible_actor(self):
+        flow=FieldEventCompiler(bundle(bytes.fromhex('fe16 fe743e00 00')),field=16).compile()['flow']
+        for key,target in (('pc.0000','pc.0002'),('pc.0002','pc.0006')):
+            edge=flow['nodes'][key]['transitions'][0]
+            self.assertEqual(edge.get('commands',[]),[])
+            self.assertEqual(edge.get('effects',[]),[])
+            self.assertEqual(edge['to'],target)
+        with self.assertRaises(ValueError):FieldEventCompiler(bundle(bytes.fromhex('fe743e')),field=16).compile()
+
+    def test_dialog_activation_commands_disable_and_restore_manual_interaction(self):
+        flow=FieldEventCompiler(bundle(bytes.fromhex('2a2b00')),field=17).compile()['flow']
+        for key,enabled in (('pc.0000',False),('pc.0001',True)):
+            self.assertEqual(flow['nodes'][key]['transitions'][0]['commands'][0]['args'],dict(actor='0',enabled=enabled))
+
+    def test_party_damage_selects_the_live_slot_and_clamps_before_u16_storage(self):
+        compiled=FieldEventCompiler(bundle(bytes.fromhex('7b07008100')),field=17,party=[0]).compile()
+        nodes=compiled['flow']['nodes']
+        edge=nodes['pc.0000.hp.2']['transitions'][0]
+        self.assertEqual(edge['when'],dict(path=['party','0'],value=2))
+        self.assertEqual(edge['effects'],[dict(op='math',path=['character_stats','2','hp'],operator='sub',bits=32,signed=True,value=7)])
+        clamp=nodes['pc.0000.hp.2.clamp']['transitions']
+        self.assertEqual(clamp[0]['effects'][0]['value'],1)
+        self.assertEqual(clamp[1]['effects'][0],dict(op='bit_and',path=['character_stats','2','hp'],value=65535))
+        variable=FieldEventCompiler(bundle(bytes.fromhex('7b06040000')),field=17,party=[0]).compile()['flow']['nodes']['pc.0000.hp.0']['transitions'][0]
+        self.assertEqual(variable['when'],dict(path=['party'],op='contains',value=0))
+        self.assertEqual(variable['effects'][0]['value_path'],['vars','1030'])
+
+    def test_recovery_updates_inactive_characters_as_well_as_party_members(self):
+        nodes=FieldEventCompiler(bundle(bytes.fromhex('797a00')),field=17).compile()['flow']['nodes']
+        for key,resource in (('pc.0000','hp'),('pc.0001','ep')):
+            copies=[effect for effect in nodes[key]['transitions'][0]['effects'] if effect['op']=='copy']
+            self.assertEqual(len(copies),11)
+            self.assertEqual(copies[-1],dict(op='copy',path=['character_stats','10',resource],value_path=['character_stats','10','max_'+resource]))
+
     def test_no_push_flag_preserves_walkmesh_for_roaming_npcs(self):
         flow=FieldEventCompiler(bundle(bytes.fromhex('20 0d 80 00')),field=1).compile()['flow']
         args=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args']

@@ -17,8 +17,8 @@ class FieldEventCompiler:
         if len(script) < 0x84:
             raise ValueError('Truncated field script header.')
         self.actors = struct.unpack_from('<I', script, 0x80)[0]
-        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 14, 13, 1, 10, 11, 16) or (field == 490 and self.actors != 1):
-            raise ValueError('Only verified opening, Lahan and mountain-interior fields are currently enabled.')
+        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 14, 13, 1, 10, 11, 16, 17) or (field == 490 and self.actors != 1):
+            raise ValueError('Only verified opening, Lahan and mountain fields are currently enabled.')
         self.code = script[0x84 + self.actors * 0x40:]
         self.actor, self.slot = actor, slot
         self.title = field == 490
@@ -692,7 +692,30 @@ class FieldEventCompiler:
                 command('music.play',dict(asset=str(immediate(1))))
             elif op in (0x79,0x7a):
                 length = 1
-                set_value(['party_restoration','hp' if op==0x79 else 'ep'],True)
+                resource='hp' if op==0x79 else 'ep'
+                # Retail recovery restores all eleven records, including
+                # characters currently outside the active party.
+                effects.extend(dict(op='copy',path=['character_stats',str(i),resource],value_path=['character_stats',str(i),'max_'+resource]) for i in range(11))
+            elif op == 0x7b:
+                length=4
+                flags=self.code[pc+3]
+                amount=dict(value=struct.unpack_from('<h',self.code,pc+1)[0]) if flags&0x80 else dict(value_path=variable(self.word(pc+1)))
+                destination=self.node_name(pc+length,stack)
+                source=dict(field=self.field,actor=self.actor,pc=pc,callers=list(stack),bytes=self.code[pc:pc+length].hex())
+                self.nodes[key]=dict(transitions=[dict(automatic=True,to=key+'.hp.0',source=source)])
+                # US 800969fc uses masks {7,1,2,4}: all active slots or
+                # one slot. Select its current member, never a baked party ID.
+                for character in range(11):
+                    node=key+'.hp.'+str(character)
+                    following=key+'.hp.'+str(character+1) if character<10 else destination
+                    path=['character_stats',str(character),'hp']
+                    selected=dict(path=['party'],op='contains',value=character) if flags&3==0 else dict(path=['party',str((flags&3)-1)],value=character)
+                    self.nodes[node]=dict(transitions=[dict(automatic=True,when=selected,effects=[dict(op='math',path=path,operator='sub',bits=32,signed=True,**amount)],to=node+'.clamp'),dict(automatic=True,to=following)])
+                    # The source clamps before its u16 store; retain that order
+                    # for negative operands and arithmetic wrap as well.
+                    self.nodes[node+'.clamp']=dict(transitions=[dict(automatic=True,when=dict(path=path,op='lte',value=0),effects=[dict(op='set',path=path,value=1)],to=following),dict(automatic=True,effects=[dict(op='bit_and',path=path,value=65535)],to=following)])
+                queue.append((pc+length,stack))
+                continue
             elif op == 0x9a:
                 length = 6 if immediate(1)==0 else 3
                 command('camera.follow',dict(actor='1',ticks=immediate(1)))
@@ -810,7 +833,11 @@ class FieldEventCompiler:
             elif op == 0x9b:
                 length = 5
                 set_value(['presentation', 'camera_interpolation'], list(self.code[pc + 1:pc + length]))
-            elif op in (0xbc, 0x99, 0xc6, 0x2a, 0x5b):
+            elif op in (0x2a,0x2b):
+                length=1
+                if self.title:set_value(['presentation',f'controller_{op:02x}'],True)
+                else:command('actor.interaction',dict(actor=str(self.actor),enabled=op==0x2b))
+            elif op in (0xbc, 0x99, 0xc6, 0x5b):
                 length = 1
                 # Title's controller has no sprite. Entity/camera lifecycle becomes scene state;
                 # PS1 interpreter instruction budgets have no WoL execution equivalent.
@@ -819,6 +846,12 @@ class FieldEventCompiler:
             elif op == 0xfe and ex in (0x50, 0x52, 0x41, 0xe0, 0x80, 0x81, 0x82, 0x86):
                 length = {0x50: 2, 0x52: 2, 0x41: 4, 0xe0: 3, 0x80: 16, 0x81: 9, 0x82: 26, 0x86: 3}[ex]
                 set_value(['presentation', f'field_{ex:02x}'], list(self.code[pc + 2:pc + length]))
+            elif op == 0xfe and ex in (0x16,0x74):
+                # US field overlay 8008c7d8 frees only the actor's temporary
+                # animation upload buffer and clears its allocation flag.
+                # Native immutable sprite banks are owned by the field scene.
+                # FE74 only prints a variable in the source debug overlay.
+                length = 2 if ex==0x16 else 4
             elif op == 0xfe and ex == 0xcd:
                 length = 4
                 set_value(variable(self.word(pc + 2)), 1)
@@ -1098,6 +1131,6 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                     path = effect.get('path',[])
                     if len(path)==2 and path[0]=='inventory':inventory.setdefault(str(path[1]),0)
     return dict(schema=1,presentation_hz=30,catalog=catalog,actions=actions,interactions=interactions,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
-                world=dict(initialized_count=0,request_order=0,random_seed=0,vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party, available_party=initial['available_party'],party_restoration=dict(hp=True,ep=True), mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
+                world=dict(initialized_count=0,request_order=0,random_seed=0,vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party, available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0)),
                 source=dict(field=field, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest()), errors=errors)
