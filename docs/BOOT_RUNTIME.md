@@ -403,6 +403,18 @@ gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- g
 gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- godot-dotnet --audio-driver Dummy --path . --resolution 1280x720 res://tests/benchmark_field.tscn -- --ticks=180
 ```
 
+Check battle playback against wall time, including a slower render cap:
+
+```sh
+gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- godot-dotnet --audio-driver Dummy --path . --resolution 1280x720 --max-fps 30 res://tests/validate_battle_timing.tscn
+```
+
+This runs the production asynchronous event pump for twelve seconds and requires
+the 60 Hz battle clock to keep pace without a growing tick backlog. Repeat with
+`--max-fps 60` to check the normal display cadence. At the next source deadline,
+the game adapter consumes the previous worker result before starting the next
+tick; rendering continuations must not stretch animation or motion time.
+
 The benchmark runs the real renderer and background event pump. Default is the
 village with NPCs and player movement; `--battle` follows the nightmare handoff
 into the first Gear battle. Frame rate and event-job duration are reported

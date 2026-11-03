@@ -144,6 +144,11 @@ public partial class TitleLoop : Node
         if (Paused || Failure != "" || State.Count == 0) return; SceneTickAccumulator += delta * SceneTickHz; var runtime = Runtime!; var metrics = runtime.Diagnostics; GDictionary result; long fieldStarted, eventsStarted; bool completedWorker = runtime.ClockTask != null;
         if (runtime.ClockTask != null)
         {
+            // A worker may span two physics steps within the same rendered
+            // frame. Once the next source deadline arrives, finish that job
+            // before starting another tick instead of waiting for a render-
+            // thread continuation and stretching game time at lower FPS.
+            if (SceneTickAccumulator >= 1 - .000001) runtime.ClockTask.GetAwaiter().GetResult();
             result = runtime.AdvanceTicks(new(), background: true); if (result.GetValueOrDefault("pending", false).AsBool()) { result.Dispose(); return; }
             fieldStarted = EventFrameTimings.GetValueOrDefault("field", 0).AsInt64(); eventsStarted = EventFrameTimings.GetValueOrDefault("events", 0).AsInt64();
         }
