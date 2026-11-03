@@ -22,6 +22,13 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(command['type'],'actor.mecha_suppression')
         self.assertEqual(command['args'],dict(actor='0',suppressed=True))
 
+    def test_flag_400_is_not_assumed_to_toggle_a_shadow(self):
+        for enabled in (0,1):
+            edge=FieldEventCompiler(bundle(bytes([0xfe,7,enabled,0])),field=15).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+            self.assertFalse(edge.get('commands'))
+            flag=next(value for value in edge['effects'] if value['path'][-1]=='flags4')
+            self.assertEqual(flag['value'],0x400 if enabled else -0x401)
+
     def test_party_formation_preserves_source_coordinates_and_end_angles(self):
         code=bytes.fromhex('fe23 c0ff 8000 0001 00ff 4000 c0fe fc fd80 ff80 0280 00')
         edge=FieldEventCompiler(bundle(code),field=21).compile()['flow']['nodes']['pc.0000']['transitions'][0]

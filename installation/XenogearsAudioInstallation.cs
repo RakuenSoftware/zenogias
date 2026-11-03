@@ -101,7 +101,7 @@ public partial class XenogearsAudioInstallation : Node
                     quietTicks = !active && peak <= 4 ? quietTicks + 1 : 0;
                     if (quietTicks >= 24) { finished = true; break; }
                 }
-                if (!finished) throw new InvalidDataException("Audio did not finish or reach two loop boundaries within its time budget.");
+                if (!finished) throw new InvalidDataException($"{request.GetProperty("kind").GetString()} {request.GetProperty("sound_id").GetInt32()}: audio did not finish or reach two loop boundaries within its time budget.");
                 output.Seek(0, SeekOrigin.Begin);
                 output.Write(Encoding.ASCII.GetBytes("RIFF")); output.Write(36 + frames * 4); output.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
                 output.Write(16); output.Write((short)1); output.Write((short)2); output.Write(44100); output.Write(44100 * 4); output.Write((short)4); output.Write((short)16);

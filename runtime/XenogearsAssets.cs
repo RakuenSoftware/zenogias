@@ -172,7 +172,20 @@ public partial class XenogearsAssets : Node
             else texture = ImageTexture.CreateFromImage(image);
             _characterImages[cacheKey] = texture; images[key] = texture;
         }
-        return new() { ["definition"] = definition, ["images"] = images };
+        var textures = new GDictionary();
+        var effects = definition.GetValueOrDefault("model_effects", new GDictionary()).AsGodotDictionary();
+        foreach (var pair in effects.GetValueOrDefault("textures", new GDictionary()).AsGodotDictionary())
+        {
+            string texturePath = ResolvedAssets.GetValueOrDefault(pair.Value, "").AsString(); if (texturePath == "") return new();
+            var cacheKey = (texturePath, false, 0, 0);
+            if (!_characterImages.TryGetValue(cacheKey, out var texture))
+            {
+                using var image = new Image(); if (image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok) return new();
+                texture = ImageTexture.CreateFromImage(image); _characterImages[cacheKey] = texture;
+            }
+            textures[pair.Key] = texture;
+        }
+        return new() { ["definition"] = definition, ["images"] = images, ["textures"] = textures };
     }
     public Font? FontAsset(string id)
     {

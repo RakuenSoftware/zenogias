@@ -16,6 +16,7 @@ public partial class FieldView : Node3D, IScenePresentation
     public FieldScene Field = null!;
     public GDictionary Document = new(), Textures = new(), RigPlans = new();
     public readonly Dictionary<int, string> PartyActors = new();
+    private readonly Dictionary<string, int> _effectModelPackages = new();
     private TitleLoop _loop = null!;
     private XenogearsAssets _assets = null!;
     public override void _Ready()
@@ -62,7 +63,7 @@ public partial class FieldView : Node3D, IScenePresentation
             Field.PresentCommand(new() { ["type"] = "particles.bank", ["args"] = new GDictionary { ["bank"] = 0, ["count"] = emitter["count"], ["values"] = new GArray { emitter["delay"], emitter["emission_ticks"] } } });
             Field.PresentCommand(new() { ["type"] = "particles.parameters", ["args"] = emitter }); Field.PresentCommand(new() { ["type"] = "particles.start", ["args"] = new GDictionary { ["actor"] = emitter["actor"] } });
         }
-        Field.CommandCompleted += _loop.FieldCommandCompleted;
+        Field.CommandCompleted += _loop.FieldCommandCompleted; Field.PresentationFailed += _loop.FieldFailed;
         foreach (var material in Field.Materials) material.ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded;
         GetNode<DisplaySettings>("/root/DisplaySettings").ApplyGraphics(); _loop.FieldReady(this);
     }
@@ -87,9 +88,8 @@ public partial class FieldView : Node3D, IScenePresentation
         {
             case "actor.mecha_suppression":
                 if (!Field.Actors.ContainsKey(actor)) return Error.DoesNotExist;
-                if (!Field.Rigs.ContainsKey(actor)) return Error.Ok;
                 var visibility = new GDictionary { ["actor"] = actor, ["visible"] = !args["suppressed"].AsBool() };
-                var rigVisibility = Field.PresentCommand(new() { ["type"] = "actor.rig_visible", ["args"] = visibility });
+                var rigVisibility = Field.Rigs.ContainsKey(actor) ? Field.PresentCommand(new() { ["type"] = "actor.rig_visible", ["args"] = visibility }) : Error.Ok;
                 if (rigVisibility == Error.Ok && Field.Actors[actor].GetNodeOrNull<MeshInstance3D>("Shadow") != null) return Field.PresentCommand(new() { ["type"] = "actor.shadow", ["args"] = visibility });
                 return rigVisibility;
             case "party.formation":
@@ -156,6 +156,41 @@ public partial class FieldView : Node3D, IScenePresentation
                 if (type == "actor.character") { if (asset is not (0 or 2)) return Error.Unavailable; identifier = Document.GetValueOrDefault("character_assets", new GDictionary()).AsGodotDictionary().GetValueOrDefault(asset.ToString(), asset == 0 ? "fei" : "citan").AsString(); }
                 else if (type == "actor.sprite") { identifier = $"field-{_loop.FieldId}-{asset}"; int variant = args.GetValueOrDefault("variant", 0).AsInt32(); if (variant != 0) identifier += "-variant-" + variant; } else identifier = "special-" + asset;
                 var content = _assets.CharacterContent(identifier); if (content.Count == 0) return Error.FileMissingDependencies; var definition = content["definition"].AsGodotDictionary().Duplicate(true); definition["anchor_depth_bias"] = .125; definition["ground_origin"] = true; definition["camera_facing"] = true;
+                if (definition.ContainsKey("model_effects"))
+                {
+                    var effects = definition["model_effects"].AsGodotDictionary(); var children = effects["children"].AsGodotDictionary();
+                    if (!_effectModelPackages.TryGetValue(identifier, out int modelBase))
+                    {
+                        modelBase = Field.ModelMeshes.Count;
+                        var loaded = Field.LoadModels(effects["models"].AsGodotArray(), content["textures"].AsGodotDictionary()); if (loaded != Error.Ok) return loaded;
+                        foreach (var child in children)
+                        {
+                            var registered = Field.SetTransformTrack(identifier + "." + child.Key.AsString(), child.Value.AsGodotDictionary()["track"].AsGodotDictionary()); if (registered != Error.Ok) return registered;
+                        }
+                        _effectModelPackages[identifier] = modelBase;
+                    }
+                    foreach (var child in children)
+                    {
+                        string id = actor + ".fx." + child.Key.AsString();
+                        if (Field.Actors.ContainsKey(id)) continue;
+                        var node = new Node3D { Name = id, Visible = false }; Field.Actors[actor].AddChild(node); Field.Actors[id] = node;
+                        var bound = Field.SetModel(id, modelBase + child.Value.AsGodotDictionary()["model"].AsInt32()); if (bound != Error.Ok) return bound;
+                        bound = Field.PresentCommand(new() { ["type"] = "actor.owner", ["args"] = new GDictionary { ["actor"] = id, ["owner"] = actor } }); if (bound != Error.Ok) return bound;
+                    }
+                    foreach (var clip in definition["events"].AsGodotDictionary()) foreach (var value in clip.Value.AsGodotArray())
+                    {
+                        var cue = value.AsGodotDictionary(); if (cue.GetValueOrDefault("type", "").AsString() != "command") continue;
+                        var parameters = cue["command"].AsGodotDictionary()["args"].AsGodotDictionary();
+                        if (!parameters.ContainsKey("child")) continue;
+                        string child = parameters["child"].AsString(); var effect = children[child].AsGodotDictionary(); parameters.Remove("child"); parameters["actor"] = actor + ".fx." + child;
+                        if (parameters.ContainsKey("track_ref"))
+                        {
+                            parameters.Remove("track_ref"); parameters["track"] = identifier + "." + child; parameters["rate_actor"] = actor;
+                            if (effect["inherit_heading"].AsBool()) parameters["heading_actor"] = actor;
+                        }
+                        if (parameters.ContainsKey("protection_ref")) { parameters.Remove("protection_ref"); parameters["ticks"] = effect["protection_frames"].AsDouble() * Field.PresentationHz / 60; }
+                    }
+                }
                 var result = Field.SetCharacter(actor, definition, content["images"].AsGodotDictionary(), type == "actor.special_animation" ? "special." : ""); if (result != Error.Ok) return result;
                 if (type == "actor.character") PartyActors[asset] = actor;
                 var entries = Document["entries"].AsGodotArray(); if (type == "actor.character" && actor == "1" && entries.Count > 0)

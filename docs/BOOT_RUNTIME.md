@@ -458,7 +458,21 @@ The synthetic value check also executes live item-count queries, stack removal,
 missing-stack behavior and changing item selectors through the native event
 runtime. Mountain event translation supports variable facing, absolute XYZ flight
 with source deadlines, and active sound panning without playback restarts.
-The approach remains gated by its other source commands and normal battles.
+Mountain Path's embedded modeled sprite effects are also converted offline:
+geometry and textures use the shared mesh/material importer, while authored
+position, rotation and scale samples become WoL transform tracks. Parent
+animation cues retain spawn, protection and cleanup timing. Modeled children
+use the source's unclamped vertical integration, independently of walking
+sprites. Field flag `0x400` is retained as a flag; it does not imply shadow
+visibility. Flag `0x800` suppresses mecha and existing shadows.
+The private candidate supports `--assets-root=/absolute/installation` and
+`--path`, `--interiors`, or `--story` in the mountain test below. Path rendering
+checks include the live player and native modeled effects. The full route
+remains gated by game menus and normal encounter integration.
+Music rendering allows up to fifteen minutes to find two authored loop
+boundaries; it exits as soon as the boundaries are observed. The Mountain Path
+track needs approximately six minutes of audio for this check, exceeding the
+previous five-minute guard.
 
 ```sh
 .venv/bin/python tests/validate_field_values.py

@@ -43,7 +43,7 @@ class AudioAssetImporter:
     def __init__(self, disc):
         self.disc = disc
 
-    def render(self,requests,maximum_seconds=300):
+    def render(self,requests,maximum_seconds=900):
         """Render a batch in one shared-engine host; each request gets a fresh driver/DSP."""
         if not isinstance(maximum_seconds,int) or maximum_seconds<=0:raise ValueError('Invalid audio time budget.')
         requests=list(requests)

@@ -8,6 +8,16 @@ from asset_pipeline.text import messages
 
 
 class FieldAssetTests(unittest.TestCase):
+    def test_standalone_model_part_keeps_block_relative_geometry(self):
+        raw=bytearray(0x90)
+        struct.pack_into('<4H4I',raw,0,0,3,1,1,0x38,0x38,0x58,0x70)
+        for index,point in enumerate([(0,0,0),(64,0,0),(0,0,64)]):struct.pack_into('<3h',raw,0x38+index*8,*point)
+        struct.pack_into('<BBH4H',raw,0x58,0,0,1,0,1,2,0)
+        struct.pack_into('<I',raw,0x70,0x20ffffff)
+        model=FieldAssetImporter.__new__(FieldAssetImporter).model(raw,single_part=True)
+        vertices=model['blocks'][0]['groups'][0]['vertices']
+        self.assertEqual(vertices,[[0,0,0],[1,0,0],[0,0,1]])
+
     def test_narrow_texture_strip_uses_chunk_height_instead_of_nominal_sector_rows(self):
         from unittest.mock import Mock
         common=bytearray(58);struct.pack_into('<I8I',common,0,8,*([36]*8))

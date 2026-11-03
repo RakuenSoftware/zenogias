@@ -19,7 +19,8 @@ public partial class ValidateMountain : Node
             if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
             var program = Json.ParseString(FileAccess.GetFileAsString(assets.ResolvedAssets["field.17.events.7"].AsString())).AsGodotDictionary();
             var stats = program["world"].AsGodotDictionary()["character_stats"].AsGodotDictionary().Duplicate(true); stats["0"].AsGodotDictionary()["hp"] = 10;
-            loop.State = new() { ["world"] = new GDictionary { ["vars"] = new GDictionary { ["0"] = System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--story") ? 9 : 7 }, ["party"] = new Godot.Collections.Array { 0 }, ["character_stats"] = stats } }; loop.ChangeField(17, 0);
+            bool path = System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--path");
+            loop.State = new() { ["world"] = new GDictionary { ["vars"] = new GDictionary { ["0"] = System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--story") ? 9 : 7 }, ["party"] = new Godot.Collections.Array { 0 }, ["character_stats"] = stats } }; loop.ChangeField(path ? 15 : 17, 0);
             for (int tick = 0; tick < 900; tick++)
             {
                 if (IsInstanceValid(loop.FieldView)) { loop.FieldView!.Field.SetPhysicsProcess(false); loop.FieldView.Field.AdvanceDialogue(); }
@@ -30,6 +31,16 @@ public partial class ValidateMountain : Node
             if (!IsInstanceValid(loop.FieldView) || !loop.FieldView!.Field.ControlEnabled) throw new InvalidOperationException("Mountain did not grant player control.");
             var field = loop.FieldView!.Field; var world = loop.State["world"].AsGodotDictionary();
             if (world["initialized_count"].AsInt32() != world["entities"].AsGodotDictionary().Count) throw new InvalidOperationException("Mountain initialization left an actor unfinished.");
+            if (path)
+            {
+                int modelEffects = 0; foreach (var actor in field.Actors) if (actor.Key.Contains(".fx.")) modelEffects++;
+                if (modelEffects < 5) throw new InvalidOperationException("Mountain Path omitted its original modeled effects.");
+                for (int tick = 0; tick < 240; tick++) { field._PhysicsProcess(1d / 30); loop._PhysicsProcess(1d / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
+                if (!field.Actors[field.PlayerId].GetNode<AnimatedSprite3D>("Sprite").Visible) throw new InvalidOperationException("Mountain Path camera hides the controllable player.");
+                GD.Print($"XENO_MOUNTAIN_PATH_PASS initialization=1 modeled_effects={modelEffects} player_visible=1");
+            }
+            else
+            {
             if (!field.ActorInteractions.GetValueOrDefault("32", true)) throw new InvalidOperationException("The bird-seed basket cannot be selected.");
             var start = field.Actors[field.PlayerId].Position; foreach (var direction in new[] { Vector3.Left, Vector3.Forward, Vector3.Right, Vector3.Back }) { for (int tick = 0; tick < 6; tick++) field.MoveActor(direction, 1d / 30); if (field.Actors[field.PlayerId].Position.DistanceTo(start) > .1f) break; }
             if (field.Actors[field.PlayerId].Position.DistanceTo(start) <= .1f) throw new InvalidOperationException("Mountain player spawn cannot move.");
@@ -94,9 +105,10 @@ public partial class ValidateMountain : Node
                 if (stage.Field == 21 && !sawMusicBoxProgress) throw new InvalidOperationException("The music-box scene skipped its original story transition.");
                 GD.Print($"XENO_MOUNTAIN_STORY_PASS field={stage.Field} progress={stage.Progress} result={stage.ResultField}");
             }
+            }
             foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--capture=") && DisplayServer.GetName() != "headless")
-            { await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(arg[10..]); }
-            GD.Print("XENO_MOUNTAIN_FIELD17_PASS initialization=1 movement=1 source_bird_seed_event=1 hp=3"); loop.Paused = true;
+            { for (int tick = 0; tick < 30; tick++) { loop.FieldView!.Field._PhysicsProcess(1d / 30); loop.FieldView.Field.AdvancePresentation(); } await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(arg[10..]); }
+            if (!path) GD.Print("XENO_MOUNTAIN_FIELD17_PASS initialization=1 movement=1 source_bird_seed_event=1 hp=3"); loop.Paused = true;
             await GetNode<SceneManager>("/root/SceneManager").RetireRenderedNode(GetTree().CurrentScene); GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }

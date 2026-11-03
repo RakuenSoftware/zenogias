@@ -2,7 +2,9 @@
 import struct
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
+from types import SimpleNamespace
+import numpy as np
 from asset_pipeline.character_assets import CharacterAssetImporter
 
 
@@ -36,6 +38,27 @@ class CharacterAssetsTests(unittest.TestCase):
         struct.pack_into('<3H',data,8,0,10,4)
         importer.data,importer.anim,importer.images,importer.frame_count=bytes(data),0,{},10
         return importer
+
+    def test_modeled_children_become_native_tracks_and_zero_time_spawn_cues(self):
+        importer=self.importer(bytes.fromhex('96 e0 0a00 81'))
+        data=bytearray(importer.data);data.extend(bytes(128-len(data)))
+        struct.pack_into('<4H',data,32,0x200,6,4,0)
+        data[40:54]=bytes.fromhex('8d f5 3a0000 94 a300 a601 e7 1400 34')
+        data[54]=0x8e
+        original_words=np.zeros((512,1024),dtype=np.uint16)
+        context=SimpleNamespace(texture_words=original_words,textures={},model=Mock(return_value=dict(blocks=[dict(groups=[{}])])))
+        importer.model_context=context;importer.data=bytes(data);importer.origin=(0,0)
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            document=importer.export(folder,[0])
+        self.assertIs(context.texture_words,original_words)
+        child=document['model_effects']['children']['0020'];track=child['track']
+        self.assertEqual(track['positions'][:3],[[0,0,0],[0,0,0],[0,-1/256,0]])
+        self.assertEqual(track['scales'],[4116/4096]*6)
+        self.assertTrue(track['hide_on_end']);self.assertEqual(track['loop_from'],-1)
+        self.assertTrue(child['inherit_heading']);self.assertEqual(child['model'],0)
+        self.assertIn('idle.0',document['instant_animations']);self.assertEqual(document['completion']['idle.0'],'hold')
+        self.assertEqual([v['command']['type'] for v in document['events']['idle.0']],['actor.clear_owned','actor.visible','actor.transform_track','actor.protect'])
+        self.assertTrue(document['model_effects']['models'][0]['blocks'][0]['groups'][0]['unshaded'])
 
     def test_drawing_scale_is_absolute_and_retained_on_both_frame_encodings(self):
         importer=self.importer(bytes.fromhex('b5 20 be 03 00 30 b5 10 30 8e'))

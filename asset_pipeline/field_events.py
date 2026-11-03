@@ -469,7 +469,7 @@ class FieldEventCompiler:
                 command('party.gather',{},True)
             elif op == 0xfe and ex == 0x07:
                 length = 3
-                command('actor.shadow',dict(actor=str(self.actor),visible=bool(self.code[pc+2])))
+                effects.append(dict(op='math',path=['entities',str(self.actor),'flags4'],operator='bit_or' if self.code[pc+2] else 'bit_and',value=0x400 if self.code[pc+2] else -0x401,bits=32,signed=False))
             elif op == 0xfe and ex == 0x66:
                 length = 10
                 command('sound.play',dict(asset=immediate(2),pan=(immediate(4)-64)/64,volume=immediate(6)/127,channel=immediate(8)))

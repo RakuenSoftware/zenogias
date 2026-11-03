@@ -83,7 +83,7 @@ class FieldAssetImporter:
                 offsets = list(struct.unpack_from(f"<{count}I",banks,4))+[len(banks)]
                 for bank in range(count):
                     origin = struct.unpack_from("<2h",importer.bundle,bank*8)
-                    character = CharacterAssetImporter(banks[offsets[bank]:offsets[bank+1]],np.asarray(importer.vram,dtype=np.uint16).reshape(512,1024),origin)
+                    character = CharacterAssetImporter(banks[offsets[bank]:offsets[bank+1]],np.asarray(importer.vram,dtype=np.uint16).reshape(512,1024),origin,model_context=importer)
                     assets.update(character.install(destination,f"field-{field}-{bank}"))
                     palette_count,variants=struct.unpack_from('<2H',character.data,character.palette)
                     if variants>15 or character.palette+4+palette_count*(variants+1)*32>len(character.data):raise ValueError('Invalid field sprite palette variants.')
@@ -189,11 +189,13 @@ class FieldAssetImporter:
         self.textures[key] = image
         return key
 
-    def model(self, data, *, double_sided=False):
+    def model(self, data, *, double_sided=False, single_part=False, texture_origin=None):
         blocks = []
-        count = struct.unpack_from('<I', data)[0]
+        count = 1 if single_part else struct.unpack_from('<I', data)[0]
         for index in range(count):
-            header = 0x10 + index * 0x38
+            # Sprite-model instructions reference one standalone model block,
+            # whose pointers are relative to that block rather than a file.
+            header = 0 if single_part else 0x10 + index * 0x38
             flags, vertices_count, primitives_count, mesh_count = struct.unpack_from('<4H', data, header)
             vertices_offset, normals_offset, mesh_offset, commands_offset = struct.unpack_from('<4I', data, header + 8)
             vertices = [struct.unpack_from('<3h', data, vertices_offset + i * 8) for i in range(vertices_count)]
@@ -220,6 +222,7 @@ class FieldAssetImporter:
                 kind = (command >> 24) & ~(16 | 2 | 1)
                 if kind == 0xc4:
                     tpage = command & 0xffff
+                    if texture_origin is not None:tpage=(tpage&~31)|((texture_origin[0]//64)&15)|((texture_origin[1]&256)>>4)
                     continue
                 if kind == 0xc8:
                     clut = command & 0xffff
