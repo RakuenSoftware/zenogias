@@ -1,6 +1,8 @@
 using Godot;
 using System;
 using System.Linq;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using GDictionary = Godot.Collections.Dictionary;
 using GArray = Godot.Collections.Array;
 
@@ -14,6 +16,13 @@ public partial class XenogearsAssets : Node
     public VideoStream? BootMovie, OpeningMovie, StarsMovie;
     public Texture2D? TitleTexture;
     public GArray Packs = new(), EnabledPacks = new(), PackErrors = new();
+    private readonly Dictionary<(string Path, bool Enhanced, int Width, int Height), Texture2D> _characterImages = new();
+    private bool _enhanceSprites = true;
+    public bool EnhanceSprites
+    {
+        get => _enhanceSprites;
+        set { if (_enhanceSprites == value) return; _enhanceSprites = value; _characterImages.Clear(); }
+    }
     public override void _Ready()
     {
         if (FileAccess.FileExists("user://xenogears/manifest.json")) RootPath = "user://xenogears/";
@@ -21,7 +30,7 @@ public partial class XenogearsAssets : Node
     }
     public void ReloadAssets()
     {
-        Failure = "";
+        _characterImages.Clear(); Failure = "";
         if (!FileAccess.FileExists(RootPath + "manifest.json")) { Failure = "Provide your US Xenogears Disc1 and Disc2 images to install the game content."; return; }
         var parsed = Json.ParseString(FileAccess.GetFileAsString(RootPath + "manifest.json"));
         if (parsed.VariantType != Variant.Type.Dictionary) { Failure = "The installation is invalid or needs updating. Reinstall your discs."; return; }
@@ -112,6 +121,8 @@ public partial class XenogearsAssets : Node
     }
     public GDictionary FieldContent(Variant id)
     {
+        // Reuse decoded poses within a field without retaining prior regions.
+        _characterImages.Clear();
         string key = id.VariantType == Variant.Type.String ? id.AsString() : "field." + id.AsInt32(); string path = ResolvedAssets.GetValueOrDefault(key, "").AsString(); if (path == "") return new();
         var parsed = Json.ParseString(FileAccess.GetFileAsString(path)); if (parsed.VariantType != Variant.Type.Dictionary) return new(); var document = parsed.AsGodotDictionary();
         if (document.GetValueOrDefault("schema").AsInt32() != 1 || document.GetValueOrDefault("textures").VariantType != Variant.Type.Dictionary) return new();
@@ -128,10 +139,38 @@ public partial class XenogearsAssets : Node
     {
         string path = ResolvedAssets.GetValueOrDefault("character." + id, "").AsString(); if (path == "") return new(); var parsed = Json.ParseString(FileAccess.GetFileAsString(path)); if (parsed.VariantType != Variant.Type.Dictionary) return new();
         var definition = parsed.AsGodotDictionary(); if (definition.GetValueOrDefault("schema").AsInt32() != 1 || definition.GetValueOrDefault("frames").VariantType != Variant.Type.Dictionary) return new(); var images = new GDictionary();
-        foreach (var pair in definition["frames"].AsGodotDictionary())
+        var frames = definition["frames"].AsGodotDictionary();
+        foreach (var key in frames.Keys)
         {
-            string texturePath = ResolvedAssets.GetValueOrDefault(pair.Value.AsGodotDictionary().GetValueOrDefault("asset", ""), "").AsString(); using var image = new Image();
-            if (texturePath == "" || image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok) return new(); images[pair.Key] = ImageTexture.CreateFromImage(image);
+            var frame = frames[key].AsGodotDictionary(); string texturePath = ResolvedAssets.GetValueOrDefault(frame.GetValueOrDefault("asset", ""), "").AsString();
+            if (texturePath == "") return new();
+            var authored = frame.GetValueOrDefault("size"); int authoredWidth = 0, authoredHeight = 0;
+            if (EnhanceSprites && authored.VariantType == Variant.Type.Array && authored.AsGodotArray().Count == 2) { authoredWidth = authored.AsGodotArray()[0].AsInt32(); authoredHeight = authored.AsGodotArray()[1].AsInt32(); }
+            var cacheKey = (texturePath, EnhanceSprites, authoredWidth, authoredHeight);
+            if (_characterImages.TryGetValue(cacheKey, out var cached)) { images[key] = cached; continue; }
+            using var image = new Image(); if (image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok) return new();
+            Texture2D texture;
+            if (EnhanceSprites && image.GetWidth() == authoredWidth && image.GetHeight() == authoredHeight)
+            {
+                // Scale2x operates on the user's decoded pixels. Community
+                // images above the authored size bypass the built-in filter.
+                image.Convert(Image.Format.Rgba8); int width = image.GetWidth(), height = image.GetHeight();
+                var source = MemoryMarshal.Cast<byte, uint>(image.GetData()); var bytes = new byte[checked(width * height * 16)]; var output = MemoryMarshal.Cast<byte, uint>(bytes.AsSpan()); int stride = width * 2;
+                for (int y = 0; y < height; y++) for (int x = 0; x < width; x++)
+                {
+                    uint center = source[y * width + x], above = source[Math.Max(0, y - 1) * width + x], below = source[Math.Min(height - 1, y + 1) * width + x];
+                    uint left = source[y * width + Math.Max(0, x - 1)], right = source[y * width + Math.Min(width - 1, x + 1)]; int index = y * 2 * stride + x * 2;
+                    output[index] = output[index + 1] = output[index + stride] = output[index + stride + 1] = center;
+                    if (above != below && left != right)
+                    {
+                        if (left == above) output[index] = left; if (above == right) output[index + 1] = right;
+                        if (left == below) output[index + stride] = left; if (below == right) output[index + stride + 1] = right;
+                    }
+                }
+                using var enhanced = Image.CreateFromData(width * 2, height * 2, false, Image.Format.Rgba8, bytes); texture = ImageTexture.CreateFromImage(enhanced);
+            }
+            else texture = ImageTexture.CreateFromImage(image);
+            _characterImages[cacheKey] = texture; images[key] = texture;
         }
         return new() { ["definition"] = definition, ["images"] = images };
     }
@@ -155,7 +194,8 @@ public partial class XenogearsAssets : Node
         using var document = new GltfDocument(); using var gltf = new GltfState(); if (document.AppendFromBuffer(FileAccess.GetFileAsBytes(path), "", gltf) != Error.Ok) return new(); var scene = document.GenerateScene(gltf); if (scene == null) return new(); var textures = new GDictionary();
         foreach (var pair in definition.GetValueOrDefault("materials", new GDictionary()).AsGodotDictionary())
         {
-            string texturePath = ResolvedAssets.GetValueOrDefault(pair.Value, "").AsString(); using var image = new Image(); if (texturePath == "" || image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok) { scene.Free(); return new(); } image.GenerateMipmaps(); textures[pair.Key] = ImageTexture.CreateFromImage(image);
+            string texturePath = ResolvedAssets.GetValueOrDefault(pair.Value, "").AsString(); using var image = new Image(); if (texturePath == "" || image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok) { scene.Free(); return new(); }
+            image.GenerateMipmaps(); textures[pair.Key] = ImageTexture.CreateFromImage(image);
         }
         foreach (var child in scene.FindChildren("*", "MeshInstance3D", true, false))
         {
