@@ -17,7 +17,7 @@ class FieldEventCompiler:
         if len(script) < 0x84:
             raise ValueError('Truncated field script header.')
         self.actors = struct.unpack_from('<I', script, 0x80)[0]
-        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 14, 13, 1, 10, 11, 16, 17) or (field == 490 and self.actors != 1):
+        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 14, 13, 1, 10, 11, 15, 16, 17, 18, 19, 20, 21) or (field == 490 and self.actors != 1):
             raise ValueError('Only verified opening, Lahan and mountain fields are currently enabled.')
         self.code = script[0x84 + self.actors * 0x40:]
         self.actor, self.slot = actor, slot
@@ -303,7 +303,7 @@ class FieldEventCompiler:
                     dict(automatic=True, effects=[dict(op='set',path=['entities',str(self.actor),'enabled'],value=False)],
                          commands=[dict(type='actor.visible',args=dict(actor=str(self.actor),visible=False))],
                          end='absent_party', source=source)])
-                if character is not None and self.party is not None and character not in self.party:
+                if self.field not in (15,16,17,18,19,20,21) and character is not None and self.party is not None and character not in self.party:
                     self.nodes[key]['transitions'] = [self.nodes[key]['transitions'][1]]
                 else:queue.append((pc + length, stack))
                 continue
@@ -317,11 +317,12 @@ class FieldEventCompiler:
             elif op == 0xfe and ex == 0x15:
                 length = 6
                 command('actor.sprite', dict(actor=str(self.actor), asset=immediate(2), variant=immediate(4)))
-            elif op in (0x1c,0x1d) or (op == 0xfe and ex == 0x1c):
-                length = 4 if op == 0x1c else 7 if op == 0x1d else 9
+            elif op in (0x1b,0x1c,0x1d) or (op == 0xfe and ex == 0x1c):
+                length = 4 if op == 0x1c else 7 if op in (0x1b,0x1d) else 9
                 base = 2 if op == 0xfe else 1
                 flags = 0xe0 if op == 0x1d else self.code[pc + length - 1]
-                for axis,offset,mask,scale in ([('y',1,0x80,-1/64)] if op == 0x1c else [('x',base,0x80,1/64),('z',base+2,0x40,1/64),('y',base+4,0x20,-1/64)]):
+                if op==0x1b:command('actor.walkmesh',dict(actor=str(self.actor),layer=self.code[pc+5]))
+                for axis,offset,mask,scale in ([('y',1,0x80,-1/64)] if op == 0x1c else [('x',base,0x80,1/64),('z',base+2,0x40,1/64)]+([] if op==0x1b else [('y',base+4,0x20,-1/64)])):
                     path = ['entities',str(self.actor),'position',axis]
                     if flags & mask:set_value(path,struct.unpack_from('<h',self.code,pc+offset)[0]*scale)
                     else:effects.append(dict(op='copy',path=path,value_path=variable(self.word(pc+offset)),scale=scale))
@@ -345,9 +346,45 @@ class FieldEventCompiler:
                 value = immediate(2) if op==0x67 else self.code[pc+1]
                 command('actor.face',dict(actor=str(target),angle=(value+(4 if op==0xaa else 0))%8,relative_camera=op==0xaa))
             elif op==0xf8:
-                length = 4
-                if self.code[pc+1]!=0 or self.word(pc+2)!=0x2000:raise ValueError(f'Unverified actor flag change at {pc:#x}')
-                command('actor.bounds',dict(actor=str(self.actor),shape='box'))
+                length=4;mode=self.code[pc+1];mask=self.word(pc+2)
+                if mode>7:raise ValueError(f'Invalid field flag bank at {pc:#x}')
+                bank='flags0' if mode&2==0 else 'flags4'
+                value=mask<<(16 if mode&1 else 0)
+                effects.append(dict(op='math',path=['entities',str(self.actor),bank],operator='bit_and' if mode&4 else 'bit_or',value=~value if mode&4 else value,bits=32,signed=False))
+                if bank=='flags0' and value==0x2000:command('actor.bounds',dict(actor=str(self.actor),shape='capsule' if mode&4 else 'box'))
+                elif bank=='flags4' and value==0x80:command('actor.collision_surface',dict(actor=str(self.actor),enabled=not bool(mode&4)))
+                elif bank=='flags4' and value==0x40000:command('actor.interaction',dict(actor=str(self.actor),facing_radians=math.tau*700/4096 if not mode&4 else math.pi))
+                else:raise ValueError(f'Untranslated field flag behavior {bank}/{value:#x} at {pc:#x}')
+            elif op in (0xcd,0xce):
+                length=1
+                effects.append(dict(op='math',path=['entities',str(self.actor),'flags0'],operator='bit_or' if op==0xcd else 'bit_and',value=0x800000 if op==0xcd else -0x800001,bits=32,signed=False))
+                command('actor.physics',dict(actor=str(self.actor),avoid_primary_surface=op==0xcd))
+            elif op==0xfe and ex==0x09:
+                length=4
+                enabled=immediate(2)!=0
+                effects.append(dict(op='math',path=['entities',str(self.actor),'flags4'],operator='bit_or' if enabled else 'bit_and',value=0x800 if enabled else -0x801,bits=32,signed=False))
+                command('actor.mecha_suppression',dict(actor=str(self.actor),suppressed=enabled))
+            elif op==0xfe and ex in (0x36,0x37):
+                length=7;actor=self.code[pc+4]
+                actor=self.actor if actor==0xfb else 1 if actor==0xff else actor
+                if actor>=self.actors:raise ValueError('Invalid field flag actor.')
+                mask=self.word(pc+2)<<(16 if ex==0x37 else 0)
+                if mask&0x4000:
+                    wait_key=key+'.surface';check=key+'.surface_flags';selected=['entities',str(actor),'surface_contact'];flags_path=['entities',str(actor),'flags4']
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,commands=[dict(type='actor.surface_probe',args=dict(actor=str(actor),target='1'),**{'await':True})],to=wait_key)])
+                    self.nodes[wait_key]=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',self.id]),effects=[dict(op='copy',path=selected,scope='facts',value_path=['intersects']),dict(op='math',path=flags_path,operator='bit_and',value=-0x4001,bits=32,signed=False)],to=check)])
+                    self.nodes[check]=dict(transitions=[dict(automatic=True,when=dict(path=selected,value=True),effects=[dict(op='math',path=flags_path,operator='bit_or',value=0x4000,bits=32,signed=False)],to=check+'.branch'),dict(automatic=True,to=check+'.branch')])
+                    self.nodes[check+'.branch']=dict(transitions=[dict(automatic=True,when=dict(path=flags_path,op='mask',value=mask),to=self.node_name(pc+length,stack)),dict(automatic=True,to=self.node_name(self.word(pc+5),stack))])
+                    queue.extend([(pc+length,stack),(self.word(pc+5),stack)]);continue
+                branches=[(pc+length,dict(path=['entities',str(actor),'flags4'],op='mask',value=mask)),(self.word(pc+5),{})]
+            elif op==0xfe and ex==0x99:
+                length=3
+                set_value(['menu_mode'],self.code[pc+2]^1)
+            elif op==0xf7:
+                length=5
+                set_value(['encounters','period'],immediate(1))
+                set_value(['encounters','count'],min(32,immediate(3)))
+                set_value(['encounters','reset_requested'],True)
             elif op==0x17:
                 length = 18
                 if self.code[pc+17]!=255:raise ValueError(f'Dynamic movement zone at {pc:#x}')
@@ -377,14 +414,14 @@ class FieldEventCompiler:
                 target = self.code[pc+1 if op==0x6f else pc+3]
                 target = self.actor if target==0xfb else 1 if target==0xff else target
                 command('actor.face_actor',dict(actor=str(actor),target=str(target)))
-            elif op in (0x4a,0x4b,0x4d):
-                length = {0x4a:6,0x4b:8,0x4d:10}[op]
-                flags = self.code[pc+5]
+            elif op in (0x4a,0x4b,0x4c,0x4d):
+                length = {0x4a:6,0x4b:8,0x4c:8,0x4d:10}[op]
+                flags = self.code[pc+(7 if op==0x4c else 5)]
                 destination = ['entities',str(self.actor),'destination']
-                for axis,offset,mask in [('x',1,0x80),('z',3,0x40)]+([('y',6,0x20)] if op==0x4d else []):
+                for axis,offset,mask in [('x',1,0x80),('z',3,0x40)]+([('y',5 if op==0x4c else 6,0x20)] if op in (0x4c,0x4d) else []):
                     if flags & mask:set_value(destination+[axis],struct.unpack_from('<h',self.code,pc+offset)[0]*(-1 if axis=='y' else 1)/64)
                     else:effects.append(dict(op='copy',path=destination+[axis],value_path=variable(self.word(pc+offset)),scale=(-1 if axis=='y' else 1)/64))
-                commands.append(dict(type='actor.move',args=dict(actor=str(self.actor),follow_surface=op!=0x4d),args_from=dict(destination=destination),**{'await':True}))
+                commands.append(dict(type='actor.move',args=dict(actor=str(self.actor),follow_surface=op not in (0x4c,0x4d)),args_from=dict(destination=destination),**{'await':True}))
                 if op in (0x4b,0x4d):commands[-1]['args']['max_ticks'] = immediate(6 if op==0x4b else 8)
                 wait = True
             elif op in (0x14,0x15):
@@ -394,6 +431,42 @@ class FieldEventCompiler:
                 length = 5
                 # OP_B5Sub uses the same +4 eye/target basis as OP_A0.
                 command('camera.orbit',dict(sector=(immediate(1)+4)%8,ticks=immediate(3)),True)
+            elif op==0x70:
+                length=2;slot=self.code[pc+1]
+                if slot>=3:raise ValueError('Invalid party-facing slot.')
+                command('actor.face_actor',dict(actor=str(self.actor),target=str(slot+1),away=True))
+            elif op==0xfe and ex in (0x69,0x6b):
+                length=6;character=immediate(4)
+                if character in (0xfd,0xfe,0xff):
+                    index=character-0xfd
+                    character=self.party[index] if self.party and index<len(self.party) else 255
+                if character not in (*range(11),255):raise ValueError('Invalid weight character.')
+                if ex==0x69:
+                    path=variable(self.word(pc+2))
+                    if character==255:set_value(path,0)
+                    else:effects.extend([dict(op='copy',path=path,value_path=['character_stats',str(character),'weight_base']),dict(op='math',path=path,operator='add',value_path=['character_stats',str(character),'weight_extra'],bits=16,signed=False)])
+                elif character!=255:
+                    path=['character_stats',str(character),'weight_extra'];operand=self.word(pc+2)
+                    effects.append(dict(op='set',path=path,value=operand&0x7fff) if operand&0x8000 else dict(op='copy',path=path,value_path=variable(operand)))
+                    effects.append(dict(op='math',path=path,operator='sub',value_path=['character_stats',str(character),'weight_base'],bits=32,signed=True))
+                    target=self.node_name(pc+length,stack);clamp=key+'.weight'
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,effects=effects,to=clamp)])
+                    self.nodes[clamp]=dict(transitions=[dict(automatic=True,when=dict(path=path,op='lt',value=0),effects=[dict(op='set',path=path,value=0)],to=target),dict(automatic=True,effects=[dict(op='bit_and',path=path,value=255)],to=target)])
+                    queue.append((pc+length,stack));continue
+            elif op==0xfe and ex==0x23:
+                length=21;flags=self.code[pc+14]
+                for slot in range(3):
+                    for axis,offset,mask in [('x',2+slot*4,0x80>>(slot*2)),('z',4+slot*4,0x40>>(slot*2))]:
+                        path=['presentation','party_destinations',str(slot),axis]
+                        if flags&mask:set_value(path,struct.unpack_from('<h',self.code,pc+offset)[0]/64)
+                        else:effects.append(dict(op='copy',path=path,value_path=variable(self.word(pc+offset)),scale=1/64))
+                    operand=self.word(pc+15+slot*2);path=['presentation','party_destinations',str(slot),'angle']
+                    if operand&0x8000:set_value(path,operand&0x7fff)
+                    else:effects.append(dict(op='copy',path=path,value_path=variable(operand)))
+                command('party.formation',{},True,dict(formation=['presentation','party_destinations']))
+            elif op==0xfe and ex==0x24:
+                length=2
+                command('party.gather',{},True)
             elif op == 0xfe and ex == 0x07:
                 length = 3
                 command('actor.shadow',dict(actor=str(self.actor),visible=bool(self.code[pc+2])))
@@ -434,6 +507,9 @@ class FieldEventCompiler:
             elif op == 0x74:
                 length = 3
                 command('sound.play',dict(asset=immediate(1),volume=1.0,pan=0.0,channel=3))
+            elif op==0xfe and ex==0x10:
+                length=6
+                command('music.tempo',dict(scale=(immediate(2) or 256)/256,ticks=math.ceil(immediate(4)/8)))
             elif op == 0xfe and ex == 0x63:
                 # US 8008f4a0 -> 8003a55c: update the selected sound pair's
                 # m74_pan (value << 8), never its volume or playback position.
@@ -590,9 +666,33 @@ class FieldEventCompiler:
             elif op == 0xfe and ex==0x3c:
                 length = 6
                 command('rig.animation',dict(slot=immediate(2),animation=immediate(4)))
+            elif op==0xfe and ex in (0x3a,0x3b):
+                length=4;selected=immediate(2)
+                if selected in (0xfd,0xfe,0xff):
+                    slot=selected-0xfd;selected=self.party[slot] if self.party is not None and slot<len(self.party) else 255
+                if selected not in (*range(11),255):raise ValueError('Invalid party-frame character selector.')
+                if selected!=255:effects.append(dict(op='math',path=['party_frame_mask'],operator='set_bit' if ex==0x3a else 'clear_bit',value=selected,bits=16,signed=False))
+            elif op==0xfe and ex==0x1a:
+                length=2
+                if self.actor!=0 or self.slot!=0:raise ValueError('Post-initialization party loading needs actor reinitialization.')
+                # Installed immutable resources bind synchronously when subsequent
+                # party entry actors initialize. There is no compressed-CD wait.
+            elif op==0xfe and ex==0x18:
+                length=3;character=self.code[pc+2]
+                if character>10:raise ValueError('Invalid staged party character.')
+                present=self.node_name(pc+5,stack);added=self.node_name(pc+3,stack)
+                self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=['party'],op='contains',value=character),effects=[dict(op='array_add',path=['available_party'],value=character,unique=True)],to=present),dict(automatic=True,effects=[dict(op='array_add',path=['party'],value=character,unique=True,maximum_count=3),dict(op='array_add',path=['available_party'],value=character,unique=True)],to=added)])
+                for edge in self.nodes[key]['transitions']:
+                    for slot in range(3):
+                        selector=['entities',str(self.actor),'party_slot_index']
+                        edge['effects'].extend([dict(op='set',path=selector,value=slot),dict(op='copy',path=variable(0x3e+slot*2),value_path=['party'],index_path=selector,default=255)])
+                queue.extend([(pc+3,stack),(pc+5,stack)]);continue
             elif op == 0xfe and ex==0x19:
                 length = 3
                 effects.append(dict(op='array_remove',path=['party'],value=self.code[pc+2]))
+                for slot in range(3):
+                    selector=['entities',str(self.actor),'party_slot_index']
+                    effects.extend([dict(op='set',path=selector,value=slot),dict(op='copy',path=variable(0x3e+slot*2),value_path=['party'],index_path=selector,default=255)])
             elif op == 0xbb:
                 length = 2
                 effects.append(dict(op='array_remove',path=['available_party'],value=self.code[pc+1]))
@@ -749,9 +849,22 @@ class FieldEventCompiler:
                 self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=path,op='gt',value=0),effects=[dict(op='add',path=path,value=-1)],to=target,source=source),dict(automatic=True,to=target,source=source)])
                 queue.append((pc+length,stack))
                 continue
-            elif op == 0x8c:
-                length = 3
-                effects.append(dict(op='add',path=['inventory',str(immediate(1))],value=1))
+            elif op==0x8b:
+                length=5;operand=self.word(pc+1)
+                selected=variable(operand) if not operand&0x8000 else ['entities',str(self.actor),'item_query']
+                if operand&0x8000:set_value(selected,operand&0x7fff)
+                scratch=['entities',str(self.actor),'item_count']
+                effects.append(dict(op='copy',path=scratch,value_path=['inventory'],index_path=selected,default=0))
+                branches=[(pc+length,dict(path=scratch,op='gt',value=0)),(self.word(pc+3),{})]
+            elif op==0x8c:
+                length=3;operand=self.word(pc+1)
+                selected=variable(operand) if not operand&0x8000 else ['entities',str(self.actor),'item_query']
+                if operand&0x8000:set_value(selected,operand&0x7fff)
+                scratch=['entities',str(self.actor),'item_count'];following=self.node_name(pc+length,stack)
+                effects.append(dict(op='copy',path=scratch,value_path=['inventory'],index_path=selected,default=0))
+                self.nodes[key]=dict(transitions=[dict(automatic=True,effects=effects,to=key+'.give')])
+                self.nodes[key+'.give']=dict(transitions=[dict(automatic=True,when=dict(path=scratch,op='lt',value=99),effects=[dict(op='math',path=scratch,operator='add',value=1,bits=8,signed=False),dict(op='copy',path=['inventory'],target_index_path=selected,value_path=scratch)],to=following),dict(automatic=True,to=following)])
+                queue.append((pc+length,stack));continue
             elif op == 0x8f:
                 length = 3
                 effects.append(dict(op='add',path=['gold'],value=immediate(1)))
@@ -817,12 +930,28 @@ class FieldEventCompiler:
                     effects.append(dict(op='copy', path=dest, value_path=variable(value)))
                 else:
                     raise ValueError(f'Variable bitmask not implemented at {pc:#x}')
+            elif op==0x33:
+                length=1
+                set_value(['input','accumulated'],0)
+            elif op==0x1e:
+                length=1
+                effects.extend([dict(op='math',path=['entities',str(self.actor),'flags0'],operator='bit_and',value=-0x40001,bits=32,signed=False),dict(op='math',path=['entities',str(self.actor),'flags0'],operator='bit_or',value=0x400000,bits=32,signed=False)])
+                set_value(['entities',str(self.actor),'elevation_velocity'],0)
+                effects.append(dict(op='copy',path=['entities',str(self.actor),'base_height'],value_path=['entities',str(self.actor),'position','y']))
+            elif op==0xfe and ex==0x55:
+                length=2
+                set_value(['menu_open'],True)
+                command('game.menu',{},True,dict(mode=['menu_mode']))
+                completion_mutations.append(dict(op='set',path=['menu_open'],value=False))
+            elif op==0xfe and ex==0x87:
+                length=2
+                join_condition=dict(path=['menu_open'],value=False)
             elif op in (0x36, 0x37, 0x3c):
                 length = 3
                 effects.append(dict(op='add' if op == 0x3c else 'set', path=variable(self.word(pc + 1)), value=0 if op == 0x37 else 1))
-            elif op == 0x31:
+            elif op in (0x31,0x32):
                 length = 5
-                branches = [(pc + length, dict(path=['input', 'buttons'], op='mask', value=self.word(pc + 1))), (self.word(pc + 3), {})]
+                branches = [(pc + length, dict(path=['input', 'buttons' if op==0x31 else 'accumulated'], op='mask', value=self.word(pc + 1))), (self.word(pc + 3), {})]
                 if self.field == 4 and self.word(pc+1) == 32:
                     # Native content hint follows the actual authored gate;
                     # source timing and controller conditions remain intact.
@@ -891,15 +1020,20 @@ class FieldEventCompiler:
             elif op == 0xfe and ex in (0x61, 0x87):
                 length = 2
                 # The preceding movie/menu command owns its completion barrier.
+            elif op == 0xfe and ex == 0xa0:
+                length=13;flags=self.code[pc+12]
+                if flags&0xf8!=0xf8:raise ValueError(f'Dynamic movie parameters at {pc:#x}')
+                resource,offset,first,final,mode=struct.unpack_from('<5h',self.code,pc+2)
+                if resource<0 or offset<0 or first<1 or final<first or mode<0:raise ValueError('Invalid movie frame range.')
+                command('movie.play',dict(asset=f'fmv/{resource+2}.{first}-{final}',file_number=resource+2,sector_offset=offset,first_frame=first,frames=final,mode=mode,skippable=False),True)
             elif op == 0xfe and ex == 0x60:
                 length = 10
                 values = [self.word(pc + i) for i in (2, 4, 6, 8)]
                 if any(not value & 0x8000 for value in values):
                     raise ValueError(f'Dynamic movie parameters at {pc:#x}')
                 resource, offset, frames, mode = [value & 0x7fff for value in values]
-                if (resource, offset, mode) != (13, 0, 130):
-                    raise ValueError(f'Unsupported title presentation parameters at {pc:#x}')
-                command('movie.play', dict(asset='opening_movie', frames=frames), True)
+                if mode&15 not in (1,2) or offset!=0:raise ValueError(f'Unsupported movie presentation parameters at {pc:#x}')
+                command('movie.play',dict(asset='opening_movie' if (resource,mode)==(13,130) else f'fmv/{resource+2}.1-{frames}',file_number=resource+2,first_frame=1,frames=frames,mode=mode,skippable=bool(mode&0x80)),True)
             elif op == 0xfe and ex == 0x85:
                 length = 4
                 effects.append(dict(op='copy', path=variable(self.word(pc + 2)), value_path=['presentation', 'movie_frame']))
@@ -1118,6 +1252,12 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                         break
                     pending.extend(transition['to'] for transition in transitions if 'to' in transition)
                 else:raise ValueError('Missing prologue narration exit transition.')
+    for flow in catalog:
+        for node in flow['nodes'].values():
+            for edge in node['transitions']:
+                for command in edge.get('commands',[]):
+                    if command['type']=='movie.play' and command['args']['asset'].startswith('fmv/'):
+                        command['args']['asset']='fmv/'+disc.identifier.lower()+'.'+command['args']['asset'][4:]
     rig_actors = sorted({int(command['args']['actor']) for flow in catalog if flow['id'].endswith('.script.0') for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.rig'})
     for flow in catalog:
         for node in flow['nodes'].values():
@@ -1143,8 +1283,8 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     entities = {}
     for actor in range(actor_count):
         x, y, z = struct.unpack_from('<3h', bundle, 0x190 + actor * 16 + 8)
-        entities[str(actor)] = dict(initialized=False,enabled=True,update_tick=-1,position=dict(x=x/64,y=-y/64,z=z/64),destination=dict(x=0,z=0),dialogue_style=dict(x=0,y=0,width=0,height=0,flags=0))
-    actions = {'field.enter':{},'field.tick':dict(effects=[dict(op='copy',path=['entities',str(actor),'position'],scope='facts',value_path=['positions',str(actor)]) for actor in range(actor_count)]),'input.buttons':dict(effects=[dict(op='copy',path=['input','buttons'],scope='facts',value_path=['buttons'])])}
+        entities[str(actor)] = dict(initialized=False,enabled=True,update_tick=-1,flags0=0xb0,flags4=0x800,position=dict(x=x/64,y=-y/64,z=z/64),destination=dict(x=0,z=0),dialogue_style=dict(x=0,y=0,width=0,height=0,flags=0))
+    actions = {'field.enter':{},'field.tick':dict(effects=[dict(op='copy',path=['entities',str(actor),'position'],scope='facts',value_path=['positions',str(actor)]) for actor in range(actor_count)]),'input.buttons':dict(effects=[dict(op='copy',path=['input','buttons'],scope='facts',value_path=['buttons']),dict(op='math',path=['input','accumulated'],operator='bit_or',value_path=['input','buttons'],bits=16,signed=False)])}
     interactions = {}
     for actor,slot in visited:
         if slot not in (2,3) or not struct.unpack_from('<H',script,0x84+actor*64+slot*2)[0]:continue
@@ -1161,6 +1301,6 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                     path = effect.get('path',[])
                     if len(path)==2 and path[0]=='inventory':inventory.setdefault(str(path[1]),0)
     return dict(schema=1,presentation_hz=30,catalog=catalog,actions=actions,interactions=interactions,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
-                world=dict(initialized_count=0,request_order=0,random_seed=0,vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party, available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
-                    camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0)),
+                world=dict(initialized_count=0,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=dict(period=0,count=0,reset_requested=False),vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,party_destinations={str(i):dict(x=0,z=0,angle=255) for i in range(3)},
+                    camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0,accumulated=0)),
                 source=dict(field=field, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest()), errors=errors)

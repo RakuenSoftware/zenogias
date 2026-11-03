@@ -28,6 +28,7 @@ public partial class TitleLoop : Node
     public FieldView? FieldView;
     public AudioDirector Audio = null!;
     public AcceptDialog? FailureDialog;
+    public CanvasLayer? MovieOverlay;
     public double SceneTickAccumulator;
     private XenogearsAssets _assets = null!;
     private SceneManager _scenes = null!;
@@ -82,7 +83,7 @@ public partial class TitleLoop : Node
         if (Runtime.Errors.Count > 0) { FieldFailed(string.Join("; ", Runtime.Errors)); return; }
         foreach (var pair in FieldWorld.GetValueOrDefault("vars", new GDictionary()).AsGodotDictionary()) if (int.Parse(pair.Key.AsString()) < 0x400) world["vars"].AsGodotDictionary()[pair.Key] = pair.Value;
         if (FieldWorld.GetValueOrDefault("inventory").VariantType == Variant.Type.Dictionary && world.GetValueOrDefault("inventory").VariantType == Variant.Type.Dictionary) world["inventory"].AsGodotDictionary().Merge(FieldWorld["inventory"].AsGodotDictionary(), true);
-        foreach (string name in new[] { "party", "available_party", "gold", "character_stats" }) if (FieldWorld.ContainsKey(name)) { var value = FieldWorld[name]; world[name] = value.VariantType == Variant.Type.Array ? value.AsGodotArray().Duplicate(true) : value.VariantType == Variant.Type.Dictionary ? value.AsGodotDictionary().Duplicate(true) : value; }
+        foreach (string name in new[] { "party", "party_frame_mask", "available_party", "gold", "character_stats" }) if (FieldWorld.ContainsKey(name)) { var value = FieldWorld[name]; world[name] = value.VariantType == Variant.Type.Array ? value.AsGodotArray().Duplicate(true) : value.VariantType == Variant.Type.Dictionary ? value.AsGodotDictionary().Duplicate(true) : value; }
         world["vars"].AsGodotDictionary()["2"] = FieldEntry;
         var initial = program.GetValueOrDefault("source", new GDictionary()).AsGodotDictionary().GetValueOrDefault("initial_progress");
         if (initial.VariantType != Variant.Type.Nil && initial.AsInt32() != world["vars"].AsGodotDictionary().GetValueOrDefault("0", 0).AsInt32()) { FieldFailed("The installed scene does not match the current story progress."); return; }
@@ -169,7 +170,7 @@ public partial class TitleLoop : Node
             var world = State["world"].AsGodotDictionary(); int previous = world["input"].AsGodotDictionary()["buttons"].AsInt32();
             foreach (int edge in FieldInputEdges) { if (edge != previous) operations.Add(new GDictionary { ["action"] = "input.buttons", ["facts"] = new GDictionary { ["buttons"] = edge } }); previous = edge; }
             FieldInputEdges.Clear();
-            int buttons = Input.IsActionPressed("ui_accept") ? 0x20 : 0; if (previous != buttons) operations.Add(new GDictionary { ["action"] = "input.buttons", ["facts"] = new GDictionary { ["buttons"] = buttons } });
+            int buttons = (Input.IsActionPressed("ui_accept") ? 0x20 : 0) | (Input.IsActionPressed("ui_cancel") ? 0x40 : 0) | (Input.IsActionPressed("field_jump") ? 0x80 : 0) | (Input.IsActionPressed("ui_up") ? 0x1000 : 0) | (Input.IsActionPressed("ui_right") ? 0x2000 : 0) | (Input.IsActionPressed("ui_down") ? 0x4000 : 0) | (Input.IsActionPressed("ui_left") ? 0x8000 : 0); if (previous != buttons) operations.Add(new GDictionary { ["action"] = "input.buttons", ["facts"] = new GDictionary { ["buttons"] = buttons } });
             foreach (var pair in FieldInteractions)
             {
                 var interaction = pair.Value.AsGodotDictionary(); var request = world.GetValueOrDefault("requests", new GDictionary()).AsGodotDictionary().GetValueOrDefault(pair.Key, new GDictionary()).AsGodotDictionary();
@@ -195,7 +196,7 @@ public partial class TitleLoop : Node
     public override void _Input(InputEvent @event)
     {
         if (Failure != "" || !@event.IsAction("ui_accept") || State.Count == 0) return;
-        if (BackgroundEvents && FieldId >= 0) { FieldInputEdges.Add(@event.IsPressed() ? 0x20 : 0); return; }
+        if (BackgroundEvents && FieldId >= 0) { int held = FieldInputEdges.Count > 0 ? FieldInputEdges[^1] : State["world"].AsGodotDictionary()["input"].AsGodotDictionary()["buttons"].AsInt32(); FieldInputEdges.Add(@event.IsPressed() ? held | 0x20 : held & ~0x20); return; }
         var result = Runtime!.Dispatch(State, "input.buttons", new() { ["buttons"] = @event.IsPressed() ? 0x20 : 0 });
         if (!result["ok"].AsBool()) { Failure = result["error"].AsString(); GD.PushError(Failure); return; }
         State = result["state"].AsGodotDictionary();
@@ -214,7 +215,14 @@ public partial class TitleLoop : Node
     {
         if (ActiveMovie.Count == 0) return; string id = ActiveMovie["id"].AsString(); ActiveMovie = new(); var result = Runtime!.CompleteCommand(State, id);
         if (!result["ok"].AsBool()) { Failure = result["error"].AsString(); GD.PushError(Failure); return; }
-        State = result["state"].AsGodotDictionary(); bool restore = true;
+        State = result["state"].AsGodotDictionary();
+        if (MovieOverlay != null)
+        {
+            MovieOverlay.QueueFree(); MovieOverlay = null; Paused = false;
+            if (IsInstanceValid(FieldView)) FieldView!.Visible = true;
+            PresentCommands(); return;
+        }
+        bool restore = true;
         foreach (var value in State["outbox"].AsGodotArray()) if (value.AsGodotDictionary()["type"].AsString() is "game.handoff" or "title.show" or "movie.play") { restore = false; break; }
         PresentCommands(); if (restore) _ = _scenes.ChangeScene("res://scenes/title/title.tscn", 0);
     }
@@ -230,6 +238,7 @@ public partial class TitleLoop : Node
                 case "music.play":
                 case "music.stop":
                 case "music.fade":
+                case "music.tempo":
                 case "sound.play":
                 case "sound.stop":
                 case "sound.volume":
@@ -245,7 +254,15 @@ public partial class TitleLoop : Node
                         var error = Audio.PresentCommand(native); if (error != Error.Ok) { FieldFailed("Audio command " + type + ": " + error); return; }
                         break;
                     }
-                case "movie.play": ActiveMovie = command; _ = _scenes.ChangeScene("res://scenes/movie/boot.tscn", 0); break;
+                case "movie.play":
+                    ActiveMovie = command;
+                    if (FieldId >= 0 && IsInstanceValid(FieldView))
+                    {
+                        Paused = true; FieldView!.Visible = false; MovieOverlay = new CanvasLayer { Layer = 100 }; AddChild(MovieOverlay);
+                        MovieOverlay.AddChild(GD.Load<PackedScene>("res://scenes/movie/boot.tscn").Instantiate());
+                    }
+                    else _ = _scenes.ChangeScene("res://scenes/movie/boot.tscn", 0);
+                    break;
                 case "title.show": _ = _scenes.ChangeScene("res://scenes/title/title.tscn", 0); break;
                 case "menu.open": if (GetTree().CurrentScene is TitleScreen title) title.SetMenuVisible(true); break;
                 case "screen.fade":

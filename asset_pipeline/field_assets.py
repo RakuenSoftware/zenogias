@@ -139,12 +139,14 @@ class FieldAssetImporter:
             chunks = struct.unpack_from('<H', data, offset + 18)[0]
             if not width or not height:
                 break
-            if kind not in (0x1200, 0x1201) or width > 1024 or height > 512 or chunks > 1024:
+            if kind not in (0x1200, 0x1201) or width > 1024 or height > 1024 or chunks > 1024:
                 raise ValueError(f'Unrecognized field texture upload at {offset:#x}')
+            # Height is rows per transfer sector, not the image height. A
+            # one-word-wide strip can advertise 1024 rows while uploading 24.
             heights = struct.unpack_from(f'<{chunks}H', data, offset + 28)
             offset += (28 + chunks * 2 + 2047) & ~2047
             for h in heights:
-                if x + mx + width > 1024 or y + my + h > 512:
+                if h > height or width*h*2>2048 or x + mx + width > 1024 or y + my + h > 512:
                     raise ValueError('Field texture upload out of VRAM bounds.')
                 for row in range(h):
                     start = (y + my + row) * 1024 + x + mx
@@ -373,7 +375,7 @@ class FieldAssetImporter:
             image.save(destination/(name+'.png'))
             document['particle_shapes'][str(index)] = dict(texture=name,size=[width/2,height/2],offset=[dx/4,-dy/4])
         document['texture_patches'] = {}
-        if self.field in (11,13):
+        if self.field in (11,13,19):
             from .field_events import compile_disc_field
             program = compile_disc_field(self.disc,self.field,initial_progress=6 if self.field==13 else 7,party=[0],reachable_only=True)
             operations = {}

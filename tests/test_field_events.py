@@ -12,6 +12,43 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_empty_dialogue_bank_does_not_expand_the_minus_one_sentinel(self):
+        from asset_pipeline.text import messages
+        self.assertEqual(messages(bytes.fromhex('ffff000000000000')),[])
+        self.assertEqual(messages(bytes.fromhex('ffff000000ffff000000')),[])
+
+    def test_actor_suppression_keeps_sprite_lighting_out_of_the_command(self):
+        command=FieldEventCompiler(bundle(bytes.fromhex('fe09 0180 00')),field=15).compile()['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command['type'],'actor.mecha_suppression')
+        self.assertEqual(command['args'],dict(actor='0',suppressed=True))
+
+    def test_party_formation_preserves_source_coordinates_and_end_angles(self):
+        code=bytes.fromhex('fe23 c0ff 8000 0001 00ff 4000 c0fe fc fd80 ff80 0280 00')
+        edge=FieldEventCompiler(bundle(code),field=21).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        values={tuple(e['path']):e['value'] for e in edge['effects']}
+        self.assertEqual(values[('presentation','party_destinations','0','x')],-1)
+        self.assertEqual(values[('presentation','party_destinations','2','z')],-5)
+        self.assertEqual(values[('presentation','party_destinations','1','angle')],255)
+        self.assertTrue(edge['commands'][0]['await'])
+        self.assertEqual(edge['commands'][0]['type'],'party.formation')
+
+    def test_three_dimensional_move_does_not_snap_back_to_walkmesh(self):
+        edge=FieldEventCompiler(bundle(bytes.fromhex('4c c0ff 8000 4000 e0 00')),field=21).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual([e['value'] for e in edge['effects']],[-1,2,-1])
+        self.assertFalse(edge['commands'][0]['args']['follow_surface'])
+        self.assertNotIn('max_ticks',edge['commands'][0]['args'])
+
+    def test_music_tempo_uses_driver_256_scale_and_240_hz_ramp(self):
+        command=FieldEventCompiler(bundle(bytes.fromhex('fe10 7080 b084 00')),field=21).compile()['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command['args'],dict(scale=112/256,ticks=150))
+
+    def test_signed_movie_range_retains_sector_and_absolute_frame_numbers(self):
+        command=FieldEventCompiler(bundle(bytes.fromhex('fea0 0600 4826 d503 4704 0800 f8 00')),field=20).compile()['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command['args']['first_frame'],981)
+        self.assertEqual(command['args']['frames'],1095)
+        self.assertEqual(command['args']['sector_offset'],9800)
+        self.assertFalse(command['args']['skippable'])
+
     def test_temporary_upload_release_and_debug_print_preserve_the_visible_actor(self):
         flow=FieldEventCompiler(bundle(bytes.fromhex('fe16 fe743e00 00')),field=16).compile()['flow']
         for key,target in (('pc.0000','pc.0002'),('pc.0002','pc.0006')):
@@ -210,7 +247,7 @@ class FieldEventsTests(unittest.TestCase):
 
     def test_rejects_unverified_field_or_multi_actor_execution(self):
         with self.assertRaisesRegex(ValueError, 'verified'):
-            FieldEventCompiler(bundle(b'\0'), field=20)
+            FieldEventCompiler(bundle(b'\0'), field=22)
 
     def test_script_requests_distinguish_start_from_completion(self):
         for opcode, joined in [(8, 'running'), (9, 'completed')]:

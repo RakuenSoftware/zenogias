@@ -91,14 +91,13 @@ def main():
                         else:
                             context(15,1<<slot);context(4,1<<slot,word4=8);context(14,word4=5)
                     else:
-                        same=select('same');foot=select('foot');gear=select('gear');variant=roll(255)%4
+                        same=select('same');foot=select('foot');gear=select('gear');variant=roll(255)%3
                         if not foot:context(2,gear);context(1,gear,3,31)
                         elif not same:context(14)
                         else:
                             context(2,same)
                             if variant==0:context(12,byte3=11);context(1,same,9,29)
-                            elif variant==2:context(1,same,3,30)
-                            else:context(1,same,1,31)
+                            else:context(1,same,3,31)
                     expected=[(['random_seed'],rng)]
                     expected += [(['battle_ai','contexts',str(i),str(j)],value) for i,row in enumerate(plan) for j,value in enumerate(row)]
                     expected += [(['battle_ai','contexts',str(len(plan)),'0'],0)]

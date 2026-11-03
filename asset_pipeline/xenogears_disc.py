@@ -92,10 +92,10 @@ class XenogearsDisc:
         party = [member for member in data[0x1d34:0x1d37] if member!=255]
         if not party or any(member>10 for member in party):raise ValueError('Invalid initial party.')
         available = struct.unpack_from('<H',data,0x1d30)[0]
-        return dict(party=party,available_party=[i for i in range(11) if available&(1<<i)],
+        return dict(party=party,party_frame_mask=struct.unpack_from('<H',data,0x1d32)[0],available_party=[i for i in range(11) if available&(1<<i)],
                     assigned_gears={str(i):struct.unpack_from('<b',data,0x26c+i*0xa4+0xa0)[0] for i in range(11)},
                     gold=struct.unpack_from('<I',data,0x1924)[0],
-                    character_stats={str(i):dict(zip(('hp','max_hp','ep','max_ep'),struct.unpack_from('<4H',data,0x26c+i*0xa4+0x4c))) for i in range(11)})
+                    character_stats={str(i):dict(zip(('hp','max_hp','ep','max_ep'),struct.unpack_from('<4H',data,0x26c+i*0xa4+0x4c)),weight_base=data[0x26c+i*0xa4+0x77],weight_extra=data[0x26c+i*0xa4+0x78]) for i in range(11)})
 
     def movie(self, file_number):
         index = self.dirs[25] + file_number - 2
@@ -109,6 +109,36 @@ class XenogearsDisc:
             raise ValueError('Movie entry is truncated or is not an STR stream.')
         return data, dict(fat_index=index, sector=sector, xa_bytes=size,
                           raw_bytes=length, directory=25, file_number=file_number)
+
+    def install_movie(self, destination, file_number, *, first_frame=1, final_frame=None, sector_offset=0):
+        """Convert an original STR range, keeping its frame numbers in provenance."""
+        import hashlib
+        import json
+        import subprocess
+        import tempfile
+        data, source = self.movie(file_number)
+        frame_numbers = [struct.unpack_from('<I',data,offset+32)[0] for offset in range(0,len(data),2352)
+                         if data[offset+24:offset+28]==bytes.fromhex('60010180') and struct.unpack_from('<H',data,offset+28)[0]==0]
+        if not frame_numbers or frame_numbers!=sorted(set(frame_numbers)):raise ValueError('Invalid STR frame sequence.')
+        if final_frame is None:final_frame=frame_numbers[-1]
+        if first_frame not in frame_numbers or final_frame not in frame_numbers or first_frame>final_frame:raise ValueError('Movie range is outside the original STR stream.')
+        if not 0<=sector_offset<len(data)//2352:raise ValueError('Invalid movie sector offset.')
+        destination=Path(destination);destination.parent.mkdir(parents=True,exist_ok=True)
+        start=first_frame-frame_numbers[0];end=final_frame-frame_numbers[0]+1
+        with tempfile.TemporaryDirectory(prefix='xeno-str-') as temporary:
+            original=Path(temporary)/'movie.str';original.write_bytes(data)
+            subprocess.run(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-y','-i',str(original),
+                            '-map','0:v:0','-map','0:a:0?',
+                            '-vf',f'trim=start_frame={start}:end_frame={end},setpts=PTS-STARTPTS',
+                            '-af',f'atrim=start={start/15}:end={end/15},asetpts=PTS-STARTPTS',
+                            '-c:v','libtheora','-q:v','8','-pix_fmt','yuv420p','-c:a','libvorbis','-q:a','5',str(destination)],check=True)
+        probe=json.loads(subprocess.check_output(['ffprobe','-v','error','-count_packets','-show_streams','-show_format','-of','json',str(destination)]))
+        video=next(stream for stream in probe['streams'] if stream['codec_type']=='video')
+        if (video['width'],video['height'],int(video['nb_read_packets']))!=(320,224,end-start):raise ValueError('Converted movie changed its dimensions or frame range.')
+        audio=next((stream for stream in probe['streams'] if stream['codec_type']=='audio'),{})
+        source.update(disc_identifier=self.identifier,sha256=hashlib.sha256(data).hexdigest(),first_frame=first_frame,final_frame=final_frame,sector_offset=sector_offset)
+        return dict(file=destination.name,sha256=hashlib.sha256(destination.read_bytes()).hexdigest(),source=source,
+                    duration=float(probe['format']['duration']),size=[320,224],audio_channels=audio.get('channels',0))
 
     def install_archive(self, destination):
         """Preserve every positive FAT resource and raw XA movie sectors."""

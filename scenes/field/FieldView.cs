@@ -15,6 +15,7 @@ public partial class FieldView : Node3D, IScenePresentation
 {
     public FieldScene Field = null!;
     public GDictionary Document = new(), Textures = new(), RigPlans = new();
+    public readonly Dictionary<int, string> PartyActors = new();
     private TitleLoop _loop = null!;
     private XenogearsAssets _assets = null!;
     public override void _Ready()
@@ -84,6 +85,29 @@ public partial class FieldView : Node3D, IScenePresentation
         var args = command["args"].AsGodotDictionary(); string actor = args.GetValueOrDefault("actor", "").AsString(), type = command["type"].AsString();
         switch (type)
         {
+            case "actor.mecha_suppression":
+                if (!Field.Actors.ContainsKey(actor)) return Error.DoesNotExist;
+                if (!Field.Rigs.ContainsKey(actor)) return Error.Ok;
+                var visibility = new GDictionary { ["actor"] = actor, ["visible"] = !args["suppressed"].AsBool() };
+                var rigVisibility = Field.PresentCommand(new() { ["type"] = "actor.rig_visible", ["args"] = visibility });
+                if (rigVisibility == Error.Ok && Field.Actors[actor].GetNodeOrNull<MeshInstance3D>("Shadow") != null) return Field.PresentCommand(new() { ["type"] = "actor.shadow", ["args"] = visibility });
+                return rigVisibility;
+            case "party.formation":
+            case "party.gather":
+            {
+                var world = _loop.State["world"].AsGodotDictionary(); var party = world["party"].AsGodotArray(); var members = new GArray();
+                if (party.Count == 0 || !PartyActors.TryGetValue(party[0].AsInt32(), out string? leader) || !Field.Actors.ContainsKey(leader)) return Error.DoesNotExist;
+                Vector3 origin = Field.Actors[leader].Position;
+                for (int slot = type == "party.gather" ? 1 : 0; slot < party.Count; slot++)
+                {
+                    if (!PartyActors.TryGetValue(party[slot].AsInt32(), out string? member) || !Field.Actors.ContainsKey(member)) return Error.DoesNotExist;
+                    var destination = type == "party.gather" ? new GDictionary { ["x"] = origin.X, ["z"] = origin.Z } : args["formation"].AsGodotDictionary()[slot.ToString()].AsGodotDictionary();
+                    var movement = new GDictionary { ["actor"] = member, ["destination"] = destination, ["follow_surface"] = true };
+                    if (destination.ContainsKey("angle")) movement["angle"] = destination["angle"];
+                    members.Add(movement);
+                }
+                return Field.PresentCommand(new() { ["id"] = command["id"], ["type"] = "actors.move", ["args"] = new GDictionary { ["members"] = members } });
+            }
             case "dialogue.portrait":
             {
                 if (args.GetValueOrDefault("clear", false).AsBool()) return Field.PresentCommand(command); var native = command.Duplicate(true);
@@ -95,8 +119,8 @@ public partial class FieldView : Node3D, IScenePresentation
                 var native = command.Duplicate(true); var parameters = native["args"].AsGodotDictionary(); var style = args.GetValueOrDefault("style", new GDictionary()).AsGodotDictionary().Duplicate(true); int flags = args.GetValueOrDefault("flags", 0).AsInt32();
                 if (_loop.BattleRequest.Count > 0)
                 {
-                    if (flags == 0) flags = style.GetValueOrDefault("flags", 496).AsInt32(); bool portrait = Field.DialoguePortraits.ContainsKey(actor) && (flags & 2) == 0; int width = style.GetValueOrDefault("width", 16).AsInt32() * 12 + (portrait ? 88 : 24);
-                    style["width"] = width; style["height_pixels"] = Math.Min(4, style.GetValueOrDefault("height", 8).AsInt32()) * 13 + 20;
+                    if (flags == 0) flags = style.GetValueOrDefault("flags", 496).AsInt32(); bool portrait = Field.DialoguePortraits.ContainsKey(actor) && (flags & 2) == 0; int width = Math.Clamp(style.GetValueOrDefault("width", 16).AsInt32() * 12 + (portrait ? 88 : 24), 24, 296);
+                    style["width"] = width; style["height_pixels"] = Math.Clamp(style.GetValueOrDefault("height", 8).AsInt32(), 1, 4) * 13 + 20;
                     if (style.GetValueOrDefault("x", 32767).AsInt32() == 32767) style["x"] = 160 - width / 2;
                     if (style.GetValueOrDefault("y", 32767).AsInt32() == 32767) style["y"] = (flags & 4) != 0 ? 140 : 16;
                     parameters["portrait_side"] = (flags & 1) != 0 ? "right" : "left"; parameters["show_portrait"] = portrait;
@@ -108,7 +132,7 @@ public partial class FieldView : Node3D, IScenePresentation
                     var dimensions = args["message"].AsGodotDictionary().GetValueOrDefault("dimensions", new GDictionary()).AsGodotDictionary(); int columns = style.GetValueOrDefault("width", 0).AsInt32(), lines = style.GetValueOrDefault("height", 0).AsInt32(); if (columns == 0) columns = dimensions.GetValueOrDefault("width", 68).AsInt32(); if (lines == 0) lines = dimensions.GetValueOrDefault("height", 4).AsInt32();
                     var point = new Vector2(160, 112); if (Field.Actors.TryGetValue(anchor, out var node)) point = Field.Camera.UnprojectPosition(node.GlobalPosition + Vector3.Up) * new Vector2(320, 224) / GetViewport().GetVisibleRect().Size;
                     int mode = (flags >> 4) & 3; bool top = mode == 1 || mode == 0 && point.Y > 112; if (portrait) { columns = Math.Max(24, columns) + 17; lines = 4; }
-                    int width = columns * 4 + 16; float x = Mathf.Clamp(point.X - width / 2f, 12, 308 - width), y = top ? point.Y - lines * 14 - 36 : point.Y + 48; if (portrait) y = top ? 16 : 148; if (args.GetValueOrDefault("mode", 0).AsInt32() == 3) y = top ? 20 : 148; y = Mathf.Clamp(y, 16, 204 - lines * 14);
+                    lines = Math.Clamp(lines, 1, 13); int width = Math.Clamp(columns * 4 + 16, 24, 296); float x = Mathf.Clamp(point.X - width / 2f, 12, 308 - width), y = top ? point.Y - lines * 14 - 36 : point.Y + 48; if (portrait) y = top ? 16 : 148; if (args.GetValueOrDefault("mode", 0).AsInt32() == 3) y = top ? 20 : 148; y = Mathf.Clamp(y, 16, 204 - lines * 14);
                     if (style.GetValueOrDefault("x", 0).AsInt32() != 0) x = style["x"].AsSingle(); if (style.GetValueOrDefault("y", 0).AsInt32() != 0) y = style["y"].AsSingle(); style["x"] = x; style["y"] = y - 8; style["width"] = width; style["height_pixels"] = lines * 14 + 16; parameters["show_portrait"] = portrait; parameters["portrait_side"] = (flags & 4) != 0 ? "right" : "left";
                 }
                 parameters["style"] = style; return Field.PresentCommand(native);
@@ -133,6 +157,7 @@ public partial class FieldView : Node3D, IScenePresentation
                 else if (type == "actor.sprite") { identifier = $"field-{_loop.FieldId}-{asset}"; int variant = args.GetValueOrDefault("variant", 0).AsInt32(); if (variant != 0) identifier += "-variant-" + variant; } else identifier = "special-" + asset;
                 var content = _assets.CharacterContent(identifier); if (content.Count == 0) return Error.FileMissingDependencies; var definition = content["definition"].AsGodotDictionary().Duplicate(true); definition["anchor_depth_bias"] = .125; definition["ground_origin"] = true; definition["camera_facing"] = true;
                 var result = Field.SetCharacter(actor, definition, content["images"].AsGodotDictionary(), type == "actor.special_animation" ? "special." : ""); if (result != Error.Ok) return result;
+                if (type == "actor.character") PartyActors[asset] = actor;
                 var entries = Document["entries"].AsGodotArray(); if (type == "actor.character" && actor == "1" && entries.Count > 0)
                 {
                     if (_loop.FieldEntry >= entries.Count) return Error.InvalidData; var entry = entries[_loop.FieldEntry].AsGodotDictionary(); var point = entry["position"].AsGodotArray(); Field.Actors[actor].Position = new Vector3(point[0].AsSingle(), point[1].AsSingle(), point[2].AsSingle()); return Field.AttachPlayer(actor, Document["walkmeshes"].AsGodotArray()[entry["layer"].AsInt32()].AsGodotDictionary());

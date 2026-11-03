@@ -46,6 +46,39 @@ def main():
         header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1)
         compiled=FieldEventCompiler(bytes(header)+bytes.fromhex(code),field=17,party=[0]).compile()
         cases.append(dict(name=name,catalog=[compiled['flow']],world=dict(inventory=stock,vars=compiled['variables'],entities={'0':dict(initialized=False)},initialized_count=0),expected=[dict(path=['vars',key],value=value) for key,value in expected]))
+    for name,code,stock,expected in (
+        ('reward_new_item','8c5880 00',{},1),
+        ('reward_existing_item','8c5880 00',{'88':98},99),
+        ('reward_full_stack','8c5880 00',{'88':99},99),
+        ('reward_selected_item','351005580040 8c1005 00',{},1),
+        ('reward_selected_full_stack','351005580040 8c1005 00',{'88':99},99),
+    ):
+        header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1)
+        compiled=FieldEventCompiler(bytes(header)+bytes.fromhex(code),field=15,party=[0]).compile()
+        cases.append(dict(name=name,catalog=[compiled['flow']],world=dict(inventory=stock,vars=compiled['variables'],entities={'0':dict(initialized=False)},initialized_count=0),expected=[dict(path=['inventory','88'],value=expected)]))
+    for name,total,extra in (('meal',54,4),('under_base',42,0),('byte_storage',310,4)):
+        header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1)
+        code=bytes.fromhex('fe6b')+struct.pack('<HH',0x8000|total,0x8000)+bytes.fromhex('fe69 1405 0080 00')
+        compiled=FieldEventCompiler(bytes(header)+code,field=19,party=[0]).compile()
+        cases.append(dict(name=name,catalog=[compiled['flow']],world=dict(character_stats={'0':dict(weight_base=50,weight_extra=0)},vars=compiled['variables'],entities={'0':dict(initialized=False)},initialized_count=0),expected=[dict(path=['character_stats','0','weight_extra'],value=extra),dict(path=['vars','1300'],value=50+extra)]))
+    for name,party in (('stage_character',[0]),('already_staged',[0,2])):
+        header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1)
+        compiled=FieldEventCompiler(bytes(header)+bytes.fromhex('fe1802 fe1a 00'),field=15,party=party).compile()
+        cases.append(dict(name=name,catalog=[compiled['flow']],world=dict(party=party,available_party=[0],vars=compiled['variables'],entities={'0':dict(initialized=False)},initialized_count=0),expected=[dict(path=['party','1'],value=2),dict(path=['vars','64'],value=2),dict(path=['vars','66'],value=255),dict(path=['available_party','1'],value=2)]))
+    for code,value in (('fe3b0280 00',65531),('fe3a0280 00',65535)):
+        header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1)
+        compiled=FieldEventCompiler(bytes(header)+bytes.fromhex(code),field=17,party=[0,2]).compile()
+        cases.append(dict(name='frame_'+code,catalog=[compiled['flow']],world=dict(party_frame_mask=65535,vars=compiled['variables'],entities={'0':dict(initialized=False)},initialized_count=0),expected=[dict(path=['party_frame_mask'],value=value)]))
+    for name,code,flags0,flags4,expected0,expected4 in (
+        ('reset_elevation','1e00',0x400b0,0x800,0x4000b0,0x800),
+        ('clear_mecha_suppression','fe09008000',0xb0,0x800,0xb0,0),
+        ('clear_box_flag','f804002000',0x20b0,0x800,0xb0,0x800),
+        ('clear_projected_surface','f806800000',0xb0,0x880,0xb0,0x800),
+        ('clear_primary_avoidance','ce00',0x8000b0,0x800,0xb0,0x800),
+    ):
+        header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1)
+        compiled=FieldEventCompiler(bytes(header)+bytes.fromhex(code),field=15,party=[0]).compile()
+        cases.append(dict(name=name,catalog=[compiled['flow']],world=dict(vars=compiled['variables'],entities={'0':dict(initialized=False,flags0=flags0,flags4=flags4,position=dict(y=3))},initialized_count=0),expected=[dict(path=['entities','0','flags0'],value=expected0),dict(path=['entities','0','flags4'],value=expected4)]))
     with tempfile.TemporaryDirectory(prefix='xeno-field-values-') as temporary:
         fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(cases))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(Path(__file__).resolve().parents[1]),'res://tests/validate_field_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=30)

@@ -34,6 +34,17 @@ class BattleEnemyTests(unittest.TestCase):
         effects=flow['nodes']['pc.0000.context.0']['transitions'][0]['effects']
         self.assertEqual([effect['value'] for effect in effects],[0x34,0x12])
 
+    def test_enemy_selector_indexes_the_outer_table_once(self):
+        source=bytearray(0x92)
+        struct.pack_into('<8H',source,0,0x32,0x42,0x52,0x62,0x72,0x82,65535,65535)
+        struct.pack_into('<H',source,0x30,len(source))
+        for table in (0x32,0x42,0x52,0x62,0x72,0x82):
+            struct.pack_into('<4H',source,table,8,65535,65535,65535)
+            source[table+8:table+12]=bytes.fromhex('fd ff ff ff')
+        self.assertEqual(BattleEnemyCompiler.from_enemy_set(source,1,4).entry,0x4a)
+        self.assertEqual(BattleEnemyCompiler.from_enemy_set(source,4,4).entry,0x7a)
+        self.assertEqual(BattleEnemyCompiler.from_enemy_set(source,5,4).limit,0x92)
+
     def test_turn_subentry_and_routine_bounds(self):
         source=bytearray(0x62)
         struct.pack_into('<16h',source,0,0x32,0x42,0x52,-1,*([-1]*12))
@@ -48,7 +59,7 @@ class BattleEnemyTests(unittest.TestCase):
 
     def test_encounter_installer_gates_each_turn_and_preserves_enemy_variables(self):
         source=bytearray(0x52)
-        struct.pack_into('<16h',source,0,0x32,-1,-1,-1,0x42,-1,-1,-1,*([-1]*8))
+        struct.pack_into('<8H',source,0,0x32,0x42,*([65535]*6))
         struct.pack_into('<H',source,0x30,len(source))
         for table in (0x32,0x42):
             struct.pack_into('<h',source,table,8)

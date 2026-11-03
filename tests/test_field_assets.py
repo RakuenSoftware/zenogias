@@ -8,6 +8,22 @@ from asset_pipeline.text import messages
 
 
 class FieldAssetTests(unittest.TestCase):
+    def test_narrow_texture_strip_uses_chunk_height_instead_of_nominal_sector_rows(self):
+        from unittest.mock import Mock
+        common=bytearray(58);struct.pack_into('<I8I',common,0,8,*([36]*8))
+        struct.pack_into('<2I',common,36,16,0);struct.pack_into('<I4H',common,44,14,0,0,1,1)
+        data=bytearray(4096)
+        struct.pack_into('<H2x6H',data,0,0x1200,320,0,469,104,1,1024)
+        struct.pack_into('<H',data,18,1);struct.pack_into('<H',data,28,24)
+        struct.pack_into('<24H',data,2048,*range(1,25))
+        importer=FieldAssetImporter.__new__(FieldAssetImporter);importer.field=19;importer.vram=[0]*(1024*512)
+        importer.disc=Mock();importer.disc.dirs=[0]*5;importer.disc.file.side_effect=[bytes(common),bytes(data)]
+        importer.load_textures()
+        self.assertEqual(list(importer.texture_words[104:128,789]),list(range(1,25)))
+        struct.pack_into('<H',data,28,513)
+        importer.disc.file.side_effect=[bytes(common),bytes(data)]
+        with self.assertRaisesRegex(ValueError,'VRAM bounds'):importer.load_textures()
+
     def test_mesh_blending_does_not_merge_transparent_and_opaque_primitives(self):
         for page,blend,opacity,gain in [(0,'mix',0.5,1.0),(0x20,'add',1.0,1.0),(0x40,'subtract',1.0,1.0),(0x60,'add',1.0,0.25)]:
             data=bytearray(0xa0)

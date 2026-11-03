@@ -22,15 +22,16 @@ class BattleEnemyCompiler:
 
     @classmethod
     def from_enemy_set(cls, source, enemy_type, slot):
-        # Noah battleLoader: four script pointers per enemy type. The
-        # first subentry is the turn routine; other subentries stay separate.
-        if len(source)<0x32 or not 0<=enemy_type<4:
+        # The file starts with eight selector offsets, one per enemy type.
+        # Each selected block then has four program offsets; entry zero is
+        # the turn routine. Keep these two levels distinct (retail 801e4870).
+        if len(source)<0x32 or not 0<=enemy_type<8:
             raise ValueError('Invalid enemy-set script header.')
-        pointers=struct.unpack_from('<16h',source)
-        table=pointers[enemy_type*4]
+        pointers=struct.unpack_from('<8H',source)
+        table=pointers[enemy_type]
         if not 0x32<=table<len(source)-8:
             raise ValueError('Missing enemy turn script table.')
-        relative=struct.unpack_from('<h',source,table)[0]
+        relative=struct.unpack_from('<H',source,table)[0]
         limit=min([p for p in pointers if p>table]+[struct.unpack_from('<H',source,0x30)[0]])
         if relative<8: raise ValueError('Invalid enemy turn subentry.')
         return cls(source,table+relative,limit,slot)

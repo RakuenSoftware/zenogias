@@ -3,6 +3,7 @@ import struct
 
 
 def messages(bundle):
+    if len(bundle)>=4 and struct.unpack_from('<I',bundle)[0]==0xffff:return []
     count = struct.unpack_from('<I', bundle)[0] + 1
     offsets = struct.unpack_from(f'<{count}H', bundle, 4)
     result = []

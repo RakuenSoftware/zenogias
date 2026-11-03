@@ -15,6 +15,7 @@ class DiscAssetTests(unittest.TestCase):
         struct.pack_into('<H',data,0x1d30,5)
         struct.pack_into('<I',data,0x1924,1234)
         struct.pack_into('<4H',data,0x26c+0x4c,7,50,3,10)
+        data[0x26c+0x77:0x26c+0x79]=bytes([50,3])
         for i in range(11):struct.pack_into('<b',data,0x26c+i*0xa4+0xa0,-1)
         struct.pack_into('<b',data,0x26c+2*0xa4+0xa0,3)
         with XenogearsDisc(self.path) as disc,patch.object(disc,'file',return_value=bytes(data)):
@@ -24,7 +25,7 @@ class DiscAssetTests(unittest.TestCase):
         self.assertEqual(state['assigned_gears']['2'],3)
         self.assertEqual(state['assigned_gears']['1'],-1)
         self.assertEqual(state['gold'],1234)
-        self.assertEqual(state['character_stats']['0'],dict(hp=7,max_hp=50,ep=3,max_ep=10))
+        self.assertEqual(state['character_stats']['0'],dict(hp=7,max_hp=50,ep=3,max_ep=10,weight_base=50,weight_extra=3))
         self.assertEqual(len(state['character_stats']),11)
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

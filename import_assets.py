@@ -5,7 +5,6 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
 import uuid
 
@@ -39,28 +38,8 @@ def main():
         stage = Path(temp)
         for name, original, number in [('boot_movie', disc, 18), ('opening_movie', disc, 15),
                                         ('stars_movie', disc2, 8)]:
-            data, provenance = original.movie(number)
-            provenance['disc_identifier'] = original.identifier
-            source = stage / (name + '.str')
-            source.write_bytes(data)
-            provenance['sha256'] = hashlib.sha256(data).hexdigest()
-            destination = stage / (name + '.ogv')
             print(f'Converting {name}: original MDEC video and XA audio', flush=True)
-            subprocess.run(['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error',
-                            '-y', '-i', str(source), '-map', '0:v:0', '-map', '0:a:0',
-                            '-c:v', 'libtheora', '-q:v', '8', '-pix_fmt', 'yuv420p',
-                            '-c:a', 'libvorbis', '-q:a', '5', str(destination)], check=True)
-            probe = json.loads(subprocess.check_output([
-                'ffprobe', '-v', 'error', '-show_streams', '-show_format',
-                '-of', 'json', str(destination)]))
-            video = next(s for s in probe['streams'] if s['codec_type'] == 'video')
-            audio = next(s for s in probe['streams'] if s['codec_type'] == 'audio')
-            if (video['width'], video['height'], audio['channels']) != (320, 224, 2):
-                raise ValueError('Unexpected converted movie dimensions/audio.')
-            manifest['assets'][name] = dict(
-                file=destination.name, sha256=hashlib.sha256(destination.read_bytes()).hexdigest(),
-                source=provenance, duration=float(probe['format']['duration']),
-                size=[video['width'], video['height']], audio_channels=audio['channels'])
+            manifest['assets'][name] = original.install_movie(stage / (name+'.ogv'),number)
         image, provenance = disc.title_image()
         destination = stage / 'title.png'
         image.save(destination)
