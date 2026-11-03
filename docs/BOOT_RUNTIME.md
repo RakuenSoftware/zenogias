@@ -612,3 +612,14 @@ for Xeno cannot read the private engine repository. Configure the optional
 to enable the pinned native/C# build and source-clock checks in Xeno CI. Without
 that credential, those steps are visibly skipped and the job summary states why;
 the shared engine still has its own independent managed/native CI.
+
+Enemy decisions retain distinct turn, reaction and end-turn program entries.
+Missing optional entries remain absent. The battle catalogue gates each phase
+independently and publishes `ready_slot` plus `ready_program` when complete.
+The Mountain Path insect's end-turn script reads its current normal HP and
+retains the attack-descriptor registers; its exact dead/descriptor condition
+replaces both original item drops. This is not a separate death script.
+The owned-disc decision check also tests alive/dead HP boundaries, descriptor
+combinations, normal-HP mask selection, item-drop writes and lifecycle dispatch.
+Encounter scheduling, interactive action playback and results remain required
+before these catalogues are admitted into the playable campaign.

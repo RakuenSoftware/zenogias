@@ -45,6 +45,14 @@ class BattleEnemyTests(unittest.TestCase):
         self.assertEqual(BattleEnemyCompiler.from_enemy_set(source,4,4).entry,0x7a)
         self.assertEqual(BattleEnemyCompiler.from_enemy_set(source,5,4).limit,0x92)
 
+    def test_optional_lifecycle_routines_keep_distinct_entries(self):
+        source=bytearray(0x62);struct.pack_into('<8H',source,0,0x32,*([65535]*7));struct.pack_into('<H',source,0x30,len(source))
+        struct.pack_into('<4H',source,0x32,8,65535,65535,12)
+        source[0x3a:0x42]=bytes.fromhex('fdffffff fdffffff')
+        self.assertIsNone(BattleEnemyCompiler.from_enemy_set(source,0,3,program=2))
+        compiler=BattleEnemyCompiler.from_enemy_set(source,0,3,program=3)
+        self.assertEqual(compiler.entry,0x3e);self.assertEqual(compiler.compile()['id'],'battle.enemy.3.end_turn')
+
     def test_turn_subentry_and_routine_bounds(self):
         source=bytearray(0x62)
         struct.pack_into('<16h',source,0,0x32,0x42,0x52,-1,*([-1]*12))
@@ -62,7 +70,7 @@ class BattleEnemyTests(unittest.TestCase):
         struct.pack_into('<8H',source,0,0x32,0x42,*([65535]*6))
         struct.pack_into('<H',source,0x30,len(source))
         for table in (0x32,0x42):
-            struct.pack_into('<h',source,table,8)
+            struct.pack_into('<4H',source,table,8,65535,65535,65535)
             source[table+8:table+12]=bytes.fromhex('fd ff ff ff')
         importer=BattleAssetImporter.__new__(BattleAssetImporter)
         config=bytearray(32);config[0]=1;config[8:16]=bytes([0,1]+[127]*6)

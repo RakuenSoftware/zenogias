@@ -41,7 +41,8 @@ public partial class ValidateFieldValues : Node
                 foreach (var assertion in test["expected"].AsGodotArray())
                 {
                     var expected=assertion.AsGodotDictionary();var actual=WorldRules.At(world,expected["path"].AsGodotArray());
-                    if(actual.VariantType is not (Variant.Type.Int or Variant.Type.Float)||actual.AsDouble()!=expected["value"].AsDouble())throw new InvalidOperationException("Field value failed: "+test["name"]+" path="+Json.Stringify(expected["path"])+" actual="+actual);
+                    bool equal = expected["value"].VariantType == Variant.Type.String ? actual.VariantType == Variant.Type.String && actual.AsString() == expected["value"].AsString() : actual.VariantType is Variant.Type.Int or Variant.Type.Float && actual.AsDouble() == expected["value"].AsDouble();
+                    if(!equal)throw new InvalidOperationException("Field value failed: "+test["name"]+" path="+Json.Stringify(expected["path"])+" actual="+actual);
                 }
                 if (Json.Stringify(initial) != unchanged) throw new InvalidOperationException("Field execution mutated caller state: " + test["name"]);
             }

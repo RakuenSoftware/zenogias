@@ -2,7 +2,8 @@
 
 The enemy decision format is distinct from field and battle-event bytecode.
 This compiler emits native graphs; no source instruction decoder runs in game.
-Supported operations follow Noah's MIT enemyScript.cpp. Unknown reachable
+Operations follow Noah's MIT enemyScript.cpp and verified retail handlers
+8007b578 (word property), 8007bb70/8007bbd8 (drops). Unknown reachable
 instructions fail conversion. Unreachable sibling routines are not imported.
 """
 import hashlib
@@ -17,24 +18,28 @@ class BattleEnemyCompiler:
         self.base = ['battle_ai', 'enemies', str(slot)]
         self.scratch = ['battle_ai', 'scratch']
         self.contexts = ['battle_ai', 'contexts']
+        self.program = 0
         self.nodes = {}
         self.attack_ids = set()
 
     @classmethod
-    def from_enemy_set(cls, source, enemy_type, slot):
+    def from_enemy_set(cls, source, enemy_type, slot, *, program=0):
         # The file starts with eight selector offsets, one per enemy type.
         # Each selected block then has four program offsets; entry zero is
-        # the turn routine. Keep these two levels distinct (retail 801e4870).
-        if len(source)<0x32 or not 0<=enemy_type<8:
+        # the turn routine; entries2/3 are reaction/end-turn routines. Keep
+        # these two levels distinct (retail 801e4870).
+        if len(source)<0x32 or not 0<=enemy_type<8 or program not in (0,2,3):
             raise ValueError('Invalid enemy-set script header.')
         pointers=struct.unpack_from('<8H',source)
         table=pointers[enemy_type]
         if not 0x32<=table<len(source)-8:
             raise ValueError('Missing enemy turn script table.')
-        relative=struct.unpack_from('<H',source,table)[0]
+        relative=struct.unpack_from('<H',source,table+program*2)[0]
+        if relative==65535 and program in (2,3):return None
         limit=min([p for p in pointers if p>table]+[struct.unpack_from('<H',source,0x30)[0]])
-        if relative<8: raise ValueError('Invalid enemy turn subentry.')
-        return cls(source,table+relative,limit,slot)
+        if relative<8: raise ValueError('Invalid enemy program subentry.')
+        compiler=cls(source,table+relative,limit,slot);compiler.program=program
+        return compiler
 
     def instruction(self, pc):
         if pc < self.entry or pc + 4 > self.limit or (pc-self.entry) % 4:
@@ -87,6 +92,20 @@ class BattleEnemyCompiler:
             elif op == 0x0c:
                 if b==0: raise ValueError('Enemy modulo by zero.')
                 effects += remainder(self.variable('bytes',a),b)
+            elif op == 0x2c:
+                # Retail 8007b578 reads the first masked entity through
+                # 80079e7c. Property1 is current normal HP (+4c), not Gear HP.
+                if b!=1:raise ValueError('Unverified enemy word-property selector.')
+                mask=self.variable('words',c);output=self.variable('words',a)
+                choices=[]
+                for candidate in range(12):
+                    read=[copy(output,['battle_slots',str(candidate),'hp']),math(output,'bit_and',65535,bits=16)]
+                    choices.append(edge((target,cursor),read,dict(path=mask,op='mask',value=1<<candidate) if candidate<11 else None))
+                self.nodes[name]=dict(transitions=choices);continue
+            elif op in (0x3b,0x3c):
+                drop='primary' if op==0x3c else 'secondary'
+                for field,value in (('class',a),('item',b),('chance',c)):
+                    effects.append(set_(['battle_slots',str(self.slot),f'{drop}_drop_{field}'],value))
             elif op == 0x3d:
                 context_write(a,[b,c])
             elif op == 0x3e:
@@ -165,5 +184,5 @@ class BattleEnemyCompiler:
             self.nodes[name]=dict(transitions=transitions)
         clear=[set_(self.scratch,{}),set_(self.contexts,{str(i):{str(j):0 for j in range(8)} for i in range(32)})]
         self.nodes['start']=dict(transitions=[dict(automatic=True,effects=clear,to=key(self.entry,0))])
-        return dict(id=f'battle.enemy.{self.slot}',auto_start=True,entry='start',nodes=self.nodes,journal_transitions=False,
-                    source=dict(format='enemy-decision',sha256=hashlib.sha256(self.source).hexdigest(),entry=self.entry,limit=self.limit,slot=self.slot,attack_ids=sorted(self.attack_ids)))
+        return dict(id=f'battle.enemy.{self.slot}'+({2:'.reaction',3:'.end_turn'}.get(self.program,'')),auto_start=True,entry='start',nodes=self.nodes,journal_transitions=False,
+                    source=dict(format='enemy-decision',sha256=hashlib.sha256(self.source).hexdigest(),entry=self.entry,limit=self.limit,slot=self.slot,program=self.program,attack_ids=sorted(self.attack_ids)))

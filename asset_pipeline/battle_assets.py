@@ -61,13 +61,17 @@ class BattleAssetImporter(RigAssetImporter):
             if enemy_type==127:continue
             if value&128:raise ValueError('Gear enemy decisions require verified battle state.')
             slot=index+3
-            flow=BattleEnemyCompiler.from_enemy_set(source,enemy_type,slot).compile()
-            flow.update(repeatable=True,when=dict(path=['battle_ai','turn_slot'],value=slot),
-                        on_end=[dict(op='set',path=['battle_ai','turn_slot'],value=-1),
-                                dict(op='set',path=['battle_ai','ready_slot'],value=slot)])
-            catalog.append(flow)
+            for program,phase in ((0,'turn'),(2,'reaction'),(3,'end_turn')):
+                compiler=BattleEnemyCompiler.from_enemy_set(source,enemy_type,slot,program=program)
+                if compiler is None:continue
+                flow=compiler.compile()
+                flow.update(repeatable=True,when=dict(path=['battle_ai',phase+'_slot'],value=slot),
+                            on_end=[dict(op='set',path=['battle_ai',phase+'_slot'],value=-1),
+                                    dict(op='set',path=['battle_ai','ready_slot'],value=slot),
+                                    dict(op='set',path=['battle_ai','ready_program'],value=phase)])
+                catalog.append(flow)
             enemies[str(slot)]=dict(bytes={str(i):0 for i in range(16)},words={str(i):0 for i in range(8)})
-        return dict(catalog=catalog,initial_world=dict(battle_ai=dict(turn_slot=-1,ready_slot=-1,enemies=enemies)),
+        return dict(catalog=catalog,initial_world=dict(battle_ai=dict(turn_slot=-1,reaction_slot=-1,end_turn_slot=-1,ready_slot=-1,ready_program="",enemies=enemies)),
                     configuration=dict(transition_budget=1024),
                     source=dict(enemy_set=self.configuration[0],sha256=hashlib.sha256(source).hexdigest()))
 

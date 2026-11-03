@@ -44,7 +44,7 @@ class BattleRulesCompiler:
         if len(party)>3 or any(character!=0 for character in party):
             raise ValueError('Only Fei basic player attacks are verified for this battle linker.')
         player_hashes={}
-        targets=[flow['source']['slot'] for flow in program['catalog'] if flow['id'].startswith('battle.enemy.')]
+        targets=sorted({flow['source']['slot'] for flow in program['catalog'] if flow['id'].startswith('battle.enemy.')})
         for actor,character in enumerate(party):
             player_data=unpack(banks[4+character])
             if len(player_data)<7*40:raise ValueError('Truncated basic player attack records.')
@@ -65,7 +65,7 @@ class BattleRulesCompiler:
             if digest!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':raise ValueError('Unverified retail battle-rule implementation.')
             program['source']['handler_sha256']=digest
         program['catalog']+=damage['catalog']
-        program['source'].update(attack_data_sha256=hashlib.sha256(data).hexdigest(),drain_attacks=drains,physical_attacks=physicals,player_attack_data_sha256=player_hashes,pending_damage_kinds=sorted(pending),pending_post_attack_rules=False,pending_counter_and_death_scripts=True)
+        program['source'].update(attack_data_sha256=hashlib.sha256(data).hexdigest(),drain_attacks=drains,physical_attacks=physicals,player_attack_data_sha256=player_hashes,pending_damage_kinds=sorted(pending),pending_post_attack_rules=False,pending_reaction_and_end_turn_host=True)
         return program
 
     @staticmethod

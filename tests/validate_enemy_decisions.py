@@ -18,7 +18,7 @@ from asset_pipeline.xenogears_disc import XenogearsDisc
 
 
 def world(seed=0,enemy=3):
-    slots={str(i):dict(filled=i in (0,3,4,5),hidden=False,mounted=False,row=0 if i in (0,4,5) else 1,status7c=0,status84=0) for i in range(12)}
+    slots={str(i):dict(filled=i in (0,3,4,5),hidden=False,mounted=False,row=0 if i in (0,4,5) else 1,status7c=0,status84=0,hp=50) for i in range(12)}
     return dict(random_seed=seed,battle_slots=slots,battle_ai=dict(enemies={str(enemy):dict(bytes={str(i):0 for i in range(16)},words={str(i):0 for i in range(8)})}))
 
 
@@ -41,6 +41,11 @@ def main():
     for i in range(3):state['battle_slots'][str(i)]['filled']=False
     # All three candidates eventually tested, output remains zero.
     case('no_live_target',BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','contexts','0','6'],0)])
+    code=bytes.fromhex('2c 00 01 01 3c 02 3b 64 3b 03 3c 32 fd ff ff ff')
+    state=world();state['battle_ai']['enemies']['3']['words']['1']=9;state['battle_slots']['0']['hp']=65537
+    case('first_masked_hp_and_drops',BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','enemies','3','words','0'],1),(['battle_slots','3','primary_drop_class'],2),(['battle_slots','3','primary_drop_item'],59),(['battle_slots','3','primary_drop_chance'],100),(['battle_slots','3','secondary_drop_class'],3),(['battle_slots','3','secondary_drop_item'],60),(['battle_slots','3','secondary_drop_chance'],50)])
+    state=world();state['battle_slots']['11']['hp']=7
+    case('empty_mask_hp_uses_sentinel',BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','enemies','3','words','0'],7)])
     if '--owned-disc' in sys.argv:
         root=Path(__file__).resolve().parents[1]
         with XenogearsDisc(root/'disc1.bin') as disc:
@@ -102,6 +107,23 @@ def main():
                     expected += [(['battle_ai','contexts',str(i),str(j)],value) for i,row in enumerate(plan) for j,value in enumerate(row)]
                     expected += [(['battle_ai','contexts',str(len(plan)),'0'],0)]
                     case(f'mountain_{enemy_type}_{seed}_{situation}',BattleEnemyCompiler.from_enemy_set(source,enemy_type,slot),state,expected)
+        # End-turn behavior is independent from selecting an attack. The insect
+        # retains injected descriptor bytes and changes its drops only when dead
+        # with the exact source descriptor pair. No RNG draw occurs here.
+        assert BattleEnemyCompiler.from_enemy_set(source,0,3,program=3) is None
+        assert BattleEnemyCompiler.from_enemy_set(source,1,4,program=2) is None
+        for hp in (0,1,65535):
+            for descriptor in (0,16,17):
+                for flags in (0,2,3):
+                    state=world(123,4);state['battle_slots']['4']['hp']=hp
+                    state['battle_ai']['enemies']['4']['bytes'].update({'9':descriptor,'11':flags})
+                    special=hp==0 and descriptor==16 and flags==2
+                    expected=[(['random_seed'],123),(['battle_ai','enemies','4','words','1'],hp),(['battle_ai','contexts','0','0'],0 if special else 14)]
+                    for drop in ('primary','secondary'):
+                        for field,value in (('class',2),('item',59),('chance',100)):
+                            key=f'{drop}_drop_{field}';state['battle_slots']['4'][key]=99
+                            expected.append((['battle_slots','4',key],value if special else 99))
+                    case(f'mountain_end_turn_{hp}_{descriptor}_{flags}',BattleEnemyCompiler.from_enemy_set(source,1,4,program=3),state,expected)
         # Exercise the installer's production catalogue with every enemy present:
         # only the chosen turn runs and publishes a completed action plan.
         for slot in (-1,3,4,5):
@@ -112,6 +134,8 @@ def main():
                 state['battle_slots'][str(slot)]['row']=0
                 expected.append(dict(path=['battle_ai','contexts','0','0'],value=2))
             cases.append(dict(name=f'installed_encounter_turn_{slot}',catalog=package['catalog'],world=state,configuration=package['configuration'],expected=expected))
+        state=world();state.update(copy.deepcopy(package['initial_world']));state['battle_ai']['end_turn_slot']=4
+        cases.append(dict(name='installed_end_turn_lifecycle',catalog=package['catalog'],world=state,configuration=package['configuration'],expected=[dict(path=['battle_ai','end_turn_slot'],value=-1),dict(path=['battle_ai','turn_slot'],value=-1),dict(path=['battle_ai','ready_slot'],value=4),dict(path=['battle_ai','ready_program'],value='end_turn')]))
     with tempfile.TemporaryDirectory(prefix='xeno-enemy-decisions-') as temporary:
         fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(cases))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(Path(__file__).resolve().parents[1]),'res://tests/validate_field_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=120)
