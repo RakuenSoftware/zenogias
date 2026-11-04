@@ -17,7 +17,7 @@ public partial class ValidateSpriteClock : Node
             string path = ""; foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--program=")) path = arg[10..];
             var program = Json.ParseString(FileAccess.GetFileAsString(path)).AsGodotDictionary();
             var field = new FieldScene(); AddChild(field); field.SetPhysicsProcess(false);
-            if (field.LoadField(new() { ["schema"] = 1, ["presentation_hz"] = 60, ["models"] = new GArray(), ["walkmeshes"] = new GArray(), ["objects"] = program["actors"] }, new()) != Error.Ok) throw new InvalidOperationException("Synthetic sprite scene failed to load.");
+            if (field.LoadField(new() { ["schema"] = 1, ["presentation_hz"] = 60, ["models"] = new GArray(), ["walkmeshes"] = program.GetValueOrDefault("walkmeshes", new GArray()), ["objects"] = program["actors"] }, new()) != Error.Ok) throw new InvalidOperationException("Synthetic sprite scene failed to load.");
             using var pixels = Image.CreateEmpty(2, 2, false, Image.Format.Rgba8); pixels.Fill(Colors.White); using var texture = ImageTexture.CreateFromImage(pixels);
             var definition = Json.ParseString("""{"schema":1,"pixel_size":0.015625,"frames":{"0":{"size":[2,2],"offset":[0,0]}},"animations":{}}""").AsGodotDictionary();
             for (int direction = 0; direction < 5; direction++) definition["animations"].AsGodotDictionary()["idle." + direction] = Json.ParseString("""[{"frame":0,"ticks":1}]""");

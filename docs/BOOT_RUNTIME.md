@@ -862,3 +862,10 @@ results, pending audio receipt and source continuation. Set `XENO_RENDER_TEST=1`
 and `XENO_CAPTURE=/tmp/xeno-resume.png` inside an isolated gamescope session to
 check rendering across retirement and resume. This fixture verifies lifecycle
 integration, rather than claiming the normal combat host is complete.
+
+Battle sprite landing waits use native `actor.motion_wait` ground clearance on
+the selected arena layer. The owned handler check includes positions just above,
+at, and below two source floor heights. The sprite-clock check runs a complete
+jump through apex and landing, followed by its authored delay. Texture-transfer
+refresh opcode93 preserves the baked native frame: admitted controllers cannot
+create subgroup transforms, and subgroup rotation remains a conversion error.

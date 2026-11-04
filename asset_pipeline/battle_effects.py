@@ -358,9 +358,9 @@ class BattleEffectCompiler:
                 size=data[pc];pc+=1
                 if mode!=9:raise ValueError('Untranslated battle effect primitive dimension.')
                 emit([dict(type='sprite.style',args=dict(actor=actor,scale=size))])
-            elif op==0x86:
+            elif op in (0x86,0x87):
                 self.dynamic_controllers.add(identifier)
-                emit(barrier=dict(type='actor.motion_wait',args=dict(actor=actor,component='velocity_y',comparison='lte',value=0)))
+                emit(barrier=dict(type='actor.motion_wait',args=dict(actor=actor,component='velocity_y' if op==0x86 else 'ground_clearance',comparison='lte',value=0)))
             elif op==0xa1:
                 # Battle sprite actors use mx0=0, so the field-only trajectory
                 # override is bypassed. The native component update preserves XZ.
@@ -371,6 +371,13 @@ class BattleEffectCompiler:
                 gravity=-value*128/(65536*64)*3600
                 state['gravity']=gravity
                 emit([dict(type='actor.motion',args=dict(actor=actor,acceleration=[0,gravity,0],integration='explicit'))])
+            elif op==0x93:
+                # Refresh the current GPU transfer, copying subgroup transforms
+                # only if the parent has them. This converter rejects every
+                # subgroup mutation (including CF's subgroup selector), so its
+                # admitted graphs always have the source's null subgroup block.
+                # Native immutable frame textures already contain that transfer.
+                continue
             elif op in (0xbb,0x91):
                 # BB only biases PS1 ordering-table depth; 91 clears texture
                 # modulation bypass. Native sprites always apply their tint.

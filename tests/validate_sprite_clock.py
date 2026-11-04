@@ -92,6 +92,17 @@ def main():
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
         assert result.returncode==0 and 'XENO_SPRITE_CLOCK_PASS' in result.stdout,result.stdout+result.stderr
     print('XENO_SPRITE_APEX_BARRIER_PASS signed_impulse=1 native_motion=1 exact_apex=1 source_wait_continues=1')
+    compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
+    compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('c31f a1f8 a320 86 87 a706 8e');compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+    compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{});compiler.roots=['effect'];compiler.link_timelines()
+    world=dict(random_seed=0,presentation=dict(effects_active=0,actor_tick=0),battle_effects=compiler.world);world['battle_effects']['effect']['requested']=1
+    samples=[dict(color=[1]*4,completed=int(tick==42)) for tick in range(43)]
+    layers=[dict(vertices=[[-10,0,-10],[10,0,-10],[0,0,10]],triangles=[dict(vertices=[0,1,2],neighbours=[-1,-1,-1])])]
+    with tempfile.TemporaryDirectory(prefix='xeno-sprite-landing-') as temporary:
+        path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(catalog=compiler.catalog,actors=compiler.actors,world=world,samples=samples,walkmeshes=layers)))
+        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
+        assert result.returncode==0 and 'XENO_SPRITE_CLOCK_PASS' in result.stdout,result.stdout+result.stderr
+    print('XENO_SPRITE_LANDING_BARRIER_PASS native_surface=1 apex=1 exact_landing=1 source_wait_continues=1')
     disc_path=next((arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--disc=')),None)
     if disc_path is not None:
         from asset_pipeline.xenogears_disc import XenogearsDisc

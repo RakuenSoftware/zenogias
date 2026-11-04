@@ -32,6 +32,14 @@ class BattleEffectsTests(unittest.TestCase):
         commands=[command for flow in compiler.catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
         self.assertFalse(any(command['type']=='sprite.style' for command in commands))
 
+    def test_gpu_refresh_keeps_the_current_native_frame_without_admitting_subgroups(self):
+        compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('be0700 93 20 8e')
+        frames=[];compiler.sprites[None]=SimpleNamespace(frame=lambda number:frames.append(number))
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        self.assertEqual(frames,[7,6])
+        compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('cf0002 93 8e');compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        with self.assertRaisesRegex(ValueError,'subgroup rotation'):compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+
     def test_child_render_mode_can_inherit_its_parent(self):
         compiler=BattleEffectCompiler(None)
         compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('e00400 31 8e')+struct.pack('<3H',0x300,4,0)+bytes.fromhex('8e')

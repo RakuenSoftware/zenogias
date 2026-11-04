@@ -179,6 +179,13 @@ def main():
         for velocity in (-8192,0,8192):
             waited=[];retail_movement(executable,overlay,0,0,False,bytes.fromhex('868e'),wait_result=waited,parent_fields={0x10:struct.pack('<i',velocity)})
             assert waited==[int(velocity<0)],(velocity,waited)
+        for floor in (0,-8):
+            for source_y in ((floor-1)*65536,floor*65536-1,floor*65536,(floor+1)*65536):
+                waited=[];retail_movement(executable,overlay,0,0,False,bytes.fromhex('878e'),wait_result=waited,parent_fields={4:struct.pack('<i',source_y),0x84:struct.pack('<h',floor)})
+                assert waited==[int(source_y<floor*65536)],(floor,source_y,waited)
+        frames=[];transforms=[]
+        retail_movement(executable,overlay,0,0,False,bytes.fromhex('938e'),frame_result=frames,transform_result=transforms,parent_fields={0x20:struct.pack('<I',0x80120300),0x300:struct.pack('<6h',16,32,64,8192,4096,2048),0x24:struct.pack('<I',0x80140000),0x70:struct.pack('<I',0x80160000),0x34:struct.pack('<h',7),0x3c:struct.pack('<I',1),0x40020:struct.pack('<I',0x80170000)})
+        assert frames==[7] and transforms[:6]==[16,32,64,8192,4096,2048],(frames,transforms)
         for opcode,expected in ((0,8),(0x20,6),(0x2f,6)):
             frames=[]
             retail_movement(executable,overlay,0,0,False,bytes([opcode,0x8e]),frame_result=frames,parent_fields={0x34:struct.pack('<h',7),0x3c:struct.pack('<I',1),0x20:struct.pack('<I',0x80120300)})
