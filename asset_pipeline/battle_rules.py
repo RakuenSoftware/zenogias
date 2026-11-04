@@ -254,6 +254,9 @@ class BattleRulesCompiler:
                 identifier=f'enemy.{field}.{battle}.{slot}'
                 entry += [dict(op='set',path=['actors',identifier],value=deepcopy(actor_state[str(slot)])),dict(op='bind',path=['battle_slots',str(slot)],value_path=['actors',identifier])]
             entry += [dict(op='set',path=['battle_formations',str(row)],value=dict(count=0,member_mask=0)) for row in range(4)]
+            conditions=tuple(name for name in disc.CHARACTER_STATS if name.startswith('status'))+('commands_enabled',)
+            program['initial_world']['battle']['entry_conditions']={str(slot):{} for slot in party_slots}
+            entry += [dict(op='copy',path=['battle','entry_conditions',str(slot),name],value_path=['battle_slots',str(slot),name]) for slot in party_slots for name in conditions]
             supported=list(character_library or tuple(dict.fromkeys(party)))
             membership=[dict(path=['party','0'],op='exists',value=True)]
             membership += [{'any':[dict(path=['party',str(slot)],op='exists',value=False),dict(path=['party',str(slot)],op='in',value=supported)]} for slot in party_slots]
@@ -282,6 +285,8 @@ class BattleRulesCompiler:
             program['catalog']+=unlocks['catalog'];program['actions'].update(unlocks['actions']);program['initial_world']['battle']['results'].update(unlocks['initial_world']['battle']['results'])
             delivery=cls.result_delivery()
             program['catalog']+=delivery['catalog'];program['actions'].update(delivery['actions']);program['initial_world']['battle']['results'].update(delivery['initial_world']['battle']['results'])
+            finalize=cls.result_finalize(party_slots,conditions)
+            program['catalog']+=finalize['catalog'];program['actions'].update(finalize['actions']);program['initial_world']['battle']['results'].update(finalize['initial_world']['battle']['results'])
             program['initial_world']['battle']['results']['silent_result']=bool(importer.configuration[1]&8)
             program['source'].update(progression['source'])
         program['source'].update(attack_data_sha256=hashlib.sha256(data).hexdigest(),drain_attacks=drains,physical_attacks=physicals,player_attack_data_sha256=player_hashes,pending_damage_kinds=sorted(pending),pending_post_attack_rules=False,pending_reaction_and_end_turn_host=True)
@@ -625,6 +630,25 @@ class BattleRulesCompiler:
         nodes['complete']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=own+['unlocks_applied'],value=True)],end='complete')])
         state=dict(apply_unlocks_requested=False,unlocks_applied=False,unlocks={str(slot):dict(physical=0,ether=0) for slot in party_slots})
         return dict(catalog=[dict(id='battle.result_unlocks',auto_start=True,entry=f'slot.{party_slots[0]}',when=dict(path=own+['apply_unlocks_requested'],value=True),nodes=nodes)],initial_world=dict(battle=dict(results=state)),actions={'battle.apply_result_unlocks':dict(when={'all':[dict(path=own+['levels_applied'],value=True),dict(path=own+['apply_unlocks_requested'],value=False)]},effects=[dict(op='set',path=own+['apply_unlocks_requested'],value=True)])})
+
+    @staticmethod
+    def result_finalize(party_slots=range(3),conditions=()):
+        """Finish on-foot resource persistence, retail Result 801e2888.
+
+        Entity resources/proficiency are already shared. Apply the retail caps
+        and one-HP correction, then retire conditions which the original never
+        copied back to its persistent character record.
+        """
+        own=['battle','results'];nodes={};slots=tuple(party_slots)
+        for index,slot in enumerate(slots):
+            actor=['battle_slots',str(slot)];prefix=f'slot.{slot}';following=f'slot.{slots[index+1]}' if index+1<len(slots) else 'done'
+            nodes[prefix]=dict(transitions=[dict(automatic=True,when=dict(path=actor+['filled'],value=True),to=prefix+'.hp'),dict(automatic=True,to=following)])
+            for resource,next_node in (('hp','ep'),('ep','fallen')):
+                nodes[prefix+'.'+resource]=dict(transitions=[dict(automatic=True,when=dict(path=actor+[resource],op='gt',value_path=actor+['max_'+resource]),effects=[dict(op='copy',path=actor+[resource],value_path=actor+['max_'+resource])],to=prefix+'.'+next_node),dict(automatic=True,to=prefix+'.'+next_node)])
+            nodes[prefix+'.fallen']=dict(transitions=[dict(automatic=True,when=dict(path=actor+['status7c'],op='mask',value=0xc000),effects=[dict(op='set',path=actor+['hp'],value=1)],to=prefix+'.conditions'),dict(automatic=True,to=prefix+'.conditions')])
+            nodes[prefix+'.conditions']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=actor+[name],value_path=['battle','entry_conditions',str(slot),name]) for name in conditions],to=following)])
+        nodes['done']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=own+['finalized'],value=True)],end='complete')])
+        return dict(catalog=[dict(id='battle.results.finalize',auto_start=True,when=dict(path=own+['finalize_requested'],value=True),entry=f'slot.{slots[0]}',nodes=nodes)],initial_world=dict(battle=dict(results=dict(finalize_requested=False,finalized=False))),actions={'battle.finalize_results':dict(when={'all':[dict(path=own+['delivered'],value=True),dict(path=own+['finalize_requested'],value=False)]},effects=[dict(op='set',path=own+['finalize_requested'],value=True)])})
 
     @staticmethod
     def result_delivery():

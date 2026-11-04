@@ -1470,3 +1470,14 @@ values into shared `screen.quads` presentation. This explicit stage does not yet
 implement the original EXP count-up, progression notices, reward page or return.
 The installed encounter integration exercises the summary for all four supported
 Fei/Citan roster orders and compares portrait pixels with the installed identity.
+
+`battle.finalize_results` performs the verified on-foot exit resource rules
+(Result `0x801E2888`): current HP/EP cap to persistent maxima, and live
+`status7c & 0xC000` returns at one HP. Since entity resources and proficiency
+already have one owner, no copyback occurs. Entry snapshots only the status
+words and command availability that the original did not persist; finalization
+restores these conditions without replacing learned abilities, growth or attack
+proficiency. Delivery must complete first and finalization can run only once.
+The original-code comparison includes 48 resource/condition cases and rejects
+early or repeated finalization. This remains an explicit stage while the full
+Result presentation and native return sequence are being connected.

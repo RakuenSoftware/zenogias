@@ -220,7 +220,34 @@ def main():
             expected=struct.unpack('<'+encoding,cpu.mem_read(0xccce8+slot*0x170+offset,struct.calcsize('<'+encoding)))[0]
             state=dict(battle_slots={str(slot):dict(exp_reward=0,gold_reward=0)},battle_ai={})
             cases.append(dict(name=f'retail_enemy_reward_opcode_{opcode}_{value}',catalog=[flow],world=state,expected=[dict(path=['battle_slots',str(slot),'exp_reward' if opcode==0x39 else 'gold_reward'],value=expected)]))
+    conditions=tuple(name for name in XenogearsDisc.CHARACTER_STATS if name.startswith('status'))+('commands_enabled',)
+    finalize=BattleRulesCompiler.result_finalize(conditions=conditions)
+    for index in range(48):
+        cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x1de000,result)
+        cpu.mem_write(0x1e44c4,struct.pack('<2I',0x80100000,0x80110000));cpu.mem_write(0xd2d24,bytes([0,2,255]))
+        state=copy.deepcopy(finalize['initial_world']);state['battle']['results']['delivered']=True;state['battle']['entry_conditions']={};state['battle_slots']={};expected=[]
+        for slot,character in enumerate((0,2)):
+            maximum=50+character*75;maximum_ep=10+character*15
+            actor=copy.deepcopy(normal['initial_world']['actors'][str(character)])
+            actor.update(filled=True,character=character,hp=(0,maximum-1,maximum,60000)[(index+slot)%4],max_hp=maximum,ep=(0,maximum_ep-1,maximum_ep,65535)[(index//4+slot)%4],max_ep=maximum_ep,status7c=(0,0x4000,0x8000,0xc000,0x1000,0x2000)[index%6])
+            entry={name:(index*17+slot*3)&65535 for name in conditions};actor.update({name:0xf000 for name in conditions if name!='status7c'})
+            state['battle_slots'][str(slot)]=actor;state['battle']['entry_conditions'][str(slot)]=entry
+            persistent=bytearray(0xa4);live=bytearray(0x170)
+            for name,(offset,encoding) in XenogearsDisc.CHARACTER_STATS.items():
+                if name in actor:struct.pack_into('<'+encoding,live,offset,actor[name])
+                if name in entry:struct.pack_into('<'+encoding,persistent,offset,entry[name])
+            struct.pack_into('<H',persistent,0x4e,maximum);struct.pack_into('<H',persistent,0x52,maximum_ep)
+            live[0x56]=character;live[0xa0]=255
+            cpu.mem_write(0x100000+0x26c+character*0xa4,bytes(persistent));cpu.mem_write(0x110000+slot*0x170,bytes(live))
+        cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(0x801e2888,0x801ff000,count=5000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+        for slot,character in enumerate((0,2)):
+            raw=bytes(cpu.mem_read(0x100000+0x26c+character*0xa4,0xa4))
+            for name in ('hp','ep','kill_tracker',*(f'proficiency_{i}' for i in range(7)),*conditions):
+                offset,encoding=XenogearsDisc.CHARACTER_STATS[name];expected.append(dict(path=['battle_slots',str(slot),name],value=struct.unpack_from('<'+encoding,raw,offset)[0]))
+        cases.append(dict(name=f'retail_result_resources_{index}',catalog=finalize['catalog'],actions=finalize['actions'],world=state,action='battle.finalize_results',expected=expected+[dict(path=['battle','results','finalized'],value=True)]))
     for name,catalog,actions,patch,action in (
+        ('early_finalize',finalize['catalog'],finalize['actions'],dict(delivered=False),'battle.finalize_results'),
+        ('repeat_finalize',finalize['catalog'],finalize['actions'],dict(delivered=True,finalize_requested=True),'battle.finalize_results'),
         ('repeat_awards',program['catalog'],program['actions'],dict(requested=True),'battle.prepare_results'),
         ('repeat_levels',levels['catalog'],levels['actions'],dict(ready=True,apply_levels_requested=True),'battle.apply_result_levels'),
         ('early_levels',levels['catalog'],levels['actions'],dict(ready=False),'battle.apply_result_levels'),
@@ -229,14 +256,14 @@ def main():
         ('repeat_ap',ap['catalog'],ap['actions'],dict(levels_applied=True,apply_ap_requested=True),'battle.apply_result_ap_levels'),
         ('early_ap',ap['catalog'],ap['actions'],dict(levels_applied=False),'battle.apply_result_ap_levels')):
         state=copy.deepcopy(cases[0]['world'])
-        for stage in (levels,drops,ap):state['battle']['results'].update(copy.deepcopy(stage['initial_world']['battle']['results']))
+        for stage in (levels,drops,ap,finalize):state['battle']['results'].update(copy.deepcopy(stage['initial_world']['battle']['results']))
         state['battle']['results'].update(patch)
         cases.append(dict(name=name,catalog=catalog,actions=actions,world=state,action=action,rejected=True))
     with tempfile.TemporaryDirectory(prefix='xeno-result-awards-') as temporary:
         path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=dict(awards=program['catalog'],levels=levels['catalog'],drops=drops['catalog'],ap=ap['catalog'],unlocks=unlocks['catalog'],delivery=delivery['catalog']),cases=cases)))
         completed=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
         assert completed.returncode==0 and 'XENO_FIELD_VALUES_PASS' in completed.stdout,completed.stdout+completed.stderr
-    print(f'XENO_RESULT_AWARDS_PASS cases={len(cases)} retail_totals=1 retail_exp_split=1 eligibility=1 gold_cap=1 retail_level_growth=1 retail_rng=1 retail_drops=1 enemy_reward_scripts=1 retail_ap_growth=1 repeat_and_order_guards=1 retail_unlocks=1 retail_proficiency=1 retail_inventory_delivery=1 canonical_state_unchanged=1')
+    print(f'XENO_RESULT_AWARDS_PASS cases={len(cases)} retail_totals=1 retail_exp_split=1 eligibility=1 gold_cap=1 retail_level_growth=1 retail_rng=1 retail_drops=1 enemy_reward_scripts=1 retail_ap_growth=1 repeat_and_order_guards=1 retail_unlocks=1 retail_proficiency=1 retail_inventory_delivery=1 retail_resource_persistence=1')
 
 
 if __name__=='__main__':main()

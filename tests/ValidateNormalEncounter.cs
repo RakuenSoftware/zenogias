@@ -121,8 +121,21 @@ public partial class ValidateNormalEncounter : Node
                 await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
                 using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(Path.ChangeExtension(capture, ".result.png"));
             }
+            using (var finalization = loop.Runtime!.Dispatch(loop.State, "battle.finalize_results"))
+            {
+                if (!finalization["ok"].AsBool()) throw new InvalidOperationException("Result resource finalization failed: " + finalization["error"].AsString());
+                loop.State = finalization["state"].AsGodotDictionary();
+            }
+            for (int slot = 0; slot < fixture["party"].AsGodotArray().Count; slot++)
+            {
+                using var world = loop.State["world"].AsGodotDictionary();
+                using var entity = Wol.Engine.Events.WorldRules.At(world, new() { "battle_slots", slot.ToString() }).AsGodotDictionary();
+                using var conditions = world["battle"].AsGodotDictionary()["entry_conditions"].AsGodotDictionary()[slot.ToString()].AsGodotDictionary();
+                foreach (var condition in conditions) if (entity[condition.Key].AsInt32() != condition.Value.AsInt32()) throw new InvalidOperationException("Result retained battle-only condition " + condition.Key);
+                if (entity["hp"].AsInt32() > entity["max_hp"].AsInt32() || entity["ep"].AsInt32() > entity["max_ep"].AsInt32()) throw new InvalidOperationException("Result resources exceeded persistent maxima.");
+            }
             using var results = loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["results"].AsGodotDictionary();
-            if (!results["ready"].AsBool() || !results["levels_applied"].AsBool() || !results["unlocks_applied"].AsBool() || !results["ap_levels_applied"].AsBool() || !results["drops_ready"].AsBool() || !results["delivered"].AsBool() || results["exp"].AsInt32() <= 0) throw new InvalidOperationException("Installed Result rules did not process the completed encounter.");
+            if (!results["ready"].AsBool() || !results["levels_applied"].AsBool() || !results["unlocks_applied"].AsBool() || !results["ap_levels_applied"].AsBool() || !results["drops_ready"].AsBool() || !results["delivered"].AsBool() || !results["finalized"].AsBool() || results["exp"].AsInt32() <= 0) throw new InvalidOperationException("Installed Result rules did not process the completed encounter.");
             GD.Print($"XENO_NORMAL_ENCOUNTER_PASS ticks={ticks} enemy_turns={enemyTurns} original_stats=1 native_ai=1 native_turns=1 keyboard=1 prepared_enemy_damage=1 hp_changed={damaged} death_barrier=1 victory=1 installed_assets=1 entity_identity=1 live_roster=1 native_results=1");
             GetTree().CurrentScene = null; await scenes.RetireRenderedNode(view); GetTree().Quit();
         }
