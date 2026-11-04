@@ -12,7 +12,7 @@ public partial class TitleScreen : Control
 {
     public TextureRect Picture = null!;
     public TitleMenu Menu = null!;
-    public AcceptDialog Dialog = null!, Settings = null!;
+    public AcceptDialog Settings = null!;
     public ConfirmationDialog Sound = null!;
     public bool MenuWasVisible;
     public Tween? FadeTween { get; private set; }
@@ -21,7 +21,7 @@ public partial class TitleScreen : Control
     private XenogearsAssets _assets = null!;
     public override void _Ready()
     {
-        _loop = GetNode<TitleLoop>("/root/TitleLoop"); _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); Picture = GetNode<TextureRect>("Frame/Aspect/Content/Picture"); Menu = GetNode<TitleMenu>("Frame/Aspect/Content/Menu"); Dialog = GetNode<AcceptDialog>("Notice"); Settings = GetNode<AcceptDialog>("Settings"); Sound = GetNode<ConfirmationDialog>("Sound");
+        _loop = GetNode<TitleLoop>("/root/TitleLoop"); _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); Picture = GetNode<TextureRect>("Frame/Aspect/Content/Picture"); Menu = GetNode<TitleMenu>("Frame/Aspect/Content/Menu"); Settings = GetNode<AcceptDialog>("Settings"); Sound = GetNode<ConfirmationDialog>("Sound");
         ((ShaderMaterial)GetNode<CanvasItem>("BackdropMaterialHolder").Material).SetShaderParameter("linear_input", GetViewport().UseHdr2D); Picture.Texture = _assets.TitleTexture;
         Menu.GetNode<Button>("NewGame").Pressed += OnNewGamePressed; Menu.GetNode<Button>("Continue").Pressed += OnContinuePressed; Menu.GetNode<Button>("Sound").Pressed += OnSoundPressed; Menu.GetNode<Button>("Settings").Pressed += OnSettingsPressed;
         GetNode<ItemList>("Settings/Scroll/Options/Packs").MultiSelected += OnPackSelection; GetNode<Button>("Settings/Scroll/Options/PackOrder/Up").Pressed += () => MovePack(-1); GetNode<Button>("Settings/Scroll/Options/PackOrder/Down").Pressed += () => MovePack(1); GetNode<Button>("Settings/Scroll/Options/PackOrder/Install").Pressed += () => GetNode<FileDialog>("PackPicker").PopupCenteredRatio(.75f); GetNode<FileDialog>("PackPicker").FileSelected += InstallPack;
@@ -29,7 +29,7 @@ public partial class TitleScreen : Control
         Settings.Confirmed += OnSettingsClosed; Settings.Canceled += OnSettingsClosed; GetNode<Godot.Range>("Settings/Scroll/Options/Volume").ValueChanged += OnVolumeChanged;
         Menu.AddToGroup("wol_ui"); Menu.TextureFilter = GetNode<DisplaySettings>("/root/DisplaySettings").SmoothUi ? TextureFilterEnum.Linear : TextureFilterEnum.Nearest;
         foreach (var child in Menu.GetChildren()) ((Button)child).FocusEntered += OnMenuFocusChanged;
-        Menu.Visible = false; Picture.Material = null; Dialog.Confirmed += OnNoticeClosed; Dialog.Canceled += OnNoticeClosed; Sound.Confirmed += OnSoundConfirmed; Sound.Canceled += OnSoundClosed; GetNode<OptionButton>("Sound/Choice").Select(_loop.SoundMode);
+        Menu.Visible = false; Picture.Material = null; Sound.Confirmed += OnSoundConfirmed; Sound.Canceled += OnSoundClosed; GetNode<OptionButton>("Sound/Choice").Select(_loop.SoundMode);
     }
     public void SetMenuVisible(bool enabled)
     {
@@ -39,8 +39,7 @@ public partial class TitleScreen : Control
     public void FadeScreen(string direction, int ticks) { FadeTween?.Kill(); FadeTween = CreateTween(); FadeTween.TweenProperty(GetNode<ColorRect>("Fade"), "color:a", direction == "in" ? 0f : 1f, ticks / (double)_loop.SceneTickHz); }
     private void OnMenuFocusChanged() => _loop.MenuActivity();
     private void OnNewGamePressed() { _loop.MenuActivity(); _loop.MenuSelected(0); }
-    private void OnContinuePressed() { _loop.MenuActivity(); Dialog.Title = "Continue"; Dialog.DialogText = "No saved games."; Dialog.PopupCentered(); _loop.Paused = true; }
-    private void OnNoticeClosed() { _loop.Paused = false; _loop.MenuActivity(); Menu.GetNode<Button>(Dialog.Title == "New Game" ? "NewGame" : "Continue").GrabFocus(); }
+    private void OnContinuePressed() { _loop.MenuActivity(); _loop.OpenSaveSlots(false); }
     private void OnSoundPressed() { _loop.MenuActivity(); GetNode<OptionButton>("Sound/Choice").Select(_loop.SoundMode); Sound.PopupCentered(); _loop.Paused = true; }
     private void OnSoundConfirmed() { _loop.SoundMode = GetNode<OptionButton>("Sound/Choice").Selected; _loop.ApplyAudio(); _loop.SavePreferences(); OnSoundClosed(); }
     private void OnSoundClosed() { _loop.Paused = false; _loop.MenuActivity(); Menu.GetNode<Button>("Sound").GrabFocus(); }

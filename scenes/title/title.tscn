@@ -146,8 +146,6 @@ theme_override_styles/focus = SubResource("Empty")
 text = "Settings"
 flat = true
 
-[node name="Notice" type="AcceptDialog" parent="."]
-
 [node name="Sound" type="ConfirmationDialog" parent="."]
 title = "Sound"
 size = Vector2i(300, 120)

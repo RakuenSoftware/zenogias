@@ -1335,7 +1335,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
             if slot==1:paused.append(busy)
             else:paused.append({'all':[busy,{'any':[dict(path=['requests',other,'priority'],op='lt',value_path=['requests',own,'priority']),{'all':[dict(path=['requests',other,'priority'],value_path=['requests',own,'priority']),dict(path=['requests',other,'order'],op='gt',value_path=['requests',own,'order'])]}]}]})
         flow['pause_when'] = {'any':paused}
-        flow['when'] = {'all':[dict(path=['first_tick'],value=True),flow['when'],{'not':flow['pause_when']}]}
+        flow['when'] = {'all':[dict(path=['first_tick'],value=True),dict(path=['checkpoint','pending'],value=False),flow['when'],{'not':flow['pause_when']}]}
     entities = {}
     for actor in range(actor_count):
         x, y, z = struct.unpack_from('<3h', bundle, 0x190 + actor * 16 + 8)
@@ -1353,6 +1353,27 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     # the selected entry. Normal scripts start on the first source frame,
     # after those placements have been presented and sampled into coordinates.
     actions['field.tick']['effects'].append(dict(op='set',path=['first_tick'],value=True))
+    # Loading rebuilds scene-local actors and scripts from the installed field.
+    # Apply the saved player pose after every source initializer has enqueued
+    # its placement, before normal field scripts see their first source tick.
+    checkpoint = dict(pending=False,position=dict(x=0,y=0,z=0),layer=0,heading=0,camera_sector=0)
+    restoration = [dict(op='copy',path=['entities','1','position'],value_path=['checkpoint','position'])]
+    for coordinate in actions['field.tick']['effects']:
+        source = coordinate.get('value_path',[])
+        if len(source)!=3 or source[:2]!=['positions','1']:continue
+        restored = dict(coordinate,value_path=['checkpoint','position',source[2]])
+        restored.pop('scope',None);restoration.append(restored)
+    restoration.append(dict(op='set',path=['checkpoint','pending'],value=False))
+    catalog.append(dict(id='field.checkpoint',auto_start=True,journal_transitions=False,
+        when={'all':[dict(path=['checkpoint','pending'],value=True),dict(path=['initialized_count'],value=actor_count)]},entry='restore',
+        nodes={'restore':dict(transitions=[dict(automatic=True,
+            effects=restoration,
+            commands=[dict(type=kind,args=dict(actor='1') if kind.startswith('actor.') else dict(ticks=1),args_from=bindings,**{'await':False}) for kind,bindings in (
+                ('actor.position',dict(position=['checkpoint','position'])),
+                ('actor.walkmesh',dict(layer=['checkpoint','layer'])),
+                ('actor.face',dict(radians=['checkpoint','heading'])),
+                ('camera.orbit',dict(sector=['checkpoint','camera_sector'])),
+            )],end='complete')])}))
     interactions = {}
     for actor,slot in visited:
         if slot not in (2,3) or not struct.unpack_from('<H',script,0x84+actor*64+slot*2)[0]:continue
@@ -1369,6 +1390,6 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                     path = effect.get('path',[])
                     if len(path)==2 and path[0]=='inventory':inventory.setdefault(str(path[1]),0)
     return dict(schema=1,presentation_hz=30,catalog=catalog,actions=actions,interactions=interactions,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
-                world=dict(battle_transition=dict(pending=False),initialized_count=0,first_tick=False,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=dict(period=0,count=0,reset_requested=False),vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, inventory_slots=initial['inventory_slots'], gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,party_destinations={str(i):dict(x=0,z=0,angle=255) for i in range(3)},
+                world=dict(checkpoint=checkpoint,battle_transition=dict(pending=False),initialized_count=0,first_tick=False,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=dict(period=0,count=0,reset_requested=False),vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, inventory_slots=initial['inventory_slots'], gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,party_destinations={str(i):dict(x=0,z=0,angle=255) for i in range(3)},
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0,accumulated=0)),
                 source=dict(field=field, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest()), errors=errors)

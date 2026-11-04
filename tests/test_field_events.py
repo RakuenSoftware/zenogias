@@ -53,9 +53,15 @@ class FieldEventsTests(unittest.TestCase):
         self.assertTrue(all(str(offset) in program['world']['vars'] for offset in (30,32,34)))
         self.assertFalse(program['world']['first_tick'])
         self.assertEqual(effects[-1],dict(op='set',path=['first_tick'],value=True))
-        self.assertTrue(all(dict(path=['first_tick'],value=True) in flow['when']['all'] for flow in program['catalog'] if not flow['id'].endswith('.script.0')))
+        self.assertTrue(all(dict(path=['first_tick'],value=True) in flow['when']['all'] for flow in program['catalog'] if '.script.' in flow['id'] and not flow['id'].endswith('.script.0')))
         commands=[command for flow in program['catalog'] if flow['id']=='field.15.actor.1.script.1' for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
         self.assertEqual(commands,[dict(type='rig.animation',args=dict(actor='1',animation=12),**{'await':False})])
+        checkpoint=next(flow for flow in program['catalog'] if flow['id']=='field.checkpoint')
+        self.assertEqual(checkpoint['when'],{'all':[dict(path=['checkpoint','pending'],value=True),dict(path=['initialized_count'],value=2)]})
+        self.assertFalse(program['world']['checkpoint']['pending'])
+        restored=checkpoint['nodes']['restore']['transitions'][0]['effects']
+        self.assertEqual(restored[1:4],[{key:value for key,value in dict(op,value_path=['checkpoint','position',axis]).items() if key!='scope'} for op,axis in zip(effects[-4:-1],('x','z','y'))])
+        self.assertTrue(all(dict(path=['checkpoint','pending'],value=False) in flow['when']['all'] for flow in program['catalog'] if '.script.' in flow['id'] and not flow['id'].endswith('.script.0')))
 
     def test_camera_actor_snapshot_sets_only_the_desired_target(self):
         edge=FieldEventCompiler(bundle(bytes.fromhex('62fb00')),field=9).compile()['flow']['nodes']['pc.0000']['transitions'][0]

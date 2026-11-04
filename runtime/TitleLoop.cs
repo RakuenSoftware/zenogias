@@ -49,6 +49,7 @@ public partial class TitleLoop : Node
     }
     public void ReturnToTitle()
     {
+        CloseSaveSlots(); _loadedCheckpoint = new();
         FieldInputEdges.Clear(); FieldInteractions.Clear();
         if (Runtime != null && Runtime.ClockTask != null) { Runtime.ClockTask!.GetAwaiter().GetResult(); Runtime.AdvanceTicks(new(), background: true); }
         for (int channel = 0; channel < 8; channel++) Audio.PresentCommand(new() { ["type"] = "sound.stop", ["args"] = new GDictionary { ["channel"] = channel } });
@@ -166,6 +167,7 @@ public partial class TitleLoop : Node
             string actor = pair.Key.AsString(); var entity = pair.Value.AsGodotDictionary(); if (!entity.ContainsKey("position") || !view.Field.Actors.ContainsKey(actor)) continue;
             var point = view.Field.Actors[actor].Position; entity["position"] = new GDictionary { ["x"] = point.X, ["y"] = point.Y, ["z"] = point.Z };
         }
+        if (_loadedCheckpoint.Count > 0) { world["checkpoint"] = _loadedCheckpoint; _loadedCheckpoint = new(); }
         State = Runtime.InitialState(world); FieldView = view; view.Field.InteractionTargets = program.GetValueOrDefault("interactions", new GDictionary()).AsGodotDictionary().Duplicate(true); view.Field.InteractionRequested += FieldInteractionRequested; Paused = false;
         var result = Runtime.Dispatch(State, BattleRequest.Count == 0 ? "field.enter" : "battle.enter");
         if (!result["ok"].AsBool()) { FieldFailed("Cannot enter " + key + ": " + result["error"]); return; }
@@ -393,6 +395,7 @@ public partial class TitleLoop : Node
                 case "battle.error": FieldFailed(args["message"].AsString()); return;
                 case "battle.play": requestedBattle = args.Duplicate(true); requestedBattle["handoff_id"] = id; break;
                 case "battle.script_return": if (BattleRequest.Count == 0) { FieldFailed("Battle return has no owning field handoff."); return; } if (args.GetValueOrDefault("result", 1).AsInt32() == 0x81) { _startupAction = "title.return"; ReturnToTitle(); return; } if (BattleRequest.GetValueOrDefault("resume", false).AsBool()) { _ = FinishBattle(); return; } NextField = new() { ["field"] = BattleRequest["return_field"], ["entry"] = BattleRequest["entry"] }; if (blocking) handoffs.Add(id); break;
+                case "game.menu": if (args.GetValueOrDefault("mode", 0).AsInt32() != 1) { FieldFailed("The normal game menu is not implemented yet."); return; } OpenSaveSlots(true, id); break;
                 case "music.ready": FieldCommandCompleted(id, new()); break;
                 default:
                     if (!IsInstanceValid(FieldView)) { FieldFailed("Unimplemented presentation command: " + type); return; }

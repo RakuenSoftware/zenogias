@@ -1620,3 +1620,42 @@ attractions and a fresh New Game. Its title input is held through a source tick,
 as in the real input path. Title `FE87` follows the awaited title-menu receipt;
 only field-menu invocations wait on `menu_open`. Applying the field flag to the
 title leaves its idle loop permanently blocked after the menu timeout.
+
+
+### Campaign slots and Continue
+
+The original Mountain Path save-point event (`Field15`, actor60 interaction2)
+now opens fifteen campaign slots and resumes its awaited invocation when the
+menu closes. Title Continue opens the same slot selector in load mode. The
+application pauses both field presentation and source events while the selector
+is open. The selector currently uses Godot controls; retail card-grid graphics,
+icons and party previews remain pending.
+
+Slots live under `user://saves/slot-01.json` through `slot-15.json`. Their envelope
+contains a checksum and an object-disabled Godot Variant payload. Typed payloads
+preserve integer/float distinctions in arrays and dictionaries, including party
+IDs and inventory ordering. Writes replace a completed temporary file. Format,
+checksum, installed field, character references/resources and the original
+walkmesh surface are checked before replacing the live campaign.
+
+The saved campaign retains canonical actors, character references, party,
+progression, inventory quantities and ordered slots, gold, mounted/Gear state,
+RNG and persistent source variables. The installed field rebuilds its local
+scripts and actors. Native `field.checkpoint` waits for every source initializer,
+then restores the player position, layer, facing and camera orbit before normal
+field scripts run. Checkpoints are consumed once and do not transfer to later
+fields. Existing installations need regenerated field event packages.
+
+```sh
+.venv/bin/python tests/validate_campaign_saves.py --assets-root=/path/to/owned/installation
+```
+
+This check uses a campaign with spent HP/EP, non-default inventory/gold and
+training, walks away from the entry, invokes the original save-point script,
+presses Save, returns to title, and loads through Continue. It verifies the saved
+records and RNG before field initialization, then checks persistent records,
+source progress/treasure flags, player pose, facing and camera after initialization.
+Damaged files and invalid surface positions must leave the live campaign intact.
+This covers the initial mountain save point; the full route, world-map menu/save
+behavior, remaining save opportunities and retail menu presentation still need
+end-to-end verification.
