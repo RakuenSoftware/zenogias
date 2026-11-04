@@ -1,0 +1,48 @@
+"""Synthetic source combatant records and formation membership."""
+import struct
+from types import SimpleNamespace
+import unittest
+
+from asset_pipeline.battle_assets import BattleAssetImporter
+from asset_pipeline.xenogears_disc import XenogearsDisc
+
+
+class BattleStateTests(unittest.TestCase):
+    def setUp(self):
+        self.records=bytearray(0x32+8*0x170)
+        for enemy,hp,maximum,attack in ((0,14,14,13),(1,15,30,254)):
+            base=0x32+enemy*0x170
+            struct.pack_into('<2H',self.records,base+0x4c,hp,maximum)
+            self.records[base+0x58]=attack
+        stats={str(character):{name:0 for name in XenogearsDisc.CHARACTER_STATS} for character in (0,2)}
+        stats['0'].update(hp=50,max_hp=50,attack=15)
+        stats['2'].update(hp=200,max_hp=200,attack=18)
+        self.importer=BattleAssetImporter.__new__(BattleAssetImporter)
+        self.importer.disc=SimpleNamespace(CHARACTER_STATS=XenogearsDisc.CHARACTER_STATS,dirs={13:0},file=lambda index:bytes(self.records),initial_campaign_state=lambda:dict(character_stats=stats))
+        config=bytearray(32);config[4:7]=bytes([0,1,0]);config[8:16]=bytes([1,0,1,127,127,127,127,127]);config[16]=128;config[24:27]=bytes([1,2,1])
+        self.importer.configuration=config
+
+    def test_roster_retains_current_hp_byte_stats_hidden_flags_and_row_members(self):
+        state=self.importer.battle_state([0,2]);slots=state['battle_slots'];rows=state['battle_formations']
+        self.assertEqual(len(slots),12)
+        self.assertEqual([(slots[str(i)]['character'],slots[str(i)]['hp'],slots[str(i)]['attack']) for i in (0,1)],[(0,50,15),(2,200,18)])
+        self.assertEqual((slots['3']['hp'],slots['3']['max_hp'],slots['3']['attack']),(15,30,254))
+        self.assertTrue(slots['3']['hidden']);self.assertFalse(slots['4']['hidden'])
+        self.assertEqual([(slots[str(i)]['row'],slots[str(i)]['member']) for i in (3,4,5)],[(1,0),(2,0),(1,1)])
+        self.assertEqual({key:value for key,value in rows.items() if value['count']},{'0':dict(count=1,member_mask=1),'1':dict(count=1,member_mask=1),'9':dict(count=2,member_mask=3),'10':dict(count=1,member_mask=1)})
+        for slot in (2,6,7,8,9,10,11):self.assertFalse(slots[str(slot)]['filled'])
+        self.assertEqual(slots['11']['row'],0)
+        self.assertEqual(state['character_stats']['0']['hp'],50)
+
+    def test_invalid_rosters_and_unverified_gear_slots_do_not_become_on_foot(self):
+        for party in ([],[0,0],[11],[0,2,3,4]):
+            with self.assertRaises(ValueError):self.importer.battle_state(party)
+        self.importer.configuration[8]=129
+        with self.assertRaisesRegex(ValueError,'Mounted'):self.importer.battle_state([0])
+        self.importer.configuration[8]=8
+        with self.assertRaisesRegex(ValueError,'enemy type'):self.importer.battle_state([0])
+        self.importer.configuration[8]=1;self.importer.configuration[24]=4
+        with self.assertRaisesRegex(ValueError,'formation row'):self.importer.battle_state([0])
+
+
+if __name__=='__main__':unittest.main()

@@ -1,0 +1,99 @@
+"""Compare owned enemy record loading with the retail battle loader.
+
+This bounded probe supplies memcpy/bzero and formation selection inputs. It
+does not claim to execute the complete battle initialization or player UI.
+"""
+import hashlib
+import copy
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from asset_pipeline.battle_assets import BattleAssetImporter
+from asset_pipeline.battle_rules import BattleRulesCompiler
+from asset_pipeline.xenogears_disc import XenogearsDisc
+
+
+def main():
+    from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
+    from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_V0,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_PC
+    root=Path(__file__).resolve().parents[1];cases=0;checked=0
+    fields=((0x4c,'hp','H'),(0x4e,'max_hp','H'),(0x50,'ep','H'),(0x52,'max_ep','H'),(0x2d,'armour','B'),(0x56,'command_loadout','B'),(0x58,'attack','B'),(0x59,'defence','B'),(0x5a,'agility','B'),(0x5b,'ether','B'),(0x5c,'ether_defence','B'),(0x5e,'hit','B'),(0x5f,'evade','B'),(0x60,'special_accuracy','B'),(0x3a,'kill_tracker','H'),(0x7a,'commands_enabled','H'))
+    with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
+        loader=disc.file(disc.dirs[12]+2)
+        assert hashlib.sha256(loader).hexdigest()=='4300fdd99d19805a7a68ded0b21db49e1261688e90bf58e10dead9b978b52885'
+        for encounter in range(6):
+            importer=BattleAssetImporter(disc,15,encounter);state=importer.battle_state([0,2])
+            source=disc.file(disc.dirs[13]+importer.configuration[0]*2)
+            cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
+            cpu.mem_write(0x1e4000,loader);cpu.mem_write(0x100000,source);cpu.mem_write(0xc3dd0,struct.pack('<I',0x80100000))
+            for slot in range(3,11):cpu.mem_write(0xc3eb0+slot*0x1c+6,bytes([importer.configuration[8+slot-3]&127]))
+            def memory_operation(machine,address,size,context):
+                destination=machine.reg_read(UC_MIPS_REG_A0)&0x1fffffff
+                if address==0x8003f99c:
+                    origin=machine.reg_read(UC_MIPS_REG_A1)&0x1fffffff;count=machine.reg_read(UC_MIPS_REG_A2)
+                    machine.mem_write(destination,bytes(machine.mem_read(origin,count)))
+                else:machine.mem_write(destination,bytes(machine.reg_read(UC_MIPS_REG_A1)))
+                machine.reg_write(UC_MIPS_REG_V0,destination|0x80000000);machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+            for address in (0x8003f99c,0x8003f8e8):cpu.hook_add(UC_HOOK_CODE,memory_operation,begin=address,end=address)
+            cpu.reg_write(UC_MIPS_REG_SP,0x801ef000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+            cpu.emu_start(0x801e4870,0x801ff000,count=50000)
+            assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+            for slot in range(3,11):
+                actor=state['battle_slots'][str(slot)];raw=bytes(cpu.mem_read(0xccce8+slot*0x170,0x170))
+                for offset,name,encoding in fields:
+                    expected=struct.unpack_from('<'+encoding,raw,offset)[0]
+                    assert actor[name]==expected,(encounter,slot,name,actor[name],expected);checked+=1
+                for offset in (0x32,0x34,0x36,0x38,0x7c,0x7e,0x80,0x82,0x84,0x86,0x88,0x8a,0x8c,0x8e):
+                    assert actor[f'status{offset:x}']==struct.unpack_from('<H',raw,offset)[0];checked+=1
+                assert actor['entity_flags']==raw[0x15a];checked+=1
+                assert actor['stop_ticks']==raw[0x15c];checked+=1
+                if not actor['filled']:assert raw==bytes(0x170)
+            cases+=1
+        party=state['battle_slots']
+        assert (party['0']['hp'],party['0']['max_hp'],party['0']['attack'],party['0']['agility'])==(50,50,15,11)
+        assert (party['1']['hp'],party['1']['max_hp'],party['1']['attack'],party['1']['agility'])==(200,200,18,13)
+        program=BattleRulesCompiler.from_disc(disc,15,5,party=[0,2]);world=copy.deepcopy(program['initial_world'])
+        world['random_seed']=0;world['character_stats']['0'].update(hp=7,ep=3,attack=22,status7c=0x1000)
+        world['character_stats']['2'].update(hp=123,ep=17,defence=19,commands_enabled=0x1234)
+        expected=[dict(path=['battle_slots',slot,name],value=value) for slot,stats in (('0',world['character_stats']['0']),('1',world['character_stats']['2'])) for name,value in stats.items()]
+        expected.extend(dict(path=['battle_slots',slot,'commands_default'],value=world['character_stats'][character]['commands_enabled']) for slot,character in (('0','0'),('1','2')))
+        expected.extend([dict(path=['battle_slots','3','hp'],value=14),dict(path=['battle_slots','4','hp'],value=15),dict(path=['battle_formations','8','count'],value=2)])
+        fixture=[dict(name='live_campaign_battle_entry',catalog=program['catalog'],actions=program['actions'],action='battle.enter',world=world,configuration=program['configuration'],expected=expected)]
+        reference=((1,5,7),(2,6,7),(3,5,7),(4,6,7),(1,5,7),(2,6,7),(3,5,7),(1,5,7))
+        for slot in (0,1):
+            for previous in range(8):
+                for cost in (1,2,3):
+                    world=copy.deepcopy(program['initial_world']);world['random_seed']=0
+                    world['battle'].update(phase='player',active_slot=slot,remaining_ap=3,chain=previous)
+                    expected=[dict(path=['battle',key],value=value) for key,value in dict(phase='resolving',remaining_ap=3-cost,chain=reference[previous][cost-1],attack_id=reference[previous][cost-1]-1,attack_actor=slot,attack_target=3,attack_request=1,attack_completed=1).items()]
+                    fixture.append(dict(name=f'player_chain_{slot}_{previous}_{cost}',catalog=program['catalog'],actions=program['actions'],action=f'battle.attack.{slot}.{cost}',facts=dict(target=3),world=world,configuration=program['configuration'],expected=expected))
+        for invalid,change in (('busy',dict(phase='resolving')),('other_actor',dict(active_slot=1)),('insufficient_ap',dict(remaining_ap=1)),('bad_chain',dict(chain=8)),('target_dead',{}),('target_hidden',{}),('target_status_dead',{}),('target_petrified',{}),('target_status_hidden',{}),('target_missing',{}),('target_party',{}),('actor_missing',{}),('actor_dead',{}),('actor_status_dead',{}),('actor_mounted',{})):
+            world=copy.deepcopy(program['initial_world']);world['random_seed']=0;world['battle'].update(dict(phase='player',active_slot=0,remaining_ap=3,chain=0)|change)
+            if invalid=='target_dead':world['battle_slots']['3']['hp']=0
+            if invalid=='target_hidden':world['battle_slots']['3']['hidden']=True
+            if invalid=='target_status_dead':world['battle_slots']['3']['status7c']=0x8000
+            if invalid=='target_petrified':world['battle_slots']['3']['status7c']=2
+            if invalid=='target_status_hidden':world['battle_slots']['3']['status84']=32
+            if invalid=='actor_missing':world['battle_slots']['0']['filled']=False
+            if invalid=='actor_dead':world['battle_slots']['0']['hp']=0
+            if invalid=='actor_status_dead':world['battle_slots']['0']['status7c']=0x8000
+            if invalid=='actor_mounted':world['battle_slots']['0']['mounted']=True
+            target=6 if invalid=='target_missing' else 0 if invalid=='target_party' else 3
+            fixture.append(dict(name='rejected_'+invalid,catalog=program['catalog'],actions=program['actions'],action='battle.attack.0.3',facts=dict(target=target),world=world,configuration=program['configuration'],rejected=True))
+        with tempfile.TemporaryDirectory(prefix='xeno-battle-entry-') as temporary:
+            for case in fixture:case.pop('catalog');case['catalog_id']='mountain'
+            path=Path(temporary)/'case.json';path.write_text(json.dumps(dict(catalogs={'mountain':program['catalog']},cases=fixture)))
+            result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=45)
+            assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
+    print(f'XENO_RETAIL_BATTLE_STATE_PASS encounters={cases} field_assertions={checked} original_enemy_loader=1 raw_current_hp=1 party_kernel_stats=1')
+    print('XENO_BATTLE_ENTRY_PASS native_events=1 live_campaign_stats=1 enemy_records_preserved=1 source_vm=0')
+    print('XENO_PLAYER_BASIC_SELECTION_PASS valid_chains=48 rejected_actions=15 original_ap_table=1 native_transactions=1')
+
+
+if __name__=='__main__':main()

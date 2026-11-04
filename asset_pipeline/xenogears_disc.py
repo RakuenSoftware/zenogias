@@ -25,6 +25,17 @@ def unpack(b):
  return bytes(out[:n])
 
 class XenogearsDisc:
+    # Kernel A4 records are also the base of enemy battle records. Preserve
+    # storage widths here; individual battle rules choose signed arithmetic.
+    CHARACTER_STATS = {
+        'hp':(0x4c,'H'),'max_hp':(0x4e,'H'),'ep':(0x50,'H'),'max_ep':(0x52,'H'),
+        'armour':(0x2d,'B'),'command_loadout':(0x56,'B'),
+        'attack':(0x58,'B'),'defence':(0x59,'B'),'agility':(0x5a,'B'),
+        'ether':(0x5b,'B'),'ether_defence':(0x5c,'B'),'hit':(0x5e,'B'),'evade':(0x5f,'B'),'special_accuracy':(0x60,'B'),
+        'level':(0x62,'B'),'kill_tracker':(0x3a,'H'),'commands_enabled':(0x7a,'H'),
+        'weight_base':(0x77,'B'),'weight_extra':(0x78,'B'),
+        **{f'status{offset:x}':(offset,'H') for offset in (0x32,0x34,0x36,0x38,0x7c,0x7e,0x80,0x82,0x84,0x86,0x88,0x8a,0x8c,0x8e)},
+    }
     def __init__(self, path):
         self.path = Path(path)
         if self.path.suffix.lower() == '.cue':
@@ -85,7 +96,7 @@ class XenogearsDisc:
         """Decode the kernel's New Game party, not a guessed opening roster.
 
         Directory 0x10/file3 and offsets follow kernel/gameState.cpp/.h in
-        Noah. Read base HP/EP alongside the party and assigned Gears.
+        Noah. Read combat stats alongside the party and assigned Gears.
         """
         data = self.file(self.dirs[16] + 1)
         if len(data)<0x231c:raise ValueError('Truncated initial campaign state.')
@@ -95,7 +106,7 @@ class XenogearsDisc:
         return dict(party=party,party_frame_mask=struct.unpack_from('<H',data,0x1d32)[0],available_party=[i for i in range(11) if available&(1<<i)],
                     assigned_gears={str(i):struct.unpack_from('<b',data,0x26c+i*0xa4+0xa0)[0] for i in range(11)},
                     gold=struct.unpack_from('<I',data,0x1924)[0],
-                    character_stats={str(i):dict(zip(('hp','max_hp','ep','max_ep'),struct.unpack_from('<4H',data,0x26c+i*0xa4+0x4c)),weight_base=data[0x26c+i*0xa4+0x77],weight_extra=data[0x26c+i*0xa4+0x78]) for i in range(11)})
+                    character_stats={str(i):dict({name:struct.unpack_from('<'+encoding,data,0x26c+i*0xa4+offset)[0] for name,(offset,encoding) in self.CHARACTER_STATS.items()},ap_per_turn=data[0x16c0+i*0x20+0x17]) for i in range(11)})
 
     def movie(self, file_number):
         index = self.dirs[25] + file_number - 2

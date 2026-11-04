@@ -774,3 +774,19 @@ instructions still gate encounter installation.
 ```sh
 .venv/bin/python tests/validate_sprite_clock.py --disc=/path/to/disc1.bin
 ```
+
+The normal-battle rules package also imports the kernel's combat stats and AP
+per turn, enemy base records, hidden flags, and formation membership. A bounded
+probe runs the owned enemy loader with memory-copy/zero callbacks supplied and
+compares six encounter layouts (1,536 field assertions). This checks enemy
+record loading, rather than the complete battle initialization. Battle-entry
+actions copy current party stats through native events, preserving the encounter
+records. Basic attack-selection actions consume AP and use the original chain
+table at retail address `0x800c34b4`; 48 valid selections and 15 rejected actions
+run through native transactions. Their phase remains gated from campaign entry
+until the combat host and presentation are connected. These checks do not make
+normal battles playable yet.
+
+```sh
+.venv/bin/python tests/validate_battle_state.py /path/to/disc1.bin
+```

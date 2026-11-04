@@ -11,15 +11,25 @@ class BattleRulesCompiler:
     def from_disc(cls,disc,field,battle,*,party=()):
         """Link converted encounter decisions and implemented damage rules.
 
-        The battle host supplies live battle_slots and battle_formations. This
+        The package seeds the on-foot roster and formation records. The host
+        supplies current campaign stats and owns phase progression. This
         catalogue remains gated from campaign entry until normal combat's
         post-hit reactions, action playback and player controls are connected.
         """
         import hashlib
+        import struct
         from .battle_assets import BattleAssetImporter
         from .rig_assets import RigAssetImporter
         from .xenogears_disc import unpack
-        program=BattleAssetImporter(disc,field,battle).enemy_decisions()
+        importer=BattleAssetImporter(disc,field,battle)
+        program=importer.enemy_decisions()
+        if party:
+            program['initial_world'].update(importer.battle_state(party))
+            stat_fields=list(disc.CHARACTER_STATS.items())+[('ap_per_turn',(None,'B'))]
+            entry=[dict(op='copy',path=['battle_slots',str(slot),name],value_path=['character_stats',str(character),name],rounding='floor',bits=8 if encoding=='B' else 16,signed=False)
+                   for slot,character in enumerate(party) for name,(_offset,encoding) in stat_fields]
+            entry.extend(dict(op='copy',path=['battle_slots',str(slot),'commands_default'],value_path=['battle_slots',str(slot),'commands_enabled']) for slot in range(len(party)))
+            program['actions']={'battle.enter':dict(effects=entry)}
         damage=cls.damage_application()
         program['initial_world'].update(damage['initial_world'])
         program['initial_world']['battle'].update(attack_request=0,attack_completed=0,calculation_completed=0,attack_actor=-1,attack_target=-1,attack_id=-1)
@@ -64,6 +74,35 @@ class BattleRulesCompiler:
             digest=hashlib.sha256(overlay).hexdigest()
             if digest!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':raise ValueError('Unverified retail battle-rule implementation.')
             program['source']['handler_sha256']=digest
+            if party:
+                # Retail 800c34b4 maps the previous basic chain and AP cost to
+                # the next one-based attack. Keep the table from this disc.
+                chain=struct.unpack_from('<24B',overlay,0x800c34b4-0x8006faf0)
+                program['initial_world']['battle'].update(phase='loading',remaining_ap=0,chain=0,attack_chain_table={str(cost):list(chain[cost-1::3]) for cost in (1,2,3)})
+                for slot in range(len(party)):
+                    own=['battle'];actor=['battle_slots',str(slot)]
+                    valid_targets={'any':[{'all':[
+                        dict(scope='facts',path=['target'],value=target),
+                        dict(path=['battle_slots',str(target),'filled'],value=True),
+                        dict(path=['battle_slots',str(target),'hidden'],value=False),
+                        dict(path=['battle_slots',str(target),'hp'],op='gt',value=0),
+                        {'not':dict(path=['battle_slots',str(target),'status7c'],op='mask',value=0xc002)},
+                        {'not':dict(path=['battle_slots',str(target),'status84'],op='mask',value=32)},
+                    ]} for target in targets]}
+                    for cost in (1,2,3):
+                        program['actions'][f'battle.attack.{slot}.{cost}']=dict(when={'all':[
+                            dict(path=own+['phase'],value='player'),dict(path=own+['active_slot'],value=slot),
+                            dict(path=own+['remaining_ap'],op='gte',value=cost),dict(path=own+['chain'],op='in',value=list(range(8))),
+                            dict(path=actor+['hp'],op='gt',value=0),dict(path=actor+['filled'],value=True),dict(path=actor+['mounted'],value=False),
+                            {'not':dict(path=actor+['status7c'],op='mask',value=0xc002)},valid_targets,
+                        ]},effects=[
+                            dict(op='copy',path=own+['chain'],value_path=own+['attack_chain_table',str(cost)],index_path=own+['chain']),
+                            dict(op='copy',path=own+['attack_id'],value_path=own+['chain'],offset=-1,rounding='floor',bits=8,signed=False),
+                            dict(op='math',path=own+['remaining_ap'],operator='sub',bits=8,signed=False,value=cost),
+                            dict(op='set',path=own+['attack_actor'],value=slot),
+                            dict(op='copy',path=own+['attack_target'],scope='facts',value_path=['target'],rounding='floor',bits=8,signed=False),
+                            dict(op='add',path=own+['attack_request'],value=1),dict(op='set',path=own+['phase'],value='resolving'),
+                        ])
         for timing in (cls.readiness(),cls.readiness_reload(),cls.readiness_initialize(),cls.turn_selection()):
             program['catalog']+=timing['catalog'];program['initial_world']['battle'].update(timing['initial_world']['battle'])
         program['catalog']+=damage['catalog']

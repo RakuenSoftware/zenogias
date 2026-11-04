@@ -77,6 +77,47 @@ class BattleAssetImporter(RigAssetImporter):
                     configuration=dict(transition_budget=1024),
                     source=dict(enemy_set=self.configuration[0],sha256=hashlib.sha256(source).hexdigest()))
 
+    def battle_state(self,party):
+        """Decode the on-foot roster and its original formation membership.
+
+        Party stats originate in the kernel campaign records; the live host
+        replaces them with current campaign values on battle entry. Enemy base
+        records are copied from the selected encounter set, retaining current
+        HP separately from maximum HP. Slot11 is the source selector sentinel.
+        """
+        if not 1<=len(party)<=3 or len(set(party))!=len(party) or any(not isinstance(character,int) or not 0<=character<11 for character in party):raise ValueError('Invalid battle party.')
+        campaign=self.disc.initial_campaign_state()
+        enemies=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2)
+        if len(enemies)<0x32+8*0x170:raise ValueError('Truncated enemy combatant records.')
+        slots={};formations={str(i):dict(count=0,member_mask=0) for i in range(32)}
+        for slot in range(12):
+            enemy=self.configuration[8+slot-3] if 3<=slot<11 else 127
+            filled=slot<len(party) if slot<3 else slot<11 and enemy&127!=127
+            actor={name:0 for name in self.disc.CHARACTER_STATS};actor['ap_per_turn']=0
+            entity_flags=0;stop_ticks=0;character=-1;enemy_type=-1;row=0;member=0
+            if filled:
+                if slot<3:
+                    character=party[slot];actor.update(campaign['character_stats'][str(character)])
+                    layout=self.configuration[4+slot]
+                else:
+                    enemy_type=enemy&127
+                    if enemy_type>=8:raise ValueError('Invalid encounter enemy type.')
+                    base=0x32+enemy_type*0x170
+                    actor.update({name:struct.unpack_from('<'+encoding,enemies,base+offset)[0] for name,(offset,encoding) in self.disc.CHARACTER_STATS.items()})
+                    entity_flags=enemies[base+0x15a];stop_ticks=enemies[base+0x15c];layout=self.configuration[24+slot-3]
+                if (enemy if slot>=3 else layout)&128:raise ValueError('Mounted battle state requires Gear initialization.')
+                row=layout&127
+                if row>=4:raise ValueError('Invalid on-foot formation row.')
+                formation=formations[str(row+(8 if slot>=3 else 0))];member=formation['count']
+                if member>=(5 if slot>=3 else 3):raise ValueError('On-foot formation exceeds its capacity.')
+                formation['count']+=1;formation['member_mask']|=1<<member
+            actor.update(filled=bool(filled),mounted=False,hidden=bool(filled and slot>=3 and self.configuration[16+slot-3]&128),character=character,enemy=enemy_type,row=row,member=member,entity_flags=entity_flags,
+                         commands_default=actor['commands_enabled'],action_modifier=0,
+                         gear_hp=0,gear_max_hp=0,gear_status7c=0,gear_agility=0,fuel=0,max_fuel=0,
+                         readiness=0,readiness_saved=0,readiness_half=0,readiness_ready=0,stop_ticks=stop_ticks)
+            slots[str(slot)]=actor
+        return dict(battle_slots=slots,battle_formations=formations,character_stats=campaign['character_stats'])
+
     def install_party_sprites(self,destination,party,animation_ids=None,*,battle_attack_voice_enabled=None):
         """Install source-mapped human battle sprites, including directory file1."""
         from .character_assets import CharacterAssetImporter

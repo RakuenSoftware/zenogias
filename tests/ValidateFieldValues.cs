@@ -25,16 +25,22 @@ public partial class ValidateFieldValues : Node
                 var test = value.AsGodotDictionary();
                 var catalog = test.ContainsKey("catalog_id") ? catalogs[test["catalog_id"]].AsGodotArray() : test["catalog"].AsGodotArray();
                 var configuration = test.GetValueOrDefault("configuration", new GDictionary()).AsGodotDictionary();
-                string identity = test.ContainsKey("catalog_id") ? test["catalog_id"].AsString() + "|" + Json.Stringify(configuration) : "";
+                var actions = test.GetValueOrDefault("actions", new GDictionary { ["field.test"] = new GDictionary() }).AsGodotDictionary();
+                string identity = test.ContainsKey("catalog_id") ? test["catalog_id"].AsString() + "|" + Json.Stringify(configuration) + "|" + Json.Stringify(actions) : "";
                 if (!runtimes.TryGetValue(identity, out var runtime))
                 {
-                    runtime = new WorldEventRuntime(catalog, new() { ["field.test"] = new GDictionary() }, configuration: configuration);
+                    runtime = new WorldEventRuntime(catalog, actions, configuration: configuration);
                     if (identity != "") runtimes[identity] = runtime;
                 }
                 if (runtime.Errors.Count > 0) throw new InvalidOperationException(string.Join("; ", runtime.Errors));
                 var initial = runtime.InitialState(test["world"].AsGodotDictionary()); string unchanged = Json.Stringify(initial);
                 long started = Stopwatch.GetTimestamp();
-                var result = runtime.Dispatch(initial, "field.test");
+                var result = runtime.Dispatch(initial, test.GetValueOrDefault("action", "field.test").AsString(), test.GetValueOrDefault("facts", new GDictionary()).AsGodotDictionary());
+                if (test.GetValueOrDefault("rejected", false).AsBool())
+                {
+                    if (result["ok"].AsBool() || Json.Stringify(initial) != unchanged) throw new InvalidOperationException("Invalid action was accepted or mutated caller state: " + test["name"]);
+                    continue;
+                }
                 for (int tick = 0; result["ok"].AsBool() && tick < test.GetValueOrDefault("ticks", 0).AsInt32(); tick++) result = runtime.AdvanceTicks(result["state"].AsGodotDictionary(), 1);
                 long ticks = Stopwatch.GetTimestamp() - started; elapsedTicks += ticks; maximumTicks = Math.Max(maximumTicks, ticks);
                 if (!result["ok"].AsBool()) throw new InvalidOperationException(test["name"].AsString() + ": " + result["error"].AsString());
