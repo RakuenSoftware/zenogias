@@ -670,7 +670,7 @@ presentation tick, and `battle.turn_clock` requests one source update for each
 new tick while time progression is enabled. Display cadence does not drive it.
 
 `battle.enemy_turn.<slot>` snapshots the converted semantic plan, then waits
-for `battle.enemy_playback.plan_completed` to acknowledge `plan_requested`.
+for `battle.action_queue.plan_completed` to acknowledge `plan_requested`.
 That boundary lets the calculation leaf prepare the entire original queue,
 including its ordered HP/EP application, before audiovisual playback presents
 the results and changes poses. Each action increments
@@ -1154,3 +1154,28 @@ captures that destination through the existing native motion command. The
 choreography linker rejects clips missing this binding. Both enemy-family
 checks assert it at each attack launch, in addition to waypoint visits,
 prepared damage, return position and task cleanup.
+
+
+The queue sequencer, calculation graphs and on-foot playback linker now accept
+both sides. Fei/Citan basic records use the same preparation and rendering
+boundary as enemy records. Forty-eight player calculation cases and forty
+player formation cases expand the retail comparison to164. Forty-two player
+playback cases also pass approach, relocation, two calculated attacks, return,
+prepared-destination and result-preservation checks. Source player approach
+captures the route before relocation; the first committed attack relocates its
+formation. Player input/turn ownership is still pending, so this does not enable
+campaign encounters by itself.
+
+The shared native mutation owner also fixes retained world snapshots during
+nested value/seed traversal. The pinned godot-cpp Dictionary move assignment
+fails to release its prior reference; explicit Dictionary lvalues select the
+releasing copy assignment. The strengthened shared regression fails against the
+old library (15,474,944 retained native bytes) and passes the fix (277,832), with
+no explicit collection. The isolated Xeno mutation probe stays flat across its
+nested writes. A repeated particle-heavy attack probe now settles around598MB
+of native memory instead of retaining about250MB per repetition. This fixes
+retention; managed allocation and CPU costs still need work.
+
+Playback diagnostics support `--limit=N --repeat=N`, `--idle` and
+`--events-idle`. `XENO_GC_PROBE=1` collects only in this test harness to distinguish
+retention from collection timing; production does not force collection.

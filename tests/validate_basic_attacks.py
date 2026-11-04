@@ -35,7 +35,7 @@ def main():
             for bank,actor,target in [('party.base.0',0,3),('party.base.2',1,3),(f'enemy.1.{arena.configuration[8]&127}',3,0)]+([(f'enemy.1.{arena.configuration[8]&127}',3,1)] if choreography else []):
                 for animation in ((2,3,4) if choreography else (3,4)):
                     clip=effects.on_foot_action(bank,actor,target,animation,0,movement=True,destination_path=['battle','movement_goal'])
-                    if actor==3:movements[(actor,target,animation)]=clip
+                    if (actor==3)==enemy_mode:movements[(actor,target,animation)]=clip
         cases=[];actions={'battle.enter':dict(effects=[]),'battle.tick':dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])])}
         for character,actor,target in ([('party.base.0',0,3),('party.base.2',1,3),(f'enemy.1.{arena.configuration[8]&127}',3,0)] if movement_mode else [(('enemy.1.1' if enemy_alt else 'enemy.1.0'),3,0),(('enemy.1.1' if enemy_alt else 'enemy.1.0'),3,1)] if enemy_mode else [(0,0,3),(2,1,3)]):
             for attack in ((2,3,4) if movement_mode else (29,31) if enemy_alt else (29,30,31,32) if enemy_mode else range(7)):
@@ -44,7 +44,7 @@ def main():
                     actions[name]=dict(effects=[dict(op='add',path=result['request'],value=1),dict(op='set',path=['battle','attack_actor'],value=actor),dict(op='set',path=['battle','damage',str(target),'amount'],value=15),dict(op='set',path=['battle','damage',str(target),'type'],value=kind)])
                     cases.append(dict(action=name,root=name,actor=actor,target=target,kind=kind,animation=attack,attack_pose=result['actor']))
                     if prepared:
-                        assert enemy_mode and not movement_mode
+                        assert not movement_mode
                         clips[(actor,target,attack,kind)]=result
                     if movement_mode:
                         positions={str(slot):document['party_slots'][slot]['position'] for slot in (0,1)};positions.update({str(item['id']):item['position'] for item in document['enemy_characters']})
@@ -89,12 +89,13 @@ def main():
             if choreography:
                 # Exercise a valid cross-row state so original intermediate
                 # waypoints and source formation relocation both run.
-                roster=rules['initial_world']['battle_slots'];actor=roster['3'];old=actor['row'];new=1-old
-                rules['initial_world']['battle_formations'][str(old+8)]=dict(count=0,member_mask=0)
-                rules['initial_world']['battle_formations'][str(new+8)]=dict(count=1,member_mask=1)
-                actor.update(row=new,member=0,home=copy.deepcopy(rules['initial_world']['battle_layout']['positions'][str(new)][3]))
+                roster=rules['initial_world']['battle_slots'];moving=(3,) if enemy_mode else (0,1)
+                old=roster[str(moving[0])]['row'];new=1-old;offset=8 if enemy_mode else 0
+                rules['initial_world']['battle_formations'][str(old+offset)]=dict(count=0,member_mask=0)
+                rules['initial_world']['battle_formations'][str(new+offset)]=dict(count=len(moving),member_mask=(1<<len(moving))-1)
+                for member,slot in enumerate(moving):roster[str(slot)].update(row=new,member=member,home=copy.deepcopy(rules['initial_world']['battle_layout']['positions'][str(new)][member+(3 if enemy_mode else 0)]))
                 for item in document['characters']+document['objects']:
-                    if item['id']==3:item['position']=[actor['home'][axis] for axis in ('x','y','z')]
+                    if item['id'] in moving:item['position']=[roster[str(item['id'])]['home'][axis] for axis in ('x','y','z')]
                 document_path.write_text(json.dumps(document))
             world['battle'].update(copy.deepcopy(rules['initial_world']['battle']))
             for key,value in rules['initial_world'].items():
@@ -109,18 +110,25 @@ def main():
                 actor,target,animation=case['actor'],case['target'],case['animation']
                 # Drain failures use the real drain record with zero accuracy;
                 # physical hit/miss variants are independently covered above.
-                record=9 if enemy_alt and case['kind']==6 else 3 if enemy_alt else 1
+                record=animation if not enemy_mode else 9 if enemy_alt and case['kind']==6 else 3 if enemy_alt else 1
                 changes=[dict(op='set',path=['random_seed'],value=0)]
                 changes += [dict(op='set',path=['battle_slots',str(slot),'hp'],value=stats['hp']) for slot,stats in rules['initial_world']['battle_slots'].items()]
                 changes += [dict(op='set',path=['battle_slots',str(slot),'status7c'],value=0) for slot in range(11)]
                 if choreography:
                     changes += [dict(op='set',path=['battle_formations'],value=copy.deepcopy(rules['initial_world']['battle_formations']))]
-                    changes += [dict(op='set',path=['battle_slots',str(actor),field],value=copy.deepcopy(rules['initial_world']['battle_slots'][str(actor)][field])) for field in ('row','member','home')]
+                    changes += [dict(op='set',path=['battle_slots',slot,field],value=copy.deepcopy(stats[field])) for slot,stats in rules['initial_world']['battle_slots'].items() if stats['filled'] for field in ('row','member','home')]
                 changes += [dict(op='set',path=['battle_slots',str(actor),'special_accuracy'],value=0 if case['kind']==6 else 100)]
                 # Forced result kinds would defeat this integration check.
                 # Publish a real source record; select the matching root from
                 # its prepared packet at runtime.
-                changes += [dict(op='set',path=['battle_ai','ready_slot'],value=actor),dict(op='set',path=['battle_ai','ready_program'],value='turn'),dict(op='set',path=['battle_ai','plan'],value=({'0':dict(kind='approach',target_mask=1<<target,delay=0)} if choreography else {})|{str(index+(1 if choreography else 0)):dict(kind='attack',damage_record=record,animation=animation,target_mask=1<<target) for index in range(2)}),dict(op='set',path=['battle_ai','plan_length'],value=3 if choreography else 2),dict(op='set',path=['battle','enemy_playback','expected_actor'],value=str(actor)),dict(op='set',path=['battle','enemy_playback','expected_program'],value='turn'),dict(op='add',path=['battle','enemy_playback','sequence_requested'],value=1)]
+                plan=[]
+                if choreography:plan.append(dict(kind='approach',target_mask=1<<target,delay=0))
+                if choreography and not enemy_mode:plan.append(dict(kind='relocate',target_mask=1<<target,delay=0))
+                plan.extend(dict(kind='attack',damage_record=record,animation=animation,target_mask=1<<target) for _ in range(2))
+                plan={str(index):action for index,action in enumerate(plan)}
+                if enemy_mode:changes += [dict(op='set',path=['battle_ai','ready_slot'],value=actor),dict(op='set',path=['battle_ai','ready_program'],value='turn'),dict(op='set',path=['battle_ai','plan'],value=plan),dict(op='set',path=['battle_ai','plan_length'],value=len(plan))]
+                else:changes += [dict(op='set',path=['battle','player_plan'],value=dict(actions=plan,length=len(plan)))]
+                changes += [dict(op='set',path=['battle','action_queue','expected_actor'],value=str(actor)),dict(op='set',path=['battle','action_queue','expected_program'],value='turn' if enemy_mode else 'player.attack'),dict(op='add',path=['battle','action_queue','sequence_requested'],value=1)]
                 program['actions'][case['action']]=dict(effects=changes)
                 case['prepared']=True
             BattleCinematicCompiler.link_on_foot_queue(program,effects,clips,movements=movements if choreography else None)
@@ -132,14 +140,17 @@ def main():
         program_path=folder/'playback.json';program_path.write_text(json.dumps(program,separators=(',',':')));assets['battle.15.0.cinematic']=dict(file=program_path.name)
         print(f'XENO_BASIC_ATTACK_CATALOG bytes={program_path.stat().st_size} flows={len(program["catalog"])} pooled={len(effects.actors)}',flush=True)
         assert program_path.stat().st_size<24*1024*1024,'Basic attack catalog exceeds the bounded playback fixture budget.'
-        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,cases=cases,movement=movement_mode,choreography=choreography,live_extents='--live-extents' in sys.argv,effect_state=symbols.get('_pool','_pool'),pooled=len(effects.actors),source_actors=source_actors)))
+        limit=next((int(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--limit=')),len(cases));repeats=next((int(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--repeat=')),1)
+        assert 1<=limit<=len(cases) and 1<=repeats<=100
+        selected=[] if '--idle' in sys.argv or '--events-idle' in sys.argv else cases[:limit]*repeats
+        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,cases=selected,movement=movement_mode,choreography=choreography,idle='--idle' in sys.argv or '--events-idle' in sys.argv,events_idle='--events-idle' in sys.argv,live_extents='--live-extents' in sys.argv,effect_state=symbols.get('_pool','_pool'),pooled=len(effects.actors),source_actors=source_actors)))
         command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
         if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
         command+=['res://tests/validate_basic_attacks.tscn','--','--fixture='+str(fixture)]
         if os.environ.get('XENO_CAPTURE'):command.append('--capture='+os.environ['XENO_CAPTURE'])
         result=subprocess.run(command,timeout=300)
         assert result.returncode==0,result.returncode
-        print(f'XENO_BASIC_ATTACK_ASSETS_PASS cases={len(cases)} pooled_actors={len(effects.actors)} source_tasks={source_actors} source_vm=0')
+        print(f'XENO_BASIC_ATTACK_ASSETS_PASS cases={len(selected)} library_variants={len(cases)} pooled_actors={len(effects.actors)} source_tasks={source_actors} source_vm=0')
 
 
 if __name__=='__main__':main()

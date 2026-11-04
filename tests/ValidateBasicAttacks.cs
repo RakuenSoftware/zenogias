@@ -27,6 +27,28 @@ public partial class ValidateBasicAttacks : Node
             }
             loop.Runtime!.Diagnostics["enabled"] = true; long allocatedStart = GC.GetTotalAllocatedBytes(); ulong started = Time.GetTicksUsec();
             int count = 0, frames = 0; bool captured = false;
+            long idleRetained = 0;
+            if (fixture.GetValueOrDefault("idle", false).AsBool())
+                for (int sample = 0; sample < 3; sample++)
+                {
+                    for (int tick = 0; tick < 241; tick++)
+                    {
+                        if (fixture.GetValueOrDefault("events_idle", false).AsBool())
+                        {
+                            using var idleWorldValue = loop.State["world"]; using var idleWorld = idleWorldValue.AsGodotDictionary();
+                            using var facts = new GDictionary { ["actor_tick"] = sample * 241 + tick + 1, ["frame_extents"] = new GDictionary { ["0"] = 0, ["1"] = 0, ["3"] = 0 }, ["frame_scales"] = new GDictionary { ["0"] = 8192, ["1"] = 8192, ["3"] = 8192 }, ["positions"] = idleWorld["battle_positions"] };
+                            using var before = new GArray { new GDictionary { ["action"] = "battle.tick", ["facts"] = facts } }; using var result = loop.Runtime.AdvanceTicks(loop.State, before: before, validatedInput: true);
+                            if (!result["ok"].AsBool()) throw new InvalidOperationException(result["error"].AsString()); var old = loop.State; loop.State = loop.Runtime.CurrentState!; old.Dispose();
+                        }
+                        else loop._PhysicsProcess(1d / 60);
+                        if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    }
+                    GC.Collect(); GC.WaitForPendingFinalizers(); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); GC.Collect(); GC.WaitForPendingFinalizers();
+                    long native = (long)OS.GetStaticMemoryUsage();
+                    if (sample == 1) idleRetained = native;
+                    if (sample == 2 && native > idleRetained + 2 * 1024 * 1024) throw new InvalidOperationException("Idle action ticks retain retired native worlds.");
+                    GD.Print($"XENO_BASIC_ATTACK_IDLE_PROBE sample={sample} events_only={fixture.GetValueOrDefault("events_idle", false)} native_bytes={native} managed_live={GC.GetTotalMemory(false)} working_bytes={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64}");
+                }
             foreach (var value in fixture["cases"].AsGodotArray())
             {
                 var test = value.AsGodotDictionary(); string attacker = test["actor"].AsInt32().ToString(), target = test.GetValueOrDefault("target", 3).AsInt32().ToString();
@@ -37,16 +59,16 @@ public partial class ValidateBasicAttacks : Node
                 string rootName = test["root"].AsString(); var preparedAfter = new GDictionary();
                 if (test.GetValueOrDefault("prepared", false).AsBool())
                 {
-                    using var packetWorld = loop.State["world"].AsGodotDictionary(); using var packets = packetWorld["battle"].AsGodotDictionary()["enemy_playback"].AsGodotDictionary()["actions"].AsGodotDictionary();
+                    using var packetWorld = loop.State["world"].AsGodotDictionary(); using var packets = packetWorld["battle"].AsGodotDictionary()["action_queue"].AsGodotDictionary()["actions"].AsGodotDictionary();
                     var packet = new GDictionary(); foreach (var candidate in packets.Values) if (candidate.AsGodotDictionary()["kind"].AsString() == "attack") { packet = candidate.AsGodotDictionary(); break; }
                     int resultKind = packet["damage"].AsGodotDictionary()[target].AsGodotDictionary()["type"].AsInt32();
                     rootName = test["roots"].AsGodotDictionary()[resultKind.ToString()].AsString();
-                    using var queue = packetWorld["battle"].AsGodotDictionary()["enemy_playback"].AsGodotDictionary(); preparedAfter = queue["actions"].AsGodotDictionary()[(queue["length"].AsInt32() - 1).ToString()].AsGodotDictionary()["after"].AsGodotDictionary().Duplicate(true);
+                    using var queue = packetWorld["battle"].AsGodotDictionary()["action_queue"].AsGodotDictionary(); preparedAfter = queue["actions"].AsGodotDictionary()[(queue["length"].AsInt32() - 1).ToString()].AsGodotDictionary()["after"].AsGodotDictionary().Duplicate(true);
                 }
                 var routePoints = new System.Collections.Generic.List<Vector2>(); var seenRoutePoints = new System.Collections.Generic.HashSet<int>(); Vector2 returnHome = Vector2.Zero;
                 if (fixture.GetValueOrDefault("choreography", false).AsBool())
                 {
-                    using var preparedWorld = loop.State["world"].AsGodotDictionary(); using var queue = preparedWorld["battle"].AsGodotDictionary()["enemy_playback"].AsGodotDictionary();
+                    using var preparedWorld = loop.State["world"].AsGodotDictionary(); using var queue = preparedWorld["battle"].AsGodotDictionary()["action_queue"].AsGodotDictionary();
                     foreach (var point in queue["actions"].AsGodotDictionary()["0"].AsGodotDictionary()["route"].AsGodotArray()) { using var position = point.AsGodotDictionary()["position"].AsGodotDictionary(); routePoints.Add(new(position["x"].AsSingle(), position["z"].AsSingle())); }
                     using var home = preparedWorld["battle_slots"].AsGodotDictionary()[attacker].AsGodotDictionary()["home"].AsGodotDictionary(); returnHome = new(home["x"].AsSingle(), home["z"].AsSingle());
                     if (routePoints.Count == 0) throw new InvalidOperationException("Cross-row fixture did not select an original intermediate route.");
@@ -70,7 +92,7 @@ public partial class ValidateBasicAttacks : Node
                     }
                     if (routePoints.Count > 0)
                     {
-                        using var battle = world["battle"].AsGodotDictionary(); using var queue = battle["enemy_playback"].AsGodotDictionary(); string pose = test["attack_pose"].AsString(); int serial = queue["requested"].AsInt32();
+                        using var battle = world["battle"].AsGodotDictionary(); using var queue = battle["action_queue"].AsGodotDictionary(); string pose = test["attack_pose"].AsString(); int serial = queue["requested"].AsInt32();
                         if (queue["action"].AsGodotDictionary()["kind"].AsString() == "attack" && !capturedAttacks.Contains(serial) && view.Field.Actors[pose].Visible)
                         {
                             using var goal = battle["movement_goal"].AsGodotDictionary();
@@ -89,14 +111,14 @@ public partial class ValidateBasicAttacks : Node
                         await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(capture); captured = true;
                     }
                     bool queueDone = true;
-                    if (test.GetValueOrDefault("prepared", false).AsBool()) { using var queue = world["battle"].AsGodotDictionary()["enemy_playback"].AsGodotDictionary(); queueDone = queue["sequence_completed"].AsInt32() == queue["sequence_requested"].AsInt32(); }
+                    if (test.GetValueOrDefault("prepared", false).AsBool()) { using var queue = world["battle"].AsGodotDictionary()["action_queue"].AsGodotDictionary(); queueDone = queue["sequence_completed"].AsInt32() == queue["sequence_requested"].AsInt32(); }
                     if (active == 0 && free && queueDone && root["requested"].AsInt32() == root["completed"].AsInt32()) { ended = true; break; }
                     if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                 }
                 if (routePoints.Count > 0 && (seenRoutePoints.Count != routePoints.Count || capturedAttacks.Count != 2 || new Vector2(view.Field.Actors[attacker].Position.X, view.Field.Actors[attacker].Position.Z).DistanceTo(returnHome) > .12f)) throw new InvalidOperationException("Queued movement missed an original waypoint or its updated formation home.");
                 if (test.GetValueOrDefault("prepared", false).AsBool())
                 {
-                    using var finalWorld = loop.State["world"].AsGodotDictionary(); using var queue = finalWorld["battle"].AsGodotDictionary()["enemy_playback"].AsGodotDictionary();
+                    using var finalWorld = loop.State["world"].AsGodotDictionary(); using var queue = finalWorld["battle"].AsGodotDictionary()["action_queue"].AsGodotDictionary();
                     if (queue["completed"].AsInt32() != queue["requested"].AsInt32() || queue["sequence_completed"].AsInt32() != queue["sequence_requested"].AsInt32()) throw new InvalidOperationException("Prepared attack did not acknowledge its native queue.");
                     using var stats = finalWorld["battle_slots"].AsGodotDictionary();
                     foreach (var actor in preparedAfter)
@@ -112,6 +134,11 @@ public partial class ValidateBasicAttacks : Node
                 if (view.Field.ActorAttachments.ContainsKey(attacker) || view.Field.ActorAttachments.ContainsKey(target)) throw new InvalidOperationException("A logical combatant retained its retired pose attachment.");
                 if (!view.Field.Actors[attacker].Visible || !view.Field.Actors[target].Visible) throw new InvalidOperationException("The source body was not restored after attack/reaction.");
                 if (count is 0 or 20 or 41) { using var sampledState = (Variant)loop.State; GD.Print($"XENO_BASIC_ATTACK_MEMORY case={count} saved_bytes={Json.Stringify(sampledState).Length} native_bytes={OS.GetStaticMemoryUsage()} managed_live={GC.GetTotalMemory(false)}"); }
+                if (OS.GetEnvironment("XENO_GC_PROBE") == "1")
+                {
+                    GC.Collect(); GC.WaitForPendingFinalizers(); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); GC.Collect(); GC.WaitForPendingFinalizers();
+                    GD.Print($"XENO_BASIC_ATTACK_GC_PROBE case={count} native_bytes={OS.GetStaticMemoryUsage()} managed_live={GC.GetTotalMemory(false)} working_bytes={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64}");
+                }
                 GD.Print($"XENO_BASIC_ATTACK_CASE action={test["action"]} peak_tasks={peak}"); count++;
             }
             GD.Print($"XENO_BASIC_ATTACK_PROFILE frames={frames} elapsed_usec={Time.GetTicksUsec() - started} managed_bytes={GC.GetTotalAllocatedBytes() - allocatedStart} working_bytes={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} engine={Json.Stringify(loop.Runtime!.Diagnostics)}");

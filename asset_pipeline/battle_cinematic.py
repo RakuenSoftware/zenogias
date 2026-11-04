@@ -172,7 +172,7 @@ class BattleCinematicCompiler:
 
     @staticmethod
     def link_on_foot_queue(program,effects,clips,*,movements=None):
-        """Bind prepared enemy attack entries to installed native sprite roots.
+        """Bind prepared attack entries to installed native sprite roots.
 
         Each clip key is (actor, target, original animation, result kind).
         Queue preparation already changed logical HP/EP. This boundary copies
@@ -180,11 +180,11 @@ class BattleCinematicCompiler:
         after the root and its child/reaction tasks have retired.
         Approach, names, camera and return entries have their own leaves.
         """
-        queue=['battle','enemy_playback']
+        queue=['battle','action_queue']
         for (actor,target,animation,kind),clip in clips.items():
             actor,target=int(actor),int(target)
-            if not 3<=actor<11 or not 0<=target<3 or animation not in (29,30,31,32) or kind not in (0,4,5,6):raise ValueError('Unverified enemy queue playback variant.')
-            if movements is not None and not any(command['type']=='actor.motion' and command.get('args_from',{}).get('destination')==['battle','movement_goal'] for command in clip['enter_commands']):raise ValueError('Queued enemy attacks must preserve their prepared movement destination.')
+            if not ((3<=actor<11 and 0<=target<3 and animation in (29,30,31,32) and kind in (0,4,5,6)) or (0<=actor<3 and 3<=target<11 and 0<=animation<7 and kind in (0,4,5))):raise ValueError('Unverified on-foot queue playback variant.')
+            if movements is not None and not any(command['type']=='actor.motion' and command.get('args_from',{}).get('destination')==['battle','movement_goal'] for command in clip['enter_commands']):raise ValueError('Queued attacks must preserve their prepared movement destination.')
             root=clip['flow']['id'];request=clip['request'];completed=request[:-1]+['completed']
             identifier=root+'.queue';own=['battle','playback',identifier]
             program['world'].setdefault('battle',{}).setdefault('playback',{})[identifier]=dict(running=0)
@@ -235,9 +235,10 @@ class BattleCinematicCompiler:
             at_home={'all':[dict(path=['battle_positions',str(actor),axis],value_path=['battle_slots',str(actor),'home',axis]) for axis in ('x','z')]}
             nodes={'start':dict(transitions=[dict(automatic=True,when=at_home,to='done'),dict(automatic=True,effects=[dict(op='copy',path=['battle','movement_goal'],value_path=['battle_slots',str(actor),'home']),dict(op='add',path=request,value=1)],to='returned')]),'returned':dict(transitions=[dict(automatic=True,when={'all':[dict(path=request[:-1]+['completed'],value_path=request),dict(path=['battle_effects','_pool','movement','owner'],value=''),dict(path=['presentation','effects_active'],value=0)]},to='done')]),'done':dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=queue+['completed'],value_path=own+['running'])],end='complete')])}
             program['catalog'].append(dict(id=identifier,auto_start=True,repeatable=True,journal_transitions=False,entry='start',when={'all':[dict(path=queue+['requested'],op='gt',value_path=queue+['completed']),dict(path=queue+['actor'],value=str(actor)),dict(path=queue+['action','kind'],value='return')]},enter=[dict(op='copy',path=own+['running'],value_path=queue+['requested'])],nodes=nodes))
-            sequence=next(flow for flow in program['catalog'] if flow['id']==f'battle.enemy_turn.{actor}')
+            sequence=next(flow for flow in program['catalog'] if flow['id']==f'battle.{"player_action" if actor<3 else "enemy_turn"}.{actor}')
             sequence['nodes']['returned']=sequence['nodes']['program_end']
             sequence['nodes']['program_end']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=queue+['action'],value=dict(kind='return')),dict(op='add',path=queue+['requested'],value=1)],to='returning')])
+            if actor<3:sequence['nodes']['program_end']['transitions'].insert(0,dict(automatic=True,when={'any':[dict(path=queue+['program'],value='player.approach'),{'all':[dict(path=queue+['program'],value='player.attack'),dict(path=['battle','remaining_ap'],op='gt',value=0)]}]},to='returned'))
             sequence['nodes']['returning']=dict(transitions=[dict(automatic=True,when=dict(path=queue+['completed'],value_path=queue+['requested']),to='returned')])
 
     def timeline(self,actor,identifier,program):
