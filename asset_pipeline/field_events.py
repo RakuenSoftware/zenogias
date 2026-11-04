@@ -277,6 +277,15 @@ class FieldEventCompiler:
                 length = 5
                 command('field.change', dict(field=immediate(1), entry=immediate(3)), True)
                 terminal = True
+            elif op == 0x71:
+                length=3;value=self.word(pc+1)
+                set_value(['battle_transition','pending'],True)
+                command('battle.play',dict(resume=True,**(dict(asset=value&0x7fff) if value&0x8000 else {})),True,bindings=None if value&0x8000 else dict(asset=variable(value)))
+                completion_mutations.append(dict(op='set',path=['battle_transition','pending'],value=False))
+            elif op == 0xfe and ex == 0x7f:
+                length=2
+                command('wait',dict(ticks=1),True)
+                branches=[(pc+length,dict(path=['battle_transition','pending'],value=False)),(pc,{})]
             elif op == 0xfe and ex == 0x84:
                 length = 10
                 command('battle.play',dict(asset=immediate(2),return_field=immediate(6),entry=immediate(8)),True)
@@ -1092,7 +1101,7 @@ class FieldEventCompiler:
                 branches = [(pc + length, {})]
             edges = []
             source = dict(field=self.field, actor=self.actor, pc=pc, callers=list(stack), bytes=self.code[pc:pc + length].hex())
-            for target, condition in branches:
+            for branch_index, (target, condition) in enumerate(branches):
                 if recipient is not None:condition = {'all':[dict(path=recipient,value=True),dict(path=['requests',name,'requested'],value_path=['requests',name,'completed'])]}
                 branch_commands = commands
                 if '_prompt_visible' in condition:
@@ -1107,7 +1116,7 @@ class FieldEventCompiler:
                     self.nodes[joining] = dict(transitions=[dict(automatic=True, when=join_condition, to=self.node_name(target, out_stack))])
                     queue.append((target, out_stack))
                 elif wait:
-                    waiting = key + '.waiting'
+                    waiting = key + '.waiting' + ('.'+str(branch_index) if len(branches)>1 else '')
                     edge['to'] = waiting
                     completion_effects = list(completion_mutations)
                     if commands[0]['type'] == 'menu.open':
@@ -1349,6 +1358,6 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                     path = effect.get('path',[])
                     if len(path)==2 and path[0]=='inventory':inventory.setdefault(str(path[1]),0)
     return dict(schema=1,presentation_hz=30,catalog=catalog,actions=actions,interactions=interactions,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
-                world=dict(initialized_count=0,first_tick=False,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=dict(period=0,count=0,reset_requested=False),vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,party_destinations={str(i):dict(x=0,z=0,angle=255) for i in range(3)},
+                world=dict(battle_transition=dict(pending=False),initialized_count=0,first_tick=False,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=dict(period=0,count=0,reset_requested=False),vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,party_destinations={str(i):dict(x=0,z=0,angle=255) for i in range(3)},
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0,accumulated=0)),
                 source=dict(field=field, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest()), errors=errors)

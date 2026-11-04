@@ -41,6 +41,15 @@ public partial class ValidateFieldValues : Node
                     if (result["ok"].AsBool() || Json.Stringify(initial) != unchanged) throw new InvalidOperationException("Invalid action was accepted or mutated caller state: " + test["name"]);
                     continue;
                 }
+                foreach (var receiptValue in test.GetValueOrDefault("receipts", new Godot.Collections.Array()).AsGodotArray())
+                {
+                    var receipt = receiptValue.AsGodotDictionary(); GDictionary command = new();
+                    foreach (var pending in result["state"].AsGodotDictionary()["outbox"].AsGodotArray()) if (pending.AsGodotDictionary()["type"].AsString() == receipt["type"].AsString()) { command = pending.AsGodotDictionary(); break; }
+                    if (command.Count == 0) throw new InvalidOperationException("Expected handoff command was not emitted: " + receipt["type"]);
+                    foreach (var argument in receipt.GetValueOrDefault("args", new GDictionary()).AsGodotDictionary()) if (!command["args"].AsGodotDictionary().ContainsKey(argument.Key) || !command["args"].AsGodotDictionary()[argument.Key].Equals(argument.Value)) throw new InvalidOperationException("Handoff argument changed: " + argument.Key);
+                    result = runtime.CompleteCommand(result["state"].AsGodotDictionary(), command["id"].AsString(), receipt.GetValueOrDefault("facts", new GDictionary()).AsGodotDictionary());
+                    if (!result["ok"].AsBool()) throw new InvalidOperationException(result["error"].AsString());
+                }
                 for (int tick = 0; result["ok"].AsBool() && tick < test.GetValueOrDefault("ticks", 0).AsInt32(); tick++) result = runtime.AdvanceTicks(result["state"].AsGodotDictionary(), 1);
                 long ticks = Stopwatch.GetTimestamp() - started; elapsedTicks += ticks; maximumTicks = Math.Max(maximumTicks, ticks);
                 if (!result["ok"].AsBool()) throw new InvalidOperationException(test["name"].AsString() + ": " + result["error"].AsString());
@@ -48,7 +57,7 @@ public partial class ValidateFieldValues : Node
                 foreach (var assertion in test["expected"].AsGodotArray())
                 {
                     var expected=assertion.AsGodotDictionary();var actual=WorldRules.At(world,expected["path"].AsGodotArray());
-                    bool equal = expected["value"].VariantType == Variant.Type.String ? actual.VariantType == Variant.Type.String && actual.AsString() == expected["value"].AsString() : actual.VariantType is Variant.Type.Int or Variant.Type.Float && actual.AsDouble() == expected["value"].AsDouble();
+                    bool equal = expected["value"].VariantType == Variant.Type.Bool ? actual.VariantType == Variant.Type.Bool && actual.AsBool() == expected["value"].AsBool() : expected["value"].VariantType == Variant.Type.String ? actual.VariantType == Variant.Type.String && actual.AsString() == expected["value"].AsString() : actual.VariantType is Variant.Type.Int or Variant.Type.Float && actual.AsDouble() == expected["value"].AsDouble();
                     if(!equal)throw new InvalidOperationException("Field value failed: "+test["name"]+" path="+Json.Stringify(expected["path"])+" actual="+actual);
                 }
                 if (Json.Stringify(initial) != unchanged) throw new InvalidOperationException("Field execution mutated caller state: " + test["name"]);

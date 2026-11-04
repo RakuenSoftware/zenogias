@@ -12,6 +12,16 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_battle_return_waits_keep_distinct_branch_continuations(self):
+        compiled=FieldEventCompiler(bundle(bytes.fromhex('710280 fe7f 3500044d0040 00')),field=2).compile()
+        nodes=compiled['flow']['nodes'];handoff=nodes['pc.0000']['transitions'][0]
+        self.assertEqual(handoff['commands'],[dict(type='battle.play',args=dict(resume=True,asset=2),**{'await':True})])
+        receipt=nodes[handoff['to']]['transitions'][0]
+        self.assertEqual(receipt['effects'],[dict(op='set',path=['battle_transition','pending'],value=False)])
+        branches=nodes['pc.0003']['transitions']
+        self.assertNotEqual(branches[0]['to'],branches[1]['to'])
+        self.assertEqual([nodes[edge['to']]['transitions'][0]['to'] for edge in branches],['pc.0005','pc.0003'])
+
     def test_field_tick_publishes_source_player_coordinates_before_scripts(self):
         from unittest.mock import patch
         from asset_pipeline.field_events import compile_disc_field

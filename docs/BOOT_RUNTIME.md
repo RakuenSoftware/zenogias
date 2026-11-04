@@ -828,3 +828,19 @@ This checks all 234 original glyph entries and 1,558 quads, then loads and draws
 the damage digits and Miss glyph using native textures. The isolated arena
 render command above includes that preview. Exporting the interface does not
 yet connect normal battle controls or damage popups to campaign encounters.
+
+Returning field battles are a separate handoff from the opening cutscene's
+explicit return destination. Retail primary opcode71 starts the selected battle
+and advances three bytes; FE7F polls its pending flag and yields. The burning
+Lahan progress16 script starts configurations2 and3 this way. Its complete
+native field catalog now converts without unsupported instructions.
+
+```sh
+.venv/bin/python tests/validate_field_battle.py /path/to/disc1.bin
+```
+
+The check executes the owned readiness gates and pending wait, then verifies
+that a native battle receipt continues the same invocation. Conditional waits
+retain separate continuation nodes. This is a compiler/runtime contract check;
+the campaign battle host still needs scene suspension, normal combat controls,
+and configurations2/3 before the return sequence can be played end to end.
