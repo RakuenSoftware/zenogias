@@ -115,7 +115,7 @@ class BattleAssetImporter(RigAssetImporter):
             actor.update(filled=bool(filled),mounted=False,hidden=bool(filled and slot>=3 and self.configuration[16+slot-3]&128),character=character,enemy=enemy_type,row=row,member=member,entity_flags=entity_flags,
                          commands_default=actor['commands_enabled'],current_target=-1,action_modifier=0,source_mirror=False,source_scale=8192,frame_extent_scale=8192,frame_header_extent=0,frame_extent=0,
                          gear_hp=0,gear_max_hp=0,gear_status7c=0,gear_agility=0,fuel=0,max_fuel=0,
-                         readiness=0,readiness_saved=0,readiness_half=0,readiness_ready=0,stop_ticks=stop_ticks)
+                         ap_stock=0,readiness=0,readiness_saved=0,readiness_half=0,readiness_ready=0,stop_ticks=stop_ticks)
             slots[str(slot)]=actor
         positions={str(row):[dict(x=struct.unpack_from('<h',self.config,4+row*32+member*4)[0]/64,y=0,z=struct.unpack_from('<h',self.config,6+row*32+member*4)[0]/64) for member in range(8)] for row in range(4)}
         routes={}

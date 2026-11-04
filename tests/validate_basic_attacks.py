@@ -25,6 +25,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='xeno-basic-attacks-') as temporary,XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
         party_lethal='--party-lethal' in sys.argv;lethal='--lethal' in sys.argv;names='--names' in sys.argv;menu='--menu' in sys.argv;controls='--controls' in sys.argv
         if menu:assert controls,'--menu requires --controls.'
+        cancel='--cancel' in sys.argv
+        if cancel:assert '--controls' in sys.argv and '--commit' in sys.argv,'--cancel requires --controls --commit.'
         commit='--commit' in sys.argv;prepared='--prepared' in sys.argv;choreography='--choreography' in sys.argv;clips={};movements={}
         defend_cases=[];party_death='--party-death' in sys.argv;death_mode='--death' in sys.argv or party_death;death_clips={};party_deaths={}
         movement_mode='--movement' in sys.argv;enemy_alt='--enemy-alt' in sys.argv;enemy_mode='--enemy' in sys.argv or enemy_alt
@@ -75,7 +77,8 @@ def main():
             for actor in (0,1):
                 for animation,kind,costs in ((0,0,(1,1,1)),(0,4,(1,2)),(4,0,(2,1)),(6,0,(3,))):
                     case=copy.deepcopy(next(case for case in cases if (case['actor'],case['animation'],case['kind'])==(actor,animation,kind)))
-                    case.update(commit=True,controls=controls,menu=menu,costs=costs);selected.append(case)
+                    case.update(commit=True,controls=controls,menu=menu,costs=(1,) if cancel else costs,cancel=cancel);selected.append(case)
+                    if cancel:break
             cases=selected
         if lethal:
             assert commit
@@ -160,6 +163,7 @@ def main():
                 if party_lethal:
                     changes += [dict(op='set',path=['battle_slots',str(target),'hp'],value=1),dict(op='set',path=['battle_slots',str(target),'max_hp'],value=1)]
                 if commit:
+                    changes += [dict(op='set',path=['battle_slots',str(actor),'ap_stock'],value=0)]
                     changes += [dict(op='set',path=['battle_slots',str(target),'hp'],value=1 if lethal or party_lethal else 1000),dict(op='set',path=['battle_slots',str(target),'max_hp'],value=1 if lethal or party_lethal else 1000)]
                     changes += [dict(op='set',path=['battle',key],value=value) for key,value in dict(phase='player',active_slot=actor,remaining_ap=3,chain=0,player_request=0,player_started=0,player_finished=0,formation_committed=False).items()]
                     changes += [dict(op='set',path=['battle','controls',key],value=value) for key,value in dict(enabled=controls,seen=0,menu_enabled=menu,menu=5,ready=True,turn_seen=0,rendered_actor=-1,rendered_menu=-1,rendered_disabled=-1).items()]

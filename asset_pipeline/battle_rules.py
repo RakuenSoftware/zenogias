@@ -93,6 +93,24 @@ class BattleRulesCompiler:
                         dict(path=actor+['filled'],value=True),dict(path=actor+['mounted'],value=False),dict(path=actor+['hp'],op='gt',value=0),
                         {'not':dict(path=actor+['status7c'],op='mask',value=0x8000)},
                     ]},effects=[dict(op='math',path=actor+['entity_flags'],operator='bit_or',value=1,bits=8,signed=False),dict(op='copy',path=own+['cycle','turn_completed'],value_path=own+['cycle','turn_requested'])])
+                    # Once an attack has committed, cancel ends this turn via
+                    # the same return-home playback barrier as an exhausted AP
+                    # chain. It never fabricates a playback acknowledgement.
+                    program['actions'][f'battle.end_attack.{slot}']=dict(when={'all':[
+                        dict(path=own+['phase'],value='player'),dict(path=own+['active_slot'],value=slot),
+                        dict(path=own+['formation_committed'],value=True),dict(path=own+['remaining_ap'],op='gt',value=0),
+                        dict(path=own+['action_queue','sequence_completed'],value_path=own+['action_queue','sequence_requested']),
+                        dict(path=own+['cycle','turn_requested'],op='gt',value_path=own+['cycle','turn_completed']),
+                        dict(path=actor+['filled'],value=True),dict(path=actor+['mounted'],value=False),dict(path=actor+['hp'],op='gt',value=0),
+                    ]},effects=[dict(op='set',path=own+['phase'],value='returning'),
+                        dict(op='set',path=own+['player_plan'],value=dict(actions={},length=0)),
+                        dict(op='set',path=own+['action_queue','expected_actor'],value=str(slot)),
+                        dict(op='set',path=own+['action_queue','expected_program'],value='player.cancel'),
+                        dict(op='add',path=own+['action_queue','sequence_requested'],value=1)])
+                    program['catalog'].append(dict(id=f'battle.player_cancel.{slot}',auto_start=True,repeatable=True,journal_transitions=False,
+                        when={'all':[dict(path=own+['phase'],value='returning'),dict(path=own+['active_slot'],value=slot),dict(path=own+['cycle','turn_requested'],op='gt',value_path=own+['cycle','turn_completed'])]},entry='returned',
+                        nodes={'returned':dict(transitions=[dict(automatic=True,when=dict(path=own+['action_queue','sequence_completed'],value_path=own+['action_queue','sequence_requested']),
+                            effects=[dict(op='copy',path=own+['cycle','turn_completed'],value_path=own+['cycle','turn_requested'])],end='complete')])}))
                     valid_targets={'any':[{'all':[
                         dict(scope='facts',path=['target'],value=target),
                         dict(path=['battle_slots',str(target),'filled'],value=True),
@@ -276,6 +294,11 @@ class BattleRulesCompiler:
                         choices += [dict(automatic=True,when={'all':[dict(path=own+['navigation_armed'],value=1),alternate_enabled]},effects=[dict(op='set',path=own+['menu'],value=alternate),dict(op='set',path=own+['navigation_armed'],value=0)],to='input'),dict(automatic=True,when=dict(path=own+['navigation_armed'],value=1),effects=[dict(op='set',path=own+['navigation_armed'],value=0)],to='input'),dict(automatic=True,effects=[dict(op='set',path=own+['navigation_armed'],value=1)],to='input')]
                     else:choices.append(dict(automatic=True,to='input'))
                     nodes[key]=dict(transitions=choices)
+            cancel=deepcopy(actions[f'battle.end_attack.{slot}'])
+            transitions.append(dict(automatic=True,when={'all':[
+                dict(path=own+['enabled'],value=True),dict(path=own+['ready'],value=True),dict(path=own+['menu'],value=5),
+                dict(path=buttons,op='mask',value=0x40),{'not':dict(path=buttons,op='mask',value=0xf020)},cancel['when'],
+            ]},effects=cancel['effects'],to='input'))
             for kind,cost,button in (('target',0,0xb0),('attack',3,0x20),('attack',1,0x80),('attack',2,0x10)):
                 capability=deepcopy(actions[f'battle.target.{slot}' if kind=='target' else f'battle.attack.{slot}.{cost}'])
                 pending=[capability]
@@ -342,7 +365,13 @@ class BattleRulesCompiler:
             if slot>=3:
                 nodes[name+'.active']=dict(transitions=[dict(automatic=True,when=dict(path=own+['action_queue','sequence_completed'],value_path=own+['action_queue','sequence_requested']),effects=[dict(op='copy',path=cycle+['turn_completed'],value_path=cycle+['turn_requested'])],to=name+'.finish')])
             else:
-                nodes[name+'.active']=dict(transitions=[dict(automatic=True,when=dict(path=cycle+['turn_completed'],value_path=cycle+['turn_requested']),to=name+f'.post.{end_turn_slots[0]}' if end_turn_slots else name+'.finish')])
+                nodes[name+'.active']=dict(transitions=[dict(automatic=True,when=dict(path=cycle+['turn_completed'],value_path=cycle+['turn_requested']),to=name+'.bank')])
+                following=name+f'.post.{end_turn_slots[0]}' if end_turn_slots else name+'.finish'
+                # Retail 800809b8..80080a24 credits unused AP only when an
+                # attack was executed (m2E3). The byte addition precedes the
+                # cap at 28; Defend and a cancelled unused selection earn none.
+                nodes[name+'.bank']=dict(transitions=[dict(automatic=True,when=dict(path=own+['formation_committed'],value=True),effects=[dict(op='math',path=actor+['ap_stock'],operator='add',value_path=own+['remaining_ap'],bits=8,signed=False)],to=name+'.bank_cap'),dict(automatic=True,to=following)])
+                nodes[name+'.bank_cap']=dict(transitions=[dict(automatic=True,when=dict(path=actor+['ap_stock'],op='gt',value=28),effects=[dict(op='set',path=actor+['ap_stock'],value=28)],to=following),dict(automatic=True,to=following)])
                 for index,enemy in enumerate(end_turn_slots):
                     post=name+f'.post.{enemy}';following=name+f'.post.{end_turn_slots[index+1]}' if index+1<len(end_turn_slots) else name+'.finish';queue=own+['action_queue'];target=['battle_slots',str(enemy)]
                     eligible={'all':[dict(path=own+['player_hit_mask'],op='mask',value=1<<enemy),dict(path=target+['filled'],value=True),{'any':[dict(path=target+['hp'],op='gt',value=0),dict(path=target+['status34'],op='mask',value=0x800)]}]}

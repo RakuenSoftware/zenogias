@@ -1350,3 +1350,30 @@ held collapse, and the enemy return-animation barrier.
 
 This does not implement revival, the defeat screen, rewards or complete
 campaign encounter installation. Those boundaries remain unfinished.
+
+
+After a committed AP attack, Cancel now queues the existing native return-home
+playback and waits for it before completing the player turn. Keyboard and
+controller input use the same capability. Input while an attack is playing is
+consumed, held Cancel does not request another return, and confirm/direction
+priority remains owned by the source input rules. Cancel before spending any
+AP (which must stop an approach and restore the circle menu) remains unfinished.
+
+The turn owner banks remaining AP only after an executed attack. It preserves
+the retail byte addition followed by a cap at 28, without crediting Defend or
+an unused selection. Stock belongs to the combatant and survives subsequent
+turns in that encounter. This supplies the stock state; Combo execution and its
+HUD are still unfinished. The bounded retail oracle in
+`tests/validate_battle_turn_cycle.py` executes `800809b8..80080a24` independently
+of the compiled native graph, including byte overflow before the cap.
+
+```sh
+.venv/bin/python tests/validate_battle_turn_cycle.py disc1.bin
+.venv/bin/python tests/validate_basic_attacks.py disc1.bin --prepared --choreography --commit --controls --cancel
+```
+
+Run the latter on the isolated rendering display described above. It exercises
+both original character clips, input, return waypoints and the completion
+barrier; the logic check covers stock credit and rejected/stale commands.
+Normal campaign encounters, remaining menu commands, rewards and defeat/revival
+are still gated or unfinished.

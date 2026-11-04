@@ -73,6 +73,38 @@ def main():
     cases.append(dict(name='defend_completes_turn_without_spending_ap',world=defended,dispatches=[dict(action='battle.defend.0')],expected=[dict(path=['battle_slots','0','entity_flags'],value=0x41),dict(path=['battle','cycle','turn_completed'],value=1),dict(path=['battle','remaining_ap'],value=3),dict(path=['battle','player_request'],value=0),dict(path=['battle','phase'],value='waiting')]))
     defended=copy.deepcopy(state);defended['battle_slots']['0']['entity_flags']=1;defended['battle_slots']['3']['entity_flags']=1
     cases.append(dict(name='own_turn_clears_only_own_defend_flag',world=defended,expected=[dict(path=['battle_slots','0','entity_flags'],value=0),dict(path=['battle_slots','3','entity_flags'],value=1),dict(path=['battle','phase'],value='player')]))
+    # Independently execute the original end-of-input AP-bank instructions.
+    # Include the byte overflow before the cap, not merely min(stock+AP,28).
+    from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
+    from unicorn.mips_const import UC_MIPS_REG_V1,UC_MIPS_REG_S2,UC_MIPS_REG_PC
+    actions['test.finish_bank']=dict(effects=[dict(op='copy',path=['battle','cycle','turn_completed'],value_path=['battle','cycle','turn_requested'])])
+    for used in (False,True):
+        for stock in (0,1,25,27,28,250,255):
+            for remaining in (0,1,2,3,7):
+                cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay)
+                cpu.mem_write(0xc3eac,struct.pack('<I',0x80150000));cpu.mem_write(0x1502e3,bytes([used]));cpu.mem_write(0x1502d4,bytes([remaining]));cpu.mem_write(0xd32a0,bytes([stock]))
+                cpu.reg_write(UC_MIPS_REG_V1,0);cpu.reg_write(UC_MIPS_REG_S2,0)
+                cpu.hook_add(UC_HOOK_CODE,lambda machine,address,size,data:machine.emu_stop(),begin=0x80080a24,end=0x80080a24)
+                cpu.emu_start(0x800809b8,0x80080a28,count=1000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x80080a24,(used,stock,remaining,hex(cpu.reg_read(UC_MIPS_REG_PC)))
+                expected_stock=cpu.mem_read(0xd32a0,1)[0]
+                initial=copy.deepcopy(state);initial['battle_slots']['0']['ap_stock']=stock
+                # Set after battle.start resets the per-turn commitment/AP.
+                action=f'test.bank.{used}.{stock}.{remaining}'
+                actions[action]=dict(effects=[dict(op='set',path=['battle','formation_committed'],value=used),dict(op='set',path=['battle','remaining_ap'],value=remaining)]+actions['test.finish_bank']['effects'])
+                cases.append(dict(name=f'retail_ap_bank_{used}_{stock}_{remaining}',world=initial,dispatches=[dict(action=action)],expected=[dict(path=['battle_slots','0','ap_stock'],value=expected_stock),dict(path=['battle','cycle','turn_completed'],value=1)]))
+    # This logic fixture supplies playback receipts explicitly. Mirror the
+    # linker's return boundary for cancel; real original travel clips are
+    # exercised by validate_basic_attacks --cancel instead.
+    player_sequence=next(flow for flow in program['catalog'] if flow['id']=='battle.player_action.0')
+    player_sequence['nodes']['program_end']['transitions'].insert(0,dict(automatic=True,when=dict(path=['battle','action_queue','program'],value='player.cancel'),effects=[dict(op='set',path=['battle','action_queue','action'],value=dict(kind='return')),dict(op='add',path=['battle','action_queue','requested'],value=1)],to='test.return'))
+    player_sequence['nodes']['test.return']=dict(transitions=[dict(automatic=True,when=dict(path=['battle','action_queue','completed'],value_path=['battle','action_queue','requested']),effects=[dict(op='copy',path=['battle','action_queue','sequence_completed'],value_path=['battle','action_queue','running'])],end='complete')])
+    cancel_world=copy.deepcopy(player);cancel_world['battle']['controls'].update(enabled=True,ready=True,menu=5)
+    cancel_sequence=completed+[dict(action='input.buttons',facts=dict(buttons=0x40))]
+    cases.append(dict(name='cancel_spent_ap_queues_return_without_ending_early',world=copy.deepcopy(cancel_world),dispatches=cancel_sequence,expected=[dict(path=['battle','phase'],value='returning'),dict(path=['battle','remaining_ap'],value=2),dict(path=['battle','action_queue','program'],value='player.cancel'),dict(path=['battle','action_queue','sequence_requested'],value=2),dict(path=['battle','cycle','turn_completed'],value=0),dict(path=['battle_slots','0','ap_stock'],value=0)]))
+    cases.append(dict(name='cancel_spent_ap_banks_once_after_return',world=copy.deepcopy(cancel_world),dispatches=cancel_sequence+[dict(action='test.play_current')],expected=[dict(path=['battle','remaining_ap'],value=2),dict(path=['battle','cycle','turn_completed'],value=1),dict(path=['battle_slots','0','ap_stock'],value=2)]))
+    cases.append(dict(name='cancel_during_attack_is_consumed_without_buffering',world=copy.deepcopy(cancel_world),dispatches=strike+[dict(action='input.buttons',facts=dict(buttons=0x40)),dict(action='test.play_current')],expected=[dict(path=['battle','phase'],value='player'),dict(path=['battle','action_queue','sequence_requested'],value=1),dict(path=['battle','cycle','turn_completed'],value=0),dict(path=['battle_slots','0','ap_stock'],value=0)]))
+    cases.append(dict(name='held_cancel_does_not_queue_second_return',world=copy.deepcopy(cancel_world),dispatches=cancel_sequence+[dict(action='input.buttons',facts=dict(buttons=0x40))],expected=[dict(path=['battle','phase'],value='returning'),dict(path=['battle','action_queue','sequence_requested'],value=2),dict(path=['battle','cycle','turn_completed'],value=0)]))
+    cases.append(dict(name='confirm_takes_priority_over_cancel_after_attack',world=copy.deepcopy(cancel_world),dispatches=completed+[dict(action='input.buttons',facts=dict(buttons=0x60))],expected=[dict(path=['battle','phase'],value='player'),dict(path=['battle','remaining_ap'],value=2),dict(path=['battle','action_queue','sequence_requested'],value=1),dict(path=['battle','cycle','turn_completed'],value=0)]))
     for case in cases:case.update(catalog_id='normal',action='battle.start',actions=actions,configuration=program['configuration'])
     busy=copy.deepcopy(player);busy['battle'].update(phase='player',active_slot=0,remaining_ap=3,chain=0);busy['battle']['action_queue']['sequence_requested']=1
     cases.append(dict(name='queued_sequence_rejects_player_commit',catalog_id='normal',world=busy,action='battle.attack.0.1',facts=dict(target=3),actions=actions,configuration=program['configuration'],expected=[],rejected=True))
@@ -81,6 +113,9 @@ def main():
     ):
         initial=copy.deepcopy(player);initial['battle'].update(phase='player',active_slot=0,remaining_ap=3,chain=0);initial['battle']['cycle'].update(turn_requested=1,turn_completed=0);initial['battle'].update(changes)
         cases.append(dict(name='defend_rejects_'+label,catalog_id='normal',world=initial,action='battle.defend.0',actions=actions,configuration=program['configuration'],expected=[],rejected=True))
+    for label,changes in (('unused',dict(formation_committed=False)),('busy',dict(action_queue=dict(player['battle']['action_queue'],sequence_requested=1))),('wrong_phase',dict(phase='resolving'))):
+        initial=copy.deepcopy(player);initial['battle'].update(phase='player',active_slot=0,remaining_ap=2,formation_committed=True);initial['battle']['cycle'].update(turn_requested=1,turn_completed=0);initial['battle'].update(changes)
+        cases.append(dict(name='end_attack_rejects_'+label,catalog_id='normal',world=initial,action='battle.end_attack.0',actions=actions,configuration=program['configuration'],expected=[],rejected=True))
     # Retail command bits disable individual AP attacks independently. Rejected
     # input must not consume AP, request playback or alter the previous chain.
     for cost in (1,2,3):
@@ -308,7 +343,7 @@ def main():
         path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=dict(normal=program['catalog'],paired=paired['catalog'],targeting=targeting['catalog'],sequence=sequence['catalog']+[end_turn],deaths=[flow for flow in targeting['catalog'] if flow['id']=='battle.deaths'],calculation=calculation['catalog']),cases=cases)))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
         assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
-    print(f'XENO_BATTLE_TURN_CYCLE_PASS cases={len(cases)} native_scheduler=1 action_handshakes=1 queue_snapshot=1 end_turn=1 actor_delay=1 source_timers=1 explicit_playback_boundary=1 retail_prepared_results=1 retail_row_changes=1 shared_player_queue=1 player_ap=1 enemy_contexts=1 victory=1 defeat=1')
+    print(f'XENO_BATTLE_TURN_CYCLE_PASS cases={len(cases)} native_scheduler=1 action_handshakes=1 queue_snapshot=1 end_turn=1 actor_delay=1 source_timers=1 explicit_playback_boundary=1 retail_prepared_results=1 retail_row_changes=1 shared_player_queue=1 player_ap=1 retail_ap_stock=1 cancel_return=1 enemy_contexts=1 victory=1 defeat=1')
 
 
 if __name__=='__main__':main()

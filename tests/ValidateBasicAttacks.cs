@@ -115,6 +115,7 @@ public partial class ValidateBasicAttacks : Node
                     if (routePoints.Count == 0) throw new InvalidOperationException("Cross-row fixture did not select an original intermediate route.");
                 }
                 int previousReturns = test.ContainsKey("return_root") ? loop.State["world"].AsGodotDictionary()["battle_effects"].AsGodotDictionary()[test["return_root"]].AsGodotDictionary()["requested"].AsInt32() : 0;
+                bool cancelSent = false;
                 bool ended = false, sawLiveExtent = false, sawAttackName = false; int peak = 0, nextCost = 0; var capturedAttacks = new System.Collections.Generic.HashSet<int>();
                 for (int tick = 0; tick < 1200; tick++)
                 {
@@ -153,6 +154,19 @@ public partial class ValidateBasicAttacks : Node
                             using var goal = attackBattle["movement_goal"].AsGodotDictionary(); string pose = test["attack_pose"].AsString();
                             if (!view.Field.ActorMotion.TryGetValue(pose, out var motion) || !motion.ContainsKey("destination") || !motion["destination"].AsVector3().IsEqualApprox(new(goal["x"].AsSingle(), goal["y"].AsSingle(), goal["z"].AsSingle()))) throw new InvalidOperationException($"Player commit reset its prepared destination: controls={controls} cost={cost} request={attackBattle["player_request"]} phase={attackBattle["phase"]} queue={Json.Stringify(attackQueue)} goal={Json.Stringify(goal)}.");
                             capturedAttacks.Add(nextCost++);
+                        }
+                    }
+                    if (commit && test.GetValueOrDefault("cancel", false).AsBool() && !cancelSent && nextCost == test["costs"].AsGodotArray().Count)
+                    {
+                        using var cancelWorld = loop.State["world"].AsGodotDictionary(); using var cancelBattle = cancelWorld["battle"].AsGodotDictionary(); using var cancelQueue = cancelBattle["action_queue"].AsGodotDictionary();
+                        if (cancelBattle["phase"].AsString() == "player" && cancelQueue["sequence_completed"].AsInt32() == cancelQueue["sequence_requested"].AsInt32() && cancelBattle["player_finished"].AsInt32() == nextCost)
+                        {
+                            using InputEvent cancelInput = attacker == "0" ? new InputEventKey { Keycode = Key.Escape, PhysicalKeycode = Key.Escape, Pressed = true } : new InputEventJoypadButton { ButtonIndex = JoyButton.B, Pressed = true };
+                            loop._Input(cancelInput); loop.PresentCommands();
+                            if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                            using var returningWorld = loop.State["world"].AsGodotDictionary(); using var returningBattle = returningWorld["battle"].AsGodotDictionary();
+                            if (returningBattle["phase"].AsString() != "returning" || returningBattle["cycle"].AsGodotDictionary()["turn_completed"].AsInt32() != 0 || returningBattle["remaining_ap"].AsInt32() != 2) throw new InvalidOperationException("Cancel spent AP again or completed before the original return clip.");
+                            cancelSent = true;
                         }
                     }
                     loop._PhysicsProcess(1d / 60); frames++; if (loop.Failure != "") throw new InvalidOperationException(test["action"] + ": " + loop.Failure);
@@ -207,7 +221,7 @@ public partial class ValidateBasicAttacks : Node
                     bool queueDone = true;
                     if (test.GetValueOrDefault("prepared", false).AsBool()) { using var queue = world["battle"].AsGodotDictionary()["action_queue"].AsGodotDictionary(); queueDone = queue["sequence_completed"].AsInt32() == queue["sequence_requested"].AsInt32(); }
                     if (test.GetValueOrDefault("death", false).AsBool()) { using var deaths = world["battle"].AsGodotDictionary()["deaths"].AsGodotDictionary(); queueDone &= deaths["requested"].AsInt32() > 0 && deaths["completed"].AsInt32() == deaths["requested"].AsInt32(); }
-                    if (commit) { using var battle = world["battle"].AsGodotDictionary(); queueDone &= nextCost == test["costs"].AsGodotArray().Count && battle["cycle"].AsGodotDictionary()["turn_completed"].AsInt32() == 1 && battle["player_finished"].AsInt32() == nextCost; }
+                    if (commit) { using var battle = world["battle"].AsGodotDictionary(); queueDone &= (!test.GetValueOrDefault("cancel", false).AsBool() || cancelSent) && nextCost == test["costs"].AsGodotArray().Count && battle["cycle"].AsGodotDictionary()["turn_completed"].AsInt32() == 1 && battle["player_finished"].AsInt32() == nextCost; }
                     if (active == 0 && free && queueDone && root["requested"].AsInt32() == root["completed"].AsInt32()) { ended = true; break; }
                     if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                 }
