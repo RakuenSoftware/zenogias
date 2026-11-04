@@ -12,6 +12,16 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_title_menu_wait_does_not_depend_on_field_menu_flag(self):
+        title = FieldEventCompiler(bundle(bytes.fromhex('fe57 fe87 00')), field=490).compile()
+        nodes = title['catalog'][1]['nodes']
+        self.assertEqual(nodes['pc.0002']['transitions'][0]['to'], 'pc.0004')
+        self.assertNotIn('pc.0002.joining', nodes)
+        self.assertNotIn('menu_open', title['world'])
+        field = FieldEventCompiler(bundle(bytes.fromhex('fe55 fe87 00')), field=15).compile()
+        nodes = field['flow']['nodes']
+        self.assertEqual(nodes['pc.0002.joining']['transitions'][0]['when'], dict(path=['menu_open'], value=False))
+
     def test_battle_return_waits_keep_distinct_branch_continuations(self):
         compiled=FieldEventCompiler(bundle(bytes.fromhex('710280 fe7f 3500044d0040 00')),field=2).compile()
         nodes=compiled['flow']['nodes'];handoff=nodes['pc.0000']['transitions'][0]

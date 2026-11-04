@@ -32,6 +32,8 @@ public partial class TitleLoop : Node
     public CanvasLayer? MovieOverlay;
     public double SceneTickAccumulator;
     private static readonly GArray PersistentWorldRoots = new() { "actors", "character_stats", "party", "party_frame_mask", "available_party", "gold", "inventory", "inventory_slots", "mounted", "assigned_gears", "random_seed" };
+    private string _startupAction = "boot";
+    private bool _titleExtraAmvNext;
     private XenogearsAssets _assets = null!;
     private SceneManager _scenes = null!;
     private (WorldEventRuntime Runtime, GDictionary State, GDictionary Presented, GArray Completions, FieldView View, int Field, int Entry, int Hz, double Accumulator, bool Prepared)? _suspendedField;
@@ -51,7 +53,8 @@ public partial class TitleLoop : Node
         if (Runtime != null && Runtime.ClockTask != null) { Runtime.ClockTask!.GetAwaiter().GetResult(); Runtime.AdvanceTicks(new(), background: true); }
         for (int channel = 0; channel < 8; channel++) Audio.PresentCommand(new() { ["type"] = "sound.stop", ["args"] = new GDictionary { ["channel"] = channel } });
         Audio.PresentCommand(new() { ["type"] = "music.stop", ["args"] = new GDictionary() });
-        _suspendedField = null; State.Clear(); FieldWorld.Clear(); Presented.Clear(); FieldCompletions.Clear(); NextField.Clear(); BattleRequest.Clear(); ActiveMovie.Clear(); FieldId = -1; FieldView = null; Failure = ""; Paused = false;
+        _suspendedField = null; State = new(); FieldWorld.Clear(); Presented.Clear(); FieldCompletions.Clear(); NextField.Clear(); BattleRequest.Clear(); ActiveMovie.Clear(); FieldId = -1; FieldEntry = 0; FieldView = null; Failure = ""; Paused = false; TitleConfirmConsumed = false; SceneTickAccumulator = 0; Runtime = null;
+        if (MovieOverlay != null) { MovieOverlay.QueueFree(); MovieOverlay = null; }
         _ = _scenes.ChangeScene("res://scenes/startup.tscn", 0);
     }
     public void ChangeField(int id, int entry = 0)
@@ -208,7 +211,8 @@ public partial class TitleLoop : Node
         if (State.Count > 0 || _assets.Failure != "") return; SceneTickHz = _assets.EventProgram.GetValueOrDefault("presentation_hz", 60).AsInt32(); SceneTickAccumulator = 0; Audio.PresentationHz = SceneTickHz;
         Runtime = new WorldEventRuntime(_assets.EventProgram["catalog"].AsGodotArray(), _assets.EventProgram["actions"].AsGodotDictionary());
         if (Runtime.Errors.Count > 0) { Failure = string.Join("; ", Runtime.Errors); GD.PushError(Failure); return; }
-        State = Runtime.InitialState(_assets.EventProgram["world"].AsGodotDictionary()); var result = Runtime.Dispatch(State, "boot");
+        using var world = _assets.EventProgram["world"].AsGodotDictionary().Duplicate(true); world["extra_amv_next"] = _titleExtraAmvNext;
+        State = Runtime.InitialState(world); string action = _startupAction; _startupAction = "boot"; var result = Runtime.Dispatch(State, action);
         if (!result["ok"].AsBool()) { Failure = result["error"].AsString(); GD.PushError(Failure); return; }
         State = Runtime!.CurrentState!; PresentCommands();
     }
@@ -369,6 +373,7 @@ public partial class TitleLoop : Node
                         break;
                     }
                 case "movie.play":
+                    if (FieldId < 0) _titleExtraAmvNext = State["world"].AsGodotDictionary().GetValueOrDefault("extra_amv_next", false).AsBool();
                     ActiveMovie = command.Duplicate(true);
                     if (FieldId >= 0 && IsInstanceValid(FieldView))
                     {
@@ -387,7 +392,7 @@ public partial class TitleLoop : Node
                 case "worldmap.enter": NextField = new() { ["field"] = args["return_field"].AsInt32() & 0x3fff, ["entry"] = args["position"].AsInt32() }; if (blocking) handoffs.Add(id); break;
                 case "battle.error": FieldFailed(args["message"].AsString()); return;
                 case "battle.play": requestedBattle = args.Duplicate(true); requestedBattle["handoff_id"] = id; break;
-                case "battle.script_return": if (BattleRequest.Count == 0) { FieldFailed("Battle return has no owning field handoff."); return; } if (BattleRequest.GetValueOrDefault("resume", false).AsBool()) { _ = FinishBattle(); return; } NextField = new() { ["field"] = BattleRequest["return_field"], ["entry"] = BattleRequest["entry"] }; if (blocking) handoffs.Add(id); break;
+                case "battle.script_return": if (BattleRequest.Count == 0) { FieldFailed("Battle return has no owning field handoff."); return; } if (args.GetValueOrDefault("result", 1).AsInt32() == 0x81) { _startupAction = "title.return"; ReturnToTitle(); return; } if (BattleRequest.GetValueOrDefault("resume", false).AsBool()) { _ = FinishBattle(); return; } NextField = new() { ["field"] = BattleRequest["return_field"], ["entry"] = BattleRequest["entry"] }; if (blocking) handoffs.Add(id); break;
                 case "music.ready": FieldCommandCompleted(id, new()); break;
                 default:
                     if (!IsInstanceValid(FieldView)) { FieldFailed("Unimplemented presentation command: " + type); return; }

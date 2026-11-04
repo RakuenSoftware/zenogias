@@ -989,7 +989,7 @@ class FieldEventCompiler:
                 set_value(['menu_open'],True)
                 command('game.menu',{},True,dict(mode=['menu_mode']))
                 completion_mutations.append(dict(op='set',path=['menu_open'],value=False))
-            elif op==0xfe and ex==0x87:
+            elif op==0xfe and ex==0x87 and not self.title:
                 length=2
                 join_condition=dict(path=['menu_open'],value=False)
             elif op in (0x36, 0x37, 0x3c):
@@ -1188,7 +1188,7 @@ class FieldEventCompiler:
         flow = dict(id=self.id, journal_transitions=False, auto_start=True, when=dict(path=['boot_done'], value=True), entry=f'pc.{self.entries[0]:04x}', enter_commands=[dict(type='title.show', args={})], nodes=self.nodes)
         world = dict(boot_done=False, extra_amv_next=False, vars=self.variables, input=dict(buttons=0), presentation=dict(movie_frame=0, interpolation={}))
         boot = dict(id='boot', start_action='boot', entry='logos', enter_commands=[dict(type='movie.play', args=dict(asset='boot_movie'), **{'await': True})], nodes=dict(logos=dict(transitions=[dict(action='event.complete', when=dict(scope='facts', path=['command_id'], value_path=['_event_pending', 'boot']), effects=[dict(op='set', path=['boot_done'], value=True)], end='complete')])))
-        return dict(schema=1, presentation_hz=30, catalog=[boot, flow], world=world, actions={"input.buttons": {"effects": [dict(op="copy", path=["input", "buttons"], scope="facts", value_path=["buttons"])]}}, source=dict(field=self.field, script_sha256=hashlib.sha256(self.source).hexdigest(), entries=self.entries, compiler='Xeno FieldEventCompiler; Noah field/opcodes.cpp reference'))
+        return dict(schema=1, presentation_hz=30, catalog=[boot, flow], world=world, actions={"input.buttons": {"effects": [dict(op="copy", path=["input", "buttons"], scope="facts", value_path=["buttons"])]}, "title.return":dict(when=dict(path=['boot_done'],value=False),effects=[dict(op='set',path=['boot_done'],value=True)])}, source=dict(field=self.field, script_sha256=hashlib.sha256(self.source).hexdigest(), entries=self.entries, compiler='Xeno FieldEventCompiler; Noah field/opcodes.cpp reference'))
 
     @staticmethod
     def node_name(pc, stack=()):

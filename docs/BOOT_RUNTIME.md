@@ -1594,5 +1594,29 @@ godot-dotnet --headless --audio-driver Dummy --path . res://tests/validate_battl
 The retained-field check compares the entire campaign, including RNG, immediately
 at the return boundary. It then advances the resumed field and checks story
 continuation, control and persistent records; ordinary field scripts may consume
-RNG after the handoff. Items, Chi, Combo, natural encounters, defeat, Result audio
+RNG after the handoff. Items, Chi, Combo, natural encounters, Result audio
 and save/load remain unfinished boundaries before enabling campaign encounters.
+
+
+Defeat uses the resident dispatcher’s `0x81` reset into title Field490. The
+native outcome flow waits for the requested playback, all scheduled and newly
+eligible deaths, and effect completion. It neither awards victory progression
+nor resumes the defeated field’s invocation. The application retires the battle
+and retained field through the shared scene manager and creates a clean title
+runtime. Boot logos play only on cold startup; the session’s Eldridge/Stars
+rotation survives the return. Reinstall title and encounter event data after
+this change.
+
+```sh
+.venv/bin/python tests/validate_battle_defeat.py disc1.bin
+.venv/bin/python tests/validate_normal_encounter.py --battle=3 --party=0 --defeat --resume-assets-root=/path/to/owned/installation
+```
+
+The bounded check executes the owned resident outcome dispatcher and verifies
+native death/effect barriers and clean title entry. The integration check primes
+the real title loop, starts a one-HP campaign party, defends through natural enemy
+damage, verifies scene retirement and absence of rewards, then checks both idle
+attractions and a fresh New Game. Its title input is held through a source tick,
+as in the real input path. Title `FE87` follows the awaited title-menu receipt;
+only field-menu invocations wait on `menu_open`. Applying the field flag to the
+title leaves its idle loop permanently blocked after the menu timeout.

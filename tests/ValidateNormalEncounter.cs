@@ -18,11 +18,35 @@ public partial class ValidateNormalEncounter : Node
             foreach (string arg in OS.GetCmdlineUserArgs()) { if (arg.StartsWith("--fixture=")) fixturePath = arg[10..]; if (arg.StartsWith("--capture=")) capture = arg[10..]; if (arg == "--profile") profile = true; }
             using var fixture = Json.ParseString(Godot.FileAccess.GetFileAsString(fixturePath)).AsGodotDictionary();
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); string folder = Path.GetDirectoryName(fixturePath)!;
-            bool resume = fixture.ContainsKey("resume_assets_root"), escapeTest = fixture.GetValueOrDefault("escape", false).AsBool();
+            bool resume = fixture.ContainsKey("resume_assets_root"), escapeTest = fixture.GetValueOrDefault("escape", false).AsBool(), defeatTest = fixture.GetValueOrDefault("defeat", false).AsBool();
             if (resume) { assets.RootPath = fixture["resume_assets_root"].AsString().TrimEnd('/') + "/"; assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure); }
             foreach (var record in fixture["assets"].AsGodotDictionary()) assets.ResolvedAssets[record.Key] = Path.Combine(folder, record.Value.AsGodotDictionary()["file"].AsString());
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false); loop.BackgroundEvents = false; loop.Paused = true;
             var scenes = GetNode<SceneManager>("/root/SceneManager");
+            if (defeatTest)
+            {
+                assets.EventProgram = Json.ParseString(Godot.FileAccess.GetFileAsString(fixture["title_program"].AsString())).AsGodotDictionary();
+                loop.Paused = false; loop.Start(); bool openingSeen = false, primerDone = false; int logos = 0;
+                for (int tick = 0; tick < 2400; tick++)
+                {
+                    if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    if (!scenes.IsTransitioning && GetTree().CurrentScene is MovieView movie && loop.ActiveMovie.Count > 0 && !movie.Leaving)
+                    {
+                        string asset = loop.ActiveMovie["args"].AsGodotDictionary()["asset"].AsString();
+                        GD.Print($"XENO_TITLE_PRIMER_MOVIE asset={asset} tick={tick} menu={loop.MenuCommand().Count} next_extra={loop.State["world"].AsGodotDictionary()["extra_amv_next"]}");
+                        if (asset == "boot_movie") logos++; else if (asset == "opening_movie") openingSeen = true; else throw new InvalidOperationException("First title attraction did not play Eldridge: " + asset + "");
+                        using var confirm = new InputEventKey { Keycode = Key.Enter, PhysicalKeycode = Key.Enter, Pressed = true }; movie._UnhandledInput(confirm);
+                    }
+                    if (openingSeen && !scenes.IsTransitioning && GetTree().CurrentScene is TitleScreen && loop.ActiveMovie.Count == 0 && loop.MenuCommand().Count == 0)
+                    {
+                        using var confirm = new InputEventKey { Keycode = Key.Enter, PhysicalKeycode = Key.Enter, Pressed = true }; Input.ActionPress("ui_accept"); loop._Input(confirm); loop._PhysicsProcess(1d / 30); Input.ActionRelease("ui_accept"); confirm.Pressed = false; loop._Input(confirm); loop.PresentCommands();
+                    }
+                    if (openingSeen && !scenes.IsTransitioning && GetTree().CurrentScene is TitleScreen && loop.ActiveMovie.Count == 0 && loop.MenuCommand().Count > 0) { primerDone = true; break; }
+                    loop._PhysicsProcess(1d / 30); if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                }
+                if (!primerDone || logos != 1 || !loop.State["world"].AsGodotDictionary()["extra_amv_next"].AsBool()) throw new InvalidOperationException("Could not establish the real title movie rotation before gameplay.");
+                GD.Print("XENO_DEFEAT_TITLE_PRIMER_PASS logos=1 eldridge=1 keyboard_skip=1 next_stars=1");
+            }
             FieldView? retained = null; Wol.Engine.Events.WorldEventRuntime? retainedRuntime = null; Vector3 retainedPosition = default, retainedEye = default; int retainedTick = 0;
             loop.FieldId = 15; loop.FieldEntry = 0; loop.State = new() { ["world"] = new GDictionary { ["party"] = fixture["party"].AsGodotArray().Duplicate(true), ["vars"] = new GDictionary { ["0"] = resume ? 9 : 0 } } };
             foreach (var entry in fixture.GetValueOrDefault("campaign", new GDictionary()).AsGodotDictionary()) loop.State["world"].AsGodotDictionary()[entry.Key] = entry.Value;
@@ -55,6 +79,7 @@ public partial class ValidateNormalEncounter : Node
             var view = loop.FieldView ?? throw new InvalidOperationException("Installed encounter did not load."); view.Field.SetPhysicsProcess(false);
             if (resume && (view == retained || retained!.IsInsideTree() || retainedRuntime!.CurrentState!["world"].AsGodotDictionary().ContainsKey("actors") || retainedRuntime.CurrentState["world"].AsGodotDictionary().ContainsKey("party"))) throw new InvalidOperationException("Encounter did not suspend the field and transfer entity ownership.");
             if (profile) { loop.Runtime!.Diagnostics = new() { ["enabled"] = true }; loop.Runtime.TransitionCounts = new(); }
+            var battleRuntime = loop.Runtime!;
             long battleStarted = (long)Time.GetTicksUsec(), battleAllocated = GC.GetAllocatedBytesForCurrentThread();
             using var entered = loop.State["world"].AsGodotDictionary();
             for (int slot = 0; slot < 3; slot++)
@@ -79,9 +104,10 @@ public partial class ValidateNormalEncounter : Node
             var initialHp = new System.Collections.Generic.Dictionary<int, int>();
             for (int slot = 0; slot < fixture["party"].AsGodotArray().Count; slot++) initialHp[slot] = Wol.Engine.Events.WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "battle_slots", slot.ToString(), "hp" }).AsInt32();
             var enemyAttacks = new System.Collections.Generic.HashSet<int>();
-            int enemyTurns = 0, previousEnemyTurn = -1, ticks = 0; bool fought = false; bool damaged = false, captured = false, won = false, escaped = false;
+            int enemyTurns = 0, previousEnemyTurn = -1, ticks = 0; bool fought = false; bool damaged = false, captured = false, won = false, escaped = false, defeated = false;
             for (; ticks < 12000; ticks++)
             {
+                if (defeatTest && loop.FieldId < 0) { defeated = true; break; }
                 using var world = loop.State["world"].AsGodotDictionary(); using var battle = world["battle"].AsGodotDictionary(); using var cycle = battle["cycle"].AsGodotDictionary();
                 using var queue = battle["action_queue"].AsGodotDictionary(); using var controls = battle["controls"].AsGodotDictionary();
                 string phase = battle["phase"].AsString();
@@ -95,7 +121,7 @@ public partial class ValidateNormalEncounter : Node
                 fought |= phase == "player" && enemyAttacks.Count > 0 && damaged;
 
                 if (phase == "enemy" && cycle["turn_requested"].AsInt32() != previousEnemyTurn) { previousEnemyTurn = cycle["turn_requested"].AsInt32(); enemyTurns++; }
-                if (phase == "defeat") throw new InvalidOperationException("Party lost the encounter.");
+                if (phase == "defeat" && !defeatTest) throw new InvalidOperationException("Party lost the encounter.");
                 if (phase == "escaped")
                 {
                     if (!escapeTest) throw new InvalidOperationException("Attack driver unexpectedly escaped.");
@@ -128,14 +154,14 @@ public partial class ValidateNormalEncounter : Node
                             GD.Print($"XENO_ESCAPE_ACTOR id={entry.Key} position={body.Position} visible={sprite.IsVisibleInTree()} frame={sprite.Frame} animation={sprite.Animation} pixel_size={sprite.PixelSize} projected={view.Field.Camera.UnprojectPosition(body.GlobalPosition)} behind={view.Field.Camera.IsPositionBehind(body.GlobalPosition)}");
                         }
                     }
-                    if (escapeTest && menu == 9 && !captured && capture != "" && DisplayServer.GetName() != "headless")
+                    if ((escapeTest && menu == 9 || defeatTest && menu == 3) && !captured && capture != "" && DisplayServer.GetName() != "headless")
                     {
-                        if (!view.Field.ScreenQuads.ContainsKey("battle.commands")) throw new InvalidOperationException("Escape has no visible original command menu.");
+                        if (!view.Field.ScreenQuads.ContainsKey("battle.commands")) throw new InvalidOperationException("Encounter has no visible original command menu.");
                         await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
                         using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(capture); captured = true;
                     }
-                    Key key = escapeTest ? (menu == 9 ? Key.Enter : Key.Left) : !fought && menu == 1 ? Key.Left : fought && menu == 5 && battle["remaining_ap"].AsInt32() < 3 ? battle["remaining_ap"].AsInt32() == 2 ? Key.Y : Key.X : Key.Enter;
-                    if ((escapeTest && menu is 1 or 3 or 9) || (!escapeTest && ((!fought && menu is 1 or 3) || (fought && menu is 1 or 5))))
+                    Key key = defeatTest ? (menu == 3 ? Key.Enter : Key.Left) : escapeTest ? (menu == 9 ? Key.Enter : Key.Left) : !fought && menu == 1 ? Key.Left : fought && menu == 5 && battle["remaining_ap"].AsInt32() < 3 ? battle["remaining_ap"].AsInt32() == 2 ? Key.Y : Key.X : Key.Enter;
+                    if ((defeatTest && menu is 1 or 3) || (escapeTest && menu is 1 or 3 or 9) || (!defeatTest && !escapeTest && ((!fought && menu is 1 or 3) || (fought && menu is 1 or 5))))
                     {
                         using var input = new InputEventKey { Keycode = key, PhysicalKeycode = key, Pressed = true }; loop._Input(input); input.Pressed = false; loop._Input(input);
                         if (escapeTest && loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["phase"].AsString() == "escaped") continue;
@@ -150,11 +176,48 @@ public partial class ValidateNormalEncounter : Node
                 }
                 if (ticks % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
-            if (!(escapeTest ? escaped : won)) throw new InvalidOperationException("Installed encounter did not reach its requested outcome in " + ticks + " source ticks: " + Json.Stringify(loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["action_queue"]));
+            if (!(defeatTest ? defeated : escapeTest ? escaped : won)) throw new InvalidOperationException("Installed encounter did not reach its requested outcome in " + ticks + " source ticks: " + Json.Stringify(loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["action_queue"]));
             if (profile)
             {
-                GD.Print($"XENO_NORMAL_ENCOUNTER_TIMING ticks={ticks} elapsed_ms={((long)Time.GetTicksUsec() - battleStarted) / 1000d:F3} managed_bytes_per_tick={(GC.GetAllocatedBytesForCurrentThread() - battleAllocated) / Math.Max(1, ticks)} diagnostics={Json.Stringify(loop.Runtime!.Diagnostics)}");
-                foreach (var entry in System.Linq.Enumerable.Take(System.Linq.Enumerable.OrderByDescending(loop.Runtime.TransitionCounts!, pair => pair.Value), 12)) GD.Print($"XENO_BATTLE_FLOW_PROFILE event={entry.Key} transitions={entry.Value}");
+                GD.Print($"XENO_NORMAL_ENCOUNTER_TIMING ticks={ticks} elapsed_ms={((long)Time.GetTicksUsec() - battleStarted) / 1000d:F3} managed_bytes_per_tick={(GC.GetAllocatedBytesForCurrentThread() - battleAllocated) / Math.Max(1, ticks)} diagnostics={Json.Stringify(battleRuntime.Diagnostics)}");
+                foreach (var entry in System.Linq.Enumerable.Take(System.Linq.Enumerable.OrderByDescending(battleRuntime.TransitionCounts!, pair => pair.Value), 12)) GD.Print($"XENO_BATTLE_FLOW_PROFILE event={entry.Key} transitions={entry.Value}");
+            }
+            if (defeatTest)
+            {
+                using var lostWorld = battleRuntime.CurrentState!["world"].AsGodotDictionary(); using var lostBattle = lostWorld["battle"].AsGodotDictionary(); using var lostResult = lostBattle["results"].AsGodotDictionary(); using var deaths = lostBattle["deaths"].AsGodotDictionary();
+                if (enemyTurns == 0 || lostBattle["phase"].AsString() != "defeat" || lostResult["result_code"].AsInt32() != 0x81 || !lostBattle["defeat"].AsGodotDictionary()["return_requested"].AsBool() || deaths["requested"].AsInt32() == 0 || deaths["requested"].AsInt32() != deaths["completed"].AsInt32() || lostWorld["presentation"].AsGodotDictionary()["effects_active"].AsInt32() != 0) throw new InvalidOperationException("Defeat skipped natural enemy damage or its death/effect barriers.");
+                foreach (string flag in new[] { "requested", "levels_applied", "delivered", "finalized" }) if (lostResult[flag].AsBool()) throw new InvalidOperationException("Defeat ran victory progression: " + flag);
+                for (int frame = 0; frame < 1000 && (scenes.IsTransitioning || loop.State.Count == 0 || GetTree().CurrentScene is not TitleScreen); frame++) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); }
+                if (IsInstanceValid(view) || resume && IsInstanceValid(retained) || loop.FieldView != null || loop.BattleRequest.Count != 0 || loop.FieldId != -1 || ReferenceEquals(loop.Runtime, battleRuntime) || loop.Paused) throw new InvalidOperationException("Defeat retained the battle, suspended field, runtime or pause state.");
+                if (resume && retainedRuntime!.CurrentState!["world"].AsGodotDictionary()["test_encounter_completed"].AsBool()) throw new InvalidOperationException("Defeat resumed the discarded field's story invocation.");
+                using var titleWorld = loop.State["world"].AsGodotDictionary();
+                foreach (string key in new[] { "actors", "character_stats", "party", "gold", "inventory", "inventory_slots" }) if (titleWorld.ContainsKey(key)) throw new InvalidOperationException("Title retained campaign state: " + key);
+                if (!titleWorld["boot_done"].AsBool() || loop.State["flows"].AsGodotDictionary().ContainsKey("boot") || !titleWorld["extra_amv_next"].AsBool()) throw new InvalidOperationException("Defeat replayed boot logos or reset the attraction rotation.");
+                var expectedMovies = new[] { "stars_movie", "opening_movie" }; int movies = 0; bool titleReady = false;
+                for (int tick = 0; tick < 3600; tick++)
+                {
+                    if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    if (!scenes.IsTransitioning && GetTree().CurrentScene is MovieView movie && loop.ActiveMovie.Count > 0 && !movie.Leaving)
+                    {
+                        string asset = loop.ActiveMovie["args"].AsGodotDictionary()["asset"].AsString(); GD.Print($"XENO_DEFEAT_TITLE_MOVIE asset={asset} tick={tick}"); if (movies >= expectedMovies.Length || asset != expectedMovies[movies++]) throw new InvalidOperationException("Title attraction order changed after defeat: " + asset);
+                        using var confirm = new InputEventKey { Keycode = Key.Enter, PhysicalKeycode = Key.Enter, Pressed = true }; movie._UnhandledInput(confirm);
+                    }
+                    if (!scenes.IsTransitioning && GetTree().CurrentScene is TitleScreen && loop.ActiveMovie.Count == 0 && loop.MenuCommand().Count == 0)
+                    {
+                        using var confirm = new InputEventKey { Keycode = Key.Enter, PhysicalKeycode = Key.Enter, Pressed = true }; Input.ActionPress("ui_accept"); loop._Input(confirm); loop._PhysicsProcess(1d / 30); Input.ActionRelease("ui_accept"); confirm.Pressed = false; loop._Input(confirm); loop.PresentCommands();
+                    }
+                    if (movies == 2 && !scenes.IsTransitioning && GetTree().CurrentScene is TitleScreen && loop.ActiveMovie.Count == 0 && loop.MenuCommand().Count > 0) { titleReady = true; break; }
+                    loop._PhysicsProcess(1d / 30); if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                }
+                if (!titleReady) throw new InvalidOperationException($"Title did not regain its menu and rotating attractions after defeat: movies={movies} scene={GetTree().CurrentScene?.GetType().Name} transition={scenes.IsTransitioning} tree_paused={GetTree().Paused} paused={loop.Paused} hz={loop.SceneTickHz} menu={loop.MenuCommand().Count} movie={Json.Stringify(loop.ActiveMovie)} flows={Json.Stringify(loop.State["flows"])}");
+                GD.Print($"XENO_NORMAL_DEFEAT_PASS ticks={ticks} enemy_turns={enemyTurns} death_barrier=1 no_rewards=1 battle_retired=1 retained_field_retired={resume} title_reset=1 no_logos=1 attraction_rotation=1");
+                var titleScreen = (TitleScreen)GetTree().CurrentScene; titleScreen.Menu.GetNode<Button>("NewGame").EmitSignal(Button.SignalName.Pressed);
+                for (int frame = 0; frame < 1000 && (loop.FieldId != 4 || loop.FieldView == null || scenes.IsTransitioning || loop.Paused); frame++) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); }
+                if (loop.FieldId != 4 || loop.FieldView == null || loop.BattleRequest.Count != 0) throw new InvalidOperationException("New Game did not restart after defeat.");
+                using var restarted = loop.State["world"].AsGodotDictionary(); using var fei = Wol.Engine.Events.WorldRules.At(restarted, new() { "actors", "0" }).AsGodotDictionary();
+                if (fei["hp"].AsInt32() != fei["max_hp"].AsInt32() || fei["hp"].AsInt32() <= 1) throw new InvalidOperationException("New Game retained the defeated party's resources.");
+                GD.Print("XENO_NEW_GAME_AFTER_DEFEAT_PASS original_intro_field=4 clean_party=1");
+                GetTree().CurrentScene = null; await scenes.RetireRenderedNode(loop.FieldView); GetTree().Quit(); return;
             }
             if (!escapeTest)
             {

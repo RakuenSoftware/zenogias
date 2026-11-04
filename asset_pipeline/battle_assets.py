@@ -430,6 +430,7 @@ class BattleAssetImporter(RigAssetImporter):
             world=deepcopy(rules['initial_world']);world.update(random_seed=0,vars={'0':0},gear_positions={},battle_effects=effects.world,presentation=dict(actor_tick=0,effects_active=0))
             world['battle']['controls'].update(enabled=True,menu_enabled=True)
             world['battle']['results']['lifecycle']['enabled']=True
+            world['battle']['defeat']['enabled']=True
             program=dict(presentation_hz=60,catalog=rules['catalog']+effects.catalog+reaction_catalog,world=world,actions=rules['actions'],configuration=dict(rules['configuration'],batch_clock_completions=True,journal_lifecycle=False),source=dict(rules['source'],character_library=list(library),normal_encounter=True,pending_commands=True,pending_outcomes=True))
             world['battle']['reaction_requests']=reaction_requests
             program['source']['entry_flow']='battle.party_entry'

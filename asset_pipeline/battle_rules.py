@@ -296,6 +296,29 @@ class BattleRulesCompiler:
             program['initial_world']['battle']['results']['silent_result']=bool(importer.configuration[1]&8)
             lifecycle=cls.result_lifecycle(program['actions'],party_slots)
             program['catalog']+=lifecycle['catalog'];program['initial_world']['battle']['results'].update(lifecycle['initial_world']['battle']['results'])
+            # The resident dispatcher treats 0x81 as a reset into Field490.
+            # Keep the outcome behind the same playback/death barriers as
+            # ordinary turn completion; a newly eligible death is not yet
+            # included in deaths.requested until its scheduling flow runs.
+            program['catalog'].append(dict(
+                id='battle.defeat', auto_start=True, journal_transitions=False,
+                when={'all':[
+                    dict(path=['battle','defeat','enabled'], value=True),
+                    dict(path=['battle','phase'], value='defeat'),
+                    dict(path=['battle','action_queue','sequence_completed'], value_path=['battle','action_queue','sequence_requested']),
+                    dict(path=['battle','deaths','completed'], value_path=['battle','deaths','requested']),
+                    {'not':{'any':new_deaths}},
+                    dict(path=['presentation','effects_active'], value=0),
+                ]}, entry='return', nodes={'return':dict(transitions=[dict(
+                    automatic=True, effects=[
+                        dict(op='set', path=['battle','results','result_code'], value=0x81),
+                        dict(op='set', path=['battle','defeat','return_requested'], value=True),
+                        dict(op='set', path=['battle','time_enabled'], value=False),
+                        dict(op='set', path=['battle','controls','ready'], value=False),
+                    ], commands=[dict(type='battle.script_return', args=dict(result=0x81), **{'await':True})], end='complete',
+                )])},
+            ))
+            program['initial_world']['battle']['defeat']=dict(enabled=False, return_requested=False)
             program['source'].update(progression['source'])
         program['source'].update(attack_data_sha256=hashlib.sha256(data).hexdigest(),drain_attacks=drains,physical_attacks=physicals,player_attack_data_sha256=player_hashes,pending_damage_kinds=sorted(pending),pending_post_attack_rules=False,pending_reaction_and_end_turn_host=True)
         return program

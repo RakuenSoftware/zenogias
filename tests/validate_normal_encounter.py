@@ -19,7 +19,7 @@ import time
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.battle_assets import BattleAssetImporter
 from asset_pipeline.xenogears_disc import XenogearsDisc
-from asset_pipeline.field_events import FieldEventCompiler, compile_disc_field
+from asset_pipeline.field_events import FieldEventCompiler, compile_disc_field, compile_disc_title
 
 
 def main():
@@ -33,11 +33,13 @@ def main():
     parser.add_argument('--near-level-up',action='store_true',help='Start from a legitimate campaign one EXP short of the next levels.')
     parser.add_argument('--seed', type=int, default=0, help='Initial saved campaign RNG seed; never changed during combat.')
     parser.add_argument('--require-failed-escape', action='store_true', help='Assert that the fixed-seed encounter includes a failed Escape before success.')
+    parser.add_argument('--defeat', action='store_true', help='Start from a one-HP saved party, defend until defeated, and verify clean title return.')
     parser.add_argument('--escape', action='store_true', help='Use the original Escape menu and verify a reward-free retained-field return.')
     parser.add_argument('--profile', action='store_true', help='Report battle adapter and event CPU/allocation counters.')
     parser.add_argument('--resume-assets-root', type=Path, help='Owned installation containing Mountain Path field assets; verify the real field return.')
     parser.add_argument('--reuse',action='store_true',help='Use the already installed package in --output.')
     args=parser.parse_args()
+    if args.escape and args.defeat:parser.error('Choose either Escape or defeat for one encounter.')
     with tempfile.TemporaryDirectory(prefix='xeno-normal-encounter-') as temporary,XenogearsDisc(args.disc) as disc:
         folder=args.output or Path(temporary);rosters=((0,),(2,),(0,2),(2,0)) if args.party=='all' else (tuple(map(int,args.party.split(','))),);party=rosters[0];start=time.monotonic()
         if args.reuse:
@@ -62,6 +64,9 @@ def main():
                     actors[character][track+'_exp']+=actors[character][track+'_exp_remaining']-1
                     actors[character][track+'_exp_remaining']=1
             campaign=dict(actors=actors)
+        if args.defeat:
+            actors=campaign.setdefault('actors',disc.initial_campaign_state()['character_stats'])
+            for character in ('0','2'):actors[character]['hp']=1
         campaign['random_seed']=args.seed
         resume={}
         if args.resume_assets_root:
@@ -70,7 +75,9 @@ def main():
             # variable write verify that its original invocation resumes.
             handoff=FieldEventCompiler(bytes(header)+bytes([0x71,args.battle,0x80])+bytes.fromhex('fe7f 3500044d0040 00'),field=2).compile()
             resume=dict(resume_assets_root=str(args.resume_assets_root.resolve()),resume_handoff=handoff['flow'])
-        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,battle=args.battle,party=list(party),campaign=campaign,near_level_up=args.near_level_up,escape=args.escape,require_failed_escape=args.require_failed_escape,**resume)))
+        if args.defeat:
+            title=folder/'defeat-title.json';title.write_text(json.dumps(compile_disc_title(disc)));resume['title_program']=str(title.resolve())
+        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,battle=args.battle,party=list(party),campaign=campaign,near_level_up=args.near_level_up,escape=args.escape,defeat=args.defeat,require_failed_escape=args.require_failed_escape,**resume)))
         print(f'XENO_NORMAL_PACKAGE_INSTALL_PASS assets={len(assets)} flows={len(program["catalog"])} bytes={sum((folder/record["file"]).stat().st_size for record in assets.values())} seconds={time.monotonic()-start:.3f} original_assets=1 namespaced=1',flush=True)
         if args.install_only:return
         for party in rosters:
@@ -78,7 +85,7 @@ def main():
                 parent=folder/('resume-field-'+ '-'.join(map(str,party))+'.json')
                 parent.write_text(json.dumps(compile_disc_field(disc,15,initial_progress=9,party=list(party),reachable_only=True)))
                 resume['resume_program']=str(parent.resolve())
-            fixture=folder/('fixture-'+ '-'.join(map(str,party))+'.json');fixture.write_text(json.dumps(dict(assets=assets,battle=args.battle,party=list(party),campaign=campaign,near_level_up=args.near_level_up,escape=args.escape,require_failed_escape=args.require_failed_escape,**resume)))
+            fixture=folder/('fixture-'+ '-'.join(map(str,party))+'.json');fixture.write_text(json.dumps(dict(assets=assets,battle=args.battle,party=list(party),campaign=campaign,near_level_up=args.near_level_up,escape=args.escape,defeat=args.defeat,require_failed_escape=args.require_failed_escape,**resume)))
             command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
             if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
             elif os.environ.get('XENO_DISPLAY_DRIVER'):command+=['--display-driver',os.environ['XENO_DISPLAY_DRIVER']]
