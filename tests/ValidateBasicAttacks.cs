@@ -34,12 +34,20 @@ public partial class ValidateBasicAttacks : Node
                 if (test.ContainsKey("start")) { using var start = test["start"].AsGodotArray(); view.Field.Actors[attacker].Position = new(start[0].AsSingle(), start[1].AsSingle(), start[2].AsSingle()); view.Field.PresentCommand(new() { ["type"] = "actor.ground", ["args"] = new GDictionary { ["actor"] = attacker } }); }
                 foreach (string actor in new[] { attacker, target }) view.Field.PresentCommand(new() { ["type"] = "actor.face_actor", ["args"] = new GDictionary { ["actor"] = actor, ["target"] = actor == target ? attacker : target } });
                 using var dispatched = loop.Runtime!.Dispatch(loop.State, test["action"].AsString()); if (!dispatched["ok"].AsBool()) throw new InvalidOperationException(dispatched["error"].AsString()); using var dispatchedState = dispatched["state"]; var previousState = loop.State; loop.State = loop.Runtime!.CurrentState!; previousState.Dispose(); loop.PresentCommands();
+                string rootName = test["root"].AsString(); var preparedAfter = new GDictionary();
+                if (test.GetValueOrDefault("prepared", false).AsBool())
+                {
+                    using var packetWorld = loop.State["world"].AsGodotDictionary(); using var packet = packetWorld["battle"].AsGodotDictionary()["enemy_playback"].AsGodotDictionary()["action"].AsGodotDictionary();
+                    int resultKind = packet["damage"].AsGodotDictionary()[target].AsGodotDictionary()["type"].AsInt32();
+                    rootName = test["roots"].AsGodotDictionary()[resultKind.ToString()].AsString();
+                    using var queue = packetWorld["battle"].AsGodotDictionary()["enemy_playback"].AsGodotDictionary(); preparedAfter = queue["actions"].AsGodotDictionary()[(queue["length"].AsInt32() - 1).ToString()].AsGodotDictionary()["after"].AsGodotDictionary().Duplicate(true);
+                }
                 bool ended = false, sawLiveExtent = false; int peak = 0;
                 for (int tick = 0; tick < 1200; tick++)
                 {
                     loop._PhysicsProcess(1d / 60); frames++; if (loop.Failure != "") throw new InvalidOperationException(test["action"] + ": " + loop.Failure);
                     using var worldValue = loop.State["world"]; using var world = worldValue.AsGodotDictionary(); using var effectsValue = world["battle_effects"]; using var effects = effectsValue.AsGodotDictionary(); int active = world["presentation"].AsGodotDictionary()["effects_active"].AsInt32(); peak = Math.Max(peak, active);
-                    using var root = effects[test["root"].AsString()].AsGodotDictionary(); bool free = true; using var pools = effects[fixture["effect_state"].AsString()].AsGodotDictionary(); foreach (var pool in pools.Values) { using var group = pool.AsGodotDictionary(); if (group["owner"].AsString() != "" || group["active"].AsInt32() != 0) free = false; }
+                    using var root = effects[rootName].AsGodotDictionary(); bool free = true; using var pools = effects[fixture["effect_state"].AsString()].AsGodotDictionary(); foreach (var pool in pools.Values) { using var group = pool.AsGodotDictionary(); if (group["owner"].AsString() != "" || group["active"].AsInt32() != 0) free = false; }
                     if (fixture.GetValueOrDefault("live_extents", false).AsBool())
                     {
                         using var slots = world["battle_slots"].AsGodotDictionary();
@@ -60,8 +68,20 @@ public partial class ValidateBasicAttacks : Node
                     {
                         await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(capture); captured = true;
                     }
-                    if (active == 0 && free && root["requested"].AsInt32() == root["completed"].AsInt32()) { ended = true; break; }
+                    bool queueDone = true;
+                    if (test.GetValueOrDefault("prepared", false).AsBool()) { using var queue = world["battle"].AsGodotDictionary()["enemy_playback"].AsGodotDictionary(); queueDone = queue["sequence_completed"].AsInt32() == queue["sequence_requested"].AsInt32(); }
+                    if (active == 0 && free && queueDone && root["requested"].AsInt32() == root["completed"].AsInt32()) { ended = true; break; }
                     if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                }
+                if (test.GetValueOrDefault("prepared", false).AsBool())
+                {
+                    using var finalWorld = loop.State["world"].AsGodotDictionary(); using var queue = finalWorld["battle"].AsGodotDictionary()["enemy_playback"].AsGodotDictionary();
+                    if (queue["completed"].AsInt32() != queue["requested"].AsInt32() || queue["sequence_completed"].AsInt32() != queue["sequence_requested"].AsInt32()) throw new InvalidOperationException("Prepared attack did not acknowledge its native queue.");
+                    using var stats = finalWorld["battle_slots"].AsGodotDictionary();
+                    foreach (var actor in preparedAfter)
+                        foreach (var stat in actor.Value.AsGodotDictionary())
+                            if (stats[actor.Key].AsGodotDictionary()[stat.Key].AsInt32() != stat.Value.AsInt32()) throw new InvalidOperationException("Prepared attack applied HP/EP/status a second time: " + actor.Key + "/" + stat.Key);
+                    preparedAfter.Dispose();
                 }
                 if (fixture.GetValueOrDefault("live_extents", false).AsBool() && !sawLiveExtent) throw new InvalidOperationException("Installed frame metrics were never published.");
                 if (!ended || peak == 0) throw new InvalidOperationException("Basic attack did not retire its source tasks: " + test["action"]);

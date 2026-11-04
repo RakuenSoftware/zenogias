@@ -21,6 +21,10 @@ class BattleStateTests(unittest.TestCase):
         self.importer.disc=SimpleNamespace(CHARACTER_STATS=XenogearsDisc.CHARACTER_STATS,dirs={13:0},file=lambda index:bytes(self.records),initial_campaign_state=lambda:dict(character_stats=stats))
         config=bytearray(32);config[4:7]=bytes([0,1,0]);config[8:16]=bytes([1,0,1,127,127,127,127,127]);config[16]=128;config[24:27]=bytes([1,2,1])
         self.importer.configuration=config
+        self.importer.config=bytearray(0x514);self.importer.config[0x140:0x340]=b'\xff'*0x200
+        for row in range(4):
+            for member in range(8):struct.pack_into('<2h',self.importer.config,4+row*32+member*4,(row*100+member)*64,-member*64)
+        self.importer.config[0x141:0x144]=bytes([2,129,255])
 
     def test_roster_retains_current_hp_byte_stats_hidden_flags_and_row_members(self):
         state=self.importer.battle_state([0,2]);slots=state['battle_slots'];rows=state['battle_formations']
@@ -33,6 +37,9 @@ class BattleStateTests(unittest.TestCase):
         for slot in (2,6,7,8,9,10,11):self.assertFalse(slots[str(slot)]['filled'])
         self.assertEqual(slots['11']['row'],0)
         self.assertEqual(state['character_stats']['0']['hp'],50)
+        self.assertEqual(slots['3']['home'],dict(x=103,y=0,z=-3))
+        self.assertEqual(slots['5']['home'],dict(x=104,y=0,z=-4))
+        self.assertEqual(state['battle_layout']['routes']['0']['0'],[dict(position=dict(x=107,y=0,z=-7),animation=2),dict(position=dict(x=7,y=0,z=-7),animation=3)])
 
     def test_invalid_rosters_and_unverified_gear_slots_do_not_become_on_foot(self):
         for party in ([],[0,0],[11],[0,2,3,4]):

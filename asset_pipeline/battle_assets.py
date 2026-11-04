@@ -116,7 +116,21 @@ class BattleAssetImporter(RigAssetImporter):
                          gear_hp=0,gear_max_hp=0,gear_status7c=0,gear_agility=0,fuel=0,max_fuel=0,
                          readiness=0,readiness_saved=0,readiness_half=0,readiness_ready=0,stop_ticks=stop_ticks)
             slots[str(slot)]=actor
-        return dict(battle_slots=slots,battle_formations=formations,character_stats=campaign['character_stats'])
+        positions={str(row):[dict(x=struct.unpack_from('<h',self.config,4+row*32+member*4)[0]/64,y=0,z=struct.unpack_from('<h',self.config,6+row*32+member*4)[0]/64) for member in range(8)] for row in range(4)}
+        routes={}
+        for origin in range(4):
+            routes[str(origin)]={}
+            for target in range(4):
+                route=[]
+                for selector in self.config[0x140+(origin*8+target)*8+1:0x140+(origin*8+target+1)*8]:
+                    if selector==255:break
+                    row=(selector&7)-1
+                    if not 0<=row<4:raise ValueError('Invalid on-foot battle route waypoint.')
+                    route.append(dict(position=dict(positions[str(row)][7]),animation=3 if selector&128 else 2))
+                routes[str(origin)][str(target)]=route
+        for slot,actor in slots.items():
+            if actor['filled']:actor['home']=dict(positions[str(actor['row'])][actor['member']+(3 if int(slot)>=3 else 0)])
+        return dict(battle_slots=slots,battle_formations=formations,battle_layout=dict(positions=positions,routes=routes),character_stats=campaign['character_stats'])
 
     def install_party_sprites(self,destination,party,animation_ids=None,*,battle_attack_voice_enabled=None,effects=None):
         """Install source-mapped human battle sprites, including directory file1."""

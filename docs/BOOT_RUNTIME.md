@@ -1091,3 +1091,33 @@ calculation separately. Normal encounters remain gated by their action host.
 The second check compares 36 header/scalar combinations with both retail sprite
 upload paths (8001d5e4 and 8001dce0). Live-extent playback also requires the game
 to publish actual nonzero original-frame metrics and retire all pose bindings.
+
+
+Enemy queue preparation now inlines the converted arithmetic graphs into a
+single native program. It computes all targets before applying each attack,
+then snapshots damage and before/after HP, EP and death status for that queue
+entry. Later attacks see earlier changes. Eighteen additional owned-handler
+checks cover successive hits, multi-target order, drain success/failure,
+reflection and lethal first hits, including final RNG state. This is preparation
+logic; hit callbacks must not apply these HP/EP changes again.
+
+`BattleCinematicCompiler.link_on_foot_queue` binds prepared single-target enemy
+attack entries to their installed native sprite roots. It restores only the
+prepared display packet, faces the combatants, and acknowledges the entry when
+its root and child/reaction tasks have retired. The `--prepared` playback check
+runs two successive real calculations per case and asserts unchanged prepared
+HP/EP/status after playback. Both mountain enemy families pass (40 cases), and
+the second family also passes an isolated GPU run. This boundary does not yet
+supply approach, names, camera, player controls, rewards or campaign encounter
+entry; normal encounters remain gated.
+
+```sh
+.venv/bin/python tests/validate_battle_turn_cycle.py /path/to/disc1.bin
+.venv/bin/python tests/validate_basic_attacks.py /path/to/disc1.bin --enemy --live-extents --prepared
+.venv/bin/python tests/validate_basic_attacks.py /path/to/disc1.bin --enemy-alt --live-extents --prepared
+```
+
+On-foot battle state retains original home positions and the intermediate
+waypoints/landing poses selected by the arena's row-pair tables. All 16 mountain
+row pairs match the owned retail initializer800877e0. These records are imported
+from the user's disc; they are not straight-line replacements for source routes.

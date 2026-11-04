@@ -16,7 +16,7 @@ import tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.battle_assets import BattleAssetImporter
 from asset_pipeline.battle_rules import BattleRulesCompiler
-from asset_pipeline.xenogears_disc import XenogearsDisc
+from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 
 
 def main():
@@ -55,6 +55,25 @@ def main():
                 assert actor['stop_ticks']==raw[0x15c];checked+=1
                 if not actor['filled']:assert raw==bytes(0x170)
             cases+=1
+        overlay=unpack(disc.file(disc.dirs[1]+14));route_cases=0
+        assert hashlib.sha256(overlay).hexdigest()=='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291'
+        # Retail initJumpData800877e0 reads row-pair routes and emits native
+        # waypoint records. Verify all mountain rows, not just direct routes.
+        for origin in range(4):
+            for target in range(4):
+                cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
+                cpu.mem_write(0x6faf0,overlay);cpu.mem_write(0x100000,importer.config);cpu.mem_write(0xd3364,struct.pack('<I',0x80100000))
+                cpu.mem_write(0xc3eb0+3*0x1c+4,bytes([origin]));cpu.mem_write(0xc3eb4,bytes([target]));cpu.mem_write(0xc3eb0+3*0x1c+0xe,struct.pack('<2h',-37,61))
+                cpu.reg_write(UC_MIPS_REG_A0,3);cpu.reg_write(UC_MIPS_REG_A1,0);cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+                cpu.emu_start(0x800877e0,0x801ff000,count=2000)
+                assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+                route=state['battle_layout']['routes'][str(origin)][str(target)]
+                expected=[(-37,61,0)]+[(round(item['position']['x']*64),round(item['position']['z']*64),128 if item['animation']==3 else 0) for item in route]
+                expected += [(-1,-1,0)]*(9-len(expected))
+                for index,(x,z,flag) in enumerate(expected):
+                    actual=struct.unpack('<2hB',cpu.mem_read(0xc48ec+index*6,5))
+                    assert actual==(x,z,flag),(origin,target,index,actual,(x,z,flag))
+                route_cases+=1
         party=state['battle_slots']
         assert (party['0']['hp'],party['0']['max_hp'],party['0']['attack'],party['0']['agility'])==(50,50,15,11)
         assert (party['1']['hp'],party['1']['max_hp'],party['1']['attack'],party['1']['agility'])==(200,200,18,13)
@@ -111,6 +130,7 @@ def main():
             result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=45)
             assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
     print(f'XENO_RETAIL_BATTLE_STATE_PASS encounters={cases} field_assertions={checked} original_enemy_loader=1 raw_current_hp=1 party_kernel_stats=1')
+    print(f'XENO_BATTLE_ROUTES_PASS cases={route_cases} retail_initializer=1 intermediate_waypoints=1 landing_pose=1')
     print('XENO_BATTLE_ENTRY_PASS native_events=1 live_campaign_stats=1 enemy_records_preserved=1 source_vm=0')
     print(f'XENO_BATTLE_FRAME_EXTENTS_PASS cases=36 retail_paths={2 if executable is not None else 0} rejected=2 native_fixed_point=1')
     print('XENO_PLAYER_BASIC_SELECTION_PASS valid_chains=48 rejected_actions=15 original_ap_table=1 native_transactions=1')

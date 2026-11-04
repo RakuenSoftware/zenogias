@@ -170,6 +170,34 @@ class BattleCinematicCompiler:
         self.effects.finalize(self.program,compact_identifiers=self.compact_identifiers)
         return self.program
 
+    @staticmethod
+    def link_on_foot_queue(program,effects,clips):
+        """Bind prepared enemy attack entries to installed native sprite roots.
+
+        Each clip key is (actor, target, original animation, result kind).
+        Queue preparation already changed logical HP/EP. This boundary copies
+        only the result packet for hit displays and acknowledges playback
+        after the root and its child/reaction tasks have retired.
+        Approach, names, camera and return entries have their own leaves.
+        """
+        queue=['battle','enemy_playback']
+        for (actor,target,animation,kind),clip in clips.items():
+            actor,target=int(actor),int(target)
+            if not 3<=actor<11 or not 0<=target<3 or animation not in (29,30,31,32) or kind not in (0,4,5,6):raise ValueError('Unverified enemy queue playback variant.')
+            root=clip['flow']['id'];request=clip['request'];completed=request[:-1]+['completed']
+            identifier=root+'.queue';own=['battle','playback',identifier]
+            program['world'].setdefault('battle',{}).setdefault('playback',{})[identifier]=dict(running=0)
+            pending={'all':[
+                dict(path=queue+['requested'],op='gt',value_path=queue+['completed']),
+                dict(path=queue+['actor'],value=str(actor)),dict(path=queue+['action','kind'],value='attack'),
+                dict(path=queue+['action','animation'],value=animation),dict(path=queue+['action','target_mask'],value=1<<target),
+                dict(path=queue+['action','damage',str(target),'type'],value=kind),
+            ]}
+            program['catalog'].append(dict(id=identifier,auto_start=True,repeatable=True,journal_transitions=False,entry='played',when=pending,
+                enter=[dict(op='copy',path=own+['running'],value_path=queue+['requested']),dict(op='copy',path=['battle','damage'],value_path=queue+['action','damage']),dict(op='set',path=['battle','attack_actor'],value=actor),dict(op='set',path=['battle','attack_target'],value=target),dict(op='add',path=request,value=1)],
+                enter_commands=[dict(type='actor.face_actor',args=dict(actor=str(actor),target=str(target))),dict(type='actor.face_actor',args=dict(actor=str(target),target=str(actor)))],
+                nodes={'played':dict(transitions=[dict(automatic=True,when={'all':[dict(path=completed,value_path=request),dict(path=['presentation','effects_active'],value=0),dict(path=['battle_effects','_pool','attack','owner'],value='')]},effects=[dict(op='copy',path=queue+['completed'],value_path=own+['running'])],end='complete')])}))
+
     def timeline(self,actor,identifier,program):
         self.audio_requests.update(program['audio_requests'])
         path=['gear_timelines',actor]

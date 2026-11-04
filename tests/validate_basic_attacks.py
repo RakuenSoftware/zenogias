@@ -16,12 +16,14 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.battle_assets import BattleAssetImporter
 from asset_pipeline.battle_effects import BattleEffectCompiler
 from asset_pipeline.battle_rules import BattleRulesCompiler
+from asset_pipeline.battle_cinematic import BattleCinematicCompiler
 from asset_pipeline.xenogears_disc import XenogearsDisc
 
 
 def main():
     root=Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix='xeno-basic-attacks-') as temporary,XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
+        prepared='--prepared' in sys.argv;clips={}
         movement_mode='--movement' in sys.argv;enemy_alt='--enemy-alt' in sys.argv;enemy_mode='--enemy' in sys.argv or enemy_alt
         folder=Path(temporary);arena=BattleAssetImporter(disc,15,3 if enemy_mode and not enemy_alt else 0);document=arena.export(folder)
         effects=BattleEffectCompiler(disc,{str(slot):(dict(extent_path=['battle_slots',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) if '--live-extents' in sys.argv else dict(height=2)) for slot in (0,1,3)},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
@@ -38,7 +40,10 @@ def main():
                 for kind in ((0,) if movement_mode else (0,4,5,6) if enemy_alt else (0,4,5)):
                     result=effects.on_foot_action(character,actor,target,attack,kind,**(dict(movement=True,destination_path=['battle','movement_goal']) if movement_mode else {}));name=result['flow']['id']
                     actions[name]=dict(effects=[dict(op='add',path=result['request'],value=1),dict(op='set',path=['battle','attack_actor'],value=actor),dict(op='set',path=['battle','damage',str(target),'amount'],value=15),dict(op='set',path=['battle','damage',str(target),'type'],value=kind)])
-                    cases.append(dict(action=name,root=name,actor=actor,target=target,kind=kind))
+                    cases.append(dict(action=name,root=name,actor=actor,target=target,kind=kind,animation=attack))
+                    if prepared:
+                        assert enemy_mode and not movement_mode
+                        clips[(actor,target,attack,kind)]=result
                     if movement_mode:
                         positions={str(slot):document['party_slots'][slot]['position'] for slot in (0,1)};positions.update({str(item['id']):item['position'] for item in document['enemy_characters']})
                         home=positions[str(actor)];approach=list(positions[str(target)]);approach[0]+=(-1 if home[0]<approach[0] else 1)*1.25
@@ -75,9 +80,40 @@ def main():
             frame_actions=BattleRulesCompiler.from_disc(disc,15,arena.battle,party=(0,2))['actions']
             for key in ('battle.frames','battle.tick'):actions[key]=frame_actions[key]
         program=dict(presentation_hz=60,catalog=effects.catalog+displays['catalog'],world=world,actions=actions,configuration=dict(transition_budget=32768,batch_clock_completions=True,journal_lifecycle=False))
+        if prepared:
+            # Real rules prepare successive original attack packets; the native
+            # source queue and playback linker own it through completion.
+            rules=BattleRulesCompiler.from_disc(disc,15,arena.battle,party=(0,2))
+            world['battle'].update(copy.deepcopy(rules['initial_world']['battle']))
+            for key,value in rules['initial_world'].items():
+                if key not in ('battle','presentation'):world[key]=copy.deepcopy(value)
+            world['battle_effects']=effects.world
+            installed_ids={flow['id'] for flow in program['catalog']}
+            program['catalog'] += [flow for flow in rules['catalog'] if flow['id'] not in installed_ids]
+            for key,value in rules['actions'].items():
+                if key not in ('battle.enter','battle.tick'):program['actions'][key]=value
+            program['actions']['battle.tick']=rules['actions']['battle.tick']
+            for case in cases:
+                actor,target,animation=case['actor'],case['target'],case['animation']
+                # Drain failures use the real drain record with zero accuracy;
+                # physical hit/miss variants are independently covered above.
+                record=9 if enemy_alt and case['kind']==6 else 3 if enemy_alt else 1
+                changes=[dict(op='set',path=['random_seed'],value=0)]
+                changes += [dict(op='set',path=['battle_slots',str(slot),'hp'],value=stats['hp']) for slot,stats in rules['initial_world']['battle_slots'].items()]
+                changes += [dict(op='set',path=['battle_slots',str(slot),'status7c'],value=0) for slot in range(11)]
+                changes += [dict(op='set',path=['battle_slots',str(actor),'special_accuracy'],value=0 if case['kind']==6 else 100)]
+                # Forced result kinds would defeat this integration check.
+                # Publish a real source record; select the matching root from
+                # its prepared packet at runtime.
+                changes += [dict(op='set',path=['battle_ai','ready_slot'],value=actor),dict(op='set',path=['battle_ai','ready_program'],value='turn'),dict(op='set',path=['battle_ai','plan'],value={str(index):dict(kind='attack',damage_record=record,animation=animation,target_mask=1<<target) for index in range(2)}),dict(op='set',path=['battle_ai','plan_length'],value=2),dict(op='set',path=['battle','enemy_playback','expected_actor'],value=str(actor)),dict(op='set',path=['battle','enemy_playback','expected_program'],value='turn'),dict(op='add',path=['battle','enemy_playback','sequence_requested'],value=1)]
+                program['actions'][case['action']]=dict(effects=changes)
+                case['prepared']=True
+            BattleCinematicCompiler.link_on_foot_queue(program,effects,clips)
         effects.finalize(program)
         symbols={original:short for short,original in program['source']['symbols'].items()}
-        for case in cases:case['action']=symbols[case['action']];case['root']=symbols[case['root']]
+        for case in cases:
+            case['action']=symbols[case['action']];case['root']=symbols[case['root']]
+            if prepared:case['roots']={str(kind):symbols[result['flow']['id']] for (actor,target,animation,kind),result in clips.items() if (actor,target,animation)==(case['actor'],case['target'],case['animation'])}
         program_path=folder/'playback.json';program_path.write_text(json.dumps(program,separators=(',',':')));assets['battle.15.0.cinematic']=dict(file=program_path.name)
         print(f'XENO_BASIC_ATTACK_CATALOG bytes={program_path.stat().st_size} flows={len(program["catalog"])} pooled={len(effects.actors)}',flush=True)
         assert program_path.stat().st_size<24*1024*1024,'Basic attack catalog exceeds the bounded playback fixture budget.'
