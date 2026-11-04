@@ -358,6 +358,10 @@ class BattleEffectCompiler:
                 size=data[pc];pc+=1
                 if mode!=9:raise ValueError('Untranslated battle effect primitive dimension.')
                 emit([dict(type='sprite.style',args=dict(actor=actor,scale=size))])
+            elif op==0x8b:
+                display=context.get('damage_display_path')
+                if not display:raise ValueError('Battle damage display host was not supplied.')
+                emit(effects=[dict(op='add',path=list(display),value=1)])
             elif op in (0x86,0x87):
                 self.dynamic_controllers.add(identifier)
                 emit(barrier=dict(type='actor.motion_wait',args=dict(actor=actor,component='velocity_y' if op==0x86 else 'ground_clearance',comparison='lte',value=0)))

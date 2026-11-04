@@ -1,6 +1,7 @@
 using Godot;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading.Tasks;
 using Wol.Engine;
 using Wol.Engine.World;
@@ -17,6 +18,8 @@ public partial class FieldView : Node3D, IScenePresentation
     public GDictionary Document = new(), Textures = new(), RigPlans = new();
     public readonly Dictionary<int, string> PartyActors = new();
     private readonly Dictionary<string, int> _effectModelPackages = new();
+    private GDictionary _battleInterface = new();
+    private readonly Dictionary<string, Texture2D> _battleInterfaceImages = new();
     private TitleLoop _loop = null!;
     private XenogearsAssets _assets = null!;
     public override void _Ready()
@@ -86,6 +89,42 @@ public partial class FieldView : Node3D, IScenePresentation
         var args = command["args"].AsGodotDictionary(); string actor = args.GetValueOrDefault("actor", "").AsString(), type = command["type"].AsString();
         switch (type)
         {
+            case "battle.damage_display":
+            {
+                if (_battleInterface.Count == 0)
+                {
+                    string key = Document.GetValueOrDefault("interface", "battle.interface").AsString(), path = _assets.ResolvedAssets.GetValueOrDefault(key, "").AsString(); if (path == "") return Error.FileMissingDependencies;
+                    var parsed = Json.ParseString(FileAccess.GetFileAsString(path)); if (parsed.VariantType != Variant.Type.Dictionary || parsed.AsGodotDictionary().GetValueOrDefault("glyphs").VariantType != Variant.Type.Dictionary) return Error.FileCorrupt; _battleInterface = parsed.AsGodotDictionary();
+                }
+                foreach (string name in new[] { "amount", "type" }) { var value = args.GetValueOrDefault(name); if (value.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(value.AsDouble()) || value.AsDouble() != Math.Truncate(value.AsDouble())) return Error.InvalidData; }
+                if (args["amount"].AsDouble() < 0 || args["amount"].AsDouble() >= 65535 || args["type"].AsDouble() < 0 || args["type"].AsDouble() > 11) return Error.InvalidData; int amount = args["amount"].AsInt32(), kind = args["type"].AsInt32();
+                var layout = new List<(int Glyph, int X, int Y)>();
+                if (kind == 4) layout.Add((0x7c, -20, -16));
+                else
+                {
+                    string digits = amount.ToString(CultureInfo.InvariantCulture); int x = -4 * digits.Length;
+                    if (kind is 1 or 3) { layout.Add((0x80, x, -16)); x += 32; }
+                    else if (kind is 10 or 11) layout.Add((kind == 10 ? 0x7f : 0x91, x, 0));
+                    foreach (char digit in digits) { layout.Add((0x72 + digit - '0', x, -16)); x += 10; }
+                }
+                var quads = new GArray(); var glyphs = _battleInterface["glyphs"].AsGodotDictionary();
+                foreach (var glyph in layout)
+                {
+                    if (!glyphs.ContainsKey(glyph.Glyph.ToString(CultureInfo.InvariantCulture))) return Error.FileCorrupt;
+                    foreach (var item in glyphs[glyph.Glyph.ToString(CultureInfo.InvariantCulture)].AsGodotDictionary()["quads"].AsGodotArray())
+                    {
+                        var quad = item.AsGodotDictionary(); if (!quad.ContainsKey("texture")) continue; string key = quad["texture"].AsString();
+                        if (!_battleInterfaceImages.TryGetValue(key, out var texture))
+                        {
+                            string path = _assets.ResolvedAssets.GetValueOrDefault(key, "").AsString(); if (path == "") return Error.FileMissingDependencies; using var image = Image.LoadFromFile(path); if (image == null) return Error.FileCorrupt; texture = ImageTexture.CreateFromImage(image); _battleInterfaceImages[key] = texture;
+                        }
+                        var offset = quad["offset"].AsGodotArray(); quads.Add(new GDictionary { ["texture"] = texture, ["offset"] = new GArray { glyph.X + offset[0].AsInt32(), glyph.Y + offset[1].AsInt32() }, ["size"] = quad["size"], ["flip_x"] = quad["flip_x"], ["flip_y"] = quad["flip_y"] });
+                    }
+                }
+                // Retail inserts each emitted packet at the ordering-table head.
+                var ordered = new GArray(); for (int index = quads.Count - 1; index >= 0; index--) ordered.Add(quads[index]);
+                return Field.PresentCommand(new() { ["id"] = command.GetValueOrDefault("id", ""), ["await"] = command.GetValueOrDefault("await", false), ["type"] = "screen.quads.show", ["args"] = new GDictionary { ["key"] = args["key"], ["actor"] = actor, ["quads"] = ordered, ["color"] = new GArray { args["red"], args["green"], args["blue"], args["opacity"] } } });
+            }
             case "actor.mecha_suppression":
                 if (!Field.Actors.ContainsKey(actor)) return Error.DoesNotExist;
                 var visibility = new GDictionary { ["actor"] = actor, ["visible"] = !args["suppressed"].AsBool() };

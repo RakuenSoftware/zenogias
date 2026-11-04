@@ -805,7 +805,7 @@ retires motion, attachments and busy counts. Rectangle effects ignore transform
 block instructions. Source opacity, packed frame flips and partial axis changes
 survive subsequent styles. The modeled-child field converter uses the same
 verified doubled scale increment. These checks do not establish normal battle
-playability: damage display, attack trajectories and the battle host remain
+playability: attack trajectories and the normal battle host remain
 required before encounters can be enabled.
 
 The same sprite-clock check exercises signed battle jump impulses and a native
@@ -827,7 +827,7 @@ texture importer and avoids reading unused pixels beyond VRAM's right edge.
 This checks all 234 original glyph entries and 1,558 quads, then loads and draws
 the damage digits and Miss glyph using native textures. The isolated arena
 render command above includes that preview. Exporting the interface does not
-yet connect normal battle controls or damage popups to campaign encounters.
+yet connect normal battle controls to campaign encounters.
 
 Returning field battles are a separate handoff from the opening cutscene's
 explicit return destination. Retail primary opcode71 starts the selected battle
@@ -869,3 +869,22 @@ at, and below two source floor heights. The sprite-clock check runs a complete
 jump through apex and landing, followed by its authored delay. Texture-transfer
 refresh opcode93 preserves the baked native frame: admitted controllers cannot
 create subgroup transforms, and subgroup rotation remains a conversion error.
+
+Damage-display timing and formatting are native battle rules. Original digits,
+EP/fuel labels and Miss quads use shared world-anchored screen overlays. The
+rules consume pending source amounts, replace active displays, and reproduce
+motion, hold, fade and deletion on the actor clock. Sprite effect instruction8B
+requires an explicit native damage-display request path during conversion.
+
+```sh
+.venv/bin/python tests/validate_battle_display.py /path/to/disc1.bin --executable=/path/to/owned/SLUS_006.64
+```
+
+The owned CPU check executes the original formatter and display callbacks for
+all12 kinds in both directions, plus pending-slot dispatch ordering. Native
+checks include active replacement, packet order, original glyph layouts and
+cleanup. Use `XENO_RENDER_TEST=1` and `XENO_CAPTURE=/tmp/xeno-damage.png` in an
+isolated gamescope session for the arena presentation check. Allocation,
+packet emission and deletion are bounded test callbacks; the separate total
+value display is outside this comparison. Normal encounter controls, reactions
+and battle completion still require the campaign host.

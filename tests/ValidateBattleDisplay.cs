@@ -1,0 +1,79 @@
+using Godot;
+using System;
+using System.IO;
+using Wol.Engine;
+using GArray = Godot.Collections.Array;
+using GDictionary = Godot.Collections.Dictionary;
+
+namespace Xeno.Tests;
+
+/// <summary>Actual glyph binding and native popup flows against retail callback samples.</summary>
+public partial class ValidateBattleDisplay : Node
+{
+    public override async void _Ready()
+    {
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); GetTree().CurrentScene = null;
+        try
+        {
+            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false); loop.BackgroundEvents = false;
+            var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); string path = "", capture = "";
+            foreach (string arg in OS.GetCmdlineUserArgs()) { if (arg.StartsWith("--program=")) path = arg[10..]; if (arg.StartsWith("--capture=")) capture = arg[10..]; }
+            var fixture = Json.ParseString(Godot.FileAccess.GetFileAsString(path)).AsGodotDictionary(); string assetsPath = fixture["assets"].AsString(), folder = Path.GetDirectoryName(assetsPath)!;
+            var records = Json.ParseString(Godot.FileAccess.GetFileAsString(assetsPath)).AsGodotDictionary();
+            foreach (var record in records) assets.ResolvedAssets[record.Key] = Path.Combine(folder, record.Value.AsGodotDictionary()["file"].AsString());
+            var scenes = GetNode<SceneManager>("/root/SceneManager"); string programPath = Path.Combine(folder, "active-display.json"); assets.ResolvedAssets["battle.15.0.cinematic"] = programPath; int cases = 0, frames = 0;
+            foreach (var value in fixture["cases"].AsGodotArray())
+            {
+                var test = value.AsGodotDictionary(); var program = new GDictionary { ["presentation_hz"] = 60, ["catalog"] = fixture["catalog"], ["world"] = test["world"], ["configuration"] = new GDictionary { ["transition_budget"] = 4096 }, ["actions"] = Json.ParseString("""{"battle.enter":{"effects":[{"op":"set","path":["battle","display","requested"],"value":1}]},"battle.tick":{"effects":[{"op":"copy","path":["presentation","actor_tick"],"scope":"facts","value_path":["actor_tick"]}]}}""") };
+                if (test.ContainsKey("restart"))
+                {
+                    var restart = test["restart"].AsGodotDictionary(); program["actions"].AsGodotDictionary()["test.restart"] = new GDictionary { ["effects"] = new GArray { new GDictionary { ["op"] = "set", ["path"] = new GArray { "battle", "damage", "3", "type" }, ["value"] = restart["type"] }, new GDictionary { ["op"] = "set", ["path"] = new GArray { "battle", "damage", "3", "amount" }, ["value"] = restart["amount"] }, new GDictionary { ["op"] = "add", ["path"] = new GArray { "battle", "display", "requested" }, ["value"] = 1 } } };
+                }
+                System.IO.File.WriteAllText(programPath, Json.Stringify(program)); loop.FieldId = 15; loop.FieldEntry = 0; loop.State = new() { ["world"] = new GDictionary { ["vars"] = new GDictionary { ["0"] = 0 } } };
+                loop.StartBattle(new() { ["asset"] = 0, ["return_field"] = 15, ["entry"] = 0 });
+                for (int frame = 0; frame < 500 && (loop.FieldView == null || loop.Paused || scenes.IsTransitioning || GetTree().Paused); frame++) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); }
+                var view = loop.FieldView ?? throw new InvalidOperationException("Display arena did not load."); view.Field.SetPhysicsProcess(false);
+                var samples = test["samples"].AsGodotArray();
+                for (int tick = 0; tick < samples.Count; tick++)
+                {
+                    if (tick > 0) loop._PhysicsProcess(1d / 60); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    if (test.ContainsKey("restart") && tick == test["restart"].AsGodotDictionary()["tick"].AsInt32())
+                    {
+                        var restarted = loop.Runtime!.Dispatch(loop.State, "test.restart"); if (!restarted["ok"].AsBool()) throw new InvalidOperationException(restarted["error"].AsString()); loop.State = restarted["state"].AsGodotDictionary(); loop.PresentCommands();
+                    }
+                    var expected = samples[tick].AsGodotDictionary(); var world = loop.State["world"].AsGodotDictionary(); var popup = world["battle"].AsGodotDictionary()["display"].AsGodotDictionary()["slots"].AsGodotDictionary()["3"].AsGodotDictionary(); var colors = expected["color"].AsGodotArray();
+                    for (int channel = 0; channel < 3; channel++) if (popup["bytes"].AsGodotDictionary()[channel.ToString()].AsInt32() != colors[channel].AsInt32()) throw new InvalidOperationException($"Popup color diverged for {test["name"]} at tick{tick}, channel{channel}: {popup["bytes"]}.");
+                    bool visible = view.Field.ScreenQuads.ContainsKey("battle.display.3"); if (visible != expected["visible"].AsBool()) throw new InvalidOperationException($"Popup lifetime diverged for {test["name"]} at tick{tick}.");
+                    if (visible)
+                    {
+                        var job = view.Field.ScreenQuads["battle.display.3"]; var position = ((Node3D)job["anchor"].AsGodotObject()).Position; var target = expected["position"].AsGodotArray();
+                        if (!position.IsEqualApprox(new(target[0].AsSingle(), target[1].AsSingle(), target[2].AsSingle()))) throw new InvalidOperationException($"Popup motion diverged for {test["name"]} at tick{tick}: {position} expected {target}.");
+                        var control = (Control)job["control"].AsGodotObject(); var color = control.Modulate;
+                        if (!color.IsEqualApprox(new Color(colors[0].AsSingle() / 128, colors[1].AsSingle() / 128, colors[2].AsSingle() / 128, expected["opacity"].AsSingle()))) throw new InvalidOperationException("Glyph tint/opacity differs from the retail packet.");
+                        var rectangles = expected.GetValueOrDefault("rectangles", test["rectangles"]).AsGodotArray(); if (control.GetChildCount() != rectangles.Count) throw new InvalidOperationException("Damage formatter lost a glyph quad.");
+                        for (int index = 0; index < rectangles.Count; index++)
+                        {
+                            var rectangle = rectangles[index].AsGodotDictionary(); var offset = rectangle["offset"].AsGodotArray(); var size = rectangle["size"].AsGodotArray(); var quad = control.GetChild<TextureRect>(index);
+                            if (!quad.Position.IsEqualApprox(new(offset[0].AsSingle(), offset[1].AsSingle())) || !quad.Size.IsEqualApprox(new(size[0].AsSingle(), size[1].AsSingle()))) throw new InvalidOperationException("Glyph layout/order differs from the original decimal formatter.");
+                        }
+                    }
+                    if (cases == 0 && tick == 8 && capture != "" && DisplayServer.GetName() != "headless")
+                    {
+                        await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                        var displayed = (Control)view.Field.ScreenQuads["battle.display.3"]["control"].AsGodotObject();
+                        if (!displayed.IsVisibleInTree() || !GetViewport().GetVisibleRect().HasPoint(displayed.GlobalPosition)) throw new InvalidOperationException("Damage glyphs were not visible inside the arena viewport.");
+                        using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(capture);
+                    }
+                    if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); frames++;
+                }
+                var final = loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary();
+                int requests = test.GetValueOrDefault("requests", 1).AsInt32();
+                if (final["display"].AsGodotDictionary()["completed"].AsInt32() != requests || final["display"].AsGodotDictionary()["slots"].AsGodotDictionary()["3"].AsGodotDictionary()["completed"].AsInt32() != requests || final["damage"].AsGodotDictionary()["3"].AsGodotDictionary()["amount"].AsInt32() != 65535) throw new InvalidOperationException("Damage display request or source amount was not retired.");
+                cases++;
+            }
+            GD.Print($"XENO_BATTLE_DISPLAY_PASS cases={cases} frames={frames} original_glyphs=1 native_events=1 formatter=1 packet_order=1 source_motion=1 fade=1 cleanup=1");
+            GetTree().CurrentScene = null; if (loop.FieldView != null) await scenes.RetireRenderedNode(loop.FieldView); GetTree().Quit();
+        }
+        catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
+    }
+}

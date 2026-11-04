@@ -1,0 +1,142 @@
+"""Compare native damage glyph layouts and clocks with owned retail callbacks.
+
+The bounded retail run supplies allocation, glyph-packet emission, total-damage
+UI, and deletion callbacks. Original decimal formatting, display setup, motion,
+hold, miss and fade handlers execute from the user's build. Rendering and the
+separate total-damage display are outside that CPU boundary.
+"""
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from asset_pipeline.battle_assets import BattleAssetImporter
+from asset_pipeline.battle_rules import BattleRulesCompiler
+from asset_pipeline.rig_assets import RigAssetImporter
+from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
+
+
+def main():
+    from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
+    from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_A3,UC_MIPS_REG_SP,UC_MIPS_REG_RA,UC_MIPS_REG_PC,UC_MIPS_REG_V0,UC_MIPS_REG_GP
+    root=Path(__file__).resolve().parents[1]
+    executable=Path(next(arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--executable='))).read_bytes()
+    assert hashlib.sha256(executable).hexdigest()=='dc0b2dd786203d4cce5927c5a3fc85a18f39a3f7406078860076ebb0bbae7119'
+    with tempfile.TemporaryDirectory(prefix='xeno-battle-display-') as temporary:
+        folder=Path(temporary)
+        with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
+            overlay=unpack(disc.file(disc.dirs[1]+14));font=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[0])
+            importer=BattleAssetImporter(disc,15,0);document=importer.export(folder);assets=importer.install_interface(folder)
+            assets.update(importer.install_party_sprites(folder,[0],(0,1)))
+            assets.update(importer.install_enemy_sprites(folder,(0,1)))
+        assert hashlib.sha256(overlay).hexdigest()=='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291'
+        document['interface']='battle.interface';document['combatants']=[]
+        document['characters']=[dict(id=0,asset='battle-fei',position=document['party_slots'][0]['position'])]+document['enemy_characters']
+        # Formation tables omit Y; the original arena collision supplies it.
+        mesh=document['walkmeshes'][0]
+        for character in document['characters']:
+            x,_,z=character['position'];heights=[]
+            for triangle in mesh['triangles']:
+                a,b,c=(mesh['vertices'][index] for index in triangle['vertices'])
+                denominator=(b[2]-c[2])*(a[0]-c[0])+(c[0]-b[0])*(a[2]-c[2])
+                if not denominator:continue
+                u=((b[2]-c[2])*(x-c[0])+(c[0]-b[0])*(z-c[2]))/denominator
+                v=((c[2]-a[2])*(x-c[0])+(a[0]-c[0])*(z-c[2]))/denominator
+                if min(u,v,1-u-v)>=-1e-8:heights.append(u*a[1]+v*b[1]+(1-u-v)*c[1])
+            assert heights,'Formation must lie on the arena terrain.'
+            character['position'][1]=max(heights)
+        document['objects'].extend(dict(id=item['id'],model=-1,sprite=True,position=item['position']) for item in document['characters'])
+        for filename in document['textures'].values():assets[filename]=dict(file=filename)
+        actor_positions={str(item['id']):item['position'] for item in document['characters']};origin=actor_positions['3']
+        document_path=folder/'arena.json';document_path.write_text(json.dumps(document));assets['battle.15.0']=dict(file=document_path.name)
+        assets_path=folder/'assets.json';assets_path.write_text(json.dumps(assets))
+        package=BattleRulesCompiler.damage_displays();cases=[]
+        for kind,mirrored in ((kind,mirrored) for kind in range(12) for mirrored in (False,True)):
+            amount=(0,1,9,10,123,65534)[kind%6]
+            cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
+            load,size=struct.unpack_from('<2I',executable,24);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cpu.mem_write(0x6faf0,overlay);cpu.reg_write(UC_MIPS_REG_GP,struct.unpack_from('<I',executable,20)[0])
+            task,actor=0x80120000,0x80110000;glyphs=[];alive=[True]
+            def skip(machine,address,size,data):machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+            def allocate(machine,address,size,data):
+                assert machine.reg_read(UC_MIPS_REG_A0)==0x1b0
+                machine.mem_write(0x120008,struct.pack('<2I',machine.reg_read(UC_MIPS_REG_A2),0x800bd7a0));machine.reg_write(UC_MIPS_REG_V0,task);skip(machine,address,size,data)
+            def glyph(machine,address,size,data):
+                number=machine.reg_read(UC_MIPS_REG_A1);sp=machine.reg_read(UC_MIPS_REG_SP);x=machine.reg_read(UC_MIPS_REG_A3);y=struct.unpack('<i',machine.mem_read((sp+16)&0x1fffffff,4))[0]
+                glyphs.append((number,x-0x100000000 if x&0x80000000 else x,y));offset=struct.unpack_from('<H',font,4+2*number)[0]
+                machine.reg_write(UC_MIPS_REG_V0,struct.unpack_from('<H',font,offset)[0]);skip(machine,address,size,data)
+            def delete(machine,address,size,data):alive[0]=False;skip(machine,address,size,data)
+            for address,callback in ((0x800bde58,skip),(0x800bdf1c,skip),(0x8001d1d8,allocate),(0x80026dcc,glyph),(0x800bd7a0,delete)):cpu.hook_add(UC_HOOK_CODE,callback,begin=address,end=address)
+            cpu.mem_write(0xc3610,struct.pack('<I',1));cpu.mem_write(0x110000,struct.pack('<3i',round(origin[0]*64)*65536,-round(origin[1]*64*65536),round(origin[2]*64)*65536));cpu.mem_write(0x1100ac,struct.pack('<I',int(mirrored)<<2))
+            for register,value in ((UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000),(UC_MIPS_REG_A0,actor),(UC_MIPS_REG_A1,amount),(UC_MIPS_REG_A2,kind)):cpu.reg_write(register,value)
+            cpu.emu_start(0x800bd3ac,0x801ff000,count=20000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+            rectangles=[]
+            for number,x,y in glyphs:
+                offset=struct.unpack_from('<H',font,4+2*number)[0];count=struct.unpack_from('<H',font,offset)[0]
+                for index in range(count):
+                    u,v,width,height,dx,dy=struct.unpack_from('<6h',font,offset+4+28*index)
+                    if width and height:rectangles.append(dict(offset=[x+dx,y+dy],size=[width,height]))
+            samples=[]
+            for tick in range(66):
+                if tick:
+                    callback=struct.unpack('<I',cpu.mem_read(0x120008,4))[0]
+                    for register,value in ((UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000),(UC_MIPS_REG_A0,task)):cpu.reg_write(register,value)
+                    cpu.emu_start(callback,0x801ff000,count=20000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+                red,green,blue,code=cpu.mem_read(0x120080,4);position=struct.unpack('<3i',cpu.mem_read(0x120048,12))
+                samples.append(dict(color=[red,green,blue],opacity=.5 if code&2 else 1,position=[position[0]/(65536*64),-position[1]/(65536*64),position[2]/(65536*64)],visible=alive[0]))
+                if not alive[0]:break
+            world=copy.deepcopy(package['initial_world']);world['vars']={'0':0};world['gear_positions']={};world['battle'].update(attack_actor=0,damage={str(i):dict(type=kind if i==3 else -1,amount=amount if i==3 else 0) for i in range(11)})
+            world['battle_slots']={str(i):dict(filled=str(i) in actor_positions,source_mirror=mirrored if i==3 else False) for i in range(12)}
+            cases.append(dict(name=f'{kind}.{int(mirrored)}',world=world,samples=samples,rectangles=list(reversed(rectangles))))
+        repeated=copy.deepcopy(cases[0]);second=next(test for test in cases if test['name']=='5.0')
+        repeated.update(name='replacement',restart=dict(tick=5,type=5,amount=second['world']['battle']['damage']['3']['amount']),requests=2)
+        repeated['samples']=copy.deepcopy(repeated['samples'][:5]+second['samples'])
+        for sample in repeated['samples'][5:]:sample['rectangles']=second['rectangles']
+        cases.append(repeated)
+        gate_cases=[]
+        for name,attacker,entries in (
+            ('basic',0,{3:(0,12,True)}),('sentinel',0,{3:(0,65535,True)}),
+            ('missing_sprite',0,{3:(0,12,False)}),('untyped',0,{3:(-1,12,True)}),
+            ('special_self',3,{0:(0,7,True),3:(7,11,True)}),
+            ('late_special',3,{3:(0,9,True),4:(7,11,True)}),
+            ('missing_special_precedes_self',3,{0:(7,1,False),3:(0,9,True)}),
+            ('special_target',0,{3:(7,11,True)}),
+            ('all_slots',0,{slot:(0,slot+1,True) for slot in range(11)}),
+        ):
+            cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay);emitted=[]
+            pointers={0x80110000+slot*256:slot for slot in range(11)}
+            def emission(machine,address,size,data):
+                emitted.append(pointers[machine.reg_read(UC_MIPS_REG_A0)]);machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+            cpu.hook_add(UC_HOOK_CODE,emission,begin=0x800bd3ac,end=0x800bd3ac)
+            cpu.mem_write(0xc360c,struct.pack('<I',1));cpu.mem_write(0xc3e1c,struct.pack('<I',0x80110000+attacker*256))
+            world=copy.deepcopy(package['initial_world']);world['battle'].update(attack_actor=attacker,damage={});world['battle']['display']['requested']=1;world['battle_slots']={}
+            for slot in range(11):
+                kind,amount,filled=entries.get(slot,(-1,0,False));cpu.mem_write(0xc4000+slot,bytes([kind&255]));cpu.mem_write(0xc3fe8+2*slot,struct.pack('<H',amount));cpu.mem_write(0xccb3c+4*slot,struct.pack('<I',0x80110000+slot*256 if filled else 0))
+                world['battle']['damage'][str(slot)]=dict(type=kind,amount=amount);world['battle_slots'][str(slot)]=dict(filled=filled,source_mirror=False)
+            for register,value in ((UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):cpu.reg_write(register,value)
+            cpu.emu_start(0x800bd2e4,0x801ff000,count=20000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+            expected=[dict(path=['battle','display','completed'],value=1)]
+            for slot in range(11):
+                expected.extend([dict(path=['battle','damage',str(slot),'amount'],value=struct.unpack('<H',cpu.mem_read(0xc3fe8+2*slot,2))[0]),dict(path=['battle','display','slots',str(slot),'requested'],value=int(slot in emitted))])
+            gate_cases.append(dict(name=name,catalog=package['catalog'],world=world,expected=expected,configuration=dict(transition_budget=4096)))
+        gate_path=folder/'gate-cases.json';gate_path.write_text(json.dumps(gate_cases))
+        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(gate_path)],capture_output=True,text=True,timeout=60)
+        assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
+        print('XENO_RETAIL_DAMAGE_DISPLAY_DISPATCH_PASS cases=9 source_consumption=1 missing_sprites=1 special_hit_order=1')
+        fixture=folder/'program.json';fixture.write_text(json.dumps(dict(catalog=package['catalog'],cases=cases,assets=str(assets_path))))
+        command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
+        if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
+        command+=['res://tests/validate_battle_display.tscn','--','--program='+str(fixture)]
+        if os.environ.get('XENO_CAPTURE'):command.append('--capture='+os.environ['XENO_CAPTURE'])
+        result=subprocess.run(command,capture_output=True,text=True,timeout=180)
+        assert result.returncode==0 and 'XENO_BATTLE_DISPLAY_PASS' in result.stdout,result.stdout+result.stderr
+        print(result.stdout.strip())
+        print('XENO_RETAIL_BATTLE_DISPLAY_PASS kinds=12 directions=2 original_formatter=1 source_motion=1 hold=1 fade=1 miss=1')
+
+
+if __name__=='__main__':main()

@@ -106,8 +106,62 @@ class BattleRulesCompiler:
         for timing in (cls.readiness(),cls.readiness_reload(),cls.readiness_initialize(),cls.turn_selection()):
             program['catalog']+=timing['catalog'];program['initial_world']['battle'].update(timing['initial_world']['battle'])
         program['catalog']+=damage['catalog']
+        displays=cls.damage_displays();program['catalog']+=displays['catalog'];program['initial_world']['battle'].update(displays['initial_world']['battle']);program['initial_world'].setdefault('presentation',dict(actor_tick=0))
         program['source'].update(attack_data_sha256=hashlib.sha256(data).hexdigest(),drain_attacks=drains,physical_attacks=physicals,player_attack_data_sha256=player_hashes,pending_damage_kinds=sorted(pending),pending_post_attack_rules=False,pending_reaction_and_end_turn_host=True)
         return program
+
+    @staticmethod
+    def damage_displays(clock_path=('presentation','actor_tick')):
+        """Pending hit glyphs and their retail 60Hz source-clock lifetimes.
+
+        The host maintains source_mirror (coreAC bit2), independently of art
+        frame flips. Layout binds to the game's glyph presenter; movement,
+        cancellation, color and lifetime remain native event graphs.
+        """
+        own=['battle','display'];catalog=[]
+        display=dict(requested=0,running=0,completed=0,special_seen=False,slots={})
+        nodes={}
+        for slot in range(11):
+            actor=['battle_slots',str(slot)];damage=['battle','damage',str(slot)];popup=own+['slots',str(slot)]
+            following=f'{slot+1}.mark' if slot<10 else 'done'
+            nodes[f'{slot}.mark']=dict(transitions=[dict(automatic=True,when=dict(path=damage+['type'],value=7),effects=[dict(op='set',path=own+['special_seen'],value=True)],to=f'{slot}.check'),dict(automatic=True,to=f'{slot}.check')])
+            eligible={'all':[dict(path=actor+['filled'],value=True),{'not':dict(path=damage+['type'],value=-1)},{'not':dict(path=damage+['amount'],value=65535)},{'not':{'all':[dict(path=['battle','attack_actor'],value=slot),dict(path=own+['special_seen'],value=True)]}}]}
+            nodes[f'{slot}.check']=dict(transitions=[dict(automatic=True,when=eligible,effects=[dict(op='copy',path=popup+['type'],value_path=damage+['type']),dict(op='copy',path=popup+['amount'],value_path=damage+['amount']),dict(op='copy',path=popup+['source_mirror'],value_path=actor+['source_mirror']),dict(op='add',path=popup+['requested'],value=1),dict(op='set',path=damage+['amount'],value=65535)],to=following),dict(automatic=True,to=following)])
+        nodes['done']=dict(transitions=[dict(automatic=True,end='complete')])
+        catalog.append(dict(id='battle.display.dispatch',auto_start=True,repeatable=True,journal_transitions=False,entry='0.mark',when=dict(path=own+['requested'],op='gt',value_path=own+['completed']),enter=[dict(op='copy',path=own+['running'],value_path=own+['requested']),dict(op='set',path=own+['special_seen'],value=False)],on_end=[dict(op='copy',path=own+['completed'],value_path=own+['running'])],nodes=nodes))
+        for slot in range(11):
+            identifier=f'battle.display.{slot}';popup=own+['slots',str(slot)]
+            display['slots'][str(slot)]=dict(requested=0,running=0,completed=0,type=-1,amount=0,source_mirror=False,bytes={'0':128,'1':128,'2':128},color={'0':1,'1':1,'2':1,'3':1},delta=[-.1875,0,0],start_tick=0,deadline=0)
+            color_effects=[dict(op='copy',path=popup+['color',str(index)],value_path=popup+['bytes',str(index)],scale=1/128) for index in range(3)]
+            style=dict(type='screen.quads.style',args=dict(key=identifier),args_from={name:popup+['color',str(index)] for index,name in enumerate(('red','green','blue','opacity'))})
+            nodes={}
+            tones=[dict(automatic=True,when=dict(path=popup+['type'],value=kind),effects=[dict(op='set',path=popup+['bytes'],value={str(i):value for i,value in enumerate(rgb)})],to='opacity') for kind,rgb in ((2,(0,128,0)),(3,(128,0,128)),(5,(128,0,0)),(11,(0,0,128)))]
+            tones.append(dict(automatic=True,effects=[dict(op='set',path=popup+['bytes'],value={str(i):128 for i in range(3)})],to='opacity'));nodes['tone']=dict(transitions=tones)
+            nodes['opacity']=dict(transitions=[dict(automatic=True,when=dict(path=popup+['type'],value=4),effects=[dict(op='set',path=popup+['color','3'],value=.5)],to='direction'),dict(automatic=True,effects=[dict(op='set',path=popup+['color','3'],value=1)],to='direction')])
+            nodes['direction']=dict(transitions=[dict(automatic=True,when=dict(path=popup+['source_mirror'],value=True),effects=[dict(op='set',path=popup+['delta'],value=[.1875,0,0])],to='show'),dict(automatic=True,effects=[dict(op='set',path=popup+['delta'],value=[-.1875,0,0])],to='show')])
+            nodes['show']=dict(transitions=[dict(automatic=True,effects=color_effects,commands=[dict(type='battle.damage_display',args=dict(actor=str(slot),key=identifier),args_from=dict(amount=popup+['amount'],type=popup+['type'],**{name:popup+['color',str(index)] for index,name in enumerate(('red','green','blue','opacity'))}),**{'await':True})],to='shown')])
+            nodes['shown']=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identifier]),effects=[dict(op='copy',path=popup+['start_tick'],scope='facts',value_path=['actor_tick'])],to='route')])
+            nodes['route']=dict(transitions=[dict(automatic=True,when=dict(path=popup+['type'],value=4),to='miss.1.arm'),dict(automatic=True,to='motion.1.arm')])
+            for frame in range(1,10):
+                prefix=f'motion.{frame}';following=f'motion.{frame+1}.arm' if frame<9 else 'hold.arm'
+                nodes[prefix+'.arm']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=popup+['deadline'],value_path=popup+['start_tick'],offset=frame)],to=prefix+'.wait')])
+                nodes[prefix+'.wait']=dict(transitions=[dict(automatic=True,when=dict(path=list(clock_path),op='gte',value_path=popup+['deadline']),commands=[dict(type='screen.quads.move',args=dict(key=identifier),args_from=dict(delta=popup+['delta']))],to=following)])
+            nodes['hold.arm']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=popup+['deadline'],value_path=popup+['start_tick'],offset=26)],to='hold.wait')])
+            nodes['hold.wait']=dict(transitions=[dict(automatic=True,when=dict(path=list(clock_path),op='gte',value_path=popup+['deadline']),effects=[dict(op='set',path=popup+['color','3'],value=.5)],commands=[style],to='fade.1.arm')])
+            for frame in range(1,17):
+                prefix=f'fade.{frame}';following=f'fade.{frame+1}.arm' if frame<16 else None
+                nodes[prefix+'.arm']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=popup+['deadline'],value_path=popup+['start_tick'],offset=26+frame)],to=prefix+'.wait')])
+                nodes[prefix+'.wait']=dict(transitions=[dict(automatic=True,when=dict(path=list(clock_path),op='gte',value_path=popup+['deadline']),to=prefix+'.red')])
+                nodes[prefix+'.red']=dict(transitions=[dict(automatic=True,when=dict(path=popup+['bytes','0'],op='lt',value=8),effects=[dict(op='set',path=popup+['bytes','0'],value=0)],to=prefix+'.green'),dict(automatic=True,effects=[dict(op='math',path=popup+['bytes','0'],operator='sub',value=8,bits=8,signed=False)],to=prefix+'.green')])
+                nodes[prefix+'.green']=dict(transitions=[dict(automatic=True,when=dict(path=popup+['bytes','0'],op='lt',value=8),effects=[dict(op='set',path=popup+['bytes','1'],value=0),dict(op='set',path=popup+['bytes','2'],value=0)],to=prefix+'.publish'),dict(automatic=True,effects=[dict(op='copy',path=popup+['bytes','1'],value_path=popup+['bytes','0'],offset=-8),dict(op='copy',path=popup+['bytes','2'],value_path=popup+['bytes','0'],offset=-8)],to=prefix+'.publish')])
+                nodes[prefix+'.publish']=dict(transitions=[dict(automatic=True,when={'all':[dict(path=popup+['bytes',str(i)],value=0) for i in range(3)]},effects=color_effects,commands=[style],end='complete'),dict(automatic=True,effects=color_effects,commands=[style],**(dict(to=following) if following else dict(end='complete')))])
+            for frame in range(1,66):
+                prefix=f'miss.{frame}';following=f'miss.{frame+1}.arm'
+                nodes[prefix+'.arm']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=popup+['deadline'],value_path=popup+['start_tick'],offset=frame)],to=prefix+'.wait')])
+                changes=[dict(op='math',path=popup+['bytes',str(i)],operator='sub',value=2,bits=8,signed=False) for i in range(3)]+color_effects
+                nodes[prefix+'.wait']=dict(transitions=[dict(automatic=True,when=dict(path=list(clock_path),op='gte',value_path=popup+['deadline']),effects=changes,commands=[style] if frame<65 else [],**(dict(to=following) if frame<65 else dict(end='complete')))])
+            catalog.append(dict(id=identifier,auto_start=True,repeatable=True,journal_transitions=False,entry='tone',when=dict(path=popup+['requested'],op='gt',value_path=popup+['completed']),sustain=dict(path=popup+['requested'],value_path=popup+['running']),enter=[dict(op='copy',path=popup+['running'],value_path=popup+['requested'])],on_end=[dict(op='copy',path=popup+['completed'],value_path=popup+['running'])],end_commands=[dict(type='screen.quads.close',args=dict(key=identifier))],nodes=nodes))
+        return dict(catalog=catalog,initial_world=dict(battle=dict(display=display),presentation=dict(actor_tick=0)))
 
     @staticmethod
     def turn_selection():

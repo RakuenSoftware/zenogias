@@ -6,6 +6,18 @@ from asset_pipeline.battle_effects import BattleEffectCompiler
 
 
 class BattleEffectsTests(unittest.TestCase):
+    def test_damage_display_requires_the_native_battle_request_path(self):
+        for context in ({}, {'damage_display_path':['battle','display','requested']}):
+            compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('8b 8e')
+            compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+            if not context:
+                with self.assertRaisesRegex(ValueError,'damage display host'):
+                    compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),context)
+            else:
+                compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),context)
+                effects=[effect for flow in compiler.catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[])]
+                self.assertIn(dict(op='add',path=context['damage_display_path'],value=1),effects)
+
     def test_packed_frame_flips_survive_increment_and_clear_on_a_new_frame(self):
         compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('be0102 01 20 be0300 8e')
         compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
