@@ -33,6 +33,8 @@ def main():
         with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
             overlay=unpack(disc.file(disc.dirs[1]+14));font=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[0])
             importer=BattleAssetImporter(disc,15,0);document=importer.export(folder);assets=importer.install_interface(folder,include_names=True)
+            assets.update(importer.install_interface(folder,result_screen=True))
+            result_overlay=disc.file(disc.dirs[16]+2);result_font=unpack(RigAssetImporter.parts(disc.file(disc.dirs[18]))[1]);kernel=disc.file(disc.dirs[16]+1)
             label_font=unpack(disc.file(disc.dirs[1]+4))
             name_source=disc.file(disc.dirs[13]+importer.configuration[0]*2)
             name_bundle=name_source[struct.unpack_from('<H',name_source,0x30)[0]:]
@@ -107,7 +109,42 @@ def main():
                             rectangles.append(dict(offset=[x+quad['offset'][0],y+quad['offset'][1]],size=quad['size'],brightness=color[0]/128))
                     menu_cases.append(dict(menu=menu_id,mapping=mapping,disabled=disabled,rectangles=list(reversed(rectangles))))
         print('XENO_RETAIL_BATTLE_MENU_LAYOUT_PASS cases=156 original_selector=1 command_masks=1 source_shading=1')
-        document['interface']=interface_key;document['combatants']=[]
+        result_ui=json.loads((folder/assets['battle.result_interface']['file']).read_text());result_cases=[]
+        stat_names=('attack','hit','defence','evade','ether','ether_defence','agility')
+        for index in range(12):
+            before={name:(index*7+row*13)%100 for row,name in enumerate(stat_names)};after={name:max(0,min(99,value+((index+row)%3-1)*7)) for row,(name,value) in enumerate(before.items())}
+            before.update(max_hp=(index*83)%1000,max_ep=(index*9)%100);after.update(max_hp=max(0,min(999,before['max_hp']+(300 if index%2 else -125))),max_ep=max(0,min(99,before['max_ep']+(11 if index%2 else -7))))
+            cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);load,size=struct.unpack_from('<2I',executable,24);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cpu.mem_write(0x6faf0,overlay);cpu.mem_write(0x1de000,result_overlay);cpu.mem_write(0x6d634,kernel)
+            for address,value in ((0xd2f5c,0x80130000),(0xd334c,0x801a0000),(0xd32f8,0x80140000)):cpu.mem_write(address,struct.pack('<I',value))
+            cpu.mem_write(0x130000,result_font);cpu.mem_write(0xd2d24,bytes([0,255,255]));cpu.mem_write(0xc3eb6,b'\0')
+            cpu.mem_write(0xcdce8,struct.pack('<2H',before['max_hp'],before['max_ep']));cpu.mem_write(0xcdd10,bytes(before[name] for name in stat_names));cpu.mem_write(0xcdd28,bytes(after[name] for name in stat_names))
+            for offset,name in ((0x4e,'max_hp'),(0x52,'max_ep')):cpu.mem_write(0x6d634+0x26c+offset,struct.pack('<H',after[name]))
+            emitted=[]
+            def result_glyph(machine,address,size,data):
+                glyph,destination,x,y=[machine.reg_read(register) for register in (UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_A3)]
+                count=struct.unpack_from('<H',result_font,struct.unpack_from('<H',result_font,4+glyph*2)[0])[0]
+                for quad in range(count):
+                    machine.mem_write((destination&0x1fffffff)+quad*80+4,bytes([128]*3));machine.mem_write((destination&0x1fffffff)+quad*80+44,bytes([128]*3))
+                emitted.append((glyph,destination,x,y));machine.reg_write(UC_MIPS_REG_V0,count);machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+            cpu.hook_add(UC_HOOK_CODE,result_glyph,begin=0x80076a10,end=0x80076a10)
+            for address in (0x801dfaa8,0x801e03b8,0x801e03fc):
+                cpu.reg_write(UC_MIPS_REG_A0,0);cpu.reg_write(UC_MIPS_REG_SP,0x801ef000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(address,0x801ff000,count=100000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+            rectangles=[]
+            for glyph,destination,x,y in emitted:
+                if glyph==252:continue # Portrait uploads are checked by live identity.
+                for number,quad in enumerate(result_ui['glyphs'][str(glyph)]['quads']):
+                    if 'texture' not in quad:continue
+                    rectangles.append(dict(texture=quad['texture'],position=[x+quad['offset'][0],y+quad['offset'][1]],size=quad['size'],color=[value/128 for value in cpu.mem_read((destination&0x1fffffff)+number*80+4,3)]+[1],flip_x=quad['flip_x'],flip_y=quad['flip_y']))
+            bars=[]
+            for row,name in enumerate(stat_names):
+                for offset,kind in ((0x2940,0),(0x2b38,2 if after[name]>=before[name] else 3)):
+                    raw=bytes(cpu.mem_read(0x1a0000+offset+row*0x48,36));x,y,right,_,_,bottom=struct.unpack_from('<2h',raw,8)+struct.unpack_from('<2h',raw,16)+struct.unpack_from('<2h',raw,24)
+                    if right>x:
+                        with Image.open(folder/assets[result_ui['progress_bars'][str(kind)]]['file']) as image:assert image.getpixel((0,0))==tuple(raw[4:7])+(255,),'Result bar palette differs from original initialization.'
+                        bars.append(dict(texture=result_ui['progress_bars'][str(kind)],position=[x,y],size=[right-x,bottom-y]))
+            result_cases.append(dict(before=before,after=after,rectangles=rectangles,bars=bars))
+        print('XENO_RETAIL_RESULT_LAYOUT_PASS cases=12 original_maxima=1 original_stat_segments=1 original_glyphs=1 original_tints=1')
+        document['interface']=interface_key;document['result_interface']='battle.result_interface';document['combatants']=[]
         document['characters']=[dict(id=0,asset='battle-fei',position=document['party_slots'][0]['position'])]+document['enemy_characters']
         # Formation tables omit Y; the original arena collision supplies it.
         mesh=document['walkmeshes'][0]
@@ -199,7 +236,7 @@ def main():
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(gate_path)],capture_output=True,text=True,timeout=60)
         assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
         print('XENO_RETAIL_DAMAGE_DISPLAY_DISPATCH_PASS cases=9 source_consumption=1 missing_sprites=1 special_hit_order=1')
-        fixture=folder/'program.json';fixture.write_text(json.dumps(dict(catalog=package['catalog'],cases=cases,menu_cases=menu_cases,assets=str(assets_path),projection=projection[0],name_cases=name_cases)))
+        fixture=folder/'program.json';fixture.write_text(json.dumps(dict(catalog=package['catalog'],cases=cases,menu_cases=menu_cases,assets=str(assets_path),projection=projection[0],name_cases=name_cases,result_cases=result_cases)))
         command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
         if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
         command+=['res://tests/validate_battle_display.tscn','--','--program='+str(fixture)]

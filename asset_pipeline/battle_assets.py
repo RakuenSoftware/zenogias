@@ -267,7 +267,20 @@ class BattleAssetImporter(RigAssetImporter):
                 name=self.texture(128,480<<6,(0,0,24,24));filename=f'battle-result-portrait-{character}.png';self.textures[name].convert('RGBA').save(destination/filename)
                 key=f'graphics/battle.result.portrait.{character}';assets[key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
                 portraits[str(character)]=dict(texture=key,size=[24,24])
-            document=dict(schema=1,glyphs=glyphs,summary_labels=labels,portraits=portraits,source=dict(font_sha256=hashlib.sha256(font).hexdigest(),texture_sha256=hashlib.sha256(sprites).hexdigest(),portraits_sha256=hashlib.sha256(portrait_data).hexdigest(),layout_overlay_sha256=digest))
+            result_overlay=self.disc.file(self.disc.dirs[16]+2);result_digest=hashlib.sha256(result_overlay+bytes(26624-len(result_overlay))).hexdigest()
+            if result_digest!='c0ae90d4db9f81edfe4b856ac234308614c12dd3a9dd7212be92cb4c5b9d14e8':raise ValueError('Unverified Result presentation implementation.')
+            progress_labels=[]
+            for index,glyph in enumerate((21,40,57,40,47,30,51,237)):
+                progress_labels.append(dict(glyph=glyph,position=[56+index*8 if index<5 else 104+(index-5)*8,128],color=[1,.5,.5,1]))
+            for y,first in ((128,17),(136,14)):
+                progress_labels += [dict(glyph=glyph,position=[136+index*8,y],color=[1,1,1,1]) for index,glyph in enumerate((first,25,48,36,59))]
+            progress_labels += [dict(glyph=glyph,position=[88,144+index*8],color=([1,1,1,1] if index%2==0 else [.5,.5,.5,1])) for index,glyph in enumerate((222,223,224,225,226,228,235))]
+            bars={}
+            for kind,top in enumerate(((255,128,128),(128,255,128),(255,0,0),(0,0,255))):
+                image=Image.new('RGBA',(1,6));image.putdata([tuple(value*(6-row)//6 for value in top)+(255,) for row in range(6)])
+                filename=f'battle-result-bar-{kind}.png';image.save(destination/filename);key=f'graphics/battle.result.bar.{kind}'
+                assets[key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest());bars[str(kind)]=key
+            document=dict(schema=1,glyphs=glyphs,summary_labels=labels,portraits=portraits,progress_labels=progress_labels,progress_bars=bars,source=dict(font_sha256=hashlib.sha256(font).hexdigest(),texture_sha256=hashlib.sha256(sprites).hexdigest(),portraits_sha256=hashlib.sha256(portrait_data).hexdigest(),layout_overlay_sha256=digest,result_overlay_sha256=result_digest))
         else:
             overlay=unpack(self.disc.file(self.disc.dirs[1]+14));base=0x8006faf0
             digest=hashlib.sha256(overlay).hexdigest()

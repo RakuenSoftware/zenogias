@@ -69,6 +69,30 @@ public partial class ValidateBattleDisplay : Node
                         status = view.PresentCommand(new() { ["type"] = "battle.attack_name", ["args"] = new GDictionary { ["slot"] = 1, ["name"] = name["name"], ["visible"] = false } });
                         if (status != Error.Ok || view.Field.ScreenQuads.ContainsKey("battle.attack_name.1")) throw new InvalidOperationException("Encounter name did not close.");
                     }
+                    var resultImages = new System.Collections.Generic.Dictionary<string, byte[]>();
+                    foreach (var resultValue in fixture["result_cases"].AsGodotArray())
+                    {
+                        using var resultCase = resultValue.AsGodotDictionary();
+                        var status = view.PresentCommand(new() { ["type"] = "battle.result_progression", ["args"] = new GDictionary { ["key"] = "test.result.progression", ["slot"] = 0, ["character"] = 0, ["before"] = resultCase["before"], ["after"] = resultCase["after"] } });
+                        if (status != Error.Ok) throw new InvalidOperationException("Original Result comparison was rejected: " + status);
+                        var panel = (Control)view.Field.ScreenQuads["test.result.progression"]["control"].AsGodotObject(); var matched = new System.Collections.Generic.HashSet<ulong>(); int textures = 0;
+                        foreach (var child in panel.GetChildren()) if (child is TextureRect) textures++;
+                        if (textures != resultCase["rectangles"].AsGodotArray().Count + resultCase["bars"].AsGodotArray().Count + 13) throw new InvalidOperationException("Result comparison changed the original glyph/bar count.");
+                        foreach (string group in new[] { "rectangles", "bars" }) foreach (var rectangleValue in resultCase[group].AsGodotArray())
+                        {
+                            using var expected = rectangleValue.AsGodotDictionary(); using var position = expected["position"].AsGodotArray(); using var size = expected["size"].AsGodotArray(); string key = expected["texture"].AsString();
+                            Color tint = Colors.White; if (expected.ContainsKey("color")) { using var color = expected["color"].AsGodotArray(); tint = new(color[0].AsSingle(), color[1].AsSingle(), color[2].AsSingle(), color[3].AsSingle()); }
+                            if (!resultImages.TryGetValue(key, out var raster)) { using var image = Image.LoadFromFile(assets.ResolvedAssets[key].AsString()); image.Convert(Image.Format.Rgba8); raster = image.GetData(); resultImages[key] = raster; }
+                            bool found = false;
+                            foreach (var child in panel.GetChildren()) if (child is TextureRect picture && !matched.Contains(picture.GetInstanceId()) && picture.Position == new Vector2(position[0].AsSingle(), position[1].AsSingle()) && picture.Size == new Vector2(size[0].AsSingle(), size[1].AsSingle()) && picture.Modulate.IsEqualApprox(tint) && picture.FlipH == expected.GetValueOrDefault("flip_x", false).AsBool() && picture.FlipV == expected.GetValueOrDefault("flip_y", false).AsBool())
+                            {
+                                using var image = picture.Texture.GetImage(); image.Convert(Image.Format.Rgba8); if (!System.Linq.Enumerable.SequenceEqual(raster, image.GetData())) continue; matched.Add(picture.GetInstanceId()); found = true; break;
+                            }
+                            if (!found) throw new InvalidOperationException($"Result {group} differs from original geometry, glyph, tint or raster at {position}: {key}.");
+                        }
+                    }
+                    view.Field.PresentCommand(new() { ["type"] = "screen.quads.close", ["args"] = new GDictionary { ["key"] = "test.result.progression" } });
+                    GD.Print("XENO_RESULT_COMPARISON_PRESENTATION_PASS cases=12 original_maxima=1 original_stat_segments=1 original_glyphs=1 original_tints=1 shared_canvas=1");
                     GD.Print($"XENO_ENCOUNTER_NAME_PRESENTATION_PASS labels={fixture["name_cases"].AsGodotArray().Count} original_rasters=1 source_position=1 explicit_hide=1 shared_canvas=1");
                     GD.Print("XENO_BATTLE_MENU_PRESENTATION_PASS cases=156 original_glyphs=1 original_layouts=1 dynamic_commands=1 disabled_tints=1 shared_canvas=1");
                 }

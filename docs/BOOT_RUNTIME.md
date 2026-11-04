@@ -1505,3 +1505,15 @@ shares, unsigned wrap, completed flags and early completion. The four live-party
 integration cases exercise natural or early completion without changing actor
 EXP. These explicit stages still await the automatic Result coordinator and
 progression-notice/field-return integration.
+
+`battle.show_result_progression` binds the selected live member's summary
+snapshot and grown entity to the original comparison layout. Its two upper
+comparisons are **HPmax/EPmax**, not Physical/Ether Level: the routines read the
+saved `0x800CDCE8` pair and persistent `+0x4E/+0x52`. Seven saved/updated byte
+stats at `0x800CDD10/0x800CDD28` supply the comparison bars. Native source calls
+verify their quantized widths, positive/negative glyphs, positions, tint and bar
+palette; the shared canvas presents the exported gradients and original glyphs.
+A near-level campaign fixture (`validate_normal_encounter.py --near-level-up`)
+plays an unchanged encounter and checks actual level growth before presentation.
+The summary keeps its original current HP/EP and pre-growth maxima until the
+comparison panel, while its EXP/level counters finish at committed values.

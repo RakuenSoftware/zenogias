@@ -26,6 +26,7 @@ def main():
     parser.add_argument('--party',default='all',help='Live membership/order, or all four Fei/Citan rosters.')
     parser.add_argument('--output',type=Path)
     parser.add_argument('--install-only',action='store_true')
+    parser.add_argument('--near-level-up',action='store_true',help='Start from a legitimate campaign one EXP short of the next levels.')
     parser.add_argument('--reuse',action='store_true',help='Use the already installed package in --output.')
     args=parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='xeno-normal-encounter-') as temporary,XenogearsDisc(args.disc) as disc:
@@ -43,11 +44,19 @@ def main():
         assert program['actions']['battle.enter']['effects'][0]['op']=='bind_roster'
         assert program['world']['party']==[] and not any(record['filled'] for record in program['world']['battle_slots'].values()),'Encounter installation bakes in participants.'
         assert not any(key.startswith('test.') for key in program['actions'])
-        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,battle=args.battle,party=list(party))))
+        campaign={}
+        if args.near_level_up:
+            actors=disc.initial_campaign_state()['character_stats']
+            for character in ('0','2'):
+                for track in ('physical','ether'):
+                    actors[character][track+'_exp']+=actors[character][track+'_exp_remaining']-1
+                    actors[character][track+'_exp_remaining']=1
+            campaign=dict(actors=actors)
+        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,battle=args.battle,party=list(party),campaign=campaign,near_level_up=args.near_level_up)))
         print(f'XENO_NORMAL_PACKAGE_INSTALL_PASS assets={len(assets)} flows={len(program["catalog"])} bytes={sum((folder/record["file"]).stat().st_size for record in assets.values())} seconds={time.monotonic()-start:.3f} original_assets=1 namespaced=1',flush=True)
         if args.install_only:return
         for party in rosters:
-            fixture=folder/('fixture-'+ '-'.join(map(str,party))+'.json');fixture.write_text(json.dumps(dict(assets=assets,battle=args.battle,party=list(party))))
+            fixture=folder/('fixture-'+ '-'.join(map(str,party))+'.json');fixture.write_text(json.dumps(dict(assets=assets,battle=args.battle,party=list(party),campaign=campaign,near_level_up=args.near_level_up)))
             command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
             if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
             command+=['res://tests/validate_normal_encounter.tscn','--','--fixture='+str(fixture.resolve())]
