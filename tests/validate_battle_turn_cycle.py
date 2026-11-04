@@ -96,6 +96,19 @@ def main():
                 cpu.emu_start(0x80083ff4,0x801ff000,count=500);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
                 accepted=bool(cpu.reg_read(UC_MIPS_REG_V0))
                 cases.append(dict(name=f'retail_player_target_{origin}_{destination}_{status:04x}',catalog_id='normal',world=initial,action='battle.target.0',facts=dict(target=3),actions=actions,configuration=program['configuration'],expected=[dict(path=['battle','selected_target'],value=3)] if accepted else [],rejected=not accepted))
+    for cost,button in ((1,0x80),(2,0x10),(3,0x20)):
+        input_world=copy.deepcopy(player);input_world['battle'].update(selected_target=3);input_world['battle']['controls']['enabled']=True
+        cases.append(dict(name=f'raw_button_attack_{cost}',catalog_id='normal',world=input_world,action='battle.start',dispatches=[dict(action='input.buttons',facts=dict(buttons=button))],actions=actions,configuration=program['configuration'],expected=[dict(path=['battle','remaining_ap'],value=3-cost),dict(path=['battle','player_request'],value=1),dict(path=['battle','controls','seen'],value=1)]))
+    input_world=copy.deepcopy(player);input_world['battle'].update(selected_target=3);input_world['battle']['controls']['enabled']=True
+    press=dict(action='input.buttons',facts=dict(buttons=0x80));release=dict(action='input.buttons',facts=dict(buttons=0))
+    for name,dispatches,requests,ap in (
+        ('held_attack_does_not_repeat',[press,dict(action='test.play_current'),press],1,2),
+        ('released_attack_can_repeat',[press,dict(action='test.play_current'),release,press],2,1),
+        ('busy_attack_is_not_buffered',[press,release,press,dict(action='test.play_current')],1,2),
+    ):cases.append(dict(name=name,catalog_id='normal',world=copy.deepcopy(input_world),action='battle.start',dispatches=dispatches,actions=actions,configuration=program['configuration'],expected=[dict(path=['battle','remaining_ap'],value=ap),dict(path=['battle','player_request'],value=requests)]))
+    for buttons,disabled,cost in ((0xa0,0,3),(0x90,0,1),(0x30,0,3),(0x60,0,3),(0xc0,0,0),(0x50,0,0),(0x2020,0,0),(0xa0,0x2000,0),(0x90,0x8000,0)):
+        input_world=copy.deepcopy(player);input_world['battle'].update(selected_target=3);input_world['battle']['controls']['enabled']=True;input_world['battle_slots']['0']['commands_enabled']=disabled
+        cases.append(dict(name=f'raw_button_priority_{buttons:04x}_{disabled:04x}',catalog_id='normal',world=input_world,action='battle.start',dispatches=[dict(action='input.buttons',facts=dict(buttons=buttons))],actions=actions,configuration=program['configuration'],expected=[dict(path=['battle','remaining_ap'],value=3-cost),dict(path=['battle','player_request'],value=int(cost>0))]))
     sequence=BattleRulesCompiler.action_sequence((3,));own=['battle','action_queue']
     queue_world=copy.deepcopy(sequence['initial_world']);queue_world.update(presentation=dict(actor_tick=0),battle_ai=dict(ready_slot=3,ready_program='turn',end_turn_slot=-1,plan_length=2,plan={'0':dict(kind='delay',delay=2),'1':dict(kind='attack',damage_record=3,animation=31,target_mask=1)}));queue_world['battle'].update(phase='enemy',cycle=dict(turn_slot=3,turn_requested=1,turn_completed=0));queue_world['battle']['action_queue'].update(sequence_requested=1,expected_actor='3',expected_program='turn')
     queue_actions={'test.start':dict(),'test.calculate':dict(effects=[dict(op='copy',path=own+['plan_completed'],value_path=own+['plan_requested'])]),'test.played':dict(effects=[dict(op='copy',path=own+['completed'],value_path=own+['requested'])]),'test.tick':dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])]),'test.change_source':dict(effects=[dict(op='set',path=['battle_ai','plan','0','delay'],value=99)])}

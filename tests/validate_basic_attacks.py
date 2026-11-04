@@ -1,9 +1,9 @@
-"""Run installed original Fei/Citan basic drawings, effects and reactions.
+"""Run original on-foot drawings through native WoL rules and rendering.
 
-This fixture isolates audiovisual playback from the unfinished normal turn host.
-HP calculation, approach/return choreography and audio rendering have separate
-checks. The fixed target extent is explicit fixture geometry, not a claim about
-per-frame enemy bounds.
+Default cases isolate clips. --prepared exercises ordered damage results;
+--choreography adds original approach/return routes; --commit exercises native
+AP ownership, and --controls enters through keyboard/controller input events.
+These checks do not stand in for campaign encounter/menu integration.
 """
 import copy
 import json
@@ -23,6 +23,7 @@ from asset_pipeline.xenogears_disc import XenogearsDisc
 def main():
     root=Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix='xeno-basic-attacks-') as temporary,XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
+        controls='--controls' in sys.argv
         commit='--commit' in sys.argv;prepared='--prepared' in sys.argv;choreography='--choreography' in sys.argv;clips={};movements={}
         movement_mode='--movement' in sys.argv;enemy_alt='--enemy-alt' in sys.argv;enemy_mode='--enemy' in sys.argv or enemy_alt
         folder=Path(temporary);arena=BattleAssetImporter(disc,15,3 if enemy_mode and not enemy_alt else 0);document=arena.export(folder)
@@ -52,13 +53,14 @@ def main():
                         start,goal=(home,approach) if attack in (2,3) else (approach,home)
                         cases[-1].update(start=start,goal=goal)
                         actions[name]['effects'].append(dict(op='set',path=['battle','movement_goal'],value=dict(zip(('x','y','z'),goal))))
+        if controls:assert commit,'--controls requires --commit.'
         if commit:
             assert prepared and choreography and not enemy_mode and not movement_mode
             selected=[]
             for actor in (0,1):
                 for animation,kind,costs in ((0,0,(1,1,1)),(0,4,(1,2)),(4,0,(2,1)),(6,0,(3,))):
                     case=copy.deepcopy(next(case for case in cases if (case['actor'],case['animation'],case['kind'])==(actor,animation,kind)))
-                    case.update(commit=True,costs=costs);selected.append(case)
+                    case.update(commit=True,controls=controls,costs=costs);selected.append(case)
             cases=selected
         if '--voices' in sys.argv:
             assert enemy_mode and {'sound/battle.sprite.82','sound/battle.sprite.84'} <= {request[2] for request in effects.audio_requests}
@@ -129,6 +131,7 @@ def main():
                 if commit:
                     changes += [dict(op='set',path=['battle_slots',str(target),'hp'],value=1000),dict(op='set',path=['battle_slots',str(target),'max_hp'],value=1000)]
                     changes += [dict(op='set',path=['battle',key],value=value) for key,value in dict(phase='player',active_slot=actor,remaining_ap=3,chain=0,player_request=0,player_started=0,player_finished=0,formation_committed=False).items()]
+                    changes += [dict(op='set',path=['battle','controls'],value=dict(enabled=controls,seen=0)),dict(op='set',path=['input'],value=dict(buttons=0,pressed=0,serial=0))]
                     changes += [dict(op='set',path=['battle','cycle','turn_requested'],value=1),dict(op='set',path=['battle','cycle','turn_completed'],value=0)]
                     program['actions'][case['action']]=dict(effects=changes);case['prepared']=True
                     continue
@@ -154,9 +157,10 @@ def main():
         program_path=folder/'playback.json';program_path.write_text(json.dumps(program,separators=(',',':')));assets['battle.15.0.cinematic']=dict(file=program_path.name)
         print(f'XENO_BASIC_ATTACK_CATALOG bytes={program_path.stat().st_size} flows={len(program["catalog"])} pooled={len(effects.actors)}',flush=True)
         assert program_path.stat().st_size<24*1024*1024,'Basic attack catalog exceeds the bounded playback fixture budget.'
-        limit=next((int(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--limit=')),len(cases));repeats=next((int(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--repeat=')),1)
-        assert 1<=limit<=len(cases) and 1<=repeats<=100
-        selected=[] if '--idle' in sys.argv or '--events-idle' in sys.argv else cases[:limit]*repeats
+        offset=next((int(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--offset=')),0)
+        limit=next((int(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--limit=')),len(cases)-offset);repeats=next((int(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--repeat=')),1)
+        assert 0<=offset<len(cases) and 1<=limit<=len(cases)-offset and 1<=repeats<=100
+        selected=[] if '--idle' in sys.argv or '--events-idle' in sys.argv else cases[offset:offset+limit]*repeats
         fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,cases=selected,movement=movement_mode,choreography=choreography,idle='--idle' in sys.argv or '--events-idle' in sys.argv,events_idle='--events-idle' in sys.argv,live_extents='--live-extents' in sys.argv,effect_state=symbols.get('_pool','_pool'),pooled=len(effects.actors),source_actors=source_actors)))
         command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
         if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')

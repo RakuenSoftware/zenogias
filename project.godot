@@ -36,9 +36,38 @@ common/physics_interpolation=true
 common/enable_object_picking=false
 
 [input]
+ui_accept={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"keycode":4194309), Object(InputEventKey,"keycode":4194310), Object(InputEventKey,"keycode":32), Object(InputEventJoypadButton,"button_index":0)]
+}
+ui_cancel={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"keycode":4194305), Object(InputEventJoypadButton,"button_index":1)]
+}
+ui_up={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"keycode":4194320), Object(InputEventJoypadButton,"button_index":11), Object(InputEventJoypadMotion,"axis":1,"axis_value":-1.0)]
+}
+ui_down={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"keycode":4194322), Object(InputEventJoypadButton,"button_index":12), Object(InputEventJoypadMotion,"axis":1,"axis_value":1.0)]
+}
+ui_left={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"keycode":4194319), Object(InputEventJoypadButton,"button_index":13), Object(InputEventJoypadMotion,"axis":0,"axis_value":-1.0)]
+}
+ui_right={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"keycode":4194321), Object(InputEventJoypadButton,"button_index":14), Object(InputEventJoypadMotion,"axis":0,"axis_value":1.0)]
+}
 field_jump={
 "deadzone": 0.5,
 "events": [Object(InputEventKey,"physical_keycode":88), Object(InputEventJoypadButton,"button_index":2)]
+}
+
+battle_medium={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"physical_keycode":89), Object(InputEventJoypadButton,"button_index":3)]
 }
 
 [dotnet]

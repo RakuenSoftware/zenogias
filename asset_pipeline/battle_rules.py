@@ -11,10 +11,11 @@ class BattleRulesCompiler:
     def from_disc(cls,disc,field,battle,*,party=()):
         """Link converted encounter decisions and implemented damage rules.
 
-        The package seeds the on-foot roster and formation records. The host
-        supplies current campaign stats and owns phase progression. This
-        catalogue remains gated from campaign entry until normal combat's
-        post-hit reactions, action playback and player controls are connected.
+        The package seeds the on-foot roster and formation records; the host
+        supplies current campaign stats. Native flows own turn progression,
+        calculation, AP input and the action queue. Campaign installation
+        remains gated until the menu, death/reward and encounter boundaries
+        are connected to the installed playback library.
         """
         import hashlib
         import struct
@@ -152,10 +153,43 @@ class BattleRulesCompiler:
                 else:tick_updates.append(operation)
             program['actions']['battle.tick']['effects']+=tick_updates
             program['actions']['battle.tick']['when']={'all':frame_guards+scale_guards}
+            controls=cls.player_attack_input(program['actions'],range(len(party)))
+            program['catalog']+=controls['catalog'];program['initial_world']['battle'].update(controls['initial_world']['battle']);program['initial_world']['input']=controls['initial_world']['input'];program['actions'].update(controls['actions'])
 
 
         program['source'].update(attack_data_sha256=hashlib.sha256(data).hexdigest(),drain_attacks=drains,physical_attacks=physicals,player_attack_data_sha256=player_hashes,pending_damage_kinds=sorted(pending),pending_post_attack_rules=False,pending_reaction_and_end_turn_host=True)
         return program
+
+    @staticmethod
+    def player_attack_input(actions,party):
+        """Bind edge-triggered source buttons to the owning AP capabilities.
+
+        The encounter linker enables this after target selection is connected.
+        Input arriving during playback is consumed, never buffered into the
+        next available AP. Rendering and rules use the same native world.
+        """
+        from copy import deepcopy
+        own=['battle','controls'];buttons=['input','pressed'];nodes={}
+        nodes['input']=dict(transitions=[dict(automatic=True,when=dict(path=['input','serial'],op='gt',value_path=own+['seen']),effects=[dict(op='copy',path=own+['seen'],value_path=['input','serial'])],to='select')])
+        transitions=[]
+        for slot in party:
+            for cost,button in ((3,0x20),(1,0x80),(2,0x10)):
+                capability=deepcopy(actions[f'battle.attack.{slot}.{cost}'])
+                # The target already selected by battle.target belongs to the
+                # battle world, not to the raw input adapter's facts packet.
+                pending=[capability]
+                while pending:
+                    item=pending.pop()
+                    if isinstance(item,dict):
+                        if item.get('scope')=='facts' and item.get('path')==['target']:item.pop('scope');item['path']=['battle','selected_target']
+                        if item.get('scope')=='facts' and item.get('value_path')==['target']:item.pop('scope');item['value_path']=['battle','selected_target']
+                        pending.extend(item.values())
+                    elif isinstance(item,list):pending.extend(item)
+                transitions.append(dict(automatic=True,when={'all':[dict(path=own+['enabled'],value=True),dict(path=buttons,op='mask',value=button),{'not':dict(path=buttons,op='mask',value={3:0xf000,1:0xf060,2:0xf0e0}[cost])},capability['when']]},effects=capability['effects'],to='input'))
+        transitions.append(dict(automatic=True,to='input'));nodes['select']=dict(transitions=transitions)
+        flow=dict(id='battle.player_attack_input',auto_start=True,journal_transitions=False,when=dict(path=own+['enabled'],value=True),entry='input',nodes=nodes)
+        effects=[dict(op='copy',path=buttons,value_path=['input','buttons']),dict(op='math',path=buttons,operator='bit_xor',value=65535,bits=16,signed=False),dict(op='copy',path=['input','buttons'],scope='facts',value_path=['buttons'],bits=16,signed=False),dict(op='math',path=buttons,operator='bit_and',value_path=['input','buttons'],bits=16,signed=False),dict(op='add',path=['input','serial'],value=1)]
+        return dict(catalog=[flow],initial_world=dict(battle=dict(controls=dict(enabled=False,seen=0)),input=dict(buttons=0,pressed=0,serial=0)),actions={'input.buttons':dict(when={'all':[dict(scope='facts',path=['buttons'],op='gte',value=0),dict(scope='facts',path=['buttons'],op='lte',value=65535)]},effects=effects)})
 
     @staticmethod
     def turn_cycle(party, enemies, *, end_turn_slots=()):

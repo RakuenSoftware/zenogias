@@ -1192,12 +1192,12 @@ boundaries, including rejection while another queue sequence is pending.
 The `--commit` rendering check invokes the real target/attack capabilities for
 Fei and Citan using the three-AP sequences 1+1+1, 1+2, 2+1 and3. All eight cases
 pass original waypoints, AP sequencing, prepared destinations, unchanged
-calculated results, updated return homes and attack cleanup headlessly. The
-isolated GPU run also finishes these assertions and captures the original
-arena, but currently times out during rendered-scene retirement; it is not a
-clean rendering-test pass. This verifies capability
-integration; the player-facing battle menu and campaign encounter entry remain
-pending.
+calculated results, updated return homes and attack cleanup. The full isolated
+GPU run also passes through keyboard/controller input and retires the rendered
+scene without tracing. An earlier post-assertion retirement timeout has not
+recurred in the traced and subsequent untraced runs; no teardown code change
+was made. This verifies capability integration; the player-facing battle menu
+and campaign encounter entry remain pending.
 
 ```sh
 .venv/bin/python tests/validate_basic_attacks.py /path/to/disc1.bin --live-extents --prepared --choreography --commit
@@ -1209,3 +1209,22 @@ selectable and is resolved by hit calculation. The turn-cycle check compares
 96 status/row combinations directly against retail code at `80083ff4`.
 Individual AP attacks also respect their command-disable bits; rejected
 commands leave caller state unchanged.
+
+The normal-battle input compiler binds new presses of Square, Triangle and
+Circle to the existing 1/2/3 AP capabilities after target selection. Held
+buttons cannot spend AP repeatedly, and presses during playback are consumed
+rather than buffered. Simultaneous buttons follow the source priority,
+including disabled attacks and direction/cancel precedence. The turn-cycle
+check includes these boundaries. Battle startup preserves the installed input
+capability and its state instead of replacing it with a button-copy action.
+Triangle has a `battle_medium` binding (keyboard Y, controller top button);
+the existing Square binding remains keyboard X/controller left button.
+Confirm/cancel and directions explicitly include controller bindings alongside
+their keyboard bindings; direction input accepts the D-pad and left stick.
+The installed Godot defaults otherwise provide keyboard-only confirm input.
+
+`--commit --controls` exercises the application input adapter using keyboard
+and controller events instead of calling AP capabilities directly. `--offset=N`
+selects a starting playback case alongside `--limit=N`. This does not yet
+provide the campaign's command menu or target-selection UI; installation keeps
+the normal input owner disabled until those are linked.

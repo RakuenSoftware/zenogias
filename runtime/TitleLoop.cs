@@ -98,10 +98,10 @@ public partial class TitleLoop : Node
         var program = parsed.AsGodotDictionary(); var world = program["world"].AsGodotDictionary().Duplicate(true);
         if (BattleRequest.Count > 0)
         {
-            world["vars"] = FieldWorld.GetValueOrDefault("vars", new GDictionary()).AsGodotDictionary().Duplicate(true); world["input"] = new GDictionary { ["buttons"] = 0 }; var entities = new GDictionary(); world["entities"] = entities;
+            world["vars"] = FieldWorld.GetValueOrDefault("vars", new GDictionary()).AsGodotDictionary().Duplicate(true); if (!world.ContainsKey("input")) world["input"] = new GDictionary { ["buttons"] = 0 }; var entities = new GDictionary(); world["entities"] = entities;
             foreach (var actor in world["gear_positions"].AsGodotDictionary().Keys) entities[actor] = new GDictionary { ["enabled"] = false };
             foreach (var character in view.Document.GetValueOrDefault("characters", new GArray()).AsGodotArray()) entities[character.AsGodotDictionary()["id"].AsInt32().ToString()] = new GDictionary { ["enabled"] = true };
-            program["actions"].AsGodotDictionary()["input.buttons"] = Json.ParseString("""{"effects":[{"op":"copy","path":["input","buttons"],"scope":"facts","value_path":["buttons"]}]}""");
+            if (!program["actions"].AsGodotDictionary().ContainsKey("input.buttons")) program["actions"].AsGodotDictionary()["input.buttons"] = Json.ParseString("""{"effects":[{"op":"copy","path":["input","buttons"],"scope":"facts","value_path":["buttons"]}]}""");
         }
         Runtime = new WorldEventRuntime(program["catalog"].AsGodotArray(), program["actions"].AsGodotDictionary(), new(), 6, program.GetValueOrDefault("configuration", new GDictionary()).AsGodotDictionary());
         var owner = Runtime;
@@ -223,7 +223,7 @@ public partial class TitleLoop : Node
             using var inputWorldValue = State["world"]; using var world = inputWorldValue.AsGodotDictionary(); int previous = world["input"].AsGodotDictionary()["buttons"].AsInt32();
             foreach (int edge in FieldInputEdges) { if (edge != previous) operations.Add(new GDictionary { ["action"] = "input.buttons", ["facts"] = new GDictionary { ["buttons"] = edge } }); previous = edge; }
             FieldInputEdges.Clear();
-            int buttons = (Input.IsActionPressed("ui_accept") ? 0x20 : 0) | (Input.IsActionPressed("ui_cancel") ? 0x40 : 0) | (Input.IsActionPressed("field_jump") ? 0x80 : 0) | (Input.IsActionPressed("ui_up") ? 0x1000 : 0) | (Input.IsActionPressed("ui_right") ? 0x2000 : 0) | (Input.IsActionPressed("ui_down") ? 0x4000 : 0) | (Input.IsActionPressed("ui_left") ? 0x8000 : 0); if (previous != buttons) operations.Add(new GDictionary { ["action"] = "input.buttons", ["facts"] = new GDictionary { ["buttons"] = buttons } });
+            int buttons = (Input.IsActionPressed("ui_accept") ? 0x20 : 0) | (Input.IsActionPressed("ui_cancel") ? 0x40 : 0) | (Input.IsActionPressed("field_jump") ? 0x80 : 0) | (BattleRequest.Count > 0 && Input.IsActionPressed("battle_medium") ? 0x10 : 0) | (Input.IsActionPressed("ui_up") ? 0x1000 : 0) | (Input.IsActionPressed("ui_right") ? 0x2000 : 0) | (Input.IsActionPressed("ui_down") ? 0x4000 : 0) | (Input.IsActionPressed("ui_left") ? 0x8000 : 0); if (previous != buttons) operations.Add(new GDictionary { ["action"] = "input.buttons", ["facts"] = new GDictionary { ["buttons"] = buttons } });
             foreach (var pair in FieldInteractions)
             {
                 var interaction = pair.Value.AsGodotDictionary(); var request = world.GetValueOrDefault("requests", new GDictionary()).AsGodotDictionary().GetValueOrDefault(pair.Key, new GDictionary()).AsGodotDictionary();
@@ -248,11 +248,13 @@ public partial class TitleLoop : Node
     }
     public override void _Input(InputEvent @event)
     {
-        if (Failure != "" || !@event.IsAction("ui_accept") || State.Count == 0) return;
-        if (BackgroundEvents && FieldId >= 0) { int held = FieldInputEdges.Count > 0 ? FieldInputEdges[^1] : State["world"].AsGodotDictionary()["input"].AsGodotDictionary()["buttons"].AsInt32(); FieldInputEdges.Add(@event.IsPressed() ? held | 0x20 : held & ~0x20); return; }
-        var result = Runtime!.Dispatch(State, "input.buttons", new() { ["buttons"] = @event.IsPressed() ? 0x20 : 0 });
+        int button = @event.IsAction("ui_accept") ? 0x20 : BattleRequest.Count == 0 ? 0 : @event.IsAction("ui_cancel") ? 0x40 : @event.IsAction("field_jump") ? 0x80 : @event.IsAction("battle_medium") ? 0x10 : @event.IsAction("ui_up") ? 0x1000 : @event.IsAction("ui_right") ? 0x2000 : @event.IsAction("ui_down") ? 0x4000 : @event.IsAction("ui_left") ? 0x8000 : 0;
+        if (Failure != "" || button == 0 || State.Count == 0) return;
+        int held = FieldInputEdges.Count > 0 ? FieldInputEdges[^1] : State["world"].AsGodotDictionary()["input"].AsGodotDictionary()["buttons"].AsInt32();
+        if (BackgroundEvents && FieldId >= 0) { FieldInputEdges.Add(@event.IsPressed() ? held | button : held & ~button); return; }
+        using var result = Runtime!.Dispatch(State, "input.buttons", new() { ["buttons"] = @event.IsPressed() ? held | button : held & ~button });
         if (!result["ok"].AsBool()) { Failure = result["error"].AsString(); GD.PushError(Failure); return; }
-        State = Runtime!.CurrentState!;
+        var previousState = State; State = Runtime!.CurrentState!; previousState.Dispose();
         if (FieldId < 0 && !Paused && ActiveMovie.Count == 0 && @event.IsPressed() && MenuCommand().Count == 0) { TitleConfirmConsumed = true; GetViewport().SetInputAsHandled(); }
         else if (TitleConfirmConsumed) { GetViewport().SetInputAsHandled(); if (!@event.IsPressed()) TitleConfirmConsumed = false; }
     }

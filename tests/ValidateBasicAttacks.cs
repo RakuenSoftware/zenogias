@@ -88,8 +88,23 @@ public partial class ValidateBasicAttacks : Node
                         if (readyBattle["phase"].AsString() == "player" && readyQueue["sequence_completed"].AsInt32() == readyQueue["sequence_requested"].AsInt32() && readyBattle["player_finished"].AsInt32() == readyBattle["player_request"].AsInt32())
                         {
                             int cost = test["costs"].AsGodotArray()[nextCost].AsInt32();
-                            using var attack = loop.Runtime.Dispatch(loop.State, $"battle.attack.{attacker}.{cost}", new GDictionary { ["target"] = int.Parse(target) });
-                            if (!attack["ok"].AsBool()) throw new InvalidOperationException(attack["error"].AsString()); var old = loop.State; loop.State = loop.Runtime.CurrentState!; old.Dispose(); loop.PresentCommands();
+                            bool controls = test.GetValueOrDefault("controls", false).AsBool();
+                            if (controls)
+                            {
+                                using InputEvent input = attacker == "0"
+                                    ? new InputEventKey { Keycode = cost == 1 ? Key.X : cost == 2 ? Key.Y : Key.Enter, PhysicalKeycode = cost == 1 ? Key.X : cost == 2 ? Key.Y : Key.Enter, Pressed = false }
+                                    : new InputEventJoypadButton { ButtonIndex = cost == 1 ? JoyButton.X : cost == 2 ? JoyButton.Y : JoyButton.A, Pressed = false };
+                                string binding = cost == 1 ? "field_jump" : cost == 2 ? "battle_medium" : "ui_accept";
+                                if (!input.IsAction(binding)) throw new InvalidOperationException($"Hardware event {input.AsText()} does not match {binding}: {string.Join(",", InputMap.ActionGetEvents(binding))}.");
+                                loop._Input(input); input.Set("pressed", true); loop._Input(input);
+                                if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                            }
+                            else
+                            {
+                                using var attack = loop.Runtime.Dispatch(loop.State, $"battle.attack.{attacker}.{cost}", new GDictionary { ["target"] = int.Parse(target) });
+                                if (!attack["ok"].AsBool()) throw new InvalidOperationException(attack["error"].AsString()); var old = loop.State; loop.State = loop.Runtime.CurrentState!; old.Dispose();
+                            }
+                            loop.PresentCommands();
                             using var attackWorld = loop.State["world"].AsGodotDictionary(); using var attackBattle = attackWorld["battle"].AsGodotDictionary(); using var attackQueue = attackBattle["action_queue"].AsGodotDictionary(); using var packets = attackQueue["actions"].AsGodotDictionary();
                             foreach (var packetValue in packets.Values)
                             {
@@ -100,7 +115,7 @@ public partial class ValidateBasicAttacks : Node
                             }
                             using var home = attackWorld["battle_slots"].AsGodotDictionary()[attacker].AsGodotDictionary()["home"].AsGodotDictionary(); returnHome = new(home["x"].AsSingle(), home["z"].AsSingle());
                             using var goal = attackBattle["movement_goal"].AsGodotDictionary(); string pose = test["attack_pose"].AsString();
-                            if (!view.Field.ActorMotion.TryGetValue(pose, out var motion) || !motion.ContainsKey("destination") || !motion["destination"].AsVector3().IsEqualApprox(new(goal["x"].AsSingle(), goal["y"].AsSingle(), goal["z"].AsSingle()))) throw new InvalidOperationException("Player commit reset its prepared destination.");
+                            if (!view.Field.ActorMotion.TryGetValue(pose, out var motion) || !motion.ContainsKey("destination") || !motion["destination"].AsVector3().IsEqualApprox(new(goal["x"].AsSingle(), goal["y"].AsSingle(), goal["z"].AsSingle()))) throw new InvalidOperationException($"Player commit reset its prepared destination: controls={controls} cost={cost} request={attackBattle["player_request"]} phase={attackBattle["phase"]} queue={Json.Stringify(attackQueue)} goal={Json.Stringify(goal)}.");
                             capturedAttacks.Add(nextCost++);
                         }
                     }
