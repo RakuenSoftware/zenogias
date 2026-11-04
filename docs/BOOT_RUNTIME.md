@@ -1668,13 +1668,17 @@ candidate predicate at `0x80084108`. Revival mode admits visible occupied slots
 including living candidates. Normal mode checks the appropriate character/Gear
 `0xC001` mask without basic-attack formation reach restrictions.
 
-`item_effect` translates recovery, physical/mental cures and revival from the
-first fourteen battle consumables. It preserves the original HP-item boost and
-result conversion, early recovery return, whole-word status clears, revival HP
+`item_effect` translates recovery, physical/mental cures, revival, timed
+stat/elemental buffs, protection masks and status-bank clearing. It preserves
+the original HP-item boost and result conversion, early recovery return, whole-word status clears, revival HP
 fraction and Citan’s ten restored technique-target modes. Resource packets feed
 the existing native damage application with the original base-stat item override.
-The caller supplies the mutable battle-local ability-target table. Timed and
-special effect families still fail conversion until their handlers are supplied.
+The caller supplies the mutable battle-local ability-target table. Timed
+effects also require the live caster and calculation-context target. They
+compose the owning duration graph, preserve passive elemental-family protection
+and publish the source status-message ID. Clearing an active status bank leaves
+its passive mask and timer bytes intact. Unconverted special effect families
+still fail conversion.
 
 `item_consumption` waits for calculation completion and decrements the canonical
 inventory once per request. Its compact menu view never owns a second quantity
@@ -1693,7 +1697,7 @@ existing result bits, calculation barriers, integer/float item IDs and repeated
 native ticks. The save/load fixture now uses real consumable ID1 (Aquasol);
 ID0 is the empty item record.
 
-These rule graphs are not yet linked as a playable Item command. Timed/special
+These rule graphs are not yet linked as a playable Item command. Remaining special
 items, complete selection/target UI, turn coordination and original item-effect
 playback remain required before enabling normal campaign encounters.
 

@@ -10,9 +10,17 @@ class BattleRulesTests(unittest.TestCase):
         record=bytearray(16);struct.pack_into('<H',record,10,0x8000)
         for data,target,identifier in ((record[:15],0,1),(record,11,1),(record,0,0),(record,0,48)):
             with self.subTest(target=target,item=identifier,length=len(data)),self.assertRaises(ValueError):BattleRulesCompiler.item_effect(data,target,identifier)
-        for flags in (0,0x400,0x101,0x1002):
+        for flags in (0,0x40,0x80,0x101,0x1002):
             struct.pack_into('<H',record,10,flags)
             with self.subTest(flags=flags),self.assertRaises(ValueError):BattleRulesCompiler.item_effect(record,0,1)
+
+    def test_timed_items_require_valid_source_context(self):
+        import struct
+        record=bytearray(16);struct.pack_into('<HH',record,10,0x400,0x4000)
+        for arguments in ({},{'attacker':-1},{'attacker':11},{'attacker':0,'modifier_target':11}):
+            with self.subTest(arguments=arguments),self.assertRaises(ValueError):BattleRulesCompiler.item_effect(record,0,19,**arguments)
+        record[8]=6;struct.pack_into('<H',record,10,8)
+        with self.assertRaises(ValueError):BattleRulesCompiler.item_effect(record,0,25)
 
     def test_unknown_drain_selectors_and_truncated_records_fail_conversion(self):
         base=bytearray(40);base[0x16]=3

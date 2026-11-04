@@ -1288,7 +1288,7 @@ class BattleRulesCompiler:
                     damage={str(i):dict(type=-1,amount=0) for i in range(11)},hp_changed={str(i):0 for i in range(11)})))
 
     @staticmethod
-    def status_duration(attacker,target,group,mask,duration,*,modifier_target=None):
+    def status_duration(attacker,target,group,mask,duration,*,modifier_target=None,state_path=('battle','status_duration')):
         """Retail 800995a0, including low-byte truncation between modifiers.
 
         The calculation-context target supplies tier modifiers; the recipient
@@ -1302,7 +1302,7 @@ class BattleRulesCompiler:
         if group==9:
             if mask in (0x1000,0x2000,0x4000,0x8000):index=12
             elif mask in (0x100,0x200,0x400,0x800):index=13
-        own=['battle','status_duration'];actor=['battle_slots',str(target)];value=own+['value'];nodes={}
+        own=list(state_path);actor=['battle_slots',str(target)];value=own+['value'];nodes={}
         if index is None:nodes['start']=dict(transitions=[dict(automatic=True,end='complete')])
         else:
             nodes['start']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=value,value=duration)],to='caster')])
@@ -1380,21 +1380,26 @@ class BattleRulesCompiler:
         return dict(catalog=[flow],initial_world=dict(battle=dict(items=dict(consume_requested=0,consume_running=0,consume_completed=0,consume_failed=False,quantity=0,inventory_slot=-1))))
 
     @staticmethod
-    def item_effect(record,target,item_id):
-        """Compile the retail recovery/cure/revival calculator, 80098d2c.
+    def item_effect(record,target,item_id,*,attacker=None,modifier_target=None):
+        """Compile retail recovery/cure/revival and timed buffs, 80098d2c.
 
         This is one target's calculation, before resource application or item
         consumption. The caller owns the target batch, packet initialization,
         base-resource override, inventory transaction and presentation. Mutable
         technique target modes have one battle-local table shared with Chi.
-        Unsupported descriptor families fail installation rather than becoming
-        no-effect items. Their timed/special handlers are separate work.
+        Timed buffs require the source caster and calculation-context target.
+        Unsupported special descriptors fail installation rather than becoming
+        no-effect items.
         """
         import hashlib
         import struct
         if len(record)!=16 or not 0<=target<11 or not 1<=item_id<48:raise ValueError('Invalid battle consumable record or target.')
-        flags=struct.unpack_from('<H',record,10)[0];factor=record[8]
-        if not flags or (not flags&0xc000 and flags&~0x3100):raise ValueError('Unconverted timed/special battle consumable effect.')
+        flags=struct.unpack_from('<H',record,10)[0];factor=record[8];mask=struct.unpack_from('<H',record,12)[0]
+        if not flags or (not flags&0xc000 and flags&~0x3f38):raise ValueError('Unconverted special battle consumable effect.')
+        if not flags&0xc000 and flags&8 and factor not in range(6):raise ValueError('Unverified consumable status-bank selector.')
+        timed=not flags&0xc000 and bool(flags&0xe00)
+        if modifier_target is None:modifier_target=target
+        if timed and (not isinstance(attacker,int) or not 0<=attacker<11 or not isinstance(modifier_target,int) or not 0<=modifier_target<11):raise ValueError('Timed consumables require source caster and context target slots.')
         own=['battle','items'];actor=['battle_slots',str(target)];damage=['battle','damage',str(target)];nodes={}
         if flags&0xc000:
             following='mp' if flags&0x4000 else 'done'
@@ -1415,9 +1420,50 @@ class BattleRulesCompiler:
                 nodes['revive']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=actor+[name],value=0) for name in ('status7c','status80','status84','status88','status8c')]+[
                     dict(op='copy',path=own+['revive_hp'],value_path=actor+['max_hp']),dict(op='math',path=own+['revive_hp'],operator='mul',value=factor,bits=32,signed=True),dict(op='math',path=own+['revive_hp'],operator='div',value=10,bits=32,signed=True),dict(op='copy',path=actor+['hp'],value_path=own+['revive_hp'],bits=16,signed=False),dict(op='math',path=own+['result_mask'],operator='set_bit',value=target,bits=16,signed=False),
                 ],to='done')])
+            if timed:
+                # Compose the owning duration graph directly into this serial
+                # calculation; no runtime Item interpreter or duplicate rule.
+                for label in ('cure','revive'):
+                    if label in nodes:
+                        for edge in nodes[label]['transitions']:
+                            if edge.get('to')=='done':edge['to']='buff.5'
+                for order,(group,flag,status) in enumerate(((5,0x800,'status84'),(7,0x400,'status88'),(9,0x200,'status8c'))):
+                    prefix=f'buff.{group}';following=f'buff.{(7,9)[order]}' if order<2 else 'done'
+                    if not flags&flag:
+                        nodes[prefix]=dict(transitions=[dict(automatic=True,to=following)]);continue
+                    nodes[prefix]=dict(transitions=[dict(automatic=True,effects=[dict(op='math',path=actor+[status],operator='bit_or',value=mask,bits=16,signed=False)],to=prefix+'.high' if group==9 else prefix+'.duration.start')])
+                    if group==9:
+                        for family,label,next_family in ((0xf000,'high',prefix+'.mid'),(0xf00,'mid',following)):
+                            eligible={'not':dict(path=actor+['status8e'],op='mask',value=family)}
+                            effects=[dict(op='math',path=actor+[status],operator='bit_and',value=65535^family,bits=16,signed=False),dict(op='math',path=actor+[status],operator='bit_or',value=mask,bits=16,signed=False)]
+                            nodes[prefix+'.'+label]=dict(transitions=([dict(automatic=True,when=eligible,effects=effects,to=prefix+'.'+label+'.duration.start')] if mask&family else [])+[dict(automatic=True,to=next_family)])
+                    for suffix,next_node in ((('high',prefix+'.mid'),('mid',following)) if group==9 else (('',following),)):
+                        duration_prefix=prefix+('.'+suffix if suffix else '')+'.duration.'
+                        variant=BattleRulesCompiler.status_duration(attacker,target,group,mask,5,modifier_target=modifier_target,state_path=own+['duration'])
+                        message={5:{0x8000:14,0x4000:15,0x2000:16,0x1000:17,0x800:18,0x1800:19},7:{0x8000:21,0x4000:22,0x1000:24,2:25,8:25,1:26,4:26},9:{0x8000:27,0x4000:28,0x2000:29,0x1000:30,0x400:31,0x800:32,0x100:33,0x200:34}}[group].get(mask)
+                        for key,node in variant['nodes'].items():
+                            for edge in node['transitions']:
+                                if 'to' in edge:edge['to']=duration_prefix+edge['to']
+                                if 'end' in edge:
+                                    del edge['end'];edge['to']=next_node
+                                    if message is not None:edge.setdefault('effects',[]).append(dict(op='set',path=own+['message'],value=message))
+                            nodes[duration_prefix+key]=node
+        if not flags&0xc000 and flags&0x38:
+            # Source 80099130..8009920c applies these after timed buffs.
+            for node in nodes.values():
+                for edge in node['transitions']:
+                    if edge.get('to')=='done':edge['to']='protection'
+            effects=[]
+            if flags&0x20:effects.append(dict(op='math',path=actor+['status7e'],operator='bit_or',value=0x3f7c,bits=16,signed=False))
+            if flags&0x10:effects.append(dict(op='math',path=actor+['status7e'],operator='bit_or',value=0xfffe,bits=16,signed=False))
+            if flags&8:
+                effects.append(dict(op='set',path=actor+[f'status{0x84+factor*2:x}'],value=0))
+                if factor in (0,2,4):effects.append(dict(op='set',path=own+['message'],value=0x35+factor//2))
+            nodes['protection']=dict(transitions=[dict(automatic=True,effects=effects,to='done')])
         nodes['done']=dict(transitions=[dict(automatic=True,end='complete')])
-        return dict(id=f'battle.item.effect.{item_id}.{target}',auto_start=True,repeatable=True,journal_transitions=False,
-            when={'all':[dict(path=own+['requested'],op='gt',value_path=own+['completed']),dict(path=own+['item'],value=item_id),dict(path=own+['target'],value=target)]},entry='start',
+        return dict(id=f'battle.item.effect.{item_id}.{target}'+(f'.{attacker}.{modifier_target}' if timed else ''),auto_start=True,repeatable=True,journal_transitions=False,
+            when={'all':[dict(path=own+['requested'],op='gt',value_path=own+['completed']),dict(path=own+['item'],value=item_id),dict(path=own+['target'],value=target)]+([dict(path=own+['attacker'],value=attacker),dict(path=own+['modifier_target'],value=modifier_target)] if timed else [])},entry='start',
+            enter=[dict(op='set',path=own+['duration'],value=dict(value=0,tiers=0))] if timed else [],
             on_end=[dict(op='copy',path=own+['completed'],value_path=own+['requested'])],nodes=nodes,
             source=dict(handler=0x80098d2c,record_sha256=hashlib.sha256(record).hexdigest(),flags=flags))
 
