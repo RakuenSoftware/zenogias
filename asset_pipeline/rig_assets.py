@@ -89,8 +89,8 @@ class RigAssetImporter(FieldAssetImporter):
         self.native = dict(asset=dict(version='2.0'),scene=0,scenes=[dict(nodes=[0])],nodes=[],meshes=[],materials=[],textures=[],images=[],samplers=[dict(magFilter=9728,minFilter=9987,wrapS=10497,wrapT=10497)],buffers=[],bufferViews=[],accessors=[])
         self.binary = bytearray()
 
-    def load_textures(self):
-        data = self.data1[0]
+    def load_textures(self, data=None):
+        data = self.data1[0] if data is None else data
         count = struct.unpack_from('<I',data)[0]
         offset = 4+count*4
         for _ in range(count):
@@ -103,9 +103,9 @@ class RigAssetImporter(FieldAssetImporter):
             offset += 16+width*height*2
         self.texture_words = np.asarray(self.vram,dtype=np.uint16).reshape(512,1024)
 
-    def texture(self,status,clut):
+    def texture(self,status,clut,rect=None):
         if self.relocate:status,clut = (status&~31)|25,(clut&15)|(252*64)
-        return super().texture(status,clut)
+        return super().texture(status,clut,rect)
 
     def accessor(self,values,kind):
         values = np.asarray(values,dtype='<f4')

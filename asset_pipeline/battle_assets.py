@@ -184,6 +184,48 @@ class BattleAssetImporter(RigAssetImporter):
             assets['character.'+identifier]['source']=dict(enemy_set=enemy_set,enemy=selected,roster_sha256=hashlib.sha256(data).hexdigest(),default_animation=data[8+selected*12+11],animation_ids=None if animation_ids is None else list(animation_ids))
         return assets
 
+    def install_interface(self,destination):
+        """Install the original battle glyph quads and their exact texture crops.
+
+        Glyph IDs include complete words, bars and borders as well as digits.
+        Keep source offsets, UVs and flips for native UI and damage playback.
+        Like arena export this consumes the importer's texture workspace.
+        """
+        from .xenogears_disc import unpack
+        destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
+        banks=self.parts(self.disc.file(self.disc.dirs[12]+1))
+        font,sprites=unpack(banks[0]),unpack(banks[1])
+        count=struct.unpack_from('<I',font)[0]
+        if not 1<=count<=1024 or len(font)<4+2*count or struct.unpack_from('<H',font,4)[0]!=4+2*count:raise ValueError('Invalid battle interface glyph table.')
+        self.vram=[0]*(512*1024);self.textures={};self.load_textures(sprites)
+        glyphs={}
+        for identifier in range(count):
+            offset=struct.unpack_from('<H',font,4+identifier*2)[0]
+            if offset<4+2*count or offset+4>len(font):raise ValueError('Invalid battle interface glyph offset.')
+            polygons,reserved=struct.unpack_from('<2H',font,offset)
+            if polygons>1024 or offset+4+28*polygons>len(font):raise ValueError('Truncated battle interface glyph quads.')
+            quads=[]
+            for index in range(polygons):
+                u,v,width,height,x,y,flags,reserved_poly,depth,cx,cy,tx,ty,flip_x,flip_y=struct.unpack_from('<6h7H2B',font,offset+4+28*index)
+                if depth not in (0,1,2) or cx%16 or flip_x not in (0,1) or flip_y not in (0,1) or width<0 or height<0:raise ValueError('Unsupported battle interface quad.')
+                status=(tx//64&15)|((ty//256&1)<<4)|(depth<<7)
+                clut=(cy<<6)|(cx//16)
+                quad=dict(uv=[u,v],size=[width,height],offset=[x,y],flip_x=bool(flip_x),flip_y=bool(flip_y),flags=flags,reserved=reserved_poly,tpage=[tx,ty],clut=[cx,cy],depth=depth)
+                if width and height:quad['texture']=self.texture(status,clut,(u,v,width,height))
+                quads.append(quad)
+            glyphs[str(identifier)]=dict(quads=quads,reserved=reserved)
+        assets={}
+        for name,image in self.textures.items():
+            filename='battle-ui-'+name+'.png';image.convert('RGBA').save(destination/filename)
+            assets['graphics/battle.ui.'+name]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
+        for glyph in glyphs.values():
+            for quad in glyph['quads']:
+                if 'texture' in quad:quad['texture']='graphics/battle.ui.'+quad['texture']
+        document=dict(schema=1,glyphs=glyphs,source=dict(font_sha256=hashlib.sha256(font).hexdigest(),texture_sha256=hashlib.sha256(sprites).hexdigest()))
+        raw=(json.dumps(document,separators=(',',':'))+'\n').encode();filename='battle-interface.json';(destination/filename).write_bytes(raw)
+        assets['battle.interface']=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=document['source'])
+        return assets
+
     def install(self,destination):
         """Install native arena/rig resources; event playback is a separate layer."""
         if (self.field,self.battle)!=(2,1):raise ValueError('Only the verified opening battle resources are enabled.')
@@ -240,6 +282,7 @@ class BattleAssetImporter(RigAssetImporter):
                 rig = 'battle-weltall' if slot==0 else f'battle-enemy{self.configuration[slot+5]&127}'
                 document['combatants'].append(dict(id=slot,rig=rig,position=[x/64,0,z/64],target=int(program['world']['rig_resources'][str(slot)]['target'])))
                 document['objects'].append(dict(id=slot,model=-1,position=[x/64,0,z/64],sprite=True))
+            assets.update(self.install_interface(destination));document['interface']='battle.interface'
             filename = f'battle-{self.field}-{self.battle}.json'
             raw = (json.dumps(document,separators=(',',':'))+'\n').encode()
             (destination/filename).write_bytes(raw)

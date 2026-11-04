@@ -8,6 +8,15 @@ from asset_pipeline.text import messages
 
 
 class FieldAssetTests(unittest.TestCase):
+    def test_cropped_page_preserves_nibble_origin_at_the_vram_edge(self):
+        importer=FieldAssetImporter.__new__(FieldAssetImporter);importer.textures={};importer.texture_words=np.zeros((512,1024),dtype=np.uint16)
+        importer.texture_words[52,960]=0x2100;importer.texture_words[498,129:131]=[31,31<<5]
+        key=importer.texture(15,(498<<6)|8,(2,52,2,1));image=importer.textures[key].convert('RGBA')
+        self.assertEqual(image.size,(2,1));self.assertEqual([image.getpixel((x,0)) for x in range(image.width)],[(255,0,0,255),(0,255,0,255)])
+        self.assertEqual(importer.texture(15,(498<<6)|8,(2,52,2,1)),key)
+        for rect in ((-1,0,1,1),(0,0,0,1),(255,0,2,1)):
+            with self.assertRaisesRegex(ValueError,'texture rectangle'):importer.texture(15,0,rect)
+
     def test_standalone_model_part_keeps_block_relative_geometry(self):
         raw=bytearray(0x90)
         struct.pack_into('<4H4I',raw,0,0,3,1,1,0x38,0x38,0x58,0x70)

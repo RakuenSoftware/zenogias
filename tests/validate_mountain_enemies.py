@@ -16,6 +16,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='xeno-enemy-sprites-') as temporary:
         folder=Path(temporary);assets={}
         with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
+            assets.update(BattleAssetImporter(disc,15,0).install_interface(folder))
             for encounter in (0,3):assets.update(BattleAssetImporter(disc,15,encounter).install_enemy_sprites(folder,(0,1)))
             if os.environ.get('XENO_ARENA_TEST')=='1':
                 document=BattleAssetImporter(disc,15,5).export(folder)

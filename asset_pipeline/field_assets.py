@@ -155,16 +155,18 @@ class FieldAssetImporter:
                 offset += (width * h * 2 + 2047) & ~2047
         self.texture_words = np.asarray(self.vram, dtype=np.uint16).reshape(512, 1024)
 
-    def texture(self, status, clut):
-        key = f'texture-{status:04x}-{clut:04x}'
+    def texture(self, status, clut, rect=None):
+        if rect is not None and (len(rect)!=4 or any(not isinstance(value,int) for value in rect) or min(rect[:2])<0 or min(rect[2:])<1 or rect[0]+rect[2]>256 or rect[1]+rect[3]>256):raise ValueError('Invalid source texture rectangle.')
+        u,v,width,height=rect if rect is not None else (0,0,256,256)
+        key = f'texture-{status:04x}-{clut:04x}'+(''.join(f'-{value}' for value in rect) if rect is not None else '')
         if key in self.textures:
             return key
         tx, ty, depth = (status & 15) * 64, ((status >> 4) & 1) * 256, (status >> 7) & 3
         px, py = (clut & 63) * 16, clut >> 6
         if depth > 2 or py >= 512:
             raise ValueError('Unsupported field texture page.')
-        x = np.arange(256, dtype=np.int32)[None, :]
-        y = np.arange(256, dtype=np.int32)[:, None]
+        x = np.arange(u,u+width, dtype=np.int32)[None, :]
+        y = np.arange(v,v+height, dtype=np.int32)[:, None]
         if depth in (0, 1):
             packing = 4 if depth == 0 else 2
             bits = 4 if depth == 0 else 8
@@ -181,7 +183,7 @@ class FieldAssetImporter:
             image.info['transparency'] = alpha.tobytes()
         else:
             values = self.texture_words[y + ty, tx + x]
-            pixels = np.empty((256, 256, 4), dtype=np.uint8)
+            pixels = np.empty((height, width, 4), dtype=np.uint8)
             for channel, shift in enumerate((0, 5, 10)):
                 pixels[:, :, channel] = ((values >> shift) & 31) * 255 // 31
             pixels[:, :, 3] = np.where(values == 0, 0, 255)

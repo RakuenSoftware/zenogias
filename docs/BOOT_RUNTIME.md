@@ -813,3 +813,18 @@ The same sprite-clock check exercises signed battle jump impulses and a native
 tick so a following authored wait starts at completion, including when the host
 processes receipts before its next world clock snapshot. Shared field contracts
 also check that actor pauses and cancellation preserve the barrier lifecycle.
+
+Battle interface resources are installed from the common battle bank alongside
+arena assets. `BattleAssetImporter.install_interface` also exports them for a
+normal encounter package: original glyph IDs retain each quad's offset, UV,
+size, palette/page, and flip flags. Cropped texture decoding shares the field
+texture importer and avoids reading unused pixels beyond VRAM's right edge.
+
+```sh
+.venv/bin/python tests/validate_mountain_enemies.py /path/to/disc1.bin
+```
+
+This checks all 234 original glyph entries and 1,558 quads, then loads and draws
+the damage digits and Miss glyph using native textures. The isolated arena
+render command above includes that preview. Exporting the interface does not
+yet connect normal battle controls or damage popups to campaign encounters.

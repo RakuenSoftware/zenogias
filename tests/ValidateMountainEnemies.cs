@@ -46,6 +46,24 @@ public partial class ValidateMountainEnemies : Node
                 }
                 if(field.SetCharacter(actor,definition,images)!=Error.Ok||field.PresentCommand(new(){["type"]="actor.animation",["args"]=new GDictionary{["actor"]=actor,["name"]=assets.ContainsKey("arena")?"animation."+character.GetValueOrDefault("animation",1).AsInt32():"walk"}})!=Error.Ok)throw new InvalidOperationException("Native enemy animation failed.");
             }
+            var interfaceDocument=Json.ParseString(Godot.FileAccess.GetFileAsString(Path.Combine(folder,assets["battle.interface"].AsGodotDictionary()["file"].AsString()))).AsGodotDictionary();
+            var glyphs=interfaceDocument["glyphs"].AsGodotDictionary(); if(glyphs.Count!=234)throw new InvalidOperationException("The original battle interface glyph table is incomplete.");
+            var interfaceLayer=new CanvasLayer();AddChild(interfaceLayer);int quadCount=0;
+            foreach(var value in glyphs.Values)quadCount+=value.AsGodotDictionary()["quads"].AsGodotArray().Count;
+            if(quadCount!=1558)throw new InvalidOperationException("Original battle interface quads were lost.");
+            for(int number=0;number<11;number++)
+            {
+                var glyph=glyphs[(0x72+number).ToString()].AsGodotDictionary();int ink=0;
+                foreach(var value in glyph["quads"].AsGodotArray())
+                {
+                    var quad=value.AsGodotDictionary();using var image=Image.LoadFromFile(Path.Combine(folder,assets[quad["texture"]].AsGodotDictionary()["file"].AsString()));var size=quad["size"].AsGodotArray();
+                    if(image==null||image.GetWidth()!=size[0].AsInt32()||image.GetHeight()!=size[1].AsInt32())throw new InvalidOperationException("Battle glyph dimensions changed.");
+                    for(int y=0;y<image.GetHeight();y++)for(int x=0;x<image.GetWidth();x++)if(image.GetPixel(x,y).A>0)ink++;
+                    var offset=quad["offset"].AsGodotArray();interfaceLayer.AddChild(new TextureRect{Texture=ImageTexture.CreateFromImage(image),Position=new Vector2(20+number*42+offset[0].AsSingle()*2,20+offset[1].AsSingle()*2),Scale=Vector2.One*2,FlipH=quad["flip_x"].AsBool(),FlipV=quad["flip_y"].AsBool(),TextureFilter=CanvasItem.TextureFilterEnum.Nearest});
+                }
+                if(ink==0)throw new InvalidOperationException("Original damage glyph has no visible pixels.");
+            }
+            GD.Print("XENO_BATTLE_INTERFACE_PASS glyphs=234 quads=1558 damage_digits=10 miss=1 original_crops=1");
             if(assets.ContainsKey("arena"))
             {
                 field.Camera.SetFrustum(224f*.05f/512,new Vector2(0,68f*.05f/512),.05f,2000);
