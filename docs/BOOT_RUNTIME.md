@@ -1243,15 +1243,19 @@ source Chi/Item menu states. Remaining command navigation, directional target
 switching, cancellation, HUD details and other commands are still pending.
 The existing renderer supplies the quads; no second menu renderer was added.
 
-The normal-menu render also exposes a remaining camera gap: idle combatants
-are grounded and visible, but the initial arena camera projects them outside
-the viewport. Retail `computeBattleCameraParams` and its source-clock
-interpolation still need translation; the menu capture is not evidence of
-complete battle-camera behavior.
+Native menu entry selects the active actor and target for the shared
+`camera.fit` command. Its reference/minimum distances, radius, elevation and
+one-eighth source-tick response follow the retail camera setup. The renderer
+fits those live anchors through the current HD viewport projection; idle
+combatants remain in view instead of retaining the initial arena viewpoint.
+The eight keyboard/controller AP cases check their framing before opening
+Attack, then exercise the approach and attacks with continuous framing.
+Bit-for-bit GTE camera arithmetic and cinematic camera transitions remain
+unverified.
 
 Loaded battle projection now uses the retail draw-context origin `(160,164)`,
 rather than retaining the boot origin `(160,180)`. A bounded call to retail
 `800b8284` captures `SetGeomOffset`; the Godot projection of an optical-axis
 point matches that origin within .001 source pixel. The formatter/menu
-regression checks pass with this correction. Entity-fitting camera behavior
-remains a separate pending translation.
+regression checks pass with this correction. The shared actor-fitting camera now handles native menu entry; other source
+camera contexts and cinematic transitions remain pending.

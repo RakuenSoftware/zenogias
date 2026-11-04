@@ -61,7 +61,12 @@ public partial class ValidateBasicAttacks : Node
                 {
                     if (test.GetValueOrDefault("menu", false).AsBool())
                     {
-                        loop._PhysicsProcess(1d / 60); frames++; if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                        for (int settle = 0; settle < 64; settle++) { loop._PhysicsProcess(1d / 60); frames++; if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); if (settle % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
+                        foreach (string slot in new[] { attacker, target })
+                        {
+                            var point = view.Field.Camera.UnprojectPosition(view.Field.Actors[slot].GlobalPosition) * new Vector2(320, 224) / GetViewport().GetVisibleRect().Size;
+                            if (view.Field.Camera.IsPositionBehind(view.Field.Actors[slot].GlobalPosition) || point.X < 0 || point.X > 320 || point.Y < 0 || point.Y > 224) throw new InvalidOperationException($"Menu camera lost combatant {slot}: {point}.");
+                        }
                         using var menuWorld = loop.State["world"].AsGodotDictionary(); using var menuBattle = menuWorld["battle"].AsGodotDictionary(); using var menuControls = menuBattle["controls"].AsGodotDictionary();
                         if (menuControls["menu"].AsInt32() != 1 || menuBattle["remaining_ap"].AsInt32() != 3 || !view.Field.ScreenQuads.ContainsKey("battle.commands")) throw new InvalidOperationException("Original Attack menu was not presented before target selection.");
                         if (capture != "" && count == 0 && DisplayServer.GetName() != "headless")
