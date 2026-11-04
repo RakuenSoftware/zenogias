@@ -1,0 +1,77 @@
+"""Run installed original Fei/Citan basic drawings, effects and reactions.
+
+This fixture isolates audiovisual playback from the unfinished normal turn host.
+HP calculation, approach/return choreography and audio rendering have separate
+checks. The fixed target extent is explicit fixture geometry, not a claim about
+per-frame enemy bounds.
+"""
+import copy
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from asset_pipeline.battle_assets import BattleAssetImporter
+from asset_pipeline.battle_effects import BattleEffectCompiler
+from asset_pipeline.battle_rules import BattleRulesCompiler
+from asset_pipeline.xenogears_disc import XenogearsDisc
+
+
+def main():
+    root=Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory(prefix='xeno-basic-attacks-') as temporary,XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
+        folder=Path(temporary);arena=BattleAssetImporter(disc,15,0);document=arena.export(folder)
+        effects=BattleEffectCompiler(disc,{'3':dict(height=2)},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        assets=arena.install_enemy_sprites(folder,(0,1),effects=effects);assets.update(arena.install_party_sprites(folder,[0,2],(0,1)));assets.update(arena.install_interface(folder))
+        reactions={animation:effects.on_foot_action('enemy.1.1',3,0,animation,0,reaction=True) for animation in (8,9,10,12)}
+        cases=[];actions={'battle.enter':dict(effects=[]),'battle.tick':dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])])}
+        for character,actor in ((0,0),(2,1)):
+            for attack in range(7):
+                for kind in (0,4,5):
+                    result=effects.on_foot_action(character,actor,3,attack,kind);name=result['flow']['id']
+                    actions[name]=dict(effects=[dict(op='add',path=result['request'],value=1),dict(op='set',path=['battle','damage','3','amount'],value=15),dict(op='set',path=['battle','damage','3','type'],value=kind)])
+                    cases.append(dict(action=name,root=name,actor=actor,kind=kind))
+        source_actors=sum(1 for flow in effects.catalog if not flow['id'].endswith('.pool_release'))
+        for flow in effects.catalog:
+            for node in flow['nodes'].values():
+                for edge in node['transitions']:
+                    retained=[]
+                    for command in edge.get('commands',[]):
+                        if command['type']=='sound.play':continue # Separate owned audio-rendering boundary.
+                        if command['type']=='actor.animation' and command['args'].get('actor')=='3' and command['args'].get('animation') in reactions:
+                            reaction=reactions[command['args']['animation']]
+                            edge.setdefault('effects',[]).extend([dict(op='add',path=['battle_effects','_pool','reaction.3','generation'],value=1),dict(op='add',path=reaction['request'],value=1)])
+                        else:retained.append(command)
+                    edge['commands']=retained
+        effects.link_timelines();assets.update(effects.install(folder))
+        assert len(effects.actors)<source_actors//4,(len(effects.actors),source_actors)
+        for actor in effects.actors:assert 'character.'+actor['effect_asset'] in assets
+        document.update(presentation_hz=60,combatants=[],interface='battle.interface',effect_actors=effects.actors)
+        document['characters']=[dict(id=slot,asset=asset,position=document['party_slots'][slot]['position']) for slot,asset in ((0,'battle-fei'),(1,'battle-citan'))]+document['enemy_characters']
+        document['objects'].extend(dict(id=item['id'],model=-1,sprite=True,position=item['position']) for item in document['characters']);document['objects'].extend(effects.actors)
+        for filename in document['textures'].values():assets[filename]=dict(file=filename)
+        document_path=folder/'arena.json';document_path.write_text(json.dumps(document));assets['battle.15.0']=dict(file=document_path.name)
+        displays=BattleRulesCompiler.damage_displays();world=copy.deepcopy(displays['initial_world'])
+        world.update(random_seed=0,vars={'0':0},gear_positions={},battle_effects=effects.world,presentation=dict(actor_tick=0,effects_active=0))
+        world['battle'].update(attack_actor=0,damage={str(slot):dict(type=-1,amount=65535) for slot in range(11)})
+        world['battle_slots']={str(slot):dict(filled=slot in (0,1,3),source_mirror=False) for slot in range(12)}
+        program=dict(presentation_hz=60,catalog=effects.catalog+displays['catalog'],world=world,actions=actions,configuration=dict(transition_budget=32768,batch_clock_completions=True,journal_lifecycle=False))
+        effects.finalize(program)
+        symbols={original:short for short,original in program['source']['symbols'].items()}
+        for case in cases:case['action']=symbols[case['action']];case['root']=symbols[case['root']]
+        program_path=folder/'playback.json';program_path.write_text(json.dumps(program,separators=(',',':')));assets['battle.15.0.cinematic']=dict(file=program_path.name)
+        print(f'XENO_BASIC_ATTACK_CATALOG bytes={program_path.stat().st_size} flows={len(program["catalog"])} pooled={len(effects.actors)}',flush=True)
+        assert program_path.stat().st_size<24*1024*1024,'Basic attack catalog exceeds the bounded playback fixture budget.'
+        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,cases=cases,effect_state=symbols.get('_pool','_pool'),pooled=len(effects.actors),source_actors=source_actors)))
+        command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
+        if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
+        command+=['res://tests/validate_basic_attacks.tscn','--','--fixture='+str(fixture)]
+        if os.environ.get('XENO_CAPTURE'):command.append('--capture='+os.environ['XENO_CAPTURE'])
+        result=subprocess.run(command,timeout=300)
+        assert result.returncode==0,result.returncode
+        print(f'XENO_BASIC_ATTACK_ASSETS_PASS cases={len(cases)} pooled_actors={len(effects.actors)} source_tasks={source_actors} source_vm=0')
+
+
+if __name__=='__main__':main()

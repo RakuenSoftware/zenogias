@@ -1,0 +1,60 @@
+using Godot;
+using System;
+using System.IO;
+using Wol.Engine;
+using GArray = Godot.Collections.Array;
+using GDictionary = Godot.Collections.Dictionary;
+namespace Xeno.Tests;
+
+/// <summary>Original basic attack programs running through native events and field rendering.</summary>
+public partial class ValidateBasicAttacks : Node
+{
+    public override async void _Ready()
+    {
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); GetTree().CurrentScene = null;
+        try
+        {
+            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false); loop.BackgroundEvents = false;
+            string path = "", capture = ""; foreach (string arg in OS.GetCmdlineUserArgs()) { if (arg.StartsWith("--fixture=")) path = arg[10..]; if (arg.StartsWith("--capture=")) capture = arg[10..]; }
+            var fixture = Json.ParseString(Godot.FileAccess.GetFileAsString(path)).AsGodotDictionary(); string folder = Path.GetDirectoryName(path)!; var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
+            foreach (var record in fixture["assets"].AsGodotDictionary()) assets.ResolvedAssets[record.Key] = Path.Combine(folder, record.Value.AsGodotDictionary()["file"].AsString());
+            var scenes = GetNode<SceneManager>("/root/SceneManager"); loop.FieldId = 15; loop.FieldEntry = 0; loop.State = new() { ["world"] = new GDictionary { ["vars"] = new GDictionary { ["0"] = 0 } } }; loop.StartBattle(new() { ["asset"] = 0, ["return_field"] = 15, ["entry"] = 0 });
+            for (int frame = 0; frame < 1000 && (loop.FieldView == null || loop.Paused || scenes.IsTransitioning || GetTree().Paused); frame++) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); }
+            var view = loop.FieldView ?? throw new InvalidOperationException("Basic attack arena did not load."); view.Field.SetPhysicsProcess(false); var homes = new System.Collections.Generic.Dictionary<string, Vector3>();
+            foreach (string actor in new[] { "0", "1", "3" })
+            {
+                if (view.Field.PresentCommand(new() { ["type"] = "actor.ground", ["args"] = new GDictionary { ["actor"] = actor } }) != Error.Ok) throw new InvalidOperationException("Formation did not ground on its arena."); homes[actor] = view.Field.Actors[actor].Position;
+            }
+            loop.Runtime!.Diagnostics["enabled"] = true; long allocatedStart = GC.GetTotalAllocatedBytes(); ulong started = Time.GetTicksUsec();
+            int count = 0, frames = 0; bool captured = false;
+            foreach (var value in fixture["cases"].AsGodotArray())
+            {
+                var test = value.AsGodotDictionary(); string attacker = test["actor"].AsInt32().ToString();
+                foreach (var home in homes) { view.Field.Actors[home.Key].Position = home.Value; view.Field.PresentCommand(new() { ["type"] = "actor.animation", ["args"] = new GDictionary { ["actor"] = home.Key, ["animation"] = 1 } }); }
+                foreach (string actor in new[] { attacker, "3" }) view.Field.PresentCommand(new() { ["type"] = "actor.face_actor", ["args"] = new GDictionary { ["actor"] = actor, ["target"] = actor == "3" ? attacker : "3" } });
+                using var dispatched = loop.Runtime!.Dispatch(loop.State, test["action"].AsString()); if (!dispatched["ok"].AsBool()) throw new InvalidOperationException(dispatched["error"].AsString()); using var dispatchedState = dispatched["state"]; var previousState = loop.State; loop.State = dispatchedState.AsGodotDictionary(); previousState.Dispose(); loop.PresentCommands();
+                bool ended = false; int peak = 0;
+                for (int tick = 0; tick < 1200; tick++)
+                {
+                    loop._PhysicsProcess(1d / 60); frames++; if (loop.Failure != "") throw new InvalidOperationException(test["action"] + ": " + loop.Failure);
+                    using var worldValue = loop.State["world"]; using var world = worldValue.AsGodotDictionary(); using var effectsValue = world["battle_effects"]; using var effects = effectsValue.AsGodotDictionary(); int active = world["presentation"].AsGodotDictionary()["effects_active"].AsInt32(); peak = Math.Max(peak, active);
+                    using var root = effects[test["root"].AsString()].AsGodotDictionary(); bool free = true; using var pools = effects[fixture["effect_state"].AsString()].AsGodotDictionary(); foreach (var pool in pools.Values) { using var group = pool.AsGodotDictionary(); if (group["owner"].AsString() != "" || group["active"].AsInt32() != 0) free = false; }
+                    if (!captured && capture != "" && tick == 16 && test["kind"].AsInt32() == 5 && DisplayServer.GetName() != "headless")
+                    {
+                        await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(capture); captured = true;
+                    }
+                    if (active == 0 && free && root["requested"].AsInt32() == root["completed"].AsInt32()) { ended = true; break; }
+                    if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                }
+                if (!ended || peak == 0) throw new InvalidOperationException("Basic attack did not retire its source tasks: " + test["action"]);
+                foreach (var effect in view.Document["effect_actors"].AsGodotArray()) if (view.Field.Actors[effect.AsGodotDictionary()["id"].AsInt32().ToString()].Visible) throw new InvalidOperationException("A pooled attack sprite remained visible after completion.");
+                if (!view.Field.Actors[attacker].Visible || !view.Field.Actors["3"].Visible) throw new InvalidOperationException("The source body was not restored after attack/reaction.");
+                if (count is 0 or 20 or 41) { using var sampledState = (Variant)loop.State; GD.Print($"XENO_BASIC_ATTACK_MEMORY case={count} saved_bytes={Json.Stringify(sampledState).Length} native_bytes={OS.GetStaticMemoryUsage()} managed_live={GC.GetTotalMemory(false)}"); }
+                GD.Print($"XENO_BASIC_ATTACK_CASE action={test["action"]} peak_tasks={peak}"); count++;
+            }
+            GD.Print($"XENO_BASIC_ATTACK_PROFILE frames={frames} elapsed_usec={Time.GetTicksUsec() - started} managed_bytes={GC.GetTotalAllocatedBytes() - allocatedStart} working_bytes={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} engine={Json.Stringify(loop.Runtime!.Diagnostics)}");
+            GD.Print($"XENO_BASIC_ATTACKS_PASS cases={count} frames={frames} native_events=1 pooled_actors={fixture["pooled"]} source_tasks={fixture["source_actors"]} original_drawings=1 reactions=1 cleanup=1"); GetTree().CurrentScene = null; await scenes.RetireRenderedNode(view); GetTree().Quit();
+        }
+        catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
+    }
+}

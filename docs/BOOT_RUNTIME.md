@@ -895,3 +895,38 @@ all three axes and survives blend changes. The sprite-clock executable check
 compares combined-axis increments and absolute assignments, mirrored and
 unmirrored. Retail CD does not reverse X rotation when facing is mirrored;
 CE and CF do. This is a verified difference from Noah's current CD description.
+
+On-foot basic attack playback uses the same effect compiler. The isolated check
+loads the original Fei/Citan attack banks, all seven basic programs for each,
+normal/miss/critical result variants, and the four hit reactions they request:
+
+```sh
+.venv/bin/python tests/validate_basic_attacks.py /path/to/disc1.bin
+```
+
+`serial_actor_pool=True` gates each pool until its last child retires. Pooled
+children bind their parent at spawn time; identical native programs on the
+same pooled actor share one definition. Fixed-frame color fades, optionally
+turning each step, retain their source counted loops as native graph cycles.
+`finalize` prunes unused private storage and applies one identifier mapping;
+the opening cinematic uses this same export path. Packed frame styles keep
+their bank's asset identity during installation.
+
+The fixture verifies 42 attack/result combinations, task retirement, body
+restoration and original glyph playback. It deliberately supplies a fixed
+attachment extent, and excludes audio rendering and approach/return movement.
+It does not establish normal encounter controls or complete battle playability.
+Set `XENO_RENDER_TEST=1` and `XENO_CAPTURE=/tmp/xeno-basic.png` in an isolated
+gamescope session to inspect the original drawings and effects.
+
+The shared rules bridge retains at most the current mutable world argument
+per thread and call family. Native snapshot values have explicit lifetimes;
+weak-key caches remain for immutable program references. Read dependencies
+use ancestor/descendant indexes during catalog construction. Shared imported
+and performance contracts verify invalidation, recruitment, rollback and a
+bounded snapshot-retention case without explicit collection.
+
+`AdvanceTicks(validatedInput: true)` is restricted to a live, previously
+validated runtime result that the caller has not edited. Transactions still
+copy the input and roll back failures. The game clock uses that contract;
+cold saves and caller-edited states require the default full validation.

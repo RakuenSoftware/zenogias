@@ -23,6 +23,7 @@ public partial class ValidateSpriteClock : Node
             for (int direction = 0; direction < 5; direction++) definition["animations"].AsGodotDictionary()["idle." + direction] = Json.ParseString("""[{"frame":0,"ticks":1}]""");
             foreach (string actor in field.Actors.Keys) if (field.SetCharacter(actor, definition, new() { ["0"] = texture }) != Error.Ok) throw new InvalidOperationException("Synthetic sprite binding failed.");
             if (program.ContainsKey("initial_mirror")) { var sprite = field.Actors["1000"].GetNode<AnimatedSprite3D>("Sprite"); field.ActorSpriteMirrors["1000"] = program["initial_mirror"].AsBool(); sprite.SetMeta("direction_mirror", program["initial_mirror"]); field.CharacterFrameChanged("1000"); }
+            if (program.ContainsKey("initial_transform_mirror")) field.Actors["1000"].GetNode<AnimatedSprite3D>("Sprite").SetMeta("transform_mirror", program["initial_transform_mirror"]);
             var actions = Json.ParseString("""{"test.tick":{"effects":[{"op":"copy","path":["presentation","actor_tick"],"scope":"facts","value_path":["actor_tick"]}]}}""").AsGodotDictionary();
             var runtime = new WorldEventRuntime(program["catalog"].AsGodotArray(), actions, configuration: new() { ["transition_budget"] = 1024 });
             if (runtime.Errors.Count > 0) throw new InvalidOperationException(string.Join("; ", runtime.Errors));
@@ -57,6 +58,10 @@ public partial class ValidateSpriteClock : Node
                     var sample = samples[tick].AsGodotDictionary(); var expected = sample["color"].AsGodotArray();
                     var actual = field.Actors["1000"].GetNode<AnimatedSprite3D>("Sprite").GetMeta("tint", new GArray { 1, 1, 1, 1 }).AsGodotArray();
                     for (int component = 0; component < 4; component++) if (!Mathf.IsEqualApprox(actual[component].AsSingle(), expected[component].AsSingle())) throw new InvalidOperationException($"Sprite color diverged at tick{tick}, component{component}: {actual} expected {expected}.");
+                    if (sample.ContainsKey("position"))
+                    {
+                        var position = sample["position"].AsGodotArray(); if (!field.Actors["1000"].Position.IsEqualApprox(new Vector3(position[0].AsSingle(), position[1].AsSingle(), position[2].AsSingle()))) throw new InvalidOperationException("Sprite offset diverged at tick" + tick);
+                    }
                     if (sample.ContainsKey("angle"))
                     {
                         var material = (ShaderMaterial)field.Actors["1000"].GetNode<AnimatedSprite3D>("Sprite").MaterialOverride;
@@ -75,7 +80,7 @@ public partial class ValidateSpriteClock : Node
                     foreach (var assertion in sample.GetValueOrDefault("world", new GArray()).AsGodotArray())
                     {
                         var expectedValue = assertion.AsGodotDictionary(); var actualValue = WorldRules.At(state["world"].AsGodotDictionary(), expectedValue["path"].AsGodotArray());
-                        bool equal = expectedValue["value"].VariantType == Variant.Type.Bool ? actualValue.VariantType == Variant.Type.Bool && actualValue.AsBool() == expectedValue["value"].AsBool() : actualValue.VariantType is Variant.Type.Int or Variant.Type.Float && Mathf.IsEqualApprox(actualValue.AsDouble(), expectedValue["value"].AsDouble());
+                        bool equal = expectedValue["value"].VariantType == Variant.Type.String ? actualValue.VariantType == Variant.Type.String && actualValue.AsString() == expectedValue["value"].AsString() : expectedValue["value"].VariantType == Variant.Type.Bool ? actualValue.VariantType == Variant.Type.Bool && actualValue.AsBool() == expectedValue["value"].AsBool() : actualValue.VariantType is Variant.Type.Int or Variant.Type.Float && Mathf.IsEqualApprox(actualValue.AsDouble(), expectedValue["value"].AsDouble());
                         if (!equal) throw new InvalidOperationException($"Particle lifecycle diverged at tick{tick}: {expectedValue["path"]} = {actualValue}.");
                     }
                     if (field.ActorPresentationTick != sample.GetValueOrDefault("actor_tick", tick).AsInt32() || state["world"].AsGodotDictionary()["battle_effects"].AsGodotDictionary()["effect"].AsGodotDictionary()["completed"].AsInt32() != sample["completed"].AsInt32()) throw new InvalidOperationException("Runtime-valued sprite timing diverged at tick" + tick);

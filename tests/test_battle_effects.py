@@ -181,7 +181,7 @@ class BattleEffectsTests(unittest.TestCase):
             commands=[command for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
             binding=commands[0]['args_from']['position']
             self.assertEqual(binding!=path,overwrite)
-            compiler.prune_state(compiler.catalog)
+            compiler.finalize(dict(catalog=compiler.catalog,world={}),compact_identifiers=False)
             self.assertNotIn('unused',compiler.world['effect'])
             self.assertEqual('bound' in compiler.world['effect'],overwrite)
 
@@ -190,7 +190,7 @@ class BattleEffectsTests(unittest.TestCase):
         compiler.world={'effect':dict(unused=0,literal=0)}
         operation=dict(op='random',path=['battle_effects','effect','unused'],maximum=7,seed_path=['random_seed'])
         compiler.catalog=[dict(id='effect',entry='end',nodes={'end':dict(transitions=[dict(automatic=True,effects=[operation,dict(op='set',path=['battle_effects','effect','literal'],value=4)],end='complete')])})]
-        compiler.prune_state(compiler.catalog)
+        compiler.finalize(dict(catalog=compiler.catalog,world={}),compact_identifiers=False)
         self.assertEqual(compiler.catalog[0]['nodes']['end']['transitions'][0]['effects'],[operation])
         self.assertEqual(compiler.world,{'effect':{'unused':0}})
 

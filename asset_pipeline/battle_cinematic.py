@@ -159,8 +159,6 @@ class BattleCinematicCompiler:
                             edge.setdefault('effects',[]).append(dict(op='add',path=effect_paths[command['args']['effect']],value=1))
                             edge['commands'].remove(command)
         self.program['catalog'].extend(self.effects.catalog)
-        self.effects.prune_state(self.program['catalog'])
-        self.program['world']['battle_effects']=self.effects.world
         self.program['effect_actors']=self.effects.actors
         for flow in self.program['catalog']:
             for node in flow['nodes'].values():
@@ -169,18 +167,7 @@ class BattleCinematicCompiler:
         self.audio_requests.update(self.effects.audio_requests)
         self.program['audio_requests']=sorted(self.audio_requests)
         self.program['effect_requests']=self.effect_requests
-        if self.compact_identifiers:
-            # Bijection only: graph structure, timing, random order and commands
-            # stay unchanged. Long source names remain in the debug symbol map.
-            symbols={flow['id']:f'b{index}' for index,flow in enumerate(self.program['catalog'])}
-            for identifier in self.effects.world:
-                if identifier not in symbols:symbols[identifier]=f'p{len(symbols)}'
-            def rename(value):
-                if isinstance(value,list):return [rename(item) for item in value]
-                if isinstance(value,dict):return {symbols.get(key,key):item if key=='message' else rename(item) for key,item in value.items()}
-                return symbols.get(value,value) if isinstance(value,str) else value
-            for key in ('catalog','actions','world'):self.program[key]=rename(self.program[key])
-            self.program['source']['symbols']={short:original for original,short in symbols.items()}
+        self.effects.finalize(self.program,compact_identifiers=self.compact_identifiers)
         return self.program
 
     def timeline(self,actor,identifier,program):

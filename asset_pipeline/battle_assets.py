@@ -74,7 +74,7 @@ class BattleAssetImporter(RigAssetImporter):
                 catalog.append(flow)
             enemies[str(slot)]=dict(bytes={str(i):0 for i in range(16)},words={str(i):0 for i in range(8)})
         return dict(catalog=catalog,initial_world=dict(battle_ai=dict(turn_slot=-1,reaction_slot=-1,end_turn_slot=-1,ready_slot=-1,ready_program="",enemies=enemies)),
-                    configuration=dict(transition_budget=1024),
+                    configuration=dict(transition_budget=1024,journal_lifecycle=False),
                     source=dict(enemy_set=self.configuration[0],sha256=hashlib.sha256(source).hexdigest()))
 
     def battle_state(self,party):
@@ -134,7 +134,7 @@ class BattleAssetImporter(RigAssetImporter):
             assets['character.'+identifier]['source']=dict(character=character,directory=45,file_number=self.PARTY_SPRITE_FILES[character],sha256=hashlib.sha256(raw).hexdigest())
         return assets
 
-    def install_enemy_sprites(self,destination,animation_ids=None):
+    def install_enemy_sprites(self,destination,animation_ids=None,*,effects=None):
         """Convert the selected on-foot encounter roster from its original atlases.
 
         This prepares character assets only. Normal battle rules and arena
@@ -180,6 +180,8 @@ class BattleAssetImporter(RigAssetImporter):
             # Retain the original pixels and keep their bases separate.
             character=CharacterAssetImporter(data[control:],vram,origin,motion_hz=60,view_axis="x",mirror_positive=(enemy_set,selected)==(1,0))
             identifier=f'enemy-{enemy_set}-{selected}'
+            if effects is not None:
+                bank=f'enemy.{enemy_set}.{selected}';effects.sources[bank]=self.parts(data[control:])[0];effects.sprites[bank]=character
             assets.update(character.install(destination,identifier,animation_ids))
             assets['character.'+identifier]['source']=dict(enemy_set=enemy_set,enemy=selected,roster_sha256=hashlib.sha256(data).hexdigest(),default_animation=data[8+selected*12+11],animation_ids=None if animation_ids is None else list(animation_ids))
         return assets
