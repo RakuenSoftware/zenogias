@@ -35,6 +35,11 @@ public partial class ValidateBattleDisplay : Node
                 var view = loop.FieldView ?? throw new InvalidOperationException("Display arena did not load."); view.Field.SetPhysicsProcess(false);
                 if (cases == 0)
                 {
+                    var camera = view.Field.Camera; var axisPoint = camera.GlobalPosition - camera.GlobalBasis.Z * 10;
+                    var origin = camera.UnprojectPosition(axisPoint) * new Vector2(320, 224) / GetViewport().GetVisibleRect().Size;
+                    using var expectedOrigin = fixture["projection"].AsGodotArray();
+                    if (origin.DistanceTo(new(expectedOrigin[0].AsSingle(), expectedOrigin[1].AsSingle())) > .001f) throw new InvalidOperationException($"Loaded battle projection origin differs from retail: {origin}.");
+                    GD.Print($"XENO_BATTLE_PROJECTION_PASS origin={origin} retail_draw_context=1");
                     foreach (var valueMenu in fixture["menu_cases"].AsGodotArray())
                     {
                         using var menu = valueMenu.AsGodotDictionary();

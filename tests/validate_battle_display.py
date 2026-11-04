@@ -35,6 +35,12 @@ def main():
             importer=BattleAssetImporter(disc,15,0);document=importer.export(folder);assets=importer.install_interface(folder)
             assets.update(importer.install_party_sprites(folder,[0],(0,1)))
             assets.update(importer.install_enemy_sprites(folder,(0,1)))
+        # Loaded battles switch from the boot origin to the draw context's
+        # origin. Capture the original SetGeomOffset call before any GPU work.
+        cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay);projection=[]
+        cpu.hook_add(UC_HOOK_CODE,lambda machine,address,size,data:(projection.append([machine.reg_read(UC_MIPS_REG_A0),machine.reg_read(UC_MIPS_REG_A1)]),machine.emu_stop()),begin=0x8004a12c,end=0x8004a12c)
+        cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(0x800b8284,0x801ff000,count=128)
+        assert projection==[[160,164]],projection
         interface=json.loads((folder/assets['battle.interface']['file']).read_text());menus=interface['menus']
         assert len(menus['states'])==26 and len(menus['layouts'])==19 and len(menus['command_loadouts'])==16
         assert menus['states'][1]==dict(batches=[0,255],layouts=[0,255])
@@ -162,13 +168,13 @@ def main():
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(gate_path)],capture_output=True,text=True,timeout=60)
         assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
         print('XENO_RETAIL_DAMAGE_DISPLAY_DISPATCH_PASS cases=9 source_consumption=1 missing_sprites=1 special_hit_order=1')
-        fixture=folder/'program.json';fixture.write_text(json.dumps(dict(catalog=package['catalog'],cases=cases,menu_cases=menu_cases,assets=str(assets_path))))
+        fixture=folder/'program.json';fixture.write_text(json.dumps(dict(catalog=package['catalog'],cases=cases,menu_cases=menu_cases,assets=str(assets_path),projection=projection[0])))
         command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
         if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
         command+=['res://tests/validate_battle_display.tscn','--','--program='+str(fixture)]
         if os.environ.get('XENO_CAPTURE'):command.append('--capture='+os.environ['XENO_CAPTURE'])
         result=subprocess.run(command,capture_output=True,text=True,timeout=180)
-        assert result.returncode==0 and 'XENO_BATTLE_DISPLAY_PASS' in result.stdout,result.stdout+result.stderr
+        assert result.returncode==0 and 'XENO_BATTLE_DISPLAY_PASS' in result.stdout,f'Godot exit {result.returncode}:\n'+result.stdout+result.stderr
         print(result.stdout.strip())
         print('XENO_RETAIL_BATTLE_DISPLAY_PASS kinds=12 directions=2 original_formatter=1 source_motion=1 hold=1 fade=1 miss=1')
 

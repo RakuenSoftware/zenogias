@@ -1248,3 +1248,10 @@ are grounded and visible, but the initial arena camera projects them outside
 the viewport. Retail `computeBattleCameraParams` and its source-clock
 interpolation still need translation; the menu capture is not evidence of
 complete battle-camera behavior.
+
+Loaded battle projection now uses the retail draw-context origin `(160,164)`,
+rather than retaining the boot origin `(160,180)`. A bounded call to retail
+`800b8284` captures `SetGeomOffset`; the Godot projection of an optical-axis
+point matches that origin within .001 source pixel. The formatter/menu
+regression checks pass with this correction. Entity-fitting camera behavior
+remains a separate pending translation.

@@ -35,7 +35,10 @@ public partial class FieldView : Node3D, IScenePresentation
         if (battle)
         {
             Field.PresentCommand(new() { ["type"] = "camera.script", ["args"] = new GDictionary { ["enabled"] = true } }); Field.PresentCommand(new() { ["type"] = "environment.ambient", ["args"] = new GDictionary { ["color"] = new GArray { 1, 1, 1 } } });
-            Field.Camera.SetFrustum(224f * .05f / 512f, new Vector2(0, 68f * .05f / 512f), .05f, 2000);
+            // The loaded battle draw context uses GTE origin (160, 164),
+            // after the boot context's (160, 180). Godot's offset is relative
+            // to the 224-line viewport center, hence 164 - 112 = 52.
+            Field.Camera.SetFrustum(224f * .05f / 512f, new Vector2(0, 52f * .05f / 512f), .05f, 2000);
             foreach (string component in new[] { "eye", "target" }) { var point = Document["camera"].AsGodotDictionary()[component].AsGodotArray(); Field.PresentCommand(new() { ["type"] = "camera.snap", ["args"] = new GDictionary { ["component"] = component, ["destination"] = new GDictionary { ["x"] = point[0], ["y"] = point[1], ["z"] = point[2] } } }); }
             foreach (var value in Document["combatants"].AsGodotArray())
             {
