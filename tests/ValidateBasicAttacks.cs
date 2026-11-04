@@ -211,6 +211,23 @@ public partial class ValidateBasicAttacks : Node
                 }
                 GD.Print($"XENO_BASIC_ATTACK_CASE action={test["action"]} peak_tasks={peak}"); count++;
             }
+            foreach (var defendValue in fixture.GetValueOrDefault("defend_cases", new GArray()).AsGodotArray())
+            {
+                using var defend = defendValue.AsGodotDictionary(); int actor = defend["actor"].AsInt32();
+                using var reset = loop.Runtime!.Dispatch(loop.State, defend["action"].AsString()); if (!reset["ok"].AsBool()) throw new InvalidOperationException(reset["error"].AsString());
+                var previous = loop.State; loop.State = loop.Runtime.CurrentState!; previous.Dispose(); loop.PresentCommands();
+                using InputEvent direction = actor == 0 ? new InputEventKey { Keycode = Key.Left, PhysicalKeycode = Key.Left, Pressed = true } : new InputEventJoypadButton { ButtonIndex = JoyButton.DpadLeft, Pressed = true };
+                if (!direction.IsAction("ui_left")) throw new InvalidOperationException("Defend direction has no hardware binding.");
+                loop._Input(direction); direction.Set("pressed", false); loop._Input(direction); loop.PresentCommands();
+                using var selectedWorld = loop.State["world"].AsGodotDictionary(); using var selectedBattle = selectedWorld["battle"].AsGodotDictionary();
+                if (selectedBattle["controls"].AsGodotDictionary()["menu"].AsInt32() != 3 || !view.Field.ScreenQuads.ContainsKey("battle.commands")) throw new InvalidOperationException("Native direction did not highlight and render Defend.");
+                using InputEvent confirm = actor == 0 ? new InputEventKey { Keycode = Key.Enter, PhysicalKeycode = Key.Enter, Pressed = true } : new InputEventJoypadButton { ButtonIndex = JoyButton.Y, Pressed = true };
+                if (!confirm.IsAction(actor == 0 ? "ui_accept" : "battle_medium")) throw new InvalidOperationException("Defend confirmation has no hardware binding.");
+                loop._Input(confirm); confirm.Set("pressed", false); loop._Input(confirm); loop.PresentCommands();
+                using var finalWorld = loop.State["world"].AsGodotDictionary(); using var finalBattle = finalWorld["battle"].AsGodotDictionary();
+                if ((finalWorld["battle_slots"].AsGodotDictionary()[actor.ToString()].AsGodotDictionary()["entity_flags"].AsInt32() & 1) == 0 || finalBattle["cycle"].AsGodotDictionary()["turn_completed"].AsInt32() != defend["completed"].AsInt32() || finalBattle["remaining_ap"].AsInt32() != 3 || finalBattle["player_request"].AsInt32() != 0) throw new InvalidOperationException("Hardware Defend spent AP, requested an attack or failed to finish the turn.");
+            }
+            if (fixture.GetValueOrDefault("defend_cases", new GArray()).AsGodotArray().Count > 0) GD.Print("XENO_NATIVE_DEFEND_INPUT_PASS actors=2 keyboard=1 controller=1 original_menu=1 entity_flag=1 turn_completion=1");
             GD.Print($"XENO_BASIC_ATTACK_PROFILE frames={frames} elapsed_usec={Time.GetTicksUsec() - started} managed_bytes={GC.GetTotalAllocatedBytes() - allocatedStart} working_bytes={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} engine={Json.Stringify(loop.Runtime!.Diagnostics)}");
             GD.Print($"XENO_BASIC_ATTACKS_PASS cases={count} frames={frames} native_events=1 pooled_actors={fixture["pooled"]} source_tasks={fixture["source_actors"]} original_drawings=1 reactions={(fixture.GetValueOrDefault("movement", false).AsBool() ? 0 : 1)} movement={(fixture.GetValueOrDefault("movement", false).AsBool() ? 1 : 0)} queued_routes={(fixture.GetValueOrDefault("choreography", false).AsBool() ? 1 : 0)} cleanup=1"); GetTree().CurrentScene = null; await scenes.RetireRenderedNode(view); GetTree().Quit();
         }

@@ -69,9 +69,18 @@ def main():
     lethal=copy.deepcopy(player);lethal['battle_slots']['3'].update(hp=1,armour=0,defence=0);lethal['battle_slots']['0']['hit']=255
     cases.append(dict(name='target_death_ends_turn_with_unused_ap',world=lethal,dispatches=completed,expected=[dict(path=['battle_slots','3','hp'],value=0),dict(path=['battle','remaining_ap'],value=2),dict(path=['battle','cycle','turn_completed'],value=1),dict(path=['battle','player_finished'],value=1)]))
     cases.append(dict(name='target_selection_queues_approach_without_spending_ap',world=copy.deepcopy(player),dispatches=[dict(action='battle.target.0',facts=dict(target=3))],expected=[dict(path=['battle','phase'],value='player'),dict(path=['battle','remaining_ap'],value=3),dict(path=['battle','player_request'],value=0),dict(path=['battle','formation_committed'],value=False),dict(path=['battle','selected_target'],value=3),dict(path=['battle','action_queue','program'],value='player.approach'),dict(path=['battle','action_queue','sequence_completed'],value=0)]))
+    defended=copy.deepcopy(state);defended['battle_slots']['0']['entity_flags']=0x40
+    cases.append(dict(name='defend_completes_turn_without_spending_ap',world=defended,dispatches=[dict(action='battle.defend.0')],expected=[dict(path=['battle_slots','0','entity_flags'],value=0x41),dict(path=['battle','cycle','turn_completed'],value=1),dict(path=['battle','remaining_ap'],value=3),dict(path=['battle','player_request'],value=0),dict(path=['battle','phase'],value='waiting')]))
+    defended=copy.deepcopy(state);defended['battle_slots']['0']['entity_flags']=1;defended['battle_slots']['3']['entity_flags']=1
+    cases.append(dict(name='own_turn_clears_only_own_defend_flag',world=defended,expected=[dict(path=['battle_slots','0','entity_flags'],value=0),dict(path=['battle_slots','3','entity_flags'],value=1),dict(path=['battle','phase'],value='player')]))
     for case in cases:case.update(catalog_id='normal',action='battle.start',actions=actions,configuration=program['configuration'])
     busy=copy.deepcopy(player);busy['battle'].update(phase='player',active_slot=0,remaining_ap=3,chain=0);busy['battle']['action_queue']['sequence_requested']=1
     cases.append(dict(name='queued_sequence_rejects_player_commit',catalog_id='normal',world=busy,action='battle.attack.0.1',facts=dict(target=3),actions=actions,configuration=program['configuration'],expected=[],rejected=True))
+    for label,changes in (
+        ('committed',{'formation_committed':True}),('busy',{'action_queue':dict(player['battle']['action_queue'],sequence_requested=1)}),('wrong_phase',{'phase':'resolving'}),
+    ):
+        initial=copy.deepcopy(player);initial['battle'].update(phase='player',active_slot=0,remaining_ap=3,chain=0);initial['battle']['cycle'].update(turn_requested=1,turn_completed=0);initial['battle'].update(changes)
+        cases.append(dict(name='defend_rejects_'+label,catalog_id='normal',world=initial,action='battle.defend.0',actions=actions,configuration=program['configuration'],expected=[],rejected=True))
     # Retail command bits disable individual AP attacks independently. Rejected
     # input must not consume AP, request playback or alter the previous chain.
     for cost in (1,2,3):

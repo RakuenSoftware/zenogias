@@ -26,6 +26,7 @@ def main():
         names='--names' in sys.argv;menu='--menu' in sys.argv;controls='--controls' in sys.argv
         if menu:assert controls,'--menu requires --controls.'
         commit='--commit' in sys.argv;prepared='--prepared' in sys.argv;choreography='--choreography' in sys.argv;clips={};movements={}
+        defend_cases=[]
         movement_mode='--movement' in sys.argv;enemy_alt='--enemy-alt' in sys.argv;enemy_mode='--enemy' in sys.argv or enemy_alt
         folder=Path(temporary);arena=BattleAssetImporter(disc,15,3 if enemy_mode and not enemy_alt else 0);document=arena.export(folder)
         effects=BattleEffectCompiler(disc,{str(slot):(dict(extent_path=['battle_slots',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) if '--live-extents' in sys.argv else dict(height=2)) for slot in (0,1,3)},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
@@ -154,6 +155,15 @@ def main():
                 changes += [dict(op='set',path=['battle','action_queue','expected_actor'],value=str(actor)),dict(op='set',path=['battle','action_queue','expected_program'],value='turn' if enemy_mode else 'player.attack'),dict(op='add',path=['battle','action_queue','sequence_requested'],value=1)]
                 program['actions'][case['action']]=dict(effects=changes)
                 case['prepared']=True
+            if menu:
+                for actor in (0,1):
+                    action=f'test.defend.{actor}'
+                    changes=[dict(op='set',path=['input'],value=dict(buttons=0,pressed=0,serial=0))]
+                    changes += [dict(op='set',path=['battle',key],value=value) for key,value in dict(phase='player',active_slot=actor,remaining_ap=3,chain=0,player_request=0,player_started=0,player_finished=0,formation_committed=False).items()]
+                    changes += [dict(op='set',path=['battle','cycle','turn_requested'],value=actor+2),dict(op='set',path=['battle','cycle','turn_completed'],value=actor+1)]
+                    changes += [dict(op='set',path=['battle','controls',key],value=value) for key,value in dict(enabled=True,seen=0,menu_enabled=True,menu=1,navigation_armed=0,ready=True,turn_seen=0,rendered_actor=-1,rendered_menu=-1,rendered_disabled=-1).items()]
+                    changes += [dict(op='set',path=['battle_slots',str(slot),key],value=value) for slot in (actor,3) for key,value in dict(filled=True,mounted=False,hp=1000,status7c=0,entity_flags=0,commands_enabled=0).items()]
+                    program['actions'][action]=dict(effects=changes);defend_cases.append(dict(actor=actor,action=action,completed=actor+2))
             BattleCinematicCompiler.link_on_foot_queue(program,effects,clips,movements=movements if choreography else None)
         effects.finalize(program)
         symbols={original:short for short,original in program['source']['symbols'].items()}
@@ -167,7 +177,7 @@ def main():
         limit=next((int(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--limit=')),len(cases)-offset);repeats=next((int(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--repeat=')),1)
         assert 0<=offset<len(cases) and 1<=limit<=len(cases)-offset and 1<=repeats<=100
         selected=[] if '--idle' in sys.argv or '--events-idle' in sys.argv else cases[offset:offset+limit]*repeats
-        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,cases=selected,movement=movement_mode,choreography=choreography,idle='--idle' in sys.argv or '--events-idle' in sys.argv,events_idle='--events-idle' in sys.argv,live_extents='--live-extents' in sys.argv,effect_state=symbols.get('_pool','_pool'),pooled=len(effects.actors),source_actors=source_actors)))
+        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,cases=selected,defend_cases=defend_cases,movement=movement_mode,choreography=choreography,idle='--idle' in sys.argv or '--events-idle' in sys.argv,events_idle='--events-idle' in sys.argv,live_extents='--live-extents' in sys.argv,effect_state=symbols.get('_pool','_pool'),pooled=len(effects.actors),source_actors=source_actors)))
         command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
         if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
         command+=['res://tests/validate_basic_attacks.tscn','--','--fixture='+str(fixture)]

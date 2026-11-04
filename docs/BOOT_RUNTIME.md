@@ -1239,8 +1239,9 @@ turn owner, renders the disc's command glyphs, then confirms the default target
 and begins its approach without spending AP. A new attack press after the
 approach spends AP. Menu initialization retains a still-valid target from the
 actor's previous committed attack; disabled Attack and status bit2 select the
-source Chi/Item menu states. Remaining command navigation, directional target
-switching, cancellation, HUD details and other commands are still pending.
+source Chi/Item menu states. Circle-menu navigation now follows the original eight on-foot states and
+blocked-command latch. Directional target switching, cancellation, HUD details
+and the remaining command implementations are still pending.
 The existing renderer supplies the quads; no second menu renderer was added.
 
 Native menu entry selects the active actor and target for the shared
@@ -1286,3 +1287,19 @@ unresolved. Do not use that optimization as evidence that battle performance
 is finished. The display regression has also hit an intermittent native crash
 on the .NET finalizer thread; the captured core's original fault is in Godot,
 with a secondary JIT fault while handling it. The cause remains under investigation.
+
+
+`battle.defend.<slot>` sets the source entity flag1 and completes the active
+player turn without spending AP or scheduling an attack. The turn owner clears
+only that actor's flag at its next turn; intervening actors do not clear it.
+The existing physical rules already use the flag for the original guard checks.
+Circle-menu navigation and Defend confirmation are native WoL flow branches,
+with direction/confirm/cancel priority preserved. `tests/validate_battle_menu.py`
+compares 737 command cases against the owned retail handlers selected from the
+original dispatch table, including command masks and blocked-direction latches.
+This also covers the Item-to-Combo fallback absent from Noah's current Item-menu
+transcription. Navigation changes alone do not implement the Item, Chi, Combo,
+Call Gear or Escape commands; their execution, menu audio/repeat details and
+campaign installation remain pending. `--commit --controls --menu` playback
+checks additionally drive Defend through keyboard/controller events and the
+original rendered command glyphs.
