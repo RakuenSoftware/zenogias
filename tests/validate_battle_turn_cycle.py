@@ -186,6 +186,24 @@ def main():
         ('name_slots_retire_with_turn',[dict(action='test.calculate'),dict(action='test.tick',facts=dict(actor_tick=1)),dict(action='test.tick',facts=dict(actor_tick=2)),dict(action='test.played')],[dict(path=own+['sequence_completed'],value=1),dict(path=own+['name_next'],value=1)]),
     ):
         cases.append(dict(name=name,catalog_id='sequence',action='test.start',actions=queue_actions,world=copy.deepcopy(named_world),dispatches=dispatches,expected=expected,configuration=dict(transition_budget=4096)))
+    deaths_world=copy.deepcopy(targeting['initial_world']);deaths_world['random_seed']=0;deaths_world['presentation']['effects_active']=0
+    deaths_world['battle']['action_queue'].update(sequence_requested=1,sequence_completed=0)
+    for slot in (3,5):deaths_world['battle_slots'][str(slot)].update(hp=0,status7c=0x8000)
+    death_actions={'test.deaths':dict(),'test.queue_done':dict(effects=[dict(op='set',path=['battle','action_queue','sequence_completed'],value=1)]),'test.effects_done':dict(effects=[dict(op='set',path=['presentation','effects_active'],value=0)])}
+    for slot in (3,5):death_actions[f'test.death.{slot}']=dict(effects=[dict(op='copy',path=['battle','deaths','slots',str(slot),'completed'],value_path=['battle','deaths','slots',str(slot),'requested'])])
+    queued=[dict(action='test.queue_done')]
+    for name,dispatches,expected in (
+        ('death_waits_for_queued_hits',[],[dict(path=['battle','deaths','requested'],value=0)]),
+        ('death_batch_launches_all_bodies',queued,[dict(path=['battle','deaths','requested'],value=1),dict(path=['battle','deaths','completed'],value=0),dict(path=['battle','deaths','slots','3','requested'],value=1),dict(path=['battle','deaths','slots','5','requested'],value=1),dict(path=['battle','deaths','slots','4','requested'],value=0)]),
+        ('death_batch_waits_for_last_body',queued+[dict(action='test.death.3')],[dict(path=['battle','deaths','completed'],value=0)]),
+        ('death_batch_retires_once',queued+[dict(action='test.death.3'),dict(action='test.death.5'),dict(action='test.deaths')],[dict(path=['battle','deaths','requested'],value=1),dict(path=['battle','deaths','completed'],value=1)]),
+    ):
+        cases.append(dict(name=name,catalog_id='deaths',action='test.deaths',world=copy.deepcopy(deaths_world),actions=death_actions,dispatches=dispatches,expected=expected,configuration=dict(transition_budget=4096)))
+    returning_deaths=copy.deepcopy(deaths_world);returning_deaths['battle']['action_queue']['action']=dict(kind='return')
+    cases.append(dict(name='death_batch_precedes_return_home',catalog_id='deaths',action='test.deaths',world=returning_deaths,actions=death_actions,expected=[dict(path=['battle','deaths','requested'],value=1),dict(path=['battle','action_queue','sequence_completed'],value=0)],configuration=dict(transition_budget=4096)))
+    busy_deaths=copy.deepcopy(deaths_world);busy_deaths['battle']['action_queue']['sequence_completed']=1;busy_deaths['presentation']['effects_active']=2
+    cases.append(dict(name='death_waits_for_hit_effect_cleanup',catalog_id='deaths',action='test.deaths',world=busy_deaths,actions=death_actions,expected=[dict(path=['battle','deaths','requested'],value=0)],configuration=dict(transition_budget=4096)))
+    cases.append(dict(name='death_starts_after_hit_effect_cleanup',catalog_id='deaths',action='test.deaths',world=copy.deepcopy(busy_deaths),actions=death_actions,dispatches=[dict(action='test.effects_done')],expected=[dict(path=['battle','deaths','requested'],value=1)],configuration=dict(transition_budget=4096)))
     # Queue preparation is compared to the bounded retail arithmetic handlers,
     # including changed HP seen by later attacks and per-target RNG order.
     templates=[]
@@ -287,7 +305,7 @@ def main():
                             for axis in ('x','y','z'):assertions.append(dict(path=['battle','action_queue','actions','0','route',str(index),'position',axis],value=waypoint['position'][axis]))
                         cases.append(dict(name=f'approach_rows_{owner}_{origin}_{target}_{mask}_{member}_{delay}',catalog_id='normal',action='field.test',actions=actions,world=initial,configuration=program['configuration'],expected=assertions))
     with tempfile.TemporaryDirectory(prefix='xeno-turn-cycle-') as temporary:
-        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=dict(normal=program['catalog'],paired=paired['catalog'],targeting=targeting['catalog'],sequence=sequence['catalog']+[end_turn],calculation=calculation['catalog']),cases=cases)))
+        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=dict(normal=program['catalog'],paired=paired['catalog'],targeting=targeting['catalog'],sequence=sequence['catalog']+[end_turn],deaths=[flow for flow in targeting['catalog'] if flow['id']=='battle.deaths'],calculation=calculation['catalog']),cases=cases)))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
         assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
     print(f'XENO_BATTLE_TURN_CYCLE_PASS cases={len(cases)} native_scheduler=1 action_handshakes=1 queue_snapshot=1 end_turn=1 actor_delay=1 source_timers=1 explicit_playback_boundary=1 retail_prepared_results=1 retail_row_changes=1 shared_player_queue=1 player_ap=1 enemy_contexts=1 victory=1 defeat=1')

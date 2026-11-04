@@ -3,9 +3,30 @@ import struct
 from types import SimpleNamespace
 import unittest
 from asset_pipeline.battle_effects import BattleEffectCompiler
+from asset_pipeline.battle_cinematic import BattleCinematicCompiler
 
 
 class BattleEffectsTests(unittest.TestCase):
+    def test_player_queue_requires_a_death_program_for_its_target(self):
+        program=dict(world=dict(battle=dict(deaths={})))
+        with self.assertRaisesRegex(ValueError,'linked enemy death'):
+            BattleCinematicCompiler.link_on_foot_queue(program,None,{(0,3,0,0):{}})
+
+    def test_mountain_death_retires_body_without_restoring_idle(self):
+        data=bytearray(56);struct.pack_into('<H',data,44,48);struct.pack_into('<H',data,26,48)
+        struct.pack_into('<2H',data,48,0,2);data[52:]=bytes.fromhex('be01008e')
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        compiler.sources['enemy.1.0']=bytes(data);compiler.sprites['enemy.1.0']=SimpleNamespace(frame=lambda number:None,frame_count=2)
+        death=compiler.on_foot_action('enemy.1.0',3,0,21,0,reaction=True)
+        commands=death['flow']['end_commands']
+        self.assertEqual([command['args']['visible'] for command in commands if command['type']=='actor.visible' and command['args']['actor']=='3'],[False])
+        self.assertFalse(any(command['type']=='actor.animation' and command['args']['actor']=='3' for command in commands))
+        hit=compiler.on_foot_action('enemy.1.0',3,0,12,0,reaction=True)
+        self.assertEqual([command['args']['visible'] for command in hit['flow']['end_commands'] if command['type']=='actor.visible' and command['args']['actor']=='3'],[True])
+        compiler.sources['party.base.0']=bytes(data)
+        with self.assertRaisesRegex(ValueError,'Unverified on-foot'):
+            compiler.on_foot_action('party.base.0',0,3,21,0,reaction=True)
+
     def test_gear_effect_entry_retains_its_attachment_contract(self):
         compiler=BattleEffectCompiler(None)
         compiler.sources[None]=struct.pack('<2H',1,4)+struct.pack('<3H',0x500,4,0)+bytes.fromhex('8e')

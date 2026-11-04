@@ -1303,3 +1303,28 @@ Call Gear or Escape commands; their execution, menu audio/repeat details and
 campaign installation remain pending. `--commit --controls --menu` playback
 checks additionally drive Defend through keyboard/controller events and the
 original rendered command glyphs.
+
+
+Mountain enemy death pose21 is now admitted for the two verified enemy banks.
+It uses the original drawing/effect programs and keeps the logical body hidden
+after its pooled sprites retire. Party death poses remain unsupported; their
+voice and held-body behavior require separate restoration. The native
+`battle.deaths` flow collects newly dead enemies after hit playback/effects and
+before the queued return home, requests all bodies in the batch, and waits for
+each linked playback completion. The return leaf waits for that batch. Logical
+HP preparation alone cannot start a death during an outstanding attack queue.
+Outcome/reward/field-return integration remains incomplete.
+
+`tests/validate_battle_turn_cycle.py` checks queue/effect gates, simultaneous
+requests, the last-body wait and the pre-return boundary. The following checks
+exercise the installed enemy programs and a lethal AP attack through rendering,
+logical-body retirement, effect cleanup and the return-animation barrier:
+
+```sh
+.venv/bin/python tests/validate_basic_attacks.py disc1.bin --enemy --death --limit=1
+.venv/bin/python tests/validate_basic_attacks.py disc1.bin --enemy-alt --death --limit=1
+.venv/bin/python tests/validate_basic_attacks.py disc1.bin --prepared --choreography --commit --lethal --limit=1
+```
+
+Use the isolated rendering environment described above for visual checks.
+The default installed campaign remains gated from these normal encounters.

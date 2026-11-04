@@ -171,7 +171,7 @@ class BattleCinematicCompiler:
         return self.program
 
     @staticmethod
-    def link_on_foot_queue(program,effects,clips,*,movements=None):
+    def link_on_foot_queue(program,effects,clips,*,movements=None,deaths=None):
         """Bind prepared attack entries to installed native sprite roots.
 
         Each clip key is (actor, target, original animation, result kind).
@@ -181,6 +181,8 @@ class BattleCinematicCompiler:
         Approach, names, camera and return entries have their own leaves.
         """
         queue=['battle','action_queue']
+        dying_targets={int(target) for actor,target,_,_ in clips if int(actor)<3}
+        if 'deaths' in program['world']['battle'] and not dying_targets<=set(int(actor) for actor in deaths or {}):raise ValueError('Player playback requires linked enemy death programs for every attack target.')
         for (actor,target,animation,kind),clip in clips.items():
             actor,target=int(actor),int(target)
             if not ((3<=actor<11 and 0<=target<3 and animation in (29,30,31,32) and kind in (0,4,5,6)) or (0<=actor<3 and 3<=target<11 and 0<=animation<7 and kind in (0,4,5))):raise ValueError('Unverified on-foot queue playback variant.')
@@ -198,6 +200,12 @@ class BattleCinematicCompiler:
                 enter=[dict(op='copy',path=own+['running'],value_path=queue+['requested']),dict(op='copy',path=['battle','damage'],value_path=queue+['action','damage']),dict(op='set',path=['battle','attack_actor'],value=actor),dict(op='set',path=['battle','attack_target'],value=target),dict(op='add',path=request,value=1)],
                 enter_commands=[dict(type='actor.face_actor',args=dict(actor=str(actor),target=str(target))),dict(type='actor.face_actor',args=dict(actor=str(target),target=str(actor)))],
                 nodes={'played':dict(transitions=[dict(automatic=True,when={'all':[dict(path=completed,value_path=request),dict(path=['presentation','effects_active'],value=0),dict(path=['battle_effects','_pool','attack','owner'],value='')]},effects=[dict(op='copy',path=queue+['completed'],value_path=own+['running'])],end='complete')])}))
+
+        for actor,clip in (deaths or {}).items():
+            actor=int(actor)
+            if not 3<=actor<11 or not clip['flow']['id'].endswith('.21.0'):raise ValueError('Unverified enemy death playback binding.')
+            own=['battle','deaths','slots',str(actor)];request=clip['request'];group=['battle_effects','_pool','reaction.'+str(actor)]
+            program['catalog'].append(dict(id=f'battle.death_playback.{actor}',auto_start=True,repeatable=True,journal_transitions=False,entry='played',when=dict(path=own+['requested'],op='gt',value_path=own+['running']),enter=[dict(op='copy',path=own+['running'],value_path=own+['requested']),dict(op='add',path=group+['generation'],value=1),dict(op='add',path=request,value=1)],nodes={'played':dict(transitions=[dict(automatic=True,when={'all':[dict(path=request[:-1]+['completed'],value_path=request),dict(path=group+['owner'],value=''),dict(path=group+['active'],value=0)]},effects=[dict(op='copy',path=own+['completed'],value_path=own+['running'])],end='complete')])}))
 
         if movements is None:return
         program['world']['battle_positions']={slot:deepcopy(stats['home']) for slot,stats in program['world']['battle_slots'].items() if stats['filled']}
@@ -234,7 +242,9 @@ class BattleCinematicCompiler:
             program['world']['battle']['playback'][identifier]=dict(running=0)
             at_home={'all':[dict(path=['battle_positions',str(actor),axis],value_path=['battle_slots',str(actor),'home',axis]) for axis in ('x','z')]}
             nodes={'start':dict(transitions=[dict(automatic=True,when=at_home,to='done'),dict(automatic=True,effects=[dict(op='copy',path=['battle','movement_goal'],value_path=['battle_slots',str(actor),'home']),dict(op='add',path=request,value=1)],to='returned')]),'returned':dict(transitions=[dict(automatic=True,when={'all':[dict(path=request[:-1]+['completed'],value_path=request),dict(path=['battle_effects','_pool','movement','owner'],value=''),dict(path=['presentation','effects_active'],value=0)]},to='done')]),'done':dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=queue+['completed'],value_path=own+['running'])],end='complete')])}
-            program['catalog'].append(dict(id=identifier,auto_start=True,repeatable=True,journal_transitions=False,entry='start',when={'all':[dict(path=queue+['requested'],op='gt',value_path=queue+['completed']),dict(path=queue+['actor'],value=str(actor)),dict(path=queue+['action','kind'],value='return')]},enter=[dict(op='copy',path=own+['running'],value_path=queue+['requested'])],nodes=nodes))
+            if 'deaths' in program['world']['battle']:
+                nodes['deaths']=dict(transitions=[dict(automatic=True,when=dict(path=['battle','deaths','completed'],value_path=['battle','deaths','requested']),to='start')])
+            program['catalog'].append(dict(id=identifier,auto_start=True,repeatable=True,journal_transitions=False,entry='deaths' if 'deaths' in program['world']['battle'] else 'start',when={'all':[dict(path=queue+['requested'],op='gt',value_path=queue+['completed']),dict(path=queue+['actor'],value=str(actor)),dict(path=queue+['action','kind'],value='return')]},enter=[dict(op='copy',path=own+['running'],value_path=queue+['requested'])],nodes=nodes))
             sequence=next(flow for flow in program['catalog'] if flow['id']==f'battle.{"player_action" if actor<3 else "enemy_turn"}.{actor}')
             sequence['nodes']['returned']=sequence['nodes']['program_end']
             sequence['nodes']['program_end']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=queue+['action'],value=dict(kind='return')),dict(op='add',path=queue+['requested'],value=1)],to='returning')])

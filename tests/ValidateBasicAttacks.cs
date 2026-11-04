@@ -102,6 +102,7 @@ public partial class ValidateBasicAttacks : Node
                     using var home = preparedWorld["battle_slots"].AsGodotDictionary()[attacker].AsGodotDictionary()["home"].AsGodotDictionary(); returnHome = new(home["x"].AsSingle(), home["z"].AsSingle());
                     if (routePoints.Count == 0) throw new InvalidOperationException("Cross-row fixture did not select an original intermediate route.");
                 }
+                int previousReturns = test.ContainsKey("return_root") ? loop.State["world"].AsGodotDictionary()["battle_effects"].AsGodotDictionary()[test["return_root"]].AsGodotDictionary()["requested"].AsInt32() : 0;
                 bool ended = false, sawLiveExtent = false, sawAttackName = false; int peak = 0, nextCost = 0; var capturedAttacks = new System.Collections.Generic.HashSet<int>();
                 for (int tick = 0; tick < 1200; tick++)
                 {
@@ -146,6 +147,11 @@ public partial class ValidateBasicAttacks : Node
                     if (view.Field.ScreenQuads.ContainsKey("battle.attack_name.1")) sawAttackName = true;
                     if (routePoints.Count > 0) { var position = view.Field.Actors[attacker].Position; for (int index = 0; index < routePoints.Count; index++) if (new Vector2(position.X, position.Z).DistanceTo(routePoints[index]) < .12f) seenRoutePoints.Add(index); }
                     using var worldValue = loop.State["world"]; using var world = worldValue.AsGodotDictionary(); using var effectsValue = world["battle_effects"]; using var effects = effectsValue.AsGodotDictionary(); int active = world["presentation"].AsGodotDictionary()["effects_active"].AsInt32(); peak = Math.Max(peak, active);
+                    if (test.ContainsKey("return_root"))
+                    {
+                        using var deaths = world["battle"].AsGodotDictionary().GetValueOrDefault("deaths", new GDictionary()).AsGodotDictionary();
+                        if (deaths.Count > 0 && deaths["requested"].AsInt32() > deaths["completed"].AsInt32() && effects[test["return_root"]].AsGodotDictionary()["requested"].AsInt32() != previousReturns) throw new InvalidOperationException("Return animation started before enemy death playback retired.");
+                    }
                     using var root = effects[rootName].AsGodotDictionary(); bool free = true; using var pools = effects[fixture["effect_state"].AsString()].AsGodotDictionary(); foreach (var pool in pools.Values) { using var group = pool.AsGodotDictionary(); if (group["owner"].AsString() != "" || group["active"].AsInt32() != 0) free = false; }
                     if (fixture.GetValueOrDefault("live_extents", false).AsBool())
                     {
@@ -169,17 +175,20 @@ public partial class ValidateBasicAttacks : Node
                     }
                     foreach (string combatant in new[] { attacker, target })
                     {
-                        if (view.Field.Actors[combatant].Visible) continue;
+                        bool retiredDeath = false; using var deathRoots = fixture.GetValueOrDefault("death_roots", new GDictionary()).AsGodotDictionary();
+                        if (deathRoots.ContainsKey(combatant)) { using var deathRoot = effects[deathRoots[combatant]].AsGodotDictionary(); retiredDeath = deathRoot["requested"].AsInt32() > 0 && deathRoot["requested"].AsInt32() == deathRoot["completed"].AsInt32(); }
+                        if (view.Field.Actors[combatant].Visible || retiredDeath) continue;
                         if (!view.Field.ActorAttachments.TryGetValue(combatant, out var pose)) throw new InvalidOperationException("Hidden logical combatant lost its live playback pose: " + combatant);
                         if (!view.Field.Actors[pose["target"].AsString()].Visible) throw new InvalidOperationException("Logical combatant follows an invisible retired pose: " + combatant);
                     }
-                    bool captureMoment = commit ? nextCost > 0 && active > 1 && tick % 16 == 0 : tick == 16 && (test["kind"].AsInt32() == 5 && !fixture.GetValueOrDefault("movement", false).AsBool() || fixture.GetValueOrDefault("movement", false).AsBool() && attacker == "3");
+                    bool captureMoment = commit ? nextCost > 0 && active > 1 && tick % 16 == 0 : (test.GetValueOrDefault("death", false).AsBool() && tick == 24) || tick == 16 && (test["kind"].AsInt32() == 5 && !fixture.GetValueOrDefault("movement", false).AsBool() || fixture.GetValueOrDefault("movement", false).AsBool() && attacker == "3");
                     if (!captured && capture != "" && captureMoment && DisplayServer.GetName() != "headless")
                     {
                         await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(capture); captured = true;
                     }
                     bool queueDone = true;
                     if (test.GetValueOrDefault("prepared", false).AsBool()) { using var queue = world["battle"].AsGodotDictionary()["action_queue"].AsGodotDictionary(); queueDone = queue["sequence_completed"].AsInt32() == queue["sequence_requested"].AsInt32(); }
+                    if (test.GetValueOrDefault("death", false).AsBool()) { using var deaths = world["battle"].AsGodotDictionary()["deaths"].AsGodotDictionary(); queueDone &= deaths["requested"].AsInt32() > 0 && deaths["completed"].AsInt32() == deaths["requested"].AsInt32(); }
                     if (commit) { using var battle = world["battle"].AsGodotDictionary(); queueDone &= nextCost == test["costs"].AsGodotArray().Count && battle["cycle"].AsGodotDictionary()["turn_completed"].AsInt32() == 1 && battle["player_finished"].AsInt32() == nextCost; }
                     if (active == 0 && free && queueDone && root["requested"].AsInt32() == root["completed"].AsInt32()) { ended = true; break; }
                     if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -197,12 +206,22 @@ public partial class ValidateBasicAttacks : Node
                 }
                 if (test.ContainsKey("name") && (!sawAttackName || view.Field.ScreenQuads.ContainsKey("battle.attack_name.1"))) throw new InvalidOperationException("Queued enemy name was never displayed or survived turn cleanup.");
                 if (fixture.GetValueOrDefault("live_extents", false).AsBool() && !sawLiveExtent) throw new InvalidOperationException("Installed frame metrics were never published.");
-                if (!ended || peak == 0) throw new InvalidOperationException("Basic attack did not retire its source tasks: " + test["action"]);
+                if (!ended || peak == 0) throw new InvalidOperationException($"Basic attack did not retire its source tasks: {test["action"]} ended={ended} peak={peak} deaths={Json.Stringify(loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary().GetValueOrDefault("deaths", new GDictionary()))}.");
                 if (view.Field.MotionBarriers.Count != 0 || view.Field.DistanceBarriers.Count != 0) throw new InvalidOperationException("Attack left a stale motion or approach barrier: " + test["action"] + " motion=" + string.Join(",", view.Field.MotionBarriers.Keys) + " distance=" + string.Join(",", view.Field.DistanceBarriers.Keys));
                 foreach (var effect in view.Document["effect_actors"].AsGodotArray()) if (view.Field.Actors[effect.AsGodotDictionary()["id"].AsInt32().ToString()].Visible) throw new InvalidOperationException("A pooled attack sprite remained visible after completion.");
                 if (test.ContainsKey("goal")) { using var goal = test["goal"].AsGodotArray(); var position = view.Field.Actors[attacker].Position; if (new Vector2(position.X - goal[0].AsSingle(), position.Z - goal[2].AsSingle()).Length() > .12f) throw new InvalidOperationException($"Movement missed its destination: {test["action"]} at {position}, expected {goal}."); }
                 if (view.Field.ActorAttachments.ContainsKey(attacker) || view.Field.ActorAttachments.ContainsKey(target)) throw new InvalidOperationException("A logical combatant retained its retired pose attachment.");
-                if (!view.Field.Actors[attacker].Visible || !view.Field.Actors[target].Visible) throw new InvalidOperationException("The source body was not restored after attack/reaction.");
+                using var bodyDeaths = loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary().GetValueOrDefault("deaths", new GDictionary()).AsGodotDictionary().GetValueOrDefault("slots", new GDictionary()).AsGodotDictionary();
+                foreach (string body in new[] { attacker, target })
+                {
+                    bool dead = bodyDeaths.ContainsKey(body) && bodyDeaths[body].AsGodotDictionary()["requested"].AsInt32() > 0 && bodyDeaths[body].AsGodotDictionary()["completed"].AsInt32() == bodyDeaths[body].AsGodotDictionary()["requested"].AsInt32();
+                    if (view.Field.Actors[body].Visible == dead) throw new InvalidOperationException("Source body visibility disagrees with attack/death completion.");
+                }
+                if (test.GetValueOrDefault("death", false).AsBool())
+                {
+                    using var deathWorld = loop.State["world"].AsGodotDictionary(); using var deaths = deathWorld["battle"].AsGodotDictionary()["deaths"].AsGodotDictionary();
+                    if (deaths["requested"].AsInt32() != 1 || deaths["completed"].AsInt32() != 1 || deaths["slots"].AsGodotDictionary()[attacker].AsGodotDictionary()["completed"].AsInt32() != 1) throw new InvalidOperationException("Native death batch did not own and retire its sprite playback.");
+                }
                 if (count is 0 or 20 or 41) { using var sampledState = (Variant)loop.State; GD.Print($"XENO_BASIC_ATTACK_MEMORY case={count} saved_bytes={Json.Stringify(sampledState).Length} native_bytes={OS.GetStaticMemoryUsage()} managed_live={GC.GetTotalMemory(false)}"); }
                 if (OS.GetEnvironment("XENO_GC_PROBE") == "1")
                 {
