@@ -24,11 +24,13 @@ def main():
     with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
         program=BattleRulesCompiler.from_disc(disc,15,0,party=(0,))
         paired=BattleRulesCompiler.from_disc(disc,15,0,party=(0,2))
+        targeting=BattleRulesCompiler.from_disc(disc,15,5,party=(0,2))
         party_records={character:unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[4+character]) for character in (0,2)}
         overlay=unpack(disc.file(disc.dirs[1]+14))
         common=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[3])
         from asset_pipeline.battle_assets import BattleAssetImporter
         route_config=BattleAssetImporter(disc,15,0).config
+        targeting_config=BattleAssetImporter(disc,15,5).config
     program['configuration']['transition_budget']=8192
     actions=copy.deepcopy(program['actions'])
     actions['test.finish_turn']=dict(effects=[dict(op='copy',path=['battle','cycle','turn_completed'],value_path=['battle','cycle','turn_requested'])])
@@ -109,6 +111,29 @@ def main():
     for buttons,disabled,cost in ((0xa0,0,3),(0x90,0,1),(0x30,0,3),(0x60,0,3),(0xc0,0,0),(0x50,0,0),(0x2020,0,0),(0xa0,0x2000,0),(0x90,0x8000,0)):
         input_world=copy.deepcopy(player);input_world['battle'].update(selected_target=3);input_world['battle']['controls']['enabled']=True;input_world['battle_slots']['0']['commands_enabled']=disabled
         cases.append(dict(name=f'raw_button_priority_{buttons:04x}_{disabled:04x}',catalog_id='normal',world=input_world,action='battle.start',dispatches=[dict(action='input.buttons',facts=dict(buttons=buttons))],actions=actions,configuration=program['configuration'],expected=[dict(path=['battle','remaining_ap'],value=3-cost),dict(path=['battle','player_request'],value=int(cost>0))]))
+    # Retail target priority preserves slot order within same-row/other-row
+    # groups, then swaps the lowest HP of the preferred group into entry zero.
+    import random
+    randomizer=random.Random(0xface)
+    for actor in (0,1):
+        for origin in range(4):
+            for variant in range(8):
+                initial=copy.deepcopy(targeting['initial_world']);initial['random_seed']=0;initial['battle'].update(phase='player',active_slot=actor,remaining_ap=3);initial['battle_slots'][str(actor)]['row']=origin
+                cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay);cpu.mem_write(0x100000,targeting_config);cpu.mem_write(0xd3364,struct.pack('<I',0x80100000))
+                for slot in range(11):
+                    record=initial['battle_slots'][str(slot)]
+                    if slot>=3 and record['filled']:record.update(row=randomizer.randrange(4),hp=randomizer.choice((1,7,7,12,99)),hidden=variant==4 and slot==3,status7c=(0,1,2,0x4000,0,0x8000,0,0)[variant] if slot==4 else 0)
+                    cpu.mem_write(0xd2dcc+slot,bytes([record['filled']]));cpu.mem_write(0xc3eb4+slot*0x1c,bytes([record['row']]));cpu.mem_write(0xc3eb7+slot*0x1c,bytes([record['hidden']]));cpu.mem_write(0xccd34+slot*0x170,struct.pack('<H',record['hp']));cpu.mem_write(0xccd64+slot*0x170,struct.pack('<H',record['status7c']))
+                for register,value in ((UC_MIPS_REG_A0,actor),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):cpu.reg_write(register,value)
+                cpu.emu_start(0x800841e0,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+                count=cpu.mem_read(0xd3274,1)[0];priority=list(struct.unpack('<12b',cpu.mem_read(0xc3e90,12)))
+                expected=[dict(path=['battle','target_priority','count'],value=count),dict(path=['battle','target_priority','default'],value=priority[0]),dict(path=['battle','target_priority','completed'],value=1)]
+                expected += [dict(path=['battle','target_priority','entries',str(index)],value=target) for index,target in enumerate(priority)]
+                cases.append(dict(name=f'retail_target_priority_{actor}_{origin}_{variant}',catalog_id='targeting',world=initial,action='battle.targets',actions=targeting['actions'],configuration=targeting['configuration'],expected=expected))
+    locked=copy.deepcopy(player);locked['battle'].update(phase='player',active_slot=0,remaining_ap=2,chain=1,formation_committed=True,attack_target=3)
+    cases.append(dict(name='committed_turn_rejects_target_approach',catalog_id='normal',world=locked,action='battle.target.0',facts=dict(target=3),actions=actions,configuration=program['configuration'],expected=[],rejected=True))
+    locked=copy.deepcopy(targeting['initial_world']);locked['random_seed']=0;locked['battle'].update(phase='player',active_slot=0,remaining_ap=2,chain=1,formation_committed=True,attack_target=3);locked['battle_slots']['4'].update(filled=True,hidden=False,hp=100,status7c=0,row=locked['battle_slots']['0']['row'])
+    cases.append(dict(name='committed_turn_rejects_different_target',catalog_id='targeting',world=locked,action='battle.attack.0.1',facts=dict(target=4),actions=targeting['actions'],configuration=targeting['configuration'],expected=[],rejected=True))
     sequence=BattleRulesCompiler.action_sequence((3,));own=['battle','action_queue']
     queue_world=copy.deepcopy(sequence['initial_world']);queue_world.update(presentation=dict(actor_tick=0),battle_ai=dict(ready_slot=3,ready_program='turn',end_turn_slot=-1,plan_length=2,plan={'0':dict(kind='delay',delay=2),'1':dict(kind='attack',damage_record=3,animation=31,target_mask=1)}));queue_world['battle'].update(phase='enemy',cycle=dict(turn_slot=3,turn_requested=1,turn_completed=0));queue_world['battle']['action_queue'].update(sequence_requested=1,expected_actor='3',expected_program='turn')
     queue_actions={'test.start':dict(),'test.calculate':dict(effects=[dict(op='copy',path=own+['plan_completed'],value_path=own+['plan_requested'])]),'test.played':dict(effects=[dict(op='copy',path=own+['completed'],value_path=own+['requested'])]),'test.tick':dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])]),'test.change_source':dict(effects=[dict(op='set',path=['battle_ai','plan','0','delay'],value=99)])}
@@ -227,7 +252,7 @@ def main():
                             for axis in ('x','y','z'):assertions.append(dict(path=['battle','action_queue','actions','0','route',str(index),'position',axis],value=waypoint['position'][axis]))
                         cases.append(dict(name=f'approach_rows_{owner}_{origin}_{target}_{mask}_{member}_{delay}',catalog_id='normal',action='field.test',actions=actions,world=initial,configuration=program['configuration'],expected=assertions))
     with tempfile.TemporaryDirectory(prefix='xeno-turn-cycle-') as temporary:
-        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=dict(normal=program['catalog'],paired=paired['catalog'],sequence=sequence['catalog']+[end_turn],calculation=calculation['catalog']),cases=cases)))
+        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=dict(normal=program['catalog'],paired=paired['catalog'],targeting=targeting['catalog'],sequence=sequence['catalog']+[end_turn],calculation=calculation['catalog']),cases=cases)))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
         assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
     print(f'XENO_BATTLE_TURN_CYCLE_PASS cases={len(cases)} native_scheduler=1 action_handshakes=1 queue_snapshot=1 end_turn=1 actor_delay=1 source_timers=1 explicit_playback_boundary=1 retail_prepared_results=1 retail_row_changes=1 shared_player_queue=1 player_ap=1 enemy_contexts=1 victory=1 defeat=1')

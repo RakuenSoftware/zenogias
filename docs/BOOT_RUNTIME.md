@@ -1228,3 +1228,9 @@ and controller events instead of calling AP capabilities directly. `--offset=N`
 selects a starting playback case alongside `--limit=N`. This does not yet
 provide the campaign's command menu or target-selection UI; installation keeps
 the normal input owner disabled until those are linked.
+
+`battle.targets` now calculates the original target-priority list in native
+flows: same-row targets first, with the lowest HP in the preferred group
+swapped to the front. All 12 entries and the default agree with retail
+`800841e0` across 64 cases. Once an AP attack commits, changing its target
+or starting another approach is rejected for the remainder of that turn.

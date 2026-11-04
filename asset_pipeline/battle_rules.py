@@ -90,13 +90,13 @@ class BattleRulesCompiler:
                         {'not':dict(path=['battle_slots',str(target),'status7c'],op='mask',value=0xc001)},
                         {'any':[{'all':[dict(path=actor+['row'],value=origin),dict(path=['battle_slots',str(target),'row'],value=destination),dict(path=['battle_layout','accessible',str(origin),str(destination)],value=True)]} for origin in range(4) for destination in range(4)]},
                     ]} for target in targets]}
-                    program['actions'][f'battle.target.{slot}']=dict(when={'all':[dict(path=own+['phase'],value='player'),dict(path=own+['active_slot'],value=slot),dict(path=own+['remaining_ap'],op='gt',value=0),{'not':dict(path=actor+['commands_enabled'],op='mask',value=0x40)},dict(path=own+['action_queue','sequence_completed'],value_path=own+['action_queue','sequence_requested']),dict(path=actor+['hp'],op='gt',value=0),dict(path=actor+['filled'],value=True),dict(path=actor+['mounted'],value=False),{'not':dict(path=actor+['status7c'],op='mask',value=0xc002)},valid_targets]},effects=[dict(op='copy',path=own+['selected_target'],scope='facts',value_path=['target'],rounding='floor',bits=8,signed=False),dict(op='set',path=own+['player_plan'],value=dict(actions={'0':dict(kind='approach',target_mask=1,delay=0)},length=1)),dict(op='math',path=own+['player_plan','actions','0','target_mask'],operator='shift_left',value_path=own+['selected_target'],bits=16,signed=False),dict(op='set',path=own+['action_queue','expected_actor'],value=str(slot)),dict(op='set',path=own+['action_queue','expected_program'],value='player.approach'),dict(op='add',path=own+['action_queue','sequence_requested'],value=1)])
+                    program['actions'][f'battle.target.{slot}']=dict(when={'all':[dict(path=own+['phase'],value='player'),dict(path=own+['active_slot'],value=slot),dict(path=own+['remaining_ap'],op='gt',value=0),dict(path=own+['formation_committed'],value=False),{'not':dict(path=actor+['commands_enabled'],op='mask',value=0x40)},dict(path=own+['action_queue','sequence_completed'],value_path=own+['action_queue','sequence_requested']),dict(path=actor+['hp'],op='gt',value=0),dict(path=actor+['filled'],value=True),dict(path=actor+['mounted'],value=False),{'not':dict(path=actor+['status7c'],op='mask',value=0xc002)},valid_targets]},effects=[dict(op='copy',path=own+['selected_target'],scope='facts',value_path=['target'],rounding='floor',bits=8,signed=False),dict(op='set',path=own+['player_plan'],value=dict(actions={'0':dict(kind='approach',target_mask=1,delay=0)},length=1)),dict(op='math',path=own+['player_plan','actions','0','target_mask'],operator='shift_left',value_path=own+['selected_target'],bits=16,signed=False),dict(op='set',path=own+['action_queue','expected_actor'],value=str(slot)),dict(op='set',path=own+['action_queue','expected_program'],value='player.approach'),dict(op='add',path=own+['action_queue','sequence_requested'],value=1)])
                     for cost in (1,2,3):
                         program['actions'][f'battle.attack.{slot}.{cost}']=dict(when={'all':[
                             dict(path=own+['phase'],value='player'),dict(path=own+['active_slot'],value=slot),
                             dict(path=own+['remaining_ap'],op='gte',value=cost),dict(path=own+['chain'],op='in',value=list(range(8))),dict(path=own+['action_queue','sequence_completed'],value_path=own+['action_queue','sequence_requested']),
                             dict(path=actor+['hp'],op='gt',value=0),dict(path=actor+['filled'],value=True),dict(path=actor+['mounted'],value=False),
-                            {'not':dict(path=actor+['status7c'],op='mask',value=0xc002)},{'not':dict(path=actor+['commands_enabled'],op='mask',value=0x8000>>(cost-1))},valid_targets,
+                            {'not':dict(path=actor+['status7c'],op='mask',value=0xc002)},{'not':dict(path=actor+['commands_enabled'],op='mask',value=0x8000>>(cost-1))},{'any':[dict(path=own+['formation_committed'],value=False),dict(scope='facts',path=['target'],value_path=own+['attack_target'])]},valid_targets,
                         ]},effects=[
                             dict(op='copy',path=own+['chain'],value_path=own+['attack_chain_table',str(cost)],index_path=own+['chain']),
                             dict(op='copy',path=own+['attack_id'],value_path=own+['chain'],offset=-1,rounding='floor',bits=8,signed=False),
@@ -153,12 +153,43 @@ class BattleRulesCompiler:
                 else:tick_updates.append(operation)
             program['actions']['battle.tick']['effects']+=tick_updates
             program['actions']['battle.tick']['when']={'all':frame_guards+scale_guards}
+            targeting=cls.target_priority(program['actions'],range(len(party)),targets)
+            program['catalog']+=targeting['catalog'];program['initial_world']['battle'].update(targeting['initial_world']['battle']);program['actions'].update(targeting['actions'])
             controls=cls.player_attack_input(program['actions'],range(len(party)))
             program['catalog']+=controls['catalog'];program['initial_world']['battle'].update(controls['initial_world']['battle']);program['initial_world']['input']=controls['initial_world']['input'];program['actions'].update(controls['actions'])
 
 
         program['source'].update(attack_data_sha256=hashlib.sha256(data).hexdigest(),drain_attacks=drains,physical_attacks=physicals,player_attack_data_sha256=player_hashes,pending_damage_kinds=sorted(pending),pending_post_attack_rules=False,pending_reaction_and_end_turn_host=True)
         return program
+
+    @staticmethod
+    def target_priority(actions,party,targets):
+        """Compile retail getEntityToFace's stable rows and first-HP swap.
+
+        Preserve the priority list as well as its first entry: directional
+        target selection uses the resulting order for distance ties.
+        """
+        from copy import deepcopy
+        party=tuple(party);targets=tuple(targets);own=['battle','target_priority'];catalog=[]
+        for slot in party:
+            actor=['battle_slots',str(slot)];nodes={};order=[(same,target) for same in (True,False) for target in targets]
+            for index,(same,target) in enumerate(order):
+                name=f'collect.{index}';following=f'collect.{index+1}' if index+1<len(order) else 'compare.1' if len(targets)>1 else 'done'
+                eligible=deepcopy(actions[f'battle.target.{slot}']['when']['all'][-1]['any'][targets.index(target)]['all'][1:])
+                eligible.append(dict(path=actor+['row'],op='eq' if same else 'ne',value_path=['battle_slots',str(target),'row']))
+                append=[dict(op='set',path=own+['entries'],target_index_path=own+['count'],value=target),dict(op='set',path=own+['same_row'],target_index_path=own+['count'],value=same),dict(op='add',path=own+['count'],value=1)]
+                nodes[name]=dict(transitions=[dict(automatic=True,when={'all':eligible},effects=append,to=following),dict(automatic=True,to=following)])
+            for index in range(1,len(targets)):
+                name=f'compare.{index}';following=f'compare.{index+1}' if index+1<len(targets) else 'done'
+                selected=own+['entries',str(index)];first=own+['entries','0']
+                compare={'all':[dict(path=own+['count'],op='gt',value=index),{'any':[dict(path=own+['same_row','0'],value=False),dict(path=own+['same_row',str(index)],value=True)]}]}
+                nodes[name]=dict(transitions=[dict(automatic=True,when=compare,effects=[dict(op='copy',path=own+['best'],value_path=['battle_slots'],index_path=first),dict(op='copy',path=own+['candidate'],value_path=['battle_slots'],index_path=selected)],to=name+'.swap'),dict(automatic=True,to=following)])
+                nodes[name+'.swap']=dict(transitions=[dict(automatic=True,when=dict(path=own+['candidate','hp'],op='lt',value_path=own+['best','hp']),effects=[dict(op='copy',path=own+['temporary'],value_path=first),dict(op='copy',path=first,value_path=selected),dict(op='copy',path=selected,value_path=own+['temporary'])],to=following),dict(automatic=True,to=following)])
+            nodes['done']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=own+['default'],value_path=own+['entries','0'])],end='complete')])
+            reset=[dict(op='set',path=own+['entries'],value={str(index):-1 for index in range(12)}),dict(op='set',path=own+['same_row'],value={str(index):False for index in range(12)}),dict(op='set',path=own+['count'],value=0)]
+            catalog.append(dict(id=f'battle.target_priority.{slot}',auto_start=True,repeatable=True,journal_transitions=False,entry='collect.0',when={'all':[dict(path=['battle','active_slot'],value=slot),dict(path=own+['requested'],op='gt',value_path=own+['completed'])]},enter=reset,on_end=[dict(op='copy',path=own+['completed'],value_path=own+['requested'])],nodes=nodes))
+        state=dict(requested=0,completed=0,entries={str(index):-1 for index in range(12)},same_row={str(index):False for index in range(12)},count=0,default=-1,temporary=-1,best={},candidate={})
+        return dict(catalog=catalog,initial_world=dict(battle=dict(target_priority=state)),actions={'battle.targets':dict(when={'all':[dict(path=['battle','phase'],value='player'),dict(path=['battle','active_slot'],op='in',value=list(party)),dict(path=['battle','action_queue','sequence_completed'],value_path=['battle','action_queue','sequence_requested'])]},effects=[dict(op='add',path=own+['requested'],value=1)])})
 
     @staticmethod
     def player_attack_input(actions,party):
