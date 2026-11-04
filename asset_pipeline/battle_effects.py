@@ -94,6 +94,7 @@ class BattleEffectCompiler:
         if movement:
             if reaction or character not in self.sources or attack not in (2,3,4) or not isinstance(destination_path,(tuple,list)) or not destination_path:raise ValueError('Unverified on-foot movement program.')
         elif damage_type not in (0,4,5,6) or (reaction and (character not in self.sources or attack not in (8,9,10,12,15))) or (not reaction and not ((character in (0,2) and 0<=attack<7) or (isinstance(character,str) and character.startswith('enemy.') and character in self.sources and attack in (29,30,31,32)))):raise ValueError('Unverified on-foot sprite program.')
+        if destination_path is not None and (not isinstance(destination_path,(tuple,list)) or not destination_path):raise ValueError('Invalid original battle destination binding.')
         if self.clock_path is None:raise ValueError('Basic attack playback requires the actor clock.')
         self.world.setdefault('_voices',dict(enabled=True,seen=0))
         actor,target=str(actor),str(target);bank=character if reaction or isinstance(character,str) else f'character.{character}'
@@ -130,8 +131,9 @@ class BattleEffectCompiler:
             dict(type='actor.visible',args=dict(actor=actor,visible=True)),
             dict(type='actor.animation',args=dict(actor=actor,animation=1)),
         ]
-        if movement:
+        if destination_path is not None:
             root['enter_commands'].append(dict(type='actor.motion',args=dict(actor=root['actor'],capture_destination=True),args_from=dict(destination=list(destination_path))))
+        if movement:
             root['enter_commands'].append(dict(type='actor.face_point',args=dict(actor=root['actor'],motion_destination=True)))
             # Approach completion snaps to mA0 (battleAnimationCallback_2);
             # return cleanup restores the formation (cancelJumpAnim).

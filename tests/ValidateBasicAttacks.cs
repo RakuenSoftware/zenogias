@@ -51,7 +51,7 @@ public partial class ValidateBasicAttacks : Node
                     using var home = preparedWorld["battle_slots"].AsGodotDictionary()[attacker].AsGodotDictionary()["home"].AsGodotDictionary(); returnHome = new(home["x"].AsSingle(), home["z"].AsSingle());
                     if (routePoints.Count == 0) throw new InvalidOperationException("Cross-row fixture did not select an original intermediate route.");
                 }
-                bool ended = false, sawLiveExtent = false; int peak = 0;
+                bool ended = false, sawLiveExtent = false; int peak = 0; var capturedAttacks = new System.Collections.Generic.HashSet<int>();
                 for (int tick = 0; tick < 1200; tick++)
                 {
                     loop._PhysicsProcess(1d / 60); frames++; if (loop.Failure != "") throw new InvalidOperationException(test["action"] + ": " + loop.Failure);
@@ -66,6 +66,16 @@ public partial class ValidateBasicAttacks : Node
                             using var metrics = slots[combatant].AsGodotDictionary();
                             int raw = metrics["frame_header_extent"].AsInt32(), scale = metrics["frame_extent_scale"].AsInt32(); if (raw > 0) sawLiveExtent = true;
                             if (raw < 0 || raw > 255 || metrics["frame_extent"].AsInt32() != raw * scale / 4096) throw new InvalidOperationException("Live frame extent lost its source scalar.");
+                        }
+                    }
+                    if (routePoints.Count > 0)
+                    {
+                        using var battle = world["battle"].AsGodotDictionary(); using var queue = battle["enemy_playback"].AsGodotDictionary(); string pose = test["attack_pose"].AsString(); int serial = queue["requested"].AsInt32();
+                        if (queue["action"].AsGodotDictionary()["kind"].AsString() == "attack" && !capturedAttacks.Contains(serial) && view.Field.Actors[pose].Visible)
+                        {
+                            using var goal = battle["movement_goal"].AsGodotDictionary();
+                            if (!view.Field.ActorMotion.TryGetValue(pose, out var motion) || !motion.ContainsKey("destination") || !motion["destination"].AsVector3().IsEqualApprox(new(goal["x"].AsSingle(), goal["y"].AsSingle(), goal["z"].AsSingle()))) throw new InvalidOperationException("Attack reset its prepared original destination.");
+                            capturedAttacks.Add(serial);
                         }
                     }
                     foreach (string combatant in new[] { attacker, target })
@@ -83,7 +93,7 @@ public partial class ValidateBasicAttacks : Node
                     if (active == 0 && free && queueDone && root["requested"].AsInt32() == root["completed"].AsInt32()) { ended = true; break; }
                     if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                 }
-                if (routePoints.Count > 0 && (seenRoutePoints.Count != routePoints.Count || new Vector2(view.Field.Actors[attacker].Position.X, view.Field.Actors[attacker].Position.Z).DistanceTo(returnHome) > .12f)) throw new InvalidOperationException("Queued movement missed an original waypoint or its updated formation home.");
+                if (routePoints.Count > 0 && (seenRoutePoints.Count != routePoints.Count || capturedAttacks.Count != 2 || new Vector2(view.Field.Actors[attacker].Position.X, view.Field.Actors[attacker].Position.Z).DistanceTo(returnHome) > .12f)) throw new InvalidOperationException("Queued movement missed an original waypoint or its updated formation home.");
                 if (test.GetValueOrDefault("prepared", false).AsBool())
                 {
                     using var finalWorld = loop.State["world"].AsGodotDictionary(); using var queue = finalWorld["battle"].AsGodotDictionary()["enemy_playback"].AsGodotDictionary();

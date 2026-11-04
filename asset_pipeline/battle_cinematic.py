@@ -184,6 +184,7 @@ class BattleCinematicCompiler:
         for (actor,target,animation,kind),clip in clips.items():
             actor,target=int(actor),int(target)
             if not 3<=actor<11 or not 0<=target<3 or animation not in (29,30,31,32) or kind not in (0,4,5,6):raise ValueError('Unverified enemy queue playback variant.')
+            if movements is not None and not any(command['type']=='actor.motion' and command.get('args_from',{}).get('destination')==['battle','movement_goal'] for command in clip['enter_commands']):raise ValueError('Queued enemy attacks must preserve their prepared movement destination.')
             root=clip['flow']['id'];request=clip['request'];completed=request[:-1]+['completed']
             identifier=root+'.queue';own=['battle','playback',identifier]
             program['world'].setdefault('battle',{}).setdefault('playback',{})[identifier]=dict(running=0)

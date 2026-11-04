@@ -1146,3 +1146,11 @@ two calculated attacks each), including an isolated GPU run for the second.
 .venv/bin/python tests/validate_basic_attacks.py /path/to/disc1.bin --enemy --live-extents --prepared --choreography
 .venv/bin/python tests/validate_basic_attacks.py /path/to/disc1.bin --enemy-alt --live-extents --prepared --choreography
 ```
+
+
+Queued on-foot attacks preserve the source destination established by the
+approach. A sprite root resets its transient motion before playback, then
+captures that destination through the existing native motion command. The
+choreography linker rejects clips missing this binding. Both enemy-family
+checks assert it at each attack launch, in addition to waypoint visits,
+prepared damage, return position and task cleanup.

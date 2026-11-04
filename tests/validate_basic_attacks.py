@@ -40,9 +40,9 @@ def main():
         for character,actor,target in ([('party.base.0',0,3),('party.base.2',1,3),(f'enemy.1.{arena.configuration[8]&127}',3,0)] if movement_mode else [(('enemy.1.1' if enemy_alt else 'enemy.1.0'),3,0),(('enemy.1.1' if enemy_alt else 'enemy.1.0'),3,1)] if enemy_mode else [(0,0,3),(2,1,3)]):
             for attack in ((2,3,4) if movement_mode else (29,31) if enemy_alt else (29,30,31,32) if enemy_mode else range(7)):
                 for kind in ((0,) if movement_mode else (0,4,5,6) if enemy_alt else (0,4,5)):
-                    result=effects.on_foot_action(character,actor,target,attack,kind,**(dict(movement=True,destination_path=['battle','movement_goal']) if movement_mode else {}));name=result['flow']['id']
+                    result=effects.on_foot_action(character,actor,target,attack,kind,**(dict(movement=True,destination_path=['battle','movement_goal']) if movement_mode else dict(destination_path=['battle','movement_goal']) if choreography else {}));name=result['flow']['id']
                     actions[name]=dict(effects=[dict(op='add',path=result['request'],value=1),dict(op='set',path=['battle','attack_actor'],value=actor),dict(op='set',path=['battle','damage',str(target),'amount'],value=15),dict(op='set',path=['battle','damage',str(target),'type'],value=kind)])
-                    cases.append(dict(action=name,root=name,actor=actor,target=target,kind=kind,animation=attack))
+                    cases.append(dict(action=name,root=name,actor=actor,target=target,kind=kind,animation=attack,attack_pose=result['actor']))
                     if prepared:
                         assert enemy_mode and not movement_mode
                         clips[(actor,target,attack,kind)]=result
