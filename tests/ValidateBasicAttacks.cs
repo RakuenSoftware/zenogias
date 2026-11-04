@@ -29,9 +29,9 @@ public partial class ValidateBasicAttacks : Node
             int count = 0, frames = 0; bool captured = false;
             foreach (var value in fixture["cases"].AsGodotArray())
             {
-                var test = value.AsGodotDictionary(); string attacker = test["actor"].AsInt32().ToString();
+                var test = value.AsGodotDictionary(); string attacker = test["actor"].AsInt32().ToString(), target = test.GetValueOrDefault("target", 3).AsInt32().ToString();
                 foreach (var home in homes) { view.Field.Actors[home.Key].Position = home.Value; view.Field.PresentCommand(new() { ["type"] = "actor.animation", ["args"] = new GDictionary { ["actor"] = home.Key, ["animation"] = 1 } }); }
-                foreach (string actor in new[] { attacker, "3" }) view.Field.PresentCommand(new() { ["type"] = "actor.face_actor", ["args"] = new GDictionary { ["actor"] = actor, ["target"] = actor == "3" ? attacker : "3" } });
+                foreach (string actor in new[] { attacker, target }) view.Field.PresentCommand(new() { ["type"] = "actor.face_actor", ["args"] = new GDictionary { ["actor"] = actor, ["target"] = actor == target ? attacker : target } });
                 using var dispatched = loop.Runtime!.Dispatch(loop.State, test["action"].AsString()); if (!dispatched["ok"].AsBool()) throw new InvalidOperationException(dispatched["error"].AsString()); using var dispatchedState = dispatched["state"]; var previousState = loop.State; loop.State = loop.Runtime!.CurrentState!; previousState.Dispose(); loop.PresentCommands();
                 bool ended = false; int peak = 0;
                 for (int tick = 0; tick < 1200; tick++)
@@ -47,8 +47,9 @@ public partial class ValidateBasicAttacks : Node
                     if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                 }
                 if (!ended || peak == 0) throw new InvalidOperationException("Basic attack did not retire its source tasks: " + test["action"]);
+                if (view.Field.MotionBarriers.Count != 0 || view.Field.DistanceBarriers.Count != 0) throw new InvalidOperationException("Attack left a stale motion or approach barrier: " + test["action"] + " motion=" + string.Join(",", view.Field.MotionBarriers.Keys) + " distance=" + string.Join(",", view.Field.DistanceBarriers.Keys));
                 foreach (var effect in view.Document["effect_actors"].AsGodotArray()) if (view.Field.Actors[effect.AsGodotDictionary()["id"].AsInt32().ToString()].Visible) throw new InvalidOperationException("A pooled attack sprite remained visible after completion.");
-                if (!view.Field.Actors[attacker].Visible || !view.Field.Actors["3"].Visible) throw new InvalidOperationException("The source body was not restored after attack/reaction.");
+                if (!view.Field.Actors[attacker].Visible || !view.Field.Actors[target].Visible) throw new InvalidOperationException("The source body was not restored after attack/reaction.");
                 if (count is 0 or 20 or 41) { using var sampledState = (Variant)loop.State; GD.Print($"XENO_BASIC_ATTACK_MEMORY case={count} saved_bytes={Json.Stringify(sampledState).Length} native_bytes={OS.GetStaticMemoryUsage()} managed_live={GC.GetTotalMemory(false)}"); }
                 GD.Print($"XENO_BASIC_ATTACK_CASE action={test["action"]} peak_tasks={peak}"); count++;
             }

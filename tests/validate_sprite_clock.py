@@ -132,6 +132,33 @@ def main():
             if executable_path is not None:
                 overlay=unpack(disc.file(disc.dirs[1]+14));executable=Path(executable_path).read_bytes()
                 assert hashlib.sha256(executable).hexdigest()=='dc0b2dd786203d4cce5927c5a3fc85a18f39a3f7406078860076ebb0bbae7119'
+                from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
+                from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0
+                for previous,distance,wait,animation in ((100,32,7,0),(32,31,7,0),(31,32,7,0),(55,55,7,0),(55,55,0,0),(55,55,7,1)):
+                    cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
+                    load,size=struct.unpack_from('<2I',executable,24);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cpu.mem_write(0x6faf0,overlay)
+                    cpu.mem_write(0x16000c,struct.pack('<I',0x801ff080));cpu.mem_write(0x16001c,struct.pack('<I',0x80120000));cpu.mem_write(0x160024,struct.pack('<4I',0,previous,32,0x80170000))
+                    cpu.mem_write(0x120064,struct.pack('<I',0x80170100));cpu.mem_write(0x12009e,struct.pack('<H',wait));cpu.mem_write(0x1200af,bytes([animation]));deleted=[]
+                    def source_callback(machine,address,size,data):
+                        if address==0x800b57e4:machine.reg_write(UC_MIPS_REG_V0,distance)
+                        else:deleted.append(True)
+                        machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+                    for address in (0x800b57e4,0x801ff080):cpu.hook_add(UC_HOOK_CODE,source_callback,begin=address,end=address)
+                    cpu.reg_write(UC_MIPS_REG_A0,0x80160000);cpu.reg_write(UC_MIPS_REG_SP,0x801ef000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(0x800b5854,0x801ff000,count=10000)
+                    assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+                    triggered=distance>previous or distance<32
+                    assert struct.unpack('<I',cpu.mem_read(0x120064,4))[0]==(0x80170000 if triggered else 0x80170100)
+                    assert struct.unpack('<H',cpu.mem_read(0x12009e,2))[0]==(1 if triggered else wait)
+                    assert bool(deleted)==(triggered or wait==0 or animation!=0)
+                    assert struct.unpack('<I',cpu.mem_read(0x160028,4))[0]==distance
+                print('XENO_SPRITE_APPROACH_RETAIL_PASS cases=6 strict_radius=1 increasing_distance=1 deferred_callback=1 owner_retirement=1')
+                for scalar in (4096,8192,12288):
+                    for offset in (-64,-7,0,7,64):
+                        for mirrored in (False,True):
+                            jumps=[]
+                            retail_movement(executable,overlay,0,0,False,bytes([0xc2,offset&255,0x8e]),mirrored=mirrored,jump_result=jumps,parent_fields={0x2c:struct.pack('<h',scalar),0x74:struct.pack('<I',0x80150000),0x84:struct.pack('<h',-4),0x30000:struct.pack('<3i',80<<16,-7<<16,-144<<16)})
+                            assert jumps==[dict(position=(0,-5<<16,0),destination=(80+math.trunc(offset*scalar/4096)*(1 if mirrored else -1),0,-144))],jumps
+                print('XENO_SPRITE_TARGET_JUMP_RETAIL_PASS cases=30 separate_x_z=1 scalar_offsets=1 source_facing=1 floor_takeoff=1')
                 for mode in (0,0x500,0x4100):
                     for inherited in (0,0x3800):
                         for mirrored in (False,True):

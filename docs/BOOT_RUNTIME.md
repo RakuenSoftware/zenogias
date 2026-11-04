@@ -938,3 +938,30 @@ It contains the same saveable state as the result envelope while preserving
 the managed flow cursor identity. The caller owns that dictionary lifetime;
 failed operations leave the previous output intact. Command presenters release
 borrowed argument wrappers after presentation and copy retained commands.
+
+Mountain enemy playback checks use the same on-foot compiler and native runtime:
+
+```sh
+.venv/bin/python tests/validate_basic_attacks.py /path/to/disc1.bin --enemy
+.venv/bin/python tests/validate_basic_attacks.py /path/to/disc1.bin --enemy-alt
+```
+
+These cover both original enemy banks, their six attack animations, Fei/Citan
+reactions and 36 result/target combinations. Enemy decision exports preserve
+separate damage-record IDs, animation numbers and context kinds. Common child
+effects select their own sprite bank. Target jumps read separate X/Z coordinates
+as verified against retail handler `800c1674`; Noah currently repeats X there.
+Shared motion captures a destination and launches from a discrete flight time.
+
+Source proximity callbacks become a native monitor plus interruptible flow
+branches. The monitor uses the captured destination, quantized 3D distance,
+a strict radius and increasing-distance fallback; callback entry waits until
+the next source tick. A retained animation loop stays a native graph cycle.
+`cancel_wait_on_end` opts flows into retirement of outstanding wait receipts.
+The game presenter retires matching physical barriers and acknowledges their
+cancellation; the checks reject stale motion and proximity barriers.
+
+These playback fixtures still use explicit attachment extents and omit audio
+rendering. Party reaction voice banks are explicitly disabled in the enemy
+fixture; enabled/unknown banks remain rejected. They do not establish a complete
+normal encounter host, rewards, player controls or campaign encounter entry.

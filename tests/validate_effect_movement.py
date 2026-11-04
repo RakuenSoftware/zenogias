@@ -15,7 +15,7 @@ from asset_pipeline.battle_effects import BattleEffectCompiler
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 
 
-def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None,attachment_result=None,stack_result=None,child_result=None,mirrored=False,parent_fields=None,transform_result=None,frame_result=None,motion_result=None,wait_result=None):
+def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None,attachment_result=None,stack_result=None,child_result=None,mirrored=False,parent_fields=None,transform_result=None,frame_result=None,motion_result=None,wait_result=None,jump_result=None):
     from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
     from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_GP
     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
@@ -44,6 +44,12 @@ def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_res
         def sound(machine,address,size,data):
             audio_result.append(machine.reg_read(UC_MIPS_REG_A0));machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
         for address in (0x80039e60,0x80039db8):cpu.hook_add(UC_HOOK_CODE,sound,begin=address,end=address)
+    if jump_result is not None:
+        def jump(machine,address,size,data):
+            core=machine.reg_read(UC_MIPS_REG_A0)&0x1fffffff
+            jump_result.append(dict(position=struct.unpack('<3i',machine.mem_read(core,12)),destination=struct.unpack('<3h',machine.mem_read(core+0xa0,6))))
+            machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+        cpu.hook_add(UC_HOOK_CODE,jump,begin=0x800ba768,end=0x800ba768)
     cpu.mem_write(0x130000,bytes([0,maximum]))
     for pc,a0,a1,a2 in ((0x80021bcc,actor,256,0),(0x8001fbe4,actor,0xe5,args)):
         for register,value in ((UC_MIPS_REG_A0,a0),(UC_MIPS_REG_A1,a1),(UC_MIPS_REG_A2,a2),(UC_MIPS_REG_RA,0x801ff000),(UC_MIPS_REG_SP,0x801fe000)):cpu.reg_write(register,value)

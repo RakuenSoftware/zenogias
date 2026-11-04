@@ -22,17 +22,18 @@ from asset_pipeline.xenogears_disc import XenogearsDisc
 def main():
     root=Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix='xeno-basic-attacks-') as temporary,XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
-        folder=Path(temporary);arena=BattleAssetImporter(disc,15,0);document=arena.export(folder)
-        effects=BattleEffectCompiler(disc,{'3':dict(height=2)},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
-        assets=arena.install_enemy_sprites(folder,(0,1),effects=effects);assets.update(arena.install_party_sprites(folder,[0,2],(0,1)));assets.update(arena.install_interface(folder))
-        reactions={animation:effects.on_foot_action('enemy.1.1',3,0,animation,0,reaction=True) for animation in (8,9,10,12)}
+        enemy_alt='--enemy-alt' in sys.argv;enemy_mode='--enemy' in sys.argv or enemy_alt
+        folder=Path(temporary);arena=BattleAssetImporter(disc,15,3 if enemy_mode and not enemy_alt else 0);document=arena.export(folder)
+        effects=BattleEffectCompiler(disc,{str(slot):dict(height=2) for slot in (0,1,3)},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        assets=arena.install_enemy_sprites(folder,(0,1),effects=effects);assets.update(arena.install_party_sprites(folder,[0,2],(0,1),effects=effects,battle_attack_voice_enabled=False if enemy_mode else None));assets.update(arena.install_interface(folder))
+        reactions={(str(actor),animation):effects.on_foot_action(bank,actor,origin,animation,0,reaction=True) for bank,actor,origin in ([('party.base.0',0,3),('party.base.2',1,3)] if enemy_mode else [('enemy.1.1',3,0)]) for animation in ((10,12,15) if enemy_mode else (8,9,10,12))}
         cases=[];actions={'battle.enter':dict(effects=[]),'battle.tick':dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])])}
-        for character,actor in ((0,0),(2,1)):
-            for attack in range(7):
+        for character,actor,target in ([(('enemy.1.1' if enemy_alt else 'enemy.1.0'),3,0),(('enemy.1.1' if enemy_alt else 'enemy.1.0'),3,1)] if enemy_mode else [(0,0,3),(2,1,3)]):
+            for attack in ((29,31) if enemy_alt else (29,30,31,32) if enemy_mode else range(7)):
                 for kind in (0,4,5):
-                    result=effects.on_foot_action(character,actor,3,attack,kind);name=result['flow']['id']
-                    actions[name]=dict(effects=[dict(op='add',path=result['request'],value=1),dict(op='set',path=['battle','damage','3','amount'],value=15),dict(op='set',path=['battle','damage','3','type'],value=kind)])
-                    cases.append(dict(action=name,root=name,actor=actor,kind=kind))
+                    result=effects.on_foot_action(character,actor,target,attack,kind);name=result['flow']['id']
+                    actions[name]=dict(effects=[dict(op='add',path=result['request'],value=1),dict(op='set',path=['battle','attack_actor'],value=actor),dict(op='set',path=['battle','damage',str(target),'amount'],value=15),dict(op='set',path=['battle','damage',str(target),'type'],value=kind)])
+                    cases.append(dict(action=name,root=name,actor=actor,target=target,kind=kind))
         source_actors=sum(1 for flow in effects.catalog if not flow['id'].endswith('.pool_release'))
         for flow in effects.catalog:
             for node in flow['nodes'].values():
@@ -40,13 +41,13 @@ def main():
                     retained=[]
                     for command in edge.get('commands',[]):
                         if command['type']=='sound.play':continue # Separate owned audio-rendering boundary.
-                        if command['type']=='actor.animation' and command['args'].get('actor')=='3' and command['args'].get('animation') in reactions:
-                            reaction=reactions[command['args']['animation']]
-                            edge.setdefault('effects',[]).extend([dict(op='add',path=['battle_effects','_pool','reaction.3','generation'],value=1),dict(op='add',path=reaction['request'],value=1)])
+                        if command['type']=='actor.animation' and (command['args'].get('actor'),command['args'].get('animation')) in reactions:
+                            reaction=reactions[(command['args']['actor'],command['args']['animation'])]
+                            edge.setdefault('effects',[]).extend([dict(op='add',path=['battle_effects','_pool','reaction.'+command['args']['actor'],'generation'],value=1),dict(op='add',path=reaction['request'],value=1)])
                         else:retained.append(command)
                     edge['commands']=retained
         effects.link_timelines();assets.update(effects.install(folder))
-        assert len(effects.actors)<source_actors//4,(len(effects.actors),source_actors)
+        assert enemy_mode or len(effects.actors)<source_actors//4,(len(effects.actors),source_actors)
         for actor in effects.actors:assert 'character.'+actor['effect_asset'] in assets
         document.update(presentation_hz=60,combatants=[],interface='battle.interface',effect_actors=effects.actors)
         document['characters']=[dict(id=slot,asset=asset,position=document['party_slots'][slot]['position']) for slot,asset in ((0,'battle-fei'),(1,'battle-citan'))]+document['enemy_characters']

@@ -6,6 +6,34 @@ from asset_pipeline.battle_effects import BattleEffectCompiler
 
 
 class BattleEffectsTests(unittest.TestCase):
+    def test_approach_callback_interrupts_a_native_hold_loop(self):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('bcc0 fb080008 31 e1ffff 8b8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target='0'),damage_display_path=['battle','display','requested']))
+        compiler.roots=['effect'];compiler.link_timelines()
+        self.assertEqual({flow['id'] for flow in compiler.catalog},{'effect','effect.approach'})
+        root=next(flow for flow in compiler.catalog if flow['id']=='effect')
+        callback=compiler.interruptions['effect']['entry']
+        self.assertTrue(root['cancel_wait_on_end'])
+        for key in compiler.interruptions['effect']['watched']:
+            edge=root['nodes'][key]['transitions'][0]
+            self.assertTrue(edge['cancel_wait'])
+            self.assertEqual(edge['to'],callback)
+        monitor=next(flow for flow in compiler.catalog if flow['id']=='effect.approach')
+        self.assertEqual(monitor['nodes']['wait']['transitions'][0]['commands'][0]['args']['radius'],.25)
+
+    def test_common_child_uses_the_common_bundle(self):
+        compiler=BattleEffectCompiler(None)
+        compiler.sources['enemy']=struct.pack('<3H',0,4,0)+bytes.fromhex('bd00 31 8e')
+        compiler.sources[None]=struct.pack('<2H',1,4)+struct.pack('<3H',0x500,4,0)+bytes.fromhex('8e')
+        compiler.sprites['enemy']=compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect','enemy',0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        self.assertEqual([actor['effect_asset'] for actor in compiler.actors],['battle-effect.enemy','battle-effect.None'])
+        compiler.sources['enemy']=struct.pack('<3H',0,4,0)+bytes.fromhex('bd01 8e')
+        with self.assertRaisesRegex(ValueError,'Missing common battle sprite child'):
+            compiler.controller('invalid','enemy',0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+
     def test_damage_display_requires_the_native_battle_request_path(self):
         for context in ({}, {'damage_display_path':['battle','display','requested']}):
             compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('8b 8e')

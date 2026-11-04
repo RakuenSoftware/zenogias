@@ -18,6 +18,12 @@ class BattleEnemyTests(unittest.TestCase):
         self.assertIn('pc.0014.context.1',flow['nodes'])
         self.assertFalse(any(edge.get('commands') for node in flow['nodes'].values() for edge in node['transitions']))
 
+    def test_damage_records_and_animation_numbers_remain_separate(self):
+        flow=self.compile('01 01 03 00 01 02 1f 00 01 00 01 00 01 02 ff 00 01 00 04 00 fd ff ff ff 01 02 40 00')
+        self.assertEqual(flow['source']['attack_ids'],[3])
+        self.assertEqual(flow['source']['animation_ids'],[-1,31])
+        self.assertEqual(flow['source']['context_types'],[1,4])
+
     def test_unknown_reachable_instruction_is_rejected(self):
         with self.assertRaisesRegex(ValueError,'opcode 7e'):self.compile('7e 00 00 00 fd ff ff ff')
         # Bytes after a reachable return need not belong to this routine.

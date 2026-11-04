@@ -21,6 +21,8 @@ class BattleEnemyCompiler:
         self.program = 0
         self.nodes = {}
         self.attack_ids = set()
+        self.animation_ids = set()
+        self.context_types = set()
 
     @classmethod
     def from_enemy_set(cls, source, enemy_type, slot, *, program=0):
@@ -87,6 +89,8 @@ class BattleEnemyCompiler:
             if op == 1:
                 context_write(a,[b]); next_cursor += a==0
                 if a==1:self.attack_ids.add(b)
+                if a==2:self.animation_ids.add((b+128)%256-128)
+                if a==0:self.context_types.add(b)
             elif op == 4:
                 effects.append(set_(self.variable('bytes',a),b))
             elif op == 0x0c:
@@ -185,4 +189,4 @@ class BattleEnemyCompiler:
         clear=[set_(self.scratch,{}),set_(self.contexts,{str(i):{str(j):0 for j in range(8)} for i in range(32)})]
         self.nodes['start']=dict(transitions=[dict(automatic=True,effects=clear,to=key(self.entry,0))])
         return dict(id=f'battle.enemy.{self.slot}'+({2:'.reaction',3:'.end_turn'}.get(self.program,'')),auto_start=True,entry='start',nodes=self.nodes,journal_transitions=False,
-                    source=dict(format='enemy-decision',sha256=hashlib.sha256(self.source).hexdigest(),entry=self.entry,limit=self.limit,slot=self.slot,program=self.program,attack_ids=sorted(self.attack_ids)))
+                    source=dict(format='enemy-decision',sha256=hashlib.sha256(self.source).hexdigest(),entry=self.entry,limit=self.limit,slot=self.slot,program=self.program,attack_ids=sorted(self.attack_ids),animation_ids=sorted(self.animation_ids),context_types=sorted(self.context_types)))

@@ -260,6 +260,23 @@ public partial class TitleLoop : Node
     public void PresentCommands()
     {
         var acknowledged = new GArray(); var handoffs = new List<string>(); var requestedBattle = new GDictionary();
+        if (IsInstanceValid(FieldView))
+        {
+            using var cancellationWorldValue = State["world"]; using var cancellationWorld = cancellationWorldValue.AsGodotDictionary();
+            if (cancellationWorld.TryGetValue("_event_cancelled", out var cancelledValue)) using (cancelledValue) using (var cancellations = cancelledValue.AsGodotDictionary())
+            foreach (var cancelled in cancellations.Keys)
+            {
+                string cancelledId = cancelled.AsString();
+                if (Presented.ContainsKey(cancelledId))
+                {
+                    using var cancellation = new GDictionary { ["type"] = "presentation.cancel_wait", ["args"] = new GDictionary { ["command_id"] = cancelledId } };
+                    FieldView!.Field.PresentCommand(cancellation); Audio.PresentCommand(cancellation);
+                }
+                bool queued = false; foreach (var receipt in FieldCompletions) if (receipt.AsGodotDictionary()["id"].AsString() == cancelledId) { queued = true; break; }
+                if (!queued) FieldCompletions.Add(new GDictionary { ["id"] = cancelledId, ["facts"] = new GDictionary() });
+                Presented.Remove(cancelledId);
+            }
+        }
         using var outboxValue = State["outbox"]; using var liveOutbox = outboxValue.AsGodotArray(); using var snapshot = liveOutbox.Duplicate(true);
         foreach (var value in snapshot)
         {

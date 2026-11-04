@@ -118,7 +118,7 @@ class BattleAssetImporter(RigAssetImporter):
             slots[str(slot)]=actor
         return dict(battle_slots=slots,battle_formations=formations,character_stats=campaign['character_stats'])
 
-    def install_party_sprites(self,destination,party,animation_ids=None,*,battle_attack_voice_enabled=None):
+    def install_party_sprites(self,destination,party,animation_ids=None,*,battle_attack_voice_enabled=None,effects=None):
         """Install source-mapped human battle sprites, including directory file1."""
         from .character_assets import CharacterAssetImporter
         destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
@@ -130,7 +130,10 @@ class BattleAssetImporter(RigAssetImporter):
             if not isinstance(character,int) or not 0<=character<len(self.PARTY_SPRITE_FILES):raise ValueError('Invalid human battle character.')
             raw=self.disc.file(self.disc.dirs[45]+self.PARTY_SPRITE_FILES[character]-2)
             identifier={0:'battle-fei',2:'battle-citan'}.get(character,f'battle-character-{character}')
-            assets.update(CharacterAssetImporter(raw,battle_attack_voice_enabled=battle_attack_voice_enabled,motion_hz=60,view_axis="x").install(destination,identifier,animation_ids))
+            character_sprite=CharacterAssetImporter(raw,battle_attack_voice_enabled=battle_attack_voice_enabled,motion_hz=60,view_axis="x")
+            if effects is not None:
+                bank=f'party.base.{character}';effects.sources[bank]=self.parts(raw)[0];effects.sprites[bank]=character_sprite
+            assets.update(character_sprite.install(destination,identifier,animation_ids))
             assets['character.'+identifier]['source']=dict(character=character,directory=45,file_number=self.PARTY_SPRITE_FILES[character],sha256=hashlib.sha256(raw).hexdigest())
         return assets
 
