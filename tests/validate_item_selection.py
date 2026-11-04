@@ -14,6 +14,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.battle_rules import BattleRulesCompiler
 from asset_pipeline.rig_assets import RigAssetImporter
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
+from tests.validate_battle_rules import world as combat_world
 
 
 def main():
@@ -25,9 +26,9 @@ def main():
     package=BattleRulesCompiler.item_selection(records,(0,));state=copy.deepcopy(package['initial_world'])
     state['battle']['items'].update(BattleRulesCompiler.item_inventory()['initial_world']['battle']['items'])
     state['battle']['items']['inventory'].update(requested=1,completed=1,count=46,order=list(range(1,47))+[0,0])
-    state['battle']['items']['menu'].update(enabled=True,stage='list')
+    state['battle']['items']['menu'].update(enabled=True,stage='list',actor=0)
     state['battle'].update(phase='player',active_slot=0,controls=dict(enabled=True,menu_enabled=True,ready=False,menu=4))
-    state['input']=dict(buttons=0,pressed=0,serial=0);state['battle_slots']={'0':dict(commands_enabled=0)}
+    state['input']=dict(buttons=0,pressed=0,serial=0);state['battle_slots']=combat_world()['battle_slots']
     actions=dict(package['actions']);actions['input.buttons']=program['actions']['input.buttons']
     cases=[]
     for cursor in range(16):
@@ -42,14 +43,21 @@ def main():
     held=copy.deepcopy(state);held['battle']['items']['menu'].update(cursor=15)
     cases.append(dict(name='held_direction_does_not_repeat',catalog_id='selection',world=held,action='input.buttons',facts=dict(buttons=0x2000),dispatches=[dict(action='input.buttons',facts=dict(buttons=0x2000))],expected=[dict(path=['battle','items','menu','cursor'],value=14),dict(path=['battle','items','menu','scroll'],value=1),dict(path=['battle','items','menu','seen'],value=2)]))
     cases.append(dict(name='cancel_restores_command_control',catalog_id='selection',world=copy.deepcopy(state),action='input.buttons',facts=dict(buttons=0x40),expected=[dict(path=['battle','items','menu','stage'],value='idle'),dict(path=['battle','controls','ready'],value=True),dict(path=['battle','controls','menu'],value=4)]))
-    for index in (0,17,45,46,47):
+    for index in (0,9,10,17,45,46,47):
         world=copy.deepcopy(state);world['battle']['items']['menu'].update(cursor=index%16,scroll=(index-index%16)//2)
         item=world['battle']['items']['inventory']['order'][index]
+        revive=bool(item and struct.unpack_from('<H',records,item*16+4)[0]&0x8000)
+        if revive:world['battle_slots']['2'].update(status7c=0x8000,hp=0)
         expected=[dict(path=['battle','items','menu','stage'],value='targeting' if item else 'list'),dict(path=['battle','items','menu','item'],value=item),dict(path=['battle','controls','ready'],value=False)]
-        if item:expected.append(dict(path=['battle','items','menu','descriptor'],value=struct.unpack_from('<H',records,item*16+4)[0]))
+        if item:expected += [dict(path=['battle','items','menu','descriptor'],value=struct.unpack_from('<H',records,item*16+4)[0]),dict(path=['battle','items','menu','target_ready'],value=True),dict(path=['battle','items','menu','target'],value=2 if revive else 0),dict(path=['battle','ability_targeting','completed'],value=1)]
         cases.append(dict(name=f'confirm.{index}',catalog_id='selection',world=world,action='input.buttons',facts=dict(buttons=0x20),expected=expected))
         if item:
             cases.append(dict(name=f'target_cancel.{index}',catalog_id='selection',world=copy.deepcopy(world),action='input.buttons',facts=dict(buttons=0x20),dispatches=[dict(action='battle.items.cancel_target')],expected=[dict(path=['battle','items','menu','stage'],value='list'),dict(path=['battle','items','menu','cursor'],value=index%16),dict(path=['battle','items','menu','scroll'],value=(index-index%16)//2),dict(path=['battle','controls','ready'],value=False)]))
+    unavailable=copy.deepcopy(state)
+    for actor in unavailable['battle_slots'].values():actor['filled']=False
+    cases.append(dict(name='no_target_reopens_list_without_spending_turn',catalog_id='selection',world=unavailable,action='input.buttons',facts=dict(buttons=0x20),expected=[dict(path=['battle','items','menu','stage'],value='list'),dict(path=['battle','items','menu','target_ready'],value=False),dict(path=['battle','items','menu','cursor'],value=0),dict(path=['battle','controls','ready'],value=False),dict(path=['battle','ability_targeting','completed'],value=1)]))
+    living=copy.deepcopy(state);living['battle']['items']['menu']['cursor']=9
+    cases.append(dict(name='revive_living_candidates_reopen_list',catalog_id='selection',world=living,action='input.buttons',facts=dict(buttons=0x20),expected=[dict(path=['battle','items','menu','stage'],value='list'),dict(path=['battle','items','menu','target_ready'],value=False),dict(path=['battle','items','menu','cursor'],value=9),dict(path=['battle','ability_targeting','candidate_count'],value=3),dict(path=['battle','ability_targeting','count'],value=0),dict(path=['battle','controls','ready'],value=False)]))
     for disabled in (False,True):
         world=copy.deepcopy(state);world['battle']['controls']['ready']=True;world['battle']['items']['menu']['stage']='idle'
         if disabled:world['battle_slots']['0']['commands_enabled']=0x20

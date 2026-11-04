@@ -14,6 +14,10 @@ class BattleRulesTests(unittest.TestCase):
             struct.pack_into('<H',record,10,flags)
             with self.subTest(flags=flags),self.assertRaises(ValueError):BattleRulesCompiler.item_effect(record,0,1)
 
+    def test_ability_targeting_rejects_unconverted_modes(self):
+        for descriptor,actor in ((2,0),(0x2002,0),(0x10,0),(-1,0),(65536,0),(0,-1),(0,3)):
+            with self.subTest(descriptor=descriptor,actor=actor),self.assertRaises(ValueError):BattleRulesCompiler.ability_targeting(descriptor,actor)
+
     def test_timed_items_require_valid_source_context(self):
         import struct
         record=bytearray(16);struct.pack_into('<HH',record,10,0x400,0x4000)

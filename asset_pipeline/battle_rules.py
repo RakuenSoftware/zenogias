@@ -1363,6 +1363,35 @@ class BattleRulesCompiler:
         return {'all':conditions}
 
     @staticmethod
+    def ability_targeting(descriptor,actor):
+        """Ordinary Item/Chi candidate initialization, retail 80084de4.
+
+        The caller owns target movement and confirmation. This normal selector
+        uses 80084548, not the separate forced-target 80084750 branch. Revival
+        first gathers visible candidates, then removes the living and defaults
+        to the last fallen candidate. Self-only descriptors override that list.
+        """
+        if not isinstance(actor,int) or not 0<=actor<3 or not isinstance(descriptor,int) or not 0<=descriptor<=65535 or descriptor&~0xf001:raise ValueError('Unconverted ability target descriptor or caster.')
+        revival=bool(descriptor&0x8000);self_only=bool(descriptor&0x4000) and not revival
+        primary=tuple(range(3,11)) if descriptor&0x1000 else tuple(range(3))
+        secondary=tuple(range(3)) if descriptor&0x1000 else tuple(range(3,11))
+        slots=primary+(secondary if descriptor&0x2000 else ())
+        if revival:slots=tuple(sorted(slots)) # The source's second pass rescans absolute slots.
+        own=['battle','ability_targeting'];nodes={}
+        for index,slot in enumerate(slots):
+            name=f'slot.{slot}';following=f'slot.{slots[index+1]}' if index+1<len(slots) else 'done';recipient=['battle_slots',str(slot)]
+            nodes[name]=dict(transitions=[dict(automatic=True,when=BattleRulesCompiler.ability_candidate(slot,revival),effects=[dict(op='add',path=own+['candidate_count'],value=1)],to=name+'.eligible'),dict(automatic=True,to=following)])
+            effects=[dict(op='array_set',path=own+['order'],index_path=own+['count'],value=slot),dict(op='add',path=own+['count'],value=1),dict(op='math',path=own+['mask'],operator='bit_or',value=1<<slot,bits=16,signed=False)]
+            if revival:effects.append(dict(op='set',path=own+['default'],value=slot))
+            fallen={'any':[{'all':[dict(path=recipient+['mounted'],value=False),dict(path=recipient+['status7c'],op='mask',value=0x8000)]},{'all':[dict(path=recipient+['mounted'],value=True),dict(path=recipient+['gear_status7c'],op='mask',value=0x8000)]}]}
+            nodes[name+'.eligible']=dict(transitions=[dict(automatic=True,**(dict(when=fallen) if revival else {}),effects=effects,to=following)]+([dict(automatic=True,to=following)] if revival else []))
+        ending=[dict(op='set',path=own+['default'],value=actor),dict(op='set',path=own+['mask'],value=1<<actor),dict(op='set',path=own+['order'],value=[-1]*11),dict(op='set',path=own+['count'],value=0)] if self_only else [] if revival else [dict(op='copy',path=own+['default'],value_path=own+['order','0'])]
+        nodes['done']=dict(transitions=[dict(automatic=True,effects=ending,end='complete')])
+        flow=dict(id=f'battle.ability_targeting.{descriptor}.{actor}',auto_start=True,repeatable=True,journal_transitions=False,entry=f'slot.{slots[0]}',when={'all':[dict(path=own+['requested'],op='gt',value_path=own+['completed']),dict(path=own+['descriptor'],value=descriptor),dict(path=own+['actor'],value=actor)]},
+            enter=[dict(op='set',path=own+['order'],value=[-1]*11),dict(op='set',path=own+['count'],value=0),dict(op='set',path=own+['candidate_count'],value=0),dict(op='set',path=own+['mask'],value=0),dict(op='set',path=own+['default'],value=-1)],on_end=[dict(op='copy',path=own+['completed'],value_path=own+['requested'])],nodes=nodes)
+        return dict(catalog=[flow],initial_world=dict(battle=dict(ability_targeting=dict(requested=0,completed=0,descriptor=0,actor=-1,order=[-1]*11,count=0,candidate_count=0,mask=0,default=-1))))
+
+    @staticmethod
     def item_inventory():
         """Retail 801e4cd0 ordinary inventory build, without quantity copies.
 
@@ -1387,7 +1416,7 @@ class BattleRulesCompiler:
 
         The source list is two columns by eight visible rows, with 48 cells
         including empty cells. Target cancellation reopens the same selection.
-        Target confirmation, calculation and playback must be linked before
+        Target movement/confirmation, calculation and playback must be linked before
         enabling this menu in a playable encounter.
         """
         import struct
@@ -1396,7 +1425,7 @@ class BattleRulesCompiler:
         for slot in party:
             actor=['battle_slots',str(slot)]
             actions[f'battle.items.open.{slot}']=dict(when={'all':[dict(path=own+['enabled'],value=True),dict(path=own+['stage'],value='idle'),dict(path=controls+['enabled'],value=True),dict(path=controls+['menu_enabled'],value=True),dict(path=controls+['ready'],value=True),dict(path=controls+['menu'],value=4),dict(path=['battle','phase'],value='player'),dict(path=['battle','active_slot'],value=slot),{'not':dict(path=actor+['commands_enabled'],op='mask',value=0x20)},dict(path=view+['completed'],value_path=view+['requested'])]},effects=[dict(op='set',path=controls+['ready'],value=False),dict(op='set',path=own+['actor'],value=slot),dict(op='set',path=own+['stage'],value='list'),dict(op='set',path=own+['cursor'],value=0),dict(op='set',path=own+['scroll'],value=0),dict(op='copy',path=own+['seen'],value_path=['input','serial'])])
-        actions['battle.items.cancel_target']=dict(when=dict(path=own+['stage'],value='targeting'),effects=[dict(op='set',path=own+['stage'],value='list'),dict(op='copy',path=own+['seen'],value_path=['input','serial'])])
+        actions['battle.items.cancel_target']=dict(when=dict(path=own+['stage'],value='targeting'),effects=[dict(op='set',path=own+['stage'],value='list'),dict(op='set',path=own+['target_ready'],value=False),dict(op='copy',path=own+['seen'],value_path=['input','serial'])])
         nodes['index']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=own+['seen'],value_path=['input','serial']),dict(op='copy',path=own+['index'],value_path=own+['scroll']),dict(op='math',path=own+['index'],operator='mul',value=2,bits=32,signed=True),dict(op='math',path=own+['index'],operator='add',value_path=own+['cursor'],bits=32,signed=True)],to='input')])
         edges=[]
         for button,higher,delta,operation,bound in ((0x2000,0,1,'lt',47),(0x4000,0x2000,-1,'gt',0),(0x8000,0x6000,2,'lt',46),(0x1000,0xe000,-2,'gte',2)):
@@ -1404,10 +1433,20 @@ class BattleRulesCompiler:
         edges += [dict(automatic=True,when={'all':[dict(path=buttons,op='mask',value=0x40),{'not':dict(path=buttons,op='mask',value=0xf020)}]},effects=[dict(op='set',path=own+['stage'],value='idle'),dict(op='set',path=controls+['ready'],value=True)],end='cancelled'),dict(automatic=True,when={'all':[dict(path=buttons,op='mask',value=0xb0),{'not':dict(path=buttons,op='mask',value=0xf000)},{'any':[dict(path=buttons,op='mask',value=0x20),{'not':dict(path=buttons,op='mask',value=0x40)}]}]},effects=[dict(op='copy',path=own+['item'],value_path=view+['order'],index_path=own+['index'])],to='selected'),dict(automatic=True,end='complete')]
         nodes['input']=dict(transitions=edges)
         nodes['scroll']=dict(transitions=[dict(automatic=True,when=dict(path=own+['cursor'],op='gte',value=16),effects=[dict(op='add',path=own+['cursor'],value=-2),dict(op='add',path=own+['scroll'],value=1)],end='complete'),dict(automatic=True,when=dict(path=own+['cursor'],op='lt',value=0),effects=[dict(op='add',path=own+['cursor'],value=2),dict(op='add',path=own+['scroll'],value=-1)],end='complete'),dict(automatic=True,end='complete')])
-        nodes['selected']=dict(transitions=[dict(automatic=True,when={'all':[dict(path=own+['item'],op='gt',value=0),dict(path=own+['item'],op='lt',value=48)]},effects=[dict(op='copy',path=own+['descriptor'],value_path=own+['descriptors'],index_path=own+['item']),dict(op='set',path=own+['stage'],value='targeting')],end='complete'),dict(automatic=True,end='empty')])
+        nodes['selected']=dict(transitions=[dict(automatic=True,when={'all':[dict(path=own+['item'],op='gt',value=0),dict(path=own+['item'],op='lt',value=48)]},effects=[dict(op='copy',path=own+['descriptor'],value_path=own+['descriptors'],index_path=own+['item']),dict(op='set',path=own+['stage'],value='targeting'),dict(op='set',path=own+['target_pending'],value=True),dict(op='set',path=own+['target_ready'],value=False)],end='complete'),dict(automatic=True,end='empty')])
         flow=dict(id='battle.items.selection',auto_start=True,repeatable=True,journal_transitions=False,entry='index',when={'all':[dict(path=own+['enabled'],value=True),dict(path=own+['stage'],value='list'),dict(path=['input','serial'],op='gt',value_path=own+['seen'])]},nodes=nodes)
-        state=dict(enabled=False,stage='idle',actor=-1,cursor=0,scroll=0,index=0,item=0,descriptor=0,seen=0,descriptors={str(i):struct.unpack_from('<H',records,i*16+4)[0] for i in range(48)})
-        return dict(catalog=[flow],actions=actions,initial_world=dict(battle=dict(items=dict(menu=state))))
+        state=dict(enabled=False,stage='idle',actor=-1,cursor=0,scroll=0,index=0,item=0,descriptor=0,seen=0,target_pending=False,target_ready=False,target=-1,descriptors={str(i):struct.unpack_from('<H',records,i*16+4)[0] for i in range(48)})
+        catalog=[flow];target=['battle','ability_targeting'];initial={}
+        for descriptor in sorted(set(state['descriptors'].values())):
+            for caster in party:
+                package=BattleRulesCompiler.ability_targeting(descriptor,caster);catalog.extend(package['catalog']);initial.update(package['initial_world']['battle'])
+        catalog.append(dict(id='battle.items.initialize_targets',auto_start=True,repeatable=True,journal_transitions=False,entry='request',when={'all':[dict(path=own+['enabled'],value=True),dict(path=own+['stage'],value='targeting'),dict(path=own+['target_pending'],value=True)]},nodes={
+            'request':dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=own+['target_pending'],value=False),dict(op='copy',path=target+['descriptor'],value_path=own+['descriptor']),dict(op='copy',path=target+['actor'],value_path=own+['actor']),dict(op='add',path=target+['requested'],value=1)],to='wait')]),
+            'wait':dict(transitions=[dict(automatic=True,when=dict(path=target+['completed'],value_path=target+['requested']),effects=[dict(op='copy',path=own+['target'],value_path=target+['default'])],to='ready')]),
+            'ready':dict(transitions=[dict(automatic=True,when=dict(path=own+['target'],value=-1),effects=[dict(op='set',path=own+['stage'],value='list')],end='unavailable'),dict(automatic=True,effects=[dict(op='set',path=own+['target_ready'],value=True)],end='complete')]),
+        }))
+        initial['items']=dict(menu=state)
+        return dict(catalog=catalog,actions=actions,initial_world=dict(battle=initial))
 
     @staticmethod
     def item_consumption():

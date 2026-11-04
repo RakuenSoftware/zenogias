@@ -1745,7 +1745,8 @@ The installed encounter check verifies the view after live party/campaign entry.
 
 `item_selection` translates the list navigation at `0x8008BED8`: two columns,
 eight visible rows, 48 cells, bounded scrolling, empty-cell handling, source
-button edges and cancellation. Selection exposes the original target descriptor;
+button edges and cancellation. Selection submits the original target descriptor to native candidate
+initialization and waits for its completion. No valid target reopens the list;
 target cancellation preserves the cursor and scroll position. Cancelling the
 list restores command-ring control without spending a turn or inventory.
 
@@ -1758,6 +1759,24 @@ The inventory check executes the original loader offline, including rebuilding
 a view after a final stack was consumed. The selection check compares every
 cursor/scroll/direction combination with bounded original menu instructions.
 The selection library remains disabled and unlinked in gameplay until native
-target confirmation, list/description rendering, committed use, effects and
-turn completion are connected. The linked inventory build alone does not make
+target movement/confirmation, list/description rendering, committed use,
+effects and turn completion are connected. The linked inventory build alone does not make
 Item a playable combat command.
+
+`ability_targeting` translates the normal selector at `0x80084DE4` and its
+`0x80084548` candidate builder. It preserves side order, masks, self-only
+overrides and the second revival pass: only fallen candidates remain, absolute
+slot order replaces the initial side order, and the last fallen slot becomes
+the default. Candidate count before filtering and the final selectable list
+are distinct source results. The forced-target selector and low-mode 2 remain
+unconverted. This graph initializes candidates; it does not confirm or execute
+an ability.
+
+```sh
+.venv/bin/python tests/validate_ability_targeting.py disc1.bin
+```
+
+The owned-code comparison covers every supported descriptor-bit combination,
+hidden and missing actors, on-foot/Gear status masks and canonical actor views.
+The list-selection check also composes target initialization, including revive
+selection, no fallen targets, and return to the same cursor after cancellation.
