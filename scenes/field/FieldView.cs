@@ -86,7 +86,7 @@ public partial class FieldView : Node3D, IScenePresentation
     }
     public Error PresentCommand(GDictionary command)
     {
-        var args = command["args"].AsGodotDictionary(); string actor = args.GetValueOrDefault("actor", "").AsString(), type = command["type"].AsString();
+        using var argumentsValue = command["args"]; using var args = argumentsValue.AsGodotDictionary(); string actor = args.GetValueOrDefault("actor", "").AsString(), type = command["type"].AsString();
         switch (type)
         {
             case "battle.damage_display":

@@ -910,7 +910,9 @@ same pooled actor share one definition. Fixed-frame color fades, optionally
 turning each step, retain their source counted loops as native graph cycles.
 `finalize` prunes unused private storage and applies one identifier mapping;
 the opening cinematic uses this same export path. Packed frame styles keep
-their bank's asset identity during installation.
+their bank's asset identity during installation. Pooled controllers initialize
+private scratch values at entry and retire them at completion; dormant
+controllers retain only their request/completion envelope and spawn bindings.
 
 The fixture verifies 42 attack/result combinations, task retirement, body
 restoration and original glyph playback. It deliberately supplies a fixed
@@ -930,3 +932,9 @@ bounded snapshot-retention case without explicit collection.
 validated runtime result that the caller has not edited. Transactions still
 copy the input and roll back failures. The game clock uses that contract;
 cold saves and caller-edited states require the default full validation.
+
+Live event consumers use `CurrentState` after a successful public operation.
+It contains the same saveable state as the result envelope while preserving
+the managed flow cursor identity. The caller owns that dictionary lifetime;
+failed operations leave the previous output intact. Command presenters release
+borrowed argument wrappers after presentation and copy retained commands.

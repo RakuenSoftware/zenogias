@@ -32,7 +32,7 @@ public partial class ValidateBasicAttacks : Node
                 var test = value.AsGodotDictionary(); string attacker = test["actor"].AsInt32().ToString();
                 foreach (var home in homes) { view.Field.Actors[home.Key].Position = home.Value; view.Field.PresentCommand(new() { ["type"] = "actor.animation", ["args"] = new GDictionary { ["actor"] = home.Key, ["animation"] = 1 } }); }
                 foreach (string actor in new[] { attacker, "3" }) view.Field.PresentCommand(new() { ["type"] = "actor.face_actor", ["args"] = new GDictionary { ["actor"] = actor, ["target"] = actor == "3" ? attacker : "3" } });
-                using var dispatched = loop.Runtime!.Dispatch(loop.State, test["action"].AsString()); if (!dispatched["ok"].AsBool()) throw new InvalidOperationException(dispatched["error"].AsString()); using var dispatchedState = dispatched["state"]; var previousState = loop.State; loop.State = dispatchedState.AsGodotDictionary(); previousState.Dispose(); loop.PresentCommands();
+                using var dispatched = loop.Runtime!.Dispatch(loop.State, test["action"].AsString()); if (!dispatched["ok"].AsBool()) throw new InvalidOperationException(dispatched["error"].AsString()); using var dispatchedState = dispatched["state"]; var previousState = loop.State; loop.State = loop.Runtime!.CurrentState!; previousState.Dispose(); loop.PresentCommands();
                 bool ended = false; int peak = 0;
                 for (int tick = 0; tick < 1200; tick++)
                 {

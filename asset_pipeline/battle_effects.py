@@ -828,6 +828,22 @@ class BattleEffectCompiler:
             if isinstance(value,dict):return {key:retain(item,path+(key,)) for key,item in value.items() if path+(key,) in needed_prefixes or any((path+(key,))[:length] in needed for length in range(len(path)+2))}
             return value
         self.world=retain(self.world,('battle_effects',))
+        if self.actor_pool is not None:
+            # Idle controllers only need their request/completion envelope and
+            # spawn bindings. Allocate their scratch data at entry and retire
+            # it at completion, rather than copying every dormant attack's
+            # locals/colors/deadlines into every transactional source tick.
+            for flow in catalog:
+                identifier=flow['id']
+                if identifier not in self.world:continue
+                initial=self.world[identifier];own=['battle_effects',identifier]
+                kept={key:value for key,value in initial.items() if key in ('requested','running','completed','move_speed','parent_actor')}
+                flow['enter'][:0]=[dict(op='set',path=own+[key],value=value) for key,value in initial.items() if key not in kept]
+                retirement=[dict(op='set',path=own+['_retired'],value={})]
+                retirement.extend(dict(op='copy',path=own+['_retired',key],value_path=own+[key]) for key in kept)
+                retirement.append(dict(op='copy',path=own,value_path=own+['_retired']))
+                flow.setdefault('on_end',[]).extend(retirement)
+                self.world[identifier]=kept
         program['world']['battle_effects']=self.world
         if compact_identifiers:
             # One bijection changes references, never graph behavior. Retain the
