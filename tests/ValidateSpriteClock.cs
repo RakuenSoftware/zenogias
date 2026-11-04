@@ -29,7 +29,8 @@ public partial class ValidateSpriteClock : Node
             float orbit = field.OrbitHeading;
             field.PresentCommand(new() { ["type"] = "camera.orbit_by", ["args"] = new GDictionary { ["radians"] = .8, ["ticks"] = 8 } });
             int[] clocks = { 0, 1, 2, 3, 3, 3, 4, 5, 6 }, distance = { 0, 0, 1, 2, 2, 2, 3, 5, 7 };
-            for (int tick = 0; tick < clocks.Length; tick++)
+            var samples = program.GetValueOrDefault("samples", new GArray()).AsGodotArray();
+            for (int tick = 0; tick < (samples.Count > 0 ? samples.Count : clocks.Length); tick++)
             {
                 if (tick > 0) field.AdvancePresentation();
                 var result = runtime.Dispatch(state, "test.tick", new() { ["actor_tick"] = field.ActorPresentationTick });
@@ -41,9 +42,17 @@ public partial class ValidateSpriteClock : Node
                     result = runtime.CompleteCommand(state, command["id"].AsString());
                     if (!result["ok"].AsBool()) throw new InvalidOperationException(result["error"].AsString()); state = result["state"].AsGodotDictionary();
                 }
-                if (state["outbox"].AsGodotArray().Count > 0 || field.ActorPresentationTick != clocks[tick] || !Mathf.IsEqualApprox(field.Actors["1000"].Position.X, distance[tick] / 512f)) throw new InvalidOperationException($"Sprite clock diverged at tick{tick}: clock={field.ActorPresentationTick}, position={field.Actors["1000"].Position}.");
+                if (samples.Count > 0)
+                {
+                    var sample = samples[tick].AsGodotDictionary(); var expected = sample["color"].AsGodotArray();
+                    var actual = field.Actors["1000"].GetNode<AnimatedSprite3D>("Sprite").GetMeta("tint", new GArray { 1, 1, 1, 1 }).AsGodotArray();
+                    for (int component = 0; component < 4; component++) if (!Mathf.IsEqualApprox(actual[component].AsSingle(), expected[component].AsSingle())) throw new InvalidOperationException($"Sprite color diverged at tick{tick}, component{component}: {actual} expected {expected}.");
+                    if (field.ActorPresentationTick != sample.GetValueOrDefault("actor_tick", tick).AsInt32() || state["world"].AsGodotDictionary()["battle_effects"].AsGodotDictionary()["effect"].AsGodotDictionary()["completed"].AsInt32() != sample["completed"].AsInt32()) throw new InvalidOperationException("Runtime-valued sprite timing diverged at tick" + tick);
+                }
+                else if (state["outbox"].AsGodotArray().Count > 0 || field.ActorPresentationTick != clocks[tick] || !Mathf.IsEqualApprox(field.Actors["1000"].Position.X, distance[tick] / 512f)) throw new InvalidOperationException($"Sprite clock diverged at tick{tick}: clock={field.ActorPresentationTick}, position={field.Actors["1000"].Position}.");
             }
             var world = state["world"].AsGodotDictionary();
+            if (program.ContainsKey("expected_random_seed") && world["random_seed"].AsInt64() != program["expected_random_seed"].AsInt64()) throw new InvalidOperationException("Original particle consumed a different RNG sequence.");
             if (world["battle_effects"].AsGodotDictionary()["effect"].AsGodotDictionary()["completed"].AsInt32() != 1 || world["presentation"].AsGodotDictionary()["effects_active"].AsInt32() != 0 || !Mathf.IsEqualApprox(field.OrbitHeading, orbit + .8f)) throw new InvalidOperationException("Sprite pause lost completion or camera timing.");
             field.Free(); GD.Print("XENO_SPRITE_CLOCK_PASS native_events=1 shared_actor_clock=1 concurrent_motion=1 camera_continues=1 exact_resume=1"); GetTree().Quit();
         }

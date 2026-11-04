@@ -699,8 +699,7 @@ angle conversion. Native component motion updates preserve vertical velocity.
 Clearing owned effects also stops their linear motion. The owned-executable
 check compares 590 native cases against retail movement, subroutine, sound and
 result-branch handlers. Sprite calls/jumps/returns are expanded offline. External
-literal locals retain CC/DF addressing across calls; unsupported stack-local
-allocation within a subroutine remains a conversion error. Source B9/B0 sounds
+literal locals retain CC/DF addressing across calls. Source B9/B0 sounds
 use a native channel pool, while E8/4F retains a separate primary channel.
 The F8 result branch groups damage kinds 4 and 7, as the retail handler does;
 the linker must supply an explicit result variant. Converted global sprite-queue
@@ -753,3 +752,25 @@ reading a stale zero during initialization. Field Gear animation requests use
 the original locomotion mapping (explicit IDs16+ select programID-16), and the
 rig importer accepts the scene's requested animation programs. The private
 candidate needs Weltall program12 and resource8/program7 for this scene.
+
+Battle effect locals use the retail sixteen-byte stack: B8 reserves bytes,
+loop counters shift indexed operands, and a call pushes three return-address
+bytes. The movement check now compares 750 native cases with the owned handlers,
+including four-local allocations, loop-relative reads and reads across calls.
+Uninitialized/return-address reads, stack overflow and unbalanced subroutine
+locals remain conversion errors.
+
+Random particle durations and saturated runtime RGB values remain native WoL
+graph branches. Those finite effect trees retain their graphs instead of being
+flattened into incorrect fixed offsets; every retained wait uses the actor
+clock. Static effect trees continue using compact timelines. Shared sprite
+color components preserve other tint channels, and grounded motion accepts
+restitution with subgravity settling. The owned Fei hit-particle check runs its
+actual controller, verifies twelve fade steps and its random final wait across
+three seeds, and checks the complete RNG sequence. It does not establish complete
+attack playback: rotations, directional frames and other unconverted attack
+instructions still gate encounter installation.
+
+```sh
+.venv/bin/python tests/validate_sprite_clock.py --disc=/path/to/disc1.bin
+```

@@ -15,7 +15,7 @@ from asset_pipeline.battle_effects import BattleEffectCompiler
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 
 
-def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None,attachment_result=None):
+def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None,attachment_result=None,stack_result=None):
     from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
     from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0
     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
@@ -52,6 +52,7 @@ def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_res
     for register,value in ((UC_MIPS_REG_A0,actor),(UC_MIPS_REG_RA,0x801ff000),(UC_MIPS_REG_SP,0x801fe000)):cpu.reg_write(register,value)
     cpu.emu_start(0x800c11cc,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
     if attachment_result is not None:attachment_result.extend(struct.unpack('<3i',cpu.mem_read(0x120000,12)))
+    if stack_result is not None:stack_result.extend(cpu.mem_read(0x12008c,18))
     return local,struct.unpack('<i',cpu.mem_read(0x120018,4))[0],seed
 
 
@@ -87,6 +88,29 @@ def main():
         world=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world));world['battle_effects']['effect']['requested']=1
         expected=[dict(path=['battle_effects','effect','move_speed'],value=speed),dict(path=['battle_effects','effect','completed'],value=1),dict(path=['presentation','effects_active'],value=0)]
         cases.append(dict(name=identity,catalog_id=identity,world=world,ticks=8,expected=expected,configuration=dict(transition_budget=1024)))
+    for variant,tail,selected in (
+        ('locals',bytes.fromhex('c8a000 8e'),0),
+        ('loop_counter',bytes.fromhex('b40b c8a000 8e'),None),
+        ('local_under_loop',bytes.fromhex('b40b c8a001 8e'),0),
+        ('three_byte_call',bytes.fromhex('e20400 8e c8a003 85'),0),
+        ('next_local_in_call',bytes.fromhex('e20400 8e c8a004 85'),1),
+    ):
+        code=bytes.fromhex('b804 e500ff e50144 e50200 e50304')+tail
+        compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('b801 e50000')+code;compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        identity='stack_'+variant;catalogs[identity]=compiler.catalog
+        for seed in range(32):
+            rng=seed;values=[]
+            for maximum in (0,255,68,0,4):
+                rng=(rng*1103515245+12345)&0xffffffff;values.append((((rng>>16)&255)*maximum)>>8)
+            value=11 if selected is None else values[selected+1];speed=(value-256 if value&128 else value)*8192
+            if executable is not None:
+                stack=[];actual=retail_movement(executable,overlay,seed,0,False,code,stack_result=stack)
+                assert actual==(0,speed,rng),(variant,seed,actual,speed,rng)
+                assert stack[0]==(10 if variant in ('loop_counter','local_under_loop') else 11),(variant,stack)
+            world=dict(random_seed=seed,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world));world['battle_effects']['effect']['requested']=1
+            expected=[dict(path=['random_seed'],value=rng),dict(path=['battle_effects','effect','move_speed'],value=speed),dict(path=['battle_effects','effect','completed'],value=1),dict(path=['presentation','effects_active'],value=0)]
+            cases.append(dict(name=f'{identity}_{seed}',catalog_id=identity,world=world,ticks=8,expected=expected,configuration=dict(transition_budget=1024)))
     code=bytes.fromhex('cc2000 df810a b901 b040 e20400 8e c8b981 e84f81 85').ljust(34,b'\x00')
     compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+code;compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
     compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(sound=dict(kind='character_sound',character=0)))

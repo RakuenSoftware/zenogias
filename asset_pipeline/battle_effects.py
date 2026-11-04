@@ -28,6 +28,7 @@ class BattleEffectCompiler:
         self.world={}
         self.roots=[]
         self.audio_requests=set()
+        self.dynamic_controllers=set()
         self.next_actor=1000
 
     def source(self,bank):
@@ -92,10 +93,10 @@ class BattleEffectCompiler:
         if mode==9:enter_commands.append(dict(type='sprite.style',args=dict(actor=actor,scale=3)))
         if parent is not None:enter_commands.append(dict(type='actor.attach',args=dict(actor=actor,target=parent,offset=[0,0,0],follow=False)))
         state=dict(inherited)
+        if inherited.get('dynamic_color'):raise ValueError('Untranslated inherited runtime battle sprite color.')
         state['color']=list(inherited['color'])
         state['velocity']=list(inherited['velocity'])
         state['opacity']=1.0
-        state['local_allocated']=False
         state.pop('data_window',None)
         state['external_values']={}
         state['render_mode']=mode
@@ -109,20 +110,37 @@ class BattleEffectCompiler:
         if state['gravity']:enter_commands.append(dict(type='actor.motion',args=dict(actor=actor,acceleration=[0,state['gravity'],0],integration='explicit')))
         nodes=flow['nodes']
         step=0
-        def emit(commands=None,effects=None,ticks=None):
+        def emit(commands=None,effects=None,ticks=None,ticks_from=None,clamps=()):
             nonlocal step
             key=str(step)
             edge=dict(automatic=True,commands=commands or [],effects=effects or [],to=str(step+1))
-            if ticks is not None:
-                edge['commands'].append(dict(type='wait',args=dict(ticks=max(1,ticks)),**{'await':True}))
+            if ticks is not None or ticks_from is not None:
+                if ticks_from is not None:
+                    if self.clock_path is None:raise ValueError('Dynamic battle sprite timing requires the actor clock.')
+                    self.dynamic_controllers.add(identifier)
+                    duration=own+['wait_duration'];self.world[identifier]['wait_duration']=0
+                    edge['effects'].append(dict(op='copy',path=duration,value_path=ticks_from,offset=2))
+                    edge['commands'].append(dict(type='wait',args={},args_from=dict(ticks=duration),**{'await':True}))
+                else:edge['commands'].append(dict(type='wait',args=dict(ticks=max(1,ticks)),**{'await':True}))
                 edge['to']=key+'.waiting'
                 nodes[edge['to']]=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identifier]),to=str(step+1))])
+            if clamps:
+                self.dynamic_controllers.add(identifier)
+                after=edge['to'];pending_commands=edge['commands'];edge['commands']=[];edge['to']=key+'.clamp.0'
+                for index,(path,minimum,maximum) in enumerate(clamps):
+                    following=key+'.clamp.'+str(index+1)
+                    nodes[key+'.clamp.'+str(index)]=dict(transitions=[dict(automatic=True,when=dict(path=path,op='lt',value=minimum),effects=[dict(op='set',path=path,value=minimum)],to=following),dict(automatic=True,when=dict(path=path,op='gt',value=maximum),effects=[dict(op='set',path=path,value=maximum)],to=following),dict(automatic=True,to=following)])
+                color_effects=[dict(op='copy',path=own+['display_color',str(index)],value_path=path,scale=1/(255 if mode==9 else 128)) for index,(path,_,_) in enumerate(clamps)]
+                nodes[key+'.clamp.'+str(len(clamps))]=dict(transitions=[dict(automatic=True,effects=color_effects,commands=pending_commands,to=after)])
             nodes[key]=dict(transitions=[edge])
             step+=1
         emit(ticks=1)
         pc=header+2+relative
         stack=[]
         calls=[]
+        stack_pointer=16
+        stack_values=[None]*16
+        stack_maximum=[None]*16
         frame=0
         blend='mix'
         for instruction in range(4096):
@@ -165,16 +183,27 @@ class BattleEffectCompiler:
                 child=self.controller(identifier+'.child.'+str(step),bank,child_header,actor,state,context)
                 child['flow']['enter_commands']=child['enter_commands']
                 emit(effects=[dict(op='copy',path=child['request'][:-1]+['move_speed'],value_path=own+['move_speed']),dict(op='add',path=child['request'],value=1)])
-            elif op==0xb4:stack.append(data[pc]);pc+=1
+            elif op==0xb4:
+                if stack_pointer==0:raise ValueError('Battle sprite loop stack overflow.')
+                stack_pointer-=1;stack_values[stack_pointer]=dict(value=data[pc])
+                stack_maximum[stack_pointer]=data[pc]
+                stack.append((stack_pointer,data[pc]));pc+=1
             elif op in (0xe1,0xe2):
                 if op==0xe2:
                     if len(calls)>=32:raise ValueError('Battle sprite call stack overflow.')
-                    calls.append((pc+2,state['local_allocated']))
-                    state['local_allocated']=False
+                    # The retail interpreter pushes a three-byte return
+                    # address, not one abstract stack element as in Noah.
+                    if stack_pointer<3:raise ValueError('Battle sprite call stack overflow.')
+                    calls.append((pc+2,stack_pointer))
+                    stack_pointer-=3
+                    stack_values[stack_pointer:stack_pointer+3]=[None]*3
+                    stack_maximum[stack_pointer:stack_pointer+3]=[None]*3
                 pc=start+struct.unpack_from('<h',data,pc)[0]
             elif op==0x85:
                 if not calls:raise ValueError('Battle sprite return stack underflow.')
-                pc,state['local_allocated']=calls.pop()
+                pc,caller_pointer=calls.pop()
+                if stack_pointer!=caller_pointer-3:raise ValueError('Unbalanced battle sprite subroutine locals.')
+                stack_pointer=caller_pointer
             elif op==0xf8:
                 damage=context.get('damage_type');kind=data[pc+2]&127
                 if not isinstance(damage,int) or kind not in (0,4,5):raise ValueError('Untranslated battle sprite result branch.')
@@ -185,9 +214,14 @@ class BattleEffectCompiler:
                 pc=start+struct.unpack_from('<h',data,pc)[0] if selected else pc+3
             elif op==0xe4:
                 if not stack:raise ValueError('Battle effect loop stack underflow.')
-                remaining=stack.pop()
+                address,remaining=stack.pop()
+                if stack_pointer!=address or stack_values[address]!=dict(value=remaining):raise ValueError('Dynamic battle sprite loop counter requires native branching.')
+                stack_pointer+=1
                 offset=struct.unpack_from('<h',data,pc)[0]
-                if remaining:stack.append(remaining-1);pc=start+offset
+                if remaining:
+                    stack_pointer-=1;stack_values[stack_pointer]=dict(value=remaining-1)
+                    stack_maximum[stack_pointer]=remaining-1
+                    stack.append((stack_pointer,remaining-1));pc=start+offset
                 else:pc+=2
             elif op==0xa7:
                 delay=data[pc];pc+=1
@@ -196,11 +230,17 @@ class BattleEffectCompiler:
                     emit([dict(type='presentation.pause',args=dict(domain='actors',ticks=(delay&127)+1))],ticks=1)
                 else:emit(ticks=delay+2)
             elif op==0xb8:
-                if data[pc]!=1 or calls:raise ValueError(f'Untranslated battle effect local allocation {data[pc]} at {start:#x}.')
-                state['local_allocated']=True;pc+=1
+                count=data[pc];pc+=1
+                if count>stack_pointer:raise ValueError('Battle sprite local stack overflow.')
+                stack_pointer-=count
             elif op==0xe5:
-                if data[pc]!=0 or not state['local_allocated']:raise ValueError('Untranslated battle effect random local.')
-                emit(effects=[dict(op='random',path=own+['scratch'],seed_path=['random_seed'],maximum=32767),dict(op='math',path=own+['scratch'],operator='bit_and',value=255,bits=32),dict(op='copy',path=own+['scratch'],value_path=own+['scratch'],scale=data[pc+1]/256,rounding='floor')])
+                selector=data[pc];address=stack_pointer+selector
+                if selector&128 or not 0<=address<16:raise ValueError('Untranslated battle effect random local.')
+                path=own+(['scratch'] if address==15 else ['locals',str(address)])
+                if address!=15:self.world[identifier].setdefault('locals',{}).setdefault(str(address),0)
+                stack_values[address]=dict(value_path=path)
+                stack_maximum[address]=max(0,data[pc+1]-1)
+                emit(effects=[dict(op='random',path=path,seed_path=['random_seed'],maximum=32767),dict(op='math',path=path,operator='bit_and',value=255,bits=32),dict(op='copy',path=path,value_path=path,scale=data[pc+1]/256,rounding='floor')])
                 pc+=2
             elif op in (0xa0,0xa5,0xc8):
                 indexed=op==0xc8;operation=data[pc] if indexed else op
@@ -211,11 +251,40 @@ class BattleEffectCompiler:
                         if not 0<=address<len(data):raise ValueError('Missing battle sprite external local window.')
                         operand=state['external_values'].get(address,data[address])
                         effects=[dict(op='set',path=own+['move_operand'],value=operand)]
-                    elif selector==0 and state['local_allocated']:
-                        effects=[dict(op='copy',path=own+['move_operand'],value_path=own+['scratch'])]
+                    elif 0<=stack_pointer+selector<16 and stack_values[stack_pointer+selector] is not None:
+                        operand=stack_values[stack_pointer+selector]
+                        effects=[dict(op='copy' if 'value_path' in operand else 'set',path=own+['move_operand'],**operand)]
                     else:raise ValueError('Untranslated indexed battle effect operation.')
-                    if operation not in (0xa0,0xa5):raise ValueError('Untranslated indexed battle effect operation.')
                     pc+=2
+                    if operation==0xa7:
+                        # A7's high bit pauses the global actor queue. Random
+                        # waits used by the verified particles stay below128;
+                        # larger runtime values need their own native branch.
+                        if selector&128:
+                            if operand>=128:raise ValueError('Untranslated indexed global battle sprite pause.')
+                            emit(ticks=operand+2)
+                        elif 'value' in operand:
+                            if operand['value']>=128:raise ValueError('Untranslated indexed global battle sprite pause.')
+                            emit(ticks=operand['value']+2)
+                        else:
+                            if stack_maximum[stack_pointer+selector] is None or stack_maximum[stack_pointer+selector]>=128:raise ValueError('Untranslated indexed global battle sprite pause.')
+                            emit(effects=effects,ticks_from=own+['move_operand'])
+                        continue
+                    if operation==0xf1:
+                        if selector&128 or stack_pointer+selector+2>=16:raise ValueError('Untranslated indexed battle sprite color window.')
+                        operands=stack_values[stack_pointer+selector:stack_pointer+selector+3]
+                        if any(value is None for value in operands):raise ValueError('Uninitialized indexed battle sprite color.')
+                        state['dynamic_color']=True
+                        self.world[identifier].setdefault('color_bytes',{str(index):value for index,value in enumerate(state['color'])})
+                        self.world[identifier].setdefault('display_color',{str(index):value/(255 if mode==9 else 128) for index,value in enumerate(state['color'])})
+                        effects=[]
+                        for index,value in enumerate(operands):
+                            path=own+['color_bytes',str(index)]
+                            effects.append(dict(op='copy' if 'value_path' in value else 'set',path=path,**value))
+                            effects.append(dict(op='copy',path=own+['display_color',str(index)],value_path=path,scale=1/(255 if mode==9 else 128)))
+                        emit([dict(type='sprite.style',args=dict(actor=actor,opacity=state['opacity']),args_from={name:own+['display_color',str(index)] for index,name in enumerate(('red','green','blue'))})],effects)
+                        continue
+                    if operation not in (0xa0,0xa5):raise ValueError('Untranslated indexed battle effect operation.')
                 else:
                     effects=[dict(op='set',path=own+['move_operand'],value=data[pc])];pc+=1
                 # Battle's C8 handler (800c1fc8) resolves the selected local and
@@ -272,19 +341,30 @@ class BattleEffectCompiler:
                 # modulation bypass. Native sprites always apply their tint.
                 if op==0xbb:pc+=1
             elif op==0xba:
-                mode_value=data[pc];pc+=1
-                if mode_value not in (0,1,2,3):raise ValueError('Untranslated battle effect transparency.')
-                blend={0:'mix',1:'mix',2:'add',3:'subtract'}[mode_value]
+                mode_value=data[pc]&7;pc+=1
+                blend={0:'mix',1:'mix',2:'add',3:'subtract',4:'add',5:'mix',6:'add',7:'subtract'}[mode_value]
                 # PS1 ABR0 averages foreground and background. Treating this
                 # as an opaque native mix turns smoke into solid grey chunks.
-                state['opacity']=0.5 if mode_value==1 else 1.0
-                emit([dict(type='sprite.style',args=dict(actor=actor,blend=blend,color=[value/(255 if mode==9 else 128) for value in state['color']]+[state['opacity']]))])
+                state['opacity']=0.5 if mode_value in (1,5) else 0.25 if mode_value==4 else 1.0
+                if state.get('dynamic_color'):emit([dict(type='sprite.style',args=dict(actor=actor,blend=blend,opacity=state['opacity']),args_from={name:own+['display_color',str(index)] for index,name in enumerate(('red','green','blue'))})])
+                else:emit([dict(type='sprite.style',args=dict(actor=actor,blend=blend,color=[value/(255 if mode==9 else 128) for value in state['color']]+[state['opacity']]))])
+            elif op==0xad:
+                restitution=data[pc]/256;pc+=1
+                emit([dict(type='actor.physics',args=dict(actor=actor,restitution=restitution))])
+            elif op==0xa8:
+                angle=struct.unpack_from('<b',data,pc)[0]*math.tau/256;pc+=1
+                emit([dict(type='actor.turn',args=dict(actor=actor,radians=angle))])
             elif op in (0xb5,0xe7):
                 state['scale']=data[pc]/16 if op==0xb5 else state['scale']+struct.unpack_from('<h',data,pc)[0]/4096
                 pc+=1 if op==0xb5 else 2
                 emit([dict(type='sprite.style',args=dict(actor=actor,scale=state['scale']))])
             elif op in (0xf1,0xf2):
                 values=list(data[pc:pc+3]);pc+=3
+                if state.get('dynamic_color'):
+                    paths=[own+['color_bytes',str(index)] for index in range(3)]
+                    effects=[dict(op='math' if op==0xf2 else 'set',path=path,**(dict(operator='add',bits=32,signed=True,value=value-256 if value&128 else value) if op==0xf2 else dict(value=value))) for path,value in zip(paths,values)]
+                    emit([dict(type='sprite.style',args=dict(actor=actor,opacity=state['opacity']),args_from={name:own+['display_color',str(index)] for index,name in enumerate(('red','green','blue'))})],effects,clamps=[(path,0,255) for path in paths])
+                    continue
                 if op==0xf2:
                     values=[value-256 if value&128 else value for value in values]
                     values=[max(0,min(255,old+delta)) for old,delta in zip(state['color'],values)]
@@ -344,6 +424,37 @@ class BattleEffectCompiler:
         definitions={flow['id']:flow for flow in self.catalog}
         linked=[]
         for root in self.roots:
+            family={root};pending=[root]
+            while pending:
+                identifier=pending.pop()
+                for node in definitions[identifier]['nodes'].values():
+                    for edge in node['transitions']:
+                        for operation in edge.get('effects',[]):
+                            path=operation.get('path',[])
+                            if operation['op']=='add' and path[:1]==['battle_effects'] and path[-1]=='requested' and path[1] not in family:
+                                family.add(path[1]);pending.append(path[1])
+            if family&self.dynamic_controllers:
+                if self.clock_path is None:raise ValueError('Runtime-valued battle effects require the actor clock.')
+                # Random durations and color saturation are native graph
+                # branches, not fixed timeline offsets. Keep this finite tree
+                # as native flows and put every wait on the same actor clock.
+                for identifier in definitions:
+                    if identifier not in family:continue
+                    flow=deepcopy(definitions[identifier]);deadline=['battle_effects',identifier,'deadline']
+                    self.world[identifier]['deadline']=0
+                    for node in flow['nodes'].values():
+                        for edge in node['transitions']:
+                            waits=[command for command in edge.get('commands',[]) if command['type']=='wait' and command.get('await',False)]
+                            if not waits:continue
+                            if len(waits)!=1:raise ValueError('Multiple barriers at one retained sprite boundary.')
+                            wait=waits[0];edge['commands'].remove(wait)
+                            effects=edge.setdefault('effects',[])
+                            effects.append(dict(op='copy',path=deadline,value_path=self.clock_path,offset=wait['args'].get('ticks',0)))
+                            if wait.get('args_from'):
+                                effects.append(dict(op='math',path=deadline,operator='add',bits=32,signed=False,value_path=wait['args_from']['ticks']))
+                            flow['nodes'][edge['to']]['transitions']=[dict(automatic=True,when=dict(path=self.clock_path,op='gte',value_path=deadline),to=flow['nodes'][edge['to']]['transitions'][0]['to'])]
+                    linked.append(flow)
+                continue
             bins={}
             command_serial=0
             def schedule(identifier,clock,main=False):
