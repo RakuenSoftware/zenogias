@@ -342,6 +342,7 @@ public partial class TitleLoop : Node
                 case "game.handoff": EmitSignal(SignalName.NewGameRequested); NextField = new() { ["field"] = 4, ["entry"] = 0, ["new_game"] = true }; break;
                 case "field.change": case "field.exit": NextField = args.Duplicate(true); if (blocking) handoffs.Add(id); break;
                 case "worldmap.enter": NextField = new() { ["field"] = args["return_field"].AsInt32() & 0x3fff, ["entry"] = args["position"].AsInt32() }; if (blocking) handoffs.Add(id); break;
+                case "battle.error": FieldFailed(args["message"].AsString()); return;
                 case "battle.play": requestedBattle = args.Duplicate(true); requestedBattle["handoff_id"] = id; break;
                 case "battle.script_return": if (BattleRequest.Count == 0) { FieldFailed("Battle return has no owning field handoff."); return; } if (BattleRequest.GetValueOrDefault("resume", false).AsBool()) { _ = FinishBattle(); return; } NextField = new() { ["field"] = BattleRequest["return_field"], ["entry"] = BattleRequest["entry"] }; if (blocking) handoffs.Add(id); break;
                 case "music.ready": FieldCommandCompleted(id, new()); break;

@@ -12,13 +12,18 @@ import sys
 import tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.battle_rules import BattleRulesCompiler
-from asset_pipeline.xenogears_disc import XenogearsDisc
+from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
+from asset_pipeline.rig_assets import RigAssetImporter
+from tests.validate_physical_damage import battle_world,retail_physical
+from tests.validate_battle_rules import retail_drain,apply_reference
 
 
 def main():
     root=Path(__file__).resolve().parents[1]
     with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
         program=BattleRulesCompiler.from_disc(disc,15,0,party=(0,))
+        overlay=unpack(disc.file(disc.dirs[1]+14))
+        common=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[3])
     program['configuration']['transition_budget']=8192
     actions=copy.deepcopy(program['actions'])
     actions['test.finish_turn']=dict(effects=[dict(op='copy',path=['battle','cycle','turn_completed'],value_path=['battle','cycle','turn_requested'])])
@@ -61,11 +66,57 @@ def main():
         ('explicit_post_player_program_completes_sequence',last+[dict(action='test.tick',facts=dict(actor_tick=4))],[dict(path=own+['completed'],value=3),dict(path=own+['sequence_completed'],value=2)],0),
     ):
         cases.append(dict(name=name,catalog_id='sequence',action='test.start',actions=queue_actions,world=copy.deepcopy(queue_world),dispatches=dispatches,ticks=hold,expected=expected,configuration=dict(transition_budget=4096)))
+    # Queue preparation is compared to the bounded retail arithmetic handlers,
+    # including changed HP seen by later attacks and per-target RNG order.
+    templates=[]
+    for target in (0,1):
+        for record_id in (1,9):
+            record=common[record_id*40:(record_id+1)*40]
+            core=(BattleRulesCompiler.physical if record_id==1 else BattleRulesCompiler.drain)(record,3,target,record_id)
+            core['on_end']=[dict(op='copy',path=['battle','calculation_completed'],value_path=['battle','attack_request'])]
+            templates.extend((core,BattleRulesCompiler.post_attack(record,3,target,record_id)))
+    templates+=BattleRulesCompiler.damage_application()['catalog']
+    calculation=BattleRulesCompiler.enemy_plan_calculation(templates,(3,),(0,1))
+    for seed in (0,1,17):
+        for label,plans,alterations in (
+            ('successive_hits',[(1,1),(1,1)],{}),
+            ('multitarget_then_drain',[(1,3),(9,1)],{}),
+            ('drain_then_hit',[(9,1),(1,1)],{}),
+            ('drain_miss',[(9,3)],{'3':dict(special_accuracy=0)}),
+            ('reflection',[(1,3),(1,1)],{'0':dict(status32=0x20),'1':dict(status32=0x20)}),
+            ('lethal_first_hit',[(1,1),(1,1)],{'0':dict(hp=1)}),
+        ):
+            initial=battle_world();initial['random_seed']=seed
+            initial['battle'].update(copy.deepcopy(calculation['initial_world']['battle']))
+            initial['battle'].update(attack_request=0,attack_completed=0,calculation_completed=0)
+            for slot,values in alterations.items():initial['battle_slots'][slot].update(values)
+            queue=dict(actor='3',plan_requested=1,plan_completed=0,length=len(plans),actions={str(i):dict(kind='attack',damage_record=record,target_mask=mask) for i,(record,mask) in enumerate(plans)})
+            initial['battle']['enemy_playback']=queue
+            expected=copy.deepcopy(initial);assertions=[]
+            for index,(record_id,mask) in enumerate(plans):
+                record=common[record_id*40:(record_id+1)*40]
+                for slot in range(11):
+                    for field in ('hp','ep','status7c'):assertions.append(dict(path=['battle','enemy_playback','actions',str(index),'before',str(slot),field],value=expected['battle_slots'][str(slot)][field]))
+                aggregate={str(slot):dict(type=-1,amount=0) for slot in range(11)}
+                for target in (0,1):
+                    if not mask&(1<<target):continue
+                    if record_id==1:expected=retail_physical(overlay,record,expected,3,target,post=True)
+                    else:expected['random_seed'],expected['battle']['damage']=retail_drain(overlay,record,expected,3,target)
+                    for slot,row in expected['battle']['damage'].items():
+                        if row['type']!=-1:aggregate[slot]=copy.deepcopy(row)
+                expected['battle']['damage']=aggregate;expected=apply_reference(expected)
+                for slot in range(11):
+                    for field in ('hp','ep','status7c'):assertions.append(dict(path=['battle','enemy_playback','actions',str(index),'after',str(slot),field],value=expected['battle_slots'][str(slot)][field]))
+                    for field,value in aggregate[str(slot)].items():assertions.append(dict(path=['battle','enemy_playback','actions',str(index),'damage',str(slot),field],value=value))
+            for slot in range(11):
+                for field in ('hp','ep','status7c','status80','commands_enabled','kill_tracker'):assertions.append(dict(path=['battle_slots',str(slot),field],value=expected['battle_slots'][str(slot)][field]))
+            assertions.extend((dict(path=['random_seed'],value=expected['random_seed']),dict(path=['battle','enemy_playback','plan_completed'],value=1),dict(path=['battle','inline_calculation'],value=False)))
+            cases.append(dict(name=f'prepared_{label}_{seed}',catalog_id='calculation',action='field.test',actions={'field.test':dict()},configuration=dict(transition_budget=32768),world=initial,expected=assertions))
     with tempfile.TemporaryDirectory(prefix='xeno-turn-cycle-') as temporary:
-        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=dict(normal=program['catalog'],sequence=sequence['catalog']+[end_turn]),cases=cases)))
+        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=dict(normal=program['catalog'],sequence=sequence['catalog']+[end_turn],calculation=calculation['catalog']),cases=cases)))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
         assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
-    print(f'XENO_BATTLE_TURN_CYCLE_PASS cases={len(cases)} native_scheduler=1 action_handshakes=1 queue_snapshot=1 end_turn=1 actor_delay=1 source_timers=1 explicit_playback_boundary=1 player_ap=1 enemy_contexts=1 victory=1 defeat=1')
+    print(f'XENO_BATTLE_TURN_CYCLE_PASS cases={len(cases)} native_scheduler=1 action_handshakes=1 queue_snapshot=1 end_turn=1 actor_delay=1 source_timers=1 explicit_playback_boundary=1 retail_prepared_results=1 player_ap=1 enemy_contexts=1 victory=1 defeat=1')
 
 
 if __name__=='__main__':main()

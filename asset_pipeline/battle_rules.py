@@ -114,6 +114,11 @@ class BattleRulesCompiler:
             program['catalog']+=cycle['catalog'];program['initial_world']['battle'].update(cycle['initial_world']['battle']);program['actions'].update(cycle['actions'])
             sequence=cls.enemy_turn_sequence(targets)
             program['catalog']+=sequence['catalog'];program['initial_world']['battle'].update(sequence['initial_world']['battle'])
+            calculation=cls.enemy_plan_calculation(program['catalog'],targets,range(len(party)))
+            for flow in program['catalog']:
+                if flow['id'].startswith(('battle.rules.physical.','battle.rules.drain.','battle.rules.post.')) or flow['id']=='battle.rules.apply_damage':flow['when']={'all':[flow['when'],dict(path=['battle','inline_calculation'],value=False)]}
+            program['catalog']+=calculation['catalog'];program['initial_world']['battle'].update(calculation['initial_world']['battle']);program['configuration']['transition_budget']=32768
+
 
             program['actions']['battle.tick']=dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])])
             frame_updates=[];frame_guards=[]
@@ -208,6 +213,69 @@ class BattleRulesCompiler:
             'wait':dict(transitions=[dict(automatic=True,when=dict(path=['presentation','actor_tick'],op='gte',value_path=own+['deadline']),effects=[dict(op='copy',path=own+['completed'],value_path=own+['requested'])],end='complete')]),
         }))
         return dict(catalog=catalog,initial_world=dict(battle=dict(enemy_playback=dict(running=0,sequence_requested=0,sequence_completed=0,expected_actor='',expected_program='',actor='',program='',actions={},length=0,index=0,action={},plan_requested=0,plan_completed=0,requested=0,completed=0,deadline=0))))
+
+    @staticmethod
+    def enemy_plan_calculation(catalog,slots,party_slots):
+        """Inline the existing native rules into ordered source queue preparation.
+
+        Each attack computes all selected targets, applies its aggregate once,
+        and snapshots results before the next attack. Inlining preserves atomic
+        queue preparation without repeatedly restarting a rule flow in one tick.
+        """
+        from copy import deepcopy
+        definitions={flow['id']:flow for flow in catalog};party_slots=tuple(party_slots)
+        if not party_slots or any(slot not in range(3) for slot in party_slots):raise ValueError('Enemy queue preparation requires on-foot party slots.')
+        own=['battle','enemy_calculation'];queue=['battle','enemy_playback'];result=[]
+        for actor in slots:
+            records=sorted({int(flow['id'].rsplit('.',1)[1]) for flow in catalog if flow['id'].startswith((f'battle.rules.physical.{actor}.',f'battle.rules.drain.{actor}.'))})
+            nodes={
+                'read':dict(transitions=[dict(automatic=True,when=dict(path=own+['index'],op='gte',value_path=queue+['length']),end='complete'),dict(automatic=True,effects=[dict(op='copy',path=own+['action'],value_path=queue+['actions'],index_path=own+['index'])],to='kind')]),
+                'kind':dict(transitions=[dict(automatic=True,when=dict(path=own+['action','kind'],value='attack'),to='begin'),dict(automatic=True,to='advance')]),
+                'advance':dict(transitions=[dict(automatic=True,effects=[dict(op='math',path=own+['index'],operator='add',value=1,bits=32,signed=True)],to='read')]),
+            }
+            before=[dict(op='set',path=own+['damage'],value={str(slot):dict(type=-1,amount=0) for slot in range(11)}),dict(op='set',path=own+['action','before'],value={str(slot):{} for slot in range(11)}),dict(op='copy',path=own+['unsupported_mask'],value_path=own+['action','target_mask']),dict(op='math',path=own+['unsupported_mask'],operator='bit_and',value=65535^sum(1<<slot for slot in party_slots),bits=16,signed=False)]
+            before += [dict(op='copy',path=own+['action','before',str(slot),field],value_path=['battle_slots',str(slot),field]) for slot in range(11) for field in ('hp','ep','status7c')]
+            nodes['begin']=dict(transitions=[dict(automatic=True,effects=before,to='mask')])
+            nodes['mask']=dict(transitions=[dict(automatic=True,when=dict(path=own+['unsupported_mask'],op='ne',value=0),to='unsupported.mask'),dict(automatic=True,to=f'target.{party_slots[0]}')])
+            for index,target in enumerate(party_slots):
+                following=f'target.{party_slots[index+1]}' if index+1<len(party_slots) else 'flush'
+                nodes[f'target.{target}']=dict(transitions=[dict(automatic=True,when=dict(path=own+['action','target_mask'],op='mask',value=1<<target),effects=[dict(op='set',path=['battle','attack_actor'],value=actor),dict(op='set',path=['battle','attack_target'],value=target),dict(op='copy',path=['battle','attack_id'],value_path=own+['action','damage_record']),dict(op='add',path=['battle','attack_request'],value=1)],to=f'record.{target}'),dict(automatic=True,to=following)])
+                nodes[f'record.{target}']=dict(transitions=[dict(automatic=True,when=dict(path=own+['action','damage_record'],value=record),to=f'calculate.{target}.{record}.enter') for record in records]+[dict(automatic=True,to='unsupported.record')])
+                for record in records:
+                    physical=definitions.get(f'battle.rules.physical.{actor}.{target}.{record}',definitions.get(f'battle.rules.drain.{actor}.{target}.{record}'))
+                    post=definitions.get(f'battle.rules.post.{actor}.{target}.{record}')
+                    if physical is None or post is None:raise ValueError('Missing converted enemy calculation/post-result branch.')
+                    for template,prefix,exit_node in ((physical,f'calculate.{target}.{record}.',f'post.{target}.{record}.enter'),(post,f'post.{target}.{record}.',f'merge.{target}.0')):
+                        nodes[prefix+'enter']=dict(transitions=[dict(automatic=True,effects=deepcopy(template.get('enter',[])),to=prefix+template['entry'])])
+                        for key,node in template['nodes'].items():
+                            converted=deepcopy(node)
+                            for edge in converted['transitions']:
+                                if not edge.get('automatic',False) or edge.get('commands'):raise ValueError('Enemy calculation graph contains a presentation boundary.')
+                                if 'end' in edge:
+                                    edge.pop('end');edge['to']=exit_node;edge.setdefault('effects',[]).extend(deepcopy(template.get('on_end',[])))
+                                else:edge['to']=prefix+edge['to']
+                            nodes[prefix+key]=converted
+                for recipient in range(11):
+                    next_merge=f'merge.{target}.{recipient+1}' if recipient<10 else following
+                    nodes[f'merge.{target}.{recipient}']=dict(transitions=[dict(automatic=True,when=dict(path=['battle','damage',str(recipient),'type'],op='ne',value=-1),effects=[dict(op='copy',path=own+['damage',str(recipient)],value_path=['battle','damage',str(recipient)])],to=next_merge),dict(automatic=True,to=next_merge)])
+            apply=definitions['battle.rules.apply_damage'];prefix='apply.'
+            nodes['flush']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=['battle','damage'],value_path=own+['damage'])]+deepcopy(apply.get('enter',[])),to=prefix+apply['entry'])])
+            for key,node in apply['nodes'].items():
+                converted=deepcopy(node)
+                for edge in converted['transitions']:
+                    if not edge.get('automatic',False) or edge.get('commands'):raise ValueError('Damage application graph contains a presentation boundary.')
+                    if 'end' in edge:
+                        edge.pop('end');edge['to']='snapshot';edge.setdefault('effects',[]).extend(deepcopy(apply.get('on_end',[])))
+                    else:edge['to']=prefix+edge['to']
+                nodes[prefix+key]=converted
+            snapshot=[dict(op='copy',path=own+['action','damage'],value_path=['battle','damage']),dict(op='set',path=own+['action','after'],value={str(slot):{} for slot in range(11)})]
+            snapshot += [dict(op='copy',path=own+['action','after',str(slot),field],value_path=['battle_slots',str(slot),field]) for slot in range(11) for field in ('hp','ep','status7c')]
+            snapshot.append(dict(op='copy',path=queue+['actions'],target_index_path=own+['index'],value_path=own+['action']))
+            nodes['snapshot']=dict(transitions=[dict(automatic=True,effects=snapshot,to='advance')])
+            for problem in ('mask','record'):
+                nodes['unsupported.'+problem]=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=own+['error'],value=problem)],commands=[dict(type='battle.error',args=dict(message='The imported enemy attack '+problem+' is outside the installed on-foot calculation branches.'))],end='unsupported')])
+            result.append(dict(id=f'battle.enemy_calculation.{actor}',auto_start=True,repeatable=True,journal_transitions=False,entry='read',when={'all':[dict(path=queue+['actor'],value=str(actor)),dict(path=queue+['plan_requested'],op='gt',value_path=queue+['plan_completed'])]},enter=[dict(op='copy',path=own+['running'],value_path=queue+['plan_requested']),dict(op='set',path=own+['index'],value=0),dict(op='set',path=['battle','inline_calculation'],value=True)],on_end=[dict(op='copy',path=queue+['plan_completed'],value_path=own+['running']),dict(op='set',path=['battle','inline_calculation'],value=False)],nodes=nodes))
+        return dict(catalog=result,initial_world=dict(battle=dict(inline_calculation=False,enemy_calculation=dict(running=0,index=0,action={},damage={},unsupported_mask=0,error=''))))
 
     @staticmethod
     def damage_displays(clock_path=('presentation','actor_tick')):
