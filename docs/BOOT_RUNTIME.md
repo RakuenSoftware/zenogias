@@ -1439,12 +1439,13 @@ stats. The sole CPU correction supplies R3000A signed division-by-zero semantics
 for the level-99 MP denominator; Unicorn otherwise returns the dividend there.
 This correction is explicit in the runnable check. Production uses no emulator.
 
-`ValidateNormalEncounter` also dispatches these installed stages after its real
-native victory. This validates their composition against the live entity
-registry and original enemy records. It is not the full Result lifecycle:
-the original Result presentation and campaign return/defeat integration remain
-unfinished. Gold and drops are committed by the final delivery stage. There is
-no automatic field return that skips the presentation boundary.
+The installed native Result coordinator now invokes these stages after victory.
+`ValidateNormalEncounter` advances its pages through keyboard input after real
+combat, rather than dispatching reward stages from the test. Gold commits once
+before the summary; ordered drops commit after each member's growth and learning
+pages. The field-return command follows dismissal of the final reward page.
+Actual retained-field encounter return, Result music/audio and defeat integration
+remain separate unfinished boundaries.
 
 Fei/Citan Result progression now restores their primary and secondary unlock
 checks, derived ability words and level-50/60/70 bits. Attack proficiency is
@@ -1479,8 +1480,8 @@ words and command availability that the original did not persist; finalization
 restores these conditions without replacing learned abilities, growth or attack
 proficiency. Delivery must complete first and finalization can run only once.
 The original-code comparison includes 48 resource/condition cases and rejects
-early or repeated finalization. This remains an explicit stage while the full
-Result presentation and native return sequence are being connected.
+early or repeated finalization. The native Result coordinator invokes this stage
+before emitting its awaited field-return command.
 
 `battle.show_result_rewards` draws the delivered reward rows through the shared
 canvas. Headings come from the original common-name bundle (20/21), item names
@@ -1490,8 +1491,8 @@ routines. The window fill uses the original initial-state RGB 88/76/54 and ABR 2
 (subtract), verified at resident `0x8001BB74`. The explicit page stage closes the
 summary. The integration check exercises eight deliberate UI rows across all
 five categories without changing campaign rewards and checks their raster pixels.
-The full automatic Result sequence, progression panels, EXP count-up and field
-return remain separate pending integration boundaries.
+The automatic Result sequence now connects these panels and counters. Actual
+retained-field encounter return remains a pending integration boundary.
 
 The native `battle.start_result_countup` / `battle.skip_result_countup` stages
 translate the central display update at `0x8008A818..0x8008A99C` and the finish
@@ -1503,8 +1504,8 @@ waits for both tracks. Finish replaces the UI totals with the committed values.
 Sixty-four bounded original-code comparisons include zero shares, unequal track
 shares, unsigned wrap, completed flags and early completion. The four live-party
 integration cases exercise natural or early completion without changing actor
-EXP. These explicit stages still await the automatic Result coordinator and
-progression-notice/field-return integration.
+EXP. The native Result coordinator now invokes these stages from fresh confirm
+edges, retaining the original six-tick opening delay.
 
 `battle.show_result_progression` binds the selected live member's summary
 snapshot and grown entity to the original comparison layout. Its two upper
@@ -1530,4 +1531,18 @@ layouts: portrait placement, name and suffix bounds, original name lookup and
 text tint (green for deathblows, yellow for Ether). Name rasters and the original
 learned suffix come from the supplied disc's system-name bundles. The imported
 skill-name library currently matches the verified Fei/Citan encounter library.
-These stages are still explicit until the automatic Result coordinator is linked.
+The native coordinator interleaves each member's growth panel and learning
+notices before advancing to the next occupied slot. Held confirm cannot dismiss
+another page. Silent outcomes prepare and commit rewards without emitting UI.
+The one-shot display snapshot precedes progression; no UI counter owns actor EXP.
+
+```sh
+.venv/bin/python tests/validate_result_lifecycle.py disc1.bin
+```
+
+Four bounded native-flow cases exercise natural counting, confirm-to-finish,
+held input, two growth panels and two learning notices, silent results, exactly
+one currency award and one awaited return command. These fixtures isolate
+sequencing and do not substitute for the actual-combat and retained-field checks.
+The default campaign encounter gate remains in place while command coverage,
+actual normal-encounter returns, escape/defeat, audio and save/load are unfinished.

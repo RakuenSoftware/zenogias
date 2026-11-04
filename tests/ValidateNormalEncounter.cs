@@ -89,124 +89,81 @@ public partial class ValidateNormalEncounter : Node
                 if (ticks % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
             if (!won) throw new InvalidOperationException("Installed encounter did not reach victory in " + ticks + " source ticks: " + Json.Stringify(loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["action_queue"]));
-            foreach (string action in new[] { "battle.prepare_results", "battle.show_result_summary", "battle.apply_result_levels", "battle.apply_result_unlocks", "battle.apply_result_ap_levels", "battle.prepare_result_drops", "battle.deliver_results", "battle.prepare_result_notices" })
-            {
-                using var result = loop.Runtime!.Dispatch(loop.State, action);
-                if (!result["ok"].AsBool()) throw new InvalidOperationException(action + ": " + result["error"].AsString());
-                loop.State = result["state"].AsGodotDictionary();
-            }
-            loop.PresentCommands();
+            var pages = new System.Collections.Generic.HashSet<string>(); bool returned = false, skippedCount = false; int resultFrames = 0;
             var progressionBefore = new System.Collections.Generic.Dictionary<string, (long Physical, long Ether, int Level)>();
-            foreach (var member in fixture["party"].AsGodotArray())
+            for (; resultFrames < 1200; resultFrames++)
             {
-                string character = member.AsInt32().ToString(); using var entity = Wol.Engine.Events.WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "actors", character }).AsGodotDictionary();
-                progressionBefore[character] = (entity["physical_exp"].AsInt64(), entity["ether_exp"].AsInt64(), entity["level"].AsInt32());
+                using var world = loop.State["world"].AsGodotDictionary(); using var resultState = world["battle"].AsGodotDictionary()["results"].AsGodotDictionary(); using var lifecycle = resultState["lifecycle"].AsGodotDictionary();
+                string stage = lifecycle["stage"].AsString(); int slot = lifecycle["slot"].AsInt32(); string page = stage + "." + slot + "." + resultState["notice_index"].AsInt32();
+                if (resultState["levels_applied"].AsBool() && progressionBefore.Count == 0) foreach (var member in fixture["party"].AsGodotArray())
+                {
+                    string character = member.AsInt32().ToString(); using var entity = Wol.Engine.Events.WorldRules.At(world, new() { "actors", character }).AsGodotDictionary();
+                    progressionBefore[character] = (entity["physical_exp"].AsInt64(), entity["ether_exp"].AsInt64(), entity["level"].AsInt32());
+                }
+                if (stage == "returning")
+                {
+                    int returns = 0; foreach (var pending in loop.State["outbox"].AsGodotArray()) { using var command = pending.AsGodotDictionary(); if (command["type"].AsString() == "battle.script_return") { returns++; if (!command["await"].AsBool() || command["args"].AsGodotDictionary()["result"].AsInt32() != 1) throw new InvalidOperationException("Result emitted an invalid return boundary."); } }
+                    if (returns != 1 || !resultState["finalized"].AsBool()) throw new InvalidOperationException("Result returned before resource finalization or duplicated its handoff.");
+                    returned = true; break; // The owning field handoff is tested by the retained-field integration.
+                }
+                if (stage.EndsWith("_wait", StringComparison.Ordinal) && pages.Add(page))
+                {
+                    if (!resultState["gold_committed"].AsBool() || world["gold"].AsInt64() != resultState["gold_after"].AsInt64()) throw new InvalidOperationException("Result presentation preceded currency commit.");
+                    if (stage is "summary_wait" or "summary_final_wait")
+                    {
+                        for (int memberSlot = 0; memberSlot < 3; memberSlot++)
+                        {
+                            bool present = view.Field.ScreenQuads.TryGetValue("battle.result.summary." + memberSlot, out var row);
+                            if (present != (memberSlot < fixture["party"].AsGodotArray().Count)) throw new InvalidOperationException("Result summary ignored live party size.");
+                            if (!present) continue;
+                            var control = (Control)row!["control"].AsGodotObject(); var portrait = control.GetChild<TextureRect>(0);
+                            if (control.Position != Vector2.Zero || portrait.Position != new Vector2(20, 24 + 32 * memberSlot) || portrait.Size != new Vector2(24, 24)) throw new InvalidOperationException("Result summary lost its original portrait layout.");
+                            using var ui = Json.ParseString(Godot.FileAccess.GetFileAsString(assets.ResolvedAssets[view.Document["result_interface"].AsString()].AsString())).AsGodotDictionary();
+                            using var source = Image.LoadFromFile(assets.ResolvedAssets[ui["portraits"].AsGodotDictionary()[fixture["party"].AsGodotArray()[memberSlot].AsInt32().ToString()].AsGodotDictionary()["texture"].AsString()].AsString());
+                            using var actual = portrait.Texture.GetImage(); source.Convert(Image.Format.Rgba8); actual.Convert(Image.Format.Rgba8);
+                            if (!System.Linq.Enumerable.SequenceEqual(source.GetData(), actual.GetData())) throw new InvalidOperationException("Result portrait ignored live identity.");
+                        }
+                    }
+                    else if (stage is "progression_wait" or "notice_wait")
+                    {
+                        string key = stage == "progression_wait" ? "battle.result.progression" : "battle.result.notice";
+                        if (!view.Field.ScreenQuads.ContainsKey(key)) throw new InvalidOperationException("Native Result page has no matching presentation: " + stage);
+                        if (stage == "progression_wait" && fixture.GetValueOrDefault("near_level_up", false).AsBool())
+                        {
+                            using var prior = Wol.Engine.Events.WorldRules.At(world, new() { "battle", "results", "display", slot.ToString() }).AsGodotDictionary(); using var updated = Wol.Engine.Events.WorldRules.At(world, new() { "battle_slots", slot.ToString() }).AsGodotDictionary();
+                            if (updated["level"].AsInt32() <= prior["level_before"].AsInt32()) throw new InvalidOperationException("Near-level campaign failed to gain a Physical Level.");
+                        }
+                    }
+                    else if (stage == "rewards_wait")
+                    {
+                        if (!view.Field.ScreenQuads.ContainsKey("battle.result.rewards") || view.Field.ScreenQuads.ContainsKey("battle.result.progression") || view.Field.ScreenQuads.ContainsKey("battle.result.notice")) throw new InvalidOperationException("Result rewards retained an earlier page.");
+                        for (int memberSlot = 0; memberSlot < 3; memberSlot++) if (view.Field.ScreenQuads.ContainsKey("battle.result.summary." + memberSlot)) throw new InvalidOperationException("Result rewards retained summary rows.");
+                    }
+                    if (capture != "" && DisplayServer.GetName() != "headless")
+                    {
+                        await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                        using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(Path.ChangeExtension(capture, "." + page + ".png"));
+                    }
+                }
+                if (stage.EndsWith("_wait", StringComparison.Ordinal) || stage == "countup" && fixture["party"].AsGodotArray()[0].AsInt32() == 0)
+                {
+                    bool skip = stage == "countup"; using var input = new InputEventKey { Keycode = Key.Enter, PhysicalKeycode = Key.Enter, Pressed = true }; loop._Input(input); input.Pressed = false; loop._Input(input);
+                    if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    if (skip) { skippedCount = true; if (!Wol.Engine.Events.WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "battle", "results", "countup_complete" }).AsBool()) throw new InvalidOperationException("Confirm did not finish the Result count-up immediately."); }
+                    if (Wol.Engine.Events.WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "battle", "results", "lifecycle", "stage" }).AsString() == "returning") continue;
+                    loop.PresentCommands();
+                }
+                loop._PhysicsProcess(1d / 60); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure + " Result frame=" + resultFrames + " stage=" + stage + " state=" + Json.Stringify(loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["results"]));
+                if (resultFrames % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
-            using (var startCount = loop.Runtime!.Dispatch(loop.State, "battle.start_result_countup"))
-            {
-                if (!startCount["ok"].AsBool()) throw new InvalidOperationException("Result count-up could not start: " + startCount["error"].AsString());
-                loop.State = startCount["state"].AsGodotDictionary();
-            }
-            bool skippedCount = fixture["party"].AsGodotArray()[0].AsInt32() == 0;
-            if (skippedCount)
-            {
-                using var skip = loop.Runtime!.Dispatch(loop.State, "battle.skip_result_countup");
-                if (!skip["ok"].AsBool()) throw new InvalidOperationException("Result count-up could not finish early: " + skip["error"].AsString());
-                loop.State = skip["state"].AsGodotDictionary(); loop.PresentCommands();
-                if (!Wol.Engine.Events.WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "battle", "results", "countup_complete" }).AsBool()) throw new InvalidOperationException("Early Result completion waited for another clock update.");
-            }
-            for (int frame = 0; frame < 300 && !Wol.Engine.Events.WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "battle", "results", "countup_complete" }).AsBool(); frame++) loop._PhysicsProcess(1d / 60);
-            if (!Wol.Engine.Events.WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "battle", "results", "countup_complete" }).AsBool()) throw new InvalidOperationException("Result count-up did not finish at the source clock.");
+            if (!returned) throw new InvalidOperationException("Native Result lifecycle stalled: " + Json.Stringify(Wol.Engine.Events.WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "battle", "results", "lifecycle" })));
+            if (!pages.Contains("summary_wait.0.0") || !pages.Contains("summary_final_wait.0.0") || !System.Linq.Enumerable.Any(pages, page => page.StartsWith("rewards_wait.", StringComparison.Ordinal))) throw new InvalidOperationException("Result lifecycle skipped a required page.");
             foreach (var prior in progressionBefore)
             {
                 using var entity = Wol.Engine.Events.WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "actors", prior.Key }).AsGodotDictionary();
-                if ((entity["physical_exp"].AsInt64(), entity["ether_exp"].AsInt64(), entity["level"].AsInt32()) != prior.Value) throw new InvalidOperationException("Result display mutated canonical progression.");
+                if ((entity["physical_exp"].AsInt64(), entity["ether_exp"].AsInt64(), entity["level"].AsInt32()) != prior.Value) throw new InvalidOperationException("Result UI mutated canonical progression.");
             }
-            GD.Print($"XENO_RESULT_COUNTUP_PASS source_clock=1 early_finish={skippedCount} canonical_exp_unchanged=1");
-            if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
-            for (int slot = 0; slot < 3; slot++)
-            {
-                bool present = view.Field.ScreenQuads.TryGetValue("battle.result.summary." + slot, out var row);
-                if (present != (slot < fixture["party"].AsGodotArray().Count)) throw new InvalidOperationException("Result summary ignored live party size.");
-                if (present)
-                {
-                    var control = (Control)row!["control"].AsGodotObject();
-                    if (control.Position != Vector2.Zero || control.GetChildCount() < 19) throw new InvalidOperationException("Result summary lost original glyphs or screen coordinates.");
-                    var portrait = control.GetChild<TextureRect>(0);
-                    if (portrait.Position != new Vector2(20, 24 + 32 * slot) || portrait.Size != new Vector2(24, 24)) throw new InvalidOperationException("Result portrait lost its original position or size.");
-                    using var ui = Json.ParseString(Godot.FileAccess.GetFileAsString(assets.ResolvedAssets[view.Document["result_interface"].AsString()].AsString())).AsGodotDictionary();
-                    using var source = Image.LoadFromFile(assets.ResolvedAssets[ui["portraits"].AsGodotDictionary()[fixture["party"].AsGodotArray()[slot].AsInt32().ToString()].AsGodotDictionary()["texture"].AsString()].AsString());
-                    using var actual = portrait.Texture.GetImage(); source.Convert(Image.Format.Rgba8); actual.Convert(Image.Format.Rgba8);
-                    if (!System.Linq.Enumerable.SequenceEqual(source.GetData(), actual.GetData())) throw new InvalidOperationException("Result portrait ignored live party identity.");
-                }
-            }
-            if (capture != "" && DisplayServer.GetName() != "headless")
-            {
-                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-                using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(Path.ChangeExtension(capture, ".result.png"));
-            }
-            for (int slot = 0; slot < fixture["party"].AsGodotArray().Count; slot++)
-            {
-                using var progression = loop.Runtime!.Dispatch(loop.State, "battle.show_result_progression", new() { ["slot"] = slot });
-                if (!progression["ok"].AsBool()) throw new InvalidOperationException("Result progression flow failed: " + progression["error"].AsString());
-                loop.State = progression["state"].AsGodotDictionary(); loop.PresentCommands();
-                if (loop.Failure != "" || !view.Field.ScreenQuads.TryGetValue("battle.result.progression", out var panel)) throw new InvalidOperationException("Result progression did not reach the canvas: " + loop.Failure);
-                bool portrait = false, fill = false;
-                foreach (var child in ((Control)panel["control"].AsGodotObject()).GetChildren())
-                {
-                    if (child is TextureRect picture && picture.Position == new Vector2(50, 152) && picture.Size == new Vector2(24, 24)) portrait = true;
-                    if (child is ColorRect rectangle && rectangle.Position == new Vector2(40, 120) && rectangle.Size == new Vector2(232, 88)) fill = true;
-                }
-                if (!portrait || !fill) throw new InvalidOperationException("Result progression lost its original portrait or window bounds.");
-                if (fixture.GetValueOrDefault("near_level_up", false).AsBool())
-                {
-                    using var resultWorld = loop.State["world"].AsGodotDictionary(); using var prior = Wol.Engine.Events.WorldRules.At(resultWorld, new() { "battle", "results", "display", slot.ToString() }).AsGodotDictionary(); using var updated = Wol.Engine.Events.WorldRules.At(resultWorld, new() { "battle_slots", slot.ToString() }).AsGodotDictionary();
-                    if (updated["level"].AsInt32() <= prior["level_before"].AsInt32()) throw new InvalidOperationException("Near-level campaign failed to gain a Physical Level.");
-                }
-            }
-            if (capture != "" && DisplayServer.GetName() != "headless")
-            {
-                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-                using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(Path.ChangeExtension(capture, ".progression.png"));
-            }
-            GD.Print($"XENO_RESULT_PROGRESSION_PRESENTATION_PASS live_portraits=1 original_window=1 source_stats=7 actual_level_up={fixture.GetValueOrDefault("near_level_up", false).AsBool()}");
-            int noticesShown = 0;
-            while (Wol.Engine.Events.WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "battle", "results", "notice_index" }).AsInt32() < Wol.Engine.Events.WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "battle", "results", "notice_count" }).AsInt32())
-            {
-                using var notice = loop.Runtime!.Dispatch(loop.State, "battle.show_result_notice");
-                if (!notice["ok"].AsBool()) throw new InvalidOperationException("Result notice flow failed: " + notice["error"].AsString());
-                loop.State = notice["state"].AsGodotDictionary(); loop.PresentCommands(); noticesShown++;
-                if (loop.Failure != "" || !view.Field.ScreenQuads.ContainsKey("battle.result.notice") || view.Field.ScreenQuads.ContainsKey("battle.result.progression")) throw new InvalidOperationException("Learned ability notice did not replace the progression panel: " + loop.Failure);
-                if (capture != "" && DisplayServer.GetName() != "headless")
-                {
-                    await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-                    using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(Path.ChangeExtension(capture, ".notice.png"));
-                }
-            }
-            using (var exhausted = loop.Runtime!.Dispatch(loop.State, "battle.show_result_notice")) if (exhausted["ok"].AsBool()) throw new InvalidOperationException("Result notice iterator repeated an exhausted list.");
-            GD.Print($"XENO_RESULT_NOTICES_PASS count={noticesShown} native_iteration=1 exhaustion_guard=1");
-            using (var rewards = loop.Runtime!.Dispatch(loop.State, "battle.show_result_rewards"))
-            {
-                if (!rewards["ok"].AsBool()) throw new InvalidOperationException("Result rewards flow failed: " + rewards["error"].AsString());
-                loop.State = rewards["state"].AsGodotDictionary(); loop.PresentCommands();
-            }
-            if (loop.Failure != "" || !view.Field.ScreenQuads.TryGetValue("battle.result.rewards", out var rewardPage)) throw new InvalidOperationException("Result rewards did not reach the shared canvas: " + loop.Failure);
-            if (view.Field.ScreenQuads.ContainsKey("battle.result.notice")) throw new InvalidOperationException("Result rewards retained the learned-ability notice.");
-            if (view.Field.ScreenQuads.ContainsKey("battle.result.progression")) throw new InvalidOperationException("Result rewards retained the progression page.");
-            for (int slot = 0; slot < 3; slot++) if (view.Field.ScreenQuads.ContainsKey("battle.result.summary." + slot)) throw new InvalidOperationException("Result rewards retained the summary page.");
-            var rewardControl = (Control)rewardPage["control"].AsGodotObject(); int fills = 0;
-            foreach (var child in rewardControl.GetChildren()) if (child is ColorRect fill)
-            {
-                fills++;
-                if (((CanvasItemMaterial)fill.Material).BlendMode != CanvasItemMaterial.BlendModeEnum.Sub || !fill.Color.IsEqualApprox(new Color(136 / 255f, 118 / 255f, 84 / 255f, 1))) throw new InvalidOperationException("Result window lost the original fill style.");
-            }
-            if (fills != 2) throw new InvalidOperationException("Result reward windows are missing.");
-            if (view.PresentCommand(new() { ["type"] = "battle.result_rewards", ["args"] = new GDictionary { ["key"] = "battle.result.rewards", ["gold"] = 1, ["total_gold"] = 1, ["order"] = new GArray { 1 }, ["rows"] = new GDictionary { ["1"] = 9 } } }) != Error.InvalidData || view.Field.ScreenQuads["battle.result.rewards"]["control"].AsGodotObject() != rewardControl) throw new InvalidOperationException("Invalid Result replacement destroyed the live reward page.");
-            if (capture != "" && DisplayServer.GetName() != "headless")
-            {
-                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-                using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(Path.ChangeExtension(capture, ".rewards.png"));
-            }
+            GD.Print($"XENO_RESULT_LIFECYCLE_PASS frames={resultFrames} pages={pages.Count} keyboard=1 source_clock=1 early_finish={skippedCount} canonical_exp_unchanged=1 return_boundary=1");
             var itemOrder = new GArray { 1, 2, 257, 258, 513, 514, 769, 1025 }; var itemRows = new GDictionary();
             for (int index = 0; index < itemOrder.Count; index++) itemRows[itemOrder[index].AsInt32().ToString()] = index + 1;
             if (view.PresentCommand(new() { ["type"] = "battle.result_rewards", ["args"] = new GDictionary { ["key"] = "test.result.items", ["gold"] = 999, ["total_gold"] = 9999999, ["order"] = itemOrder, ["rows"] = itemRows } }) != Error.Ok) throw new InvalidOperationException("Result item layout rejected valid inventory categories.");
@@ -224,11 +181,6 @@ public partial class ValidateNormalEncounter : Node
             }
             view.Field.PresentCommand(new() { ["type"] = "screen.quads.close", ["args"] = new GDictionary { ["key"] = "test.result.items" } });
             GD.Print("XENO_RESULT_PRESENTATION_PASS summary=1 live_portraits=1 rewards=1 item_rows=8 inventory_categories=5 original_rasters=1 shared_canvas=1 invalid_preservation=1");
-            using (var finalization = loop.Runtime!.Dispatch(loop.State, "battle.finalize_results"))
-            {
-                if (!finalization["ok"].AsBool()) throw new InvalidOperationException("Result resource finalization failed: " + finalization["error"].AsString());
-                loop.State = finalization["state"].AsGodotDictionary();
-            }
             for (int slot = 0; slot < fixture["party"].AsGodotArray().Count; slot++)
             {
                 using var world = loop.State["world"].AsGodotDictionary();

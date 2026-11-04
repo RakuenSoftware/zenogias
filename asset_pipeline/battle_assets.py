@@ -429,6 +429,7 @@ class BattleAssetImporter(RigAssetImporter):
             effects.link_timelines();assets.update(effects.install(folder))
             world=deepcopy(rules['initial_world']);world.update(random_seed=0,vars={'0':0},gear_positions={},battle_effects=effects.world,presentation=dict(actor_tick=0,effects_active=0))
             world['battle']['controls'].update(enabled=True,menu_enabled=True)
+            world['battle']['results']['lifecycle']['enabled']=True
             program=dict(presentation_hz=60,catalog=rules['catalog']+effects.catalog+reaction_catalog,world=world,actions=rules['actions'],configuration=dict(rules['configuration'],batch_clock_completions=True,journal_lifecycle=False),source=dict(rules['source'],character_library=list(library),normal_encounter=True,pending_commands=True,pending_outcomes=True))
             world['battle']['reaction_requests']=reaction_requests
             program['actions']['battle.enter']['commands']=[command for actor in actors for command in (dict(type='actor.ground',args=dict(actor=str(actor))),dict(type='actor.face_actor',args=dict(actor=str(actor),target=str(enemies[0] if actor<3 else 0))))]

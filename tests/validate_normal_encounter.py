@@ -2,7 +2,8 @@
 
 No damage, stats, playback receipts or outcome acknowledgements are supplied
 by this fixture. The driver uses the original Defend/Attack menu through input.
-Campaign rewards, remaining commands and field return are separate boundaries.
+Victory then advances the native Result sequence through keyboard input.
+Remaining commands and actual retained-field return are separate boundaries.
 """
 import argparse
 import hashlib
