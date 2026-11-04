@@ -220,6 +220,30 @@ def main():
             expected=struct.unpack('<'+encoding,cpu.mem_read(0xccce8+slot*0x170+offset,struct.calcsize('<'+encoding)))[0]
             state=dict(battle_slots={str(slot):dict(exp_reward=0,gold_reward=0)},battle_ai={})
             cases.append(dict(name=f'retail_enemy_reward_opcode_{opcode}_{value}',catalog=[flow],world=state,expected=[dict(path=['battle_slots',str(slot),'exp_reward' if opcode==0x39 else 'gold_reward'],value=expected)]))
+    notices=BattleRulesCompiler.result_notices()
+    for index in range(32):
+        cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);load,size=struct.unpack_from('<2I',executable,24);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cpu.mem_write(0x6faf0,battle);cpu.mem_write(0x1de000,result)
+        cpu.mem_write(0xd2d28,struct.pack('<I',0x80100000));cpu.mem_write(0xd334c,struct.pack('<I',0x801a0000));cpu.mem_write(0x1000b1,b'\x01')
+        state=copy.deepcopy(notices['initial_world']);own=state['battle']['results'];own.update(unlocks_applied=True,display_initialized=True,display={});state['battle_slots']={};ordered=[]
+        def notice_boundary(machine,address,size,user):
+            if address==0x80033784:
+                ordered.append(dict(slot=current_slot[0],kind=0,character=machine.reg_read(UC_MIPS_REG_A0),ability=machine.reg_read(UC_MIPS_REG_A1)));machine.reg_write(UC_MIPS_REG_V0,0x80190000)
+            elif address==0x80033908:
+                value=machine.reg_read(UC_MIPS_REG_A0);ordered.append(dict(slot=current_slot[0],kind=1,character=value//16,ability=value%16));machine.reg_write(UC_MIPS_REG_V0,0x80190000)
+            elif address==0x8008ac00:machine.reg_write(UC_MIPS_REG_V0,0x80180000)
+            elif address==0x80034eac:machine.reg_write(UC_MIPS_REG_V0,48)
+            elif address==0x80076a10:machine.reg_write(UC_MIPS_REG_V0,1)
+            machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+        for address in (0x80033784,0x80033908,0x8008ac00,0x80034eac,0x80076a10,0x80076d58,0x80076c78,0x800769e8,0x801e0a4c,0x8008f8f4):cpu.hook_add(UC_HOOK_CODE,notice_boundary,begin=address,end=address)
+        count=3 if index==0 else 1+(index%3);characters=(0,2,1)
+        for slot,character in enumerate(characters):
+            present=slot<count;old=[0,0] if index==0 else [(index*0x1237+slot*0x55aa+word*0x2111)&65535 for word in range(2)];new=[65535 if index==0 else (index*0x3211+slot*0x1111+word*0x80ff)&65535 for word in range(2)]
+            state['battle_slots'][str(slot)]=dict(filled=present,character=character,abilities_0=new[0],abilities_1=new[1]);own['display'][str(slot)]=dict(abilities_0=old[0],abilities_1=old[1])
+            cpu.mem_write(0xd2d24+slot,bytes([character if present else 255]));cpu.mem_write(0xc3e0c+slot*4,struct.pack('<2H',*old));cpu.mem_write(0x6d634+0x16c0+character*32,struct.pack('<2H',*new))
+        current_slot=[0]
+        for slot in range(count):
+            current_slot[0]=slot;cpu.reg_write(UC_MIPS_REG_A0,slot);cpu.reg_write(UC_MIPS_REG_SP,0x801ef000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(0x801e0acc,0x801ff000,count=200000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+        cases.append(dict(name=f'retail_result_notice_order_{index}',catalog=notices['catalog'],actions=notices['actions'],action='battle.prepare_result_notices',world=state,expected=[dict(path=['battle','results','notices'],value=ordered),dict(path=['battle','results','notice_count'],value=len(ordered)),dict(path=['battle','results','notices_ready'],value=True)]))
     display_counter=BattleRulesCompiler.result_exp_display()
     for index in range(64):
         cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,battle);cpu.mem_write(0x1de000,result)
@@ -273,6 +297,8 @@ def main():
                 offset,encoding=XenogearsDisc.CHARACTER_STATS[name];expected.append(dict(path=['battle_slots',str(slot),name],value=struct.unpack_from('<'+encoding,raw,offset)[0]))
         cases.append(dict(name=f'retail_result_resources_{index}',catalog=finalize['catalog'],actions=finalize['actions'],world=state,action='battle.finalize_results',expected=expected+[dict(path=['battle','results','finalized'],value=True)]))
     for name,catalog,actions,patch,action in (
+        ('early_notices',notices['catalog'],notices['actions'],dict(unlocks_applied=False,display_initialized=True),'battle.prepare_result_notices'),
+        ('repeat_notices',notices['catalog'],notices['actions'],dict(unlocks_applied=True,display_initialized=True,notice_preparation_requested=True),'battle.prepare_result_notices'),
         ('early_finalize',finalize['catalog'],finalize['actions'],dict(delivered=False),'battle.finalize_results'),
         ('repeat_finalize',finalize['catalog'],finalize['actions'],dict(delivered=True,finalize_requested=True),'battle.finalize_results'),
         ('repeat_awards',program['catalog'],program['actions'],dict(requested=True),'battle.prepare_results'),
@@ -283,14 +309,14 @@ def main():
         ('repeat_ap',ap['catalog'],ap['actions'],dict(levels_applied=True,apply_ap_requested=True),'battle.apply_result_ap_levels'),
         ('early_ap',ap['catalog'],ap['actions'],dict(levels_applied=False),'battle.apply_result_ap_levels')):
         state=copy.deepcopy(cases[0]['world'])
-        for stage in (levels,drops,ap,finalize):state['battle']['results'].update(copy.deepcopy(stage['initial_world']['battle']['results']))
+        for stage in (levels,drops,ap,finalize,notices):state['battle']['results'].update(copy.deepcopy(stage['initial_world']['battle']['results']))
         state['battle']['results'].update(patch)
         cases.append(dict(name=name,catalog=catalog,actions=actions,world=state,action=action,rejected=True))
     with tempfile.TemporaryDirectory(prefix='xeno-result-awards-') as temporary:
         path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=dict(awards=program['catalog'],levels=levels['catalog'],drops=drops['catalog'],ap=ap['catalog'],unlocks=unlocks['catalog'],delivery=delivery['catalog']),cases=cases)))
         completed=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
         assert completed.returncode==0 and 'XENO_FIELD_VALUES_PASS' in completed.stdout,completed.stdout+completed.stderr
-    print(f'XENO_RESULT_AWARDS_PASS cases={len(cases)} retail_totals=1 retail_exp_split=1 eligibility=1 gold_cap=1 retail_level_growth=1 retail_rng=1 retail_drops=1 enemy_reward_scripts=1 retail_ap_growth=1 repeat_and_order_guards=1 retail_unlocks=1 retail_proficiency=1 retail_inventory_delivery=1 retail_resource_persistence=1 retail_exp_display=1')
+    print(f'XENO_RESULT_AWARDS_PASS cases={len(cases)} retail_totals=1 retail_exp_split=1 eligibility=1 gold_cap=1 retail_level_growth=1 retail_rng=1 retail_drops=1 enemy_reward_scripts=1 retail_ap_growth=1 repeat_and_order_guards=1 retail_unlocks=1 retail_proficiency=1 retail_inventory_delivery=1 retail_resource_persistence=1 retail_exp_display=1 retail_notice_order=1')
 
 
 if __name__=='__main__':main()

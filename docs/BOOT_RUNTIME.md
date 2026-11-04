@@ -1517,3 +1517,17 @@ A near-level campaign fixture (`validate_normal_encounter.py --near-level-up`)
 plays an unchanged encounter and checks actual level growth before presentation.
 The summary keeps its original current HP/EP and pre-growth maxima until the
 comparison panel, while its EXP/level counters finish at committed values.
+
+`battle.prepare_result_notices` compares the two source learned-ability words
+with the presentation snapshot. It enumerates new bits MSB first, primary then
+Ether for each occupied slot. The bounded original routine comparison includes
+three occupied slots and all 96 newly set bits. `battle.show_result_notice`
+advances that immutable list once per call and rejects exhaustion. Derived
+combat ability words do not produce duplicate learned-ability notices.
+
+The original name getters and notice formatter verify eight Fei/Citan notice
+layouts: portrait placement, name and suffix bounds, original name lookup and
+text tint (green for deathblows, yellow for Ether). Name rasters and the original
+learned suffix come from the supplied disc's system-name bundles. The imported
+skill-name library currently matches the verified Fei/Citan encounter library.
+These stages are still explicit until the automatic Result coordinator is linked.

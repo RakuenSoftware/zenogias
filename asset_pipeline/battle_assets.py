@@ -314,22 +314,25 @@ class BattleAssetImporter(RigAssetImporter):
                 bundle=unpack(self.disc.file(self.disc.dirs[1]+5));name_banks=self.parts(bundle)
                 # Result drop classes and Field inventory categories differ.
                 # These are the original system-name bundles for encoded IDs.
+                references={}
                 for category,member in ((0,22),(1,23),(2,17),(3,50),(4,51)):
+                    count=struct.unpack_from('<I',name_banks[member])[0]+1
+                    references.update({str(category*256+identifier):(member,identifier) for identifier in range(1,min(count,256))})
+                for character in (0,2):
+                    count=struct.unpack_from('<I',name_banks[character])[0]+1
+                    references.update({f'ability.0.{character}.{bit}':(character,bit) for bit in range(min(count,16))})
+                    references.update({f'ability.1.{character}.{bit}':(20,character*16+bit) for bit in range(16)})
+                references.update({name:(18,identifier) for name,identifier in (('heading.items',20),('heading.gold',21),('heading.learned',24))})
+                for name,(member,identifier) in references.items():
                     names=name_banks[member];count=struct.unpack_from('<I',names)[0]+1
-                    if not 1<=count<=512 or len(names)<4+count*2:raise ValueError('Invalid Result item-name table.')
-                    for identifier in range(1,min(count,256)):
-                        offset=struct.unpack_from('<H',names,4+identifier*2)[0]
-                        if not 4+count*2<=offset<len(names):raise ValueError('Invalid Result item-name offset.')
-                        end=names.find(b'\0',offset)
-                        if end<0:raise ValueError('Unterminated Result item name.')
-                        encoded=names[offset:end]
-                        if encoded in (b'',b'\x01'):continue # Unassigned retail entries.
-                        labels[str(category*256+identifier)]=encoded
-                common=name_banks[18]
-                for name,identifier in (('heading.items',20),('heading.gold',21)):
-                    offset=struct.unpack_from('<H',common,4+identifier*2)[0];end=common.find(b'\0',offset)
-                    if end<0:raise ValueError('Unterminated Result heading.')
-                    labels[name]=common[offset:end]
+                    if not 1<=count<=512 or not 0<=identifier<count or len(names)<4+count*2:raise ValueError('Invalid Result name table.')
+                    offset=struct.unpack_from('<H',names,4+identifier*2)[0]
+                    if not 4+count*2<=offset<len(names):raise ValueError('Invalid Result name offset.')
+                    end=names.find(b'\0',offset)
+                    if end<0:raise ValueError('Unterminated Result name.')
+                    encoded=names[offset:end]
+                    if encoded in (b'',b'\x01'):continue # Unassigned retail entries.
+                    labels[name]=encoded
                 labels.update({f'quantity.{quantity}':bytes([22+quantity]) for quantity in range(1,9)})
                 document['reward_headings']=[dict(name='heading.items',position=[32,32]),dict(name='heading.gold',position=[184,64])]
                 # Retail initial-state setup 8001bb74..8001bb98, also read by

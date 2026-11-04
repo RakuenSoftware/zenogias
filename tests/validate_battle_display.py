@@ -35,6 +35,7 @@ def main():
             importer=BattleAssetImporter(disc,15,0);document=importer.export(folder);assets=importer.install_interface(folder,include_names=True)
             assets.update(importer.install_interface(folder,result_screen=True))
             result_overlay=disc.file(disc.dirs[16]+2);result_font=unpack(RigAssetImporter.parts(disc.file(disc.dirs[18]))[1]);kernel=disc.file(disc.dirs[16]+1)
+            name_database=unpack(disc.file(disc.dirs[1]+5))
             label_font=unpack(disc.file(disc.dirs[1]+4))
             name_source=disc.file(disc.dirs[13]+importer.configuration[0]*2)
             name_bundle=name_source[struct.unpack_from('<H',name_source,0x30)[0]:]
@@ -131,7 +132,8 @@ def main():
                 cpu.reg_write(UC_MIPS_REG_A0,0);cpu.reg_write(UC_MIPS_REG_SP,0x801ef000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(address,0x801ff000,count=100000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
             rectangles=[]
             for glyph,destination,x,y in emitted:
-                if glyph==252:continue # Portrait uploads are checked by live identity.
+                if glyph==252:
+                    rectangles.append(dict(texture=result_ui['portraits']['0']['texture'],position=[x-12,y-12],size=[24,24],color=[1,1,1,1],flip_x=False,flip_y=False));continue
                 for number,quad in enumerate(result_ui['glyphs'][str(glyph)]['quads']):
                     if 'texture' not in quad:continue
                     rectangles.append(dict(texture=quad['texture'],position=[x+quad['offset'][0],y+quad['offset'][1]],size=quad['size'],color=[value/128 for value in cpu.mem_read((destination&0x1fffffff)+number*80+4,3)]+[1],flip_x=quad['flip_x'],flip_y=quad['flip_y']))
@@ -144,6 +146,34 @@ def main():
                         bars.append(dict(texture=result_ui['progress_bars'][str(kind)],position=[x,y],size=[right-x,bottom-y]))
             result_cases.append(dict(before=before,after=after,rectangles=rectangles,bars=bars))
         print('XENO_RETAIL_RESULT_LAYOUT_PASS cases=12 original_maxima=1 original_stat_segments=1 original_glyphs=1 original_tints=1')
+        name_parts=RigAssetImporter.parts(name_database);narrow=struct.unpack_from('<H',label_font,8)[0]
+        for character,kind,ability in ((character,kind,ability) for character in (0,2) for kind in (0,1) for ability in (0,1)):
+            cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);load,size=struct.unpack_from('<2I',executable,24);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cpu.mem_write(0x6faf0,overlay);cpu.mem_write(0x1de000,result_overlay);cpu.mem_write(0x6d634,kernel)
+            cpu.reg_write(UC_MIPS_REG_GP,0x80059170);cpu.mem_write(0x150000,name_database);count=struct.unpack_from('<I',name_database)[0];cpu.mem_write(0x140000,struct.pack(f'<{count}I',*(0x80150000+offset for offset in struct.unpack_from(f'<{count}I',name_database,4))))
+            for address,value in ((0x59360,0x80140000),(0xd2d28,0x80100000),(0xd334c,0x801a0000)):cpu.mem_write(address,struct.pack('<I',value))
+            cpu.mem_write(0x1000b1,b'\x01');cpu.mem_write(0xccb34,b'\0');cpu.mem_write(0xd2d24,bytes([character,255,255]));cpu.mem_write(0xc3e0c,bytes(4));cpu.mem_write(0x6d634+0x16c0+character*32,struct.pack('<2H',*((1<<(15-ability)) if word==kind else 0 for word in (0,1))))
+            suffix=result_ui['names']['heading.learned'];cpu.mem_write(0xd2fa0,bytes([suffix['size'][0],0,0,13]));bounds=[];rasters=[];portraits=[]
+            def notice_capture(machine,address,size,data):
+                destination=machine.reg_read(UC_MIPS_REG_A0)&0x1fffffff
+                if address==0x8008ac00:machine.reg_write(UC_MIPS_REG_V0,0x80180000)
+                elif address==0x80034eac:
+                    raw=bytes(machine.mem_read(destination,256)).split(b'\0',1)[0];rasters.append(raw);machine.reg_write(UC_MIPS_REG_V0,sum(8 if value-16<narrow else 12 for value in raw))
+                elif address==0x80076d58:
+                    for offset in (4,44):machine.mem_write(destination+offset,bytes([128]*3))
+                elif address==0x80076c78:
+                    stack=machine.reg_read(UC_MIPS_REG_SP)&0x1fffffff;bounds.append(dict(destination=destination,position=[machine.reg_read(UC_MIPS_REG_A1),machine.reg_read(UC_MIPS_REG_A2)],size=[struct.unpack('<I',machine.mem_read(stack+0x14,4))[0],13]))
+                elif address==0x80076a10:portraits.append([machine.reg_read(UC_MIPS_REG_A2)-12,machine.reg_read(UC_MIPS_REG_A3)-12]);machine.reg_write(UC_MIPS_REG_V0,1)
+                machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+            for address in (0x8008ac00,0x80034eac,0x80076d58,0x80076c78,0x80076a10,0x800769e8,0x801e0a4c):cpu.hook_add(UC_HOOK_CODE,notice_capture,begin=address,end=address)
+            cpu.reg_write(UC_MIPS_REG_A0,0);cpu.reg_write(UC_MIPS_REG_SP,0x801ef000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(0x801e0acc,0x801ff000,count=100000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+            member,index=(character,ability) if kind==0 else (20,character*16+ability);bundle=name_parts[member];offset=struct.unpack_from('<H',bundle,4+index*2)[0]
+            assert rasters==[bundle[offset:bundle.index(0,offset)]] and len(bounds)==2 and len(portraits)==1
+            rectangles=[dict(texture=result_ui['portraits'][str(character)]['texture'],position=portraits[0],size=[24,24],color=[1,1,1,1])]
+            for bound,name in zip(bounds,(f'ability.{kind}.{character}.{ability}','heading.learned')):
+                rectangles.append(dict(texture=result_ui['names'][name]['texture'],position=bound['position'],size=bound['size'],color=[value/128 for value in cpu.mem_read(bound['destination']+4,3)]+[1]))
+            result_cases.append(dict(args=dict(character=character,kind=kind,ability=ability),type='battle.result_notice',rectangles=rectangles,bars=[]))
+        print('XENO_RETAIL_RESULT_NOTICES_PASS cases=8 original_name_lookup=1 original_layout=1 original_colors=1')
+
         document['interface']=interface_key;document['result_interface']='battle.result_interface';document['combatants']=[]
         document['characters']=[dict(id=0,asset='battle-fei',position=document['party_slots'][0]['position'])]+document['enemy_characters']
         # Formation tables omit Y; the original arena collision supplies it.

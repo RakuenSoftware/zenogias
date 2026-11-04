@@ -73,11 +73,12 @@ public partial class ValidateBattleDisplay : Node
                     foreach (var resultValue in fixture["result_cases"].AsGodotArray())
                     {
                         using var resultCase = resultValue.AsGodotDictionary();
-                        var status = view.PresentCommand(new() { ["type"] = "battle.result_progression", ["args"] = new GDictionary { ["key"] = "test.result.progression", ["slot"] = 0, ["character"] = 0, ["before"] = resultCase["before"], ["after"] = resultCase["after"] } });
+                        using var parameters = resultCase.ContainsKey("args") ? resultCase["args"].AsGodotDictionary().Duplicate(true) : new GDictionary { ["character"] = 0, ["before"] = resultCase["before"], ["after"] = resultCase["after"] }; parameters["key"] = "test.result.progression"; parameters["slot"] = 0;
+                        var status = view.PresentCommand(new() { ["type"] = resultCase.GetValueOrDefault("type", "battle.result_progression"), ["args"] = parameters });
                         if (status != Error.Ok) throw new InvalidOperationException("Original Result comparison was rejected: " + status);
                         var panel = (Control)view.Field.ScreenQuads["test.result.progression"]["control"].AsGodotObject(); var matched = new System.Collections.Generic.HashSet<ulong>(); int textures = 0;
                         foreach (var child in panel.GetChildren()) if (child is TextureRect) textures++;
-                        if (textures != resultCase["rectangles"].AsGodotArray().Count + resultCase["bars"].AsGodotArray().Count + 13) throw new InvalidOperationException("Result comparison changed the original glyph/bar count.");
+                        if (textures != resultCase["rectangles"].AsGodotArray().Count + resultCase["bars"].AsGodotArray().Count + 12) throw new InvalidOperationException("Result comparison changed the original glyph/bar count.");
                         foreach (string group in new[] { "rectangles", "bars" }) foreach (var rectangleValue in resultCase[group].AsGodotArray())
                         {
                             using var expected = rectangleValue.AsGodotDictionary(); using var position = expected["position"].AsGodotArray(); using var size = expected["size"].AsGodotArray(); string key = expected["texture"].AsString();
@@ -92,7 +93,7 @@ public partial class ValidateBattleDisplay : Node
                         }
                     }
                     view.Field.PresentCommand(new() { ["type"] = "screen.quads.close", ["args"] = new GDictionary { ["key"] = "test.result.progression" } });
-                    GD.Print("XENO_RESULT_COMPARISON_PRESENTATION_PASS cases=12 original_maxima=1 original_stat_segments=1 original_glyphs=1 original_tints=1 shared_canvas=1");
+                    GD.Print("XENO_RESULT_COMPARISON_PRESENTATION_PASS comparisons=12 notices=8 original_maxima=1 original_stat_segments=1 original_glyphs=1 original_tints=1 shared_canvas=1");
                     GD.Print($"XENO_ENCOUNTER_NAME_PRESENTATION_PASS labels={fixture["name_cases"].AsGodotArray().Count} original_rasters=1 source_position=1 explicit_hide=1 shared_canvas=1");
                     GD.Print("XENO_BATTLE_MENU_PRESENTATION_PASS cases=156 original_glyphs=1 original_layouts=1 dynamic_commands=1 disabled_tints=1 shared_canvas=1");
                 }

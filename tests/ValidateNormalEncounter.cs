@@ -89,7 +89,7 @@ public partial class ValidateNormalEncounter : Node
                 if (ticks % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
             if (!won) throw new InvalidOperationException("Installed encounter did not reach victory in " + ticks + " source ticks: " + Json.Stringify(loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["action_queue"]));
-            foreach (string action in new[] { "battle.prepare_results", "battle.show_result_summary", "battle.apply_result_levels", "battle.apply_result_unlocks", "battle.apply_result_ap_levels", "battle.prepare_result_drops", "battle.deliver_results" })
+            foreach (string action in new[] { "battle.prepare_results", "battle.show_result_summary", "battle.apply_result_levels", "battle.apply_result_unlocks", "battle.apply_result_ap_levels", "battle.prepare_result_drops", "battle.deliver_results", "battle.prepare_result_notices" })
             {
                 using var result = loop.Runtime!.Dispatch(loop.State, action);
                 if (!result["ok"].AsBool()) throw new InvalidOperationException(action + ": " + result["error"].AsString());
@@ -170,12 +170,28 @@ public partial class ValidateNormalEncounter : Node
                 using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(Path.ChangeExtension(capture, ".progression.png"));
             }
             GD.Print($"XENO_RESULT_PROGRESSION_PRESENTATION_PASS live_portraits=1 original_window=1 source_stats=7 actual_level_up={fixture.GetValueOrDefault("near_level_up", false).AsBool()}");
+            int noticesShown = 0;
+            while (Wol.Engine.Events.WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "battle", "results", "notice_index" }).AsInt32() < Wol.Engine.Events.WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "battle", "results", "notice_count" }).AsInt32())
+            {
+                using var notice = loop.Runtime!.Dispatch(loop.State, "battle.show_result_notice");
+                if (!notice["ok"].AsBool()) throw new InvalidOperationException("Result notice flow failed: " + notice["error"].AsString());
+                loop.State = notice["state"].AsGodotDictionary(); loop.PresentCommands(); noticesShown++;
+                if (loop.Failure != "" || !view.Field.ScreenQuads.ContainsKey("battle.result.notice") || view.Field.ScreenQuads.ContainsKey("battle.result.progression")) throw new InvalidOperationException("Learned ability notice did not replace the progression panel: " + loop.Failure);
+                if (capture != "" && DisplayServer.GetName() != "headless")
+                {
+                    await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                    using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(Path.ChangeExtension(capture, ".notice.png"));
+                }
+            }
+            using (var exhausted = loop.Runtime!.Dispatch(loop.State, "battle.show_result_notice")) if (exhausted["ok"].AsBool()) throw new InvalidOperationException("Result notice iterator repeated an exhausted list.");
+            GD.Print($"XENO_RESULT_NOTICES_PASS count={noticesShown} native_iteration=1 exhaustion_guard=1");
             using (var rewards = loop.Runtime!.Dispatch(loop.State, "battle.show_result_rewards"))
             {
                 if (!rewards["ok"].AsBool()) throw new InvalidOperationException("Result rewards flow failed: " + rewards["error"].AsString());
                 loop.State = rewards["state"].AsGodotDictionary(); loop.PresentCommands();
             }
             if (loop.Failure != "" || !view.Field.ScreenQuads.TryGetValue("battle.result.rewards", out var rewardPage)) throw new InvalidOperationException("Result rewards did not reach the shared canvas: " + loop.Failure);
+            if (view.Field.ScreenQuads.ContainsKey("battle.result.notice")) throw new InvalidOperationException("Result rewards retained the learned-ability notice.");
             if (view.Field.ScreenQuads.ContainsKey("battle.result.progression")) throw new InvalidOperationException("Result rewards retained the progression page.");
             for (int slot = 0; slot < 3; slot++) if (view.Field.ScreenQuads.ContainsKey("battle.result.summary." + slot)) throw new InvalidOperationException("Result rewards retained the summary page.");
             var rewardControl = (Control)rewardPage["control"].AsGodotObject(); int fills = 0;
@@ -222,7 +238,7 @@ public partial class ValidateNormalEncounter : Node
                 if (entity["hp"].AsInt32() > entity["max_hp"].AsInt32() || entity["ep"].AsInt32() > entity["max_ep"].AsInt32()) throw new InvalidOperationException("Result resources exceeded persistent maxima.");
             }
             using var results = loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["results"].AsGodotDictionary();
-            if (!results["ready"].AsBool() || !results["levels_applied"].AsBool() || !results["unlocks_applied"].AsBool() || !results["ap_levels_applied"].AsBool() || !results["drops_ready"].AsBool() || !results["delivered"].AsBool() || !results["finalized"].AsBool() || results["exp"].AsInt32() <= 0) throw new InvalidOperationException("Installed Result rules did not process the completed encounter.");
+            if (!results["ready"].AsBool() || !results["levels_applied"].AsBool() || !results["unlocks_applied"].AsBool() || !results["ap_levels_applied"].AsBool() || !results["drops_ready"].AsBool() || !results["delivered"].AsBool() || !results["finalized"].AsBool() || !results["notices_ready"].AsBool() || results["exp"].AsInt32() <= 0) throw new InvalidOperationException("Installed Result rules did not process the completed encounter.");
             GD.Print($"XENO_NORMAL_ENCOUNTER_PASS ticks={ticks} enemy_turns={enemyTurns} original_stats=1 native_ai=1 native_turns=1 keyboard=1 prepared_enemy_damage=1 hp_changed={damaged} death_barrier=1 victory=1 installed_assets=1 entity_identity=1 live_roster=1 native_results=1");
             GetTree().CurrentScene = null; await scenes.RetireRenderedNode(view); GetTree().Quit();
         }

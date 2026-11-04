@@ -107,6 +107,7 @@ public partial class FieldView : Node3D, IScenePresentation
         using var argumentsValue = command["args"]; using var args = argumentsValue.AsGodotDictionary(); string actor = args.GetValueOrDefault("actor", "").AsString(), type = command["type"].AsString();
         switch (type)
         {
+            case "battle.result_notice":
             case "battle.result_progression":
             case "battle.result_rewards":
             case "battle.result_summary":
@@ -114,7 +115,7 @@ public partial class FieldView : Node3D, IScenePresentation
             case "battle.menu":
             case "battle.damage_display":
             {
-                bool resultSummary = type == "battle.result_summary", resultRewards = type == "battle.result_rewards", resultProgress = type == "battle.result_progression", resultUi = resultSummary || resultRewards || resultProgress;
+                bool resultSummary = type == "battle.result_summary", resultRewards = type == "battle.result_rewards", resultProgress = type == "battle.result_progression", resultNotice = type == "battle.result_notice", resultUi = resultSummary || resultRewards || resultProgress || resultNotice;
                 var ui = resultUi ? _battleResultInterface : _battleInterface;
                 if (ui.Count == 0)
                 {
@@ -146,9 +147,21 @@ public partial class FieldView : Node3D, IScenePresentation
                 var layout = new List<(int Glyph, int X, int Y, Color Tint)>();
                 bool menu = type == "battle.menu";
                 var rasterLabels = new List<(string Name, int X, int Y)>(); var glyphSizes = new Dictionary<int, Vector2>();
-                var windows = resultProgress ? new[] { (40, 120, 232, 88) } : resultRewards ? new[] { (24, 24, 144, 160), (176, 56, 112, 56) } : System.Array.Empty<(int, int, int, int)>();
+                var windows = resultProgress || resultNotice ? new[] { (40, 120, 232, 88) } : resultRewards ? new[] { (24, 24, 144, 160), (176, 56, 112, 56) } : System.Array.Empty<(int, int, int, int)>();
                 List<(string Texture, int X, int Y, int Width)>? progressBars = null;
-                if (resultProgress)
+                if (resultNotice)
+                {
+                    foreach (string name in new[] { "slot", "character", "kind", "ability" })
+                    {
+                        var number = args.GetValueOrDefault(name); int maximum = name == "slot" ? 2 : name == "character" ? 10 : name == "kind" ? 1 : 15;
+                        if (number.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(number.AsDouble()) || number.AsDouble() != Math.Truncate(number.AsDouble()) || number.AsDouble() < 0 || number.AsDouble() > maximum) return Error.InvalidData;
+                    }
+                    string identifier = $"ability.{args["kind"].AsInt32()}.{args["character"].AsInt32()}.{args["ability"].AsInt32()}";
+                    using var names = ui["names"].AsGodotDictionary(); if (!names.ContainsKey(identifier) || !names.ContainsKey("heading.learned")) return Error.FileMissingDependencies;
+                    using var label = names[identifier].AsGodotDictionary(); int width = label["size"].AsGodotArray()[0].AsInt32();
+                    rasterLabels.Add((identifier, 82, 156)); rasterLabels.Add(("heading.learned", 90 + width, 156));
+                }
+                else if (resultProgress)
                 {
                     foreach (string name in new[] { "slot", "character" }) { var number = args.GetValueOrDefault(name); if (number.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(number.AsDouble()) || number.AsDouble() != Math.Truncate(number.AsDouble()) || number.AsDouble() < 0 || number.AsDouble() > (name == "slot" ? 2 : 10)) return Error.InvalidData; }
                     if (args.GetValueOrDefault("before").VariantType != Variant.Type.Dictionary || args.GetValueOrDefault("after").VariantType != Variant.Type.Dictionary) return Error.InvalidData;
@@ -287,12 +300,13 @@ public partial class FieldView : Node3D, IScenePresentation
                 foreach (var label in rasterLabels)
                 {
                     using var data = ui["names"].AsGodotDictionary()[label.Name].AsGodotDictionary(); string key = data["texture"].AsString();
-                    quads.Add(new GDictionary { ["texture"] = key, ["offset"] = new GArray { label.X, label.Y }, ["size"] = data["size"] });
+                    Color tint = resultNotice && label.Name != "heading.learned" ? args["kind"].AsInt32() == 0 ? new Color(0, 1, 0, 1) : new Color(1, 1, 0, 1) : Colors.White;
+                    quads.Add(new GDictionary { ["texture"] = key, ["offset"] = new GArray { label.X, label.Y }, ["size"] = data["size"], ["color"] = new GArray { tint.R, tint.G, tint.B, tint.A } });
                 }
-                if (resultSummary || resultProgress)
+                if (resultSummary || resultProgress || resultNotice)
                 {
                     using var portrait = ui["portraits"].AsGodotDictionary()[args["character"].AsInt32().ToString(CultureInfo.InvariantCulture)].AsGodotDictionary(); string key = portrait["texture"].AsString();
-                    quads.Add(new GDictionary { ["texture"] = key, ["offset"] = new GArray { resultProgress ? 50 : 20, resultProgress ? 152 : 24 + 32 * args["slot"].AsInt32() }, ["size"] = portrait["size"] });
+                    quads.Add(new GDictionary { ["texture"] = key, ["offset"] = new GArray { resultNotice ? 52 : resultProgress ? 50 : 20, resultProgress || resultNotice ? 152 : 24 + 32 * args["slot"].AsInt32() }, ["size"] = portrait["size"] });
                 }
                 if (progressBars != null) foreach (var bar in progressBars) quads.Add(new GDictionary { ["texture"] = bar.Texture, ["offset"] = new GArray { bar.X, bar.Y }, ["size"] = new GArray { bar.Width, 6 } });
                 if (windows.Length > 0)
