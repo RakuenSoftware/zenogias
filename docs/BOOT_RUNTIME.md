@@ -1196,8 +1196,8 @@ calculated results, updated return homes and attack cleanup. The full isolated
 GPU run also passes through keyboard/controller input and retires the rendered
 scene without tracing. An earlier post-assertion retirement timeout has not
 recurred in the traced and subsequent untraced runs; no teardown code change
-was made. This verifies capability integration; the player-facing battle menu
-and campaign encounter entry remain pending.
+was made. This verifies capability integration; complete command navigation, target
+switching and campaign encounter entry remain pending.
 
 ```sh
 .venv/bin/python tests/validate_basic_attacks.py /path/to/disc1.bin --live-extents --prepared --choreography --commit
@@ -1225,12 +1225,26 @@ The installed Godot defaults otherwise provide keyboard-only confirm input.
 
 `--commit --controls` exercises the application input adapter using keyboard
 and controller events instead of calling AP capabilities directly. `--offset=N`
-selects a starting playback case alongside `--limit=N`. This does not yet
-provide the campaign's command menu or target-selection UI; installation keeps
-the normal input owner disabled until those are linked.
+selects a starting playback case alongside `--limit=N`. Installation keeps the normal input owner disabled until the complete
+command menu and campaign encounter boundaries are linked.
 
 `battle.targets` now calculates the original target-priority list in native
 flows: same-row targets first, with the lowest HP in the preferred group
 swapped to the front. All 12 entries and the default agree with retail
 `800841e0` across 64 cases. Once an AP attack commits, changing its target
 or starting another approach is rejected for the remainder of that turn.
+
+`--commit --controls --menu` opens the original Attack menu through the native
+turn owner, renders the disc's command glyphs, then confirms the default target
+and begins its approach without spending AP. A new attack press after the
+approach spends AP. Menu initialization retains a still-valid target from the
+actor's previous committed attack; disabled Attack and status bit2 select the
+source Chi/Item menu states. Remaining command navigation, directional target
+switching, cancellation, HUD details and other commands are still pending.
+The existing renderer supplies the quads; no second menu renderer was added.
+
+The normal-menu render also exposes a remaining camera gap: idle combatants
+are grounded and visible, but the initial arena camera projects them outside
+the viewport. Retail `computeBattleCameraParams` and its source-clock
+interpolation still need translation; the menu capture is not evidence of
+complete battle-camera behavior.

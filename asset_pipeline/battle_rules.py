@@ -155,7 +155,9 @@ class BattleRulesCompiler:
             program['actions']['battle.tick']['when']={'all':frame_guards+scale_guards}
             targeting=cls.target_priority(program['actions'],range(len(party)),targets)
             program['catalog']+=targeting['catalog'];program['initial_world']['battle'].update(targeting['initial_world']['battle']);program['actions'].update(targeting['actions'])
-            controls=cls.player_attack_input(program['actions'],range(len(party)))
+            templates=[list(overlay[pointer-0x8006faf0:pointer-0x8006faf0+8]) for pointer in struct.unpack_from('<19I',overlay,0x800c20f0-0x8006faf0)]
+            loadouts={str(index):templates[index]+templates[16][:4]+templates[17][:4]+[255]*12 for index in range(16)}
+            controls=cls.player_attack_input(program['actions'],range(len(party)),targets,loadouts)
             program['catalog']+=controls['catalog'];program['initial_world']['battle'].update(controls['initial_world']['battle']);program['initial_world']['input']=controls['initial_world']['input'];program['actions'].update(controls['actions'])
 
 
@@ -192,22 +194,23 @@ class BattleRulesCompiler:
         return dict(catalog=catalog,initial_world=dict(battle=dict(target_priority=state)),actions={'battle.targets':dict(when={'all':[dict(path=['battle','phase'],value='player'),dict(path=['battle','active_slot'],op='in',value=list(party)),dict(path=['battle','action_queue','sequence_completed'],value_path=['battle','action_queue','sequence_requested'])]},effects=[dict(op='add',path=own+['requested'],value=1)])})
 
     @staticmethod
-    def player_attack_input(actions,party):
-        """Bind edge-triggered source buttons to the owning AP capabilities.
+    def player_attack_input(actions,party,targets,loadouts):
+        """Own source button edges, attack-menu entry and basic AP commands.
 
-        The encounter linker enables this after target selection is connected.
-        Input arriving during playback is consumed, never buffered into the
-        next available AP. Rendering and rules use the same native world.
+        The encounter linker enables the menu when its playback is installed.
+        Input during playback is consumed rather than buffered into later AP.
+        Commands reuse the owning capability predicates and effects offline.
         """
         from copy import deepcopy
-        own=['battle','controls'];buttons=['input','pressed'];nodes={}
+        party=tuple(party);targets=tuple(targets);own=['battle','controls'];buttons=['input','pressed'];catalog=[];nodes={}
         nodes['input']=dict(transitions=[dict(automatic=True,when=dict(path=['input','serial'],op='gt',value_path=own+['seen']),effects=[dict(op='copy',path=own+['seen'],value_path=['input','serial'])],to='select')])
         transitions=[]
         for slot in party:
-            for cost,button in ((3,0x20),(1,0x80),(2,0x10)):
-                capability=deepcopy(actions[f'battle.attack.{slot}.{cost}'])
-                # The target already selected by battle.target belongs to the
-                # battle world, not to the raw input adapter's facts packet.
+            actor=['battle_slots',str(slot)]
+            actions[f'battle.target.{slot}']['effects'].append(dict(op='set',path=own+['menu'],value=5))
+            for cost in (1,2,3):actions[f'battle.attack.{slot}.{cost}']['effects'].append(dict(op='copy',path=actor+['current_target'],value_path=['battle','attack_target']))
+            for kind,cost,button in (('target',0,0xb0),('attack',3,0x20),('attack',1,0x80),('attack',2,0x10)):
+                capability=deepcopy(actions[f'battle.target.{slot}' if kind=='target' else f'battle.attack.{slot}.{cost}'])
                 pending=[capability]
                 while pending:
                     item=pending.pop()
@@ -216,11 +219,30 @@ class BattleRulesCompiler:
                         if item.get('scope')=='facts' and item.get('value_path')==['target']:item.pop('scope');item['value_path']=['battle','selected_target']
                         pending.extend(item.values())
                     elif isinstance(item,list):pending.extend(item)
-                transitions.append(dict(automatic=True,when={'all':[dict(path=own+['enabled'],value=True),dict(path=buttons,op='mask',value=button),{'not':dict(path=buttons,op='mask',value={3:0xf000,1:0xf060,2:0xf0e0}[cost])},capability['when']]},effects=capability['effects'],to='input'))
+                mask={0:0xf000,3:0xf000,1:0xf060,2:0xf0e0}[cost]
+                condition={'all':[dict(path=own+['enabled'],value=True),dict(path=own+['ready'],value=True),dict(path=own+['menu'],value=1 if kind=='target' else 5),dict(path=buttons,op='mask',value=button),{'not':dict(path=buttons,op='mask',value=mask)},capability['when']]}
+                if kind=='target':condition['all'].append({'any':[dict(path=buttons,op='mask',value=0x20),{'not':dict(path=buttons,op='mask',value=0x40)}]})
+                transitions.append(dict(automatic=True,when=condition,effects=capability['effects'],to='input'))
+            # Initialize the menu and default target once per player turn.
+            # A still-valid target from this actor's previous committed attack
+            # remains selected, matching selectDefaultTarget.
+            menu_nodes={'start':dict(transitions=[dict(automatic=True,when=dict(path=actor+['status7c'],op='mask',value=2),effects=[dict(op='set',path=own+['menu'],value=2)],to='targets'),dict(automatic=True,when=dict(path=actor+['commands_enabled'],op='mask',value=0x40),effects=[dict(op='set',path=own+['menu'],value=4)],to='targets'),dict(automatic=True,effects=[dict(op='set',path=own+['menu'],value=1)],to='targets')]),'targets':dict(transitions=[dict(automatic=True,effects=deepcopy(actions['battle.targets']['effects']),to='calculated')]),'calculated':dict(transitions=[dict(automatic=True,when=dict(path=['battle','target_priority','completed'],value_path=['battle','target_priority','requested']),to='remember')])}
+            remembered=[]
+            for index,target in enumerate(targets):
+                eligible=deepcopy(actions[f'battle.target.{slot}']['when']['all'][-1]['any'][index]['all'][1:])
+                remembered.append(dict(automatic=True,when={'all':[dict(path=actor+['current_target'],value=target)]+eligible},effects=[dict(op='set',path=['battle','selected_target'],value=target)],end='complete'))
+            remembered.append(dict(automatic=True,effects=[dict(op='copy',path=['battle','selected_target'],value_path=['battle','target_priority','default'])],end='complete'));menu_nodes['remember']=dict(transitions=remembered)
+            catalog.append(dict(id=f'battle.player_menu.{slot}',auto_start=True,repeatable=True,journal_transitions=False,entry='start',when={'all':[dict(path=own+['menu_enabled'],value=True),dict(path=['battle','phase'],value='player'),dict(path=['battle','active_slot'],value=slot),dict(path=['battle','cycle','turn_requested'],op='gt',value_path=own+['turn_seen'])]},enter=[dict(op='copy',path=own+['turn_seen'],value_path=['battle','cycle','turn_requested']),dict(op='set',path=own+['ready'],value=False)],on_end=[dict(op='set',path=own+['ready'],value=True)],nodes=menu_nodes))
+            dirty={'any':[dict(path=own+['rendered_actor'],op='ne',value=slot),dict(path=own+['rendered_menu'],op='ne',value_path=own+['menu']),dict(path=own+['rendered_disabled'],op='ne',value_path=actor+['commands_enabled'])]}
+            render_when={'all':[dict(path=own+['menu_enabled'],value=True),dict(path=own+['ready'],value=True),dict(path=['battle','phase'],value='player'),dict(path=['battle','active_slot'],value=slot),dirty]}
+            render_effects=[dict(op='copy',path=own+['mapping'],value_path=own+['loadouts'],index_path=actor+['command_loadout']),dict(op='set',path=own+['rendered_actor'],value=slot),dict(op='copy',path=own+['rendered_menu'],value_path=own+['menu']),dict(op='copy',path=own+['rendered_disabled'],value_path=actor+['commands_enabled'])]
+            catalog.append(dict(id=f'battle.player_menu.render.{slot}',auto_start=True,repeatable=True,journal_transitions=False,entry='draw',when=render_when,nodes={'draw':dict(transitions=[dict(automatic=True,effects=render_effects,commands=[dict(type='battle.menu',args=dict(key='battle.commands'),args_from=dict(menu=own+['menu'],disabled=actor+['commands_enabled'],mapping=own+['mapping']))],end='complete')])}))
         transitions.append(dict(automatic=True,to='input'));nodes['select']=dict(transitions=transitions)
-        flow=dict(id='battle.player_attack_input',auto_start=True,journal_transitions=False,when=dict(path=own+['enabled'],value=True),entry='input',nodes=nodes)
+        catalog.insert(0,dict(id='battle.player_attack_input',auto_start=True,journal_transitions=False,when=dict(path=own+['enabled'],value=True),entry='input',nodes=nodes))
+        catalog.append(dict(id='battle.player_menu.close',auto_start=True,repeatable=True,journal_transitions=False,entry='close',when={'all':[dict(path=own+['rendered_actor'],op='gte',value=0),{'any':[dict(path=['battle','phase'],op='ne',value='player'),dict(path=own+['menu_enabled'],value=False)]}]},nodes={'close':dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=own+['rendered_actor'],value=-1)],commands=[dict(type='screen.quads.close',args=dict(key='battle.commands'))],end='complete')])}))
         effects=[dict(op='copy',path=buttons,value_path=['input','buttons']),dict(op='math',path=buttons,operator='bit_xor',value=65535,bits=16,signed=False),dict(op='copy',path=['input','buttons'],scope='facts',value_path=['buttons'],bits=16,signed=False),dict(op='math',path=buttons,operator='bit_and',value_path=['input','buttons'],bits=16,signed=False),dict(op='add',path=['input','serial'],value=1)]
-        return dict(catalog=[flow],initial_world=dict(battle=dict(controls=dict(enabled=False,seen=0)),input=dict(buttons=0,pressed=0,serial=0)),actions={'input.buttons':dict(when={'all':[dict(scope='facts',path=['buttons'],op='gte',value=0),dict(scope='facts',path=['buttons'],op='lte',value=65535)]},effects=effects)})
+        state=dict(enabled=False,seen=0,menu_enabled=False,menu=5,ready=True,turn_seen=0,rendered_actor=-1,rendered_menu=-1,rendered_disabled=-1,mapping=[],loadouts=loadouts)
+        return dict(catalog=catalog,initial_world=dict(battle=dict(controls=state),input=dict(buttons=0,pressed=0,serial=0)),actions={'input.buttons':dict(when={'all':[dict(scope='facts',path=['buttons'],op='gte',value=0),dict(scope='facts',path=['buttons'],op='lte',value=65535)]},effects=effects)})
 
     @staticmethod
     def turn_cycle(party, enemies, *, end_turn_slots=()):

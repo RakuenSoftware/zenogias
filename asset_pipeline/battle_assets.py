@@ -112,7 +112,7 @@ class BattleAssetImporter(RigAssetImporter):
                 if member>=(5 if slot>=3 else 3):raise ValueError('On-foot formation exceeds its capacity.')
                 formation['count']+=1;formation['member_mask']|=1<<member
             actor.update(filled=bool(filled),mounted=False,hidden=bool(filled and slot>=3 and self.configuration[16+slot-3]&128),character=character,enemy=enemy_type,row=row,member=member,entity_flags=entity_flags,
-                         commands_default=actor['commands_enabled'],action_modifier=0,source_mirror=False,source_scale=8192,frame_extent_scale=8192,frame_header_extent=0,frame_extent=0,
+                         commands_default=actor['commands_enabled'],current_target=-1,action_modifier=0,source_mirror=False,source_scale=8192,frame_extent_scale=8192,frame_header_extent=0,frame_extent=0,
                          gear_hp=0,gear_max_hp=0,gear_status7c=0,gear_agility=0,fuel=0,max_fuel=0,
                          readiness=0,readiness_saved=0,readiness_half=0,readiness_ready=0,stop_ticks=stop_ticks)
             slots[str(slot)]=actor

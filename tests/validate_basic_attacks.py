@@ -23,7 +23,8 @@ from asset_pipeline.xenogears_disc import XenogearsDisc
 def main():
     root=Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix='xeno-basic-attacks-') as temporary,XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
-        controls='--controls' in sys.argv
+        menu='--menu' in sys.argv;controls='--controls' in sys.argv
+        if menu:assert controls,'--menu requires --controls.'
         commit='--commit' in sys.argv;prepared='--prepared' in sys.argv;choreography='--choreography' in sys.argv;clips={};movements={}
         movement_mode='--movement' in sys.argv;enemy_alt='--enemy-alt' in sys.argv;enemy_mode='--enemy' in sys.argv or enemy_alt
         folder=Path(temporary);arena=BattleAssetImporter(disc,15,3 if enemy_mode and not enemy_alt else 0);document=arena.export(folder)
@@ -60,7 +61,7 @@ def main():
             for actor in (0,1):
                 for animation,kind,costs in ((0,0,(1,1,1)),(0,4,(1,2)),(4,0,(2,1)),(6,0,(3,))):
                     case=copy.deepcopy(next(case for case in cases if (case['actor'],case['animation'],case['kind'])==(actor,animation,kind)))
-                    case.update(commit=True,controls=controls,costs=costs);selected.append(case)
+                    case.update(commit=True,controls=controls,menu=menu,costs=costs);selected.append(case)
             cases=selected
         if '--voices' in sys.argv:
             assert enemy_mode and {'sound/battle.sprite.82','sound/battle.sprite.84'} <= {request[2] for request in effects.audio_requests}
@@ -131,7 +132,8 @@ def main():
                 if commit:
                     changes += [dict(op='set',path=['battle_slots',str(target),'hp'],value=1000),dict(op='set',path=['battle_slots',str(target),'max_hp'],value=1000)]
                     changes += [dict(op='set',path=['battle',key],value=value) for key,value in dict(phase='player',active_slot=actor,remaining_ap=3,chain=0,player_request=0,player_started=0,player_finished=0,formation_committed=False).items()]
-                    changes += [dict(op='set',path=['battle','controls'],value=dict(enabled=controls,seen=0)),dict(op='set',path=['input'],value=dict(buttons=0,pressed=0,serial=0))]
+                    changes += [dict(op='set',path=['battle','controls',key],value=value) for key,value in dict(enabled=controls,seen=0,menu_enabled=menu,menu=5,ready=True,turn_seen=0,rendered_actor=-1,rendered_menu=-1,rendered_disabled=-1).items()]
+                    changes += [dict(op='set',path=['input'],value=dict(buttons=0,pressed=0,serial=0))]
                     changes += [dict(op='set',path=['battle','cycle','turn_requested'],value=1),dict(op='set',path=['battle','cycle','turn_completed'],value=0)]
                     program['actions'][case['action']]=dict(effects=changes);case['prepared']=True
                     continue

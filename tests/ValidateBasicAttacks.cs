@@ -59,8 +59,26 @@ public partial class ValidateBasicAttacks : Node
                 bool commit = test.GetValueOrDefault("commit", false).AsBool();
                 if (commit)
                 {
-                    using var selected = loop.Runtime.Dispatch(loop.State, "battle.target." + attacker, new GDictionary { ["target"] = int.Parse(target) });
-                    if (!selected["ok"].AsBool()) throw new InvalidOperationException(selected["error"].AsString()); var old = loop.State; loop.State = loop.Runtime.CurrentState!; old.Dispose(); loop.PresentCommands();
+                    if (test.GetValueOrDefault("menu", false).AsBool())
+                    {
+                        loop._PhysicsProcess(1d / 60); frames++; if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                        using var menuWorld = loop.State["world"].AsGodotDictionary(); using var menuBattle = menuWorld["battle"].AsGodotDictionary(); using var menuControls = menuBattle["controls"].AsGodotDictionary();
+                        if (menuControls["menu"].AsInt32() != 1 || menuBattle["remaining_ap"].AsInt32() != 3 || !view.Field.ScreenQuads.ContainsKey("battle.commands")) throw new InvalidOperationException("Original Attack menu was not presented before target selection.");
+                        if (capture != "" && count == 0 && DisplayServer.GetName() != "headless")
+                        {
+                            await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                            using var menuImage = GetViewport().GetTexture().GetImage(); menuImage.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) menuImage.LinearToSrgb(); menuImage.SavePng(Path.ChangeExtension(capture, ".menu.png"));
+                        }
+                        using InputEvent confirm = attacker == "0" ? new InputEventKey { Keycode = Key.Enter, PhysicalKeycode = Key.Enter, Pressed = true } : new InputEventJoypadButton { ButtonIndex = JoyButton.A, Pressed = true };
+                        loop._Input(confirm); loop.PresentCommands();
+                        using var selectedWorld = loop.State["world"].AsGodotDictionary(); using var selectedBattle = selectedWorld["battle"].AsGodotDictionary();
+                        if (selectedBattle["remaining_ap"].AsInt32() != 3 || selectedBattle["player_request"].AsInt32() != 0 || selectedBattle["controls"].AsGodotDictionary()["menu"].AsInt32() != 5 || selectedBattle["selected_target"].AsInt32() != int.Parse(target)) throw new InvalidOperationException("Opening Attack spent AP or lost the original default target.");
+                    }
+                    else
+                    {
+                        using var selected = loop.Runtime.Dispatch(loop.State, "battle.target." + attacker, new GDictionary { ["target"] = int.Parse(target) });
+                        if (!selected["ok"].AsBool()) throw new InvalidOperationException(selected["error"].AsString()); var old = loop.State; loop.State = loop.Runtime.CurrentState!; old.Dispose(); loop.PresentCommands();
+                    }
                 }
                 string rootName = test["root"].AsString(); var preparedAfter = new GDictionary();
                 if (test.GetValueOrDefault("prepared", false).AsBool() && !commit)
