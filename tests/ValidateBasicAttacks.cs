@@ -56,8 +56,14 @@ public partial class ValidateBasicAttacks : Node
                 if (test.ContainsKey("start")) { using var start = test["start"].AsGodotArray(); view.Field.Actors[attacker].Position = new(start[0].AsSingle(), start[1].AsSingle(), start[2].AsSingle()); view.Field.PresentCommand(new() { ["type"] = "actor.ground", ["args"] = new GDictionary { ["actor"] = attacker } }); }
                 foreach (string actor in new[] { attacker, target }) view.Field.PresentCommand(new() { ["type"] = "actor.face_actor", ["args"] = new GDictionary { ["actor"] = actor, ["target"] = actor == target ? attacker : target } });
                 using var dispatched = loop.Runtime!.Dispatch(loop.State, test["action"].AsString()); if (!dispatched["ok"].AsBool()) throw new InvalidOperationException(dispatched["error"].AsString()); using var dispatchedState = dispatched["state"]; var previousState = loop.State; loop.State = loop.Runtime!.CurrentState!; previousState.Dispose(); loop.PresentCommands();
+                bool commit = test.GetValueOrDefault("commit", false).AsBool();
+                if (commit)
+                {
+                    using var selected = loop.Runtime.Dispatch(loop.State, "battle.target." + attacker, new GDictionary { ["target"] = int.Parse(target) });
+                    if (!selected["ok"].AsBool()) throw new InvalidOperationException(selected["error"].AsString()); var old = loop.State; loop.State = loop.Runtime.CurrentState!; old.Dispose(); loop.PresentCommands();
+                }
                 string rootName = test["root"].AsString(); var preparedAfter = new GDictionary();
-                if (test.GetValueOrDefault("prepared", false).AsBool())
+                if (test.GetValueOrDefault("prepared", false).AsBool() && !commit)
                 {
                     using var packetWorld = loop.State["world"].AsGodotDictionary(); using var packets = packetWorld["battle"].AsGodotDictionary()["action_queue"].AsGodotDictionary()["actions"].AsGodotDictionary();
                     var packet = new GDictionary(); foreach (var candidate in packets.Values) if (candidate.AsGodotDictionary()["kind"].AsString() == "attack") { packet = candidate.AsGodotDictionary(); break; }
@@ -73,9 +79,31 @@ public partial class ValidateBasicAttacks : Node
                     using var home = preparedWorld["battle_slots"].AsGodotDictionary()[attacker].AsGodotDictionary()["home"].AsGodotDictionary(); returnHome = new(home["x"].AsSingle(), home["z"].AsSingle());
                     if (routePoints.Count == 0) throw new InvalidOperationException("Cross-row fixture did not select an original intermediate route.");
                 }
-                bool ended = false, sawLiveExtent = false; int peak = 0; var capturedAttacks = new System.Collections.Generic.HashSet<int>();
+                bool ended = false, sawLiveExtent = false; int peak = 0, nextCost = 0; var capturedAttacks = new System.Collections.Generic.HashSet<int>();
                 for (int tick = 0; tick < 1200; tick++)
                 {
+                    if (commit && nextCost < test["costs"].AsGodotArray().Count)
+                    {
+                        using var readyWorld = loop.State["world"].AsGodotDictionary(); using var readyBattle = readyWorld["battle"].AsGodotDictionary(); using var readyQueue = readyBattle["action_queue"].AsGodotDictionary();
+                        if (readyBattle["phase"].AsString() == "player" && readyQueue["sequence_completed"].AsInt32() == readyQueue["sequence_requested"].AsInt32() && readyBattle["player_finished"].AsInt32() == readyBattle["player_request"].AsInt32())
+                        {
+                            int cost = test["costs"].AsGodotArray()[nextCost].AsInt32();
+                            using var attack = loop.Runtime.Dispatch(loop.State, $"battle.attack.{attacker}.{cost}", new GDictionary { ["target"] = int.Parse(target) });
+                            if (!attack["ok"].AsBool()) throw new InvalidOperationException(attack["error"].AsString()); var old = loop.State; loop.State = loop.Runtime.CurrentState!; old.Dispose(); loop.PresentCommands();
+                            using var attackWorld = loop.State["world"].AsGodotDictionary(); using var attackBattle = attackWorld["battle"].AsGodotDictionary(); using var attackQueue = attackBattle["action_queue"].AsGodotDictionary(); using var packets = attackQueue["actions"].AsGodotDictionary();
+                            foreach (var packetValue in packets.Values)
+                            {
+                                using var packet = packetValue.AsGodotDictionary(); if (packet["kind"].AsString() != "attack") continue;
+                                preparedAfter.Dispose(); preparedAfter = packet["after"].AsGodotDictionary().Duplicate(true);
+                                if (nextCost == 0) rootName = test["roots"].AsGodotDictionary()[packet["damage"].AsGodotDictionary()[target].AsGodotDictionary()["type"].AsInt32().ToString()].AsString();
+                                break;
+                            }
+                            using var home = attackWorld["battle_slots"].AsGodotDictionary()[attacker].AsGodotDictionary()["home"].AsGodotDictionary(); returnHome = new(home["x"].AsSingle(), home["z"].AsSingle());
+                            using var goal = attackBattle["movement_goal"].AsGodotDictionary(); string pose = test["attack_pose"].AsString();
+                            if (!view.Field.ActorMotion.TryGetValue(pose, out var motion) || !motion.ContainsKey("destination") || !motion["destination"].AsVector3().IsEqualApprox(new(goal["x"].AsSingle(), goal["y"].AsSingle(), goal["z"].AsSingle()))) throw new InvalidOperationException("Player commit reset its prepared destination.");
+                            capturedAttacks.Add(nextCost++);
+                        }
+                    }
                     loop._PhysicsProcess(1d / 60); frames++; if (loop.Failure != "") throw new InvalidOperationException(test["action"] + ": " + loop.Failure);
                     if (routePoints.Count > 0) { var position = view.Field.Actors[attacker].Position; for (int index = 0; index < routePoints.Count; index++) if (new Vector2(position.X, position.Z).DistanceTo(routePoints[index]) < .12f) seenRoutePoints.Add(index); }
                     using var worldValue = loop.State["world"]; using var world = worldValue.AsGodotDictionary(); using var effectsValue = world["battle_effects"]; using var effects = effectsValue.AsGodotDictionary(); int active = world["presentation"].AsGodotDictionary()["effects_active"].AsInt32(); peak = Math.Max(peak, active);
@@ -90,7 +118,7 @@ public partial class ValidateBasicAttacks : Node
                             if (raw < 0 || raw > 255 || metrics["frame_extent"].AsInt32() != raw * scale / 4096) throw new InvalidOperationException("Live frame extent lost its source scalar.");
                         }
                     }
-                    if (routePoints.Count > 0)
+                    if (routePoints.Count > 0 && !commit)
                     {
                         using var battle = world["battle"].AsGodotDictionary(); using var queue = battle["action_queue"].AsGodotDictionary(); string pose = test["attack_pose"].AsString(); int serial = queue["requested"].AsInt32();
                         if (queue["action"].AsGodotDictionary()["kind"].AsString() == "attack" && !capturedAttacks.Contains(serial) && view.Field.Actors[pose].Visible)
@@ -106,16 +134,18 @@ public partial class ValidateBasicAttacks : Node
                         if (!view.Field.ActorAttachments.TryGetValue(combatant, out var pose)) throw new InvalidOperationException("Hidden logical combatant lost its live playback pose: " + combatant);
                         if (!view.Field.Actors[pose["target"].AsString()].Visible) throw new InvalidOperationException("Logical combatant follows an invisible retired pose: " + combatant);
                     }
-                    if (!captured && capture != "" && tick == 16 && (test["kind"].AsInt32() == 5 && !fixture.GetValueOrDefault("movement", false).AsBool() || fixture.GetValueOrDefault("movement", false).AsBool() && attacker == "3") && DisplayServer.GetName() != "headless")
+                    bool captureMoment = commit ? nextCost > 0 && active > 1 && tick % 16 == 0 : tick == 16 && (test["kind"].AsInt32() == 5 && !fixture.GetValueOrDefault("movement", false).AsBool() || fixture.GetValueOrDefault("movement", false).AsBool() && attacker == "3");
+                    if (!captured && capture != "" && captureMoment && DisplayServer.GetName() != "headless")
                     {
                         await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(capture); captured = true;
                     }
                     bool queueDone = true;
                     if (test.GetValueOrDefault("prepared", false).AsBool()) { using var queue = world["battle"].AsGodotDictionary()["action_queue"].AsGodotDictionary(); queueDone = queue["sequence_completed"].AsInt32() == queue["sequence_requested"].AsInt32(); }
+                    if (commit) { using var battle = world["battle"].AsGodotDictionary(); queueDone &= nextCost == test["costs"].AsGodotArray().Count && battle["cycle"].AsGodotDictionary()["turn_completed"].AsInt32() == 1 && battle["player_finished"].AsInt32() == nextCost; }
                     if (active == 0 && free && queueDone && root["requested"].AsInt32() == root["completed"].AsInt32()) { ended = true; break; }
                     if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                 }
-                if (routePoints.Count > 0 && (seenRoutePoints.Count != routePoints.Count || capturedAttacks.Count != 2 || new Vector2(view.Field.Actors[attacker].Position.X, view.Field.Actors[attacker].Position.Z).DistanceTo(returnHome) > .12f)) throw new InvalidOperationException("Queued movement missed an original waypoint or its updated formation home.");
+                if (routePoints.Count > 0 && (seenRoutePoints.Count != routePoints.Count || capturedAttacks.Count != (commit ? test["costs"].AsGodotArray().Count : 2) || new Vector2(view.Field.Actors[attacker].Position.X, view.Field.Actors[attacker].Position.Z).DistanceTo(returnHome) > .12f)) throw new InvalidOperationException("Queued movement missed an original waypoint or its updated formation home.");
                 if (test.GetValueOrDefault("prepared", false).AsBool())
                 {
                     using var finalWorld = loop.State["world"].AsGodotDictionary(); using var queue = finalWorld["battle"].AsGodotDictionary()["action_queue"].AsGodotDictionary();

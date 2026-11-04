@@ -1179,3 +1179,26 @@ retention; managed allocation and CPU costs still need work.
 Playback diagnostics support `--limit=N --repeat=N`, `--idle` and
 `--events-idle`. `XENO_GC_PROBE=1` collects only in this test harness to distinguish
 retention from collection timing; production does not force collection.
+
+
+Basic player commands now commit through the native queue owner. The first
+attack updates formation membership once; later attacks retain it. AP remains
+blocked while playback runs, then input reopens if AP and the target remain.
+Final playback or target defeat acknowledges the turn before post-player enemy
+scripts run. `battle.target.<slot>` separately queues approach without spending
+AP or relocating the formation. The headless phase checks cover these
+boundaries, including rejection while another queue sequence is pending.
+
+The `--commit` rendering check invokes the real target/attack capabilities for
+Fei and Citan using the three-AP sequences 1+1+1, 1+2, 2+1 and3. All eight cases
+pass original waypoints, AP sequencing, prepared destinations, unchanged
+calculated results, updated return homes and attack cleanup headlessly. The
+isolated GPU run also finishes these assertions and captures the original
+arena, but currently times out during rendered-scene retirement; it is not a
+clean rendering-test pass. This verifies capability
+integration; the player-facing battle menu and campaign encounter entry remain
+pending.
+
+```sh
+.venv/bin/python tests/validate_basic_attacks.py /path/to/disc1.bin --live-extents --prepared --choreography --commit
+```

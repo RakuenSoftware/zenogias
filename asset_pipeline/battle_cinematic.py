@@ -238,7 +238,9 @@ class BattleCinematicCompiler:
             sequence=next(flow for flow in program['catalog'] if flow['id']==f'battle.{"player_action" if actor<3 else "enemy_turn"}.{actor}')
             sequence['nodes']['returned']=sequence['nodes']['program_end']
             sequence['nodes']['program_end']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=queue+['action'],value=dict(kind='return')),dict(op='add',path=queue+['requested'],value=1)],to='returning')])
-            if actor<3:sequence['nodes']['program_end']['transitions'].insert(0,dict(automatic=True,when={'any':[dict(path=queue+['program'],value='player.approach'),{'all':[dict(path=queue+['program'],value='player.attack'),dict(path=['battle','remaining_ap'],op='gt',value=0)]}]},to='returned'))
+            if actor<3:
+                alive={'any':[{'all':[dict(path=['battle','attack_target'],value=target),dict(path=['battle_slots',str(target),'hp'],op='gt',value=0)]} for owner,target,_ in movements if int(owner)==actor]}
+                sequence['nodes']['program_end']['transitions'].insert(0,dict(automatic=True,when={'any':[dict(path=queue+['program'],value='player.approach'),{'all':[dict(path=queue+['program'],value='player.attack'),dict(path=['battle','remaining_ap'],op='gt',value=0),dict(path=['battle_slots',str(actor),'hp'],op='gt',value=0),alive]}]},to='returned'))
             sequence['nodes']['returning']=dict(transitions=[dict(automatic=True,when=dict(path=queue+['completed'],value_path=queue+['requested']),to='returned')])
 
     def timeline(self,actor,identifier,program):

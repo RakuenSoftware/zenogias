@@ -23,7 +23,7 @@ from asset_pipeline.xenogears_disc import XenogearsDisc
 def main():
     root=Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix='xeno-basic-attacks-') as temporary,XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
-        prepared='--prepared' in sys.argv;choreography='--choreography' in sys.argv;clips={};movements={}
+        commit='--commit' in sys.argv;prepared='--prepared' in sys.argv;choreography='--choreography' in sys.argv;clips={};movements={}
         movement_mode='--movement' in sys.argv;enemy_alt='--enemy-alt' in sys.argv;enemy_mode='--enemy' in sys.argv or enemy_alt
         folder=Path(temporary);arena=BattleAssetImporter(disc,15,3 if enemy_mode and not enemy_alt else 0);document=arena.export(folder)
         effects=BattleEffectCompiler(disc,{str(slot):(dict(extent_path=['battle_slots',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) if '--live-extents' in sys.argv else dict(height=2)) for slot in (0,1,3)},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
@@ -52,6 +52,14 @@ def main():
                         start,goal=(home,approach) if attack in (2,3) else (approach,home)
                         cases[-1].update(start=start,goal=goal)
                         actions[name]['effects'].append(dict(op='set',path=['battle','movement_goal'],value=dict(zip(('x','y','z'),goal))))
+        if commit:
+            assert prepared and choreography and not enemy_mode and not movement_mode
+            selected=[]
+            for actor in (0,1):
+                for animation,kind,costs in ((0,0,(1,1,1)),(0,4,(1,2)),(4,0,(2,1)),(6,0,(3,))):
+                    case=copy.deepcopy(next(case for case in cases if (case['actor'],case['animation'],case['kind'])==(actor,animation,kind)))
+                    case.update(commit=True,costs=costs);selected.append(case)
+            cases=selected
         if '--voices' in sys.argv:
             assert enemy_mode and {'sound/battle.sprite.82','sound/battle.sprite.84'} <= {request[2] for request in effects.audio_requests}
         source_actors=sum(1 for flow in effects.catalog if not flow['id'].endswith('.pool_release'))
@@ -118,6 +126,12 @@ def main():
                     changes += [dict(op='set',path=['battle_formations'],value=copy.deepcopy(rules['initial_world']['battle_formations']))]
                     changes += [dict(op='set',path=['battle_slots',slot,field],value=copy.deepcopy(stats[field])) for slot,stats in rules['initial_world']['battle_slots'].items() if stats['filled'] for field in ('row','member','home')]
                 changes += [dict(op='set',path=['battle_slots',str(actor),'special_accuracy'],value=0 if case['kind']==6 else 100)]
+                if commit:
+                    changes += [dict(op='set',path=['battle_slots',str(target),'hp'],value=1000),dict(op='set',path=['battle_slots',str(target),'max_hp'],value=1000)]
+                    changes += [dict(op='set',path=['battle',key],value=value) for key,value in dict(phase='player',active_slot=actor,remaining_ap=3,chain=0,player_request=0,player_started=0,player_finished=0,formation_committed=False).items()]
+                    changes += [dict(op='set',path=['battle','cycle','turn_requested'],value=1),dict(op='set',path=['battle','cycle','turn_completed'],value=0)]
+                    program['actions'][case['action']]=dict(effects=changes);case['prepared']=True
+                    continue
                 # Forced result kinds would defeat this integration check.
                 # Publish a real source record; select the matching root from
                 # its prepared packet at runtime.
