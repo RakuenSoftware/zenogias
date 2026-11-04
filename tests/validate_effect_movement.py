@@ -15,7 +15,7 @@ from asset_pipeline.battle_effects import BattleEffectCompiler
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 
 
-def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None,attachment_result=None,stack_result=None,child_result=None,mirrored=False,parent_fields=None,transform_result=None,frame_result=None,motion_result=None,wait_result=None,jump_result=None):
+def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None,attachment_result=None,stack_result=None,child_result=None,mirrored=False,parent_fields=None,transform_result=None,frame_result=None,motion_result=None,wait_result=None,jump_result=None,color_result=None):
     from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
     from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_GP
     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
@@ -70,6 +70,7 @@ def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_res
         cpu.hook_add(UC_HOOK_CODE,allocation,begin=0x80031bdc,end=0x80031bdc)
     for register,value in ((UC_MIPS_REG_A0,actor),(UC_MIPS_REG_RA,0x801ff000),(UC_MIPS_REG_SP,0x801fe000)):cpu.reg_write(register,value)
     cpu.emu_start(0x800c11cc,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+    if color_result is not None:color_result.extend(cpu.mem_read(0x120028,3))
     if attachment_result is not None:attachment_result.extend(struct.unpack('<3i',cpu.mem_read(0x120000,12)))
     if stack_result is not None:stack_result.extend(cpu.mem_read(0x12008c,18))
     if wait_result is not None:wait_result.append(cpu.mem_read(0x12009e,1)[0])
@@ -95,6 +96,22 @@ def main():
     if executable_path is not None:
         executable=executable_path.read_bytes();assert hashlib.sha256(executable).hexdigest()=='dc0b2dd786203d4cce5927c5a3fc85a18f39a3f7406078860076ebb0bbae7119'
         with XenogearsDisc(root/'disc1.bin') as disc:overlay=unpack(disc.file(disc.dirs[1]+14))
+    for initial in (0,1,127,128,254,255):
+        for delta in (-128,-127,-1,0,1,126,127):
+            colors=[initial,(initial+85)&255,(initial+170)&255]
+            code=b''.join(bytes([0xb4,value]) for value in reversed(colors))+bytes.fromhex('c8f100')+bytes([0xf2]+[delta&255]*3)+bytes.fromhex('31 8e')
+            compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+code;compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+            compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+            identity=f'color_{initial}_{delta}';catalogs[identity]=compiler.catalog
+            expected_color=[max(0,min(255,value+delta)) for value in colors]
+            if executable is not None:
+                observed=[];retail_movement(executable,overlay,0,0,False,code,color_result=observed,parent_fields={0x20:struct.pack('<I',0x80120300)})
+                assert observed==expected_color,(initial,delta,observed,expected_color)
+            state=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world));state['battle_effects']['effect']['requested']=1
+            expected=[dict(path=['battle_effects','effect','color_bytes',str(index)],value=value) for index,value in enumerate(expected_color)]
+            expected.extend(dict(path=['battle_effects','effect','display_color',str(index)],value=value/128) for index,value in enumerate(expected_color))
+            expected.append(dict(path=['battle_effects','effect','completed'],value=1))
+            cases.append(dict(name=identity,catalog_id=identity,world=state,ticks=8,expected=expected,configuration=dict(transition_budget=1024)))
     for maximum,reset in ((maximum,reset) for maximum in (0,1,64,255) for reset in (False,True)):
         compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('b801 e500')+bytes([maximum])+bytes.fromhex('c8a000 31 '+('8a ' if reset else '')+'c8a500 8e')
         compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
@@ -196,7 +213,7 @@ def main():
             frames=[]
             retail_movement(executable,overlay,0,0,False,bytes([opcode,0x8e]),frame_result=frames,parent_fields={0x34:struct.pack('<h',7),0x3c:struct.pack('<I',1),0x20:struct.pack('<I',0x80120300)})
             assert frames==[expected],(opcode,frames)
-    print(f'XENO_EFFECT_MOVEMENT_PASS cases={len(cases)} indexed_operations=1 signed_speed=1 low_byte_rng=1 source_calls=1 retail_handlers={int(executable_path is not None)}')
+    print(f'XENO_EFFECT_MOVEMENT_PASS cases={len(cases)} indexed_operations=1 signed_speed=1 low_byte_rng=1 source_calls=1 color_cases=42 retail_handlers={int(executable_path is not None)}')
 
 
 if __name__=='__main__':main()

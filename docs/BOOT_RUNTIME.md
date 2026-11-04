@@ -981,3 +981,9 @@ samples. The shared renderer supports fixed world sheets and per-animation
 2/4/8-direction counts. The owned-executable check compares 64 direction cases
 against `800223b0`, including table mirrors and the distinct view modes.
 Attack checks also load the travel clips to exercise shared bank definitions.
+
+Runtime RGB byte updates use one native mutation batch per source operation.
+Signed byte deltas saturate through existing integer primitives; intermediate
+unsaturated components are private to that batch. The movement arithmetic check
+includes 42 RGB boundary cases compared with the owned retail handler, and the
+sprite-clock check retains full original particle fade curves and RNG waits.

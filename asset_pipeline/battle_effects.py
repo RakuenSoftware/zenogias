@@ -194,7 +194,7 @@ class BattleEffectCompiler:
         if state['gravity']:enter_commands.append(dict(type='actor.motion',args=dict(actor=actor,acceleration=[0,state['gravity'],0],integration='explicit')))
         nodes=flow['nodes']
         step=0
-        def emit(commands=None,effects=None,ticks=None,ticks_from=None,clamps=(),barrier=None):
+        def emit(commands=None,effects=None,ticks=None,ticks_from=None,barrier=None):
             nonlocal step
             key=str(step)
             edge=dict(automatic=True,commands=commands or [],effects=effects or [],to=str(step+1))
@@ -209,14 +209,6 @@ class BattleEffectCompiler:
                 else:edge['commands'].append(dict(type='wait',args=dict(ticks=max(1,ticks)),**{'await':True}))
                 edge['to']=key+'.waiting'
                 nodes[edge['to']]=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identifier]),effects=[dict(op='copy',path=self.clock_path,scope='facts',value_path=['actor_tick'])] if barrier is not None and self.clock_path is not None else [],to=str(step+1))])
-            if clamps:
-                self.dynamic_controllers.add(identifier)
-                after=edge['to'];pending_commands=edge['commands'];edge['commands']=[];edge['to']=key+'.clamp.0'
-                for index,(path,minimum,maximum) in enumerate(clamps):
-                    following=key+'.clamp.'+str(index+1)
-                    nodes[key+'.clamp.'+str(index)]=dict(transitions=[dict(automatic=True,when=dict(path=path,op='lt',value=minimum),effects=[dict(op='set',path=path,value=minimum)],to=following),dict(automatic=True,when=dict(path=path,op='gt',value=maximum),effects=[dict(op='set',path=path,value=maximum)],to=following),dict(automatic=True,to=following)])
-                color_effects=[dict(op='copy',path=own+['display_color',str(index)],value_path=path,scale=1/(255 if mode==9 else 128)) for index,(path,_,_) in enumerate(clamps)]
-                nodes[key+'.clamp.'+str(len(clamps))]=dict(transitions=[dict(automatic=True,effects=color_effects,commands=pending_commands,to=after)])
             nodes[key]=dict(transitions=[edge])
             step+=1
         emit(ticks=1)
@@ -609,8 +601,27 @@ class BattleEffectCompiler:
                 values=list(data[pc:pc+3]);pc+=3
                 if state.get('dynamic_color'):
                     paths=[own+['color_bytes',str(index)] for index in range(3)]
-                    effects=[dict(op='math' if op==0xf2 else 'set',path=path,**(dict(operator='add',bits=32,signed=True,value=value-256 if value&128 else value) if op==0xf2 else dict(value=value))) for path,value in zip(paths,values)]
-                    emit([dict(type='sprite.style',args=dict(actor=actor,opacity=state['opacity']),args_from={name:own+['display_color',str(index)] for index,name in enumerate(('red','green','blue'))})],effects,clamps=[(path,0,255) for path in paths])
+                    self.dynamic_controllers.add(identifier)
+                    effects=[];scratch=own+['color_scratch']
+                    for path,value in zip(paths,values):
+                        if op==0xf1:
+                            effects.append(dict(op='set',path=path,value=value));continue
+                        delta=value-256 if value&128 else value
+                        if delta==0:continue
+                        # Source channels are bytes and F2 operands are signed
+                        # bytes. A negative update can only cross zero; a
+                        # positive update can only cross255 (at most382).
+                        # Batch the exact saturation in existing integer
+                        # primitives instead of exposing intermediate RGB
+                        # through multiple clamp transitions.
+                        self.world[identifier].setdefault('color_scratch',0)
+                        effects.extend([dict(op='math',path=path,operator='add',value=delta,bits=32,signed=True),dict(op='copy',path=scratch,value_path=path)])
+                        if delta<0:
+                            effects.extend([dict(op='math',path=scratch,operator='shift_right',value=31,bits=32,signed=True),dict(op='math',path=scratch,operator='bit_xor',value=-1,bits=32,signed=True),dict(op='math',path=path,operator='bit_and',value_path=scratch,bits=32,signed=True)])
+                        else:
+                            effects.extend([dict(op='math',path=scratch,operator='shift_right',value=8,bits=32,signed=True),dict(op='math',path=scratch,operator='mul',value=-1,bits=32,signed=True),dict(op='math',path=path,operator='bit_or',value_path=scratch,bits=32,signed=True),dict(op='math',path=path,operator='bit_and',value=255,bits=32,signed=False)])
+                    effects.extend(dict(op='copy',path=own+['display_color',str(index)],value_path=path,scale=1/(255 if mode==9 else 128)) for index,path in enumerate(paths))
+                    emit([dict(type='sprite.style',args=dict(actor=actor,opacity=state['opacity']),args_from={name:own+['display_color',str(index)] for index,name in enumerate(('red','green','blue'))})],effects)
                     continue
                 if op==0xf2:
                     values=[value-256 if value&128 else value for value in values]
