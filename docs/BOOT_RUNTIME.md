@@ -616,6 +616,12 @@ the shared engine still has its own independent managed/native CI.
 Enemy decisions retain distinct turn, reaction and end-turn program entries.
 Missing optional entries remain absent. The battle catalogue gates each phase
 independently and publishes `ready_slot` plus `ready_program` when complete.
+The converter also lowers committed contexts to `battle_ai.plan` records and
+publishes `plan_length`. These records name each action and retain distinct
+`damage_record`, signed animation, name index, signed argument, target mask and
+low-byte delay fields. The host can consume semantic requests without decoding
+source byte offsets or confusing an attack record with its animation. The
+owned-disc check compares these records across the existing decision matrix.
 The Mountain Path insect's end-turn script reads its current normal HP and
 retains the attack-descriptor registers; its exact dead/descriptor condition
 replaces both original item drops. This is not a separate death script.

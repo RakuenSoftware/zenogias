@@ -91,6 +91,13 @@ class BattleEnemyCompiler:
                 if a==1:self.attack_ids.add(b)
                 if a==2:self.animation_ids.add((b+128)%256-128)
                 if a==0:self.context_types.add(b)
+                if a==0:
+                    # Lower committed source contexts to semantic action records
+                    # during conversion. The host consumes named fields; it
+                    # never needs to dispatch source context byte offsets.
+                    plan=['battle_ai','plan',str(cursor)];source=self.contexts+[str(cursor)]
+                    kind={0:'end',1:'attack',2:'approach',4:'animation',7:'copy_enemy',12:'show_name',14:'delay',15:'camera',16:'hide_name'}.get(b,f'untranslated.{b}')
+                    effects += [set_(plan,dict(kind=kind)),copy(plan+['damage_record'],source+['1']),dict(op='copy',path=plan+['animation'],value_path=source+['2'],rounding='floor',bits=8,signed=True),copy(plan+['name'],source+['3']),copy(plan+['argument'],source+['5']),math(plan+['argument'],'mul',256),dict(op='math',path=plan+['argument'],operator='add',value_path=source+['4'],bits=16,signed=True),copy(plan+['target_mask'],source+['7']),math(plan+['target_mask'],'mul',256),math(plan+['target_mask'],'add',value_path=source+['6'],bits=16),copy(plan+['delay'],source+['4']),set_(['battle_ai','plan_length'],cursor if b==0 else cursor+1)]
             elif op == 4:
                 effects.append(set_(self.variable('bytes',a),b))
             elif op == 0x0c:
@@ -186,7 +193,7 @@ class BattleEnemyCompiler:
                 while ((self.instruction(skipped)[0]+128)&255)>111: skipped+=4
                 transitions.append(edge((skipped,cursor)))
             self.nodes[name]=dict(transitions=transitions)
-        clear=[set_(self.scratch,{}),set_(self.contexts,{str(i):{str(j):0 for j in range(8)} for i in range(32)})]
+        clear=[set_(self.scratch,{}),set_(self.contexts,{str(i):{str(j):0 for j in range(8)} for i in range(32)}),set_(['battle_ai','plan'],{}),set_(['battle_ai','plan_length'],0)]
         self.nodes['start']=dict(transitions=[dict(automatic=True,effects=clear,to=key(self.entry,0))])
         return dict(id=f'battle.enemy.{self.slot}'+({2:'.reaction',3:'.end_turn'}.get(self.program,'')),auto_start=True,entry='start',nodes=self.nodes,journal_transitions=False,
-                    source=dict(format='enemy-decision',sha256=hashlib.sha256(self.source).hexdigest(),entry=self.entry,limit=self.limit,slot=self.slot,program=self.program,attack_ids=sorted(self.attack_ids),animation_ids=sorted(self.animation_ids),context_types=sorted(self.context_types)))
+                    source=dict(format='enemy-decision',sha256=hashlib.sha256(self.source).hexdigest(),entry=self.entry,limit=self.limit,slot=self.slot,program=self.program,attack_ids=sorted(self.attack_ids),animation_ids=sorted(self.animation_ids),context_types=sorted(self.context_types),semantic_plan=True))

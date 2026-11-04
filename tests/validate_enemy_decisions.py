@@ -26,6 +26,10 @@ def main():
     cases=[]
     def case(name,compiler,state,expected):
         cases.append(dict(name=name,catalog=[compiler.compile()],world=state,configuration=dict(transition_budget=1024),expected=[dict(path=path,value=value) for path,value in expected]))
+    code=bytes.fromhex('3d 04 fe ff 3d 06 80 10 01 01 09 00 01 02 ff 00 01 03 0b 00 01 00 01 00 fd ff ff ff')
+    case('semantic_signed_animation_and_argument',BattleEnemyCompiler(code,0,len(code),3),world(),[(['battle_ai','plan_length'],1),(['battle_ai','plan','0','kind'],'attack'),(['battle_ai','plan','0','damage_record'],9),(['battle_ai','plan','0','animation'],-1),(['battle_ai','plan','0','argument'],-2),(['battle_ai','plan','0','target_mask'],0x1080),(['battle_ai','plan','0','name'],11)])
+    code=bytes.fromhex('3d 04 ff 01 01 00 0e 00 fd ff ff ff')
+    case('semantic_delay_uses_low_argument_byte',BattleEnemyCompiler(code,0,len(code),3),world(),[(['battle_ai','plan','0','kind'],'delay'),(['battle_ai','plan','0','argument'],511),(['battle_ai','plan','0','delay'],255)])
     code=bytes.fromhex('3e 00 ff 00 0c 00 04 00 64 00 00 00 52 06 00 00 01 04 08 00 01 00 04 00 fd ff ff ff')
     # LCG seed0 ->12345 ->15-bit result0 ->byte0. Self mask8.
     case('rng_and_context',BattleEnemyCompiler(code,0,len(code),3),world(),[(['random_seed'],12345),(['battle_ai','enemies','3','bytes','0'],0),(['battle_ai','contexts','0','0'],4),(['battle_ai','contexts','0','4'],8),(['battle_ai','contexts','0','6'],8)])
@@ -106,6 +110,11 @@ def main():
                     expected=[(['random_seed'],rng)]
                     expected += [(['battle_ai','contexts',str(i),str(j)],value) for i,row in enumerate(plan) for j,value in enumerate(row)]
                     expected += [(['battle_ai','contexts',str(len(plan)),'0'],0)]
+                    expected += [(['battle_ai','plan_length'],len(plan))]
+                    for index,row in enumerate(plan):
+                        semantic=dict(kind={1:'attack',2:'approach',4:'animation',12:'show_name',14:'delay',15:'camera'}[row[0]],damage_record=row[1],animation=(row[2]+128)%256-128,name=row[3],argument=((row[4]+row[5]*256+32768)%65536)-32768,target_mask=row[6]+row[7]*256,delay=row[4])
+                        expected += [(['battle_ai','plan',str(index),field],value) for field,value in semantic.items()]
+
                     case(f'mountain_{enemy_type}_{seed}_{situation}',BattleEnemyCompiler.from_enemy_set(source,enemy_type,slot),state,expected)
         # End-turn behavior is independent from selecting an attack. The insect
         # retains injected descriptor bytes and changes its drops only when dead
