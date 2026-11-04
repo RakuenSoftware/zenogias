@@ -91,6 +91,8 @@ class RigAssetImporter(FieldAssetImporter):
 
     def load_textures(self, data=None):
         data = self.data1[0] if data is None else data
+        if len(data)>=2 and struct.unpack_from('<H',data)[0] in (0x1200,0x1201):
+            return super().load_textures(data)
         count = struct.unpack_from('<I',data)[0]
         first=struct.unpack_from('<I',data,4)[0] if count and len(data)>=8 else len(data)
         tims=first+8<=len(data) and struct.unpack_from('<I',data,first)[0]==16

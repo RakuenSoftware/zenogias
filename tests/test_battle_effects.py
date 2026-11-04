@@ -7,6 +7,11 @@ from asset_pipeline.battle_cinematic import BattleCinematicCompiler
 
 
 class BattleEffectsTests(unittest.TestCase):
+    def test_ability_effect_selectors_are_bounded_before_disc_access(self):
+        compiler=BattleEffectCompiler(None)
+        for bank in ('ability.-1','ability.512','ability.invalid'):
+            with self.subTest(bank=bank),self.assertRaises(ValueError):compiler.source(bank)
+
     def test_player_queue_requires_a_death_program_for_its_target(self):
         program=dict(world=dict(battle=dict(deaths={})))
         with self.assertRaisesRegex(ValueError,'linked enemy death'):

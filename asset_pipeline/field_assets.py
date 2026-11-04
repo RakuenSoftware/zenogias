@@ -114,25 +114,26 @@ class FieldAssetImporter:
     def component(self, offset):
         return unpack(self.bundle[struct.unpack_from('<I', self.bundle, offset)[0]:])
 
-    def load_textures(self):
-        # The shared compass bundle also owns the field particle atlas. These
-        # uploads precede map-specific uploads in the original field loader.
-        common = self.disc.file(self.disc.dirs[4]+0xa7-2)
-        placements = [(672,448,0,251),(640,480,256,243),(668,448,256,245),(640,448,256,242),(640,496,256,244),(960,320,256,247),(664,448,256,246),(648,448,256,246)]
-        for index,(ix,iy,cx,cy) in enumerate(placements):
-            base = struct.unpack_from('<I',common,4+index*4)[0]
-            magic,flags = struct.unpack_from('<2I',common,base)
-            if magic!=16:raise ValueError('Invalid shared field TIM.')
-            offset = base+8
-            for palette in ([True,False] if flags&8 else [False]):
-                size,x,y,width,height = struct.unpack_from('<I4H',common,offset)
-                x,y = (cx,cy) if palette else (ix,iy)
-                if x+width>1024 or y+height>512 or size!=12+2*width*height:raise ValueError('Invalid shared field texture bounds.')
-                for row in range(height):
-                    start = (y+row)*1024+x
-                    self.vram[start:start+width] = struct.unpack_from(f'<{width}H',common,offset+12+row*width*2)
-                offset+=size
-        data = self.disc.file(self.disc.dirs[4] + 183 + self.field * 2)
+    def load_textures(self, data=None):
+        if data is None:
+            # The shared compass bundle also owns the field particle atlas. These
+            # uploads precede map-specific uploads in the original field loader.
+            common = self.disc.file(self.disc.dirs[4]+0xa7-2)
+            placements = [(672,448,0,251),(640,480,256,243),(668,448,256,245),(640,448,256,242),(640,496,256,244),(960,320,256,247),(664,448,256,246),(648,448,256,246)]
+            for index,(ix,iy,cx,cy) in enumerate(placements):
+                base = struct.unpack_from('<I',common,4+index*4)[0]
+                magic,flags = struct.unpack_from('<2I',common,base)
+                if magic!=16:raise ValueError('Invalid shared field TIM.')
+                offset = base+8
+                for palette in ([True,False] if flags&8 else [False]):
+                    size,x,y,width,height = struct.unpack_from('<I4H',common,offset)
+                    x,y = (cx,cy) if palette else (ix,iy)
+                    if x+width>1024 or y+height>512 or size!=12+2*width*height:raise ValueError('Invalid shared field texture bounds.')
+                    for row in range(height):
+                        start = (y+row)*1024+x
+                        self.vram[start:start+width] = struct.unpack_from(f'<{width}H',common,offset+12+row*width*2)
+                    offset+=size
+            data = self.disc.file(self.disc.dirs[4] + 183 + self.field * 2)
         offset = 0
         while offset + 28 <= len(data):
             kind, x, y, mx, my, width, height = struct.unpack_from('<H2x6H', data, offset)

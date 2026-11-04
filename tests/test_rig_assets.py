@@ -6,6 +6,17 @@ from asset_pipeline.rig_assets import RigAssetImporter
 
 
 class RigAssetsTests(unittest.TestCase):
+    def test_sector_image_stream_uses_the_base_texture_decoder(self):
+        data=bytearray(6144)
+        struct.pack_into('<H2x6H',data,0,0x1200,7,10,2,3,2,2);struct.pack_into('<H',data,18,2);struct.pack_into('<2H',data,28,1,1)
+        struct.pack_into('<2H',data,2048,31,31<<5);struct.pack_into('<2H',data,4096,31<<10,32767)
+        importer=RigAssetImporter.__new__(RigAssetImporter);importer.data1=[bytes(data)];importer.relocate=False;importer.vram=[0]*(512*1024)
+        importer.load_textures()
+        np.testing.assert_array_equal(importer.texture_words[13:15,9:11],[[31,31<<5],[31<<10,32767]])
+        self.assertEqual(np.count_nonzero(importer.texture_words),4)
+        struct.pack_into('<H',data,28,3)
+        with self.assertRaisesRegex(ValueError,'texture upload'):importer.load_textures(bytes(data))
+
     def test_tim_palette_and_pixel_uploads_use_authored_vram_coordinates(self):
         importer=RigAssetImporter.__new__(RigAssetImporter);importer.relocate=False;importer.vram=[0]*(1024*512)
         palette=struct.pack('<I4H2H',16,16,480,2,1,31,31<<5)

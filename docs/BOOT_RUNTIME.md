@@ -1847,3 +1847,22 @@ The transaction does not acknowledge animation playback, restore revived
 readiness timers or finish the actor's turn. Item rendering, remaining special
 families, playback/audio and final turn integration remain required before
 connecting and enabling the command in gameplay.
+
+`BattleEffectCompiler.source("ability.<id>")` reads the original effect
+bundle/image pair selected by the packet's low nine effect bits. The mapping
+follows `abilityPlayAnimationSub1`: logical directory `(0x0C, 2)` is FAT
+directory 14, and the first file is `0x22 + 2 * id`. The image stream uses the
+same sector-upload format as field atlases. `FieldAssetImporter.load_textures`
+owns that decoder; the Gear/effect loader delegates this format to it while
+retaining its TIM and Gear upload formats.
+
+```sh
+.venv/bin/python tests/validate_item_effect_assets.py disc1.bin
+```
+
+The owned-assets check decodes every frame in the effect banks used by the
+converted consumables, plus the rejected-target effect. Sprite images are ready
+for native presentation; this check does not prove script playback. Camera and
+projection callbacks in the healing/revival scripts remain strict conversion
+errors until their behavior is translated. No callback is discarded to make an
+effect appear supported.

@@ -52,6 +52,12 @@ class BattleEffectCompiler:
             if bank is None:
                 data=self.disc.file(self.disc.dirs[44])
                 atlas=self.disc.file(self.disc.dirs[44]-1)
+            elif isinstance(bank,str) and bank.startswith('ability.'):
+                ability=int(bank.split('.',1)[1])
+                if not 0<=ability<512:raise ValueError('Invalid original ability-effect selector.')
+                # setCurrentDirectory(0x0c,2), readFile(0x22+2*id).
+                data=self.disc.file(self.disc.dirs[14]+ability*2+0x20)
+                atlas=self.disc.file(self.disc.dirs[14]+ability*2+0x21)
             else:
                 parts=Rig.parts(Rig.parts(self.disc.file(self.disc.dirs[42]+bank-2))[1])
                 data,atlas=parts[0],parts[4]
