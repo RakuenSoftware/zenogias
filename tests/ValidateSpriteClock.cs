@@ -62,6 +62,11 @@ public partial class ValidateSpriteClock : Node
                         var material = (ShaderMaterial)field.Actors["1000"].GetNode<AnimatedSprite3D>("Sprite").MaterialOverride;
                         if (Math.Abs(Mathf.AngleDifference(material.GetShaderParameter("angle").AsSingle(), sample["angle"].AsSingle())) > .00001f) throw new InvalidOperationException("Sprite rotation diverged at tick" + tick);
                     }
+                    if (sample.ContainsKey("tilt"))
+                    {
+                        var material = (ShaderMaterial)field.Actors["1000"].GetNode<AnimatedSprite3D>("Sprite").MaterialOverride; var tilt = material.GetShaderParameter("tilt").AsVector2(); var expectedTilt = sample["tilt"].AsGodotArray();
+                        for (int axis = 0; axis < 2; axis++) if (Math.Abs(Mathf.AngleDifference(tilt[axis], expectedTilt[axis].AsSingle())) > .00001f) throw new InvalidOperationException($"Sprite tilt diverged at tick{tick}: {tilt} expected {expectedTilt}.");
+                    }
                     if (sample.ContainsKey("scale"))
                     {
                         var spriteScale = field.Actors["1000"].GetNode<AnimatedSprite3D>("Sprite").Scale; var expectedScale = sample["scale"].AsGodotArray();

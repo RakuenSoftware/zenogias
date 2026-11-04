@@ -108,8 +108,8 @@ class BattleEffectCompiler:
         if parent is not None:
             enter_commands.append(dict(type='actor.attach',args=dict(actor=actor,target=parent,offset=[0,0,0],follow=False,inherit_heading=True)))
             if flags&0x800:enter_commands.append(dict(type='actor.motion',args=dict(actor=actor,velocity_from_actor=parent,integration='explicit')))
-            enter_commands.append(dict(type='sprite.style',args=dict(actor=actor,facing_from_actor=parent,**(dict(angle_from_actor=parent) if mode!=9 and flags&0x1000 else dict(angle=0)))))
-        else:enter_commands.append(dict(type='sprite.style',args=dict(actor=actor,angle=0)))
+            enter_commands.append(dict(type='sprite.style',args=dict(actor=actor,facing_from_actor=parent,**(dict(angle_from_actor=parent) if mode!=9 and flags&0x1000 else dict(angle=0,angle_x=0,angle_y=0)))))
+        else:enter_commands.append(dict(type='sprite.style',args=dict(actor=actor,angle=0,angle_x=0,angle_y=0)))
         state=dict(inherited)
         if inherited.get('dynamic_color'):raise ValueError('Untranslated inherited runtime battle sprite color.')
         state['color']=list(inherited['color'])
@@ -409,14 +409,16 @@ class BattleEffectCompiler:
                 if target is None or animation<0:raise ValueError('Untranslated target animation bank change.')
                 self.target_animations.setdefault(str(target),set()).add(animation)
                 emit([dict(type='actor.animation',args=dict(actor=str(target),animation=animation))])
-            elif op==0xcf:
+            elif op in (0xcd,0xce,0xcf):
                 packed=struct.unpack_from('<H',data,pc)[0];pc+=2
                 if mode==9:continue # Rectangle tasks have no transform block.
                 if packed&0x0e00:raise ValueError('Untranslated battle sprite subgroup rotation.')
-                # Reflect the source's downward Y axis. Mirroring uses the
-                # inherited facing bit, independent of per-frame texture flips.
+                # Reflect source Y. Retail CD keeps X rotation's sign even
+                # when mirrored; CE/CF use the inherited facing bit. The
+                # bounded executable check covers this difference from Noah.
                 value=packed&511;value=value-512 if value&256 else value
-                emit([dict(type='sprite.style',args=dict(actor=actor,mirror_angle=True,**{'angle' if packed&0x1000 else 'angle_delta':-value*math.tau/512}))])
+                axis={0xcd:'angle_x',0xce:'angle_y',0xcf:'angle'}[op]
+                emit([dict(type='sprite.style',args=dict(actor=actor,mirror_angle=op!=0xcd,**{axis if packed&0x1000 else axis+'_delta':value*math.tau/512*(1 if op==0xce else -1)}))])
             elif op in (0xe9,0xea):
                 value=struct.unpack_from('<h',data,pc)[0];pc+=2
                 if mode==9:continue

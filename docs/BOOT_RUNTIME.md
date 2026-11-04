@@ -888,3 +888,10 @@ isolated gamescope session for the arena presentation check. Allocation,
 packet emission and deletion are bounded test callbacks; the separate total
 value display is outside this comparison. Normal encounter controls, reactions
 and battle completion still require the campaign host.
+
+Group-zero sprite rotations CD/CE/CF retain independent X/Y/Z angles and apply
+Z, then Y, then X in the shared billboard shader. Native inheritance snapshots
+all three axes and survives blend changes. The sprite-clock executable check
+compares combined-axis increments and absolute assignments, mirrored and
+unmirrored. Retail CD does not reverse X rotation when facing is mirrored;
+CE and CF do. This is a verified difference from Noah's current CD description.

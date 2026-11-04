@@ -124,14 +124,14 @@ def main():
                             assert children[0]['rotation']==([64,128,256] if inherited&0x1000 and mode!=0x4100 else [0,0,0])
                 for packed in (8,0x1fb,0x1008):
                     for mirrored in (False,True):
-                        source=bytes.fromhex('cf0800')+bytes([0xcf])+struct.pack('<H',packed)
+                        source=bytes.fromhex('cf0800 cd0d00 ce1200')+b''.join(bytes([opcode])+struct.pack('<H',packed) for opcode in (0xcd,0xce,0xcf))
                         rotations=[];retail_movement(executable,overlay,0,0,False,source+b'\x8e',transform_result=rotations,mirrored=mirrored,parent_fields={0x20:struct.pack('<I',0x80120300)})
                         angle=-rotations[2]*math.tau/4096
                         compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
                         compiler.sources[None]=struct.pack('<3H',0x500,4,0)+source+bytes.fromhex('a7068e');compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
                         compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{});compiler.roots=['effect'];compiler.link_timelines()
                         world=dict(random_seed=0,presentation=dict(effects_active=0,actor_tick=0),battle_effects=compiler.world);world['battle_effects']['effect']['requested']=1
-                        samples=[dict(color=[1]*4,angle=angle if tick else 0,completed=int(tick==9)) for tick in range(10)]
+                        samples=[dict(color=[1]*4,angle=angle if tick else 0,tilt=[-rotations[0]*math.tau/4096,rotations[1]*math.tau/4096] if tick else [0,0],completed=int(tick==9)) for tick in range(10)]
                         with tempfile.TemporaryDirectory(prefix='xeno-sprite-rotation-') as temporary:
                             path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(catalog=compiler.catalog,actors=compiler.actors,world=world,samples=samples,initial_mirror=mirrored)))
                             result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
@@ -149,7 +149,7 @@ def main():
                         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
                         assert result.returncode==0 and 'XENO_SPRITE_CLOCK_PASS' in result.stdout,(code,transforms,result.stdout+result.stderr)
                 print('XENO_RETAIL_SPRITE_SCALE_PASS cases=5 signed_deltas=1 doubled_operands=1 short_wrap=1 native_scene=1')
-                print('XENO_RETAIL_SPRITE_ROTATION_PASS rotations=6 child_cases=12 inherited_facing=1 header_motion_flags=1 header_rotation_flags=1')
+                print('XENO_RETAIL_SPRITE_ROTATION_PASS rotations=6 axes=3 child_cases=12 inherited_facing=1 header_motion_flags=1 header_rotation_flags=1')
             data=RigAssetImporter.parts(disc.file(disc.dirs[45]+16))[0]
             assert hashlib.sha256(data).hexdigest()=='dffd64d69036182793c525f0d1a2d9195c14f4682df6c4504b73a8ceb130cf10'
             for seed in (0,13,64):
