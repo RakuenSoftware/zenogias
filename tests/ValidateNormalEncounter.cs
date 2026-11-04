@@ -82,6 +82,17 @@ public partial class ValidateNormalEncounter : Node
             var battleRuntime = loop.Runtime!;
             long battleStarted = (long)Time.GetTicksUsec(), battleAllocated = GC.GetAllocatedBytesForCurrentThread();
             using var entered = loop.State["world"].AsGodotDictionary();
+            using (var inventoryView = entered["battle"].AsGodotDictionary()["items"].AsGodotDictionary()["inventory"].AsGodotDictionary())
+            {
+                if (inventoryView["requested"].AsInt32() == 0 || inventoryView["completed"].AsInt32() != inventoryView["requested"].AsInt32()) throw new InvalidOperationException("Battle inventory did not finish its canonical entry build.");
+                using var order = inventoryView["order"].AsGodotArray(); int count = 0;
+                foreach (var identifier in entered["inventory_slots"].AsGodotDictionary()["0"].AsGodotArray())
+                {
+                    int id = identifier.AsInt32(); if (id < 1 || id > 48 || count == 48) continue;
+                    if (order[count++].AsInt32() != id || entered["inventory"].AsGodotDictionary()[id.ToString()].AsInt32() < 1) throw new InvalidOperationException("Battle item view diverged from the canonical inventory order or quantity.");
+                }
+                if (count != inventoryView["count"].AsInt32()) throw new InvalidOperationException("Battle item view contains extra identities.");
+            }
             for (int slot = 0; slot < 3; slot++)
             {
                 using var entity = Wol.Engine.Events.WorldRules.At(entered, new() { "battle_slots", slot.ToString() }).AsGodotDictionary();
@@ -328,7 +339,7 @@ public partial class ValidateNormalEncounter : Node
             }
             using var results = loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["results"].AsGodotDictionary();
             if (!results["ready"].AsBool() || !results["levels_applied"].AsBool() || !results["unlocks_applied"].AsBool() || !results["ap_levels_applied"].AsBool() || !results["drops_ready"].AsBool() || !results["delivered"].AsBool() || !results["finalized"].AsBool() || !results["notices_ready"].AsBool() || results["exp"].AsInt32() <= 0) throw new InvalidOperationException("Installed Result rules did not process the completed encounter.");
-            GD.Print($"XENO_NORMAL_ENCOUNTER_PASS ticks={ticks} enemy_turns={enemyTurns} original_stats=1 native_ai=1 native_turns=1 status_expiration_barrier=1 keyboard=1 prepared_enemy_damage=1 hp_changed={damaged} death_barrier=1 victory=1 installed_assets=1 entity_identity=1 live_roster=1 native_results=1");
+            GD.Print($"XENO_NORMAL_ENCOUNTER_PASS ticks={ticks} enemy_turns={enemyTurns} original_stats=1 native_ai=1 native_turns=1 status_expiration_barrier=1 keyboard=1 prepared_enemy_damage=1 hp_changed={damaged} death_barrier=1 victory=1 installed_assets=1 entity_identity=1 live_roster=1 canonical_items=1 native_results=1");
             }
             else
             {

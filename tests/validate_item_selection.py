@@ -1,0 +1,66 @@
+"""Compare native Item-list navigation with the owned menu's direction blocks."""
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
+from unicorn.mips_const import UC_MIPS_REG_S2,UC_MIPS_REG_S3,UC_MIPS_REG_S6,UC_MIPS_REG_S7,UC_MIPS_REG_PC
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from asset_pipeline.battle_rules import BattleRulesCompiler
+from asset_pipeline.rig_assets import RigAssetImporter
+from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
+
+
+def main():
+    root=Path(__file__).resolve().parents[1]
+    with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
+        overlay=unpack(disc.file(disc.dirs[1]+14));records=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[2])
+        program=BattleRulesCompiler.from_disc(disc,15,0,party=(0,))
+    assert hashlib.sha256(overlay).hexdigest()=='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291'
+    package=BattleRulesCompiler.item_selection(records,(0,));state=copy.deepcopy(package['initial_world'])
+    state['battle']['items'].update(BattleRulesCompiler.item_inventory()['initial_world']['battle']['items'])
+    state['battle']['items']['inventory'].update(requested=1,completed=1,count=46,order=list(range(1,47))+[0,0])
+    state['battle']['items']['menu'].update(enabled=True,stage='list')
+    state['battle'].update(phase='player',active_slot=0,controls=dict(enabled=True,menu_enabled=True,ready=False,menu=4))
+    state['input']=dict(buttons=0,pressed=0,serial=0);state['battle_slots']={'0':dict(commands_enabled=0)}
+    actions=dict(package['actions']);actions['input.buttons']=program['actions']['input.buttons']
+    cases=[]
+    for cursor in range(16):
+        for scroll in range(17):
+            for button,entry in ((0x2000,0x8008c154),(0x4000,0x8008c194),(0x8000,0x8008c1d4),(0x1000,0x8008c214)):
+                cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay);cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.emu_stop(),begin=0x8008c2f4,end=0x8008c2f8)
+                cpu.mem_write(0xd39d4,b'\x00')
+                for register,value in ((UC_MIPS_REG_S2,scroll),(UC_MIPS_REG_S3,cursor),(UC_MIPS_REG_S6,2),(UC_MIPS_REG_S7,2)):cpu.reg_write(register,value)
+                cpu.emu_start(entry,0x801ff000,count=100);assert cpu.reg_read(UC_MIPS_REG_PC) in (0x8008c2f4,0x8008c2f8),(cursor,scroll,hex(button),hex(cpu.reg_read(UC_MIPS_REG_PC)))
+                world=copy.deepcopy(state);world['battle']['items']['menu'].update(cursor=cursor,scroll=scroll)
+                cases.append(dict(name=f'navigation.{cursor}.{scroll}.{button}',catalog_id='selection',world=world,action='input.buttons',facts=dict(buttons=button),expected=[dict(path=['battle','items','menu','cursor'],value=cpu.reg_read(UC_MIPS_REG_S3)&255),dict(path=['battle','items','menu','scroll'],value=cpu.reg_read(UC_MIPS_REG_S2)&255),dict(path=['battle','items','menu','stage'],value='list'),dict(path=['battle','items','menu','seen'],value=1),dict(path=['battle','controls','ready'],value=False)]))
+    held=copy.deepcopy(state);held['battle']['items']['menu'].update(cursor=15)
+    cases.append(dict(name='held_direction_does_not_repeat',catalog_id='selection',world=held,action='input.buttons',facts=dict(buttons=0x2000),dispatches=[dict(action='input.buttons',facts=dict(buttons=0x2000))],expected=[dict(path=['battle','items','menu','cursor'],value=14),dict(path=['battle','items','menu','scroll'],value=1),dict(path=['battle','items','menu','seen'],value=2)]))
+    cases.append(dict(name='cancel_restores_command_control',catalog_id='selection',world=copy.deepcopy(state),action='input.buttons',facts=dict(buttons=0x40),expected=[dict(path=['battle','items','menu','stage'],value='idle'),dict(path=['battle','controls','ready'],value=True),dict(path=['battle','controls','menu'],value=4)]))
+    for index in (0,17,45,46,47):
+        world=copy.deepcopy(state);world['battle']['items']['menu'].update(cursor=index%16,scroll=(index-index%16)//2)
+        item=world['battle']['items']['inventory']['order'][index]
+        expected=[dict(path=['battle','items','menu','stage'],value='targeting' if item else 'list'),dict(path=['battle','items','menu','item'],value=item),dict(path=['battle','controls','ready'],value=False)]
+        if item:expected.append(dict(path=['battle','items','menu','descriptor'],value=struct.unpack_from('<H',records,item*16+4)[0]))
+        cases.append(dict(name=f'confirm.{index}',catalog_id='selection',world=world,action='input.buttons',facts=dict(buttons=0x20),expected=expected))
+        if item:
+            cases.append(dict(name=f'target_cancel.{index}',catalog_id='selection',world=copy.deepcopy(world),action='input.buttons',facts=dict(buttons=0x20),dispatches=[dict(action='battle.items.cancel_target')],expected=[dict(path=['battle','items','menu','stage'],value='list'),dict(path=['battle','items','menu','cursor'],value=index%16),dict(path=['battle','items','menu','scroll'],value=(index-index%16)//2),dict(path=['battle','controls','ready'],value=False)]))
+    for disabled in (False,True):
+        world=copy.deepcopy(state);world['battle']['controls']['ready']=True;world['battle']['items']['menu']['stage']='idle'
+        if disabled:world['battle_slots']['0']['commands_enabled']=0x20
+        cases.append(dict(name=f'open.{disabled}',catalog_id='selection',world=world,action='battle.items.open.0',rejected=disabled,expected=[dict(path=['battle','items','menu','stage'],value='list'),dict(path=['battle','controls','ready'],value=False)]))
+    for case in cases:case['actions']=actions
+    with tempfile.TemporaryDirectory(prefix='xeno-item-selection-') as temporary:
+        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs={'selection':package['catalog']},cases=cases)))
+        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=180)
+        assert result.returncode==0,result.stdout+result.stderr
+        print(result.stdout.strip())
+    print(f'XENO_ITEM_SELECTION_PASS cases={len(cases)} retail_navigation=1 page_scroll=1 empty_cells=1 held_input=1 target_cancel=1 command_lock=1')
+
+
+if __name__=='__main__':main()

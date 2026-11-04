@@ -1733,3 +1733,31 @@ turn. Reversing catalog order must preserve that barrier. The installed encounte
 check verifies the same barrier throughout real combat and field return.
 Duration rules are available for the remaining Item/Chi conversion; this does
 not yet make those commands playable.
+
+### Native ordinary Item inventory and list selection
+
+`item_inventory` translates the ordinary-consumable portion of the original
+Battle loader at `0x801E4CD0`. Battle entry builds its fixed 48-cell identity
+view from the canonical 150-slot consumable bank, preserving slot order,
+clamping quantities to 99 and clearing empty memberships. Quantities remain in
+the campaign inventory. Billy's separate ammunition bank is not included.
+The installed encounter check verifies the view after live party/campaign entry.
+
+`item_selection` translates the list navigation at `0x8008BED8`: two columns,
+eight visible rows, 48 cells, bounded scrolling, empty-cell handling, source
+button edges and cancellation. Selection exposes the original target descriptor;
+target cancellation preserves the cursor and scroll position. Cancelling the
+list restores command-ring control without spending a turn or inventory.
+
+```sh
+.venv/bin/python tests/validate_item_inventory.py disc1.bin
+.venv/bin/python tests/validate_item_selection.py disc1.bin
+```
+
+The inventory check executes the original loader offline, including rebuilding
+a view after a final stack was consumed. The selection check compares every
+cursor/scroll/direction combination with bounded original menu instructions.
+The selection library remains disabled and unlinked in gameplay until native
+target confirmation, list/description rendering, committed use, effects and
+turn completion are connected. The linked inventory build alone does not make
+Item a playable combat command.
