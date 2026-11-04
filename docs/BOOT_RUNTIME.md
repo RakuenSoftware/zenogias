@@ -1107,9 +1107,10 @@ prepared display packet, faces the combatants, and acknowledges the entry when
 its root and child/reaction tasks have retired. The `--prepared` playback check
 runs two successive real calculations per case and asserts unchanged prepared
 HP/EP/status after playback. Both mountain enemy families pass (40 cases), and
-the second family also passes an isolated GPU run. This boundary does not yet
-supply approach, names, camera, player controls, rewards or campaign encounter
-entry; normal encounters remain gated.
+the second family also passes an isolated GPU run. With a movement library it also runs original intermediate approach
+waypoints, final target approach and the return to the updated formation home.
+Names, camera, player controls, rewards and campaign encounter entry remain
+pending; normal encounters remain gated.
 
 ```sh
 .venv/bin/python tests/validate_battle_turn_cycle.py /path/to/disc1.bin
@@ -1129,5 +1130,19 @@ overshoot barrier. The shared barrier API owns axis projection and quantized
 distance; the game supplies the original travel program. Poses2/3/4 pass nine
 Fei/Citan/enemy movement checks with live frame extents, destination grounding
 and complete task/attachment cleanup. Both travel setup and the original
-callback face the captured destination. Intermediate route records still need
-to be connected to complete encounter choreography.
+callback face the captured destination. The optional movement library connects these route records to the enemy
+queue. Cross-row playback checks require visiting each original waypoint and
+returning to the home established by source formation relocation.
+
+
+Queue preparation captures the pre-relocation route and updates formation rows,
+member masks and home positions at the source boundary. Forty additional cases
+match retail80087edc, covering same-row skips, capacity, member holes and the
+low-byte flag that suppresses relocation. The native turn/queue check now has
+76 cases. Cross-row choreography passes both enemy families (40 playback cases,
+two calculated attacks each), including an isolated GPU run for the second.
+
+```sh
+.venv/bin/python tests/validate_basic_attacks.py /path/to/disc1.bin --enemy --live-extents --prepared --choreography
+.venv/bin/python tests/validate_basic_attacks.py /path/to/disc1.bin --enemy-alt --live-extents --prepared --choreography
+```

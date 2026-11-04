@@ -23,7 +23,7 @@ from asset_pipeline.xenogears_disc import XenogearsDisc
 def main():
     root=Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix='xeno-basic-attacks-') as temporary,XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
-        prepared='--prepared' in sys.argv;clips={}
+        prepared='--prepared' in sys.argv;choreography='--choreography' in sys.argv;clips={};movements={}
         movement_mode='--movement' in sys.argv;enemy_alt='--enemy-alt' in sys.argv;enemy_mode='--enemy' in sys.argv or enemy_alt
         folder=Path(temporary);arena=BattleAssetImporter(disc,15,3 if enemy_mode and not enemy_alt else 0);document=arena.export(folder)
         effects=BattleEffectCompiler(disc,{str(slot):(dict(extent_path=['battle_slots',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) if '--live-extents' in sys.argv else dict(height=2)) for slot in (0,1,3)},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
@@ -32,8 +32,10 @@ def main():
         if not movement_mode:
             # A normal encounter library contains travel poses alongside its
             # attack/reaction clips; exercise their shared bank definitions.
-            for bank,actor,target in [('party.base.0',0,3),('party.base.2',1,3),(f'enemy.1.{arena.configuration[8]&127}',3,0)]:
-                for animation in (3,4):effects.on_foot_action(bank,actor,target,animation,0,movement=True,destination_path=['battle','movement_goal'])
+            for bank,actor,target in [('party.base.0',0,3),('party.base.2',1,3),(f'enemy.1.{arena.configuration[8]&127}',3,0)]+([(f'enemy.1.{arena.configuration[8]&127}',3,1)] if choreography else []):
+                for animation in ((2,3,4) if choreography else (3,4)):
+                    clip=effects.on_foot_action(bank,actor,target,animation,0,movement=True,destination_path=['battle','movement_goal'])
+                    if actor==3:movements[(actor,target,animation)]=clip
         cases=[];actions={'battle.enter':dict(effects=[]),'battle.tick':dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])])}
         for character,actor,target in ([('party.base.0',0,3),('party.base.2',1,3),(f'enemy.1.{arena.configuration[8]&127}',3,0)] if movement_mode else [(('enemy.1.1' if enemy_alt else 'enemy.1.0'),3,0),(('enemy.1.1' if enemy_alt else 'enemy.1.0'),3,1)] if enemy_mode else [(0,0,3),(2,1,3)]):
             for attack in ((2,3,4) if movement_mode else (29,31) if enemy_alt else (29,30,31,32) if enemy_mode else range(7)):
@@ -84,6 +86,16 @@ def main():
             # Real rules prepare successive original attack packets; the native
             # source queue and playback linker own it through completion.
             rules=BattleRulesCompiler.from_disc(disc,15,arena.battle,party=(0,2))
+            if choreography:
+                # Exercise a valid cross-row state so original intermediate
+                # waypoints and source formation relocation both run.
+                roster=rules['initial_world']['battle_slots'];actor=roster['3'];old=actor['row'];new=1-old
+                rules['initial_world']['battle_formations'][str(old+8)]=dict(count=0,member_mask=0)
+                rules['initial_world']['battle_formations'][str(new+8)]=dict(count=1,member_mask=1)
+                actor.update(row=new,member=0,home=copy.deepcopy(rules['initial_world']['battle_layout']['positions'][str(new)][3]))
+                for item in document['characters']+document['objects']:
+                    if item['id']==3:item['position']=[actor['home'][axis] for axis in ('x','y','z')]
+                document_path.write_text(json.dumps(document))
             world['battle'].update(copy.deepcopy(rules['initial_world']['battle']))
             for key,value in rules['initial_world'].items():
                 if key not in ('battle','presentation'):world[key]=copy.deepcopy(value)
@@ -101,14 +113,17 @@ def main():
                 changes=[dict(op='set',path=['random_seed'],value=0)]
                 changes += [dict(op='set',path=['battle_slots',str(slot),'hp'],value=stats['hp']) for slot,stats in rules['initial_world']['battle_slots'].items()]
                 changes += [dict(op='set',path=['battle_slots',str(slot),'status7c'],value=0) for slot in range(11)]
+                if choreography:
+                    changes += [dict(op='set',path=['battle_formations'],value=copy.deepcopy(rules['initial_world']['battle_formations']))]
+                    changes += [dict(op='set',path=['battle_slots',str(actor),field],value=copy.deepcopy(rules['initial_world']['battle_slots'][str(actor)][field])) for field in ('row','member','home')]
                 changes += [dict(op='set',path=['battle_slots',str(actor),'special_accuracy'],value=0 if case['kind']==6 else 100)]
                 # Forced result kinds would defeat this integration check.
                 # Publish a real source record; select the matching root from
                 # its prepared packet at runtime.
-                changes += [dict(op='set',path=['battle_ai','ready_slot'],value=actor),dict(op='set',path=['battle_ai','ready_program'],value='turn'),dict(op='set',path=['battle_ai','plan'],value={str(index):dict(kind='attack',damage_record=record,animation=animation,target_mask=1<<target) for index in range(2)}),dict(op='set',path=['battle_ai','plan_length'],value=2),dict(op='set',path=['battle','enemy_playback','expected_actor'],value=str(actor)),dict(op='set',path=['battle','enemy_playback','expected_program'],value='turn'),dict(op='add',path=['battle','enemy_playback','sequence_requested'],value=1)]
+                changes += [dict(op='set',path=['battle_ai','ready_slot'],value=actor),dict(op='set',path=['battle_ai','ready_program'],value='turn'),dict(op='set',path=['battle_ai','plan'],value=({'0':dict(kind='approach',target_mask=1<<target,delay=0)} if choreography else {})|{str(index+(1 if choreography else 0)):dict(kind='attack',damage_record=record,animation=animation,target_mask=1<<target) for index in range(2)}),dict(op='set',path=['battle_ai','plan_length'],value=3 if choreography else 2),dict(op='set',path=['battle','enemy_playback','expected_actor'],value=str(actor)),dict(op='set',path=['battle','enemy_playback','expected_program'],value='turn'),dict(op='add',path=['battle','enemy_playback','sequence_requested'],value=1)]
                 program['actions'][case['action']]=dict(effects=changes)
                 case['prepared']=True
-            BattleCinematicCompiler.link_on_foot_queue(program,effects,clips)
+            BattleCinematicCompiler.link_on_foot_queue(program,effects,clips,movements=movements if choreography else None)
         effects.finalize(program)
         symbols={original:short for short,original in program['source']['symbols'].items()}
         for case in cases:
@@ -117,7 +132,7 @@ def main():
         program_path=folder/'playback.json';program_path.write_text(json.dumps(program,separators=(',',':')));assets['battle.15.0.cinematic']=dict(file=program_path.name)
         print(f'XENO_BASIC_ATTACK_CATALOG bytes={program_path.stat().st_size} flows={len(program["catalog"])} pooled={len(effects.actors)}',flush=True)
         assert program_path.stat().st_size<24*1024*1024,'Basic attack catalog exceeds the bounded playback fixture budget.'
-        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,cases=cases,movement=movement_mode,live_extents='--live-extents' in sys.argv,effect_state=symbols.get('_pool','_pool'),pooled=len(effects.actors),source_actors=source_actors)))
+        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,cases=cases,movement=movement_mode,choreography=choreography,live_extents='--live-extents' in sys.argv,effect_state=symbols.get('_pool','_pool'),pooled=len(effects.actors),source_actors=source_actors)))
         command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
         if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
         command+=['res://tests/validate_basic_attacks.tscn','--','--fixture='+str(fixture)]

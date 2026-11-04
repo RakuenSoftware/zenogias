@@ -37,15 +37,25 @@ public partial class ValidateBasicAttacks : Node
                 string rootName = test["root"].AsString(); var preparedAfter = new GDictionary();
                 if (test.GetValueOrDefault("prepared", false).AsBool())
                 {
-                    using var packetWorld = loop.State["world"].AsGodotDictionary(); using var packet = packetWorld["battle"].AsGodotDictionary()["enemy_playback"].AsGodotDictionary()["action"].AsGodotDictionary();
+                    using var packetWorld = loop.State["world"].AsGodotDictionary(); using var packets = packetWorld["battle"].AsGodotDictionary()["enemy_playback"].AsGodotDictionary()["actions"].AsGodotDictionary();
+                    var packet = new GDictionary(); foreach (var candidate in packets.Values) if (candidate.AsGodotDictionary()["kind"].AsString() == "attack") { packet = candidate.AsGodotDictionary(); break; }
                     int resultKind = packet["damage"].AsGodotDictionary()[target].AsGodotDictionary()["type"].AsInt32();
                     rootName = test["roots"].AsGodotDictionary()[resultKind.ToString()].AsString();
                     using var queue = packetWorld["battle"].AsGodotDictionary()["enemy_playback"].AsGodotDictionary(); preparedAfter = queue["actions"].AsGodotDictionary()[(queue["length"].AsInt32() - 1).ToString()].AsGodotDictionary()["after"].AsGodotDictionary().Duplicate(true);
+                }
+                var routePoints = new System.Collections.Generic.List<Vector2>(); var seenRoutePoints = new System.Collections.Generic.HashSet<int>(); Vector2 returnHome = Vector2.Zero;
+                if (fixture.GetValueOrDefault("choreography", false).AsBool())
+                {
+                    using var preparedWorld = loop.State["world"].AsGodotDictionary(); using var queue = preparedWorld["battle"].AsGodotDictionary()["enemy_playback"].AsGodotDictionary();
+                    foreach (var point in queue["actions"].AsGodotDictionary()["0"].AsGodotDictionary()["route"].AsGodotArray()) { using var position = point.AsGodotDictionary()["position"].AsGodotDictionary(); routePoints.Add(new(position["x"].AsSingle(), position["z"].AsSingle())); }
+                    using var home = preparedWorld["battle_slots"].AsGodotDictionary()[attacker].AsGodotDictionary()["home"].AsGodotDictionary(); returnHome = new(home["x"].AsSingle(), home["z"].AsSingle());
+                    if (routePoints.Count == 0) throw new InvalidOperationException("Cross-row fixture did not select an original intermediate route.");
                 }
                 bool ended = false, sawLiveExtent = false; int peak = 0;
                 for (int tick = 0; tick < 1200; tick++)
                 {
                     loop._PhysicsProcess(1d / 60); frames++; if (loop.Failure != "") throw new InvalidOperationException(test["action"] + ": " + loop.Failure);
+                    if (routePoints.Count > 0) { var position = view.Field.Actors[attacker].Position; for (int index = 0; index < routePoints.Count; index++) if (new Vector2(position.X, position.Z).DistanceTo(routePoints[index]) < .12f) seenRoutePoints.Add(index); }
                     using var worldValue = loop.State["world"]; using var world = worldValue.AsGodotDictionary(); using var effectsValue = world["battle_effects"]; using var effects = effectsValue.AsGodotDictionary(); int active = world["presentation"].AsGodotDictionary()["effects_active"].AsInt32(); peak = Math.Max(peak, active);
                     using var root = effects[rootName].AsGodotDictionary(); bool free = true; using var pools = effects[fixture["effect_state"].AsString()].AsGodotDictionary(); foreach (var pool in pools.Values) { using var group = pool.AsGodotDictionary(); if (group["owner"].AsString() != "" || group["active"].AsInt32() != 0) free = false; }
                     if (fixture.GetValueOrDefault("live_extents", false).AsBool())
@@ -73,6 +83,7 @@ public partial class ValidateBasicAttacks : Node
                     if (active == 0 && free && queueDone && root["requested"].AsInt32() == root["completed"].AsInt32()) { ended = true; break; }
                     if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                 }
+                if (routePoints.Count > 0 && (seenRoutePoints.Count != routePoints.Count || new Vector2(view.Field.Actors[attacker].Position.X, view.Field.Actors[attacker].Position.Z).DistanceTo(returnHome) > .12f)) throw new InvalidOperationException("Queued movement missed an original waypoint or its updated formation home.");
                 if (test.GetValueOrDefault("prepared", false).AsBool())
                 {
                     using var finalWorld = loop.State["world"].AsGodotDictionary(); using var queue = finalWorld["battle"].AsGodotDictionary()["enemy_playback"].AsGodotDictionary();
@@ -94,7 +105,7 @@ public partial class ValidateBasicAttacks : Node
                 GD.Print($"XENO_BASIC_ATTACK_CASE action={test["action"]} peak_tasks={peak}"); count++;
             }
             GD.Print($"XENO_BASIC_ATTACK_PROFILE frames={frames} elapsed_usec={Time.GetTicksUsec() - started} managed_bytes={GC.GetTotalAllocatedBytes() - allocatedStart} working_bytes={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} engine={Json.Stringify(loop.Runtime!.Diagnostics)}");
-            GD.Print($"XENO_BASIC_ATTACKS_PASS cases={count} frames={frames} native_events=1 pooled_actors={fixture["pooled"]} source_tasks={fixture["source_actors"]} original_drawings=1 reactions={(fixture.GetValueOrDefault("movement", false).AsBool() ? 0 : 1)} movement={(fixture.GetValueOrDefault("movement", false).AsBool() ? 1 : 0)} cleanup=1"); GetTree().CurrentScene = null; await scenes.RetireRenderedNode(view); GetTree().Quit();
+            GD.Print($"XENO_BASIC_ATTACKS_PASS cases={count} frames={frames} native_events=1 pooled_actors={fixture["pooled"]} source_tasks={fixture["source_actors"]} original_drawings=1 reactions={(fixture.GetValueOrDefault("movement", false).AsBool() ? 0 : 1)} movement={(fixture.GetValueOrDefault("movement", false).AsBool() ? 1 : 0)} queued_routes={(fixture.GetValueOrDefault("choreography", false).AsBool() ? 1 : 0)} cleanup=1"); GetTree().CurrentScene = null; await scenes.RetireRenderedNode(view); GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
     }

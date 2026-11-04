@@ -171,7 +171,7 @@ class BattleCinematicCompiler:
         return self.program
 
     @staticmethod
-    def link_on_foot_queue(program,effects,clips):
+    def link_on_foot_queue(program,effects,clips,*,movements=None):
         """Bind prepared enemy attack entries to installed native sprite roots.
 
         Each clip key is (actor, target, original animation, result kind).
@@ -197,6 +197,47 @@ class BattleCinematicCompiler:
                 enter=[dict(op='copy',path=own+['running'],value_path=queue+['requested']),dict(op='copy',path=['battle','damage'],value_path=queue+['action','damage']),dict(op='set',path=['battle','attack_actor'],value=actor),dict(op='set',path=['battle','attack_target'],value=target),dict(op='add',path=request,value=1)],
                 enter_commands=[dict(type='actor.face_actor',args=dict(actor=str(actor),target=str(target))),dict(type='actor.face_actor',args=dict(actor=str(target),target=str(actor)))],
                 nodes={'played':dict(transitions=[dict(automatic=True,when={'all':[dict(path=completed,value_path=request),dict(path=['presentation','effects_active'],value=0),dict(path=['battle_effects','_pool','attack','owner'],value='')]},effects=[dict(op='copy',path=queue+['completed'],value_path=own+['running'])],end='complete')])}))
+
+        if movements is None:return
+        program['world']['battle_positions']={slot:deepcopy(stats['home']) for slot,stats in program['world']['battle_slots'].items() if stats['filled']}
+        program['actions']['battle.tick']['effects'].append(dict(op='copy',path=['battle_positions'],scope='facts',value_path=['positions']))
+        program['world']['battle']['movement_goal']=dict(x=0,y=0,z=0)
+        for actor,target in sorted({(int(actor),int(target)) for actor,target,_ in movements}):
+            roots={animation:movements[(actor,target,animation)] for animation in (2,3,4)}
+            identifier=f'battle.enemy_approach.{actor}.{target}';own=['battle','playback',identifier]
+            program['world']['battle']['playback'][identifier]=dict(running=0,has_waypoint=False,actor_position=dict(x=0,z=0),target_position=dict(x=0,z=0))
+            nodes={}
+            for index in range(7):
+                name=f'route.{index}';next_node=f'route.{index+1}' if index<6 else 'final'
+                waypoint=queue+['action','route',str(index)]
+                nodes[name]=dict(transitions=[dict(automatic=True,when=dict(path=waypoint,op='exists'),effects=[dict(op='copy',path=['battle','movement_goal'],value_path=waypoint+['position']),dict(op='copy',path=own+['actor_position'],value_path=waypoint+['position']),dict(op='set',path=own+['has_waypoint'],value=True)],to=name+'.animation'),dict(automatic=True,to='final')])
+                nodes[name+'.animation']=dict(transitions=[dict(automatic=True,when=dict(path=waypoint+['animation'],value=animation),effects=[dict(op='add',path=roots[animation]['request'],value=1)],to=name+f'.wait.{animation}') for animation in (2,3)])
+                for animation in (2,3):
+                    request=roots[animation]['request']
+                    nodes[name+f'.wait.{animation}']=dict(transitions=[dict(automatic=True,when={'all':[dict(path=request[:-1]+['completed'],value_path=request),dict(path=['battle_effects','_pool','movement','owner'],value=''),dict(path=['presentation','effects_active'],value=0)]},to=next_node)])
+            sample=[dict(op='set',path=['battle','movement_goal'],value=dict(x=0,y=0,z=0))]
+            for role,slot in (('actor',actor),('target',target)):
+                for axis in ('x','z'):
+                    path=own+[role+'_position',axis]
+                    sample += [dict(op='copy',path=path,value_path=['battle_positions',str(slot),axis],scale=64,rounding='floor',bits=16,signed=True),dict(op='copy',path=path,value_path=path,scale=1/64)]
+            nodes['final']=dict(transitions=[dict(automatic=True,when=dict(path=own+['has_waypoint'],value=True),effects=[mutation for mutation in sample if mutation['path'][:len(own)+1]!=own+['actor_position']],to='side'),dict(automatic=True,effects=sample,to='side')])
+            nodes['side']=dict(transitions=[dict(automatic=True,when=dict(path=own+['actor_position','x'],op='lt',value_path=own+['target_position','x']),effects=[dict(op='copy',path=['battle','movement_goal','x'],value_path=own+['target_position','x'],offset=-1.25)],to='jump'),dict(automatic=True,effects=[dict(op='copy',path=['battle','movement_goal','x'],value_path=own+['target_position','x'],offset=1.25)],to='jump')])
+            nodes['jump']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=['battle','movement_goal','z'],value_path=own+['target_position','z'])],to='launch')])
+            nodes['launch']=dict(transitions=[dict(automatic=True,when={'all':[dict(path=own+['actor_position',axis],value_path=['battle','movement_goal',axis]) for axis in ('x','z')]},to='arrived'),dict(automatic=True,effects=[dict(op='add',path=roots[3]['request'],value=1)],to='arrived')])
+            request=roots[3]['request']
+            nodes['arrived']=dict(transitions=[dict(automatic=True,when={'all':[dict(path=request[:-1]+['completed'],value_path=request),dict(path=['battle_effects','_pool','movement','owner'],value=''),dict(path=['presentation','effects_active'],value=0)]},effects=[dict(op='copy',path=queue+['completed'],value_path=own+['running'])],end='complete')])
+            program['catalog'].append(dict(id=identifier,auto_start=True,repeatable=True,journal_transitions=False,entry='route.0',when={'all':[dict(path=queue+['requested'],op='gt',value_path=queue+['completed']),dict(path=queue+['actor'],value=str(actor)),dict(path=queue+['action','kind'],value='approach'),dict(path=queue+['action','target'],value=target)]},enter=[dict(op='copy',path=own+['running'],value_path=queue+['requested']),dict(op='set',path=own+['has_waypoint'],value=False)],nodes=nodes))
+        for actor in sorted({int(actor) for actor,_,_ in movements}):
+            target=min(int(target) for owner,target,_ in movements if int(owner)==actor);root=movements[(actor,target,4)];request=root['request']
+            identifier=f'battle.enemy_return.{actor}';own=['battle','playback',identifier]
+            program['world']['battle']['playback'][identifier]=dict(running=0)
+            at_home={'all':[dict(path=['battle_positions',str(actor),axis],value_path=['battle_slots',str(actor),'home',axis]) for axis in ('x','z')]}
+            nodes={'start':dict(transitions=[dict(automatic=True,when=at_home,to='done'),dict(automatic=True,effects=[dict(op='copy',path=['battle','movement_goal'],value_path=['battle_slots',str(actor),'home']),dict(op='add',path=request,value=1)],to='returned')]),'returned':dict(transitions=[dict(automatic=True,when={'all':[dict(path=request[:-1]+['completed'],value_path=request),dict(path=['battle_effects','_pool','movement','owner'],value=''),dict(path=['presentation','effects_active'],value=0)]},to='done')]),'done':dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=queue+['completed'],value_path=own+['running'])],end='complete')])}
+            program['catalog'].append(dict(id=identifier,auto_start=True,repeatable=True,journal_transitions=False,entry='start',when={'all':[dict(path=queue+['requested'],op='gt',value_path=queue+['completed']),dict(path=queue+['actor'],value=str(actor)),dict(path=queue+['action','kind'],value='return')]},enter=[dict(op='copy',path=own+['running'],value_path=queue+['requested'])],nodes=nodes))
+            sequence=next(flow for flow in program['catalog'] if flow['id']==f'battle.enemy_turn.{actor}')
+            sequence['nodes']['returned']=sequence['nodes']['program_end']
+            sequence['nodes']['program_end']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=queue+['action'],value=dict(kind='return')),dict(op='add',path=queue+['requested'],value=1)],to='returning')])
+            sequence['nodes']['returning']=dict(transitions=[dict(automatic=True,when=dict(path=queue+['completed'],value_path=queue+['requested']),to='returned')])
 
     def timeline(self,actor,identifier,program):
         self.audio_requests.update(program['audio_requests'])
