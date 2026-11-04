@@ -102,7 +102,11 @@ class BattleEffectCompiler:
             self.sources[bank]=Rig.parts(raw)[0];self.sprites[bank]=CharacterAssetImporter(raw,motion_hz=60,view_axis='x')
         data=self.sources[bank];header=struct.unpack_from('<H',data,2+attack*2)[0]
         identifier=f'battle.{"movement" if movement else "reaction" if reaction else "playback"}.{actor}.{target}.{attack}.{damage_type}'
-        root=self.controller(identifier,bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(pool_group='reaction.'+actor if reaction else 'movement' if movement else 'attack',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,context=dict(target=target,origin=actor)))
+        root=self.controller(identifier,bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(pool_group='reaction.'+actor if reaction else 'movement' if movement else 'attack',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,source_scale_path=self.geometry.get(actor,{}).get('source_scale_path'),voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,context=dict(target=target,origin=actor)))
+        source_scale_path=self.geometry.get(actor,{}).get('source_scale_path')
+        if source_scale_path:
+            root['flow']['enter'].append(dict(op='set',path=list(source_scale_path),value=8192))
+            root['flow']['on_end'].append(dict(op='set',path=list(source_scale_path),value=8192))
         if not reaction and not movement:root['flow']['enter'].append(dict(op='set',path=['battle_effects','_voices','seen'],value=0))
         if reaction:
             group=['battle_effects','_pool','reaction.'+actor]
@@ -204,6 +208,10 @@ class BattleEffectCompiler:
             nonlocal step
             key=str(step)
             edge=dict(automatic=True,commands=commands or [],effects=effects or [],to=str(step+1))
+            if parent is None and context.get('source_scale_path'):
+                for command in commands or []:
+                    if command['type']=='sprite.style' and 'scale' in command.get('args',{}):edge['effects'].append(dict(op='set',path=list(context['source_scale_path']),value=int(round(command['args']['scale']*4096))))
+
             if ticks is not None or ticks_from is not None or barrier is not None:
                 if barrier is not None:edge['commands'].append(dict(barrier,**{'await':True}))
                 elif ticks_from is not None:

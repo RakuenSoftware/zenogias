@@ -27,7 +27,7 @@ def main():
     state['battle_slots']['0']['agility']=255;state['battle_slots']['3']['agility']=1
     checks=[dict(path=['battle','phase'],value='player'),dict(path=['battle','time_enabled'],value=False),dict(path=['battle','cycle','turn_slot'],value=0),dict(path=['battle','cycle','turn_requested'],value=1),dict(path=['battle','cycle','turn_completed'],value=0),dict(path=['battle','remaining_ap'],value=3),dict(path=['battle','chain'],value=0)]
     cases=[dict(name='first_player_turn',world=copy.deepcopy(state),expected=checks)]
-    ticks=[dict(action='battle.tick',facts=dict(actor_tick=tick)) for tick in range(2,52)]
+    ticks=[dict(action='battle.tick',facts=dict(actor_tick=tick,frame_extents={'0':0,'3':0},frame_scales={'0':8192,'3':8192})) for tick in range(2,52)]
     frozen=checks+[dict(path=['battle','time_request'],value=1),dict(path=['battle','time_completed'],value=1)]
     cases.append(dict(name='awaiting_playback_freezes_source_timers',world=copy.deepcopy(state),dispatches=ticks,expected=frozen))
     cases.append(dict(name='completion_reloads_and_resumes_source_timers',world=copy.deepcopy(state),dispatches=ticks+[dict(action='test.finish_turn')],expected=[dict(path=['battle','cycle','turn_completed'],value=1),dict(path=['battle','cycle','result'],value=''),dict(path=['battle','time_request'],value=2),dict(path=['battle','time_completed'],value=2),dict(path=['battle_slots','0','readiness_ready'],value=0)]))

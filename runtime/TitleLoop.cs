@@ -196,7 +196,29 @@ public partial class TitleLoop : Node
                     if (!FieldView.Field.Actors.TryGetValue(actor.AsString(), out var node)) { FieldFailed("Missing field actor " + actor); return; }
                     var point = node.Position; positions[actor] = new GDictionary { ["x"] = point.X, ["y"] = point.Y, ["z"] = point.Z };
                 }
-                operations.Add(new GDictionary { ["action"] = BattleRequest.Count == 0 ? "field.tick" : "battle.tick", ["facts"] = new GDictionary { ["positions"] = positions, ["actor_tick"] = FieldView.Field.ActorPresentationTick } });
+                var tickFacts = new GDictionary { ["positions"] = positions, ["actor_tick"] = FieldView.Field.ActorPresentationTick };
+                if (BattleRequest.Count > 0 && runtime.Actions.ContainsKey("battle.frames"))
+                {
+                    var extents = new GDictionary(); var scales = new GDictionary(); using var slots = positionWorld["battle_slots"].AsGodotDictionary();
+                    foreach (var slot in slots.Keys)
+                    {
+                        using var combatant = slots[slot].AsGodotDictionary(); if (!combatant["filled"].AsBool()) continue;
+                        string pose = slot.AsString(); Variant extent = combatant["frame_header_extent"];
+                        while (FieldView.Field.ActorAttachments.TryGetValue(pose, out var attachment)) pose = attachment["target"].AsString();
+                        if (FieldView.Field.Actors.TryGetValue(pose, out var body) && body.GetNodeOrNull<AnimatedSprite3D>("Sprite") is { } sprite && FieldView.Field.CharacterDefinitions.TryGetValue(pose, out var definition))
+                        {
+                            using var animations = definition["animations"].AsGodotDictionary(); using var sequence = animations.GetValueOrDefault(sprite.Animation.ToString(), new GArray()).AsGodotArray();
+                            if (sprite.Frame < sequence.Count)
+                            {
+                                using var sample = sequence[sprite.Frame].AsGodotDictionary(); using var frames = definition["frames"].AsGodotDictionary(); using var frame = frames[sample["frame"]].AsGodotDictionary();
+                                if (frame.TryGetValue("source_extent", out var authoredExtent)) extent = authoredExtent;
+                            }
+                        }
+                        extents[slot] = extent; scales[slot] = combatant["source_scale"];
+                    }
+                    tickFacts["frame_extents"] = extents; tickFacts["frame_scales"] = scales;
+                }
+                operations.Add(new GDictionary { ["action"] = BattleRequest.Count == 0 ? "field.tick" : "battle.tick", ["facts"] = tickFacts });
             }
             using var inputWorldValue = State["world"]; using var world = inputWorldValue.AsGodotDictionary(); int previous = world["input"].AsGodotDictionary()["buttons"].AsInt32();
             foreach (int edge in FieldInputEdges) { if (edge != previous) operations.Add(new GDictionary { ["action"] = "input.buttons", ["facts"] = new GDictionary { ["buttons"] = edge } }); previous = edge; }

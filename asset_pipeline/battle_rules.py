@@ -111,6 +111,22 @@ class BattleRulesCompiler:
             cycle=cls.turn_cycle(range(len(party)),targets)
             program['catalog']+=cycle['catalog'];program['initial_world']['battle'].update(cycle['initial_world']['battle']);program['actions'].update(cycle['actions'])
             program['actions']['battle.tick']=dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])])
+            frame_updates=[];frame_guards=[]
+            for slot in tuple(range(len(party)))+tuple(targets):
+                actor=['battle_slots',str(slot)];raw=['frame_extents',str(slot)]
+                frame_guards += [dict(scope='facts',path=raw,op='gte',value=0),dict(scope='facts',path=raw,op='lte',value=255)]
+                frame_updates += [dict(op='copy',path=actor+['frame_header_extent'],scope='facts',value_path=raw,rounding='floor',bits=8,signed=False),dict(op='copy',path=actor+['frame_extent_scale'],value_path=actor+['source_scale']),dict(op='copy',path=actor+['frame_extent'],value_path=actor+['frame_header_extent']),dict(op='math',path=actor+['frame_extent'],operator='mul',value_path=actor+['frame_extent_scale'],bits=32,signed=True),dict(op='math',path=actor+['frame_extent'],operator='div',value=4096,bits=16,signed=False)]
+            program['actions']['battle.frames']=dict(when={'all':frame_guards},effects=frame_updates)
+            tick_updates=[];scale_guards=[]
+            for operation in frame_updates:
+                if operation['op']=='copy' and operation['path'][-1]=='frame_extent_scale':
+                    slot=operation['path'][1];tick_updates.append(dict(operation,scope='facts',value_path=['frame_scales',slot]))
+                    scale_guards += [dict(scope='facts',path=['frame_scales',slot],op='gte',value=0),dict(scope='facts',path=['frame_scales',slot],op='lte',value=32767)]
+                else:tick_updates.append(operation)
+            program['actions']['battle.tick']['effects']+=tick_updates
+            program['actions']['battle.tick']['when']={'all':frame_guards+scale_guards}
+
+
         program['source'].update(attack_data_sha256=hashlib.sha256(data).hexdigest(),drain_attacks=drains,physical_attacks=physicals,player_attack_data_sha256=player_hashes,pending_damage_kinds=sorted(pending),pending_post_attack_rules=False,pending_reaction_and_end_turn_host=True)
         return program
 

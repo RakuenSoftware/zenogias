@@ -24,7 +24,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='xeno-basic-attacks-') as temporary,XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
         movement_mode='--movement' in sys.argv;enemy_alt='--enemy-alt' in sys.argv;enemy_mode='--enemy' in sys.argv or enemy_alt
         folder=Path(temporary);arena=BattleAssetImporter(disc,15,3 if enemy_mode and not enemy_alt else 0);document=arena.export(folder)
-        effects=BattleEffectCompiler(disc,{str(slot):dict(height=2) for slot in (0,1,3)},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        effects=BattleEffectCompiler(disc,{str(slot):(dict(extent_path=['battle_slots',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) if '--live-extents' in sys.argv else dict(height=2)) for slot in (0,1,3)},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
         assets=arena.install_enemy_sprites(folder,(0,1),effects=effects);assets.update(arena.install_party_sprites(folder,[0,2],(0,1),effects=effects,battle_attack_voice_enabled=(True if '--voices' in sys.argv else False) if enemy_mode else None));assets.update(arena.install_interface(folder))
         reactions={} if movement_mode else {(str(actor),animation):effects.on_foot_action(bank,actor,origin,animation,0,reaction=True) for bank,actor,origin in ([('party.base.0',0,3),('party.base.2',1,3)] if enemy_mode else [('enemy.1.1',3,0)]) for animation in ((10,12,15) if enemy_mode else (8,9,10,12))}
         if not movement_mode:
@@ -70,7 +70,10 @@ def main():
         displays=BattleRulesCompiler.damage_displays();world=copy.deepcopy(displays['initial_world'])
         world.update(random_seed=0,vars={'0':0},gear_positions={},battle_effects=effects.world,presentation=dict(actor_tick=0,effects_active=0))
         world['battle'].update(attack_actor=0,damage={str(slot):dict(type=-1,amount=65535) for slot in range(11)})
-        world['battle_slots']={str(slot):dict(filled=slot in (0,1,3),source_mirror=False) for slot in range(12)}
+        world['battle_slots']={str(slot):dict(filled=slot in (0,1,3),source_mirror=False,source_scale=8192,frame_extent_scale=8192,frame_header_extent=0,frame_extent=0) for slot in range(12)}
+        if '--live-extents' in sys.argv:
+            frame_actions=BattleRulesCompiler.from_disc(disc,15,arena.battle,party=(0,2))['actions']
+            for key in ('battle.frames','battle.tick'):actions[key]=frame_actions[key]
         program=dict(presentation_hz=60,catalog=effects.catalog+displays['catalog'],world=world,actions=actions,configuration=dict(transition_budget=32768,batch_clock_completions=True,journal_lifecycle=False))
         effects.finalize(program)
         symbols={original:short for short,original in program['source']['symbols'].items()}
@@ -78,7 +81,7 @@ def main():
         program_path=folder/'playback.json';program_path.write_text(json.dumps(program,separators=(',',':')));assets['battle.15.0.cinematic']=dict(file=program_path.name)
         print(f'XENO_BASIC_ATTACK_CATALOG bytes={program_path.stat().st_size} flows={len(program["catalog"])} pooled={len(effects.actors)}',flush=True)
         assert program_path.stat().st_size<24*1024*1024,'Basic attack catalog exceeds the bounded playback fixture budget.'
-        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,cases=cases,movement=movement_mode,effect_state=symbols.get('_pool','_pool'),pooled=len(effects.actors),source_actors=source_actors)))
+        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,cases=cases,movement=movement_mode,live_extents='--live-extents' in sys.argv,effect_state=symbols.get('_pool','_pool'),pooled=len(effects.actors),source_actors=source_actors)))
         command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
         if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
         command+=['res://tests/validate_basic_attacks.tscn','--','--fixture='+str(fixture)]

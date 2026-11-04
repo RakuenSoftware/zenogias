@@ -34,12 +34,22 @@ public partial class ValidateBasicAttacks : Node
                 if (test.ContainsKey("start")) { using var start = test["start"].AsGodotArray(); view.Field.Actors[attacker].Position = new(start[0].AsSingle(), start[1].AsSingle(), start[2].AsSingle()); view.Field.PresentCommand(new() { ["type"] = "actor.ground", ["args"] = new GDictionary { ["actor"] = attacker } }); }
                 foreach (string actor in new[] { attacker, target }) view.Field.PresentCommand(new() { ["type"] = "actor.face_actor", ["args"] = new GDictionary { ["actor"] = actor, ["target"] = actor == target ? attacker : target } });
                 using var dispatched = loop.Runtime!.Dispatch(loop.State, test["action"].AsString()); if (!dispatched["ok"].AsBool()) throw new InvalidOperationException(dispatched["error"].AsString()); using var dispatchedState = dispatched["state"]; var previousState = loop.State; loop.State = loop.Runtime!.CurrentState!; previousState.Dispose(); loop.PresentCommands();
-                bool ended = false; int peak = 0;
+                bool ended = false, sawLiveExtent = false; int peak = 0;
                 for (int tick = 0; tick < 1200; tick++)
                 {
                     loop._PhysicsProcess(1d / 60); frames++; if (loop.Failure != "") throw new InvalidOperationException(test["action"] + ": " + loop.Failure);
                     using var worldValue = loop.State["world"]; using var world = worldValue.AsGodotDictionary(); using var effectsValue = world["battle_effects"]; using var effects = effectsValue.AsGodotDictionary(); int active = world["presentation"].AsGodotDictionary()["effects_active"].AsInt32(); peak = Math.Max(peak, active);
                     using var root = effects[test["root"].AsString()].AsGodotDictionary(); bool free = true; using var pools = effects[fixture["effect_state"].AsString()].AsGodotDictionary(); foreach (var pool in pools.Values) { using var group = pool.AsGodotDictionary(); if (group["owner"].AsString() != "" || group["active"].AsInt32() != 0) free = false; }
+                    if (fixture.GetValueOrDefault("live_extents", false).AsBool())
+                    {
+                        using var slots = world["battle_slots"].AsGodotDictionary();
+                        foreach (string combatant in new[] { attacker, target })
+                        {
+                            using var metrics = slots[combatant].AsGodotDictionary();
+                            int raw = metrics["frame_header_extent"].AsInt32(), scale = metrics["frame_extent_scale"].AsInt32(); if (raw > 0) sawLiveExtent = true;
+                            if (raw < 0 || raw > 255 || metrics["frame_extent"].AsInt32() != raw * scale / 4096) throw new InvalidOperationException("Live frame extent lost its source scalar.");
+                        }
+                    }
                     foreach (string combatant in new[] { attacker, target })
                     {
                         if (view.Field.Actors[combatant].Visible) continue;
@@ -53,6 +63,7 @@ public partial class ValidateBasicAttacks : Node
                     if (active == 0 && free && root["requested"].AsInt32() == root["completed"].AsInt32()) { ended = true; break; }
                     if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                 }
+                if (fixture.GetValueOrDefault("live_extents", false).AsBool() && !sawLiveExtent) throw new InvalidOperationException("Installed frame metrics were never published.");
                 if (!ended || peak == 0) throw new InvalidOperationException("Basic attack did not retire its source tasks: " + test["action"]);
                 if (view.Field.MotionBarriers.Count != 0 || view.Field.DistanceBarriers.Count != 0) throw new InvalidOperationException("Attack left a stale motion or approach barrier: " + test["action"] + " motion=" + string.Join(",", view.Field.MotionBarriers.Keys) + " distance=" + string.Join(",", view.Field.DistanceBarriers.Keys));
                 foreach (var effect in view.Document["effect_actors"].AsGodotArray()) if (view.Field.Actors[effect.AsGodotDictionary()["id"].AsInt32().ToString()].Visible) throw new InvalidOperationException("A pooled attack sprite remained visible after completion.");

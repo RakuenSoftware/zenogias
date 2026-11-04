@@ -21,7 +21,7 @@ from asset_pipeline.xenogears_disc import XenogearsDisc
 
 def main():
     from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
-    from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_V0,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_PC
+    from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_V0,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_PC,UC_MIPS_REG_S3,UC_MIPS_REG_S5,UC_MIPS_REG_FP
     root=Path(__file__).resolve().parents[1];cases=0;checked=0
     fields=((0x4c,'hp','H'),(0x4e,'max_hp','H'),(0x50,'ep','H'),(0x52,'max_ep','H'),(0x2d,'armour','B'),(0x56,'command_loadout','B'),(0x58,'attack','B'),(0x59,'defence','B'),(0x5a,'agility','B'),(0x5b,'ether','B'),(0x5c,'ether_defence','B'),(0x5e,'hit','B'),(0x5f,'evade','B'),(0x60,'special_accuracy','B'),(0x3a,'kill_tracker','H'),(0x7a,'commands_enabled','H'))
     with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
@@ -86,6 +86,25 @@ def main():
             if invalid=='actor_mounted':world['battle_slots']['0']['mounted']=True
             target=6 if invalid=='target_missing' else 0 if invalid=='target_party' else 3
             fixture.append(dict(name='rejected_'+invalid,catalog=program['catalog'],actions=program['actions'],action='battle.attack.0.3',facts=dict(target=target),world=world,configuration=program['configuration'],rejected=True))
+        executable_path=next((Path(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--executable=')),None)
+        executable=None
+        if executable_path is not None:
+            executable=executable_path.read_bytes();assert hashlib.sha256(executable).hexdigest()=='dc0b2dd786203d4cce5927c5a3fc85a18f39a3f7406078860076ebb0bbae7119'
+        for raw in (0,1,2,22,127,255):
+            for scale in (1,2048,4096,8192,12288,32767):
+                expected_extent=raw*scale//4096
+                if executable is not None:
+                    for begin,end,core_register,frame_register in ((0x8001d5e4,0x8001d60c,UC_MIPS_REG_S5,UC_MIPS_REG_A0),(0x8001dce0,0x8001dd0c,UC_MIPS_REG_S3,UC_MIPS_REG_FP)):
+                        cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);load,size=struct.unpack_from('<2I',executable,24);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size])
+                        cpu.mem_write(0x12002c,struct.pack('<h',scale));cpu.mem_write(0x130001,bytes([raw]));cpu.reg_write(core_register,0x80120000);cpu.reg_write(frame_register,0x80130000)
+                        # Unicorn may report the last store's PC at this
+                        # bounded block boundary; assert its written result.
+                        cpu.emu_start(begin,end,count=64);assert cpu.reg_read(UC_MIPS_REG_PC) in (end,end-4) and struct.unpack('<H',cpu.mem_read(0x120038,2))[0]==expected_extent,(raw,scale,hex(begin),hex(cpu.reg_read(UC_MIPS_REG_PC)),struct.unpack('<H',cpu.mem_read(0x120038,2))[0],expected_extent)
+                world=copy.deepcopy(program['initial_world']);world['battle_slots']['0']['source_scale']=scale
+                frame_facts=dict(frame_extents={str(slot):raw for slot in (0,1,3,4,5)})
+                fixture.append(dict(name=f'frame_extent_{raw}_{scale}',catalog=program['catalog'],actions=program['actions'],action='battle.frames',facts=frame_facts,world=world,configuration=program['configuration'],expected=[dict(path=['battle_slots','0','frame_header_extent'],value=raw),dict(path=['battle_slots','0','frame_extent_scale'],value=scale),dict(path=['battle_slots','0','frame_extent'],value=expected_extent)]))
+        for bad in (-1,256):
+            fixture.append(dict(name=f'rejected_frame_extent_{bad}',catalog=program['catalog'],actions=program['actions'],action='battle.frames',facts=dict(frame_extents={str(slot):bad for slot in (0,1,3,4,5)}),world=copy.deepcopy(program['initial_world']),configuration=program['configuration'],rejected=True))
         with tempfile.TemporaryDirectory(prefix='xeno-battle-entry-') as temporary:
             for case in fixture:case.pop('catalog');case['catalog_id']='mountain'
             path=Path(temporary)/'case.json';path.write_text(json.dumps(dict(catalogs={'mountain':program['catalog']},cases=fixture)))
@@ -93,6 +112,7 @@ def main():
             assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
     print(f'XENO_RETAIL_BATTLE_STATE_PASS encounters={cases} field_assertions={checked} original_enemy_loader=1 raw_current_hp=1 party_kernel_stats=1')
     print('XENO_BATTLE_ENTRY_PASS native_events=1 live_campaign_stats=1 enemy_records_preserved=1 source_vm=0')
+    print(f'XENO_BATTLE_FRAME_EXTENTS_PASS cases=36 retail_paths={2 if executable is not None else 0} rejected=2 native_fixed_point=1')
     print('XENO_PLAYER_BASIC_SELECTION_PASS valid_chains=48 rejected_actions=15 original_ap_table=1 native_transactions=1')
 
 

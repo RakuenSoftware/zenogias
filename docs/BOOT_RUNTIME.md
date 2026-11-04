@@ -1057,5 +1057,20 @@ fixed `height` geometry remains an explicit fixture fallback. Eight owned-code
 cases verify the extent and coordinate behavior, alongside shared attachment
 contracts. Installed original frame records retain `source_extent` from their
 header so the normal host can supply frame-dependent values without reading
-source sprite bytes at runtime. Campaign linkage still needs to publish those
-live metrics; fixed fixture dimensions are not a substitute for it.
+source sprite bytes at runtime. The normal battle adapter follows the logical actor's live pose attachment to
+read that metadata from the current drawing. It snapshots the fixed-point scale
+alongside it, before completion callbacks can change poses, and sends both in
+`battle.tick` facts. Native mutations calculate core38 as
+`header_extent * source_scale / 4096`; axis deformation does not replace the
+uniform source scale. `extent_path` and `source_scale_path` connect playback to
+these fields. An additional `battle.frames` capability exercises the same
+calculation separately. Normal encounters remain gated by their action host.
+
+```sh
+.venv/bin/python tests/validate_basic_attacks.py /path/to/disc1.bin --enemy-alt --voices --live-extents
+.venv/bin/python tests/validate_battle_state.py /path/to/disc1.bin --executable=/path/to/owned-retail-executable
+```
+
+The second check compares 36 header/scalar combinations with both retail sprite
+upload paths (8001d5e4 and 8001dce0). Live-extent playback also requires the game
+to publish actual nonzero original-frame metrics and retire all pose bindings.
