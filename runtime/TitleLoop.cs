@@ -1,6 +1,7 @@
 using Godot;
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Wol.Engine;
 using Wol.Engine.Events;
 using Wol.Engine.Audio;
@@ -32,6 +33,7 @@ public partial class TitleLoop : Node
     public double SceneTickAccumulator;
     private XenogearsAssets _assets = null!;
     private SceneManager _scenes = null!;
+    private (WorldEventRuntime Runtime, GDictionary State, GDictionary Presented, GArray Completions, FieldView View, int Field, int Entry, int Hz, double Accumulator, bool Prepared)? _suspendedField;
     public void FieldFailed(string detail)
     {
         Failure = detail; Paused = true; GD.PushError(detail);
@@ -48,7 +50,7 @@ public partial class TitleLoop : Node
         if (Runtime != null && Runtime.ClockTask != null) { Runtime.ClockTask!.GetAwaiter().GetResult(); Runtime.AdvanceTicks(new(), background: true); }
         for (int channel = 0; channel < 8; channel++) Audio.PresentCommand(new() { ["type"] = "sound.stop", ["args"] = new GDictionary { ["channel"] = channel } });
         Audio.PresentCommand(new() { ["type"] = "music.stop", ["args"] = new GDictionary() });
-        State.Clear(); FieldWorld.Clear(); Presented.Clear(); FieldCompletions.Clear(); NextField.Clear(); BattleRequest.Clear(); ActiveMovie.Clear(); FieldId = -1; FieldView = null; Failure = ""; Paused = false;
+        _suspendedField = null; State.Clear(); FieldWorld.Clear(); Presented.Clear(); FieldCompletions.Clear(); NextField.Clear(); BattleRequest.Clear(); ActiveMovie.Clear(); FieldId = -1; FieldView = null; Failure = ""; Paused = false;
         _ = _scenes.ChangeScene("res://scenes/startup.tscn", 0);
     }
     public void ChangeField(int id, int entry = 0)
@@ -58,8 +60,32 @@ public partial class TitleLoop : Node
     }
     public void StartBattle(GDictionary request)
     {
-        FieldWorld = State.GetValueOrDefault("world", new GDictionary()).AsGodotDictionary().Duplicate(true); BattleRequest = request.Duplicate(true); FieldView = null; PresentationPrepared = false; State = new(); Presented.Clear(); FieldCompletions.Clear(); Paused = true;
-        _ = _scenes.ChangeScene("res://scenes/field/field.tscn", 0);
+        bool returning = request.GetValueOrDefault("resume", false).AsBool();
+        if (returning && (_suspendedField != null || Runtime == null || !IsInstanceValid(FieldView) || !request.ContainsKey("handoff_id"))) { FieldFailed("Returning battle has no available field invocation."); return; }
+        string asset = $"battle.{FieldId}.{request["asset"].AsInt32()}";
+        if (!_assets.ResolvedAssets.ContainsKey(asset)) { FieldFailed("Missing installed battle " + asset); return; }
+        if (returning) _suspendedField = (Runtime!, State, Presented, FieldCompletions, FieldView!, FieldId, FieldEntry, SceneTickHz, SceneTickAccumulator, PresentationPrepared);
+        FieldWorld = State.GetValueOrDefault("world", new GDictionary()).AsGodotDictionary().Duplicate(true); BattleRequest = request.Duplicate(true); FieldView = null; PresentationPrepared = false; State = new(); Presented = new(); FieldCompletions = new(); FieldInteractions.Clear(); FieldInputEdges.Clear(); Paused = true;
+        _ = _scenes.ChangeScene("res://scenes/field/field.tscn", 0, returning ? SceneManager.SceneChangeMode.Suspend : SceneManager.SceneChangeMode.Replace);
+    }
+    public async Task FinishBattle()
+    {
+        try
+        {
+            if (_suspendedField is not { } saved || !BattleRequest.GetValueOrDefault("resume", false).AsBool()) { FieldFailed("Battle has no retained field invocation to resume."); return; }
+            Paused = true;
+            while (_scenes.IsTransitioning) await ToSignal(_scenes, SceneManager.SignalName.TransitionFinished);
+            var results = State["world"].AsGodotDictionary(); var fieldWorld = saved.State["world"].AsGodotDictionary();
+            foreach (string name in new[] { "party", "party_frame_mask", "available_party", "gold", "character_stats", "inventory", "mounted", "assigned_gears" })
+                if (results.ContainsKey(name)) { var value = results[name]; fieldWorld[name] = value.VariantType == Variant.Type.Array ? value.AsGodotArray().Duplicate(true) : value.VariantType == Variant.Type.Dictionary ? value.AsGodotDictionary().Duplicate(true) : value; }
+            foreach (var pair in results.GetValueOrDefault("vars", new GDictionary()).AsGodotDictionary()) if (int.Parse(pair.Key.AsString()) < 0x400) fieldWorld["vars"].AsGodotDictionary()[pair.Key] = pair.Value;
+            string handoff = BattleRequest["handoff_id"].AsString(); Runtime = saved.Runtime; State = saved.State; Presented = saved.Presented; FieldCompletions = saved.Completions; FieldView = saved.View; FieldId = saved.Field; FieldEntry = saved.Entry; SceneTickHz = saved.Hz; SceneTickAccumulator = saved.Accumulator; PresentationPrepared = saved.Prepared;
+            BattleRequest = new(); _suspendedField = null; FieldInteractions.Clear(); FieldInputEdges.Clear(); Audio.PresentationHz = SceneTickHz;
+            var result = Runtime.CompleteCommand(State, handoff); if (!result["ok"].AsBool()) { FieldFailed(result["error"].AsString()); return; } State = result["state"].AsGodotDictionary();
+            await _scenes.ChangeScene("", 0, SceneManager.SceneChangeMode.Resume);
+            if (Failure == "") Paused = false;
+        }
+        catch (Exception error) { FieldFailed("Battle return failed: " + error.Message); }
     }
     public void FieldReady(FieldView view)
     {
@@ -101,7 +127,12 @@ public partial class TitleLoop : Node
         if (!result["ok"].AsBool()) { FieldFailed("Cannot enter " + key + ": " + result["error"]); return; }
         State = result["state"].AsGodotDictionary(); PresentCommands();
     }
-    public void FieldCommandCompleted(string id, GDictionary facts) => FieldCompletions.Add(new GDictionary { ["id"] = id, ["facts"] = facts });
+    public void FieldCommandCompleted(string id, GDictionary facts)
+    {
+        var receipt = new GDictionary { ["id"] = id, ["facts"] = facts };
+        if (_suspendedField is { } saved && saved.Presented.ContainsKey(id)) saved.Completions.Add(receipt);
+        else if (Presented.ContainsKey(id)) FieldCompletions.Add(receipt);
+    }
     public void FieldInteractionRequested(string actor, bool contact)
     {
         string key = actor + (contact ? ".3" : ".2"); if (BackgroundEvents && FieldId >= 0) { FieldInteractions[key] = new GDictionary { ["actor"] = actor, ["contact"] = contact }; return; }
@@ -271,8 +302,8 @@ public partial class TitleLoop : Node
                 case "game.handoff": EmitSignal(SignalName.NewGameRequested); NextField = new() { ["field"] = 4, ["entry"] = 0, ["new_game"] = true }; break;
                 case "field.change": case "field.exit": NextField = args.Duplicate(true); if (blocking) handoffs.Add(id); break;
                 case "worldmap.enter": NextField = new() { ["field"] = args["return_field"].AsInt32() & 0x3fff, ["entry"] = args["position"].AsInt32() }; if (blocking) handoffs.Add(id); break;
-                case "battle.play": requestedBattle = args.Duplicate(true); break;
-                case "battle.script_return": if (BattleRequest.Count == 0) { FieldFailed("Battle return has no owning field handoff."); return; } NextField = new() { ["field"] = BattleRequest["return_field"], ["entry"] = BattleRequest["entry"] }; if (blocking) handoffs.Add(id); break;
+                case "battle.play": requestedBattle = args.Duplicate(true); requestedBattle["handoff_id"] = id; break;
+                case "battle.script_return": if (BattleRequest.Count == 0) { FieldFailed("Battle return has no owning field handoff."); return; } if (BattleRequest.GetValueOrDefault("resume", false).AsBool()) { _ = FinishBattle(); return; } NextField = new() { ["field"] = BattleRequest["return_field"], ["entry"] = BattleRequest["entry"] }; if (blocking) handoffs.Add(id); break;
                 case "music.ready": FieldCommandCompleted(id, new()); break;
                 default:
                     if (!IsInstanceValid(FieldView)) { FieldFailed("Unimplemented presentation command: " + type); return; }

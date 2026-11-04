@@ -842,5 +842,23 @@ native field catalog now converts without unsupported instructions.
 The check executes the owned readiness gates and pending wait, then verifies
 that a native battle receipt continues the same invocation. Conditional waits
 retain separate continuation nodes. This is a compiler/runtime contract check;
-the campaign battle host still needs scene suspension, normal combat controls,
-and configurations2/3 before the return sequence can be played end to end.
+the campaign battle host still needs normal combat controls and configurations2/3
+before the return sequence can be played end to end.
+
+Returning battles retain the actual field scene and native event runtime through
+shared `SceneManager.SceneChangeMode.Suspend`/`Resume`. Camera, actors, source
+clocks, pending receipts and invocation position survive the modal transition.
+Campaign results merge back before the original handoff receives completion.
+Audio receipts remain with their owning field while it is suspended; retired
+scene receipts are discarded.
+
+```sh
+.venv/bin/python tests/validate_field_battle.py /path/to/disc1.bin --assets-root=/path/to/private/mountain-install
+```
+
+The optional installation check suspends a real Lahan scene for a synthetic
+native battle, then verifies its identity, frozen clocks, camera, campaign
+results, pending audio receipt and source continuation. Set `XENO_RENDER_TEST=1`
+and `XENO_CAPTURE=/tmp/xeno-resume.png` inside an isolated gamescope session to
+check rendering across retirement and resume. This fixture verifies lifecycle
+integration, rather than claiming the normal combat host is complete.

@@ -50,6 +50,16 @@ def main():
         path=Path(temporary)/'cases.json';path.write_text(json.dumps(cases))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=45)
         assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
+        assets_root=next((arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--assets-root=')),None)
+        if assets_root is not None:
+            path=Path(temporary)/'program.json';path.write_text(json.dumps(compiled))
+            command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
+            if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
+            command+=['res://tests/validate_battle_resume.tscn','--','--program='+str(path),'--assets-root='+assets_root]
+            if os.environ.get('XENO_CAPTURE'):command.append('--capture='+os.environ['XENO_CAPTURE'])
+            result=subprocess.run(command,capture_output=True,text=True,timeout=90)
+            assert result.returncode==0 and 'XENO_BATTLE_RESUME_PASS' in result.stdout,result.stdout+result.stderr
+            print(result.stdout.strip())
     print('XENO_FIELD_BATTLE_HANDOFF_PASS retail_gates=4 pending_waits=8 native_handoff=1 resume_continuation=1 burning_profile16=1')
 
 
