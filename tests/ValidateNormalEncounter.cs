@@ -88,7 +88,15 @@ public partial class ValidateNormalEncounter : Node
                 if (ticks % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
             if (!won) throw new InvalidOperationException("Installed encounter did not reach victory in " + ticks + " source ticks: " + Json.Stringify(loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["action_queue"]));
-            GD.Print($"XENO_NORMAL_ENCOUNTER_PASS ticks={ticks} enemy_turns={enemyTurns} original_stats=1 native_ai=1 native_turns=1 keyboard=1 prepared_enemy_damage=1 hp_changed={damaged} death_barrier=1 victory=1 installed_assets=1 entity_identity=1 live_roster=1");
+            foreach (string action in new[] { "battle.prepare_results", "battle.apply_result_levels", "battle.apply_result_ap_levels", "battle.prepare_result_drops" })
+            {
+                using var result = loop.Runtime!.Dispatch(loop.State, action);
+                if (!result["ok"].AsBool()) throw new InvalidOperationException(action + ": " + result["error"].AsString());
+                loop.State = result["state"].AsGodotDictionary();
+            }
+            using var results = loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["results"].AsGodotDictionary();
+            if (!results["ready"].AsBool() || !results["levels_applied"].AsBool() || !results["ap_levels_applied"].AsBool() || !results["drops_ready"].AsBool() || results["exp"].AsInt32() <= 0) throw new InvalidOperationException("Installed Result rules did not process the completed encounter.");
+            GD.Print($"XENO_NORMAL_ENCOUNTER_PASS ticks={ticks} enemy_turns={enemyTurns} original_stats=1 native_ai=1 native_turns=1 keyboard=1 prepared_enemy_damage=1 hp_changed={damaged} death_barrier=1 victory=1 installed_assets=1 entity_identity=1 live_roster=1 native_results=1");
             GetTree().CurrentScene = null; await scenes.RetireRenderedNode(view); GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }

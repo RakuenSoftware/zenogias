@@ -1411,3 +1411,37 @@ Run this on the isolated rendering display; `--party=2,0` selects one live roste
 These candidate encounter packages remain separate from the default campaign
 installation while the remaining battle commands, rewards and defeat/revival
 boundaries are unfinished. This roster refactor does not mark that work complete.
+
+Normal encounter packages now include four native Result stages:
+`battle.prepare_results`, `battle.apply_result_levels`,
+`battle.apply_result_ap_levels` and `battle.prepare_result_drops`. They calculate eligible enemy EXP/gold totals,
+prepare both EXP tracks for active survivors and benched characters, apply every
+crossed level with the original growth targets and RNG, advance AP at most once
+per Result, and preserve the eight
+ordered raw drop records. Character EXP, remaining thresholds and Ether Level
+are imported into the canonical entity records. Enemy EXP/gold/drop fields and
+script replacements remain live until the Result scan.
+
+The growth resource is the first compressed member of logical file 2 in
+directory `0x12`: the retail loader calls `setCurrentDirectory(0x10, 2)`.
+Installation decodes its `0x110`-byte character profiles and the threshold table
+at `0xBAC`; the runtime executes native integer mutations and RNG draws.
+
+```sh
+.venv/bin/python tests/validate_battle_results.py disc1.bin
+```
+
+The owned-disc comparison executes the actual Result aggregation, EXP splitter,
+level/growth and drop routines in bounded offline probes. Growth probes execute
+the resident RNG unchanged and compare its final seed as well as character
+stats. The sole CPU correction supplies R3000A signed division-by-zero semantics
+for the level-99 MP denominator; Unicorn otherwise returns the dividend there.
+This correction is explicit in the runnable check. Production uses no emulator.
+
+`ValidateNormalEncounter` also dispatches these installed stages after its real
+native victory. This validates their composition against the live entity
+registry and original enemy records. It is not the full Result lifecycle:
+ability/proficiency unlocks, inventory-bank delivery, the original
+Result presentation, and campaign return/defeat integration remain unfinished.
+Gold is prepared as `battle.results.gold_after`; it is not yet committed to the
+campaign. There is no automatic field return that skips these boundaries.

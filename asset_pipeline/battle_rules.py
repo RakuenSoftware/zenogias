@@ -31,6 +31,7 @@ class BattleRulesCompiler:
         program=importer.enemy_decisions()
         if party:
             program['initial_world'].update(importer.battle_state(party))
+            program['initial_world']['gold']=disc.initial_campaign_state()['gold']
             program['actions']={}
 
         damage=cls.damage_application()
@@ -264,6 +265,17 @@ class BattleRulesCompiler:
             nodes=program.pop('_party_entry_nodes');nodes['ready']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=['battle','cycle','enabled'],value=True)],end='complete')])
             program['catalog'].append(dict(id='battle.party_entry',auto_start=True,when=dict(path=['battle','party_entered'],value=True),entry='actor.0',nodes=nodes))
             program['source']['character_library']=list(character_library or tuple(dict.fromkeys(party)))
+            awards=cls.result_awards(party_slots,targets)
+            program['catalog']+=awards['catalog'];program['actions'].update(awards['actions']);program['initial_world']['battle'].update(awards['initial_world']['battle'])
+            program['initial_world']['battle']['results']['standard_progression']=bool(struct.unpack_from('<H',disc.file(disc.dirs[16]+1),0x22b6)[0]&0x8000)
+            progression=cls.result_levels(unpack(RigAssetImporter.parts(disc.file(disc.dirs[18]))[0]))
+            program['catalog']+=progression['catalog'];program['actions'].update(progression['actions']);program['initial_world']['battle']['results'].update(progression['initial_world']['battle']['results'])
+            drops=cls.result_drops(party_slots,targets)
+            program['catalog']+=drops['catalog'];program['actions'].update(drops['actions']);program['initial_world']['battle']['results'].update(drops['initial_world']['battle']['results'])
+            ap=cls.result_ap_levels(unpack(RigAssetImporter.parts(disc.file(disc.dirs[18]))[0]))
+            program['catalog']+=ap['catalog'];program['actions'].update(ap['actions']);program['initial_world']['battle']['results'].update(ap['initial_world']['battle']['results'])
+            program['initial_world']['battle']['results']['advanced_deathblows']=bool(struct.unpack_from('<H',disc.file(disc.dirs[16]+1),0x22b6)[0]&0x4000)
+            program['source'].update(progression['source'])
         program['source'].update(attack_data_sha256=hashlib.sha256(data).hexdigest(),drain_attacks=drains,physical_attacks=physicals,player_attack_data_sha256=player_hashes,pending_damage_kinds=sorted(pending),pending_post_attack_rules=False,pending_reaction_and_end_turn_host=True)
         return program
 
@@ -390,6 +402,155 @@ class BattleRulesCompiler:
         effects=[dict(op='copy',path=buttons,value_path=['input','buttons']),dict(op='math',path=buttons,operator='bit_xor',value=65535,bits=16,signed=False),dict(op='copy',path=['input','buttons'],scope='facts',value_path=['buttons'],bits=16,signed=False),dict(op='math',path=buttons,operator='bit_and',value_path=['input','buttons'],bits=16,signed=False),dict(op='add',path=['input','serial'],value=1)]
         state=dict(enabled=False,seen=0,menu_enabled=False,menu=5,navigation_armed=0,ready=True,turn_seen=0,rendered_actor=-1,rendered_menu=-1,rendered_disabled=-1,mapping=[],loadouts=loadouts,camera_actors={'0':-1,'1':-1})
         return dict(catalog=catalog,initial_world=dict(battle=dict(controls=state),input=dict(buttons=0,pressed=0,serial=0)),actions={'input.buttons':dict(when={'all':[dict(scope='facts',path=['buttons'],op='gte',value=0),dict(scope='facts',path=['buttons'],op='lte',value=65535)]},effects=effects)})
+
+    @staticmethod
+    def result_awards(party_slots=range(3), enemy_slots=range(3,11)):
+        """Prepare retail Result totals and EXP gains without committing progression.
+
+        US Result 801e2280/801e2acc/801e2eb0. The owning Result transaction
+        commits these prepared awards only after growth, unlocks and drops are
+        resolved. This phase neither returns to the field nor copies actors.
+        """
+        party_slots=tuple(party_slots);enemy_slots=tuple(enemy_slots)
+        own=['battle','results'];nodes={}
+        eligible={'all':[{'not':dict(path=own+['result_code'],op='mask',value=0xc0)},dict(path=own+['result_code'],op='ne',value=0x21),dict(path=own+['cancelled'],value=False),dict(path=own+['exit_mode'],op='ne',value=3)]}
+        nodes['eligible']=dict(transitions=[dict(automatic=True,when=eligible,to='enemy.0'),dict(automatic=True,to='ready')])
+        for index,slot in enumerate(enemy_slots):
+            actor=['battle_slots',str(slot)];following=f'enemy.{index+1}' if index+1<len(enemy_slots) else 'gold'
+            guard={'all':[dict(path=actor+['filled'],value=True),dict(path=actor+['reward_excluded'],value=False),dict(path=actor+['reward_visual_excluded'],value=False),dict(path=actor+['status7c'],op='mask',value=0x8000)]}
+            nodes[f'enemy.{index}']=dict(transitions=[dict(automatic=True,when=guard,effects=[dict(op='math',path=own+['exp'],operator='add',value_path=actor+['exp_reward'],bits=32,signed=False),dict(op='math',path=own+['gold'],operator='add',value_path=actor+['gold_reward'],bits=32,signed=False),dict(op='math',path=own+['enemy_mask'],operator='bit_or',value=1<<(slot-3),bits=16,signed=False)],to=following),dict(automatic=True,to=following)])
+        nodes['gold']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=own+['gold_after'],value_path=['gold']),dict(op='math',path=own+['gold_after'],operator='add',value_path=own+['gold'],bits=32,signed=False)],to='gold.cap')])
+        nodes['gold.cap']=dict(transitions=[dict(automatic=True,when=dict(path=own+['gold_after'],op='gt',value=9999999),effects=[dict(op='set',path=own+['gold_after'],value=9999999)],to='adjust'),dict(automatic=True,to='adjust')])
+        nodes['adjust']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=own+['adjustment'],value_path=own+['exp']),dict(op='math',path=own+['adjustment'],operator='div',value=4,bits=32,signed=False),dict(op='math',path=own+['adjustment'],operator='mul',value_path=own+['quarter_step'],bits=32,signed=True),dict(op='copy',path=own+['adjusted_exp'],value_path=own+['exp']),dict(op='math',path=own+['adjusted_exp'],operator='sub',value_path=own+['adjustment'],bits=32,signed=False)],to='survivor.0')])
+        for index,slot in enumerate(party_slots):
+            actor=['battle_slots',str(slot)];following=f'survivor.{index+1}' if index+1<len(party_slots) else 'shares'
+            live={'all':[dict(path=actor+['filled'],value=True),{'not':dict(path=actor+['status7c'],op='mask',value=0xc000)}]}
+            nodes[f'survivor.{index}']=dict(transitions=[dict(automatic=True,when=live,effects=[dict(op='add',path=own+['survivors'],value=1)],to=following),dict(automatic=True,to=following)])
+        nodes['shares']=dict(transitions=[dict(automatic=True,when=dict(path=own+['survivors'],op='gt',value=0),effects=[dict(op='copy',path=own+['active_share'],value_path=own+['adjusted_exp']),dict(op='math',path=own+['active_share'],operator='div',value_path=own+['survivors'],bits=32,signed=False),dict(op='copy',path=own+['bench_share'],value_path=own+['adjusted_exp']),dict(op='math',path=own+['bench_share'],operator='div',value=3,bits=32,signed=False),dict(op='math',path=own+['bench_share'],operator='mul',value=3,bits=32,signed=False),dict(op='math',path=own+['bench_share'],operator='div',value=4,bits=32,signed=False)],to='character.0'),dict(automatic=True,to='ready')])
+        for character in range(11):
+            gains=own+['gains',str(character)];following=f'character.{character+1}' if character<10 else 'ready'
+            choices=[]
+            for slot in party_slots:
+                actor=['battle_slots',str(slot)];prefix=f'character.{character}.slot.{slot}'
+                choices.append(dict(automatic=True,when={'all':[dict(path=actor+['filled'],value=True),dict(path=actor+['character'],value=character)]},to=prefix))
+                nodes[prefix]=dict(transitions=[dict(automatic=True,when={'not':dict(path=actor+['status7c'],op='mask',value=0xc000)},effects=[dict(op='set',path=gains+['eligible'],value=True),dict(op='copy',path=own+['physical_weight'],value_path=actor+['physical_exp_weight']),dict(op='copy',path=own+['ether_weight'],value_path=actor+['ether_exp_weight'])],to=prefix+'.physical_weight'),dict(automatic=True,to=following)])
+                for weight,next_step in (('physical_weight','ether_weight'),('ether_weight','split')):
+                    nodes[prefix+'.'+weight]=dict(transitions=[dict(automatic=True,when=dict(path=own+[weight],op='lt',value=2),effects=[dict(op='set',path=own+[weight],value=1)],to=prefix+'.'+next_step),dict(automatic=True,to=prefix+'.'+next_step)])
+                effects=[dict(op='copy',path=own+['weight_sum'],value_path=own+['physical_weight']),dict(op='math',path=own+['weight_sum'],operator='add',value_path=own+['ether_weight'],bits=32,signed=False)]
+                for track in ('physical','ether'):
+                    effects += [dict(op='copy',path=gains+[track],value_path=own+['active_share']),dict(op='math',path=gains+[track],operator='mul',value_path=own+[track+'_weight'],bits=32,signed=False),dict(op='math',path=gains+[track],operator='div',value_path=own+['weight_sum'],bits=32,signed=False)]
+                nodes[prefix+'.split']=dict(transitions=[dict(automatic=True,effects=effects,to=prefix+'.standard')])
+                nodes[prefix+'.standard']=dict(transitions=[dict(automatic=True,when=dict(path=own+['standard_progression'],value=True),effects=[dict(op='copy',path=gains+[track],value_path=own+['active_share']) for track in ('physical','ether')],to=prefix+'.physical_floor'),dict(automatic=True,to=prefix+'.physical_floor')])
+                for track,next_step in (('physical','ether_floor'),('ether','hercules')):
+                    nodes[prefix+'.'+track+'_floor']=dict(transitions=[dict(automatic=True,when=dict(path=gains+[track],value=0),effects=[dict(op='set',path=gains+[track],value=1)],to=prefix+'.'+next_step),dict(automatic=True,to=prefix+'.'+next_step)])
+                effects=[]
+                for track in ('physical','ether'):
+                    effects += [dict(op='copy',path=own+['bonus'],value_path=gains+[track]),dict(op='math',path=own+['bonus'],operator='div',value=2,bits=32,signed=False),dict(op='math',path=gains+[track],operator='add',value_path=own+['bonus'],bits=32,signed=False)]
+                nodes[prefix+'.hercules']=dict(transitions=[dict(automatic=True,when=dict(path=actor+['status32'],op='mask',value=0x2000),effects=effects,to=prefix+'.ether_bonus'),dict(automatic=True,to=prefix+'.ether_bonus')])
+                nodes[prefix+'.ether_bonus']=dict(transitions=[dict(automatic=True,when=dict(path=actor+['status32'],op='mask',value=0x1000),effects=[dict(op='copy',path=own+['bonus'],value_path=gains+['ether']),dict(op='math',path=own+['bonus'],operator='div',value=2,bits=32,signed=False),dict(op='math',path=gains+['ether'],operator='add',value_path=own+['bonus'],bits=32,signed=False)],to=following),dict(automatic=True,to=following)])
+            choices.append(dict(automatic=True,effects=[dict(op='set',path=gains+['eligible'],value=True)]+[dict(op='copy',path=gains+[track],value_path=own+['bench_share']) for track in ('physical','ether')],to=following))
+            nodes[f'character.{character}']=dict(transitions=choices)
+        nodes['ready']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=own+['ready'],value=True)],end='complete')])
+        state=dict(requested=False,ready=False,result_code=1,cancelled=False,exit_mode=0,quarter_step=0,standard_progression=True,exp=0,gold=0,gold_after=0,enemy_mask=0,adjustment=0,adjusted_exp=0,survivors=0,active_share=0,bench_share=0,physical_weight=0,ether_weight=0,weight_sum=0,bonus=0,gains={str(character):dict(physical=0,ether=0,eligible=False) for character in range(11)})
+        flow=dict(id='battle.result_awards',auto_start=True,entry='eligible',when=dict(path=own+['requested'],value=True),nodes=nodes)
+        return dict(catalog=[flow],initial_world=dict(battle=dict(results=state)),actions={'battle.prepare_results':dict(when={'all':[dict(path=own+['requested'],value=False),dict(path=['battle','phase'],value='victory')]},effects=[dict(op='set',path=own+['requested'],value=True)])})
+
+    @staticmethod
+    def result_levels(resource):
+        """Translate Result 801e308c..801e3a18 growth into native mutations.
+
+        Awards are prepared separately. Only original disc tables are installed;
+        RNG, thresholds and every crossed level execute in the engine.
+        """
+        import hashlib
+        import struct
+        if len(resource)<0xbac+200*4:raise ValueError('Truncated Result progression table.')
+        offsets=dict(max_hp=0xb8,attack=0xbc,defence=0xbe,hit=0xc0,evade=0xc2,ether=0xc4,ether_defence=0xc6,max_ep=0xc8)
+        profiles={str(character):{stat+'_'+band:struct.unpack_from('<'+('H' if stat=='max_hp' else 'B'),resource,character*0x110+offset+shift)[0] for stat,offset in offsets.items() for band,shift in (('below',0),('above',2 if stat=='max_hp' else 1))} for character in range(11)}
+        thresholds={str(level):struct.unpack_from('<I',resource,0xbac+level*4)[0] for level in range(200)}
+        own=['battle','results'];scratch=own+['growth_work'];nodes={}
+        for character in range(11):
+            actor=['actors',str(character)];gain=own+['gains',str(character)];prefix=f'character.{character}';following=f'character.{character+1}' if character<10 else 'ready'
+            nodes[prefix]=dict(transitions=[dict(automatic=True,when=dict(path=gain+['eligible'],value=True),effects=[dict(op='copy',path=scratch+['profile'],value_path=own+['growth_profiles'],index_path=actor+['command_loadout'])],to=prefix+'.physical'),dict(automatic=True,to=following)])
+            for track,level,stats in (('physical','level',('max_hp','attack','defence','hit','evade')),('ether','ether_level',('max_ep','ether','ether_defence'))):
+                stem=prefix+'.'+track;following_track=prefix+'.ether' if track=='physical' else following;remaining=actor+[track+'_exp_remaining']
+                nodes[stem]=dict(transitions=[dict(automatic=True,effects=[dict(op='math',path=actor+[track+'_exp'],operator='add',value_path=gain+[track],bits=32,signed=False),dict(op='copy',path=scratch+['gain'],value_path=gain+[track])],to=stem+'.cap_entry')])
+                nodes[stem+'.cap_entry']=dict(transitions=[dict(automatic=True,when=dict(path=actor+[level],value=99),effects=[dict(op='set',path=scratch+['gain'],value=0)],to=stem+'.subtract'),dict(automatic=True,to=stem+'.subtract')])
+                nodes[stem+'.subtract']=dict(transitions=[dict(automatic=True,effects=[dict(op='math',path=remaining,operator='sub',value_path=scratch+['gain'],bits=32,signed=True)],to=stem+'.check')])
+                nodes[stem+'.check']=dict(transitions=[dict(automatic=True,when=dict(path=remaining,op='lte',value=0),effects=[dict(op='math',path=actor+[level],operator='add',value=1,bits=8,signed=False)],to=stem+'.cap'),dict(automatic=True,to=following_track)])
+                nodes[stem+'.cap']=dict(transitions=[dict(automatic=True,when={'all':[dict(path=actor+[level],op='gte',value=100),dict(path=own+['standard_progression'],value=True)]},effects=[dict(op='math',path=actor+[level],operator='sub',value=1,bits=8,signed=False)],to=stem+'.threshold'),dict(automatic=True,to=stem+'.threshold')])
+                nodes[stem+'.threshold']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=scratch+['threshold'],value_path=own+['thresholds'],index_path=actor+[level]),dict(op='math',path=remaining,operator='add',value_path=scratch+['threshold'],bits=32,signed=True)],to=stem+'.'+stats[0])])
+                for index,stat in enumerate(stats):
+                    name=stem+'.'+stat;next_stat=stem+'.'+stats[index+1] if index+1<len(stats) else stem+'.check'
+                    choices=[]
+                    for band,base in (('below',99 if stat=='max_ep' else 100),('above',201 if stat=='max_hp' else 200)):
+                        effects=[dict(op='copy',path=scratch+['target'],value_path=scratch+['profile',stat+'_'+band]),dict(op='set',path=scratch+['denominator'],value=base),dict(op='math',path=scratch+['denominator'],operator='sub',value_path=actor+[level],bits=32,signed=True),dict(op='random',path=scratch+['roll'],maximum=32767,seed_path=['random_seed']),dict(op='copy',path=scratch+['quotient'],value_path=scratch+['roll']),dict(op='math',path=scratch+['quotient'],operator='div',value=100,bits=32,signed=False),dict(op='math',path=scratch+['quotient'],operator='mul',value=100,bits=32,signed=False),dict(op='math',path=scratch+['roll'],operator='sub',value_path=scratch+['quotient'],bits=32,signed=False),dict(op='copy',path=scratch+['score'],value_path=scratch+['target'])]
+                        if stat=='max_hp' and band=='below':effects += [dict(op='add',path=scratch+['score'],value=99),dict(op='math',path=scratch+['score'],operator='sub',value_path=actor+[level],bits=32,signed=True)]
+                        effects += [dict(op='math',path=scratch+['score'],operator='sub',value_path=actor+[stat],bits=32,signed=True)]
+                        if stat=='max_hp':
+                            effects += [dict(op='math',path=scratch+['denominator'],operator='mul',value=100,bits=32,signed=True)]
+                            if band=='below':effects += [dict(op='math',path=scratch+['score'],operator='mul',value_path=scratch+['roll'],bits=32,signed=True),dict(op='math',path=scratch+['score'],operator='div',value_path=scratch+['denominator'],bits=32,signed=True)]
+                            else:effects += [dict(op='math',path=scratch+['score'],operator='div',value_path=scratch+['denominator'],bits=32,signed=True),dict(op='math',path=scratch+['score'],operator='mul',value_path=scratch+['roll'],bits=32,signed=True),dict(op='math',path=scratch+['score'],operator='mul',value=2,bits=32,signed=True)]
+                            effects += [dict(op='math',path=scratch+['score'],operator='add',value=2,bits=16,signed=True)]
+                            to=name+'.hp_apply'
+                        else:
+                            effects += [dict(op='math',path=scratch+['score'],operator='mul',value=100,bits=32,signed=True)]
+                            to=name+'.divide'
+                        choices.append(dict(automatic=True,**(dict(when=dict(path=actor+[level],op='lt',value=100)) if band=='below' else {}),effects=effects,to=to))
+                    nodes[name]=dict(transitions=choices)
+                    if stat=='max_hp':
+                        nodes[name+'.hp_apply']=dict(transitions=[dict(automatic=True,when=dict(path=scratch+['score'],op='gte',value=0),effects=[dict(op='math',path=actor+[stat],operator='add',value_path=scratch+['score'],bits=16,signed=False)],to=name+'.limit'),dict(automatic=True,to=name+'.limit')])
+                    else:
+                        nodes[name+'.divide']=dict(transitions=[dict(automatic=True,when=dict(path=scratch+['denominator'],value=0),to=name+'.zero'),dict(automatic=True,effects=[dict(op='math',path=scratch+['score'],operator='div',value_path=scratch+['denominator'],bits=32,signed=True)],to=name+'.score')])
+                        # MIPS signed division by zero returns +1 for a negative
+                        # numerator and -1 otherwise; level99 MP can take this path.
+                        nodes[name+'.zero']=dict(transitions=[dict(automatic=True,when=dict(path=scratch+['score'],op='lt',value=0),effects=[dict(op='set',path=scratch+['score'],value=1)],to=name+'.score'),dict(automatic=True,effects=[dict(op='set',path=scratch+['score'],value=-1)],to=name+'.score')])
+                        nodes[name+'.score']=dict(transitions=[dict(automatic=True,effects=[dict(op='math',path=scratch+['score'],operator='sub',value=50,bits=32,signed=True),dict(op='math',path=scratch+['score'],operator='add',value_path=scratch+['roll'],bits=16,signed=True)],to=name+'.increment')])
+                        nodes[name+'.increment']=dict(transitions=[dict(automatic=True,when=dict(path=scratch+['score'],op='gte',value=50),effects=[dict(op='math',path=actor+[stat],operator='add',value=1,bits=8,signed=False)],to=name+'.limit'),dict(automatic=True,to=name+'.limit')])
+                    cap=999 if stat=='max_hp' else 99 if stat=='max_ep' else 200
+                    nodes[name+'.limit']=dict(transitions=[dict(automatic=True,when=dict(path=actor+[stat],op='gt',value=cap),effects=[dict(op='set',path=actor+[stat],value=cap)],to=next_stat),dict(automatic=True,to=next_stat)])
+        nodes['ready']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=own+['levels_applied'],value=True)],end='complete')])
+        state=dict(apply_levels_requested=False,levels_applied=False,growth_profiles=profiles,thresholds=thresholds,growth_work=dict(profile={},gain=0,threshold=0,target=0,denominator=0,roll=0,quotient=0,score=0))
+        return dict(catalog=[dict(id='battle.result_levels',auto_start=True,entry='character.0',when=dict(path=own+['apply_levels_requested'],value=True),nodes=nodes)],initial_world=dict(battle=dict(results=state)),actions={'battle.apply_result_levels':dict(when={'all':[dict(path=own+['ready'],value=True),dict(path=own+['apply_levels_requested'],value=False)]},effects=[dict(op='set',path=own+['apply_levels_requested'],value=True)])},source=dict(growth_table_sha256=hashlib.sha256(resource).hexdigest()))
+
+    @staticmethod
+    def result_drops(party_slots=range(3), enemy_slots=range(3,11)):
+        """Prepare the eight original ordered drop rolls (Result 801e42c4).
+
+        Keep raw inventory class and item IDs intact until the Result inventory
+        commit. Trader Card still consumes the first RNG draw for each enemy.
+        """
+        own=['battle','results'];nodes={};enemies=tuple(enemy_slots)
+        trader={'any':[dict(path=['battle_slots',str(slot),'status32'],op='mask',value=0x800) for slot in party_slots]}
+        nodes['card']=dict(transitions=[dict(automatic=True,when=trader,effects=[dict(op='set',path=own+['trader_card'],value=True)],to=f'enemy.{enemies[0]}'),dict(automatic=True,to=f'enemy.{enemies[0]}')])
+        for index,slot in enumerate(enemies):
+            actor=['battle_slots',str(slot)];raw=own+['drops',str(slot-3)];name=f'enemy.{slot}';following=f'enemy.{enemies[index+1]}' if index+1<len(enemies) else 'ready'
+            nodes[name]=dict(transitions=[dict(automatic=True,when=dict(path=own+['enemy_mask'],op='mask',value=1<<(slot-3)),to=name+'.primary'),dict(automatic=True,to=following)])
+            for priority in ('primary','secondary'):
+                roll=[dict(op='random',path=own+['drop_roll'],maximum=32767,seed_path=['random_seed']),dict(op='copy',path=own+['drop_quotient'],value_path=own+['drop_roll']),dict(op='math',path=own+['drop_quotient'],operator='div',value=100,bits=32,signed=False),dict(op='math',path=own+['drop_quotient'],operator='mul',value=100,bits=32,signed=False),dict(op='math',path=own+['drop_roll'],operator='sub',value_path=own+['drop_quotient'],bits=32,signed=False)]
+                nodes[name+'.'+priority]=dict(transitions=[dict(automatic=True,effects=roll,to=name+'.'+priority+'.test')])
+                chance=dict(path=own+['drop_roll'],op='lt',value_path=actor+[priority+'_drop_chance'])
+                if priority=='primary':chance={'any':[chance,dict(path=own+['trader_card'],value=True)]}
+                award=[dict(op='copy',path=raw+['class'],value_path=actor+[priority+'_drop_class']),dict(op='copy',path=raw+['item'],value_path=actor+[priority+'_drop_item'])]
+                nodes[name+'.'+priority+'.test']=dict(transitions=[dict(automatic=True,when=chance,effects=award,to=following),dict(automatic=True,to=name+'.secondary' if priority=='primary' else following)])
+        nodes['ready']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=own+['drops_ready'],value=True)],end='complete')])
+        state=dict(drops_requested=False,drops_ready=False,trader_card=False,drop_roll=0,drop_quotient=0,drops={str(lane):dict(item=0,**{'class':0}) for lane in range(8)})
+        return dict(catalog=[dict(id='battle.result_drops',auto_start=True,entry='card',when=dict(path=own+['drops_requested'],value=True),nodes=nodes)],initial_world=dict(battle=dict(results=state)),actions={'battle.prepare_result_drops':dict(when={'all':[dict(path=own+['levels_applied'],value=True),dict(path=own+['drops_requested'],value=False),dict(path=own+['survivors'],op='gt',value=0)]},effects=[dict(op='set',path=own+['drops_requested'],value=True)])})
+
+    @staticmethod
+    def result_ap_levels(resource):
+        """Apply at most one AP-per-turn increase per Result (US 801e403c)."""
+        own=['battle','results'];nodes={}
+        for character in range(11):
+            actor=['actors',str(character)];following=f'character.{character+1}' if character<10 else 'ready';choices=[]
+            for current,threshold in ((3,resource[character*0x110+0xcc]),(4,resource[character*0x110+0xcd]),(5,resource[character*0x110+0xce]),(6,50)):
+                guard={'all':[dict(path=actor+['ap_per_turn'],value=current),dict(path=actor+['level'],op='gte',value=threshold)]}
+                if current==6:guard['all'].append(dict(path=own+['advanced_deathblows'],value=True))
+                choices.append(dict(automatic=True,when=guard,effects=[dict(op='set',path=actor+['ap_per_turn'],value=current+1)],to=following))
+            choices.append(dict(automatic=True,to=following));nodes[f'character.{character}']=dict(transitions=choices)
+        nodes['ready']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=own+['ap_levels_applied'],value=True)],end='complete')])
+        state=dict(advanced_deathblows=False,apply_ap_requested=False,ap_levels_applied=False)
+        return dict(catalog=[dict(id='battle.result_ap_levels',auto_start=True,entry='character.0',when=dict(path=own+['apply_ap_requested'],value=True),nodes=nodes)],initial_world=dict(battle=dict(results=state)),actions={'battle.apply_result_ap_levels':dict(when={'all':[dict(path=own+['levels_applied'],value=True),dict(path=own+['apply_ap_requested'],value=False)]},effects=[dict(op='set',path=own+['apply_ap_requested'],value=True)])})
 
     @staticmethod
     def turn_cycle(party, enemies, *, end_turn_slots=()):

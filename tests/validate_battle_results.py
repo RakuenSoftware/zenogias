@@ -1,0 +1,180 @@
+"""Compare native Result award preparation with bounded owned-disc MIPS routines.
+
+This checks totals, reward eligibility and Physical/Ether gain preparation.
+It checks level growth and raw drop rolls too. Ability unlocks, inventory
+commit, Result UI and campaign return remain separate integration boundaries.
+"""
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from asset_pipeline.battle_rules import BattleRulesCompiler
+from asset_pipeline.battle_enemy import BattleEnemyCompiler
+from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
+from asset_pipeline.rig_assets import RigAssetImporter
+from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
+from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_V0,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_PC,UC_MIPS_REG_LO,UC_MIPS_REG_HI,UC_MIPS_REG_V1
+
+
+def main():
+    root=Path(__file__).resolve().parents[1]
+    with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
+        result=disc.file(disc.dirs[16]+2)
+        assert hashlib.sha256(result+bytes(26624-len(result))).hexdigest()=='c0ae90d4db9f81edfe4b856ac234308614c12dd3a9dd7212be92cb4c5b9d14e8'
+        battle=unpack(disc.file(disc.dirs[1]+14))
+        growth=unpack(RigAssetImporter.parts(disc.file(disc.dirs[18]))[0])
+        campaign=disc.initial_campaign_state()
+        volume=disc.read(16,2048);directory=disc.read(struct.unpack_from('<I',volume,158)[0],struct.unpack_from('<I',volume,166)[0]);cursor=0;executable=None
+        while cursor<len(directory) and directory[cursor]:
+            record=directory[cursor:cursor+directory[cursor]];cursor+=record[0]
+            if record[33:33+record[32]].startswith(b'SLUS_006.64'):
+                executable=disc.read(struct.unpack_from('<I',record,2)[0],struct.unpack_from('<I',record,10)[0])
+        assert executable is not None and hashlib.sha256(executable).hexdigest()=='dc0b2dd786203d4cce5927c5a3fc85a18f39a3f7406078860076ebb0bbae7119'
+    program=BattleRulesCompiler.result_awards();cases=[]
+    for index in range(160):
+        cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
+        cpu.mem_write(0x1de000,result);cpu.mem_write(0x6faf0,battle)
+        state=copy.deepcopy(program['initial_world']);state['battle']['phase']='victory';state['gold']=9999980 if index%5==0 else 123
+        slots={str(slot):dict(filled=False,character=slot,status7c=0,status32=0,reward_excluded=False,reward_visual_excluded=False,exp_reward=0,gold_reward=0,physical_exp_weight=0,ether_exp_weight=0) for slot in range(11)}
+        state['battle_slots']=slots
+        awards=state['battle']['results'];awards['quarter_step']=(0,1,2,3,4,-1)[index%6];awards['standard_progression']=bool(index%2)
+        for slot in range(3):slots[str(slot)].update(filled=slot<(index%3)+1,character=(0,2,1)[slot],status7c=0x8000 if index%7==0 and slot==1 else 0,status32=(0,0x1000,0x2000,0x3000)[(index+slot)%4],physical_exp_weight=(0,1,2,7)[(index+slot)%4],ether_exp_weight=(0,1,3)[(index+slot)%3])
+        for slot in range(3,11):
+            enemy=slots[str(slot)];enemy.update(filled=(index+slot)%4!=0,status7c=0x8000 if (index+slot)%5 else 0,reward_excluded=(index+slot)%9==0,reward_visual_excluded=(index+slot)%11==0,exp_reward=(index*17+slot*3)%401,gold_reward=slot*3)
+            base=0xccce8+slot*0x170
+            cpu.mem_write(0xd2dcc+slot,bytes([enemy['filled']]))
+            cpu.mem_write(0xc3eb7+slot*0x1c,bytes([enemy['reward_visual_excluded']]))
+            cpu.mem_write(0xc3d1b+(slot-3)*4,bytes([enemy['reward_excluded']]))
+            cpu.mem_write(base+0x7c,struct.pack('<H',enemy['status7c']));cpu.mem_write(base+0x14c,struct.pack('<I',enemy['exp_reward']));cpu.mem_write(base+0x156,struct.pack('<H',enemy['gold_reward']))
+        cpu.mem_write(0x6ef58,struct.pack('<I',state['gold']))
+        # Keep the retail aggregation/bitmask/cap instructions; omit only
+        # animation settling, progression and rendering, tested separately.
+        def boundary(machine,address,size,context):
+            machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+        for address in (0x800bcd98,0x801e2794,0x801e1fb8):cpu.hook_add(UC_HOOK_CODE,boundary,begin=address,end=address)
+        cpu.reg_write(UC_MIPS_REG_SP,0x801ef000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+        cpu.emu_start(0x801e2280,0x801ff000,count=8000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+        exp=struct.unpack('<I',cpu.mem_read(0xd2c84,4))[0];mask=struct.unpack('<H',cpu.mem_read(0xd2c9c,2))[0];gold_after=struct.unpack('<I',cpu.mem_read(0x6ef58,4))[0]
+        checks=[dict(path=['battle','results',key],value=value) for key,value in dict(ready=True,exp=exp,enemy_mask=mask,gold_after=gold_after).items()]
+        active={actor['character']:slot for slot in range(3) if (actor:=slots[str(slot)])['filled']};survivors=sum(not slots[str(slot)]['status7c']&0xc000 for slot in active.values());adjusted=(exp-exp//4*awards['quarter_step'])&0xffffffff
+        for character in range(11):
+            slot=active.get(character);terminal=slot is not None and slots[str(slot)]['status7c']&0xc000
+            if terminal:gains=(0,0)
+            else:
+                share=adjusted//survivors if slot is not None else adjusted//3
+                cpu.mem_write(0x1e44c4,struct.pack('<I',0x80100000));cpu.mem_write(0x1e44c8,struct.pack('<I',0x80110000));cpu.mem_write(0x1e44ec,struct.pack('<I',0x80120000))
+                cpu.mem_write(0x1022b6,struct.pack('<H',0x8000 if awards['standard_progression'] else 0))
+                if slot is not None:
+                    actor=slots[str(slot)];cpu.mem_write(0x110000+slot*0x170+0x158,bytes([actor['physical_exp_weight'],actor['ether_exp_weight']]));cpu.mem_write(0x120032,struct.pack('<H',actor['status32']))
+                cpu.reg_write(UC_MIPS_REG_A0,share);cpu.reg_write(UC_MIPS_REG_A1,slot if slot is not None else 255);cpu.reg_write(UC_MIPS_REG_A2,0 if slot is not None else 1);cpu.reg_write(UC_MIPS_REG_SP,0x801ef000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+                cpu.emu_start(0x801e2eb0,0x801ff000,count=2000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+                gains=struct.unpack('<2I',cpu.mem_read(0x1e44f0,8))
+            checks += [dict(path=['battle','results','gains',str(character),track],value=value) for track,value in zip(('physical','ether'),gains)]
+        checks += [dict(path=['gold'],value=state['gold'])]
+        cases.append(dict(name=f'retail_result_{index}',catalog_id='awards',world=state,action='battle.prepare_results',actions=program['actions'],expected=checks))
+    for code,cancelled,mode in ((0x40,False,0),(0x81,False,0),(0x21,False,0),(1,True,0),(1,False,3)):
+        state=copy.deepcopy(cases[0]['world']);state['battle']['results'].update(result_code=code,cancelled=cancelled,exit_mode=mode)
+        cases.append(dict(name=f'reward_exempt_{code}_{cancelled}_{mode}',catalog_id='awards',world=state,action='battle.prepare_results',actions=program['actions'],expected=[dict(path=['battle','results',key],value=value) for key,value in dict(ready=True,exp=0,gold=0,enemy_mask=0).items()]))
+    levels=BattleRulesCompiler.result_levels(growth)
+    for index in range(96):
+        cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
+        load,size=struct.unpack_from('<2I',executable,24);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cpu.mem_write(0x1de000,result)
+        state=copy.deepcopy(program['initial_world']);state['battle']['results'].update(copy.deepcopy(levels['initial_world']['battle']['results']));state['actors']=copy.deepcopy(campaign['character_stats']);state['random_seed']=index*1234567
+        own=state['battle']['results'];own['ready']=True;own['standard_progression']=bool(index%2)
+        character=index%11;actor=state['actors'][str(character)];physical=(1,2,10,30,98,99,100,120)[index%8];ether=(1,4,98,99,100,120)[index%6]
+        if index>=64:physical=(1,2,3,8)[index%4];ether=(1,3,8,10)[index%4]
+        actor.update(level=physical,ether_level=ether,physical_exp_remaining=1+index%7,ether_exp_remaining=1+index%5)
+        physical_gain=(0,1,2,17,31,100,401,1400)[index%8];ether_gain=(0,3,1,90,300,1400)[index%6]
+        if index>=64:physical_gain=(1000,10000,50000)[index%3];ether_gain=(1000,10000,50000)[(index+1)%3]
+        own['gains'][str(character)].update(physical=physical_gain,ether=ether_gain,eligible=True)
+        record=bytearray(0xa4)
+        for field,(offset,encoding) in XenogearsDisc.CHARACTER_STATS.items():struct.pack_into('<'+encoding,record,offset,actor[field])
+        cpu.mem_write(0x120000,bytes(record));cpu.mem_write(0x130000,growth)
+        cpu.mem_write(0x1e44c4,struct.pack('<I',0x80100000));cpu.mem_write(0x1e44ec,struct.pack('<I',0x80120000));cpu.mem_write(0x1e44e8,struct.pack('<I',0x80130000));cpu.mem_write(0x1e44f0,struct.pack('<2I',physical_gain,ether_gain))
+        cpu.mem_write(0x1022b6,struct.pack('<H',0x8000 if own['standard_progression'] else 0));cpu.mem_write(0x5a1fc,struct.pack('<I',state['random_seed']))
+        cpu.reg_write(UC_MIPS_REG_SP,0x801ef000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+        # Unicorn's MIPS backend returns the dividend on div-by-zero,
+        # unlike R3000A. Supply only that architectural corner; all ordinary
+        # divisions and the resident PS1 RNG execute unchanged.
+        def ps1_division_zero(machine,address,size,context):
+            if machine.reg_read(UC_MIPS_REG_V1)==0:
+                numerator=machine.reg_read(UC_MIPS_REG_A1)
+                machine.reg_write(UC_MIPS_REG_LO,1 if numerator&0x80000000 else 0xffffffff)
+                machine.reg_write(UC_MIPS_REG_HI,numerator)
+                machine.reg_write(UC_MIPS_REG_PC,address+4)
+        cpu.hook_add(UC_HOOK_CODE,ps1_division_zero,begin=0x801e398c,end=0x801e398c)
+        cpu.emu_start(0x801e308c,0x801ff000,count=100000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+        checks=[dict(path=['battle','results','levels_applied'],value=True),dict(path=['random_seed'],value=struct.unpack('<I',cpu.mem_read(0x5a1fc,4))[0])]
+        for field in ('physical_exp','ether_exp','physical_exp_remaining','ether_exp_remaining','level','ether_level','max_hp','max_ep','attack','defence','hit','evade','ether','ether_defence','hp','ep'):
+            offset,encoding=XenogearsDisc.CHARACTER_STATS[field];expected=struct.unpack('<'+encoding,cpu.mem_read(0x120000+offset,struct.calcsize('<'+encoding)))[0]
+            checks.append(dict(path=['actors',str(character),field],value=expected))
+        cases.append(dict(name=f'retail_level_growth_{index}',catalog_id='levels',world=state,action='battle.apply_result_levels',actions=levels['actions'],expected=checks,configuration=dict(transition_budget=32768)))
+    drops=BattleRulesCompiler.result_drops()
+    for index in range(48):
+        cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
+        load,size=struct.unpack_from('<2I',executable,24);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cpu.mem_write(0x1de000,result)
+        state=copy.deepcopy(program['initial_world']);state['battle']['results'].update(copy.deepcopy(drops['initial_world']['battle']['results']));state['battle_slots']=copy.deepcopy(cases[index]['world']['battle_slots']);state['random_seed']=index*987654
+        own=state['battle']['results'];own.update(levels_applied=True,survivors=1,enemy_mask=(index*37)&255)
+        slots=state['battle_slots'];slots['1']['status32']=0x800 if index%3==0 else 0
+        cpu.mem_write(0x1e44c8,struct.pack('<I',0x80110000));cpu.mem_write(0x115fb4,struct.pack('<H',own['enemy_mask']));cpu.mem_write(0x5a1fc,struct.pack('<I',state['random_seed']))
+        for slot in range(3):cpu.mem_write(0x110000+slot*0x170+0x32,struct.pack('<H',slots[str(slot)]['status32']))
+        for slot in range(3,11):
+            actor=slots[str(slot)]
+            for priority,shift in (('primary',0),('secondary',1)):
+                for field,offset,value in (('chance',0x150,(index*13+slot*11+shift)%101),('item',0x152,(slot*3+shift)%49),('class',0x154,(index+slot+shift)%5)):
+                    actor[priority+'_drop_'+field]=value;cpu.mem_write(0x110000+slot*0x170+offset+shift,bytes([value]))
+        cpu.reg_write(UC_MIPS_REG_SP,0x801ef000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+        cpu.emu_start(0x801e42c4,0x801ff000,count=15000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+        checks=[dict(path=['battle','results','drops_ready'],value=True),dict(path=['random_seed'],value=struct.unpack('<I',cpu.mem_read(0x5a1fc,4))[0])]
+        for lane in range(8):
+            checks += [dict(path=['battle','results','drops',str(lane),'item'],value=cpu.mem_read(0x111014+lane,1)[0]),dict(path=['battle','results','drops',str(lane),'class'],value=cpu.mem_read(0x11100c+lane,1)[0])]
+        cases.append(dict(name=f'retail_drop_rolls_{index}',catalog_id='drops',world=state,action='battle.prepare_result_drops',actions=drops['actions'],expected=checks))
+    ap=BattleRulesCompiler.result_ap_levels(growth)
+    for index in range(24):
+        cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x1de000,result)
+        state=copy.deepcopy(program['initial_world']);state['battle']['results'].update(copy.deepcopy(ap['initial_world']['battle']['results']));state['actors']=copy.deepcopy(campaign['character_stats']);own=state['battle']['results'];own.update(levels_applied=True,advanced_deathblows=bool(index%2))
+        cpu.mem_write(0x1e44c4,struct.pack('<I',0x80100000));cpu.mem_write(0x1e44e8,struct.pack('<I',0x80130000));cpu.mem_write(0x130000,growth);cpu.mem_write(0x6f8ea,struct.pack('<H',0x4000 if own['advanced_deathblows'] else 0))
+        for character in range(11):
+            actor=state['actors'][str(character)];actor.update(ap_per_turn=(index+character)%9,level=(0,4,5,10,20,49,50,70,99)[(index+character)%9])
+            cpu.mem_write(0x100000+0x26c+character*0xa4+0x62,bytes([actor['level']]));cpu.mem_write(0x100000+0x16c0+character*0x20+0x17,bytes([actor['ap_per_turn']]))
+        cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(0x801e403c,0x801ff000,count=4000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+        checks=[dict(path=['battle','results','ap_levels_applied'],value=True)]
+        for character in range(11):checks.append(dict(path=['actors',str(character),'ap_per_turn'],value=cpu.mem_read(0x100000+0x16c0+character*0x20+0x17,1)[0]))
+        cases.append(dict(name=f'retail_ap_growth_{index}',catalog_id='ap',world=state,action='battle.apply_result_ap_levels',actions=ap['actions'],expected=checks))
+    for opcode,offset,encoding,address in ((0x39,0x14c,'I',0x8007bae8),(0x3a,0x156,'H',0x8007bb2c)):
+        for value in (0,1,255,256,0x1234,65535):
+            slot=3+value%8;instruction=bytes([opcode,value&255,value>>8,0]);source=instruction+bytes.fromhex('fdffffff')
+            flow=BattleEnemyCompiler(source,0,len(source),slot).compile()
+            cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,battle)
+            cpu.mem_write(0x140000,struct.pack('<I',0x80141000));cpu.mem_write(0x141000,instruction)
+            cpu.reg_write(UC_MIPS_REG_A0,0x80140000);cpu.reg_write(UC_MIPS_REG_A1,slot-3);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+            cpu.emu_start(address,0x801ff000,count=100);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+            expected=struct.unpack('<'+encoding,cpu.mem_read(0xccce8+slot*0x170+offset,struct.calcsize('<'+encoding)))[0]
+            state=dict(battle_slots={str(slot):dict(exp_reward=0,gold_reward=0)},battle_ai={})
+            cases.append(dict(name=f'retail_enemy_reward_opcode_{opcode}_{value}',catalog=[flow],world=state,expected=[dict(path=['battle_slots',str(slot),'exp_reward' if opcode==0x39 else 'gold_reward'],value=expected)]))
+    for name,catalog,actions,patch,action in (
+        ('repeat_awards',program['catalog'],program['actions'],dict(requested=True),'battle.prepare_results'),
+        ('repeat_levels',levels['catalog'],levels['actions'],dict(ready=True,apply_levels_requested=True),'battle.apply_result_levels'),
+        ('early_levels',levels['catalog'],levels['actions'],dict(ready=False),'battle.apply_result_levels'),
+        ('repeat_drops',drops['catalog'],drops['actions'],dict(levels_applied=True,survivors=1,drops_requested=True),'battle.prepare_result_drops'),
+        ('early_drops',drops['catalog'],drops['actions'],dict(levels_applied=False,survivors=1),'battle.prepare_result_drops'),
+        ('repeat_ap',ap['catalog'],ap['actions'],dict(levels_applied=True,apply_ap_requested=True),'battle.apply_result_ap_levels'),
+        ('early_ap',ap['catalog'],ap['actions'],dict(levels_applied=False),'battle.apply_result_ap_levels')):
+        state=copy.deepcopy(cases[0]['world'])
+        for stage in (levels,drops,ap):state['battle']['results'].update(copy.deepcopy(stage['initial_world']['battle']['results']))
+        state['battle']['results'].update(patch)
+        cases.append(dict(name=name,catalog=catalog,actions=actions,world=state,action=action,rejected=True))
+    with tempfile.TemporaryDirectory(prefix='xeno-result-awards-') as temporary:
+        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=dict(awards=program['catalog'],levels=levels['catalog'],drops=drops['catalog'],ap=ap['catalog']),cases=cases)))
+        completed=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
+        assert completed.returncode==0 and 'XENO_FIELD_VALUES_PASS' in completed.stdout,completed.stdout+completed.stderr
+    print(f'XENO_RESULT_AWARDS_PASS cases={len(cases)} retail_totals=1 retail_exp_split=1 eligibility=1 gold_cap=1 retail_level_growth=1 retail_rng=1 retail_drops=1 enemy_reward_scripts=1 retail_ap_growth=1 repeat_and_order_guards=1 canonical_state_unchanged=1')
+
+
+if __name__=='__main__':main()

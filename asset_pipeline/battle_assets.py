@@ -96,6 +96,7 @@ class BattleAssetImporter(RigAssetImporter):
             filled=slot<len(party) if slot<3 else slot<11 and enemy&127!=127
             actor={name:0 for name in self.disc.CHARACTER_STATS};actor['ap_per_turn']=0
             entity_flags=0;stop_ticks=0;character=-1;enemy_type=-1;row=0;member=0
+            actor.update(exp_reward=0,gold_reward=0,reward_excluded=False,reward_visual_excluded=False,physical_exp_weight=1,ether_exp_weight=1,primary_drop_chance=0,secondary_drop_chance=0,primary_drop_item=0,secondary_drop_item=0,primary_drop_class=0,secondary_drop_class=0)
             if filled:
                 if slot<3:
                     character=party[slot];actor.update(campaign['character_stats'][str(character)])
@@ -106,6 +107,8 @@ class BattleAssetImporter(RigAssetImporter):
                     base=0x32+enemy_type*0x170
                     actor.update({name:struct.unpack_from('<'+encoding,enemies,base+offset)[0] for name,(offset,encoding) in self.disc.CHARACTER_STATS.items()})
                     entity_flags=enemies[base+0x15a];stop_ticks=enemies[base+0x15c];layout=self.configuration[24+slot-3]
+                    actor.update(exp_reward=struct.unpack_from('<I',enemies,base+0x14c)[0],gold_reward=struct.unpack_from('<H',enemies,base+0x156)[0],
+                                 **{f'{priority}_drop_{field}':enemies[base+offset] for priority,shift in (('primary',0),('secondary',1)) for field,offset in (('chance',0x150+shift),('item',0x152+shift),('class',0x154+shift))})
                 if (enemy if slot>=3 else layout)&128:raise ValueError('Mounted battle state requires Gear initialization.')
                 row=layout&127
                 if row>=4:raise ValueError('Invalid on-foot formation row.')

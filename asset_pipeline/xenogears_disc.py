@@ -32,7 +32,9 @@ class XenogearsDisc:
         'armour':(0x2d,'B'),'command_loadout':(0x56,'B'),
         'attack':(0x58,'B'),'defence':(0x59,'B'),'agility':(0x5a,'B'),
         'ether':(0x5b,'B'),'ether_defence':(0x5c,'B'),'hit':(0x5e,'B'),'evade':(0x5f,'B'),'special_accuracy':(0x60,'B'),
-        'level':(0x62,'B'),'kill_tracker':(0x3a,'H'),'commands_enabled':(0x7a,'H'),
+        'physical_exp':(0x3c,'I'),'ether_exp':(0x40,'I'),
+        'physical_exp_remaining':(0x44,'i'),'ether_exp_remaining':(0x48,'i'),
+        'ether_level':(0x63,'B'),'level':(0x62,'B'),'kill_tracker':(0x3a,'H'),'commands_enabled':(0x7a,'H'),
         'weight_base':(0x77,'B'),'weight_extra':(0x78,'B'),
         **{f'status{offset:x}':(offset,'H') for offset in (0x32,0x34,0x36,0x38,0x7c,0x7e,0x80,0x82,0x84,0x86,0x88,0x8a,0x8c,0x8e)},
     }

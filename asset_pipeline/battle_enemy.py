@@ -113,6 +113,8 @@ class BattleEnemyCompiler:
                     read=[copy(output,['battle_slots',str(candidate),'hp']),math(output,'bit_and',65535,bits=16)]
                     choices.append(edge((target,cursor),read,dict(path=mask,op='mask',value=1<<candidate) if candidate<11 else None))
                 self.nodes[name]=dict(transitions=choices);continue
+            elif op in (0x39,0x3a):
+                effects.append(set_(['battle_slots',str(self.slot),'exp_reward' if op==0x39 else 'gold_reward'],a|(b<<8)))
             elif op in (0x3b,0x3c):
                 drop='primary' if op==0x3c else 'secondary'
                 for field,value in (('class',a),('item',b),('chance',c)):
