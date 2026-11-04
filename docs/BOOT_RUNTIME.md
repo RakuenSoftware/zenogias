@@ -1481,3 +1481,27 @@ proficiency. Delivery must complete first and finalization can run only once.
 The original-code comparison includes 48 resource/condition cases and rejects
 early or repeated finalization. This remains an explicit stage while the full
 Result presentation and native return sequence are being connected.
+
+`battle.show_result_rewards` draws the delivered reward rows through the shared
+canvas. Headings come from the original common-name bundle (20/21), item names
+from the five inventory-name bundles, and quantities from the original dialogue
+font. Currency glyphs, coordinates and two window bounds follow the Result
+routines. The window fill uses the original initial-state RGB 88/76/54 and ABR 2
+(subtract), verified at resident `0x8001BB74`. The explicit page stage closes the
+summary. The integration check exercises eight deliberate UI rows across all
+five categories without changing campaign rewards and checks their raster pixels.
+The full automatic Result sequence, progression panels, EXP count-up and field
+return remain separate pending integration boundaries.
+
+The native `battle.start_result_countup` / `battle.skip_result_countup` stages
+translate the central display update at `0x8008A818..0x8008A99C` and the finish
+path at `0x801E1B34`. Summary values are a presentation snapshot, taken before
+progression, while canonical EXP changes only in the progression transaction.
+The counter advances one point per source tick; confirm can take the finish
+path immediately. Standard progression waits for Physical EXP; extended mode
+waits for both tracks. Finish replaces the UI totals with the committed values.
+Sixty-four bounded original-code comparisons include zero shares, unequal track
+shares, unsigned wrap, completed flags and early completion. The four live-party
+integration cases exercise natural or early completion without changing actor
+EXP. These explicit stages still await the automatic Result coordinator and
+progression-notice/field-return integration.

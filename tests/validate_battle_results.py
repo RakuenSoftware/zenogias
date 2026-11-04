@@ -19,7 +19,7 @@ from asset_pipeline.battle_enemy import BattleEnemyCompiler
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 from asset_pipeline.rig_assets import RigAssetImporter
 from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
-from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_A3,UC_MIPS_REG_V0,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_PC,UC_MIPS_REG_LO,UC_MIPS_REG_HI,UC_MIPS_REG_V1
+from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_A3,UC_MIPS_REG_V0,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_PC,UC_MIPS_REG_LO,UC_MIPS_REG_HI,UC_MIPS_REG_V1,UC_MIPS_REG_S3
 
 
 def main():
@@ -220,6 +220,33 @@ def main():
             expected=struct.unpack('<'+encoding,cpu.mem_read(0xccce8+slot*0x170+offset,struct.calcsize('<'+encoding)))[0]
             state=dict(battle_slots={str(slot):dict(exp_reward=0,gold_reward=0)},battle_ai={})
             cases.append(dict(name=f'retail_enemy_reward_opcode_{opcode}_{value}',catalog=[flow],world=state,expected=[dict(path=['battle_slots',str(slot),'exp_reward' if opcode==0x39 else 'gold_reward'],value=expected)]))
+    display_counter=BattleRulesCompiler.result_exp_display()
+    for index in range(64):
+        cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,battle);cpu.mem_write(0x1de000,result)
+        cpu.mem_write(0xd2d28,struct.pack('<I',0x80100000));cpu.mem_write(0x1000a0,b'\x01');cpu.mem_write(0xd2d24,bytes([0,2,255]))
+        state=copy.deepcopy(display_counter['initial_world']);state['presentation']=dict(actor_tick=1);own=state['battle']['results'];own.update(countup_running=True,countup_skip=index%11==0,standard_progression=bool(index%2),summary_requested=0,display={});state['battle_slots']={}
+        for slot in range(3):
+            present=slot<2;character=(0,2,255)[slot];base=0x110000+slot*0x1600
+            physical=(index+slot)%5 if present else 0;ether=(index//3+slot)%7 if present else 0
+            old=((0xfffffffe if index%7==0 else 123)+slot)&0xffffffff;old_ether=456+slot
+            row=dict(filled=present,physical_exp=old,ether_exp=old_ether,physical_gain=physical,ether_gain=ether,physical_done=not present or index%9==0,ether_done=not present or index%13==0)
+            own['display'][str(slot)]=row
+            state['battle_slots'][str(slot)]=dict(physical_exp=(old+physical)&0xffffffff,ether_exp=old_ether+ether,level=2)
+            cpu.mem_write(0xd32f8+slot*4,struct.pack('<I',base|0x80000000));cpu.mem_write(base+0x15fa,bytes([row['physical_done'],row['ether_done']]))
+            cpu.mem_write(0xcdcb8+slot*8,struct.pack('<2I',old,old_ether));cpu.mem_write(0xcdcd0+slot*8,struct.pack('<2I',physical,ether))
+            if present:cpu.mem_write(0x6d634+0x26c+character*0xa4+0x3c,struct.pack('<2I',(old+physical)&0xffffffff,old_ether+ether))
+        cpu.mem_write(0x1115f8,bytes([not own['standard_progression'],1]))
+        def skip_display_packets(machine,address,size,user):machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+        for address in (0x801df270,0x801df4c0):cpu.hook_add(UC_HOOK_CODE,skip_display_packets,begin=address,end=address)
+        cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_S3,1)
+        if not own['countup_skip']:cpu.emu_start(0x8008a818,0x8008a9a0,count=5000);assert cpu.reg_read(UC_MIPS_REG_PC) in (0x8008a99c,0x8008a9a0),(index,hex(cpu.reg_read(UC_MIPS_REG_PC)))
+        finished=own['countup_skip'] or cpu.mem_read(0x1115f9,1)[0]==0
+        if finished:cpu.emu_start(0x801e1b34,0x801e1bec,count=5000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801e1bec
+        expected=[dict(path=['battle','results','countup_running'],value=not finished),dict(path=['battle','results','countup_complete'],value=finished)]
+        for slot in range(2):
+            physical,ether=struct.unpack('<2I',cpu.mem_read(0xcdcb8+slot*8,8));pg,eg=struct.unpack('<2I',cpu.mem_read(0xcdcd0+slot*8,8))
+            expected += [dict(path=['battle','results','display',str(slot),name],value=value) for name,value in (('physical_exp',physical),('ether_exp',ether),('physical_gain',pg),('ether_gain',eg))]
+        cases.append(dict(name=f'retail_result_countup_{index}',catalog=display_counter['catalog'],world=state,expected=expected))
     conditions=tuple(name for name in XenogearsDisc.CHARACTER_STATS if name.startswith('status'))+('commands_enabled',)
     finalize=BattleRulesCompiler.result_finalize(conditions=conditions)
     for index in range(48):
@@ -263,7 +290,7 @@ def main():
         path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=dict(awards=program['catalog'],levels=levels['catalog'],drops=drops['catalog'],ap=ap['catalog'],unlocks=unlocks['catalog'],delivery=delivery['catalog']),cases=cases)))
         completed=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
         assert completed.returncode==0 and 'XENO_FIELD_VALUES_PASS' in completed.stdout,completed.stdout+completed.stderr
-    print(f'XENO_RESULT_AWARDS_PASS cases={len(cases)} retail_totals=1 retail_exp_split=1 eligibility=1 gold_cap=1 retail_level_growth=1 retail_rng=1 retail_drops=1 enemy_reward_scripts=1 retail_ap_growth=1 repeat_and_order_guards=1 retail_unlocks=1 retail_proficiency=1 retail_inventory_delivery=1 retail_resource_persistence=1')
+    print(f'XENO_RESULT_AWARDS_PASS cases={len(cases)} retail_totals=1 retail_exp_split=1 eligibility=1 gold_cap=1 retail_level_growth=1 retail_rng=1 retail_drops=1 enemy_reward_scripts=1 retail_ap_growth=1 repeat_and_order_guards=1 retail_unlocks=1 retail_proficiency=1 retail_inventory_delivery=1 retail_resource_persistence=1 retail_exp_display=1')
 
 
 if __name__=='__main__':main()

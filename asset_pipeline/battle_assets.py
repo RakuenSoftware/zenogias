@@ -312,6 +312,16 @@ class BattleAssetImporter(RigAssetImporter):
                         encoded=names[offset:end]
                         if encoded in (b'',b'\x01'):continue # Unassigned retail entries.
                         labels[str(category*256+identifier)]=encoded
+                common=name_banks[18]
+                for name,identifier in (('heading.items',20),('heading.gold',21)):
+                    offset=struct.unpack_from('<H',common,4+identifier*2)[0];end=common.find(b'\0',offset)
+                    if end<0:raise ValueError('Unterminated Result heading.')
+                    labels[name]=common[offset:end]
+                labels.update({f'quantity.{quantity}':bytes([22+quantity]) for quantity in range(1,9)})
+                document['reward_headings']=[dict(name='heading.items',position=[32,32]),dict(name='heading.gold',position=[184,64])]
+                # Retail initial-state setup 8001bb74..8001bb98, also read by
+                # Battle window setup 80077454. ABR 2 subtracts the fill color.
+                document['window_style']=dict(color=[136/255,118/255,84/255,1],blend='subtract')
             else:
                 source=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2)
                 start=struct.unpack_from('<H',source,0x30)[0];bundle=source[start:]

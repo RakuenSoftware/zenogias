@@ -269,10 +269,12 @@ class BattleRulesCompiler:
             nodes=program.pop('_party_entry_nodes');nodes['ready']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=['battle','cycle','enabled'],value=True)],end='complete')])
             program['catalog'].append(dict(id='battle.party_entry',auto_start=True,when=dict(path=['battle','party_entered'],value=True),entry='actor.0',nodes=nodes))
             program['source']['character_library']=list(character_library or tuple(dict.fromkeys(party)))
-            summary=cls.result_summary(party_slots,character_library or tuple(dict.fromkeys(party)))
+            summary=cls.result_presentation(party_slots,character_library or tuple(dict.fromkeys(party)))
             program['catalog']+=summary['catalog'];program['actions'].update(summary['actions'])
             awards=cls.result_awards(party_slots,targets)
             program['catalog']+=awards['catalog'];program['actions'].update(awards['actions']);program['initial_world']['battle'].update(awards['initial_world']['battle']);program['initial_world']['battle']['results'].update(summary['initial_world']['battle']['results'])
+            counter=cls.result_exp_display(party_slots)
+            program['catalog']+=counter['catalog'];program['actions'].update(counter['actions']);program['initial_world']['battle']['results'].update(counter['initial_world']['battle']['results'])
             program['initial_world']['battle']['results']['standard_progression']=bool(struct.unpack_from('<H',disc.file(disc.dirs[16]+1),0x22b6)[0]&0x8000)
             progression=cls.result_levels(unpack(RigAssetImporter.parts(disc.file(disc.dirs[18]))[0]))
             program['catalog']+=progression['catalog'];program['actions'].update(progression['actions']);program['initial_world']['battle']['results'].update(progression['initial_world']['battle']['results'])
@@ -417,7 +419,7 @@ class BattleRulesCompiler:
         return dict(catalog=catalog,initial_world=dict(battle=dict(controls=state),input=dict(buttons=0,pressed=0,serial=0)),actions={'input.buttons':dict(when={'all':[dict(scope='facts',path=['buttons'],op='gte',value=0),dict(scope='facts',path=['buttons'],op='lte',value=65535)]},effects=effects)})
 
     @staticmethod
-    def result_summary(party_slots=range(3),character_library=(0,2)):
+    def result_presentation(party_slots=range(3),character_library=(0,2)):
         """Present live Result rows through shared quads, with original assets.
 
         This is presentation only. Progression remains in the canonical actor
@@ -425,17 +427,53 @@ class BattleRulesCompiler:
         """
         own=['battle','results'];nodes={}
         slots=tuple(party_slots)
+        nodes['snapshot.check']=dict(transitions=[dict(automatic=True,when=dict(path=own+['display_initialized'],value=True),to=f'slot.{slots[0]}'),dict(automatic=True,to=f'snapshot.{slots[0]}')])
         for index,slot in enumerate(slots):
             following=f'slot.{slots[index+1]}' if index+1<len(slots) else 'done'
-            actor=['battle_slots',str(slot)];choices=[]
+            actor=['battle_slots',str(slot)];display=own+['display',str(slot)];choices=[];snapshots=[]
             for character in character_library:
-                fields={name:actor+[name] for name in ('character','hp','max_hp','ep','max_ep','level','physical_exp')}
-                fields['gain']=own+['gains',str(character),'physical']
-                choices.append(dict(automatic=True,when={'all':[dict(path=actor+['filled'],value=True),dict(path=actor+['character'],value=character)]},commands=[dict(type='battle.result_summary',args=dict(key=f'battle.result.summary.{slot}',slot=slot),args_from=fields)],to=following))
+                guard={'all':[dict(path=actor+['filled'],value=True),dict(path=actor+['character'],value=character)]}
+                fields={name:display+[name] for name in ('character','hp','max_hp','ep','max_ep','level','physical_exp')}
+                fields['gain']=display+['physical_gain']
+                choices.append(dict(automatic=True,when=guard,commands=[dict(type='battle.result_summary',args=dict(key=f'battle.result.summary.{slot}',slot=slot),args_from=fields)],to=following))
+                snapshots.append(dict(automatic=True,when=guard,effects=[dict(op='set',path=display+['filled'],value=True)]+[dict(op='copy',path=display+[name],value_path=actor+[name]) for name in ('character','hp','max_hp','ep','max_ep','level','physical_exp','ether_exp')]+[dict(op='copy',path=display+[track+'_gain'],value_path=own+['gains',str(character),track]) for track in ('physical','ether')],to=f'snapshot.{slots[index+1]}' if index+1<len(slots) else 'snapshot.done'))
+            snapshots.append(dict(automatic=True,effects=[dict(op='set',path=display+['filled'],value=False)],to=f'snapshot.{slots[index+1]}' if index+1<len(slots) else 'snapshot.done'))
+            nodes[f'snapshot.{slot}']=dict(transitions=snapshots)
             choices.append(dict(automatic=True,commands=[dict(type='screen.quads.close',args=dict(key=f'battle.result.summary.{slot}'))],to=following))
             nodes[f'slot.{slot}']=dict(transitions=choices)
+        nodes['snapshot.done']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=own+['display_initialized'],value=True)],to=f'slot.{slots[0]}')])
         nodes['done']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=own+['summary_completed'],value_path=own+['summary_requested'])],end='complete')])
-        return dict(catalog=[dict(id='battle.results.summary.draw',auto_start=True,repeatable=True,journal_transitions=False,when=dict(path=own+['summary_requested'],op='gt',value_path=own+['summary_completed']),entry=f'slot.{slots[0]}',nodes=nodes)],initial_world=dict(battle=dict(results=dict(summary_requested=0,summary_completed=0))),actions={'battle.show_result_summary':dict(when=dict(path=own+['ready'],value=True),effects=[dict(op='add',path=own+['summary_requested'],value=1)])})
+        summary=dict(id='battle.results.summary.draw',auto_start=True,repeatable=True,journal_transitions=False,when=dict(path=own+['summary_requested'],op='gt',value_path=own+['summary_completed']),entry='snapshot.check',nodes=nodes)
+        commands=[dict(type='screen.quads.close',args=dict(key=f'battle.result.summary.{slot}')) for slot in slots]
+        commands.append(dict(type='battle.result_rewards',args=dict(key='battle.result.rewards'),args_from=dict(gold=own+['gold'],total_gold=own+['gold_after'],order=own+['reward_order'],rows=own+['reward_rows'])))
+        rewards=dict(id='battle.results.rewards.draw',auto_start=True,repeatable=True,journal_transitions=False,when=dict(path=own+['rewards_requested'],op='gt',value_path=own+['rewards_completed']),entry='draw',nodes={'draw':dict(transitions=[dict(automatic=True,commands=commands,effects=[dict(op='copy',path=own+['rewards_completed'],value_path=own+['rewards_requested'])],end='complete')])})
+        return dict(catalog=[summary,rewards],initial_world=dict(battle=dict(results=dict(summary_requested=0,summary_completed=0,rewards_requested=0,rewards_completed=0,display_initialized=False,display={str(slot):dict(filled=False,physical_done=False,ether_done=False,**{name:0 for name in ('character','hp','max_hp','ep','max_ep','level','physical_exp','ether_exp','physical_gain','ether_gain')}) for slot in slots}))),actions={'battle.show_result_summary':dict(when=dict(path=own+['ready'],value=True),effects=[dict(op='add',path=own+['summary_requested'],value=1)]),'battle.show_result_rewards':dict(when=dict(path=own+['delivered'],value=True),effects=[dict(op='add',path=own+['rewards_requested'],value=1)])})
+
+    @staticmethod
+    def result_exp_display(party_slots=range(3),clock_path=('presentation','actor_tick')):
+        """Translate the central Result display counter at 8008a818..8008a99c.
+
+        The saved UI totals advance one point per source update. They are never
+        a second gameplay EXP owner. Confirm takes the original finish path.
+        """
+        own=['battle','results'];nodes={};slots=tuple(party_slots)
+        nodes['check']=dict(transitions=[dict(automatic=True,when=dict(path=own+['countup_skip'],value=True),to='finish'),dict(automatic=True,to=f'slot.{slots[0]}')])
+        finished=[];settle=[]
+        for index,slot in enumerate(slots):
+            display=own+['display',str(slot)];actor=['battle_slots',str(slot)];prefix=f'slot.{slot}';following=f'slot.{slots[index+1]}' if index+1<len(slots) else 'complete.check'
+            nodes[prefix]=dict(transitions=[dict(automatic=True,when=dict(path=display+['filled'],value=True),to=prefix+'.physical'),dict(automatic=True,to=following)])
+            for track,next_step in (('physical',prefix+'.ether'),('ether',following)):
+                nodes[prefix+'.'+track]=dict(transitions=[dict(automatic=True,when=dict(path=display+[track+'_done'],value=True),to=next_step),dict(automatic=True,when=dict(path=display+[track+'_gain'],value=0),effects=[dict(op='set',path=display+[track+'_done'],value=True)],to=next_step),dict(automatic=True,effects=[dict(op='math',path=display+[track+'_gain'],operator='sub',value=1,bits=32,signed=False),dict(op='math',path=display+[track+'_exp'],operator='add',value=1,bits=32,signed=False)],to=next_step)])
+            finished.append({'any':[dict(path=display+['filled'],value=False),{'all':[dict(path=display+['physical_done'],value=True),{'any':[dict(path=own+['standard_progression'],value=True),dict(path=display+['ether_done'],value=True)]}]}]})
+            settle.append(dict(automatic=True,when=dict(path=display+['filled'],value=True),effects=[dict(op='copy',path=display+[name],value_path=actor+[name]) for name in ('physical_exp','ether_exp','level')]+[dict(op='set',path=display+[track+'_gain'],value=0) for track in ('physical','ether')],to=f'finish.{index+1}'))
+            nodes[f'finish.{index}']=dict(transitions=[settle[-1],dict(automatic=True,to=f'finish.{index+1}')])
+        nodes['complete.check']=dict(transitions=[dict(automatic=True,when={'all':finished},to='finish'),dict(automatic=True,effects=[dict(op='add',path=own+['summary_requested'],value=1)],end='complete')])
+        nodes['finish']=dict(transitions=[dict(automatic=True,to='finish.0')])
+        nodes[f'finish.{len(slots)}']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=own+['countup_running'],value=False),dict(op='set',path=own+['countup_complete'],value=True),dict(op='add',path=own+['summary_requested'],value=1)],end='complete')])
+        guard={'all':[dict(path=own+['countup_running'],value=True),{'any':[dict(path=list(clock_path),op='ne',value_path=own+['countup_seen']),dict(path=own+['countup_skip'],value=True)]}]}
+        flow=dict(id='battle.results.exp.display',auto_start=True,repeatable=True,journal_transitions=False,when=guard,entry='check',enter=[dict(op='copy',path=own+['countup_seen'],value_path=list(clock_path))],nodes=nodes)
+        start={'all':[dict(path=own+['levels_applied'],value=True),dict(path=own+['display_initialized'],value=True),dict(path=own+['countup_requested'],value=False)]}
+        return dict(catalog=[flow],initial_world=dict(battle=dict(results=dict(countup_requested=False,countup_running=False,countup_complete=False,countup_skip=False,countup_seen=0))),actions={'battle.start_result_countup':dict(when=start,effects=[dict(op='set',path=own+['countup_requested'],value=True),dict(op='set',path=own+['countup_running'],value=True),dict(op='copy',path=own+['countup_seen'],value_path=list(clock_path))]),'battle.skip_result_countup':dict(when=dict(path=own+['countup_running'],value=True),effects=[dict(op='set',path=own+['countup_skip'],value=True)])})
 
     @staticmethod
     def result_awards(party_slots=range(3), enemy_slots=range(3,11)):
