@@ -14,18 +14,48 @@ public partial class ValidateNormalEncounter : Node
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); GetTree().CurrentScene = null;
         try
         {
-            string fixturePath = "", capture = "";
-            foreach (string arg in OS.GetCmdlineUserArgs()) { if (arg.StartsWith("--fixture=")) fixturePath = arg[10..]; if (arg.StartsWith("--capture=")) capture = arg[10..]; }
+            string fixturePath = "", capture = ""; bool profile = false;
+            foreach (string arg in OS.GetCmdlineUserArgs()) { if (arg.StartsWith("--fixture=")) fixturePath = arg[10..]; if (arg.StartsWith("--capture=")) capture = arg[10..]; if (arg == "--profile") profile = true; }
             using var fixture = Json.ParseString(Godot.FileAccess.GetFileAsString(fixturePath)).AsGodotDictionary();
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); string folder = Path.GetDirectoryName(fixturePath)!;
+            bool resume = fixture.ContainsKey("resume_assets_root");
+            if (resume) { assets.RootPath = fixture["resume_assets_root"].AsString().TrimEnd('/') + "/"; assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure); }
             foreach (var record in fixture["assets"].AsGodotDictionary()) assets.ResolvedAssets[record.Key] = Path.Combine(folder, record.Value.AsGodotDictionary()["file"].AsString());
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false); loop.BackgroundEvents = false; loop.Paused = true;
-            loop.FieldId = 15; loop.FieldEntry = 0; loop.State = new() { ["world"] = new GDictionary { ["party"] = fixture["party"].AsGodotArray().Duplicate(true), ["vars"] = new GDictionary { ["0"] = 0 } } };
-            foreach (var entry in fixture.GetValueOrDefault("campaign", new GDictionary()).AsGodotDictionary()) loop.State["world"].AsGodotDictionary()[entry.Key] = entry.Value;
-            loop.StartBattle(new() { ["asset"] = fixture["battle"], ["return_field"] = 15, ["entry"] = 0 });
             var scenes = GetNode<SceneManager>("/root/SceneManager");
+            FieldView? retained = null; Wol.Engine.Events.WorldEventRuntime? retainedRuntime = null; Vector3 retainedPosition = default, retainedEye = default; int retainedTick = 0;
+            loop.FieldId = 15; loop.FieldEntry = 0; loop.State = new() { ["world"] = new GDictionary { ["party"] = fixture["party"].AsGodotArray().Duplicate(true), ["vars"] = new GDictionary { ["0"] = resume ? 9 : 0 } } };
+            foreach (var entry in fixture.GetValueOrDefault("campaign", new GDictionary()).AsGodotDictionary()) loop.State["world"].AsGodotDictionary()[entry.Key] = entry.Value;
+            if (resume)
+            {
+                using var parent = Json.ParseString(Godot.FileAccess.GetFileAsString(fixture["resume_program"].AsString())).AsGodotDictionary();
+                using var flow = fixture["resume_handoff"].AsGodotDictionary().Duplicate(true);
+                flow["when"] = new GDictionary { ["path"] = new GArray { "test_encounter_requested" }, ["value"] = true };
+                flow["on_end"] = new GArray { new GDictionary { ["op"] = "set", ["path"] = new GArray { "test_encounter_completed" }, ["value"] = true } };
+                parent["catalog"].AsGodotArray().Add(flow); using var parentWorld = parent["world"].AsGodotDictionary();
+                parentWorld["test_encounter_requested"] = false; parentWorld["test_encounter_completed"] = false;
+                parent["actions"].AsGodotDictionary()["test.encounter"] = new GDictionary { ["effects"] = new GArray { new GDictionary { ["op"] = "set", ["path"] = new GArray { "test_encounter_requested" }, ["value"] = true } } };
+                string parentPath = Path.Combine(folder, "resume-source.json"); System.IO.File.WriteAllText(parentPath, Json.Stringify(parent)); assets.ResolvedAssets["field.15.events.9"] = parentPath;
+                loop.ChangeField(15, 0);
+                for (int tick = 0; tick < 900; tick++)
+                {
+                    if (IsInstanceValid(loop.FieldView)) { loop.FieldView!.Field.SetPhysicsProcess(false); loop.FieldView.Field.AdvanceDialogue(); }
+                    loop._PhysicsProcess(1d / 30); if (IsInstanceValid(loop.FieldView) && !loop.Paused && !GetTree().Paused) loop.FieldView!.Field._PhysicsProcess(1d / 30);
+                    if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    if (tick > 180 && IsInstanceValid(loop.FieldView) && !loop.Paused && !GetTree().Paused && loop.FieldView!.Field.ControlEnabled) break;
+                }
+                retained = loop.FieldView ?? throw new InvalidOperationException("Original mountain field did not load."); retainedRuntime = loop.Runtime!;
+                if (!retained.Field.ControlEnabled) throw new InvalidOperationException("Original mountain field did not become playable.");
+                retainedPosition = retained.Field.Actors[retained.Field.PlayerId].Position; retainedEye = retained.Field.CameraEye; retainedTick = retained.Field.ActorPresentationTick;
+                using var start = retainedRuntime.Dispatch(loop.State, "test.encounter"); if (!start["ok"].AsBool()) throw new InvalidOperationException(start["error"].AsString()); loop.State = retainedRuntime.CurrentState!; loop.PresentCommands();
+            }
+            else loop.StartBattle(new() { ["asset"] = fixture["battle"], ["return_field"] = 15, ["entry"] = 0 });
             for (int frame = 0; frame < 1000 && (loop.FieldView == null || loop.Paused || scenes.IsTransitioning || GetTree().Paused); frame++) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); }
             var view = loop.FieldView ?? throw new InvalidOperationException("Installed encounter did not load."); view.Field.SetPhysicsProcess(false);
+            if (resume && (view == retained || retained!.IsInsideTree() || retainedRuntime!.CurrentState!["world"].AsGodotDictionary().ContainsKey("actors") || retainedRuntime.CurrentState["world"].AsGodotDictionary().ContainsKey("party"))) throw new InvalidOperationException("Encounter did not suspend the field and transfer entity ownership.");
+            if (profile) { loop.Runtime!.Diagnostics = new() { ["enabled"] = true }; loop.Runtime.TransitionCounts = new(); }
+            long battleStarted = (long)Time.GetTicksUsec(), battleAllocated = GC.GetAllocatedBytesForCurrentThread();
             using var entered = loop.State["world"].AsGodotDictionary();
             for (int slot = 0; slot < 3; slot++)
             {
@@ -89,6 +119,11 @@ public partial class ValidateNormalEncounter : Node
                 if (ticks % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
             if (!won) throw new InvalidOperationException("Installed encounter did not reach victory in " + ticks + " source ticks: " + Json.Stringify(loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["action_queue"]));
+            if (profile)
+            {
+                GD.Print($"XENO_NORMAL_ENCOUNTER_TIMING ticks={ticks} elapsed_ms={((long)Time.GetTicksUsec() - battleStarted) / 1000d:F3} managed_bytes_per_tick={(GC.GetAllocatedBytesForCurrentThread() - battleAllocated) / Math.Max(1, ticks)} diagnostics={Json.Stringify(loop.Runtime!.Diagnostics)}");
+                foreach (var entry in System.Linq.Enumerable.Take(System.Linq.Enumerable.OrderByDescending(loop.Runtime.TransitionCounts!, pair => pair.Value), 12)) GD.Print($"XENO_BATTLE_FLOW_PROFILE event={entry.Key} transitions={entry.Value}");
+            }
             var pages = new System.Collections.Generic.HashSet<string>(); bool returned = false, skippedCount = false; int resultFrames = 0;
             var progressionBefore = new System.Collections.Generic.Dictionary<string, (long Physical, long Ether, int Level)>();
             for (; resultFrames < 1200; resultFrames++)
@@ -192,6 +227,23 @@ public partial class ValidateNormalEncounter : Node
             using var results = loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["results"].AsGodotDictionary();
             if (!results["ready"].AsBool() || !results["levels_applied"].AsBool() || !results["unlocks_applied"].AsBool() || !results["ap_levels_applied"].AsBool() || !results["drops_ready"].AsBool() || !results["delivered"].AsBool() || !results["finalized"].AsBool() || !results["notices_ready"].AsBool() || results["exp"].AsInt32() <= 0) throw new InvalidOperationException("Installed Result rules did not process the completed encounter.");
             GD.Print($"XENO_NORMAL_ENCOUNTER_PASS ticks={ticks} enemy_turns={enemyTurns} original_stats=1 native_ai=1 native_turns=1 keyboard=1 prepared_enemy_damage=1 hp_changed={damaged} death_barrier=1 victory=1 installed_assets=1 entity_identity=1 live_roster=1 native_results=1");
+            if (resume)
+            {
+                using var battleWorld = loop.State["world"].AsGodotDictionary();
+                var campaign = new GDictionary(); foreach (string key in new[] { "actors", "character_stats", "party", "gold", "inventory", "inventory_slots", "random_seed" }) campaign[key] = battleWorld[key];
+                campaign = campaign.Duplicate(true);
+                loop.PresentCommands();
+                for (int frame = 0; frame < 300 && (loop.FieldView != retained || loop.Paused || scenes.IsTransitioning); frame++) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); }
+                if (loop.FieldView != retained || loop.Runtime != retainedRuntime || !retained!.IsInsideTree() || IsInstanceValid(view) || loop.BattleRequest.Count != 0 || loop.SceneTickHz != 30) throw new InvalidOperationException("Encounter did not resume its original field/runtime/clock.");
+                if (!retained.Field.Actors[retained.Field.PlayerId].Position.IsEqualApprox(retainedPosition) || !retained.Field.CameraEye.IsEqualApprox(retainedEye) || retained.Field.ActorPresentationTick != retainedTick) throw new InvalidOperationException("Retained field moved during the encounter.");
+                for (int tick = 0; tick < 8; tick++) { loop._PhysicsProcess(1d / 30); retained.Field._PhysicsProcess(1d / 30); }
+                if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                using var returnedWorld = loop.State["world"].AsGodotDictionary();
+                foreach (var entry in campaign) if (!new GArray { returnedWorld[entry.Key] }.RecursiveEqual(new GArray { entry.Value })) throw new InvalidOperationException("Campaign state changed during encounter return: " + entry.Key);
+                if (!returnedWorld["test_encounter_completed"].AsBool() || returnedWorld["battle_transition"].AsGodotDictionary()["pending"].AsBool() || returnedWorld["vars"].AsGodotDictionary()["1024"].AsInt32() != 77 || !retained.Field.Camera.Current || !retained.Field.ControlEnabled) throw new InvalidOperationException("Source field continuation or player control did not resume.");
+                GD.Print("XENO_NORMAL_ENCOUNTER_RETURN_PASS original_field=1 original_runtime=1 camera=1 position=1 clocks=1 canonical_campaign=1 native_continuation=1 playable=1");
+                view = retained;
+            }
             GetTree().CurrentScene = null; await scenes.RetireRenderedNode(view); GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }

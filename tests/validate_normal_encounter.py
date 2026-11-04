@@ -3,7 +3,8 @@
 No damage, stats, playback receipts or outcome acknowledgements are supplied
 by this fixture. The driver uses the original Defend/Attack menu through input.
 Victory then advances the native Result sequence through keyboard input.
-Remaining commands and actual retained-field return are separate boundaries.
+Use --resume-assets-root to test a real mountain field/encounter round trip.
+Remaining combat commands are separate boundaries.
 """
 import argparse
 import hashlib
@@ -11,12 +12,14 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import struct
 import sys
 import tempfile
 import time
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.battle_assets import BattleAssetImporter
 from asset_pipeline.xenogears_disc import XenogearsDisc
+from asset_pipeline.field_events import FieldEventCompiler, compile_disc_field
 
 
 def main():
@@ -28,6 +31,8 @@ def main():
     parser.add_argument('--output',type=Path)
     parser.add_argument('--install-only',action='store_true')
     parser.add_argument('--near-level-up',action='store_true',help='Start from a legitimate campaign one EXP short of the next levels.')
+    parser.add_argument('--profile', action='store_true', help='Report battle adapter and event CPU/allocation counters.')
+    parser.add_argument('--resume-assets-root', type=Path, help='Owned installation containing Mountain Path field assets; verify the real field return.')
     parser.add_argument('--reuse',action='store_true',help='Use the already installed package in --output.')
     args=parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='xeno-normal-encounter-') as temporary,XenogearsDisc(args.disc) as disc:
@@ -53,14 +58,26 @@ def main():
                     actors[character][track+'_exp']+=actors[character][track+'_exp_remaining']-1
                     actors[character][track+'_exp_remaining']=1
             campaign=dict(actors=actors)
-        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,battle=args.battle,party=list(party),campaign=campaign,near_level_up=args.near_level_up)))
+        resume={}
+        if args.resume_assets_root:
+            header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1)
+            # The source opcode's normal awaited handoff and following local
+            # variable write verify that its original invocation resumes.
+            handoff=FieldEventCompiler(bytes(header)+bytes([0x71,args.battle,0x80])+bytes.fromhex('fe7f 3500044d0040 00'),field=2).compile()
+            resume=dict(resume_assets_root=str(args.resume_assets_root.resolve()),resume_handoff=handoff['flow'])
+        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,battle=args.battle,party=list(party),campaign=campaign,near_level_up=args.near_level_up,**resume)))
         print(f'XENO_NORMAL_PACKAGE_INSTALL_PASS assets={len(assets)} flows={len(program["catalog"])} bytes={sum((folder/record["file"]).stat().st_size for record in assets.values())} seconds={time.monotonic()-start:.3f} original_assets=1 namespaced=1',flush=True)
         if args.install_only:return
         for party in rosters:
-            fixture=folder/('fixture-'+ '-'.join(map(str,party))+'.json');fixture.write_text(json.dumps(dict(assets=assets,battle=args.battle,party=list(party),campaign=campaign,near_level_up=args.near_level_up)))
+            if resume:
+                parent=folder/('resume-field-'+ '-'.join(map(str,party))+'.json')
+                parent.write_text(json.dumps(compile_disc_field(disc,15,initial_progress=9,party=list(party),reachable_only=True)))
+                resume['resume_program']=str(parent.resolve())
+            fixture=folder/('fixture-'+ '-'.join(map(str,party))+'.json');fixture.write_text(json.dumps(dict(assets=assets,battle=args.battle,party=list(party),campaign=campaign,near_level_up=args.near_level_up,**resume)))
             command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
             if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
             command+=['res://tests/validate_normal_encounter.tscn','--','--fixture='+str(fixture.resolve())]
+            if args.profile:command.append('--profile')
             if os.environ.get('XENO_CAPTURE'):command.append('--capture='+str(Path(os.environ['XENO_CAPTURE']).with_stem(Path(os.environ['XENO_CAPTURE']).stem+'-'+ '-'.join(map(str,party)))))
             result=subprocess.run(command,timeout=600)
             assert result.returncode==0,(party,result.returncode)

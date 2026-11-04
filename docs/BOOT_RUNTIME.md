@@ -1444,8 +1444,8 @@ The installed native Result coordinator now invokes these stages after victory.
 combat, rather than dispatching reward stages from the test. Gold commits once
 before the summary; ordered drops commit after each member's growth and learning
 pages. The field-return command follows dismissal of the final reward page.
-Actual retained-field encounter return, Result music/audio and defeat integration
-remain separate unfinished boundaries.
+The retained Mountain Path encounter return now passes the actual-combat check.
+Result music/audio and defeat integration remain separate unfinished boundaries.
 
 Fei/Citan Result progression now restores their primary and secondary unlock
 checks, derived ability words and level-50/60/70 bits. Attack proficiency is
@@ -1491,8 +1491,8 @@ routines. The window fill uses the original initial-state RGB 88/76/54 and ABR 2
 (subtract), verified at resident `0x8001BB74`. The explicit page stage closes the
 summary. The integration check exercises eight deliberate UI rows across all
 five categories without changing campaign rewards and checks their raster pixels.
-The automatic Result sequence now connects these panels and counters. Actual
-retained-field encounter return remains a pending integration boundary.
+The automatic Result sequence now connects these panels and counters. Its
+retained-field return is checked through an installed Mountain Path encounter.
 
 The native `battle.start_result_countup` / `battle.skip_result_countup` stages
 translate the central display update at `0x8008A818..0x8008A99C` and the finish
@@ -1545,4 +1545,23 @@ held input, two growth panels and two learning notices, silent results, exactly
 one currency award and one awaited return command. These fixtures isolate
 sequencing and do not substitute for the actual-combat and retained-field checks.
 The default campaign encounter gate remains in place while command coverage,
-actual normal-encounter returns, escape/defeat, audio and save/load are unfinished.
+escape/defeat, audio and save/load are unfinished.
+
+
+The normal encounter check can now run the full field/battle/field handoff:
+
+```sh
+.venv/bin/python tests/validate_normal_encounter.py --battle=3 --party=0 --near-level-up --resume-assets-root=/path/to/owned/installation
+```
+
+It initializes the original Mountain Path at progress 9, launches a translated
+returning battle opcode from that retained field, and plays original enemy and
+player turns through victory and keyboard-driven Result pages. The return must
+restore the same field node and event runtime, the frozen actor/camera position
+and source clock, active camera and player control. Full canonical actor,
+character-reference, party, gold, inventory, ordered inventory slots and RNG
+records must match the finalized battle state. The original awaited invocation
+must continue to its following instruction with the transition flag cleared.
+This is a controlled encounter trigger in the check; natural encounters remain
+unfinished. `--profile` prints combat CPU/allocation counters and the busiest
+native flows, separately from loading and field initialization.
