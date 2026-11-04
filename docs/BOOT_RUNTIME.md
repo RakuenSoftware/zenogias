@@ -632,8 +632,9 @@ routine separately from Fei's records. The readiness catalogue consumes explicit
 supply `readiness`, `readiness_ready`, `readiness_half`, and `stop_ticks` alongside
 normal statuses. Slow, speed-up, Stop, sleep, hold, empty slots and unavailable
 slots preserve their retail behavior, including byte-wrapped Stop durations and
-signed low-word readiness comparisons. The host still needs to request ticks
-and connect turn selection and action playback.
+signed low-word readiness comparisons. The native turn cycle connects these
+clock and selection requests; audiovisual action playback remains a separate
+acknowledged boundary.
 
 ```sh
 .venv/bin/python tests/validate_battle_readiness.py
@@ -654,6 +655,24 @@ It acknowledges `initialize_completed` and leaves time progression disabled.
 `active_slot` or `-1`, updating the cursor only after selection, and acknowledging
 `select_completed`. The lowest-countdown presentation-facing routine does not
 choose the gameplay turn.
+
+`BattleRulesCompiler.turn_cycle` connects initialization, source ticks, ordered
+selection, player AP/chain initialization, enemy decision requests and timer
+reload in native event flows. The installed catalogue starts with this cycle
+disabled; `battle.start` enables it. `battle.tick` publishes the current actor
+presentation tick, and `battle.turn_clock` requests one source update for each
+new tick while time progression is enabled. Display cadence does not drive it.
+
+The action host acknowledges `battle.cycle.turn_requested` by setting
+`turn_completed` after its movement, attacks, reactions and end-turn contexts
+finish. Until then, source timers remain stopped. A finished cycle publishes
+`victory` or `defeat`; it does not award rewards or resume the campaign itself.
+Normal encounters remain gated until their player controls and action host are
+connected. The test below supplies explicit fixture-only playback completion:
+
+```sh
+.venv/bin/python tests/validate_battle_turn_cycle.py /path/to/disc1.bin
+```
 The optional executable argument executes the complete original loader and its
 original random-range routine for comparison, alongside the battle overlay:
 

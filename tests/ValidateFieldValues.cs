@@ -50,6 +50,12 @@ public partial class ValidateFieldValues : Node
                     result = runtime.CompleteCommand(result["state"].AsGodotDictionary(), command["id"].AsString(), receipt.GetValueOrDefault("facts", new GDictionary()).AsGodotDictionary());
                     if (!result["ok"].AsBool()) throw new InvalidOperationException(result["error"].AsString());
                 }
+                foreach (var stepValue in test.GetValueOrDefault("dispatches", new Godot.Collections.Array()).AsGodotArray())
+                {
+                    using var step = stepValue.AsGodotDictionary();
+                    if (!result["ok"].AsBool()) throw new InvalidOperationException(test["name"].AsString() + ": " + result["error"].AsString());
+                    result = runtime.Dispatch(result["state"].AsGodotDictionary(), step["action"].AsString(), step.GetValueOrDefault("facts", new GDictionary()).AsGodotDictionary());
+                }
                 for (int tick = 0; result["ok"].AsBool() && tick < test.GetValueOrDefault("ticks", 0).AsInt32(); tick++) result = runtime.AdvanceTicks(result["state"].AsGodotDictionary(), 1);
                 long ticks = Stopwatch.GetTimestamp() - started; elapsedTicks += ticks; maximumTicks = Math.Max(maximumTicks, ticks);
                 if (!result["ok"].AsBool()) throw new InvalidOperationException(test["name"].AsString() + ": " + result["error"].AsString());
