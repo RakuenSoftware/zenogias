@@ -669,6 +669,23 @@ disabled; `battle.start` enables it. `battle.tick` publishes the current actor
 presentation tick, and `battle.turn_clock` requests one source update for each
 new tick while time progression is enabled. Display cadence does not drive it.
 
+`battle.enemy_turn.<slot>` snapshots the converted semantic plan, then waits
+for `battle.enemy_playback.plan_completed` to acknowledge `plan_requested`.
+That boundary lets the calculation leaf prepare the entire original queue,
+including its ordered HP/EP application, before audiovisual playback presents
+the results and changes poses. Each action increments
+`requested`; its playback leaf sets `completed` before the next action is
+published. The turn owner requests normal enemy programs and post-player-turn programs
+separately. Original script3 runs after a player turn for affected enemies with
+that entry; dead enemies require the source status34 bit0800 permission. It
+does not run merely because an enemy finished its own turn. Both program kinds
+pass through the same calculation/playback boundaries.
+The actor-clock delay leaf preserves paused actor time and a following-update
+boundary for zero delays. This delay sequencing follows the Noah port's
+`processBattleAnimation` logic; it is not yet a separate owned-routine timing
+comparison. The lifecycle test supplies the unfinished calculation/render leaves
+explicitly and also checks that changed source plans cannot alter a snapshot.
+
 The action host acknowledges `battle.cycle.turn_requested` by setting
 `turn_completed` after its movement, attacks, reactions and end-turn contexts
 finish. Until then, source timers remain stopped. A finished cycle publishes

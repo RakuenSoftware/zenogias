@@ -101,6 +101,7 @@ class BattleRulesCompiler:
                             dict(op='math',path=own+['remaining_ap'],operator='sub',bits=8,signed=False,value=cost),
                             dict(op='set',path=own+['attack_actor'],value=slot),
                             dict(op='copy',path=own+['attack_target'],scope='facts',value_path=['target'],rounding='floor',bits=8,signed=False),
+                            dict(op='set',path=own+['player_hit_mask'],value=1),dict(op='math',path=own+['player_hit_mask'],operator='shift_left',value_path=own+['attack_target'],bits=16,signed=False),
                             dict(op='add',path=own+['attack_request'],value=1),dict(op='set',path=own+['phase'],value='resolving'),
                         ])
         for timing in (cls.readiness(),cls.readiness_reload(),cls.readiness_initialize(),cls.turn_selection()):
@@ -108,8 +109,12 @@ class BattleRulesCompiler:
         program['catalog']+=damage['catalog']
         displays=cls.damage_displays();program['catalog']+=displays['catalog'];program['initial_world']['battle'].update(displays['initial_world']['battle']);program['initial_world'].setdefault('presentation',dict(actor_tick=0))
         if party:
-            cycle=cls.turn_cycle(range(len(party)),targets)
+            end_turn_slots=[flow['source']['slot'] for flow in program['catalog'] if flow['id'].startswith('battle.enemy.') and flow['source']['program']==3]
+            cycle=cls.turn_cycle(range(len(party)),targets,end_turn_slots=end_turn_slots)
             program['catalog']+=cycle['catalog'];program['initial_world']['battle'].update(cycle['initial_world']['battle']);program['actions'].update(cycle['actions'])
+            sequence=cls.enemy_turn_sequence(targets)
+            program['catalog']+=sequence['catalog'];program['initial_world']['battle'].update(sequence['initial_world']['battle'])
+
             program['actions']['battle.tick']=dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])])
             frame_updates=[];frame_guards=[]
             for slot in tuple(range(len(party)))+tuple(targets):
@@ -131,15 +136,16 @@ class BattleRulesCompiler:
         return program
 
     @staticmethod
-    def turn_cycle(party, enemies):
+    def turn_cycle(party, enemies, *, end_turn_slots=()):
         """Own normal encounter phases in native flows, independently of input.
 
-        Action playback acknowledges cycle.turn_requested through turn_completed.
-        Until that acknowledgement the source timers remain stopped. Victory
+        Player playback acknowledges cycle.turn_requested through turn_completed;
+        enemy playback acknowledges its sequence boundary. Until completion
+        the source timers remain stopped. Victory
         and defeat publish results; rewards and campaign return are separate.
         """
-        party=tuple(party);enemies=tuple(enemies)
-        if not party or any(slot not in range(3) for slot in party) or not enemies or any(slot not in range(3,11) for slot in enemies) or len(set(party+enemies))!=len(party+enemies):raise ValueError('Invalid normal battle turn roster.')
+        party=tuple(party);enemies=tuple(enemies);end_turn_slots=tuple(sorted(end_turn_slots))
+        if not party or any(slot not in range(3) for slot in party) or not enemies or any(slot not in range(3,11) for slot in enemies) or len(set(party+enemies))!=len(party+enemies) or not set(end_turn_slots)<=set(enemies):raise ValueError('Invalid normal battle turn roster.')
         own=['battle'];cycle=own+['cycle'];nodes={}
         nodes['initialize']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=own+['phase'],value='initializing'),dict(op='set',path=own+['time_enabled'],value=False),dict(op='add',path=own+['initialize_request'],value=1)],to='initialized')])
         nodes['initialized']=dict(transitions=[dict(automatic=True,when=dict(path=own+['initialize_completed'],value_path=own+['initialize_request']),to='party')])
@@ -153,15 +159,55 @@ class BattleRulesCompiler:
             actor=['battle_slots',str(slot)];name=f'turn.{slot}'
             live={'all':[dict(path=actor+['filled'],value=True),dict(path=actor+['hp'],op='gt',value=0)]}
             entry=[dict(op='set',path=own+['phase'],value='player' if slot<3 else 'enemy'),dict(op='set',path=cycle+['turn_slot'],value=slot),dict(op='add',path=cycle+['turn_requested'],value=1),dict(op='math',path=actor+['entity_flags'],operator='bit_and',value=254,bits=8,signed=False)]
-            if slot<3:entry += [dict(op='copy',path=own+['remaining_ap'],value_path=actor+['ap_per_turn']),dict(op='set',path=own+['chain'],value=0)]
-            else:entry += [dict(op='set',path=['battle_ai','ready_slot'],value=-1),dict(op='set',path=['battle_ai','turn_slot'],value=slot)]
+            if slot<3:entry += [dict(op='copy',path=own+['remaining_ap'],value_path=actor+['ap_per_turn']),dict(op='set',path=own+['chain'],value=0),dict(op='set',path=own+['player_hit_mask'],value=0)]
+            else:entry += [dict(op='set',path=['battle_ai','ready_slot'],value=-1),dict(op='set',path=['battle_ai','turn_slot'],value=slot),dict(op='set',path=own+['enemy_playback','expected_actor'],value=str(slot)),dict(op='set',path=own+['enemy_playback','expected_program'],value='turn'),dict(op='add',path=own+['enemy_playback','sequence_requested'],value=1)]
             nodes[name]=dict(transitions=[dict(automatic=True,when=live,effects=entry,to=name+'.active'),dict(automatic=True,effects=[dict(op='set',path=actor+['readiness_ready'],value=-1)],to='party')])
-            nodes[name+'.active']=dict(transitions=[dict(automatic=True,when=dict(path=cycle+['turn_completed'],value_path=cycle+['turn_requested']),to=name+'.finish')])
+            if slot>=3:
+                nodes[name+'.active']=dict(transitions=[dict(automatic=True,when=dict(path=own+['enemy_playback','sequence_completed'],value_path=own+['enemy_playback','sequence_requested']),effects=[dict(op='copy',path=cycle+['turn_completed'],value_path=cycle+['turn_requested'])],to=name+'.finish')])
+            else:
+                nodes[name+'.active']=dict(transitions=[dict(automatic=True,when=dict(path=cycle+['turn_completed'],value_path=cycle+['turn_requested']),to=name+f'.post.{end_turn_slots[0]}' if end_turn_slots else name+'.finish')])
+                for index,enemy in enumerate(end_turn_slots):
+                    post=name+f'.post.{enemy}';following=name+f'.post.{end_turn_slots[index+1]}' if index+1<len(end_turn_slots) else name+'.finish';queue=own+['enemy_playback'];target=['battle_slots',str(enemy)]
+                    eligible={'all':[dict(path=own+['player_hit_mask'],op='mask',value=1<<enemy),dict(path=target+['filled'],value=True),{'any':[dict(path=target+['hp'],op='gt',value=0),dict(path=target+['status34'],op='mask',value=0x800)]}]}
+                    request=[dict(op='set',path=own+['phase'],value='player_end'),dict(op='set',path=['battle_ai','ready_slot'],value=-1),dict(op='set',path=['battle_ai','ready_program'],value=''),dict(op='set',path=['battle_ai','end_turn_slot'],value=enemy),dict(op='set',path=queue+['expected_actor'],value=str(enemy)),dict(op='set',path=queue+['expected_program'],value='end_turn'),dict(op='add',path=queue+['sequence_requested'],value=1)]
+                    nodes[post]=dict(transitions=[dict(automatic=True,when=eligible,effects=request,to=post+'.wait'),dict(automatic=True,to=following)])
+                    nodes[post+'.wait']=dict(transitions=[dict(automatic=True,when=dict(path=queue+['sequence_completed'],value_path=queue+['sequence_requested']),to=following)])
             nodes[name+'.finish']=dict(transitions=[dict(automatic=True,when=live,effects=[dict(op='set',path=own+['reload_completed_slot'],value=-1),dict(op='set',path=own+['reload_slot'],value=slot)],to=name+'.reloaded'),dict(automatic=True,effects=[dict(op='set',path=actor+['readiness_ready'],value=-1)],to='party')])
             nodes[name+'.reloaded']=dict(transitions=[dict(automatic=True,when=dict(path=own+['reload_completed_slot'],value=slot),effects=[dict(op='copy',path=actor+['readiness'],value_path=own+['reload_value']),dict(op='copy',path=actor+['readiness_saved'],value_path=own+['reload_value']),dict(op='set',path=actor+['readiness_ready'],value=0)],to='party')])
         flow=dict(id='battle.turn_cycle',auto_start=True,entry='initialize',when=dict(path=cycle+['enabled'],value=True),nodes=nodes,journal_transitions=False)
         timer=dict(id='battle.turn_clock',auto_start=True,repeatable=True,journal_transitions=False,when={'all':[dict(path=cycle+['enabled'],value=True),dict(path=own+['time_enabled'],value=True),dict(path=['presentation','actor_tick'],op='gt',value_path=cycle+['frame_seen'])]},entry='tick',nodes={'tick':dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=cycle+['frame_seen'],value_path=['presentation','actor_tick']),dict(op='add',path=own+['time_request'],value=1)],end='complete')])})
-        return dict(catalog=[flow,timer],initial_world=dict(battle=dict(cycle=dict(enabled=False,turn_slot=-1,turn_requested=0,turn_completed=0,time_seen=0,frame_seen=0,result=''))),actions={'battle.start':dict(when=dict(path=cycle+['enabled'],value=False),effects=[dict(op='set',path=cycle+['enabled'],value=True)])})
+        return dict(catalog=[flow,timer],initial_world=dict(battle=dict(player_hit_mask=0,cycle=dict(enabled=False,turn_slot=-1,turn_requested=0,turn_completed=0,time_seen=0,frame_seen=0,result=''))),actions={'battle.start':dict(when=dict(path=cycle+['enabled'],value=False),effects=[dict(op='set',path=cycle+['enabled'],value=True)])})
+
+    @staticmethod
+    def enemy_turn_sequence(slots):
+        """Sequence converted semantic plans across native calculation/playback.
+
+        The calculation leaf acknowledges plan_requested only after preparing
+        the whole source queue, including ordered HP/EP application. The audiovisual
+        leaf acknowledges each action through completed. The turn owner
+        explicitly requests normal or post-player-turn enemy programs.
+        """
+        slots=tuple(slots)
+        if not slots or len(set(slots))!=len(slots) or any(slot not in range(3,11) for slot in slots):raise ValueError('Invalid enemy sequence roster.')
+        own=['battle','enemy_playback'];cycle=['battle','cycle'];catalog=[]
+        for slot in slots:
+            snapshot=[dict(op='copy',path=own+['actions'],value_path=['battle_ai','plan']),dict(op='copy',path=own+['length'],value_path=['battle_ai','plan_length']),dict(op='set',path=own+['index'],value=0),dict(op='add',path=own+['plan_requested'],value=1)]
+            nodes={
+                'plan':dict(transitions=[dict(automatic=True,effects=snapshot,to='calculated')]),
+                'calculated':dict(transitions=[dict(automatic=True,when=dict(path=own+['plan_completed'],value_path=own+['plan_requested']),to='next')]),
+                'next':dict(transitions=[dict(automatic=True,when=dict(path=own+['index'],op='gte',value_path=own+['length']),to='program_end'),dict(automatic=True,effects=[dict(op='copy',path=own+['action'],value_path=own+['actions'],index_path=own+['index']),dict(op='add',path=own+['requested'],value=1)],to='played')]),
+                'played':dict(transitions=[dict(automatic=True,when=dict(path=own+['completed'],value_path=own+['requested']),effects=[dict(op='add',path=own+['index'],value=1)],to='next')]),
+            }
+            nodes['program_end']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=own+['sequence_completed'],value_path=own+['running'])],end='complete')])
+            catalog.append(dict(id=f'battle.enemy_turn.{slot}',auto_start=True,repeatable=True,journal_transitions=False,entry='plan',when={'all':[dict(path=own+['expected_actor'],value=str(slot)),dict(path=own+['sequence_requested'],op='gt',value_path=own+['running']),dict(path=['battle_ai','ready_slot'],value=slot),dict(path=['battle_ai','ready_program'],value_path=own+['expected_program'])]},enter=[dict(op='copy',path=own+['running'],value_path=own+['sequence_requested']),dict(op='set',path=own+['actor'],value=str(slot)),dict(op='copy',path=own+['program'],value_path=own+['expected_program'])],nodes=nodes))
+        # Source processBattleAnimation arms the low-byte delay on entry, then
+        # returns for N updates. Even a zero delay reaches the next item on the
+        # following actor update. Preserve that N+1 boundary and actor pauses.
+        catalog.append(dict(id='battle.enemy_delay',auto_start=True,repeatable=True,journal_transitions=False,entry='arm',when={'all':[dict(path=own+['requested'],op='gt',value_path=own+['completed']),dict(path=own+['action','kind'],value='delay')]},nodes={
+            'arm':dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=own+['deadline'],value_path=['presentation','actor_tick']),dict(op='math',path=own+['deadline'],operator='add',value_path=own+['action','delay'],bits=32,signed=True),dict(op='math',path=own+['deadline'],operator='add',value=1,bits=32,signed=True)],to='wait')]),
+            'wait':dict(transitions=[dict(automatic=True,when=dict(path=['presentation','actor_tick'],op='gte',value_path=own+['deadline']),effects=[dict(op='copy',path=own+['completed'],value_path=own+['requested'])],end='complete')]),
+        }))
+        return dict(catalog=catalog,initial_world=dict(battle=dict(enemy_playback=dict(running=0,sequence_requested=0,sequence_completed=0,expected_actor='',expected_program='',actor='',program='',actions={},length=0,index=0,action={},plan_requested=0,plan_completed=0,requested=0,completed=0,deadline=0))))
 
     @staticmethod
     def damage_displays(clock_path=('presentation','actor_tick')):
