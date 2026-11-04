@@ -38,6 +38,7 @@ class BattleSpriteTests(unittest.TestCase):
         importer.disc=SimpleNamespace(dirs=[100]*61,file=read)
         def install(character,destination,identifier,animation_ids):return {'character.'+identifier:dict(file='fixture.json',sha256='fixture')}
         with tempfile.TemporaryDirectory() as folder,patch.object(CharacterAssetImporter,'install',install):
+            (Path(folder)/'fixture.json').write_text('{"animations":{}}')
             assets=importer.install_party_sprites(folder,[0,2,3],(0,1))
         self.assertEqual(loaded,[99,102,101])
         self.assertEqual(assets['character.battle-fei']['source']['file_number'],1)

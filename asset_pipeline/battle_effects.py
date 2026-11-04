@@ -83,7 +83,7 @@ class BattleEffectCompiler:
         self.roots.append(identifier)
         return root['request']
 
-    def on_foot_action(self,character,actor,target,attack,damage_type,*,reaction=False,movement=False,destination_path=None):
+    def on_foot_action(self,character,actor,target,attack,damage_type,*,reaction=False,movement=False,destination_path=None,profile=None):
         """Compile an on-foot attack, reaction, enemy death or travel pose.
 
         The serial actor pool must finish before another attack starts. This
@@ -104,6 +104,7 @@ class BattleEffectCompiler:
             self.sources[bank]=Rig.parts(raw)[0];self.sprites[bank]=CharacterAssetImporter(raw,motion_hz=60,view_axis='x')
         data=self.sources[bank];header=struct.unpack_from('<H',data,2+attack*2)[0]
         identifier=f'battle.{"movement" if movement else "reaction" if reaction else "playback"}.{actor}.{target}.{attack}.{damage_type}'
+        if profile is not None:identifier+=f'.character.{profile}'
         root=self.controller(identifier,bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(pool_group='reaction.'+actor if reaction else 'movement' if movement else 'attack',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,looping_travel=movement and attack==2,source_scale_path=self.geometry.get(actor,{}).get('source_scale_path'),voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,context=dict(target=target,origin=actor)))
         source_scale_path=self.geometry.get(actor,{}).get('source_scale_path')
         if source_scale_path:

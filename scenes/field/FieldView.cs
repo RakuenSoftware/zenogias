@@ -49,10 +49,21 @@ public partial class FieldView : Node3D, IScenePresentation
             }
             foreach (var value in Document.GetValueOrDefault("characters", new GArray()).AsGodotArray())
             {
-                var character = value.AsGodotDictionary(); string actor = character["id"].AsInt32().ToString(); var sprite = _assets.CharacterContent(character["asset"].AsString());
-                if (sprite.Count == 0) { _loop.FieldFailed("Missing installed battle character: " + character["asset"]); return; }
+                var character = value.AsGodotDictionary(); string actor = character["id"].AsInt32().ToString(); string asset;
+                if (character.ContainsKey("roster_slot"))
+                {
+                    using var members = _loop.FieldWorld.GetValueOrDefault("party", new GArray()).AsGodotArray(); int slot = character["roster_slot"].AsInt32();
+                    if (slot >= members.Count) { Field.PresentCommand(new() { ["type"] = "actor.visible", ["args"] = new GDictionary { ["actor"] = actor, ["visible"] = false } }); continue; }
+                    string member = members[slot].AsInt64().ToString(CultureInfo.InvariantCulture);
+                    using var library = character["assets"].AsGodotDictionary();
+                    if (!library.ContainsKey(member)) { _loop.FieldFailed("Missing installed character definition: " + member); return; }
+                    asset = library[member].AsString();
+                }
+                else asset = character["asset"].AsString();
+                var sprite = _assets.CharacterContent(asset);
+                if (sprite.Count == 0) { _loop.FieldFailed("Missing installed battle character: " + asset); return; }
                 var binding = Field.SetCharacter(actor, sprite["definition"].AsGodotDictionary(), sprite["images"].AsGodotDictionary());
-                if (binding != Error.Ok) { _loop.FieldFailed($"Cannot bind battle character {character["asset"]} to actor {actor}: {binding}"); return; }
+                if (binding != Error.Ok) { _loop.FieldFailed($"Cannot bind battle character {asset} to actor {actor}: {binding}"); return; }
                 Field.PresentCommand(new() { ["type"] = "actor.face", ["args"] = new GDictionary { ["actor"] = actor, ["radians"] = 0 } }); Field.PresentCommand(new() { ["type"] = "actor.animation", ["args"] = new GDictionary { ["actor"] = actor, ["animation"] = 1 } });
             }
             var effects = new GDictionary(); foreach (var value in Document.GetValueOrDefault("effect_actors", new GArray()).AsGodotArray())

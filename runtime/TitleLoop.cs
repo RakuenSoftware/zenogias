@@ -31,6 +31,7 @@ public partial class TitleLoop : Node
     public AcceptDialog? FailureDialog;
     public CanvasLayer? MovieOverlay;
     public double SceneTickAccumulator;
+    private static readonly GArray PersistentWorldRoots = new() { "actors", "character_stats", "party", "party_frame_mask", "available_party", "gold", "inventory", "mounted", "assigned_gears", "random_seed" };
     private XenogearsAssets _assets = null!;
     private SceneManager _scenes = null!;
     private (WorldEventRuntime Runtime, GDictionary State, GDictionary Presented, GArray Completions, FieldView View, int Field, int Entry, int Hz, double Accumulator, bool Prepared)? _suspendedField;
@@ -55,7 +56,10 @@ public partial class TitleLoop : Node
     }
     public void ChangeField(int id, int entry = 0)
     {
-        FieldWorld = State.GetValueOrDefault("world", new GDictionary()).AsGodotDictionary().Duplicate(true); FieldId = id; FieldEntry = entry; BattleRequest.Clear(); FieldView = null; PresentationPrepared = false; State = new(); Presented.Clear(); FieldCompletions.Clear(); Paused = true;
+        using var previousWorld = State.GetValueOrDefault("world", new GDictionary()).AsGodotDictionary();
+        FieldWorld = new() { ["vars"] = previousWorld.GetValueOrDefault("vars", new GDictionary()).AsGodotDictionary().Duplicate(true) };
+        string transfer = WorldRules.MoveRoots(previousWorld, FieldWorld, PersistentWorldRoots); if (transfer != "") { FieldFailed(transfer); return; }
+        FieldId = id; FieldEntry = entry; BattleRequest.Clear(); FieldView = null; PresentationPrepared = false; State = new(); Presented.Clear(); FieldCompletions.Clear(); Paused = true;
         _ = _scenes.ChangeScene("res://scenes/field/field.tscn", 0);
     }
     public void StartBattle(GDictionary request)
@@ -65,7 +69,10 @@ public partial class TitleLoop : Node
         string asset = $"battle.{FieldId}.{request["asset"].AsInt32()}";
         if (!_assets.ResolvedAssets.ContainsKey(asset)) { FieldFailed("Missing installed battle " + asset); return; }
         if (returning) _suspendedField = (Runtime!, State, Presented, FieldCompletions, FieldView!, FieldId, FieldEntry, SceneTickHz, SceneTickAccumulator, PresentationPrepared);
-        FieldWorld = State.GetValueOrDefault("world", new GDictionary()).AsGodotDictionary().Duplicate(true); BattleRequest = request.Duplicate(true); FieldView = null; PresentationPrepared = false; State = new(); Presented = new(); FieldCompletions = new(); FieldInteractions.Clear(); FieldInputEdges.Clear(); Paused = true;
+        using var previousWorld = State.GetValueOrDefault("world", new GDictionary()).AsGodotDictionary();
+        FieldWorld = new() { ["vars"] = previousWorld.GetValueOrDefault("vars", new GDictionary()).AsGodotDictionary().Duplicate(true) };
+        string transfer = WorldRules.MoveRoots(previousWorld, FieldWorld, PersistentWorldRoots); if (transfer != "") { FieldFailed(transfer); return; }
+        BattleRequest = request.Duplicate(true); FieldView = null; PresentationPrepared = false; State = new(); Presented = new(); FieldCompletions = new(); FieldInteractions.Clear(); FieldInputEdges.Clear(); Paused = true;
         _ = _scenes.ChangeScene("res://scenes/field/field.tscn", 0, returning ? SceneManager.SceneChangeMode.Suspend : SceneManager.SceneChangeMode.Replace);
     }
     public async Task FinishBattle()
@@ -76,8 +83,7 @@ public partial class TitleLoop : Node
             Paused = true;
             while (_scenes.IsTransitioning) await ToSignal(_scenes, SceneManager.SignalName.TransitionFinished);
             var results = State["world"].AsGodotDictionary(); var fieldWorld = saved.State["world"].AsGodotDictionary();
-            foreach (string name in new[] { "party", "party_frame_mask", "available_party", "gold", "character_stats", "inventory", "mounted", "assigned_gears" })
-                if (results.ContainsKey(name)) { var value = results[name]; fieldWorld[name] = value.VariantType == Variant.Type.Array ? value.AsGodotArray().Duplicate(true) : value.VariantType == Variant.Type.Dictionary ? value.AsGodotDictionary().Duplicate(true) : value; }
+            string transfer = WorldRules.MoveRoots(results, fieldWorld, PersistentWorldRoots); if (transfer != "") { FieldFailed(transfer); return; }
             foreach (var pair in results.GetValueOrDefault("vars", new GDictionary()).AsGodotDictionary()) if (int.Parse(pair.Key.AsString()) < 0x400) fieldWorld["vars"].AsGodotDictionary()[pair.Key] = pair.Value;
             string handoff = BattleRequest["handoff_id"].AsString(); Runtime = saved.Runtime; State = saved.State; Presented = saved.Presented; FieldCompletions = saved.Completions; FieldView = saved.View; FieldId = saved.Field; FieldEntry = saved.Entry; SceneTickHz = saved.Hz; SceneTickAccumulator = saved.Accumulator; PresentationPrepared = saved.Prepared;
             BattleRequest = new(); _suspendedField = null; FieldInteractions.Clear(); FieldInputEdges.Clear(); Audio.PresentationHz = SceneTickHz;
@@ -96,6 +102,7 @@ public partial class TitleLoop : Node
         var parsed = Json.ParseString(FileAccess.GetFileAsString(path));
         if (parsed.VariantType != Variant.Type.Dictionary || parsed.AsGodotDictionary().GetValueOrDefault("errors", new GArray()).AsGodotArray().Count > 0) { FieldFailed("The installed field event catalog is incomplete."); return; }
         var program = parsed.AsGodotDictionary(); var world = program["world"].AsGodotDictionary().Duplicate(true);
+        if (program.GetValueOrDefault("source", new GDictionary()).AsGodotDictionary().GetValueOrDefault("normal_encounter", false).AsBool() && !FieldWorld.ContainsKey("party")) { FieldFailed("Encounter has no live party roster."); return; }
         if (BattleRequest.Count > 0)
         {
             world["vars"] = FieldWorld.GetValueOrDefault("vars", new GDictionary()).AsGodotDictionary().Duplicate(true); if (!world.ContainsKey("input")) world["input"] = new GDictionary { ["buttons"] = 0 }; var entities = new GDictionary(); world["entities"] = entities;
@@ -103,13 +110,36 @@ public partial class TitleLoop : Node
             foreach (var character in view.Document.GetValueOrDefault("characters", new GArray()).AsGodotArray()) entities[character.AsGodotDictionary()["id"].AsInt32().ToString()] = new GDictionary { ["enabled"] = true };
             if (!program["actions"].AsGodotDictionary().ContainsKey("input.buttons")) program["actions"].AsGodotDictionary()["input.buttons"] = Json.ParseString("""{"effects":[{"op":"copy","path":["input","buttons"],"scope":"facts","value_path":["buttons"]}]}""");
         }
-        Runtime = new WorldEventRuntime(program["catalog"].AsGodotArray(), program["actions"].AsGodotDictionary(), new(), 6, program.GetValueOrDefault("configuration", new GDictionary()).AsGodotDictionary());
+        var configuration = program.GetValueOrDefault("configuration", new GDictionary()).AsGodotDictionary();
+        configuration["reference_roots"] = new GArray { new GArray { "actors", "character_stats", "battle_slots" } };
+        Runtime = new WorldEventRuntime(program["catalog"].AsGodotArray(), program["actions"].AsGodotDictionary(), new(), 3, configuration);
         var owner = Runtime;
         owner.ClockReady += () => { if (ReferenceEquals(Runtime, owner) && owner.ClockTask != null) _PhysicsProcess(0); };
         if (Runtime.Errors.Count > 0) { FieldFailed(string.Join("; ", Runtime.Errors)); return; }
         foreach (var pair in FieldWorld.GetValueOrDefault("vars", new GDictionary()).AsGodotDictionary()) if (int.Parse(pair.Key.AsString()) < 0x400) world["vars"].AsGodotDictionary()[pair.Key] = pair.Value;
-        if (FieldWorld.GetValueOrDefault("inventory").VariantType == Variant.Type.Dictionary && world.GetValueOrDefault("inventory").VariantType == Variant.Type.Dictionary) world["inventory"].AsGodotDictionary().Merge(FieldWorld["inventory"].AsGodotDictionary(), true);
-        foreach (string name in new[] { "party", "party_frame_mask", "available_party", "gold", "character_stats" }) if (FieldWorld.ContainsKey(name)) { var value = FieldWorld[name]; world[name] = value.VariantType == Variant.Type.Array ? value.AsGodotArray().Duplicate(true) : value.VariantType == Variant.Type.Dictionary ? value.AsGodotDictionary().Duplicate(true) : value; }
+        if (FieldWorld.GetValueOrDefault("inventory").VariantType == Variant.Type.Dictionary && world.GetValueOrDefault("inventory").VariantType == Variant.Type.Dictionary)
+        {
+            using var inventory = FieldWorld["inventory"].AsGodotDictionary();
+            foreach (var entry in world["inventory"].AsGodotDictionary()) if (!inventory.ContainsKey(entry.Key)) inventory[entry.Key] = entry.Value;
+        }
+        bool incomingEntities = FieldWorld.ContainsKey("actors"), incomingCharacters = FieldWorld.ContainsKey("character_stats");
+        string transfer = WorldRules.MoveRoots(FieldWorld, world, PersistentWorldRoots); if (transfer != "") { FieldFailed(transfer); return; }
+        if (!incomingEntities && incomingCharacters) world["actors"] = new GDictionary();
+        // Import legacy disc stat records into one entity registry. Existing
+        // live entities win over installed initial-value templates. Character
+        // and battle-slot paths are views of these records, never HP copies.
+        using var actorRegistry = world.GetValueOrDefault("actors", new GDictionary()).AsGodotDictionary();
+        using var characterRecords = world.GetValueOrDefault("character_stats", new GDictionary()).AsGodotDictionary();
+        foreach (var entry in characterRecords)
+        {
+            string id = entry.Key.AsString(); using var record = entry.Value.AsGodotDictionary();
+            if (!record.ContainsKey("$ref") && !actorRegistry.ContainsKey(id)) actorRegistry[id] = record;
+            if (record.ContainsKey("$ref") && !actorRegistry.ContainsKey(id)) { FieldFailed("Missing live entity record: " + id); return; }
+        }
+        world["actors"] = actorRegistry;
+        using var characterViews = new GDictionary();
+        foreach (var entry in characterRecords) characterViews[entry.Key] = new GDictionary { ["$ref"] = new GArray { "actors", entry.Key.AsString() } };
+        world["character_stats"] = characterViews;
         world["vars"].AsGodotDictionary()["2"] = FieldEntry;
         var initial = program.GetValueOrDefault("source", new GDictionary()).AsGodotDictionary().GetValueOrDefault("initial_progress");
         if (initial.VariantType != Variant.Type.Nil && initial.AsInt32() != world["vars"].AsGodotDictionary().GetValueOrDefault("0", 0).AsInt32()) { FieldFailed("The installed scene does not match the current story progress."); return; }
@@ -202,10 +232,10 @@ public partial class TitleLoop : Node
                     var extents = new GDictionary(); var scales = new GDictionary(); using var slots = positionWorld["battle_slots"].AsGodotDictionary();
                     foreach (var slot in slots.Keys)
                     {
-                        using var combatant = slots[slot].AsGodotDictionary(); if (!combatant["filled"].AsBool()) continue;
+                        using var combatant = WorldRules.At(positionWorld, new() { "battle_slots", slot.AsString() }).AsGodotDictionary();
                         string pose = slot.AsString(); Variant extent = combatant["frame_header_extent"];
-                        while (FieldView.Field.ActorAttachments.TryGetValue(pose, out var attachment)) pose = attachment["target"].AsString();
-                        if (FieldView.Field.Actors.TryGetValue(pose, out var body) && body.GetNodeOrNull<AnimatedSprite3D>("Sprite") is { } sprite && FieldView.Field.CharacterDefinitions.TryGetValue(pose, out var definition))
+                        while (combatant["filled"].AsBool() && FieldView.Field.ActorAttachments.TryGetValue(pose, out var attachment)) pose = attachment["target"].AsString();
+                        if (combatant["filled"].AsBool() && FieldView.Field.Actors.TryGetValue(pose, out var body) && body.GetNodeOrNull<AnimatedSprite3D>("Sprite") is { } sprite && FieldView.Field.CharacterDefinitions.TryGetValue(pose, out var definition))
                         {
                             using var animations = definition["animations"].AsGodotDictionary(); using var sequence = animations.GetValueOrDefault(sprite.Animation.ToString(), new GArray()).AsGodotArray();
                             if (sprite.Frame < sequence.Count)

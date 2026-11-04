@@ -821,9 +821,9 @@ The normal-battle rules package also imports the kernel's combat stats and AP
 per turn, enemy base records, hidden flags, and formation membership. A bounded
 probe runs the owned enemy loader with memory-copy/zero callbacks supplied and
 compares six encounter layouts (1,536 field assertions). This checks enemy
-record loading, rather than the complete battle initialization. Battle-entry
-actions copy current party stats through native events, preserving the encounter
-records. Basic attack-selection actions consume AP and use the original chain
+record loading, rather than the complete battle initialization. Battle entry
+now binds live membership to canonical entity references through native events;
+the low-level source fixtures still supply explicit initial formation data. Basic attack-selection actions consume AP and use the original chain
 table at retail address `0x800c34b4`; 48 valid selections and 15 rejected actions
 run through native transactions. Their phase remains gated from campaign entry
 until the combat host and presentation are connected. These checks do not make
@@ -1377,3 +1377,37 @@ both original character clips, input, return waypoints and the completion
 barrier; the logic check covers stock credit and rejected/stale commands.
 Normal campaign encounters, remaining menu commands, rewards and defeat/revival
 are still gated or unfinished.
+
+
+Normal encounter installation now produces one package per encounter. It
+contains reusable Fei/Citan definitions and three original party-slot layouts;
+character coverage and party capacity are independent. The live party chooses
+which entity occupies each slot and selects its native rules, drawings, travel,
+reaction and death programs. No party-order-specific package or title-menu
+selection exists. Missing character definitions are rejected on entry.
+
+The shared engine owns saveable entity references and transactional roster
+binding; see [entity roster API](../addons/wol_engine/docs/entity_rosters.md).
+Xeno keeps live records in `actors`. Its original `character_stats` paths and
+occupied battle slots reference those records. Changes through either path are
+changes to the same entity. Shared `WorldRules.MoveRoots` transfers the registry and membership
+without cloning them. Suspended fields do not retain another registry or party;
+returning moves ownership back without reconciling HP/EP copies. Formation and battle
+counters are explicit game-authored entry state. The shared API also supports
+six-member rosters and arbitrary stable IDs without participant-role branches.
+
+`tests/validate_normal_encounter.py` installs once and runs Fei, Citan,
+Fei/Citan and Citan/Fei through the same native encounter. It checks live slot
+identity, selected artwork, source stats, real enemy AI/HP changes, player input,
+death retirement and victory. Installed content hashes must remain unchanged
+through all roster choices. For an existing output, `--reuse` skips conversion.
+Run this on the isolated rendering display; `--party=2,0` selects one live roster.
+
+```sh
+.venv/bin/python tests/validate_normal_encounter.py disc1.bin --output .cache/live-roster-encounter
+.venv/bin/python tests/validate_normal_encounter.py disc1.bin --output .cache/live-roster-encounter --reuse
+```
+
+These candidate encounter packages remain separate from the default campaign
+installation while the remaining battle commands, rewards and defeat/revival
+boundaries are unfinished. This roster refactor does not mark that work complete.

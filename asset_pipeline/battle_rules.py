@@ -8,29 +8,31 @@ The game receives predicates and integer mutations, not a source-code VM.
 
 class BattleRulesCompiler:
     @classmethod
-    def from_disc(cls,disc,field,battle,*,party=()):
+    def from_disc(cls,disc,field,battle,*,party=(),character_library=(),party_capacity=3):
         """Link converted encounter decisions and implemented damage rules.
 
-        The package seeds the on-foot roster and formation records; the host
-        supplies current campaign stats. Native flows own turn progression,
+        The package imports character definitions and formation records. Entry
+        binds live membership to the canonical entity records. Native flows own turn progression,
         calculation, AP input and the action queue. Campaign installation
         remains gated until the menu, death/reward and encounter boundaries
         are connected to the installed playback library.
         """
+        from copy import deepcopy
         import hashlib
         import struct
         from .battle_assets import BattleAssetImporter
         from .rig_assets import RigAssetImporter
         from .xenogears_disc import unpack
+        if character_library:
+            if not isinstance(party_capacity,int) or not 1<=party_capacity<=3:raise ValueError('Invalid Xenogears party slot capacity.')
+            party=tuple(character_library[:party_capacity])
+        party_slots=tuple(range(party_capacity if character_library else len(party)))
         importer=BattleAssetImporter(disc,field,battle)
         program=importer.enemy_decisions()
         if party:
             program['initial_world'].update(importer.battle_state(party))
-            stat_fields=list(disc.CHARACTER_STATS.items())+[('ap_per_turn',(None,'B'))]
-            entry=[dict(op='copy',path=['battle_slots',str(slot),name],value_path=['character_stats',str(character),name],rounding='floor',bits=8 if encoding=='B' else 16,signed=False)
-                   for slot,character in enumerate(party) for name,(_offset,encoding) in stat_fields]
-            entry.extend(dict(op='copy',path=['battle_slots',str(slot),'commands_default'],value_path=['battle_slots',str(slot),'commands_enabled']) for slot in range(len(party)))
-            program['actions']={'battle.enter':dict(effects=entry)}
+            program['actions']={}
+
         damage=cls.damage_application()
         program['initial_world'].update(damage['initial_world'])
         program['initial_world']['battle'].update(attack_request=0,attack_completed=0,calculation_completed=0,attack_actor=-1,attack_target=-1,attack_id=-1,player_request=0,player_started=0,player_finished=0,formation_committed=False,selected_target=-1)
@@ -56,20 +58,36 @@ class BattleRulesCompiler:
             raise ValueError('Only Fei and Citan basic player attacks are verified for this battle linker.')
         player_hashes={}
         targets=sorted({flow['source']['slot'] for flow in program['catalog'] if flow['id'].startswith('battle.enemy.')})
-        for actor,character in enumerate(party):
-            player_data=unpack(banks[4+character])
-            if len(player_data)<7*40:raise ValueError('Truncated basic player attack records.')
-            player_hashes[str(character)]=hashlib.sha256(player_data).hexdigest()
-            # Source perApTable selects the first seven basic records. Later
-            # learned deathblows and special commands are not imported as basics.
+        if character_library and tuple(character_library)!=(0,2):
+            raise ValueError('Only the verified Fei/Citan character library is currently available.')
+        for actor in party_slots:
+            character=party[actor] if actor<len(party) else character_library[0]
+            profiles={}
+            for member in character_library or tuple(dict.fromkeys(party)):
+                player_data=unpack(banks[4+member])
+                if len(player_data)<7*40:raise ValueError('Truncated basic player attack records.')
+                profiles[member]=player_data;player_hashes[str(member)]=hashlib.sha256(player_data).hexdigest()
+            # One encounter contains character programs, not installed party
+            # combinations. The live bound entity selects its own native rules.
             for attack_id in range(7):
-                record=player_data[attack_id*40:(attack_id+1)*40]
                 for target in targets:
-                    flow=cls.physical(record,actor,target,attack_id)
-                    flow['when']['all'][0]['value_path']=['battle','calculation_completed']
-                    flow['on_end']=[dict(op='copy',path=['battle','calculation_completed'],value_path=['battle','attack_request'])]
-                    program['catalog'] += [flow,cls.post_attack(record,actor,target,attack_id)]
-                physicals.append(dict(actor=actor,attack=attack_id,character=character))
+                    for compiler in (cls.physical,cls.post_attack):
+                        variants={member:compiler(data[attack_id*40:(attack_id+1)*40],actor,target,attack_id) for member,data in profiles.items()}
+                        flow=deepcopy(next(iter(variants.values())))
+                        if len(variants)>1:
+                            flow['entry']='character';flow['nodes']={'character':dict(transitions=[dict(automatic=True,when=dict(path=['battle_slots',str(actor),'character'],value=member),to=f'character.{member}.'+variant['entry']) for member,variant in variants.items()])}
+                            for member,variant in variants.items():
+                                for key,node in variant['nodes'].items():
+                                    copied=deepcopy(node)
+                                    for edge in copied['transitions']:
+                                        if 'to' in edge:edge['to']=f'character.{member}.'+edge['to']
+                                    flow['nodes'][f'character.{member}.'+key]=copied
+                            flow['source']['character_library']=list(profiles)
+                        if compiler==cls.physical:
+                            flow['when']['all'][0]['value_path']=['battle','calculation_completed']
+                            flow['on_end']=[dict(op='copy',path=['battle','calculation_completed'],value_path=['battle','attack_request'])]
+                        program['catalog'].append(flow)
+                physicals += [dict(actor=actor,attack=attack_id,character=member) for member in profiles]
         if drains or physicals:
             overlay=unpack(disc.file(disc.dirs[1]+14))
             digest=hashlib.sha256(overlay).hexdigest()
@@ -80,7 +98,7 @@ class BattleRulesCompiler:
                 # the next one-based attack. Keep the table from this disc.
                 chain=struct.unpack_from('<24B',overlay,0x800c34b4-0x8006faf0)
                 program['initial_world']['battle'].update(phase='loading',remaining_ap=0,chain=0,attack_chain_table={str(cost):list(chain[cost-1::3]) for cost in (1,2,3)})
-                for slot in range(len(party)):
+                for slot in party_slots:
                     own=['battle'];actor=['battle_slots',str(slot)]
                     # Retail characterPerformDefendAction (8009aa44) sets
                     # entity flag1. Its lifetime ends at this actor's next
@@ -157,11 +175,11 @@ class BattleRulesCompiler:
         displays=cls.damage_displays();program['catalog']+=displays['catalog'];program['initial_world']['battle'].update(displays['initial_world']['battle']);program['initial_world'].setdefault('presentation',dict(actor_tick=0))
         if party:
             end_turn_slots=[flow['source']['slot'] for flow in program['catalog'] if flow['id'].startswith('battle.enemy.') and flow['source']['program']==3]
-            cycle=cls.turn_cycle(range(len(party)),targets,end_turn_slots=end_turn_slots)
+            cycle=cls.turn_cycle(party_slots,targets,end_turn_slots=end_turn_slots)
             program['catalog']+=cycle['catalog'];program['initial_world']['battle'].update(cycle['initial_world']['battle']);program['actions'].update(cycle['actions'])
-            sequence=cls.action_sequence(targets,player_slots=range(len(party)))
+            sequence=cls.action_sequence(targets,player_slots=party_slots)
             program['catalog']+=sequence['catalog'];program['initial_world']['battle'].update(sequence['initial_world']['battle'])
-            calculation=cls.action_plan_calculation(program['catalog'],targets,range(len(party)))
+            calculation=cls.action_plan_calculation(program['catalog'],targets,party_slots)
             for flow in program['catalog']:
                 if flow['id'].startswith(('battle.rules.physical.','battle.rules.drain.','battle.rules.post.')) or flow['id']=='battle.rules.apply_damage':flow['when']={'all':[flow['when'],dict(path=['battle','inline_calculation'],value=False)]}
             program['catalog']+=calculation['catalog'];program['initial_world']['battle'].update(calculation['initial_world']['battle']);program['configuration']['transition_budget']=32768
@@ -169,7 +187,7 @@ class BattleRulesCompiler:
 
             program['actions']['battle.tick']=dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])])
             frame_updates=[];frame_guards=[]
-            for slot in tuple(range(len(party)))+tuple(targets):
+            for slot in tuple(party_slots)+tuple(targets):
                 actor=['battle_slots',str(slot)];raw=['frame_extents',str(slot)]
                 frame_guards += [dict(scope='facts',path=raw,op='gte',value=0),dict(scope='facts',path=raw,op='lte',value=255)]
                 frame_updates += [dict(op='copy',path=actor+['frame_header_extent'],scope='facts',value_path=raw,rounding='floor',bits=8,signed=False),dict(op='copy',path=actor+['frame_extent_scale'],value_path=actor+['source_scale']),dict(op='copy',path=actor+['frame_extent'],value_path=actor+['frame_header_extent']),dict(op='math',path=actor+['frame_extent'],operator='mul',value_path=actor+['frame_extent_scale'],bits=32,signed=True),dict(op='math',path=actor+['frame_extent'],operator='div',value=4096,bits=16,signed=False)]
@@ -182,11 +200,11 @@ class BattleRulesCompiler:
                 else:tick_updates.append(operation)
             program['actions']['battle.tick']['effects']+=tick_updates
             program['actions']['battle.tick']['when']={'all':frame_guards+scale_guards}
-            targeting=cls.target_priority(program['actions'],range(len(party)),targets)
+            targeting=cls.target_priority(program['actions'],party_slots,targets)
             program['catalog']+=targeting['catalog'];program['initial_world']['battle'].update(targeting['initial_world']['battle']);program['actions'].update(targeting['actions'])
             templates=[list(overlay[pointer-0x8006faf0:pointer-0x8006faf0+8]) for pointer in struct.unpack_from('<19I',overlay,0x800c20f0-0x8006faf0)]
             loadouts={str(index):templates[index]+templates[16][:4]+templates[17][:4]+[255]*12 for index in range(16)}
-            controls=cls.player_attack_input(program['actions'],range(len(party)),targets,loadouts)
+            controls=cls.player_attack_input(program['actions'],party_slots,targets,loadouts)
             program['catalog']+=controls['catalog'];program['initial_world']['battle'].update(controls['initial_world']['battle']);program['initial_world']['input']=controls['initial_world']['input'];program['actions'].update(controls['actions'])
 
             # HP changes during queue preparation. Death presentation must not
@@ -194,7 +212,7 @@ class BattleRulesCompiler:
             # queued return home. Collect the whole batch before waiting,
             # so simultaneous deaths
             # retain their independent source sprite programs.
-            death_slots=tuple(range(len(party)))+tuple(targets)
+            death_slots=tuple(party_slots)+tuple(targets)
             death=['battle','deaths'];death_nodes={};new_deaths=[]
             program['initial_world']['battle']['deaths']=dict(requested=0,completed=0,slots={str(slot):dict(requested=0,completed=0,running=0,scheduled=False) for slot in death_slots})
             program['initial_world']['presentation'].setdefault('effects_active',0)
@@ -208,6 +226,44 @@ class BattleRulesCompiler:
             program['catalog'].append(dict(id='battle.deaths',auto_start=True,repeatable=True,journal_transitions=False,entry='collect.0',when={'all':[{'any':new_deaths},{'any':[dict(path=['battle','action_queue','sequence_completed'],value_path=['battle','action_queue','sequence_requested']),dict(path=['battle','action_queue','action','kind'],value='return')]},dict(path=['presentation','effects_active'],value=0)]},enter=[dict(op='add',path=death+['requested'],value=1)],nodes=death_nodes))
 
 
+        if party_slots:
+            actor_state=program['initial_world']['battle_slots']
+            counts={}
+            for slot in party_slots:
+                row=importer.configuration[4+slot]&127
+                if row>=4:raise ValueError('Invalid authored party slot layout.')
+                member=counts.get(row,0);counts[row]=member+1
+                actor_state[str(slot)].update(row=row,member=member,home=deepcopy(program['initial_world']['battle_layout']['positions'][str(row)][member]))
+            states=[]
+            for slot in party_slots:
+                state={key:deepcopy(value) for key,value in actor_state[str(slot)].items() if key not in disc.CHARACTER_STATS and key not in ('ap_per_turn','character')}
+                state.update(filled=True,commands_default=0);states.append(state)
+            entry=[dict(op='bind_roster',path=['battle_slots'],roster_path=['party'],records_path=['actors'],capacity=len(party_slots),empty=deepcopy(actor_state['11']),member_field='character',slot_state=states)]
+            for slot in party_slots:
+                # The initializer runs only for the live roster prefix.
+                key=f'actor.{slot}';following=f'actor.{slot+1}' if slot+1<len(party_slots) else 'ready'
+                nodes=program.setdefault('_party_entry_nodes',{});nodes[key]=dict(transitions=[])
+                for row in range(4):
+                    formation=['battle_formations',str(row)]
+                    guard={'all':[dict(path=['battle_slots',str(slot),'filled'],value=True),dict(path=['battle_slots',str(slot),'row'],value=row)]}
+                    nodes[key]['transitions'].append(dict(automatic=True,when=guard,effects=[dict(op='copy',path=['battle_slots',str(slot),'commands_default'],value_path=['battle_slots',str(slot),'commands_enabled']),dict(op='add',path=formation+['count'],value=1),dict(op='math',path=formation+['member_mask'],operator='bit_or',value=1<<states[slot]['member'],bits=8,signed=False)],to=following))
+                nodes[key]['transitions'].append(dict(automatic=True,to=following))
+            for slot in targets:
+                identifier=f'enemy.{field}.{battle}.{slot}'
+                entry += [dict(op='set',path=['actors',identifier],value=deepcopy(actor_state[str(slot)])),dict(op='bind',path=['battle_slots',str(slot)],value_path=['actors',identifier])]
+            entry += [dict(op='set',path=['battle_formations',str(row)],value=dict(count=0,member_mask=0)) for row in range(4)]
+            supported=list(character_library or tuple(dict.fromkeys(party)))
+            membership=[dict(path=['party','0'],op='exists',value=True)]
+            membership += [{'any':[dict(path=['party',str(slot)],op='exists',value=False),dict(path=['party',str(slot)],op='in',value=supported)]} for slot in party_slots]
+            program['actions']['battle.enter']=dict(when={'all':membership},effects=entry+[dict(op='set',path=['battle','party_entered'],value=True)])
+            records=deepcopy(program['initial_world']['character_stats'])
+            program['initial_world'].update(party=[] if character_library else list(party),actors=records)
+            program['initial_world']['character_stats']={key:{'$ref':['actors',key]} for key in records}
+            program['configuration']['reference_roots']=[['actors','character_stats','battle_slots']]
+            program['initial_world']['battle']['party_entered']=False
+            nodes=program.pop('_party_entry_nodes');nodes['ready']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=['battle','cycle','enabled'],value=True)],end='complete')])
+            program['catalog'].append(dict(id='battle.party_entry',auto_start=True,when=dict(path=['battle','party_entered'],value=True),entry='actor.0',nodes=nodes))
+            program['source']['character_library']=list(character_library or tuple(dict.fromkeys(party)))
         program['source'].update(attack_data_sha256=hashlib.sha256(data).hexdigest(),drain_attacks=drains,physical_attacks=physicals,player_attack_data_sha256=player_hashes,pending_damage_kinds=sorted(pending),pending_post_attack_rules=False,pending_reaction_and_end_turn_host=True)
         return program
 

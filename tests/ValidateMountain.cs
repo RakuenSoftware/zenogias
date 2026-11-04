@@ -2,6 +2,7 @@ using Godot;
 using System;
 using System.Collections.Generic;
 using Wol.Engine;
+using Wol.Engine.Events;
 using GDictionary = Godot.Collections.Dictionary;
 
 namespace Xeno.Tests;
@@ -178,7 +179,7 @@ public partial class ValidateMountain : Node
                 var request = loop.State["world"].AsGodotDictionary()["requests"].AsGodotDictionary()["32.2"].AsGodotDictionary();
                 if (request["requested"].AsInt32() > 0 && request["completed"].AsInt32() == request["requested"].AsInt32()) break;
             }
-            world = loop.State["world"].AsGodotDictionary(); int hp = world["character_stats"].AsGodotDictionary()["0"].AsGodotDictionary()["hp"].AsInt32();
+            world = loop.State["world"].AsGodotDictionary(); int hp = WorldRules.At(world, new() { "character_stats", "0", "hp" }).AsInt32();
             if (hp != 3) throw new InvalidOperationException($"Bird seed did not apply the original seven HP cost: {hp}.");
             if (System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--interiors")) foreach (var route in new[] { (Door:47, Room:18, Exit:13, Entry:1), (Door:48, Room:19, Exit:18, Entry:2), (Door:49, Room:19, Exit:19, Entry:3), (Door:51, Room:21, Exit:13, Entry:5) })
             {

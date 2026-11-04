@@ -300,8 +300,120 @@ class BattleAssetImporter(RigAssetImporter):
         return assets
 
     def install(self,destination):
-        """Install native arena/rig resources; event playback is a separate layer."""
-        if (self.field,self.battle)!=(2,1):raise ValueError('Only the verified opening battle resources are enabled.')
+        """Install the opening or an explicitly selected mountain encounter.
+
+        Normal encounters assemble original rules, AI, sprites and playback in
+        one package. Campaign installation remains separate until all command
+        and outcome boundaries are implemented.
+        """
+        if self.field==15:
+            from copy import deepcopy
+            from .battle_rules import BattleRulesCompiler
+            from .battle_effects import BattleEffectCompiler
+            from .battle_cinematic import BattleCinematicCompiler
+            from .audio_assets import AudioAssetImporter
+            library=(0,2)
+            if self.battle not in range(6):
+                raise ValueError('Only the six original mountain encounters are verified.')
+            destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
+            namespace=f'normal-{self.field}-{self.battle}'
+            folder=destination/namespace;folder.mkdir(parents=True,exist_ok=True)
+            document=self.export(folder)
+            rules=BattleRulesCompiler.from_disc(self.disc,self.field,self.battle,character_library=library,party_capacity=3)
+            if rules['source']['pending_damage_kinds']:raise ValueError('Encounter has unconverted damage rules.')
+            roster=rules['initial_world']['battle_slots'];enemies=tuple(int(slot) for slot,stats in roster.items() if int(slot)>=3 and stats['filled'])
+            party_slots=tuple(range(3));actors=party_slots+enemies
+            effects=BattleEffectCompiler(self.disc,{str(slot):dict(extent_path=['battle_slots',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) for slot in actors},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+            assets=self.install_enemy_sprites(folder,(0,1),effects=effects)
+            assets.update(self.install_party_sprites(folder,library,(0,1,21),effects=effects,battle_attack_voice_enabled=True))
+            assets.update(self.install_interface(folder,include_names=True))
+            clips={};movements={};deaths={};reactions={}
+            for actor in actors:
+                targets=enemies if actor<3 else party_slots
+                for profile in library if actor<3 else (None,):
+                    bank=f'party.base.{profile}' if actor<3 else f'enemy.{self.configuration[0]}.{roster[str(actor)]["enemy"]}'
+                    for target in targets:
+                        for animation in (2,3,4):movements[(actor,target,animation,profile) if profile is not None else (actor,target,animation)]=effects.on_foot_action(bank,actor,target,animation,0,movement=True,destination_path=['battle','movement_goal'],profile=profile)
+                        for animation in ((10,12,15) if actor<3 else (8,9,10,12)):
+                            reactions[(str(actor),animation,str(target),profile)]=effects.on_foot_action(bank,actor,target,animation,0,reaction=True,profile=profile)
+                        if actor>=3:deaths[actor]=effects.on_foot_action(bank,actor,target,21,0,reaction=True)
+                        for animation in (range(7) if actor<3 else (29,31) if roster[str(actor)]['enemy']==1 else (29,30,31,32)):
+                            for kind in ((0,4,5) if actor<3 or roster[str(actor)]['enemy']==0 else (0,4,5,6)):
+                                clips[(actor,target,animation,kind,profile) if profile is not None else (actor,target,animation,kind)]=effects.on_foot_action(profile if actor<3 else bank,actor,target,animation,kind,destination_path=['battle','movement_goal'],profile=profile)
+            # Native reaction dispatch selects the recipient's current entity
+            # definition. No character is permanently assigned to a slot.
+            reaction_requests={};reaction_catalog=[]
+            for actor,animation,origin,_ in reactions:
+                name=f'{actor}.{animation}.{origin}'
+                if name in reaction_requests:continue
+                own=['battle','reaction_requests',name];reaction_requests[name]=dict(requested=0,running=0)
+                choices=[]
+                for profile in library if int(actor)<3 else (None,):
+                    reaction=reactions[(actor,animation,origin,profile)]
+                    choices.append(dict(automatic=True,**(dict(when=dict(path=['battle_slots',actor,'character'],value=profile)) if profile is not None else {}),effects=[dict(op='copy',path=own+['running'],value_path=own+['requested']),dict(op='add',path=['battle_effects','_pool','reaction.'+actor,'generation'],value=1),dict(op='add',path=reaction['request'],value=1)],end='complete'))
+                reaction_catalog.append(dict(id='battle.reaction_dispatch.'+name,auto_start=True,repeatable=True,journal_transitions=False,when=dict(path=own+['requested'],op='gt',value_path=own+['running']),entry='character',nodes={'character':dict(transitions=choices)}))
+            for flow in effects.catalog:
+                for node in flow['nodes'].values():
+                    for edge in node['transitions']:
+                        commands=[]
+                        for command in edge.get('commands',[]):
+                            args=command.get('args',{});name=f"{args.get('actor')}.{args.get('animation')}.{effects.owner_by_identifier.get(flow['id'],'').removeprefix('actor.')}"
+                            if command['type']=='actor.animation' and name in reaction_requests:edge.setdefault('effects',[]).append(dict(op='add',path=['battle','reaction_requests',name,'requested'],value=1))
+                            else:commands.append(command)
+                        edge['commands']=commands
+            effects.link_timelines();assets.update(effects.install(folder))
+            world=deepcopy(rules['initial_world']);world.update(random_seed=0,vars={'0':0},gear_positions={},battle_effects=effects.world,presentation=dict(actor_tick=0,effects_active=0))
+            world['battle']['controls'].update(enabled=True,menu_enabled=True)
+            program=dict(presentation_hz=60,catalog=rules['catalog']+effects.catalog+reaction_catalog,world=world,actions=rules['actions'],configuration=dict(rules['configuration'],batch_clock_completions=True,journal_lifecycle=False),source=dict(rules['source'],character_library=list(library),normal_encounter=True,pending_commands=True,pending_outcomes=True))
+            world['battle']['reaction_requests']=reaction_requests
+            program['actions']['battle.enter']['commands']=[command for actor in actors for command in (dict(type='actor.ground',args=dict(actor=str(actor))),dict(type='actor.face_actor',args=dict(actor=str(actor),target=str(enemies[0] if actor<3 else 0))))]
+            party_deaths={(slot,character):assets['character.'+({0:'battle-fei',2:'battle-citan'}[character])]['source']['death'] for slot in party_slots for character in library}
+            BattleCinematicCompiler.link_on_foot_queue(program,effects,clips,movements=movements,deaths=deaths,party_deaths=party_deaths)
+            # Slot layouts are reusable definitions. No installed slot owns a
+            # character or enemy before the live entry operation binds/spawns it.
+            empty=deepcopy(roster['11'])
+            for slot in range(11):world['battle_slots'][str(slot)]=deepcopy(empty)
+            effects.finalize(program)
+            assets.update(AudioAssetImporter.install(self.disc,folder,sorted(effects.audio_requests)))
+            document.update(presentation_hz=60,combatants=[],interface='battle.interface.'+str(self.configuration[0]),effect_actors=effects.actors)
+            document['characters']=[dict(id=slot,roster_slot=slot,assets={'0':'battle-fei','2':'battle-citan'},position=document['party_slots'][slot]['position']) for slot in party_slots]+document['enemy_characters']
+            document['objects'].extend(dict(id=item['id'],model=-1,sprite=True,position=item['position']) for item in document['characters']);document['objects'].extend(effects.actors)
+            for name,filename in list(document['textures'].items()):
+                key=f'graphics/battle.{self.field}.{self.battle}.{name}';assets[key]=dict(file=filename);document['textures'][name]=key
+            # Package-local sprites, fonts and audio cannot overwrite another
+            # encounter's smaller imported frame set in a shared manifest.
+            renames={key:('/'.join((key.split('/',1)[0],namespace+'.'+key.split('/',1)[1])) if '/' in key else key.split('.',1)[0]+'.'+namespace+'.'+key.split('.',1)[1]) for key in assets}
+            renames.update({key[len('character.'):]:renames[key][len('character.'):] for key in assets if key.startswith('character.')})
+            renames.update({key[len('sound/'):]:renames[key][len('sound/'):] for key in assets if key.startswith('sound/')})
+            documents=[document,program]
+            for record in assets.values():
+                path=folder/record['file']
+                if path.suffix=='.json':documents.append(json.loads(path.read_text()))
+                else:documents.append(None)
+            for entry in documents:
+                pending=[entry]
+                while pending:
+                    item=pending.pop()
+                    if isinstance(item,dict):
+                        for key,value in list(item.items()):
+                            mapped=renames.get(key,key)
+                            if mapped!=key:del item[key]
+                            item[mapped]=renames.get(value,value) if isinstance(value,str) else value
+                            if isinstance(value,(dict,list)):pending.append(value)
+                    elif isinstance(item,list):
+                        for index,value in enumerate(item):
+                            if isinstance(value,str):item[index]=renames.get(value,value)
+                            elif isinstance(value,(dict,list)):pending.append(value)
+            installed={}
+            for (key,record),entry in zip(assets.items(),documents[2:]):
+                path=folder/record['file']
+                if entry is not None:path.write_text(json.dumps(entry,separators=(',',':'))+'\n')
+                installed[renames[key]]=dict(record,file=namespace+'/'+record['file'],sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+            for suffix,entry in (('',document),('.cinematic',program)):
+                filename='arena.json' if not suffix else 'events.json';raw=(json.dumps(entry,separators=(',',':'))+'\n').encode();(folder/filename).write_bytes(raw)
+                installed[f'battle.{self.field}.{self.battle}'+suffix]=dict(file=namespace+'/'+filename,sha256=hashlib.sha256(raw).hexdigest(),source=entry['source'])
+            return installed
+        if (self.field,self.battle)!=(2,1):raise ValueError('Only the verified opening and mountain encounter resources are enabled.')
         import tempfile
         destination = Path(destination)
         destination.mkdir(parents=True,exist_ok=True)

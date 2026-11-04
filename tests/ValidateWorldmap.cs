@@ -1,6 +1,7 @@
 using Godot;
 using System;
 using Wol.Engine;
+using Wol.Engine.Events;
 using GDictionary = Godot.Collections.Dictionary;
 using GArray = Godot.Collections.Array;
 
@@ -36,7 +37,7 @@ public partial class ValidateWorldmap : Node
             for (int tick = 0; tick < 200; tick++) { loop._PhysicsProcess(1.0 / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); if (loop.FieldId == 1 && IsInstanceValid(loop.FieldView)) { loop.FieldView!.Field.SetPhysicsProcess(false); if (!loop.Paused) break; } if (tick % 10 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
             Input.ActionRelease("ui_accept"); world = loop.State["world"].AsGodotDictionary();
             if (loop.FieldId != 1 || loop.FieldEntry != 9 || !IsInstanceValid(loop.FieldView) || world["inventory"].AsGodotDictionary()["61"].AsInt32() != 1 || world["gold"].AsInt32() != 123) throw new InvalidOperationException("Town return lost its entry or state.");
-            var returnedStats = world["character_stats"].AsGodotDictionary()["0"].AsGodotDictionary();
+            var returnedStats = WorldRules.At(world, new() { "character_stats", "0" }).AsGodotDictionary();
             if (returnedStats["hp"].AsInt32() != 7 || returnedStats["ep"].AsInt32() != 3) throw new InvalidOperationException("World map travel reset character HP/EP.");
             if (System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--mountain"))
             {
