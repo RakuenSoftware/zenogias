@@ -18,6 +18,15 @@ class BattleRulesTests(unittest.TestCase):
         for descriptor,actor in ((2,0),(0x2002,0),(0x10,0),(-1,0),(65536,0),(0,-1),(0,3)):
             with self.subTest(descriptor=descriptor,actor=actor),self.assertRaises(ValueError):BattleRulesCompiler.ability_targeting(descriptor,actor)
 
+    def test_item_batches_reject_unknown_records_and_implicit_timed_context(self):
+        import struct
+        record=bytearray(16);struct.pack_into('<H',record,10,0x8000)
+        for data,identifier in ((record[:15],1),(record,0),(record,48)):
+            with self.subTest(item=identifier,length=len(data)),self.assertRaises(ValueError):BattleRulesCompiler.item_transaction(data,identifier)
+        struct.pack_into('<HH',record,10,0x800,0x8000)
+        for arguments in ({},{'attacker':0},{'attacker':-1,'modifier_target':3},{'attacker':0,'modifier_target':11}):
+            with self.subTest(arguments=arguments),self.assertRaises(ValueError):BattleRulesCompiler.item_transaction(record,19,**arguments)
+
     def test_timed_items_require_valid_source_context(self):
         import struct
         record=bytearray(16);struct.pack_into('<HH',record,10,0x400,0x4000)

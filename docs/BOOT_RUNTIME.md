@@ -1809,3 +1809,41 @@ remains disabled until its rendering and execution/playback are linked.
 .venv/bin/python tests/validate_item_selection.py disc1.bin
 .venv/bin/python tests/validate_normal_encounter.py --battle=5 --party=0 --resume-assets-root=/path/to/owned/installation
 ```
+
+### Native Item transaction boundary
+
+`item_transaction` composes the converted per-target rules into the original
+batch sequence: visit selected slots in ascending order, finish calculation,
+consume once, then apply resources with the base-character item override.
+The caller installs the shared `item_consumption` and `damage_application`
+providers once. The transaction requires an idle calculation/application lane;
+empty or missing canonical stock fails before changing combatants or packets.
+
+Timed batches take explicit calculation-attacker and modifier-target slots.
+These describe the calculation context, which remains live across recipients;
+they are not inferred from each recipient or equated with the Item user.
+
+A rejected Gear does not stop calculation for other selected targets. Its
+rejection flag prevents consumption for the entire batch. The source's one
+packet effect word receives descriptor `+0x0E`, or `0xC2` after rejection;
+`batch.effect_id` owns that value. Applying resources clears the temporary
+base-stat override before publishing `batch.completed` and stage `ready`.
+Consumption also clears the final stack's identity in the current 48-cell
+battle view without compacting its remaining cells.
+
+```sh
+.venv/bin/python tests/validate_item_transaction.py disc1.bin
+.venv/bin/python tests/validate_battle_items.py disc1.bin
+```
+
+The transaction check runs the owned batch calculator and the original
+consumption/resource-application instruction sequence, including its item
+resource override. It covers empty/single/group masks, mixed Gear recipients,
+revival and Citan target modes, timed effects, prior result bits, dirty packets,
+repeated requests, and distinct canonical/view inventory indices. Synthetic
+unavailable-stock checks verify that invalid requests do not apply effects.
+
+The transaction does not acknowledge animation playback, restore revived
+readiness timers or finish the actor's turn. Item rendering, remaining special
+families, playback/audio and final turn integration remain required before
+connecting and enabling the command in gameplay.

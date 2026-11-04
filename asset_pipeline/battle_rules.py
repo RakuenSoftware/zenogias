@@ -1522,13 +1522,52 @@ class BattleRulesCompiler:
         own=['battle','items'];slots=['inventory_slots','0'];nodes={}
         nodes['check']=dict(transitions=[dict(automatic=True,when=dict(path=own+['result_mask'],op='mask',value=0x8000),to='done'),dict(automatic=True,effects=[dict(op='copy',path=own+['quantity'],value_path=['inventory'],index_path=own+['item'],default=0),dict(op='array_find',path=own+['inventory_slot'],value_path=slots,needle_path=own+['item'])],to='quantity')])
         nodes['quantity']=dict(transitions=[dict(automatic=True,when={'all':[dict(path=own+['quantity'],op='gt',value=0),dict(path=own+['inventory_slot'],op='gte',value=0)]},effects=[dict(op='math',path=own+['quantity'],operator='sub',value=1,bits=8,signed=False),dict(op='copy',path=['inventory'],target_index_path=own+['item'],value_path=own+['quantity'])],to='empty'),dict(automatic=True,effects=[dict(op='set',path=own+['consume_failed'],value=True)],to='done')])
-        nodes['empty']=dict(transitions=[dict(automatic=True,when=dict(path=own+['quantity'],value=0),effects=[dict(op='array_set',path=slots,index_path=own+['inventory_slot'],value=-1)],to='done'),dict(automatic=True,to='done')])
+        nodes['empty']=dict(transitions=[dict(automatic=True,when=dict(path=own+['quantity'],value=0),effects=[dict(op='array_set',path=slots,index_path=own+['inventory_slot'],value=-1)],to='view'),dict(automatic=True,to='done')])
+        nodes['view']=dict(transitions=[dict(automatic=True,when=dict(path=own+['inventory','order'],op='exists',value=True),effects=[dict(op='array_find',path=own+['menu_slot'],value_path=own+['inventory','order'],needle_path=own+['item'])],to='view.clear'),dict(automatic=True,to='done')])
+        nodes['view.clear']=dict(transitions=[dict(automatic=True,when=dict(path=own+['menu_slot'],op='gte',value=0),effects=[dict(op='array_set',path=own+['inventory','order'],index_path=own+['menu_slot'],value=0)],to='view.count'),dict(automatic=True,to='done')])
+        nodes['view.count']=dict(transitions=[dict(automatic=True,when=dict(path=own+['inventory','count'],op='gt',value=0),effects=[dict(op='add',path=own+['inventory','count'],value=-1)],to='done'),dict(automatic=True,to='done')])
         nodes['done']=dict(transitions=[dict(automatic=True,end='complete')])
         flow=dict(id='battle.item.consume',auto_start=True,repeatable=True,journal_transitions=False,
             when={'all':[dict(path=own+['consume_requested'],op='gt',value_path=own+['consume_completed']),dict(path=own+['completed'],value_path=own+['requested'])]},entry='check',
             enter=[dict(op='copy',path=own+['consume_running'],value_path=own+['consume_requested']),dict(op='set',path=own+['consume_failed'],value=False)],
             on_end=[dict(op='copy',path=own+['consume_completed'],value_path=own+['consume_running'])],nodes=nodes)
-        return dict(catalog=[flow],initial_world=dict(battle=dict(items=dict(consume_requested=0,consume_running=0,consume_completed=0,consume_failed=False,quantity=0,inventory_slot=-1))))
+        return dict(catalog=[flow],initial_world=dict(battle=dict(items=dict(consume_requested=0,consume_running=0,consume_completed=0,consume_failed=False,quantity=0,inventory_slot=-1,menu_slot=-1))))
+
+    @staticmethod
+    def item_transaction(record,item_id,*,attacker=None,modifier_target=None):
+        """Calculate, consume once and apply a confirmed ordinary-item batch.
+
+        Retail 80098c6c visits selected slots in ascending order. The duration
+        calculator's existing attacker/context target are explicit inputs;
+        neither is silently replaced by each recipient. The shared consumption
+        and damage-application providers must be installed once by the caller.
+        This boundary does not acknowledge animation playback or finish a turn.
+        """
+        import struct
+        if len(record)!=16 or not 1<=item_id<48:raise ValueError('Invalid ordinary-item transaction record.')
+        flags=struct.unpack_from('<H',record,10)[0];timed=not flags&0xc000 and bool(flags&0xe00)
+        if timed and (not isinstance(attacker,int) or not 0<=attacker<11 or not isinstance(modifier_target,int) or not 0<=modifier_target<11):raise ValueError('Timed item batches require explicit calculation context slots.')
+        parameters=dict(attacker=attacker,modifier_target=modifier_target) if timed else {}
+        catalog=[BattleRulesCompiler.item_effect(record,slot,item_id,**parameters) for slot in range(11)]
+        items=['battle','items'];own=items+['batch'];nodes={}
+        nodes['stock']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=items+['quantity'],value_path=['inventory'],index_path=items+['item'],default=0),dict(op='array_find',path=items+['inventory_slot'],value_path=['inventory_slots','0'],needle_path=items+['item'])],to='available')])
+        nodes['available']=dict(transitions=[dict(automatic=True,when={'all':[dict(path=items+['quantity'],op='gt',value=0),dict(path=items+['inventory_slot'],op='gte',value=0)]},effects=[dict(op='set',path=own+['stage'],value='calculating'),dict(op='set',path=['battle','damage'],value={str(slot):dict(type=-1,amount=0) for slot in range(11)})],to='slot.0'),dict(automatic=True,effects=[dict(op='set',path=own+['failed'],value=True),dict(op='set',path=own+['stage'],value='unavailable')],end='unavailable')])
+        for slot in range(11):
+            name=f'slot.{slot}';following=f'slot.{slot+1}' if slot<10 else 'packet'
+            nodes[name]=dict(transitions=[dict(automatic=True,when=dict(path=own+['mask'],op='mask',value=1<<slot),effects=[dict(op='set',path=items+['target'],value=slot),dict(op='add',path=items+['requested'],value=1)],to=name+'.wait'),dict(automatic=True,to=following)])
+            nodes[name+'.wait']=dict(transitions=[dict(automatic=True,when=dict(path=items+['completed'],value_path=items+['requested']),to=following)])
+        nodes['packet']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=own+['effect_id'],value=struct.unpack_from('<H',record,14)[0])],to='rejected')])
+        nodes['rejected']=dict(transitions=[dict(automatic=True,when=dict(path=items+['result_mask'],op='mask',value=0x8000),effects=[dict(op='set',path=own+['effect_id'],value=0xc2)],to='consume'),dict(automatic=True,to='consume')])
+        nodes['consume']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=own+['stage'],value='consuming'),dict(op='add',path=items+['consume_requested'],value=1)],to='consumed')])
+        nodes['consumed']=dict(transitions=[dict(automatic=True,when=dict(path=items+['consume_completed'],value_path=items+['consume_requested']),to='apply')])
+        nodes['apply']=dict(transitions=[dict(automatic=True,when=dict(path=items+['consume_failed'],value=True),effects=[dict(op='set',path=own+['failed'],value=True),dict(op='set',path=own+['stage'],value='inventory_changed')],end='inventory_changed'),dict(automatic=True,effects=[dict(op='set',path=own+['stage'],value='applying'),dict(op='set',path=['battle','heal_base_stats'],value=True),dict(op='add',path=['battle','damage_request'],value=1)],to='applied')])
+        nodes['applied']=dict(transitions=[dict(automatic=True,when=dict(path=['battle','damage_completed'],value_path=['battle','damage_request']),effects=[dict(op='set',path=['battle','heal_base_stats'],value=False),dict(op='set',path=own+['stage'],value='ready')],end='complete')])
+        idle=[dict(path=['battle','damage_completed'],value_path=['battle','damage_request']),dict(path=items+['requested'],value_path=items+['completed']),dict(path=items+['consume_requested'],value_path=items+['consume_completed'])]
+        when={'all':[dict(path=own+['requested'],op='gt',value_path=own+['completed']),dict(path=items+['item'],value=item_id)]+idle+([dict(path=items+['attacker'],value=attacker),dict(path=items+['modifier_target'],value=modifier_target)] if timed else [])}
+        catalog.append(dict(id=f'battle.item.transaction.{item_id}'+(f'.{attacker}.{modifier_target}' if timed else ''),auto_start=True,repeatable=True,journal_transitions=False,entry='stock',when=when,
+            enter=[dict(op='copy',path=own+['running'],value_path=own+['requested']),dict(op='set',path=own+['failed'],value=False)],on_end=[dict(op='copy',path=own+['completed'],value_path=own+['running'])],nodes=nodes))
+        state=dict(requested=0,completed=0,item=0,target=-1,attacker=-1,modifier_target=-1,result_mask=0,message=0,revive_hp=0,batch=dict(requested=0,running=0,completed=0,mask=0,failed=False,stage='idle',effect_id=0))
+        return dict(catalog=catalog,initial_world=dict(battle=dict(items=state)))
 
     @staticmethod
     def item_effect(record,target,item_id,*,attacker=None,modifier_target=None):
