@@ -45,6 +45,22 @@ class BattleEffectsTests(unittest.TestCase):
         monitor=next(flow for flow in compiler.catalog if flow['id']=='effect.approach')
         self.assertEqual(monitor['nodes']['wait']['transitions'][0]['commands'][0]['args']['radius'],.25)
 
+    def test_looping_travel_restarts_drawings_until_planar_overshoot(self):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('a050 31 82')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        root=compiler.controller('travel',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(looping_travel=True))
+        compiler.roots=['travel'];compiler.link_timelines()
+        monitor=next(flow for flow in compiler.catalog if flow['id']=='travel.approach')
+        args=monitor['nodes']['wait']['transitions'][0]['commands'][0]['args']
+        self.assertEqual((args['axes'],args['radius'],args['comparison'],args['or_increasing']),('xz',0,'lt',True))
+        flow=next(flow for flow in compiler.catalog if flow['id']=='travel')
+        self.assertIn(dict(op='set',path=['battle_effects','travel','approach_watch'],value=1),flow['enter'])
+        interruption=compiler.interruptions['travel']
+        self.assertEqual(flow['nodes'][interruption['entry']]['transitions'][0]['end'],'complete')
+        self.assertTrue(any(edge.get('to')=='1' for node in flow['nodes'].values() for edge in node['transitions']))
+        self.assertTrue(all(flow['nodes'][key]['transitions'][0].get('cancel_wait') for key in interruption['watched']))
+
     def test_common_child_uses_the_common_bundle(self):
         compiler=BattleEffectCompiler(None)
         compiler.sources['enemy']=struct.pack('<3H',0,4,0)+bytes.fromhex('bd00 31 8e')

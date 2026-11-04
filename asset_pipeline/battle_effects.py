@@ -92,7 +92,7 @@ class BattleEffectCompiler:
         normal encounter linker.
         """
         if movement:
-            if reaction or character not in self.sources or attack not in (3,4) or not isinstance(destination_path,(tuple,list)) or not destination_path:raise ValueError('Unverified on-foot movement program.')
+            if reaction or character not in self.sources or attack not in (2,3,4) or not isinstance(destination_path,(tuple,list)) or not destination_path:raise ValueError('Unverified on-foot movement program.')
         elif damage_type not in (0,4,5,6) or (reaction and (character not in self.sources or attack not in (8,9,10,12,15))) or (not reaction and not ((character in (0,2) and 0<=attack<7) or (isinstance(character,str) and character.startswith('enemy.') and character in self.sources and attack in (29,30,31,32)))):raise ValueError('Unverified on-foot sprite program.')
         if self.clock_path is None:raise ValueError('Basic attack playback requires the actor clock.')
         self.world.setdefault('_voices',dict(enabled=True,seen=0))
@@ -102,7 +102,7 @@ class BattleEffectCompiler:
             self.sources[bank]=Rig.parts(raw)[0];self.sprites[bank]=CharacterAssetImporter(raw,motion_hz=60,view_axis='x')
         data=self.sources[bank];header=struct.unpack_from('<H',data,2+attack*2)[0]
         identifier=f'battle.{"movement" if movement else "reaction" if reaction else "playback"}.{actor}.{target}.{attack}.{damage_type}'
-        root=self.controller(identifier,bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(pool_group='reaction.'+actor if reaction else 'movement' if movement else 'attack',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,source_scale_path=self.geometry.get(actor,{}).get('source_scale_path'),voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,context=dict(target=target,origin=actor)))
+        root=self.controller(identifier,bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(pool_group='reaction.'+actor if reaction else 'movement' if movement else 'attack',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,looping_travel=movement and attack==2,source_scale_path=self.geometry.get(actor,{}).get('source_scale_path'),voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,context=dict(target=target,origin=actor)))
         source_scale_path=self.geometry.get(actor,{}).get('source_scale_path')
         if source_scale_path:
             root['flow']['enter'].append(dict(op='set',path=list(source_scale_path),value=8192))
@@ -132,6 +132,7 @@ class BattleEffectCompiler:
         ]
         if movement:
             root['enter_commands'].append(dict(type='actor.motion',args=dict(actor=root['actor'],capture_destination=True),args_from=dict(destination=list(destination_path))))
+            root['enter_commands'].append(dict(type='actor.face_point',args=dict(actor=root['actor'],motion_destination=True)))
             # Approach completion snaps to mA0 (battleAnimationCallback_2);
             # return cleanup restores the formation (cancelJumpAnim).
             root['flow']['end_commands'][:0]=[dict(type='actor.position',args=dict(actor=root['actor']),args_from=dict(position=list(destination_path))),dict(type='actor.ground',args=dict(actor=root['actor']))]
@@ -251,6 +252,16 @@ class BattleEffectCompiler:
                 address=state.get('data_window',-len(data)-128)+(selector&127)
                 if not selector&128 or not 0<=address<len(data):raise ValueError('Untranslated indexed battle sprite sound local.')
                 sound_operand=state['external_values'].get(address,data[address]);pc+=2;op=0xb9
+            if op==0x82 and context.get('looping_travel'):
+                if approach is not None or calls or stack_pointer!=16:raise ValueError('Unbalanced looping travel program.')
+                # Restart the original walk cycle as native drawing/motion
+                # nodes. The external travel callback ends it on horizontal
+                # overshoot, independently of the drawing-cycle boundary.
+                key=str(step);emit();nodes[key]['transitions'][0]['to']=pc_nodes[header+2+relative]
+                approach=dict(callback=None,first=0,monitor=identifier+'.approach',radius=0,watched=list(nodes),entry=str(step))
+                self.interruptions[identifier]=approach
+                flow['enter'].append(dict(op='set',path=own+['approach_watch'],value=1))
+                break
             if op in (0x8e,0x8f,0x80,0x81):
                 if approach is not None and 'entry' not in approach:
                     nodes[str(step)]=dict(transitions=[dict(automatic=True,end='complete')]);step+=1
@@ -365,19 +376,9 @@ class BattleEffectCompiler:
                 if self.clock_path is None or approach is not None:raise ValueError('Untranslated nested battle approach callback.')
                 callback=start+struct.unpack_from('<h',data,pc)[0];radius=data[pc+2]*2/64;pc+=3
                 if not 0<=callback<len(data):raise ValueError('Battle approach callback exceeds its bundle.')
-                self.dynamic_controllers.add(identifier)
-                self.world[identifier].update(approach_watch=0,approach_interrupt=0,approach_tick=0)
-                monitor=identifier+'.approach';monitor_own=['battle_effects',monitor];self.world[monitor]=dict(completed=0)
-                self.catalog.append(dict(id=monitor,auto_start=True,repeatable=True,journal_transitions=False,cancel_wait_on_end=True,
-                    when={'all':[dict(path=own+['approach_watch'],value=1),dict(path=own+['running'],op='ne',value_path=monitor_own+['completed'])]},
-                    sustain={'all':[dict(path=own+['approach_watch'],value=1),dict(path=own+['requested'],op='gt',value_path=own+['completed'])]},
-                    enter=[dict(op='copy',path=monitor_own+['completed'],value_path=own+['running'])],entry='wait',nodes={
-                        'wait':dict(transitions=[dict(automatic=True,commands=[dict(type='actor.distance_wait',args=dict(actor=actor,motion_destination=True,radius=radius,comparison='lt',or_increasing=True,position_quantum=1/64),**{'await':True})],to='received')]),
-                        'received':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',monitor]),effects=[dict(op='set',path=own+['approach_interrupt'],value=1),dict(op='copy',path=own+['approach_tick'],value_path=self.clock_path,offset=1)],end='complete')]),
-                    }))
+                monitor=identifier+'.approach'
                 emit(effects=[dict(op='set',path=own+['approach_watch'],value=1),dict(op='set',path=own+['approach_interrupt'],value=0)])
-                flow['on_end'].append(dict(op='set',path=own+['approach_watch'],value=0))
-                approach=dict(callback=callback,first=step,monitor=monitor);self.interruptions[identifier]=approach
+                approach=dict(callback=callback,first=step,monitor=monitor,radius=radius);self.interruptions[identifier]=approach
             elif op==0xf8:
                 damage=context.get('damage_type');kind=data[pc+2]&127
                 if not isinstance(damage,int) or kind not in (0,4,5):raise ValueError('Untranslated battle sprite result branch.')
@@ -713,6 +714,18 @@ class BattleEffectCompiler:
             else:raise ValueError(f'Untranslated battle effect opcode {op:02x} at {start:#x}.')
         else:raise ValueError('Unbounded battle effect program.')
         nodes[str(step)]=dict(transitions=[dict(automatic=True,end='complete')])
+        if approach is not None:
+            self.dynamic_controllers.add(identifier)
+            self.world[identifier].update(approach_watch=0,approach_interrupt=0,approach_tick=0)
+            monitor=approach['monitor'];monitor_own=['battle_effects',monitor];self.world[monitor]=dict(completed=0)
+            self.catalog.append(dict(id=monitor,auto_start=True,repeatable=True,journal_transitions=False,cancel_wait_on_end=True,
+                when={'all':[dict(path=own+['approach_watch'],value=1),dict(path=own+['running'],op='ne',value_path=monitor_own+['completed'])]},
+                sustain={'all':[dict(path=own+['approach_watch'],value=1),dict(path=own+['requested'],op='gt',value_path=own+['completed'])]},
+                enter=[dict(op='copy',path=monitor_own+['completed'],value_path=own+['running'])],entry='wait',nodes={
+                    'wait':dict(transitions=[dict(automatic=True,commands=[dict(type='actor.distance_wait',args=dict(actor=actor,motion_destination=True,radius=approach['radius'],**(dict(axes='xz') if approach['callback'] is None else {}),comparison='lt',or_increasing=True,position_quantum=1/64),**{'await':True})],to='received')]),
+                    'received':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',monitor]),effects=[dict(op='set',path=own+['approach_interrupt'],value=1),dict(op='copy',path=own+['approach_tick'],value_path=self.clock_path,offset=1)],end='complete')]),
+                }))
+            flow['on_end'].append(dict(op='set',path=own+['approach_watch'],value=0))
         if self.actor_pool is not None and parent is not None:
             # A pooled particle's parent is a spawn-time binding. Its immutable
             # native program can then be reused by other serialized attacks

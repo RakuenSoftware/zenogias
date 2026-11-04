@@ -1121,3 +1121,13 @@ On-foot battle state retains original home positions and the intermediate
 waypoints/landing poses selected by the arena's row-pair tables. All 16 mountain
 row pairs match the owned retail initializer800877e0. These records are imported
 from the user's disc; they are not straight-line replacements for source routes.
+
+
+The original waypoint travel pose2 is a repeating source drawing program. Its
+82 restart lowers to a native graph cycle, interrupted by a horizontal
+overshoot barrier. The shared barrier API owns axis projection and quantized
+distance; the game supplies the original travel program. Poses2/3/4 pass nine
+Fei/Citan/enemy movement checks with live frame extents, destination grounding
+and complete task/attachment cleanup. Both travel setup and the original
+callback face the captured destination. Intermediate route records still need
+to be connected to complete encounter choreography.
