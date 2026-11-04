@@ -27,6 +27,8 @@ public partial class ValidateSpriteClock : Node
             var runtime = new WorldEventRuntime(program["catalog"].AsGodotArray(), actions, configuration: new() { ["transition_budget"] = 1024 });
             if (runtime.Errors.Count > 0) throw new InvalidOperationException(string.Join("; ", runtime.Errors));
             var state = runtime.InitialState(program["world"].AsGodotDictionary());
+            var presented = new System.Collections.Generic.HashSet<string>(); var completions = new System.Collections.Generic.List<(string Id, GDictionary Facts)>();
+            field.CommandCompleted += (id, facts) => completions.Add((id, facts));
             float orbit = field.OrbitHeading;
             field.PresentCommand(new() { ["type"] = "camera.orbit_by", ["args"] = new GDictionary { ["radians"] = .8, ["ticks"] = 8 } });
             int[] clocks = { 0, 1, 2, 3, 3, 3, 4, 5, 6 }, distance = { 0, 0, 1, 2, 2, 2, 3, 5, 7 };
@@ -34,12 +36,19 @@ public partial class ValidateSpriteClock : Node
             for (int tick = 0; tick < (samples.Count > 0 ? samples.Count : clocks.Length); tick++)
             {
                 if (tick > 0) field.AdvancePresentation();
+                foreach (var completion in completions)
+                {
+                    var completed = runtime.CompleteCommand(state, completion.Id, completion.Facts); if (!completed["ok"].AsBool()) throw new InvalidOperationException(completed["error"].AsString()); state = completed["state"].AsGodotDictionary();
+                }
+                completions.Clear();
                 var result = runtime.Dispatch(state, "test.tick", new() { ["actor_tick"] = field.ActorPresentationTick });
                 if (!result["ok"].AsBool()) throw new InvalidOperationException(result["error"].AsString()); state = result["state"].AsGodotDictionary();
                 for (int commandIndex = 0; commandIndex < 1024 && state["outbox"].AsGodotArray().Count > 0; commandIndex++)
                 {
-                    var command = state["outbox"].AsGodotArray()[0].AsGodotDictionary();
+                    GDictionary command = new(); foreach (var pending in state["outbox"].AsGodotArray()) if (!presented.Contains(pending.AsGodotDictionary()["id"].AsString())) { command = pending.AsGodotDictionary(); break; }
+                    if (command.Count == 0) break; presented.Add(command["id"].AsString());
                     var error = field.PresentCommand(command); if (error != Error.Ok) throw new InvalidOperationException(command["type"] + ": " + error);
+                    if (command.GetValueOrDefault("await", false).AsBool()) continue;
                     result = runtime.CompleteCommand(state, command["id"].AsString());
                     if (!result["ok"].AsBool()) throw new InvalidOperationException(result["error"].AsString()); state = result["state"].AsGodotDictionary();
                 }

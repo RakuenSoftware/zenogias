@@ -129,12 +129,13 @@ class BattleEffectCompiler:
         if state['gravity']:enter_commands.append(dict(type='actor.motion',args=dict(actor=actor,acceleration=[0,state['gravity'],0],integration='explicit')))
         nodes=flow['nodes']
         step=0
-        def emit(commands=None,effects=None,ticks=None,ticks_from=None,clamps=()):
+        def emit(commands=None,effects=None,ticks=None,ticks_from=None,clamps=(),barrier=None):
             nonlocal step
             key=str(step)
             edge=dict(automatic=True,commands=commands or [],effects=effects or [],to=str(step+1))
-            if ticks is not None or ticks_from is not None:
-                if ticks_from is not None:
+            if ticks is not None or ticks_from is not None or barrier is not None:
+                if barrier is not None:edge['commands'].append(dict(barrier,**{'await':True}))
+                elif ticks_from is not None:
                     if self.clock_path is None:raise ValueError('Dynamic battle sprite timing requires the actor clock.')
                     self.dynamic_controllers.add(identifier)
                     duration=own+['wait_duration'];self.world[identifier]['wait_duration']=0
@@ -142,7 +143,7 @@ class BattleEffectCompiler:
                     edge['commands'].append(dict(type='wait',args={},args_from=dict(ticks=duration),**{'await':True}))
                 else:edge['commands'].append(dict(type='wait',args=dict(ticks=max(1,ticks)),**{'await':True}))
                 edge['to']=key+'.waiting'
-                nodes[edge['to']]=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identifier]),to=str(step+1))])
+                nodes[edge['to']]=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identifier]),effects=[dict(op='copy',path=self.clock_path,scope='facts',value_path=['actor_tick'])] if barrier is not None and self.clock_path is not None else [],to=str(step+1))])
             if clamps:
                 self.dynamic_controllers.add(identifier)
                 after=edge['to'];pending_commands=edge['commands'];edge['commands']=[];edge['to']=key+'.clamp.0'
@@ -357,6 +358,14 @@ class BattleEffectCompiler:
                 size=data[pc];pc+=1
                 if mode!=9:raise ValueError('Untranslated battle effect primitive dimension.')
                 emit([dict(type='sprite.style',args=dict(actor=actor,scale=size))])
+            elif op==0x86:
+                self.dynamic_controllers.add(identifier)
+                emit(barrier=dict(type='actor.motion_wait',args=dict(actor=actor,component='velocity_y',comparison='lte',value=0)))
+            elif op==0xa1:
+                # Battle sprite actors use mx0=0, so the field-only trajectory
+                # override is bypassed. The native component update preserves XZ.
+                value=struct.unpack_from('<b',data,pc)[0];pc+=1
+                emit([dict(type='actor.motion',args=dict(actor=actor,velocity_y=-value*8192*60/(65536*64),integration='explicit'))])
             elif op==0xa3:
                 value=struct.unpack_from('<b',data,pc)[0];pc+=1
                 gravity=-value*128/(65536*64)*3600

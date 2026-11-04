@@ -15,7 +15,7 @@ from asset_pipeline.battle_effects import BattleEffectCompiler
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 
 
-def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None,attachment_result=None,stack_result=None,child_result=None,mirrored=False,parent_fields=None,transform_result=None,frame_result=None):
+def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None,attachment_result=None,stack_result=None,child_result=None,mirrored=False,parent_fields=None,transform_result=None,frame_result=None,motion_result=None,wait_result=None):
     from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
     from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_GP
     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
@@ -66,6 +66,8 @@ def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_res
     cpu.emu_start(0x800c11cc,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
     if attachment_result is not None:attachment_result.extend(struct.unpack('<3i',cpu.mem_read(0x120000,12)))
     if stack_result is not None:stack_result.extend(cpu.mem_read(0x12008c,18))
+    if wait_result is not None:wait_result.append(cpu.mem_read(0x12009e,1)[0])
+    if motion_result is not None:motion_result.extend(struct.unpack('<3i',cpu.mem_read(0x12000c,12)))
     if frame_result is not None:frame_result.append(struct.unpack('<h',cpu.mem_read(0x120034,2))[0])
     if transform_result is not None:
         transform=struct.unpack('<I',cpu.mem_read(0x120020,4))[0]&0x1fffffff
@@ -166,6 +168,17 @@ def main():
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
         assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
     if executable is not None:
+        for value in (0,1,127,128,255):
+            motion=[];retail_movement(executable,overlay,0,0,False,bytes([0xa1,value,0x8e]),motion_result=motion)
+            signed=value-256 if value&128 else value
+            assert motion==[0,signed*8192,0],(value,motion)
+            compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes([0xa1,value,0x8e]);compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+            compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+            commands=[command for flow in compiler.catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.motion']
+            assert commands==[dict(type='actor.motion',args=dict(actor='1000',velocity_y=-motion[1]*60/(65536*64),integration='explicit'))]
+        for velocity in (-8192,0,8192):
+            waited=[];retail_movement(executable,overlay,0,0,False,bytes.fromhex('868e'),wait_result=waited,parent_fields={0x10:struct.pack('<i',velocity)})
+            assert waited==[int(velocity<0)],(velocity,waited)
         for opcode,expected in ((0,8),(0x20,6),(0x2f,6)):
             frames=[]
             retail_movement(executable,overlay,0,0,False,bytes([opcode,0x8e]),frame_result=frames,parent_fields={0x34:struct.pack('<h',7),0x3c:struct.pack('<I',1),0x20:struct.pack('<I',0x80120300)})

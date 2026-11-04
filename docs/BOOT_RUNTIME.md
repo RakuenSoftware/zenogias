@@ -807,3 +807,9 @@ survive subsequent styles. The modeled-child field converter uses the same
 verified doubled scale increment. These checks do not establish normal battle
 playability: damage display, attack trajectories and the battle host remain
 required before encounters can be enabled.
+
+The same sprite-clock check exercises signed battle jump impulses and a native
+`actor.motion_wait` apex barrier. Barrier receipts carry the actor presentation
+tick so a following authored wait starts at completion, including when the host
+processes receipts before its next world clock snapshot. Shared field contracts
+also check that actor pauses and cancellation preserve the barrier lifecycle.
