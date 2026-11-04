@@ -12,6 +12,31 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_field_tick_publishes_source_player_coordinates_before_scripts(self):
+        from unittest.mock import patch
+        from asset_pipeline.field_events import compile_disc_field
+        script=bytearray(0x10c);struct.pack_into('<I',script,0x80,2)
+        struct.pack_into('<2H',script,0xc4,1,5)
+        script[0x104:]=bytes.fromhex('00 93008000 2c1c00')
+        # Source bitmap makes Z unsigned while X/Y remain signed.
+        script[0x20//16]|=1<<((0x20//2)%8)
+        raw=bytearray(0x200);struct.pack_into('<3I',raw,0x144,0x200,0,0)
+        struct.pack_into('<I',raw,0x14c,0x30c);struct.pack_into('<I',raw,0x150,0x30c)
+        raw.extend(script)
+        class Disc:
+            def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0)
+            def field(self,number):return bytes(raw)
+        with patch('asset_pipeline.field_events.unpack',side_effect=lambda data:data),patch('asset_pipeline.text.messages',return_value=[]):
+            program=compile_disc_field(Disc(),15,initial_progress=15,party=[0],reachable_only=True)
+        effects=program['actions']['field.tick']['effects']
+        self.assertEqual(effects[-4:-1],[dict(op='copy',path=['vars',str(offset)],scope='facts',value_path=['positions','1',axis],scale=scale,rounding='floor',bits=16,signed=signed) for offset,axis,scale,signed in ((30,'x',64,True),(32,'z',64,False),(34,'y',-64,True))])
+        self.assertTrue(all(str(offset) in program['world']['vars'] for offset in (30,32,34)))
+        self.assertFalse(program['world']['first_tick'])
+        self.assertEqual(effects[-1],dict(op='set',path=['first_tick'],value=True))
+        self.assertTrue(all(dict(path=['first_tick'],value=True) in flow['when']['all'] for flow in program['catalog'] if not flow['id'].endswith('.script.0')))
+        commands=[command for flow in program['catalog'] if flow['id']=='field.15.actor.1.script.1' for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
+        self.assertEqual(commands,[dict(type='rig.animation',args=dict(actor='1',animation=12),**{'await':False})])
+
     def test_camera_actor_snapshot_sets_only_the_desired_target(self):
         edge=FieldEventCompiler(bundle(bytes.fromhex('62fb00')),field=9).compile()['flow']['nodes']['pc.0000']['transitions'][0]
         self.assertEqual(edge['effects'],[dict(op='copy',path=['presentation','camera','target','end'],value_path=['entities','0','position'])])

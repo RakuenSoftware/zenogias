@@ -21,9 +21,10 @@ public partial class ValidateMountain : Node
             var program = Json.ParseString(FileAccess.GetFileAsString(assets.ResolvedAssets["field.17.events.7"].AsString())).AsGodotDictionary();
             var stats = program["world"].AsGodotDictionary()["character_stats"].AsGodotDictionary().Duplicate(true); stats["0"].AsGodotDictionary()["hp"] = 10;
             bool traverse = System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--traverse");
-            bool path = traverse || System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--path");
+            bool descent = System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--descent");
+            bool path = traverse || descent || System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--path");
             if (path) stats["0"].AsGodotDictionary()["hp"] = stats["0"].AsGodotDictionary()["max_hp"];
-            loop.State = new() { ["world"] = new GDictionary { ["vars"] = new GDictionary { ["0"] = System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--story") ? 9 : 7 }, ["party"] = new Godot.Collections.Array { 0 }, ["character_stats"] = stats } };
+            loop.State = new() { ["world"] = new GDictionary { ["vars"] = new GDictionary { ["0"] = descent ? 15 : System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--story") ? 9 : 7 }, ["party"] = new Godot.Collections.Array { 0 }, ["character_stats"] = stats } };
             if (traverse)
             {
                 // The mountain visit follows Alice's original scene. Its source
@@ -57,11 +58,11 @@ public partial class ValidateMountain : Node
                 for (int tick = 0; tick < 240; tick++) { field._PhysicsProcess(1d / 30); loop._PhysicsProcess(1d / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
                 if (!field.Actors[field.PlayerId].GetNode<AnimatedSprite3D>("Sprite").Visible) throw new InvalidOperationException("Mountain Path camera hides the controllable player.");
                 GD.Print($"XENO_MOUNTAIN_PATH_PASS initialization=1 modeled_effects={modelEffects} player_visible=1");
-                if (traverse)
+                if (traverse || descent)
                 {
                     // The original actor37 exit polygon, rather than an actor
                     // teleport or scripted field-change request.
-                    var target = new Vector3(-1.390625f, 0, 36.5546875f);
+                    var target = descent ? new Vector3(-16.453125f, 0, -3.015625f) : new Vector3(-1.390625f, 0, 36.5546875f);
                     var source = field.SurfacePosition(field.Actors[field.PlayerId].Position); var destination = field.SurfacePosition(target);
                     if (!source["ok"].AsBool() || !destination["ok"].AsBool()) throw new InvalidOperationException("Mountain ascent endpoints have no original walk surface.");
                     int playerClass = field.MovementClasses.GetValueOrDefault("player", 0).AsInt32();
@@ -141,14 +142,27 @@ public partial class ValidateMountain : Node
                                 stationary = new Vector2(player.Position.X - last.X, player.Position.Z - last.Z).Length() < .0001f ? stationary + 1 : 0; last = player.Position;
                                 if (stationary > 240) throw new InvalidOperationException($"Mountain ascent stuck at {player.Position}, triangle={current.PlayerTriangle}, next={(points.Count > 0 ? points[0].ToString() : "exit")}, jumps={jumps}, jump={Json.Stringify(current.PlayerJump)}, layer={current.ActorWalkmeshes.GetValueOrDefault(current.PlayerId)}.");
                             }
-                            if (loop.FieldId == 17 && !loop.Paused && current.ControlEnabled) { reached = true; break; }
+                            if (descent ? loop.FieldId == 16 && !loop.Paused : loop.FieldId == 17 && !loop.Paused && current.ControlEnabled) { reached = true; break; }
                         }
                         loop._PhysicsProcess(1d / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
                         if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                     }
                     foreach (string action in new[] { "ui_left", "ui_right", "ui_up", "ui_down", "field_jump" }) Input.ActionRelease(action);
                     if (!reached) throw new InvalidOperationException($"Mountain ascent did not reach Citan: field={loop.FieldId} position={last} remaining={points.Count}.");
-                    GD.Print($"XENO_MOUNTAIN_ASCENT_PASS original_south_entry=1 physical_traversal=1 native_exit=1 citan_control=1 jumps={jumps}");
+                    if (descent)
+                    {
+                        bool returned = false;
+                        for (int tick = 0; tick < 9000; tick++)
+                        {
+                            if (IsInstanceValid(loop.FieldView)) { loop.FieldView!.Field.SetPhysicsProcess(false); loop.FieldView.Field.AdvanceDialogue(); }
+                            loop._PhysicsProcess(1d / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                            if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                            if (loop.FieldId == 15 && loop.FieldEntry == 3 && IsInstanceValid(loop.FieldView) && !loop.Paused && loop.FieldView!.Field.ControlEnabled) { returned = true; break; }
+                        }
+                        if (!returned) throw new InvalidOperationException($"Mountain lookout did not return control: field={loop.FieldId} entry={loop.FieldEntry}.");
+                        GD.Print($"XENO_MOUNTAIN_DESCENT_PASS physical_traversal=1 coordinate_trigger=1 lookout=1 source_return=3 jumps={jumps}");
+                    }
+                    else GD.Print($"XENO_MOUNTAIN_ASCENT_PASS original_south_entry=1 physical_traversal=1 native_exit=1 citan_control=1 jumps={jumps}");
                 }
             }
             else

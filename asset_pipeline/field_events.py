@@ -1289,6 +1289,16 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
         for node in flow['nodes'].values():
             for edge in node['transitions']:
                 for command in edge.get('commands',[]):
+                    if command['type']=='actor.animation' and int(command['args']['actor']) in rig_actors:
+                        # setVisualAnimation maps field locomotion IDs to Gear
+                        # programs; explicit IDs16+ address programID-16.
+                        animation=command['args']['animation']
+                        if animation<16:
+                            if animation>=12:raise ValueError('Unverified field Gear locomotion animation.')
+                            animation=(1,2,2,2,0,0,0,6,0,0,0,0)[animation]
+                        else:animation-=16
+                        command['type']='rig.animation';command['args']['animation']=animation
+                        continue
                     if command['type']!='rig.animation':continue
                     slot = command['args'].pop('slot')
                     if slot>=len(rig_actors):raise ValueError('A Gear animation references an unbound rig slot.')
@@ -1305,12 +1315,24 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
             if slot==1:paused.append(busy)
             else:paused.append({'all':[busy,{'any':[dict(path=['requests',other,'priority'],op='lt',value_path=['requests',own,'priority']),{'all':[dict(path=['requests',other,'priority'],value_path=['requests',own,'priority']),dict(path=['requests',other,'order'],op='gt',value_path=['requests',own,'order'])]}]}]})
         flow['pause_when'] = {'any':paused}
-        flow['when'] = {'all':[flow['when'],{'not':flow['pause_when']}]}
+        flow['when'] = {'all':[dict(path=['first_tick'],value=True),flow['when'],{'not':flow['pause_when']}]}
     entities = {}
     for actor in range(actor_count):
         x, y, z = struct.unpack_from('<3h', bundle, 0x190 + actor * 16 + 8)
         entities[str(actor)] = dict(initialized=False,enabled=True,update_tick=-1,flags0=0xb0,flags4=0x800,position=dict(x=x/64,y=-y/64,z=z/64),destination=dict(x=0,z=0),dialogue_style=dict(x=0,y=0,width=0,height=0,flags=0))
     actions = {'field.enter':{},'field.tick':dict(effects=[dict(op='copy',path=['entities',str(actor),'position'],scope='facts',value_path=['positions',str(actor)]) for actor in range(actor_count)]),'input.buttons':dict(effects=[dict(op='copy',path=['input','buttons'],scope='facts',value_path=['buttons']),dict(op='math',path=['input','accumulated'],operator='bit_or',value_path=['input','buttons'],bits=16,signed=False)])}
+    # syncKernelAndFieldStates publishes the controlled actor's integer source
+    # coordinates before scripts run. These globals drive the night descent's
+    # lookout trigger, among other events; stale zeroes trigger it at map entry.
+    if actor_count > 1:
+        for offset,axis,scale in ((0x1e,'x',64),(0x20,'z',64),(0x22,'y',-64)):
+            variables.setdefault(str(offset),0)
+            coordinate=dict(op='copy',path=['vars',str(offset)],scope='facts',value_path=['positions','1',axis],scale=scale,rounding='floor',bits=16,signed=not bool(script[offset//16]&(1<<((offset//2)%8))))
+            actions['field.tick']['effects'].append(coordinate)
+    # Initializers enqueue presentation commands that place party actors at
+    # the selected entry. Normal scripts start on the first source frame,
+    # after those placements have been presented and sampled into coordinates.
+    actions['field.tick']['effects'].append(dict(op='set',path=['first_tick'],value=True))
     interactions = {}
     for actor,slot in visited:
         if slot not in (2,3) or not struct.unpack_from('<H',script,0x84+actor*64+slot*2)[0]:continue
@@ -1327,6 +1349,6 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                     path = effect.get('path',[])
                     if len(path)==2 and path[0]=='inventory':inventory.setdefault(str(path[1]),0)
     return dict(schema=1,presentation_hz=30,catalog=catalog,actions=actions,interactions=interactions,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
-                world=dict(initialized_count=0,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=dict(period=0,count=0,reset_requested=False),vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,party_destinations={str(i):dict(x=0,z=0,angle=255) for i in range(3)},
+                world=dict(initialized_count=0,first_tick=False,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=dict(period=0,count=0,reset_requested=False),vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,party_destinations={str(i):dict(x=0,z=0,angle=255) for i in range(3)},
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0,accumulated=0)),
                 source=dict(field=field, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest()), errors=errors)

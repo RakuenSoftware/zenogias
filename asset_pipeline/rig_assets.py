@@ -64,7 +64,7 @@ class RigAssetImporter(FieldAssetImporter):
         # the empty slot preceding the next resource, as in field pose tables.
         return [data[offset:next((end for end in offsets[index+1:] if end),len(data))] if offset else b'' for index,offset in enumerate(offsets)]
 
-    def __init__(self,disc,resource,*,model_data=None,animation_data=None,poses_only=False,auxiliary_data=None,animation_rate=30,presentation_rate=30,model_yaw=math.pi):
+    def __init__(self,disc,resource,*,model_data=None,animation_data=None,poses_only=False,auxiliary_data=None,animation_ids=None,animation_rate=30,presentation_rate=30,model_yaw=math.pi):
         self.disc,self.resource = disc,resource
         self.model_yaw = model_yaw
         if animation_rate not in (15,30):raise ValueError('Unsupported imported Gear playback cadence.')
@@ -75,6 +75,9 @@ class RigAssetImporter(FieldAssetImporter):
         self.data1 = self.parts(disc.file(disc.dirs[4]+0x6bb+resource*2-2) if model_data is None else model_data)
         self.data2 = self.parts(disc.file(disc.dirs[4]+0x6ba+resource*2-2) if animation_data is None else animation_data)
         self.poses_only = poses_only
+        self.animation_ids = tuple(animation_ids) if animation_ids is not None else ((0,2) if resource==29 else (0,2,3))
+        if any(not isinstance(identifier,int) or identifier<0 for identifier in self.animation_ids):raise ValueError('Invalid requested field Gear animation.')
+        if poses_only and animation_ids is not None:raise ValueError('Field animation selection cannot be applied to pose-only battle rigs.')
         self.auxiliary_data = auxiliary_data or {}
         config = self.parts(self.data1[3])[0]
         self.default_pose = config[10]&127
@@ -269,10 +272,10 @@ class RigAssetImporter(FieldAssetImporter):
             self.mesh_nodes[index+1] = child
         base_r,base_p,_ = self.pose(pose,np.zeros((len(links),3),dtype=np.int32),np.zeros((len(links),3),dtype=np.int32))
         plans = {}
-        # The opening first binds a static Gear, then replaces it with Weltall.
-        # Resource 29 has three programs; the opening also requests its pose-2
-        # transition. Later Weltall clips belong to the replacement resource.
-        for identifier in ([] if self.poses_only else ((0,2) if self.resource==29 else (0,2,3))):
+        # Import the programs requested by translated field events. The default
+        # preserves the opening's roster; later scenes supply their own set.
+        for identifier in ([] if self.poses_only else self.animation_ids):
+            if identifier+1>=len(animation) or not animation[identifier+1]:raise ValueError(f'Missing field Gear animation {identifier}.')
             code = animation[identifier+1]
             pc,visibility,r,p = 0,{},np.asarray(base_r),np.asarray(base_p)
             clips,loop = [],False

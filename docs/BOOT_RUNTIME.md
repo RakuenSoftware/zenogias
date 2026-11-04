@@ -743,3 +743,13 @@ requires its animated texture patches. Gold instructions retain unsigned source
 operands, the 9,999,999 ceiling, and subtraction's zero floor. Native value tests
 cover those boundaries. Normal encounters and their playable battle host remain
 unfinished; passing this traversal check does not establish combat completion.
+
+`--descent` checks the night return from the north entrance through the lookout
+scene and back to Mountain Path entry three. Field frames publish the original
+integer player-coordinate globals with their declared signedness. Regular
+scripts begin after initialization commands have placed the party and the first
+frame has sampled those positions. This prevents the lookout's Z threshold from
+reading a stale zero during initialization. Field Gear animation requests use
+the original locomotion mapping (explicit IDs16+ select programID-16), and the
+rig importer accepts the scene's requested animation programs. The private
+candidate needs Weltall program12 and resource8/program7 for this scene.
