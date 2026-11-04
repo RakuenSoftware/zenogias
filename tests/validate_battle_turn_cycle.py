@@ -70,6 +70,32 @@ def main():
     for case in cases:case.update(catalog_id='normal',action='battle.start',actions=actions,configuration=program['configuration'])
     busy=copy.deepcopy(player);busy['battle'].update(phase='player',active_slot=0,remaining_ap=3,chain=0);busy['battle']['action_queue']['sequence_requested']=1
     cases.append(dict(name='queued_sequence_rejects_player_commit',catalog_id='normal',world=busy,action='battle.attack.0.1',facts=dict(target=3),actions=actions,configuration=program['configuration'],expected=[],rejected=True))
+    # Retail command bits disable individual AP attacks independently. Rejected
+    # input must not consume AP, request playback or alter the previous chain.
+    for cost in (1,2,3):
+        for bit in (0x8000,0x4000,0x2000):
+            masked=copy.deepcopy(player);masked['battle'].update(phase='player',active_slot=0,remaining_ap=3,chain=0)
+            masked['battle_slots']['0']['commands_enabled']=bit
+            rejected=bit==(0x8000>>(cost-1))
+            cases.append(dict(name=f'command_mask_{bit:04x}_attack_{cost}',catalog_id='normal',world=masked,action=f'battle.attack.0.{cost}',facts=dict(target=3),actions=actions,configuration=program['configuration'],expected=[] if rejected else [dict(path=['battle','remaining_ap'],value=3-cost),dict(path=['battle','player_request'],value=1)],rejected=rejected))
+    masked=copy.deepcopy(player);masked['battle'].update(phase='player',active_slot=0,remaining_ap=3,chain=0);masked['battle_slots']['0']['commands_enabled']=0x40
+    cases.append(dict(name='disabled_attack_menu_rejects_target_approach',catalog_id='normal',world=masked,action='battle.target.0',facts=dict(target=3),actions=actions,configuration=program['configuration'],expected=[],rejected=True))
+    # Compare player admission to retail isTargetValid (80083ff4), which
+    # differs from enemy script selectors. Route byte zero is accessibility;
+    # status bit2 and evasion bit0x20 do not make a player target unselectable.
+    from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN
+    from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_SP,UC_MIPS_REG_RA,UC_MIPS_REG_PC,UC_MIPS_REG_V0
+    for origin in range(4):
+        for destination in range(4):
+            for status in (0,1,2,0x4000,0x8000,0x2000):
+                initial=copy.deepcopy(player);initial['battle'].update(phase='player',active_slot=0,remaining_ap=3,chain=0)
+                initial['battle_slots']['0']['row']=origin;initial['battle_slots']['3'].update(row=destination,status7c=status,status84=0x20)
+                cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay);cpu.mem_write(0x100000,route_config);cpu.mem_write(0xd3364,struct.pack('<I',0x80100000))
+                cpu.mem_write(0xd2dcc+3,b'\x01');cpu.mem_write(0xc3eb4,bytes([origin]));cpu.mem_write(0xc3eb4+3*0x1c,bytes([destination]));cpu.mem_write(0xccd64+3*0x170,struct.pack('<H',status))
+                for register,value in ((UC_MIPS_REG_A0,0),(UC_MIPS_REG_A1,3),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):cpu.reg_write(register,value)
+                cpu.emu_start(0x80083ff4,0x801ff000,count=500);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+                accepted=bool(cpu.reg_read(UC_MIPS_REG_V0))
+                cases.append(dict(name=f'retail_player_target_{origin}_{destination}_{status:04x}',catalog_id='normal',world=initial,action='battle.target.0',facts=dict(target=3),actions=actions,configuration=program['configuration'],expected=[dict(path=['battle','selected_target'],value=3)] if accepted else [],rejected=not accepted))
     sequence=BattleRulesCompiler.action_sequence((3,));own=['battle','action_queue']
     queue_world=copy.deepcopy(sequence['initial_world']);queue_world.update(presentation=dict(actor_tick=0),battle_ai=dict(ready_slot=3,ready_program='turn',end_turn_slot=-1,plan_length=2,plan={'0':dict(kind='delay',delay=2),'1':dict(kind='attack',damage_record=3,animation=31,target_mask=1)}));queue_world['battle'].update(phase='enemy',cycle=dict(turn_slot=3,turn_requested=1,turn_completed=0));queue_world['battle']['action_queue'].update(sequence_requested=1,expected_actor='3',expected_program='turn')
     queue_actions={'test.start':dict(),'test.calculate':dict(effects=[dict(op='copy',path=own+['plan_completed'],value_path=own+['plan_requested'])]),'test.played':dict(effects=[dict(op='copy',path=own+['completed'],value_path=own+['requested'])]),'test.tick':dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])]),'test.change_source':dict(effects=[dict(op='set',path=['battle_ai','plan','0','delay'],value=99)])}

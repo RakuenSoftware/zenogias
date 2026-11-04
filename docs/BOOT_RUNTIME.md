@@ -1202,3 +1202,10 @@ pending.
 ```sh
 .venv/bin/python tests/validate_basic_attacks.py /path/to/disc1.bin --live-extents --prepared --choreography --commit
 ```
+
+Player targeting uses the retail `isTargetValid` status mask (`0xc001`) and
+formation-route accessibility byte. Evasion (`status84` bit0x20) remains
+selectable and is resolved by hit calculation. The turn-cycle check compares
+96 status/row combinations directly against retail code at `80083ff4`.
+Individual AP attacks also respect their command-disable bits; rejected
+commands leave caller state unchanged.

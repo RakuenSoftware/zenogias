@@ -92,13 +92,13 @@ def main():
                     world['battle'].update(phase='player',active_slot=slot,remaining_ap=3,chain=previous)
                     expected=[dict(path=['battle',key],value=value) for key,value in dict(phase='resolving',remaining_ap=3-cost,chain=reference[previous][cost-1],attack_id=reference[previous][cost-1]-1,attack_actor=slot,attack_target=3,attack_request=1,attack_completed=1).items()]
                     fixture.append(dict(name=f'player_chain_{slot}_{previous}_{cost}',catalog=program['catalog'],actions=program['actions'],action=f'battle.attack.{slot}.{cost}',facts=dict(target=3),world=world,configuration=program['configuration'],expected=expected))
-        for invalid,change in (('busy',dict(phase='resolving')),('other_actor',dict(active_slot=1)),('insufficient_ap',dict(remaining_ap=1)),('bad_chain',dict(chain=8)),('target_dead',{}),('target_hidden',{}),('target_status_dead',{}),('target_petrified',{}),('target_status_hidden',{}),('target_missing',{}),('target_party',{}),('actor_missing',{}),('actor_dead',{}),('actor_status_dead',{}),('actor_mounted',{})):
+        for invalid,change in (('busy',dict(phase='resolving')),('other_actor',dict(active_slot=1)),('insufficient_ap',dict(remaining_ap=1)),('bad_chain',dict(chain=8)),('target_dead',{}),('target_hidden',{}),('target_status_dead',{}),('target_status_bit1',{}),('target_unreachable',{}),('target_missing',{}),('target_party',{}),('actor_missing',{}),('actor_dead',{}),('actor_status_dead',{}),('actor_mounted',{})):
             world=copy.deepcopy(program['initial_world']);world['random_seed']=0;world['battle'].update(dict(phase='player',active_slot=0,remaining_ap=3,chain=0)|change)
             if invalid=='target_dead':world['battle_slots']['3']['hp']=0
             if invalid=='target_hidden':world['battle_slots']['3']['hidden']=True
             if invalid=='target_status_dead':world['battle_slots']['3']['status7c']=0x8000
-            if invalid=='target_petrified':world['battle_slots']['3']['status7c']=2
-            if invalid=='target_status_hidden':world['battle_slots']['3']['status84']=32
+            if invalid=='target_status_bit1':world['battle_slots']['3']['status7c']=1
+            if invalid=='target_unreachable':world['battle_slots']['3']['row']=2
             if invalid=='actor_missing':world['battle_slots']['0']['filled']=False
             if invalid=='actor_dead':world['battle_slots']['0']['hp']=0
             if invalid=='actor_status_dead':world['battle_slots']['0']['status7c']=0x8000

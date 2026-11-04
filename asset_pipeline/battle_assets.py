@@ -130,7 +130,7 @@ class BattleAssetImporter(RigAssetImporter):
                 routes[str(origin)][str(target)]=route
         for slot,actor in slots.items():
             if actor['filled']:actor['home']=dict(positions[str(actor['row'])][actor['member']+(3 if int(slot)>=3 else 0)])
-        return dict(battle_slots=slots,battle_formations=formations,battle_layout=dict(positions=positions,routes=routes),character_stats=campaign['character_stats'])
+        return dict(battle_slots=slots,battle_formations=formations,battle_layout=dict(positions=positions,routes=routes,accessible={str(origin):{str(target):self.config[0x140+(origin*8+target)*8]==0 for target in range(4)} for origin in range(4)}),character_stats=campaign['character_stats'])
 
     def install_party_sprites(self,destination,party,animation_ids=None,*,battle_attack_voice_enabled=None,effects=None):
         """Install source-mapped human battle sprites, including directory file1."""
