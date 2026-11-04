@@ -255,7 +255,7 @@ class CharacterAssetImporter:
                         if self.data[cursor]!=0:raise ValueError('Nonzero model-effect gravity needs source integration.')
                         gravity=0;cursor+=1;continue
                     if model_child and op==0xe7:
-                        model_scale=(model_scale+struct.unpack_from('<h',self.data,cursor)[0])&65535
+                        model_scale=(model_scale+struct.unpack_from('<h',self.data,cursor)[0]*2)&65535
                         if model_scale&32768:model_scale-=65536
                         if model_scale<=0:raise ValueError('Nonpositive modeled-effect scale needs explicit mirror support.')
                         cursor+=2;continue

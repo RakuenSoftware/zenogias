@@ -790,3 +790,20 @@ normal battles playable yet.
 ```sh
 .venv/bin/python tests/validate_battle_state.py /path/to/disc1.bin
 ```
+
+Battle-effect inheritance and cleanup validation uses the original executable as
+an independent reference for child facing, header-controlled motion/rotation,
+signed doubled scale deltas, 16-bit wrapping, and forward/backward frame steps:
+
+```sh
+.venv/bin/python tests/validate_sprite_clock.py --disc=/path/to/disc1.bin --executable=/path/to/owned/SLUS_006.64
+.venv/bin/python tests/validate_effect_movement.py --executable=/path/to/owned/SLUS_006.64
+```
+
+Native flows retain effect ownership and protection across cancellation; cleanup
+retires motion, attachments and busy counts. Rectangle effects ignore transform
+block instructions. Source opacity, packed frame flips and partial axis changes
+survive subsequent styles. The modeled-child field converter uses the same
+verified doubled scale increment. These checks do not establish normal battle
+playability: damage display, attack trajectories and the battle host remain
+required before encounters can be enabled.

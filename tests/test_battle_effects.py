@@ -6,6 +6,32 @@ from asset_pipeline.battle_effects import BattleEffectCompiler
 
 
 class BattleEffectsTests(unittest.TestCase):
+    def test_packed_frame_flips_survive_increment_and_clear_on_a_new_frame(self):
+        compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('be0102 01 20 be0300 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        names=[command['args']['name'] for flow in compiler.catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.animation']
+        self.assertEqual(names,['frame.1.flip1','frame.2.flip1','frame.1.flip1','frame.3'])
+        self.assertEqual(compiler.frame_styles[None],{'frame.1.flip1':dict(frame=1,ticks=1,flip_x=True,flip_y=False),'frame.2.flip1':dict(frame=2,ticks=1,flip_x=True,flip_y=False)})
+
+    def test_scale_deltas_double_and_wrap_like_source_shorts(self):
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('e7ffff e70100 e9ff7f ea0080 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        commands=[command['args'] for flow in compiler.catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='sprite.style']
+        self.assertEqual([command['scale'] for command in commands if 'scale' in command],[8190/4096,2])
+        self.assertEqual([command['scale_x_delta'] for command in commands if 'scale_x_delta' in command],[-2/4096])
+        self.assertEqual([command['scale_y_delta'] for command in commands if 'scale_y_delta' in command],[0])
+
+    def test_rectangle_tasks_ignore_transform_block_operations(self):
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=struct.pack('<3H',0x4100,4,0)+bytes.fromhex('cf0010 e9ffff eaffff b500 e70080 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        commands=[command for flow in compiler.catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
+        self.assertFalse(any(command['type']=='sprite.style' for command in commands))
+
     def test_child_render_mode_can_inherit_its_parent(self):
         compiler=BattleEffectCompiler(None)
         compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('e00400 31 8e')+struct.pack('<3H',0x300,4,0)+bytes.fromhex('8e')

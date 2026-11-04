@@ -53,7 +53,7 @@ class CharacterAssetsTests(unittest.TestCase):
         self.assertIs(context.texture_words,original_words)
         child=document['model_effects']['children']['0020'];track=child['track']
         self.assertEqual(track['positions'][:3],[[0,0,0],[0,0,0],[0,-1/256,0]])
-        self.assertEqual(track['scales'],[4116/4096]*6)
+        self.assertEqual(track['scales'],[4136/4096]*6)
         self.assertTrue(track['hide_on_end']);self.assertEqual(track['loop_from'],-1)
         self.assertTrue(child['inherit_heading']);self.assertEqual(child['model'],0)
         self.assertIn('idle.0',document['instant_animations']);self.assertEqual(document['completion']['idle.0'],'hold')

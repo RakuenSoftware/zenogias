@@ -15,11 +15,12 @@ from asset_pipeline.battle_effects import BattleEffectCompiler
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 
 
-def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None,attachment_result=None,stack_result=None):
+def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None,attachment_result=None,stack_result=None,child_result=None,mirrored=False,parent_fields=None,transform_result=None,frame_result=None):
     from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
-    from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0
+    from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_GP
     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
     load,size=struct.unpack_from('<2I',executable,24);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cpu.mem_write(0x6faf0,overlay)
+    cpu.reg_write(UC_MIPS_REG_GP,struct.unpack_from('<I',executable,20)[0])
     actor,args=0x80120000,0x80130000
     cpu.mem_write(0x59198,bytes(4));cpu.mem_write(0x120082,struct.pack('<h',0x2000))
     # Retail initialization starts the sixteen-byte stack at16. B8/1 reserves
@@ -49,10 +50,33 @@ def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_res
         cpu.emu_start(pc,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
     local=cpu.mem_read(0x12009d,1)[0]
     cpu.mem_write(0x130000,program if program is not None else bytes.fromhex('c8a000 '+('8a ' if reset else '')+'c8a500 8e'));cpu.mem_write(0x120064,struct.pack('<I',args))
+    if mirrored:cpu.mem_write(0x1200ac,struct.pack('<I',struct.unpack('<I',cpu.mem_read(0x1200ac,4))[0]|4))
+    if parent_fields is not None:
+        for offset,value in parent_fields.items():cpu.mem_write(0x120000+offset,value)
+    allocations=[]
+    if child_result is not None:
+        cursor=0x80180000
+        def allocation(machine,address,size,data):
+            nonlocal cursor
+            count=machine.reg_read(UC_MIPS_REG_A0);assert count<65536
+            result=cursor;cursor+=(count+15)&~15;assert cursor<0x801d0000
+            allocations.append(result);machine.reg_write(UC_MIPS_REG_V0,result);machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+        cpu.hook_add(UC_HOOK_CODE,allocation,begin=0x80031bdc,end=0x80031bdc)
     for register,value in ((UC_MIPS_REG_A0,actor),(UC_MIPS_REG_RA,0x801ff000),(UC_MIPS_REG_SP,0x801fe000)):cpu.reg_write(register,value)
     cpu.emu_start(0x800c11cc,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
     if attachment_result is not None:attachment_result.extend(struct.unpack('<3i',cpu.mem_read(0x120000,12)))
     if stack_result is not None:stack_result.extend(cpu.mem_read(0x12008c,18))
+    if frame_result is not None:frame_result.append(struct.unpack('<h',cpu.mem_read(0x120034,2))[0])
+    if transform_result is not None:
+        transform=struct.unpack('<I',cpu.mem_read(0x120020,4))[0]&0x1fffffff
+        transform_result.extend(struct.unpack('<6h',cpu.mem_read(transform,12)))
+        transform_result.append(struct.unpack('<h',cpu.mem_read(0x12002c,2))[0])
+    if child_result is not None:
+        for address in allocations:
+            core=(address+0x38)&0x1fffffff
+            if struct.unpack('<I',cpu.mem_read(core+0x70,4))[0]!=actor:continue
+            transform=struct.unpack('<I',cpu.mem_read(core+0x20,4))[0]&0x1fffffff
+            child_result.append(dict(facing=(struct.unpack('<I',cpu.mem_read(core+0xac,4))[0]>>2)&1,direction=struct.unpack('<H',cpu.mem_read(core+0x32,2))[0],flags=struct.unpack('<I',cpu.mem_read(core+0x3c,4))[0],color=list(cpu.mem_read(core+0x28,4)),scale=struct.unpack('<H',cpu.mem_read(core+0x2c,2))[0],velocity=list(struct.unpack('<3i',cpu.mem_read(core+0xc,12))),rotation=list(struct.unpack('<3h',cpu.mem_read(transform,6)))))
     return local,struct.unpack('<i',cpu.mem_read(0x120018,4))[0],seed
 
 
@@ -141,6 +165,11 @@ def main():
         path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=catalogs,cases=cases)))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
         assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
+    if executable is not None:
+        for opcode,expected in ((0,8),(0x20,6),(0x2f,6)):
+            frames=[]
+            retail_movement(executable,overlay,0,0,False,bytes([opcode,0x8e]),frame_result=frames,parent_fields={0x34:struct.pack('<h',7),0x3c:struct.pack('<I',1),0x20:struct.pack('<I',0x80120300)})
+            assert frames==[expected],(opcode,frames)
     print(f'XENO_EFFECT_MOVEMENT_PASS cases={len(cases)} indexed_operations=1 signed_speed=1 low_byte_rng=1 source_calls=1 retail_handlers={int(executable_path is not None)}')
 
 
