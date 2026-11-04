@@ -1412,9 +1412,10 @@ These candidate encounter packages remain separate from the default campaign
 installation while the remaining battle commands, rewards and defeat/revival
 boundaries are unfinished. This roster refactor does not mark that work complete.
 
-Normal encounter packages now include four native Result stages:
+Normal encounter packages now include six native Result stages:
 `battle.prepare_results`, `battle.apply_result_levels`,
-`battle.apply_result_ap_levels` and `battle.prepare_result_drops`. They calculate eligible enemy EXP/gold totals,
+`battle.apply_result_unlocks`, `battle.apply_result_ap_levels`,
+`battle.prepare_result_drops` and `battle.deliver_results`. They calculate eligible enemy EXP/gold totals,
 prepare both EXP tracks for active survivors and benched characters, apply every
 crossed level with the original growth targets and RNG, advance AP at most once
 per Result, and preserve the eight
@@ -1441,7 +1442,31 @@ This correction is explicit in the runnable check. Production uses no emulator.
 `ValidateNormalEncounter` also dispatches these installed stages after its real
 native victory. This validates their composition against the live entity
 registry and original enemy records. It is not the full Result lifecycle:
-ability/proficiency unlocks, inventory-bank delivery, the original
-Result presentation, and campaign return/defeat integration remain unfinished.
-Gold is prepared as `battle.results.gold_after`; it is not yet committed to the
-campaign. There is no automatic field return that skips these boundaries.
+the original Result presentation and campaign return/defeat integration remain
+unfinished. Gold and drops are committed by the final delivery stage. There is
+no automatic field return that skips the presentation boundary.
+
+Fei/Citan Result progression now restores their primary and secondary unlock
+checks, derived ability words and level-50/60/70 bits. Attack proficiency is
+credited once per prepared action, after the target loop, using the original
+pre-addition 65,000 bound and two learning-rate bytes. The original secondary
+unlock routine tests Physical Level at `+0x62`; its name does not imply that it
+reads Ether Level. Canonical entity records hold the counters and ability words.
+
+Field grants, removals and Result delivery share the same inventory counts and
+fixed `inventory_slots` banks. Slots retain holes and first-free insertion order;
+new stacks in full banks are discarded, existing quantities cap at 99. Result
+classes map to the Field encoded categories instead of being copied directly.
+The engine's native `array_find`/`array_set` primitives perform slot lookup and
+replacement without an event-level scan or list compaction. No disc interpreter
+or second Battle inventory is introduced.
+
+The Result summary imports its eighteen label positions from the verified retail
+Battle overlay and its separate glyph/TIM bank from directory 18. The portrait
+bank is exported per character; no slot uses the default placeholder portrait.
+`battle.show_result_summary` is an authored native flow whose commands bind HP,
+EP, level, EXP and gains from live entity paths. The Xeno adapter formats those
+values into shared `screen.quads` presentation. This explicit stage does not yet
+implement the original EXP count-up, progression notices, reward page or return.
+The installed encounter integration exercises the summary for all four supported
+Fei/Citan roster orders and compares portrait pixels with the installed identity.

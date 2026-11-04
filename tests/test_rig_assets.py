@@ -6,6 +6,19 @@ from asset_pipeline.rig_assets import RigAssetImporter
 
 
 class RigAssetsTests(unittest.TestCase):
+    def test_tim_palette_and_pixel_uploads_use_authored_vram_coordinates(self):
+        importer=RigAssetImporter.__new__(RigAssetImporter);importer.relocate=False;importer.vram=[0]*(1024*512)
+        palette=struct.pack('<I4H2H',16,16,480,2,1,31,31<<5)
+        pixels=struct.pack('<I4HH',14,32,12,1,1,0x0100)
+        tim=struct.pack('<2I',16,9)+palette+pixels
+        importer.load_textures(struct.pack('<2I',1,8)+tim)
+        self.assertEqual(importer.texture_words[480,16:18].tolist(),[31,31<<5])
+        self.assertEqual(int(importer.texture_words[12,32]),0x0100)
+        invalid=bytearray(tim);struct.pack_into('<H',invalid,8+6,512)
+        with self.assertRaisesRegex(ValueError,'bounds'):importer.load_textures(struct.pack('<2I',1,8)+invalid)
+        importer.relocate=True
+        with self.assertRaisesRegex(ValueError,'authored VRAM'):importer.load_textures(struct.pack('<2I',1,8)+tim)
+
     def test_native_pose_samples_retain_the_retail_thirty_hertz_clock(self):
         importer=RigAssetImporter.__new__(RigAssetImporter)
         importer.native={'accessors':[],'bufferViews':[]}

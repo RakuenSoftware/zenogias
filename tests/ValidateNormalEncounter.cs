@@ -88,14 +88,41 @@ public partial class ValidateNormalEncounter : Node
                 if (ticks % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
             if (!won) throw new InvalidOperationException("Installed encounter did not reach victory in " + ticks + " source ticks: " + Json.Stringify(loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["action_queue"]));
-            foreach (string action in new[] { "battle.prepare_results", "battle.apply_result_levels", "battle.apply_result_ap_levels", "battle.prepare_result_drops" })
+            foreach (string action in new[] { "battle.prepare_results", "battle.apply_result_levels", "battle.apply_result_unlocks", "battle.apply_result_ap_levels", "battle.prepare_result_drops", "battle.deliver_results" })
             {
                 using var result = loop.Runtime!.Dispatch(loop.State, action);
                 if (!result["ok"].AsBool()) throw new InvalidOperationException(action + ": " + result["error"].AsString());
                 loop.State = result["state"].AsGodotDictionary();
             }
+            using (var summary = loop.Runtime!.Dispatch(loop.State, "battle.show_result_summary"))
+            {
+                if (!summary["ok"].AsBool()) throw new InvalidOperationException("Result summary flow failed: " + summary["error"].AsString());
+                loop.State = summary["state"].AsGodotDictionary(); loop.PresentCommands();
+            }
+            if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+            for (int slot = 0; slot < 3; slot++)
+            {
+                bool present = view.Field.ScreenQuads.TryGetValue("battle.result.summary." + slot, out var row);
+                if (present != (slot < fixture["party"].AsGodotArray().Count)) throw new InvalidOperationException("Result summary ignored live party size.");
+                if (present)
+                {
+                    var control = (Control)row!["control"].AsGodotObject();
+                    if (control.Position != Vector2.Zero || control.GetChildCount() < 19) throw new InvalidOperationException("Result summary lost original glyphs or screen coordinates.");
+                    var portrait = control.GetChild<TextureRect>(0);
+                    if (portrait.Position != new Vector2(20, 24 + 32 * slot) || portrait.Size != new Vector2(24, 24)) throw new InvalidOperationException("Result portrait lost its original position or size.");
+                    using var ui = Json.ParseString(Godot.FileAccess.GetFileAsString(assets.ResolvedAssets[view.Document["result_interface"].AsString()].AsString())).AsGodotDictionary();
+                    using var source = Image.LoadFromFile(assets.ResolvedAssets[ui["portraits"].AsGodotDictionary()[fixture["party"].AsGodotArray()[slot].AsInt32().ToString()].AsGodotDictionary()["texture"].AsString()].AsString());
+                    using var actual = portrait.Texture.GetImage(); source.Convert(Image.Format.Rgba8); actual.Convert(Image.Format.Rgba8);
+                    if (!System.Linq.Enumerable.SequenceEqual(source.GetData(), actual.GetData())) throw new InvalidOperationException("Result portrait ignored live party identity.");
+                }
+            }
+            if (capture != "" && DisplayServer.GetName() != "headless")
+            {
+                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(Path.ChangeExtension(capture, ".result.png"));
+            }
             using var results = loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["results"].AsGodotDictionary();
-            if (!results["ready"].AsBool() || !results["levels_applied"].AsBool() || !results["ap_levels_applied"].AsBool() || !results["drops_ready"].AsBool() || results["exp"].AsInt32() <= 0) throw new InvalidOperationException("Installed Result rules did not process the completed encounter.");
+            if (!results["ready"].AsBool() || !results["levels_applied"].AsBool() || !results["unlocks_applied"].AsBool() || !results["ap_levels_applied"].AsBool() || !results["drops_ready"].AsBool() || !results["delivered"].AsBool() || results["exp"].AsInt32() <= 0) throw new InvalidOperationException("Installed Result rules did not process the completed encounter.");
             GD.Print($"XENO_NORMAL_ENCOUNTER_PASS ticks={ticks} enemy_turns={enemyTurns} original_stats=1 native_ai=1 native_turns=1 keyboard=1 prepared_enemy_damage=1 hp_changed={damaged} death_barrier=1 victory=1 installed_assets=1 entity_identity=1 live_roster=1 native_results=1");
             GetTree().CurrentScene = null; await scenes.RetireRenderedNode(view); GetTree().Quit();
         }

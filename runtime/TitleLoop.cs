@@ -31,7 +31,7 @@ public partial class TitleLoop : Node
     public AcceptDialog? FailureDialog;
     public CanvasLayer? MovieOverlay;
     public double SceneTickAccumulator;
-    private static readonly GArray PersistentWorldRoots = new() { "actors", "character_stats", "party", "party_frame_mask", "available_party", "gold", "inventory", "mounted", "assigned_gears", "random_seed" };
+    private static readonly GArray PersistentWorldRoots = new() { "actors", "character_stats", "party", "party_frame_mask", "available_party", "gold", "inventory", "inventory_slots", "mounted", "assigned_gears", "random_seed" };
     private XenogearsAssets _assets = null!;
     private SceneManager _scenes = null!;
     private (WorldEventRuntime Runtime, GDictionary State, GDictionary Presented, GArray Completions, FieldView View, int Field, int Entry, int Hz, double Accumulator, bool Prepared)? _suspendedField;
@@ -121,6 +121,17 @@ public partial class TitleLoop : Node
         {
             using var inventory = FieldWorld["inventory"].AsGodotDictionary();
             foreach (var entry in world["inventory"].AsGodotDictionary()) if (!inventory.ContainsKey(entry.Key)) inventory[entry.Key] = entry.Value;
+        }
+        if (FieldWorld.GetValueOrDefault("inventory").VariantType == Variant.Type.Dictionary && !FieldWorld.ContainsKey("inventory_slots") && world.ContainsKey("inventory_slots"))
+        {
+            using var slots = world["inventory_slots"].AsGodotDictionary().Duplicate(true);
+            foreach (var bank in slots.Values) { using var entries = bank.AsGodotArray(); for (int index = 0; index < entries.Count; index++) entries[index] = -1; }
+            foreach (var entry in FieldWorld["inventory"].AsGodotDictionary()) if (entry.Value.AsInt32() > 0 && int.TryParse(entry.Key.AsString(), out int encoded) && encoded is >= 0 and < 1280)
+            {
+                using var bank = slots[(encoded / 256).ToString()].AsGodotArray();
+                for (int index = 0; index < bank.Count; index++) if (bank[index].AsInt32() < 0) { bank[index] = encoded; break; }
+            }
+            FieldWorld["inventory_slots"] = slots;
         }
         bool incomingEntities = FieldWorld.ContainsKey("actors"), incomingCharacters = FieldWorld.ContainsKey("character_stats");
         string transfer = WorldRules.MoveRoots(FieldWorld, world, PersistentWorldRoots); if (transfer != "") { FieldFailed(transfer); return; }

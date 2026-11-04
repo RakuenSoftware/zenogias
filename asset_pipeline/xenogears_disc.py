@@ -25,6 +25,8 @@ def unpack(b):
  return bytes(out[:n])
 
 class XenogearsDisc:
+    INVENTORY_BANKS=((0,0x2026,0x1f90,150),(1,0x1d9c,0x1d38,100),(2,0x1ec8,0x1e00,200),(3,0x2120,0x20bc,100),(4,0x221a,0x2184,150))
+    DROP_CATEGORIES=(1,2,0,3,4)
     # Kernel A4 records are also the base of enemy battle records. Preserve
     # storage widths here; individual battle rules choose signed arithmetic.
     CHARACTER_STATS = {
@@ -32,6 +34,8 @@ class XenogearsDisc:
         'armour':(0x2d,'B'),'command_loadout':(0x56,'B'),
         'attack':(0x58,'B'),'defence':(0x59,'B'),'agility':(0x5a,'B'),
         'ether':(0x5b,'B'),'ether_defence':(0x5c,'B'),'hit':(0x5e,'B'),'evade':(0x5f,'B'),'special_accuracy':(0x60,'B'),
+        'learning_rate':(0x55,'B'),'learning_modifier':(0xa1,'B'),
+        **{f'proficiency_{i}':(0x90+i*2,'H') for i in range(7)},
         'physical_exp':(0x3c,'I'),'ether_exp':(0x40,'I'),
         'physical_exp_remaining':(0x44,'i'),'ether_exp_remaining':(0x48,'i'),
         'ether_level':(0x63,'B'),'level':(0x62,'B'),'kill_tracker':(0x3a,'H'),'commands_enabled':(0x7a,'H'),
@@ -107,8 +111,10 @@ class XenogearsDisc:
         available = struct.unpack_from('<H',data,0x1d30)[0]
         return dict(party=party,party_frame_mask=struct.unpack_from('<H',data,0x1d32)[0],available_party=[i for i in range(11) if available&(1<<i)],
                     assigned_gears={str(i):struct.unpack_from('<b',data,0x26c+i*0xa4+0xa0)[0] for i in range(11)},
+                    inventory={str(category*256+data[ids+slot]):min(99,data[quantity+slot]) for category,ids,quantity,count in self.INVENTORY_BANKS for slot in range(count) if data[ids+slot]!=255 and data[quantity+slot]>0},
+                    inventory_slots={str(category):[category*256+data[ids+slot] if data[ids+slot]!=255 and data[quantity+slot]>0 else -1 for slot in range(count)] for category,ids,quantity,count in self.INVENTORY_BANKS},
                     gold=struct.unpack_from('<I',data,0x1924)[0],
-                    character_stats={str(i):dict({name:struct.unpack_from('<'+encoding,data,0x26c+i*0xa4+offset)[0] for name,(offset,encoding) in self.CHARACTER_STATS.items()},ap_per_turn=data[0x16c0+i*0x20+0x17]) for i in range(11)})
+                    character_stats={str(i):dict({name:struct.unpack_from('<'+encoding,data,0x26c+i*0xa4+offset)[0] for name,(offset,encoding) in self.CHARACTER_STATS.items()},ap_per_turn=data[0x16c0+i*0x20+0x17],**{f'abilities_{word}':struct.unpack_from('<H',data,0x16c0+i*0x20+word*2)[0] for word in range(4)}) for i in range(11)})
 
     def movie(self, file_number):
         index = self.dirs[25] + file_number - 2

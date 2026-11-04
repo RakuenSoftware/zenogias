@@ -7,7 +7,7 @@ errors with byte offsets. Format/semantics reference: yaz0r/Noah (MIT).
 import hashlib
 import math
 import struct
-from .xenogears_disc import unpack
+from .xenogears_disc import XenogearsDisc,unpack
 
 
 class FieldEventCompiler:
@@ -867,7 +867,10 @@ class FieldEventCompiler:
                 # Retail only decrements an existing stack and removes its
                 # item ID when the count reaches zero. Native inventory is
                 # keyed by item ID, with zero representing an absent stack.
-                self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=path,op='gt',value=0),effects=[dict(op='add',path=path,value=-1)],to=target,source=source),dict(automatic=True,to=target,source=source)])
+                cursor=['entities',str(self.actor),'inventory_slot'];category=item//256
+                clear=[dict(op='add',path=path,value=-1),dict(op='array_find',path=cursor,value_path=['inventory_slots',str(category)],value=item)]
+                self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=path,value=1),effects=clear,to=key+'.clear'),dict(automatic=True,when=dict(path=path,op='gt',value=1),effects=[dict(op='add',path=path,value=-1)],to=target,source=source),dict(automatic=True,to=target,source=source)])
+                self.nodes[key+'.clear']=dict(transitions=[dict(automatic=True,when=dict(path=cursor,op='gte',value=0),effects=[dict(op='array_set',path=['inventory_slots',str(category)],index_path=cursor,value=-1)],to=target),dict(automatic=True,to=target)])
                 queue.append((pc+length,stack))
                 continue
             elif op==0x8b:
@@ -884,7 +887,15 @@ class FieldEventCompiler:
                 scratch=['entities',str(self.actor),'item_count'];following=self.node_name(pc+length,stack)
                 effects.append(dict(op='copy',path=scratch,value_path=['inventory'],index_path=selected,default=0))
                 self.nodes[key]=dict(transitions=[dict(automatic=True,effects=effects,to=key+'.give')])
-                self.nodes[key+'.give']=dict(transitions=[dict(automatic=True,when=dict(path=scratch,op='lt',value=99),effects=[dict(op='math',path=scratch,operator='add',value=1,bits=8,signed=False),dict(op='copy',path=['inventory'],target_index_path=selected,value_path=scratch)],to=following),dict(automatic=True,to=following)])
+                cursor=['entities',str(self.actor),'inventory_slot'];free=['entities',str(self.actor),'inventory_free']
+                increment=[dict(op='math',path=scratch,operator='add',value=1,bits=8,signed=False),dict(op='copy',path=['inventory'],target_index_path=selected,value_path=scratch)]
+                choices=[dict(automatic=True,when=dict(path=scratch,op='gte',value=99),to=following)]
+                for category,_,_,capacity in XenogearsDisc.INVENTORY_BANKS:
+                    prefix=key+f'.bank.{category}';slots=['inventory_slots',str(category)]
+                    choices.append(dict(automatic=True,when={'all':[dict(path=selected,op='gte',value=category*256),dict(path=selected,op='lt',value=(category+1)*256)]},effects=[dict(op='set',path=cursor,value=0),dict(op='set',path=free,value=-1)],to=prefix))
+                    self.nodes[prefix]=dict(transitions=[dict(automatic=True,effects=[dict(op='array_find',path=cursor,value_path=slots,needle_path=selected),dict(op='array_find',path=free,value_path=slots,value=-1)],to=prefix+'.match')])
+                    self.nodes[prefix+'.match']=dict(transitions=[dict(automatic=True,when=dict(path=cursor,op='gte',value=0),effects=increment,to=following),dict(automatic=True,when=dict(path=free,op='gte',value=0),effects=[dict(op='array_set',path=slots,index_path=free,value_path=selected)]+increment,to=following),dict(automatic=True,to=following)])
+                choices.append(dict(automatic=True,to=following));self.nodes[key+'.give']=dict(transitions=choices)
                 queue.append((pc+length,stack));continue
             elif op in (0x8f,0x90):
                 length=3;operand=self.word(pc+1)
@@ -1350,7 +1361,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
         actions[f'field.interact.{actor}.{slot}'] = dict(when={'all':[dict(path=['entities',str(actor),'enabled'],value=True),dict(path=['requests',name,'requested'],value_path=['requests',name,'completed'])]},effects=[dict(op='add',path=['request_order'],value=1),dict(op='copy',path=['requests',name,'order'],value_path=['request_order']),dict(op='set',path=['requests',name,'priority'],value=0),dict(op='add',path=['requests',name,'requested'],value=1)])
     # Equipment rewards share the retail item identifier space above 511.
     # Seed every referenced counter; the native addition must remain strict.
-    inventory = {str(i):0 for i in range(512)}
+    inventory = {**{str(i):0 for i in range(512)},**initial['inventory']}
     for flow in catalog:
         for node in flow['nodes'].values():
             for edge in node['transitions']:
@@ -1358,6 +1369,6 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                     path = effect.get('path',[])
                     if len(path)==2 and path[0]=='inventory':inventory.setdefault(str(path[1]),0)
     return dict(schema=1,presentation_hz=30,catalog=catalog,actions=actions,interactions=interactions,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
-                world=dict(battle_transition=dict(pending=False),initialized_count=0,first_tick=False,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=dict(period=0,count=0,reset_requested=False),vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,party_destinations={str(i):dict(x=0,z=0,angle=255) for i in range(3)},
+                world=dict(battle_transition=dict(pending=False),initialized_count=0,first_tick=False,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=dict(period=0,count=0,reset_requested=False),vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, inventory_slots=initial['inventory_slots'], gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,party_destinations={str(i):dict(x=0,z=0,angle=255) for i in range(3)},
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0,accumulated=0)),
                 source=dict(field=field, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest()), errors=errors)

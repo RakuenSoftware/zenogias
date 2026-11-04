@@ -78,8 +78,8 @@ def main():
         assert (party['0']['hp'],party['0']['max_hp'],party['0']['attack'],party['0']['agility'])==(50,50,15,11)
         assert (party['1']['hp'],party['1']['max_hp'],party['1']['attack'],party['1']['agility'])==(200,200,18,13)
         program=BattleRulesCompiler.from_disc(disc,15,5,party=[0,2]);world=copy.deepcopy(program['initial_world'])
-        world['random_seed']=0;world['actors']['0'].update(hp=7,ep=3,attack=22,status7c=0x1000)
-        world['actors']['2'].update(hp=123,ep=17,defence=19,commands_enabled=0x1234)
+        world['random_seed']=0;world['actors']['0'].update(hp=7,ep=3,attack=22,status7c=0x1000,abilities_0=0x15,abilities_1=0x42,abilities_2=0x123,abilities_3=0x456)
+        world['actors']['2'].update(hp=123,ep=17,defence=19,commands_enabled=0x1234,abilities_0=0x24,abilities_1=0x81,abilities_2=0x321,abilities_3=0x654)
         expected=[dict(path=['battle_slots',slot,name],value=value) for slot,stats in (('0',world['actors']['0']),('1',world['actors']['2'])) for name,value in stats.items()]
         expected.extend(dict(path=['battle_slots',slot,'commands_default'],value=world['actors'][character]['commands_enabled']) for slot,character in (('0','0'),('1','2')))
         expected.extend([dict(path=['battle_slots','3','hp'],value=14),dict(path=['battle_slots','4','hp'],value=15),dict(path=['battle_formations','8','count'],value=2)])

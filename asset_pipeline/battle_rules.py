@@ -32,6 +32,7 @@ class BattleRulesCompiler:
         if party:
             program['initial_world'].update(importer.battle_state(party))
             program['initial_world']['gold']=disc.initial_campaign_state()['gold']
+            program['initial_world'].update({key:disc.initial_campaign_state()[key] for key in ('inventory','inventory_slots')})
             program['actions']={}
 
         damage=cls.damage_application()
@@ -237,7 +238,7 @@ class BattleRulesCompiler:
                 actor_state[str(slot)].update(row=row,member=member,home=deepcopy(program['initial_world']['battle_layout']['positions'][str(row)][member]))
             states=[]
             for slot in party_slots:
-                state={key:deepcopy(value) for key,value in actor_state[str(slot)].items() if key not in disc.CHARACTER_STATS and key not in ('ap_per_turn','character')}
+                state={key:deepcopy(value) for key,value in actor_state[str(slot)].items() if key not in disc.CHARACTER_STATS and key not in ('ap_per_turn','character','abilities_0','abilities_1','abilities_2','abilities_3')}
                 state.update(filled=True,commands_default=0);states.append(state)
             entry=[dict(op='bind_roster',path=['battle_slots'],roster_path=['party'],records_path=['actors'],capacity=len(party_slots),empty=deepcopy(actor_state['11']),member_field='character',slot_state=states)]
             for slot in party_slots:
@@ -265,8 +266,10 @@ class BattleRulesCompiler:
             nodes=program.pop('_party_entry_nodes');nodes['ready']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=['battle','cycle','enabled'],value=True)],end='complete')])
             program['catalog'].append(dict(id='battle.party_entry',auto_start=True,when=dict(path=['battle','party_entered'],value=True),entry='actor.0',nodes=nodes))
             program['source']['character_library']=list(character_library or tuple(dict.fromkeys(party)))
+            summary=cls.result_summary(party_slots,character_library or tuple(dict.fromkeys(party)))
+            program['catalog']+=summary['catalog'];program['actions'].update(summary['actions'])
             awards=cls.result_awards(party_slots,targets)
-            program['catalog']+=awards['catalog'];program['actions'].update(awards['actions']);program['initial_world']['battle'].update(awards['initial_world']['battle'])
+            program['catalog']+=awards['catalog'];program['actions'].update(awards['actions']);program['initial_world']['battle'].update(awards['initial_world']['battle']);program['initial_world']['battle']['results'].update(summary['initial_world']['battle']['results'])
             program['initial_world']['battle']['results']['standard_progression']=bool(struct.unpack_from('<H',disc.file(disc.dirs[16]+1),0x22b6)[0]&0x8000)
             progression=cls.result_levels(unpack(RigAssetImporter.parts(disc.file(disc.dirs[18]))[0]))
             program['catalog']+=progression['catalog'];program['actions'].update(progression['actions']);program['initial_world']['battle']['results'].update(progression['initial_world']['battle']['results'])
@@ -275,6 +278,11 @@ class BattleRulesCompiler:
             ap=cls.result_ap_levels(unpack(RigAssetImporter.parts(disc.file(disc.dirs[18]))[0]))
             program['catalog']+=ap['catalog'];program['actions'].update(ap['actions']);program['initial_world']['battle']['results'].update(ap['initial_world']['battle']['results'])
             program['initial_world']['battle']['results']['advanced_deathblows']=bool(struct.unpack_from('<H',disc.file(disc.dirs[16]+1),0x22b6)[0]&0x4000)
+            unlocks=cls.result_unlocks(unpack(RigAssetImporter.parts(disc.file(disc.dirs[18]))[0]),character_library or tuple(dict.fromkeys(party)),party_slots)
+            program['catalog']+=unlocks['catalog'];program['actions'].update(unlocks['actions']);program['initial_world']['battle']['results'].update(unlocks['initial_world']['battle']['results'])
+            delivery=cls.result_delivery()
+            program['catalog']+=delivery['catalog'];program['actions'].update(delivery['actions']);program['initial_world']['battle']['results'].update(delivery['initial_world']['battle']['results'])
+            program['initial_world']['battle']['results']['silent_result']=bool(importer.configuration[1]&8)
             program['source'].update(progression['source'])
         program['source'].update(attack_data_sha256=hashlib.sha256(data).hexdigest(),drain_attacks=drains,physical_attacks=physicals,player_attack_data_sha256=player_hashes,pending_damage_kinds=sorted(pending),pending_post_attack_rules=False,pending_reaction_and_end_turn_host=True)
         return program
@@ -402,6 +410,27 @@ class BattleRulesCompiler:
         effects=[dict(op='copy',path=buttons,value_path=['input','buttons']),dict(op='math',path=buttons,operator='bit_xor',value=65535,bits=16,signed=False),dict(op='copy',path=['input','buttons'],scope='facts',value_path=['buttons'],bits=16,signed=False),dict(op='math',path=buttons,operator='bit_and',value_path=['input','buttons'],bits=16,signed=False),dict(op='add',path=['input','serial'],value=1)]
         state=dict(enabled=False,seen=0,menu_enabled=False,menu=5,navigation_armed=0,ready=True,turn_seen=0,rendered_actor=-1,rendered_menu=-1,rendered_disabled=-1,mapping=[],loadouts=loadouts,camera_actors={'0':-1,'1':-1})
         return dict(catalog=catalog,initial_world=dict(battle=dict(controls=state),input=dict(buttons=0,pressed=0,serial=0)),actions={'input.buttons':dict(when={'all':[dict(scope='facts',path=['buttons'],op='gte',value=0),dict(scope='facts',path=['buttons'],op='lte',value=65535)]},effects=effects)})
+
+    @staticmethod
+    def result_summary(party_slots=range(3),character_library=(0,2)):
+        """Present live Result rows through shared quads, with original assets.
+
+        This is presentation only. Progression remains in the canonical actor
+        records and the Result rules decide when those records change.
+        """
+        own=['battle','results'];nodes={}
+        slots=tuple(party_slots)
+        for index,slot in enumerate(slots):
+            following=f'slot.{slots[index+1]}' if index+1<len(slots) else 'done'
+            actor=['battle_slots',str(slot)];choices=[]
+            for character in character_library:
+                fields={name:actor+[name] for name in ('character','hp','max_hp','ep','max_ep','level','physical_exp')}
+                fields['gain']=own+['gains',str(character),'physical']
+                choices.append(dict(automatic=True,when={'all':[dict(path=actor+['filled'],value=True),dict(path=actor+['character'],value=character)]},commands=[dict(type='battle.result_summary',args=dict(key=f'battle.result.summary.{slot}',slot=slot),args_from=fields)],to=following))
+            choices.append(dict(automatic=True,commands=[dict(type='screen.quads.close',args=dict(key=f'battle.result.summary.{slot}'))],to=following))
+            nodes[f'slot.{slot}']=dict(transitions=choices)
+        nodes['done']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=own+['summary_completed'],value_path=own+['summary_requested'])],end='complete')])
+        return dict(catalog=[dict(id='battle.results.summary.draw',auto_start=True,repeatable=True,journal_transitions=False,when=dict(path=own+['summary_requested'],op='gt',value_path=own+['summary_completed']),entry=f'slot.{slots[0]}',nodes=nodes)],initial_world=dict(battle=dict(results=dict(summary_requested=0,summary_completed=0))),actions={'battle.show_result_summary':dict(when=dict(path=own+['ready'],value=True),effects=[dict(op='add',path=own+['summary_requested'],value=1)])})
 
     @staticmethod
     def result_awards(party_slots=range(3), enemy_slots=range(3,11)):
@@ -551,6 +580,80 @@ class BattleRulesCompiler:
         nodes['ready']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=own+['ap_levels_applied'],value=True)],end='complete')])
         state=dict(advanced_deathblows=False,apply_ap_requested=False,ap_levels_applied=False)
         return dict(catalog=[dict(id='battle.result_ap_levels',auto_start=True,entry='character.0',when=dict(path=own+['apply_ap_requested'],value=True),nodes=nodes)],initial_world=dict(battle=dict(results=state)),actions={'battle.apply_result_ap_levels':dict(when={'all':[dict(path=own+['levels_applied'],value=True),dict(path=own+['apply_ap_requested'],value=False)]},effects=[dict(op='set',path=own+['apply_ap_requested'],value=True)])})
+
+    @staticmethod
+    def result_unlocks(resource, character_library=(0,2), party_slots=range(3)):
+        """Restore the verified Fei/Citan Result unlock paths (801e3a18).
+
+        Requirements and derived mappings come from each original growth record.
+        The secondary routine tests Physical Level +62, not Ether Level +63.
+        """
+        import struct
+        own=['battle','results'];nodes={};party_slots=tuple(party_slots)
+        for slot_index,slot in enumerate(party_slots):
+            actor=['battle_slots',str(slot)];following=f'slot.{party_slots[slot_index+1]}' if slot_index+1<len(party_slots) else 'ready'
+            choices=[]
+            for character in character_library:
+                if character not in (0,2):raise ValueError('This Result linker verifies Fei and Citan unlocks.')
+                prefix=f'slot.{slot}.character.{character}';base=character*0x110
+                choices.append(dict(automatic=True,when={'all':[dict(path=actor+['filled'],value=True),{'not':dict(path=actor+['status7c'],op='mask',value=0x8000)},dict(path=actor+['character'],value=character)]},to=prefix+'.primary.0'))
+                for candidate in range(13):
+                    name=prefix+f'.primary.{candidate}';next_candidate=prefix+f'.primary.{candidate+1}' if candidate<12 else prefix+'.secondary.0';mask=0x8000>>candidate
+                    exits=[]
+                    if candidate==7:exits.append(dict(automatic=True,when=dict(path=own+['advanced_deathblows'],value=False),to=prefix+'.secondary.0'))
+                    exits += [dict(automatic=True,when=dict(path=actor+['abilities_0'],op='mask',value=mask),to=next_candidate),dict(automatic=True,when=dict(path=actor+['level'],op='lt',value=resource[base+0x100+candidate]),to=prefix+'.secondary.0')]
+                    requirements=[dict(path=actor+[f'proficiency_{i}'],op='gte',value=struct.unpack_from('<H',resource,base+candidate*14+i*2)[0]) for i in range(7)]
+                    exits += [dict(automatic=True,when={'all':requirements},effects=[dict(op='math',path=actor+['abilities_0'],operator='bit_or',value=mask,bits=16,signed=False),dict(op='set',path=own+['unlocks',str(slot),'physical'],value=candidate)],to=prefix+'.secondary.0'),dict(automatic=True,to=next_candidate)]
+                    nodes[name]=dict(transitions=exits)
+                for candidate in range(12):
+                    name=prefix+f'.secondary.{candidate}';next_candidate=prefix+f'.secondary.{candidate+1}' if candidate<11 else prefix+'.derived.physical.0';requirement=resource[base+0xf0+candidate];mask=0x8000>>candidate
+                    if requirement==255:nodes[name]=dict(transitions=[dict(automatic=True,to=prefix+'.derived.physical.0')]);continue
+                    nodes[name]=dict(transitions=[dict(automatic=True,when={'all':[dict(path=actor+['level'],op='gte',value=requirement),{'not':dict(path=actor+['abilities_1'],op='mask',value=mask)}]},effects=[dict(op='math',path=actor+['abilities_1'],operator='bit_or',value=mask,bits=16,signed=False),dict(op='set',path=own+['unlocks',str(slot),'ether'],value=candidate+1)],to=prefix+'.derived.physical.0'),dict(automatic=True,to=next_candidate)])
+                for category,count,offset,source_word,destination_word,shift,sentinel in (('physical',9,0xd0,0,2,3,255),('ether',13,0xe0,1,3,0,0)):
+                    for index in range(count):
+                        name=prefix+f'.derived.{category}.{index}';following_group=prefix+'.derived.ether.0' if category=='physical' else following
+                        next_index=prefix+f'.derived.{category}.{index+1}' if index+1<count else following_group;mapping=resource[base+offset+index]
+                        if mapping==sentinel:nodes[name]=dict(transitions=[dict(automatic=True,to=following_group)]);continue
+                        nodes[name]=dict(transitions=[dict(automatic=True,when=dict(path=actor+[f'abilities_{source_word}'],op='mask',value=0x8000>>((mapping-1)&31)),effects=[dict(op='math',path=actor+[f'abilities_{destination_word}'],operator='bit_or',value=0x8000>>(index+shift),bits=16,signed=False)],to=next_index),dict(automatic=True,to=next_index)])
+            choices.append(dict(automatic=True,to=following));nodes[f'slot.{slot}']=dict(transitions=choices)
+        nodes['ready']=dict(transitions=[dict(automatic=True,to=f'high.{party_slots[0]}.50')])
+        for index,slot in enumerate(party_slots):
+            for threshold,mask in ((50,8),(60,4),(70,2)):
+                following=f'high.{slot}.{threshold+10}' if threshold<70 else f'high.{party_slots[index+1]}.50' if index+1<len(party_slots) else 'complete'
+                actor=['battle_slots',str(slot)]
+                nodes[f'high.{slot}.{threshold}']=dict(transitions=[dict(automatic=True,when={'all':[dict(path=actor+['filled'],value=True),dict(path=actor+['level'],op='gte',value=threshold)]},effects=[dict(op='math',path=actor+['abilities_2'],operator='bit_or',value=mask,bits=16,signed=False)],to=following),dict(automatic=True,to=following)])
+        nodes['complete']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=own+['unlocks_applied'],value=True)],end='complete')])
+        state=dict(apply_unlocks_requested=False,unlocks_applied=False,unlocks={str(slot):dict(physical=0,ether=0) for slot in party_slots})
+        return dict(catalog=[dict(id='battle.result_unlocks',auto_start=True,entry=f'slot.{party_slots[0]}',when=dict(path=own+['apply_unlocks_requested'],value=True),nodes=nodes)],initial_world=dict(battle=dict(results=state)),actions={'battle.apply_result_unlocks':dict(when={'all':[dict(path=own+['levels_applied'],value=True),dict(path=own+['apply_unlocks_requested'],value=False)]},effects=[dict(op='set',path=own+['apply_unlocks_requested'],value=True)])})
+
+    @staticmethod
+    def result_delivery():
+        """Commit ordered drops to the same category-limited field inventory.
+
+        Result classes differ from Field encoded IDs: consumables use category
+        zero, weapons one and accessories two. Quantities and membership have
+        one owner across field and battle; full banks discard new stacks.
+        """
+        from .xenogears_disc import XenogearsDisc
+        own=['battle','results'];nodes={}
+        eligible={'all':[{'not':dict(path=own+['result_code'],op='mask',value=0xc0)},dict(path=own+['result_code'],op='ne',value=0x21),dict(path=own+['cancelled'],value=False),dict(path=own+['exit_mode'],op='ne',value=3)]}
+        nodes['eligible']=dict(transitions=[dict(automatic=True,when=eligible,effects=[dict(op='copy',path=['gold'],value_path=own+['gold_after'])],to='presentation'),dict(automatic=True,to='ready')])
+        nodes['presentation']=dict(transitions=[dict(automatic=True,when=dict(path=own+['silent_result'],value=True),to='ready'),dict(automatic=True,to='drop.0')])
+        for lane in range(8):
+            name=f'drop.{lane}';raw=own+['drops',str(lane)];following=f'drop.{lane+1}' if lane<7 else 'ready';choices=[]
+            for drop_class,category in enumerate(XenogearsDisc.DROP_CATEGORIES):
+                capacity=XenogearsDisc.INVENTORY_BANKS[category][3]
+                prefix=name+f'.class.{drop_class}'
+                choices.append(dict(automatic=True,when={'all':[dict(path=raw+['item'],op='gt',value=0),dict(path=raw+['class'],value=drop_class)]},effects=[dict(op='copy',path=own+['drop_encoded'],value_path=raw+['item']),dict(op='add',path=own+['drop_encoded'],value=category*256),dict(op='copy',path=own+['row_quantity'],value_path=own+['reward_rows'],index_path=own+['drop_encoded'],default=0)],to=prefix+'.row'))
+                nodes[prefix+'.row']=dict(transitions=[dict(automatic=True,effects=[dict(op='array_add',path=own+['reward_order'],value_path=own+['drop_encoded'],unique=True,maximum_count=8),dict(op='add',path=own+['row_quantity'],value=1),dict(op='copy',path=own+['reward_rows'],target_index_path=own+['drop_encoded'],value_path=own+['row_quantity']),dict(op='copy',path=own+['drop_quantity'],value_path=['inventory'],index_path=own+['drop_encoded'],default=0)],to=prefix+'.inventory')])
+                write=[dict(op='add',path=own+['drop_quantity'],value=1),dict(op='copy',path=['inventory'],target_index_path=own+['drop_encoded'],value_path=own+['drop_quantity'])]
+                cursor=own+['inventory_slot'];free=own+['inventory_free'];identity=own+['inventory_identity'];slots=['inventory_slots',str(category)]
+                nodes[prefix+'.inventory']=dict(transitions=[dict(automatic=True,when=dict(path=own+['drop_quantity'],op='gte',value=99),to=following),dict(automatic=True,effects=[dict(op='array_find',path=cursor,value_path=slots,needle_path=own+['drop_encoded']),dict(op='array_find',path=free,value_path=slots,value=-1)],to=prefix+'.match')])
+                nodes[prefix+'.match']=dict(transitions=[dict(automatic=True,when=dict(path=cursor,op='gte',value=0),effects=write,to=following),dict(automatic=True,when=dict(path=free,op='gte',value=0),effects=[dict(op='array_set',path=slots,index_path=free,value_path=own+['drop_encoded'])]+write,to=following),dict(automatic=True,to=following)])
+            choices.append(dict(automatic=True,to=following));nodes[name]=dict(transitions=choices)
+        nodes['ready']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=own+['delivered'],value=True)],end='complete')])
+        state=dict(delivery_requested=False,delivered=False,silent_result=False,drop_encoded=0,drop_quantity=0,row_quantity=0,reward_rows={},reward_order=[],inventory_slot=0,inventory_free=-1,inventory_identity=-1)
+        return dict(catalog=[dict(id='battle.result_delivery',auto_start=True,entry='eligible',when=dict(path=own+['delivery_requested'],value=True),nodes=nodes)],initial_world=dict(battle=dict(results=state)),actions={'battle.deliver_results':dict(when={'all':[dict(path=own+[flag],value=True) for flag in ('drops_ready','unlocks_applied','ap_levels_applied')]+[dict(path=own+['delivery_requested'],value=False)]},effects=[dict(op='set',path=own+['delivery_requested'],value=True)])})
 
     @staticmethod
     def turn_cycle(party, enemies, *, end_turn_slots=()):
@@ -723,7 +826,10 @@ class BattleRulesCompiler:
             snapshot=[dict(op='copy',path=own+['action','damage'],value_path=['battle','damage']),dict(op='set',path=own+['action','after'],value={str(slot):{} for slot in range(11)})]
             snapshot += [dict(op='copy',path=own+['action','after',str(slot),field],value_path=['battle_slots',str(slot),field]) for slot in range(11) for field in ('hp','ep','status7c')]
             snapshot.append(dict(op='copy',path=queue+['actions'],target_index_path=own+['index'],value_path=own+['action']))
-            nodes['snapshot']=dict(transitions=[dict(automatic=True,effects=snapshot,to='advance')])
+            nodes['snapshot']=dict(transitions=[dict(automatic=True,effects=snapshot,to='training' if actor in party_slots else 'advance')])
+            if actor in party_slots:
+                actor_path=['battle_slots',str(actor)]
+                nodes['training']=dict(transitions=[dict(automatic=True,when={'all':[dict(path=own+['action','damage_record'],value=record),dict(path=actor_path+[f'proficiency_{record}'],op='lt',value=65000)]},effects=[dict(op='math',path=actor_path+[f'proficiency_{record}'],operator='add',value_path=actor_path+[field],bits=16,signed=False) for field in ('learning_rate','learning_modifier')],to='advance') for record in range(7)]+[dict(automatic=True,to='advance')])
             for problem in ('mask','record','formation'):
                 nodes['unsupported.'+problem]=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=own+['error'],value=problem)],commands=[dict(type='battle.error',args=dict(message='The imported on-foot action '+problem+' is outside the installed on-foot calculation branches.'))],end='unsupported')])
             result.append(dict(id=f'battle.action_calculation.{actor}',auto_start=True,repeatable=True,journal_transitions=False,entry='read',when={'all':[dict(path=queue+['actor'],value=str(actor)),dict(path=queue+['plan_requested'],op='gt',value_path=queue+['plan_completed'])]},enter=[dict(op='copy',path=own+['running'],value_path=queue+['plan_requested']),dict(op='set',path=own+['index'],value=0),dict(op='set',path=['battle','inline_calculation'],value=True)],on_end=[dict(op='copy',path=queue+['plan_completed'],value_path=own+['running']),dict(op='set',path=['battle','inline_calculation'],value=False)],nodes=nodes))

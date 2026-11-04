@@ -92,15 +92,29 @@ class RigAssetImporter(FieldAssetImporter):
     def load_textures(self, data=None):
         data = self.data1[0] if data is None else data
         count = struct.unpack_from('<I',data)[0]
-        offset = 4+count*4
-        for _ in range(count):
-            kind,x,y,dx,dy,width,height = struct.unpack_from('<I6H',data,offset)
-            if kind not in (0x1100,0x1101):raise ValueError('Invalid Gear texture upload.')
-            if self.relocate:x,y = (576,256) if kind==0x1100 else (0,252)
-            x,y = x+dx,y+dy
-            if x+width>1024 or y+height>512:raise ValueError('Gear texture upload exceeds its atlas.')
-            for row in range(height):self.vram[(y+row)*1024+x:(y+row)*1024+x+width] = struct.unpack_from(f'<{width}H',data,offset+16+row*width*2)
-            offset += 16+width*height*2
+        first=struct.unpack_from('<I',data,4)[0] if count and len(data)>=8 else len(data)
+        tims=first+8<=len(data) and struct.unpack_from('<I',data,first)[0]==16
+        if tims:
+            if self.relocate:raise ValueError('TIM archives require their authored VRAM coordinates.')
+            for blob in self.parts(data):
+                magic,flags=struct.unpack_from('<2I',blob)
+                if magic!=16 or flags&~15:raise ValueError('Invalid TIM texture upload.')
+                offset=8
+                for block in range(2 if flags&8 else 1):
+                    size,x,y,width,height=struct.unpack_from('<I4H',blob,offset)
+                    if size!=12+width*height*2 or offset+size>len(blob) or x+width>1024 or y+height>512:raise ValueError('TIM texture upload exceeds its bounds.')
+                    for row in range(height):self.vram[(y+row)*1024+x:(y+row)*1024+x+width]=struct.unpack_from(f'<{width}H',blob,offset+12+row*width*2)
+                    offset+=size
+        else:
+            offset = 4+count*4
+            for _ in range(count):
+                kind,x,y,dx,dy,width,height = struct.unpack_from('<I6H',data,offset)
+                if kind not in (0x1100,0x1101):raise ValueError('Invalid Gear texture upload.')
+                if self.relocate:x,y = (576,256) if kind==0x1100 else (0,252)
+                x,y = x+dx,y+dy
+                if x+width>1024 or y+height>512:raise ValueError('Gear texture upload exceeds its atlas.')
+                for row in range(height):self.vram[(y+row)*1024+x:(y+row)*1024+x+width] = struct.unpack_from(f'<{width}H',data,offset+16+row*width*2)
+                offset += 16+width*height*2
         self.texture_words = np.asarray(self.vram,dtype=np.uint16).reshape(512,1024)
 
     def texture(self,status,clut,rect=None):

@@ -12,6 +12,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.field_events import FieldEventCompiler
+from asset_pipeline.xenogears_disc import XenogearsDisc
 
 
 def main():
@@ -45,7 +46,7 @@ def main():
     ):
         header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1)
         compiled=FieldEventCompiler(bytes(header)+bytes.fromhex(code),field=17,party=[0]).compile()
-        cases.append(dict(name=name,catalog=[compiled['flow']],world=dict(inventory=stock,vars=compiled['variables'],entities={'0':dict(initialized=False)},initialized_count=0),expected=[dict(path=['vars',key],value=value) for key,value in expected]))
+        cases.append(dict(name=name,catalog=[compiled['flow']],world=dict(inventory=stock,inventory_slots={str(category):[int(key) for key,quantity in stock.items() if quantity>0 and int(key)//256==category]+[-1]*(capacity-sum(quantity>0 and int(key)//256==category for key,quantity in stock.items())) for category,_,_,capacity in XenogearsDisc.INVENTORY_BANKS},vars=compiled['variables'],entities={'0':dict(initialized=False)},initialized_count=0),expected=[dict(path=['vars',key],value=value) for key,value in expected]))
     for name,code,stock,expected in (
         ('reward_new_item','8c5880 00',{},1),
         ('reward_existing_item','8c5880 00',{'88':98},99),
@@ -55,7 +56,7 @@ def main():
     ):
         header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1)
         compiled=FieldEventCompiler(bytes(header)+bytes.fromhex(code),field=15,party=[0]).compile()
-        cases.append(dict(name=name,catalog=[compiled['flow']],world=dict(inventory=stock,vars=compiled['variables'],entities={'0':dict(initialized=False)},initialized_count=0),expected=[dict(path=['inventory','88'],value=expected)]))
+        cases.append(dict(name=name,catalog=[compiled['flow']],world=dict(inventory=stock,inventory_slots={str(category):[int(key) for key,quantity in stock.items() if quantity>0 and int(key)//256==category]+[-1]*(capacity-sum(quantity>0 and int(key)//256==category for key,quantity in stock.items())) for category,_,_,capacity in XenogearsDisc.INVENTORY_BANKS},vars=compiled['variables'],entities={'0':dict(initialized=False)},initialized_count=0),expected=[dict(path=['inventory','88'],value=expected)]))
     for name,total,extra in (('meal',54,4),('under_base',42,0),('byte_storage',310,4)):
         header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1)
         code=bytes.fromhex('fe6b')+struct.pack('<HH',0x8000|total,0x8000)+bytes.fromhex('fe69 1405 0080 00')
@@ -65,6 +66,14 @@ def main():
         header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1)
         compiled=FieldEventCompiler(bytes(header)+bytes.fromhex('fe1802 fe1a 00'),field=15,party=party).compile()
         cases.append(dict(name=name,catalog=[compiled['flow']],world=dict(party=party,available_party=[0],vars=compiled['variables'],entities={'0':dict(initialized=False)},initialized_count=0),expected=[dict(path=['party','1'],value=2),dict(path=['vars','64'],value=2),dict(path=['vars','66'],value=255),dict(path=['available_party','1'],value=2)]))
+    for name,existing,hole,item,expected in (('full_bank',150,None,200,0),('full_existing_stack',150,None,1,2),('first_hole',150,3,200,1)):
+        stock={str(i+1):1 for i in range(existing)};slots={str(category):[-1]*capacity for category,_,_,capacity in XenogearsDisc.INVENTORY_BANKS};slots['0'][:existing]=list(range(1,existing+1))
+        if hole is not None:stock[str(hole+1)]=0;slots['0'][hole]=-1
+        header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1);compiled=FieldEventCompiler(bytes(header)+bytes([0x8c,item,0x80,0]),field=17,party=[0]).compile()
+        checks=[dict(path=['inventory',str(item)],value=expected)]
+        if hole is not None:checks += [dict(path=['inventory_slots','0',str(hole)],value=item),dict(path=['inventory_slots','0',str(hole+1)],value=hole+2)]
+        stock.setdefault(str(item),0)
+        cases.append(dict(name=name,catalog=[compiled['flow']],world=dict(inventory=stock,inventory_slots=slots,vars=compiled['variables'],entities={'0':dict(initialized=False)},initialized_count=0),expected=checks))
     for code,value in (('fe3b0280 00',65531),('fe3a0280 00',65535)):
         header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1)
         compiled=FieldEventCompiler(bytes(header)+bytes.fromhex(code),field=17,party=[0,2]).compile()

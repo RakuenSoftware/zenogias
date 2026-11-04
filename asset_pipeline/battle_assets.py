@@ -214,7 +214,7 @@ class BattleAssetImporter(RigAssetImporter):
             assets['character.'+identifier]['source']=dict(enemy_set=enemy_set,enemy=selected,roster_sha256=hashlib.sha256(data).hexdigest(),default_animation=data[8+selected*12+11],animation_ids=None if animation_ids is None else list(animation_ids))
         return assets
 
-    def install_interface(self,destination,*,include_names=False):
+    def install_interface(self,destination,*,include_names=False,result_screen=False):
         """Install the original battle glyph quads and their exact texture crops.
 
         Glyph IDs include complete words, bars and borders as well as digits.
@@ -223,8 +223,8 @@ class BattleAssetImporter(RigAssetImporter):
         """
         from .xenogears_disc import unpack
         destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
-        banks=self.parts(self.disc.file(self.disc.dirs[12]+1))
-        font,sprites=unpack(banks[0]),unpack(banks[1])
+        banks=self.parts(self.disc.file(self.disc.dirs[18] if result_screen else self.disc.dirs[12]+1))
+        font,sprites=(unpack(banks[1]),unpack(banks[2])) if result_screen else (unpack(banks[0]),unpack(banks[1]))
         count=struct.unpack_from('<I',font)[0]
         if not 1<=count<=1024 or len(font)<4+2*count or struct.unpack_from('<H',font,4)[0]!=4+2*count:raise ValueError('Invalid battle interface glyph table.')
         self.vram=[0]*(512*1024);self.textures={};self.load_textures(sprites)
@@ -246,58 +246,93 @@ class BattleAssetImporter(RigAssetImporter):
             glyphs[str(identifier)]=dict(quads=quads,reserved=reserved)
         assets={}
         for name,image in self.textures.items():
-            filename='battle-ui-'+name+'.png';image.convert('RGBA').save(destination/filename)
-            assets['graphics/battle.ui.'+name]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
+            prefix='battle-result-ui-' if result_screen else 'battle-ui-';key='graphics/battle.result.ui.' if result_screen else 'graphics/battle.ui.'
+            filename=prefix+name+'.png';image.convert('RGBA').save(destination/filename)
+            assets[key+name]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
         for glyph in glyphs.values():
             for quad in glyph['quads']:
-                if 'texture' in quad:quad['texture']='graphics/battle.ui.'+quad['texture']
-        overlay=unpack(self.disc.file(self.disc.dirs[1]+14));base=0x8006faf0
-        digest=hashlib.sha256(overlay).hexdigest()
-        if digest!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':raise ValueError('Unverified battle menu layout implementation.')
-        layouts={}
-        for index,pointer in enumerate(struct.unpack_from('<19I',overlay,0x800c2f4c-base)):
-            rows=[];offset=pointer-base
-            if not 0<=offset<len(overlay):raise ValueError('Battle menu layout pointer exceeds its overlay.')
-            for row in range(128):
-                glyph,x,y,flags=struct.unpack_from('<4h',overlay,offset+row*8)
-                if glyph==-1:break
-                if glyph>=0x4000:
-                    if glyph-0x4000 not in (*range(16),16,17,18,20,21,22,24,25,26):raise ValueError('Unverified battle command glyph selector.')
-                elif str(glyph) not in glyphs:raise ValueError('Battle menu references a missing glyph.')
-                rows.append(dict(glyph=glyph,position=[x,y],flags=flags))
-            else:raise ValueError('Unterminated battle menu layout.')
-            layouts[str(index)]=rows
-        templates=[]
-        for pointer in struct.unpack_from('<19I',overlay,0x800c20f0-base):
-            offset=pointer-base
-            if not 0<=offset<=len(overlay)-8:raise ValueError('Battle command template exceeds its overlay.')
-            template=list(overlay[offset:offset+8])
-            if any(glyph!=255 and str(glyph) not in glyphs for glyph in template):raise ValueError('Battle command template references a missing glyph.')
-            templates.append(template)
-        menus=dict(states=[dict(batches=list(overlay[0x800c2f98-base+index*4:0x800c2f98-base+index*4+2]),layouts=list(overlay[0x800c2f98-base+index*4+2:0x800c2f98-base+index*4+4])) for index in range(26)],layouts=layouts,command_loadouts=templates[:16],alternatives=templates[16:])
-        document=dict(schema=1,glyphs=glyphs,menus=menus,source=dict(font_sha256=hashlib.sha256(font).hexdigest(),texture_sha256=hashlib.sha256(sprites).hexdigest(),menu_overlay_sha256=digest))
-        if include_names:
+                if 'texture' in quad:quad['texture']=('graphics/battle.result.ui.' if result_screen else 'graphics/battle.ui.')+quad['texture']
+        if result_screen:
+            overlay=unpack(self.disc.file(self.disc.dirs[1]+14));base=0x8006faf0
+            digest=hashlib.sha256(overlay).hexdigest()
+            if digest!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':raise ValueError('Unverified Result layout implementation.')
+            labels=[dict(glyph=overlay[0x800c3268-base+index],position=[struct.unpack_from('<h',overlay,0x800c327c-base+index*2)[0],struct.unpack_from('<H',overlay,0x800c32a0-base+index*2)[0]]) for index in range(18)]
+            portraits={};portrait_data=unpack(banks[3])
+            for character in range(11):
+                blob=portrait_data[character*0x460:(character+1)*0x460]
+                if len(blob)!=0x460 or struct.unpack_from('<2I',blob)!=(16,9):raise ValueError('Invalid Result party portrait TIM.')
+                # The retail loader uploads the selected member's 24x24 TIM
+                # over the slot glyph. Export identities, never slot defaults.
+                self.textures={};self.load_textures(struct.pack('<2I',1,8)+blob)
+                name=self.texture(128,480<<6,(0,0,24,24));filename=f'battle-result-portrait-{character}.png';self.textures[name].convert('RGBA').save(destination/filename)
+                key=f'graphics/battle.result.portrait.{character}';assets[key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
+                portraits[str(character)]=dict(texture=key,size=[24,24])
+            document=dict(schema=1,glyphs=glyphs,summary_labels=labels,portraits=portraits,source=dict(font_sha256=hashlib.sha256(font).hexdigest(),texture_sha256=hashlib.sha256(sprites).hexdigest(),portraits_sha256=hashlib.sha256(portrait_data).hexdigest(),layout_overlay_sha256=digest))
+        else:
+            overlay=unpack(self.disc.file(self.disc.dirs[1]+14));base=0x8006faf0
+            digest=hashlib.sha256(overlay).hexdigest()
+            if digest!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':raise ValueError('Unverified battle menu layout implementation.')
+            layouts={}
+            for index,pointer in enumerate(struct.unpack_from('<19I',overlay,0x800c2f4c-base)):
+                rows=[];offset=pointer-base
+                if not 0<=offset<len(overlay):raise ValueError('Battle menu layout pointer exceeds its overlay.')
+                for row in range(128):
+                    glyph,x,y,flags=struct.unpack_from('<4h',overlay,offset+row*8)
+                    if glyph==-1:break
+                    if glyph>=0x4000:
+                        if glyph-0x4000 not in (*range(16),16,17,18,20,21,22,24,25,26):raise ValueError('Unverified battle command glyph selector.')
+                    elif str(glyph) not in glyphs:raise ValueError('Battle menu references a missing glyph.')
+                    rows.append(dict(glyph=glyph,position=[x,y],flags=flags))
+                else:raise ValueError('Unterminated battle menu layout.')
+                layouts[str(index)]=rows
+            templates=[]
+            for pointer in struct.unpack_from('<19I',overlay,0x800c20f0-base):
+                offset=pointer-base
+                if not 0<=offset<=len(overlay)-8:raise ValueError('Battle command template exceeds its overlay.')
+                template=list(overlay[offset:offset+8])
+                if any(glyph!=255 and str(glyph) not in glyphs for glyph in template):raise ValueError('Battle command template references a missing glyph.')
+                templates.append(template)
+            menus=dict(states=[dict(batches=list(overlay[0x800c2f98-base+index*4:0x800c2f98-base+index*4+2]),layouts=list(overlay[0x800c2f98-base+index*4+2:0x800c2f98-base+index*4+4])) for index in range(26)],layouts=layouts,command_loadouts=templates[:16],alternatives=templates[16:])
+            document=dict(schema=1,glyphs=glyphs,menus=menus,source=dict(font_sha256=hashlib.sha256(font).hexdigest(),texture_sha256=hashlib.sha256(sprites).hexdigest(),menu_overlay_sha256=digest))
+        if include_names or result_screen:
             from .text import DialogueFontImporter
-            source=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2)
-            start=struct.unpack_from('<H',source,0x30)[0];bundle=source[start:]
-            count=struct.unpack_from('<I',bundle)[0]+1
-            if not 1<=count<=256 or len(bundle)<4+count*2:raise ValueError('Invalid encounter name table.')
             labels={}
-            for index,offset in enumerate(struct.unpack_from(f'<{count}H',bundle,4)):
-                if not 4+count*2<=offset<len(bundle):raise ValueError('Invalid encounter name offset.')
-                end=bundle.find(b'\0',offset)
-                if end<0:raise ValueError('Unterminated encounter name.')
-                labels[str(index)]=bundle[offset:end]
-            folder=destination/'battle-names'
-            font=DialogueFontImporter.export(self.disc,folder,labels=labels)
+            if result_screen:
+                bundle=unpack(self.disc.file(self.disc.dirs[1]+5));name_banks=self.parts(bundle)
+                # Result drop classes and Field inventory categories differ.
+                # These are the original system-name bundles for encoded IDs.
+                for category,member in ((0,22),(1,23),(2,17),(3,50),(4,51)):
+                    names=name_banks[member];count=struct.unpack_from('<I',names)[0]+1
+                    if not 1<=count<=512 or len(names)<4+count*2:raise ValueError('Invalid Result item-name table.')
+                    for identifier in range(1,min(count,256)):
+                        offset=struct.unpack_from('<H',names,4+identifier*2)[0]
+                        if not 4+count*2<=offset<len(names):raise ValueError('Invalid Result item-name offset.')
+                        end=names.find(b'\0',offset)
+                        if end<0:raise ValueError('Unterminated Result item name.')
+                        encoded=names[offset:end]
+                        if encoded in (b'',b'\x01'):continue # Unassigned retail entries.
+                        labels[str(category*256+identifier)]=encoded
+            else:
+                source=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2)
+                start=struct.unpack_from('<H',source,0x30)[0];bundle=source[start:]
+                count=struct.unpack_from('<I',bundle)[0]+1
+                if not 1<=count<=256 or len(bundle)<4+count*2:raise ValueError('Invalid encounter name table.')
+                for index,offset in enumerate(struct.unpack_from(f'<{count}H',bundle,4)):
+                    if not 4+count*2<=offset<len(bundle):raise ValueError('Invalid encounter name offset.')
+                    end=bundle.find(b'\0',offset)
+                    if end<0:raise ValueError('Unterminated encounter name.')
+                    labels[str(index)]=bundle[offset:end]
+            label_folder='battle-result-names' if result_screen else 'battle-names';folder=destination/label_folder
+            label_prefix='graphics/battle.result.names.' if result_screen else f'graphics/battle.names.{self.configuration[0]}.'
+            raster=DialogueFontImporter.export(self.disc,folder,labels=labels)
             document['names']={}
-            for identifier,label in font['labels'].items():
-                filename='battle-names/'+label['file'];key=f'graphics/battle.names.{self.configuration[0]}.{identifier}'
+            for identifier,label in raster['labels'].items():
+                filename=label_folder+'/'+label['file'];key=label_prefix+identifier
                 assets[key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
                 document['names'][identifier]=dict(texture=key,size=[label['width'],label['height']])
             document['source']['names_sha256']=hashlib.sha256(bundle).hexdigest()
-            document['source']['dialogue_font_sha256']=font['source_sha256']
-        interface='battle.interface'+('.'+str(self.configuration[0]) if include_names else '')
+            document['source']['dialogue_font_sha256']=raster['source_sha256']
+        interface='battle.result_interface' if result_screen else 'battle.interface'+('.'+str(self.configuration[0]) if include_names else '')
         raw=(json.dumps(document,separators=(',',':'))+'\n').encode();filename=interface.replace('.','-')+'.json';(destination/filename).write_bytes(raw)
         assets[interface]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=document['source'])
         return assets
@@ -330,6 +365,7 @@ class BattleAssetImporter(RigAssetImporter):
             assets=self.install_enemy_sprites(folder,(0,1),effects=effects)
             assets.update(self.install_party_sprites(folder,library,(0,1,21),effects=effects,battle_attack_voice_enabled=True))
             assets.update(self.install_interface(folder,include_names=True))
+            assets.update(self.install_interface(folder,result_screen=True))
             clips={};movements={};deaths={};reactions={}
             for actor in actors:
                 targets=enemies if actor<3 else party_slots
@@ -378,7 +414,7 @@ class BattleAssetImporter(RigAssetImporter):
             for slot in range(11):world['battle_slots'][str(slot)]=deepcopy(empty)
             effects.finalize(program)
             assets.update(AudioAssetImporter.install(self.disc,folder,sorted(effects.audio_requests)))
-            document.update(presentation_hz=60,combatants=[],interface='battle.interface.'+str(self.configuration[0]),effect_actors=effects.actors)
+            document.update(presentation_hz=60,combatants=[],interface='battle.interface.'+str(self.configuration[0]),result_interface='battle.result_interface',effect_actors=effects.actors)
             document['characters']=[dict(id=slot,roster_slot=slot,assets={'0':'battle-fei','2':'battle-citan'},position=document['party_slots'][slot]['position']) for slot in party_slots]+document['enemy_characters']
             document['objects'].extend(dict(id=item['id'],model=-1,sprite=True,position=item['position']) for item in document['characters']);document['objects'].extend(effects.actors)
             for name,filename in list(document['textures'].items()):

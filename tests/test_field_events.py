@@ -34,7 +34,7 @@ class FieldEventsTests(unittest.TestCase):
         struct.pack_into('<I',raw,0x14c,0x30c);struct.pack_into('<I',raw,0x150,0x30c)
         raw.extend(script)
         class Disc:
-            def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0)
+            def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0,inventory={},inventory_slots={})
             def field(self,number):return bytes(raw)
         with patch('asset_pipeline.field_events.unpack',side_effect=lambda data:data),patch('asset_pipeline.text.messages',return_value=[]):
             program=compile_disc_field(Disc(),15,initial_progress=15,party=[0],reachable_only=True)
@@ -159,8 +159,9 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(immediate[1]['index_path'],immediate[0]['path'])
 
     def test_item_removal_never_decrements_an_absent_stack(self):
-        edge,absent=FieldEventCompiler(bundle(bytes.fromhex('8d 5880 00')),field=17).compile()['flow']['nodes']['pc.0000']['transitions']
-        self.assertEqual(edge['when'],dict(path=['inventory','88'],op='gt',value=0))
+        last,edge,absent=FieldEventCompiler(bundle(bytes.fromhex('8d 5880 00')),field=17).compile()['flow']['nodes']['pc.0000']['transitions']
+        self.assertEqual(last['when'],dict(path=['inventory','88'],value=1))
+        self.assertEqual(edge['when'],dict(path=['inventory','88'],op='gt',value=1))
         self.assertEqual(edge['effects'],[dict(op='add',path=['inventory','88'],value=-1)])
         self.assertNotIn('effects',absent)
         self.assertEqual(absent['to'],'pc.0003')
