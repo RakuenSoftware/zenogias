@@ -35,7 +35,41 @@ def main():
             importer=BattleAssetImporter(disc,15,0);document=importer.export(folder);assets=importer.install_interface(folder)
             assets.update(importer.install_party_sprites(folder,[0],(0,1)))
             assets.update(importer.install_enemy_sprites(folder,(0,1)))
+        interface=json.loads((folder/assets['battle.interface']['file']).read_text());menus=interface['menus']
+        assert len(menus['states'])==26 and len(menus['layouts'])==19 and len(menus['command_loadouts'])==16
+        assert menus['states'][1]==dict(batches=[0,255],layouts=[0,255])
+        assert menus['layouts']['0'][0]==dict(glyph=0x4000,position=[128,72],flags=0x2009)
+        assert menus['command_loadouts'][0]==[0x1e,0x1c,0x22,0x25,0x2c,0x1c,0x1a,0x2e]
+        assert menus['command_loadouts'][2][3]==0x26 and menus['command_loadouts'][9]==menus['command_loadouts'][2]
+        assert menus['alternatives']==[[0x1f,0x1d,0x23,0x2b]*2,[0x2d,0x1d,0x1b,0x2f]*2,[0x1f,0x1d,0x22,0x2a,0x1f,0x1d,0x22,0x2b]]
+        print('XENO_BATTLE_MENU_ASSETS_PASS states=26 layouts=19 command_loadouts=16 original_glyphs=1 pointer_aliases=1')
         assert hashlib.sha256(overlay).hexdigest()=='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291'
+        menu_cases=[]
+        for menu_id in range(26):
+            for loadout in (0,2,7):
+                for disabled in (0,65535):
+                    mapping=menus['command_loadouts'][loadout]+menus['alternatives'][2 if loadout==7 else 0][:4]+menus['alternatives'][1][:4]+[0x72+(index%10) for index in range(12)]
+                    # The source formatter is an allocation/emission boundary;
+                    # all layout selection, mapping, disable tests and shading
+                    # execute unchanged in the owned overlay.
+                    cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
+                    load,size=struct.unpack_from('<2I',executable,24);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cpu.mem_write(0x6faf0,overlay)
+                    cpu.mem_write(0xc3ea4,struct.pack('<I',0x80120000));cpu.mem_write(0xd2d28,struct.pack('<I',0x80150000));cpu.mem_write(0xc3eac,struct.pack('<I',0x80160000));cpu.mem_write(0x160000,bytes(mapping))
+                    cpu.mem_write(0x16001c,struct.pack('<16H',*[disabled&(0x8000>>index) for index in range(16)]));emitted=[]
+                    def menu_glyph(machine,address,size,data):
+                        emitted.append((machine.reg_read(UC_MIPS_REG_A0),machine.reg_read(UC_MIPS_REG_A2),machine.reg_read(UC_MIPS_REG_A3),machine.reg_read(UC_MIPS_REG_A1)))
+                        machine.reg_write(UC_MIPS_REG_V0,1);machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+                    cpu.hook_add(UC_HOOK_CODE,menu_glyph,begin=0x80076a10,end=0x80076a10)
+                    for register,value in ((UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000),(UC_MIPS_REG_A0,0),(UC_MIPS_REG_A1,menu_id),(UC_MIPS_REG_A2,0)):cpu.reg_write(register,value)
+                    cpu.emu_start(0x8008d598,0x801ff000,count=100000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+                    rectangles=[]
+                    for glyph,x,y,packet in emitted:
+                        color=cpu.mem_read((packet+4)&0x1fffffff,3);assert color[0]==color[1]==color[2]
+                        for quad in interface['glyphs'][str(glyph)]['quads']:
+                            if 'texture' not in quad:continue
+                            rectangles.append(dict(offset=[x+quad['offset'][0],y+quad['offset'][1]],size=quad['size'],brightness=color[0]/128))
+                    menu_cases.append(dict(menu=menu_id,mapping=mapping,disabled=disabled,rectangles=list(reversed(rectangles))))
+        print('XENO_RETAIL_BATTLE_MENU_LAYOUT_PASS cases=156 original_selector=1 command_masks=1 source_shading=1')
         document['interface']='battle.interface';document['combatants']=[]
         document['characters']=[dict(id=0,asset='battle-fei',position=document['party_slots'][0]['position'])]+document['enemy_characters']
         # Formation tables omit Y; the original arena collision supplies it.
@@ -128,7 +162,7 @@ def main():
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(gate_path)],capture_output=True,text=True,timeout=60)
         assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
         print('XENO_RETAIL_DAMAGE_DISPLAY_DISPATCH_PASS cases=9 source_consumption=1 missing_sprites=1 special_hit_order=1')
-        fixture=folder/'program.json';fixture.write_text(json.dumps(dict(catalog=package['catalog'],cases=cases,assets=str(assets_path))))
+        fixture=folder/'program.json';fixture.write_text(json.dumps(dict(catalog=package['catalog'],cases=cases,menu_cases=menu_cases,assets=str(assets_path))))
         command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
         if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
         command+=['res://tests/validate_battle_display.tscn','--','--program='+str(fixture)]

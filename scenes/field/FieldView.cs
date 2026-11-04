@@ -93,6 +93,7 @@ public partial class FieldView : Node3D, IScenePresentation
         using var argumentsValue = command["args"]; using var args = argumentsValue.AsGodotDictionary(); string actor = args.GetValueOrDefault("actor", "").AsString(), type = command["type"].AsString();
         switch (type)
         {
+            case "battle.menu":
             case "battle.damage_display":
             {
                 if (_battleInterface.Count == 0)
@@ -100,16 +101,43 @@ public partial class FieldView : Node3D, IScenePresentation
                     string key = Document.GetValueOrDefault("interface", "battle.interface").AsString(), path = _assets.ResolvedAssets.GetValueOrDefault(key, "").AsString(); if (path == "") return Error.FileMissingDependencies;
                     var parsed = Json.ParseString(FileAccess.GetFileAsString(path)); if (parsed.VariantType != Variant.Type.Dictionary || parsed.AsGodotDictionary().GetValueOrDefault("glyphs").VariantType != Variant.Type.Dictionary) return Error.FileCorrupt; _battleInterface = parsed.AsGodotDictionary();
                 }
+                var layout = new List<(int Glyph, int X, int Y, Color Tint)>();
+                bool menu = type == "battle.menu";
+                if (menu)
+                {
+                    foreach (string name in new[] { "menu", "disabled" }) { var value = args.GetValueOrDefault(name); if (value.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(value.AsDouble()) || value.AsDouble() != Math.Truncate(value.AsDouble())) return Error.InvalidData; }
+                    if (args["menu"].AsDouble() < 0 || args["menu"].AsDouble() >= 26 || args["disabled"].AsDouble() < 0 || args["disabled"].AsDouble() > 65535 || args.GetValueOrDefault("mapping").VariantType != Variant.Type.Array) return Error.InvalidData;
+                    using var mapping = args["mapping"].AsGodotArray(); if (mapping.Count != 28) return Error.InvalidData;
+                    foreach (var value in mapping) if (value.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(value.AsDouble()) || value.AsDouble() != Math.Truncate(value.AsDouble()) || value.AsDouble() < 0 || value.AsDouble() > 255) return Error.InvalidData;
+                    if (_battleInterface.GetValueOrDefault("menus").VariantType != Variant.Type.Dictionary) return Error.FileCorrupt;
+                    using var menus = _battleInterface["menus"].AsGodotDictionary(); using var state = menus["states"].AsGodotArray()[args["menu"].AsInt32()].AsGodotDictionary();
+                    for (int batch = 0; batch < 2; batch++)
+                    {
+                        if (state["batches"].AsGodotArray()[batch].AsInt32() == 255) break;
+                        string index = state["layouts"].AsGodotArray()[batch].AsInt32().ToString(CultureInfo.InvariantCulture);
+                        foreach (var item in menus["layouts"].AsGodotDictionary()[index].AsGodotArray())
+                        {
+                            using var row = item.AsGodotDictionary(); int glyph = row["glyph"].AsInt32(), flags = row["flags"].AsInt32();
+                            if (glyph >= 0x4000) { glyph = mapping[glyph & 255].AsInt32(); if (glyph == 255) continue; }
+                            int shade = (flags & 255) / 2;
+                            if (flags > 0x1fff) shade = (args["disabled"].AsInt32() & (0x8000 >> (flags & 15))) != 0 ? 0x10 : (flags & 0xf0) / 2;
+                            float brightness = shade == 0 ? 1 : shade / 128f;
+                            using var position = row["position"].AsGodotArray(); layout.Add((glyph, position[0].AsInt32(), position[1].AsInt32(), new Color(brightness, brightness, brightness, 1)));
+                        }
+                    }
+                }
+                else
+                {
                 foreach (string name in new[] { "amount", "type" }) { var value = args.GetValueOrDefault(name); if (value.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(value.AsDouble()) || value.AsDouble() != Math.Truncate(value.AsDouble())) return Error.InvalidData; }
                 if (args["amount"].AsDouble() < 0 || args["amount"].AsDouble() >= 65535 || args["type"].AsDouble() < 0 || args["type"].AsDouble() > 11) return Error.InvalidData; int amount = args["amount"].AsInt32(), kind = args["type"].AsInt32();
-                var layout = new List<(int Glyph, int X, int Y)>();
-                if (kind == 4) layout.Add((0x7c, -20, -16));
+                if (kind == 4) layout.Add((0x7c, -20, -16, Colors.White));
                 else
                 {
                     string digits = amount.ToString(CultureInfo.InvariantCulture); int x = -4 * digits.Length;
-                    if (kind is 1 or 3) { layout.Add((0x80, x, -16)); x += 32; }
-                    else if (kind is 10 or 11) layout.Add((kind == 10 ? 0x7f : 0x91, x, 0));
-                    foreach (char digit in digits) { layout.Add((0x72 + digit - '0', x, -16)); x += 10; }
+                    if (kind is 1 or 3) { layout.Add((0x80, x, -16, Colors.White)); x += 32; }
+                    else if (kind is 10 or 11) layout.Add((kind == 10 ? 0x7f : 0x91, x, 0, Colors.White));
+                    foreach (char digit in digits) { layout.Add((0x72 + digit - '0', x, -16, Colors.White)); x += 10; }
+                }
                 }
                 var quads = new GArray(); var glyphs = _battleInterface["glyphs"].AsGodotDictionary();
                 foreach (var glyph in layout)
@@ -122,12 +150,15 @@ public partial class FieldView : Node3D, IScenePresentation
                         {
                             string path = _assets.ResolvedAssets.GetValueOrDefault(key, "").AsString(); if (path == "") return Error.FileMissingDependencies; using var image = Image.LoadFromFile(path); if (image == null) return Error.FileCorrupt; texture = ImageTexture.CreateFromImage(image); _battleInterfaceImages[key] = texture;
                         }
-                        var offset = quad["offset"].AsGodotArray(); quads.Add(new GDictionary { ["texture"] = texture, ["offset"] = new GArray { glyph.X + offset[0].AsInt32(), glyph.Y + offset[1].AsInt32() }, ["size"] = quad["size"], ["flip_x"] = quad["flip_x"], ["flip_y"] = quad["flip_y"] });
+                        var offset = quad["offset"].AsGodotArray(); quads.Add(new GDictionary { ["texture"] = texture, ["offset"] = new GArray { glyph.X + offset[0].AsInt32(), glyph.Y + offset[1].AsInt32() }, ["size"] = quad["size"], ["flip_x"] = quad["flip_x"], ["flip_y"] = quad["flip_y"], ["color"] = new GArray { glyph.Tint.R, glyph.Tint.G, glyph.Tint.B, glyph.Tint.A } });
                     }
                 }
                 // Retail inserts each emitted packet at the ordering-table head.
                 var ordered = new GArray(); for (int index = quads.Count - 1; index >= 0; index--) ordered.Add(quads[index]);
-                return Field.PresentCommand(new() { ["id"] = command.GetValueOrDefault("id", ""), ["await"] = command.GetValueOrDefault("await", false), ["type"] = "screen.quads.show", ["args"] = new GDictionary { ["key"] = args["key"], ["actor"] = actor, ["quads"] = ordered, ["color"] = new GArray { args["red"], args["green"], args["blue"], args["opacity"] } } });
+                var presentation = new GDictionary { ["key"] = args["key"], ["quads"] = ordered };
+                if (menu) presentation["screen_position"] = new GArray { 0, 0 };
+                else { presentation["actor"] = actor; presentation["color"] = new GArray { args["red"], args["green"], args["blue"], args["opacity"] }; }
+                return Field.PresentCommand(new() { ["id"] = command.GetValueOrDefault("id", ""), ["await"] = command.GetValueOrDefault("await", false), ["type"] = "screen.quads.show", ["args"] = presentation });
             }
             case "actor.mecha_suppression":
                 if (!Field.Actors.ContainsKey(actor)) return Error.DoesNotExist;

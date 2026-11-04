@@ -33,6 +33,29 @@ public partial class ValidateBattleDisplay : Node
                 loop.StartBattle(new() { ["asset"] = 0, ["return_field"] = 15, ["entry"] = 0 });
                 for (int frame = 0; frame < 500 && (loop.FieldView == null || loop.Paused || scenes.IsTransitioning || GetTree().Paused); frame++) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); }
                 var view = loop.FieldView ?? throw new InvalidOperationException("Display arena did not load."); view.Field.SetPhysicsProcess(false);
+                if (cases == 0)
+                {
+                    foreach (var valueMenu in fixture["menu_cases"].AsGodotArray())
+                    {
+                        using var menu = valueMenu.AsGodotDictionary();
+                        var status = view.PresentCommand(new() { ["type"] = "battle.menu", ["args"] = new GDictionary { ["key"] = "test.menu", ["menu"] = menu["menu"], ["mapping"] = menu["mapping"], ["disabled"] = menu["disabled"] } });
+                        if (status != Error.Ok) throw new InvalidOperationException($"Battle menu {menu["menu"]} failed: {status}.");
+                        view.Field._Process(0); var panel = (Control)view.Field.ScreenQuads["test.menu"]["control"].AsGodotObject(); using var rectangles = menu["rectangles"].AsGodotArray();
+                        if (panel.Position != Vector2.Zero || !panel.Visible || panel.GetChildCount() != rectangles.Count) throw new InvalidOperationException($"Battle menu {menu["menu"]} lost its fixed layout or glyph count.");
+                        for (int index = 0; index < rectangles.Count; index++)
+                        {
+                            using var expected = rectangles[index].AsGodotDictionary(); using var offset = expected["offset"].AsGodotArray(); using var size = expected["size"].AsGodotArray(); var quad = panel.GetChild<TextureRect>(index); float brightness = expected["brightness"].AsSingle();
+                            if (quad.Position != new Vector2(offset[0].AsSingle(), offset[1].AsSingle()) || quad.Size != new Vector2(size[0].AsSingle(), size[1].AsSingle()) || !quad.Modulate.IsEqualApprox(new Color(brightness, brightness, brightness, 1))) throw new InvalidOperationException($"Battle menu {menu["menu"]} quad{index} differs from source layout/shading.");
+                        }
+                        if (menu["menu"].AsInt32() == 1 && menu["disabled"].AsInt32() == 0 && menu["mapping"].AsGodotArray()[3].AsInt32() == 0x25 && capture != "" && DisplayServer.GetName() != "headless")
+                        {
+                            await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                            using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(Path.ChangeExtension(capture, ".menu.png"));
+                        }
+                    }
+                    view.Field.PresentCommand(new() { ["type"] = "screen.quads.close", ["args"] = new GDictionary { ["key"] = "test.menu" } });
+                    GD.Print("XENO_BATTLE_MENU_PRESENTATION_PASS cases=156 original_glyphs=1 original_layouts=1 dynamic_commands=1 disabled_tints=1 shared_canvas=1");
+                }
                 var samples = test["samples"].AsGodotArray();
                 for (int tick = 0; tick < samples.Count; tick++)
                 {

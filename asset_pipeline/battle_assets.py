@@ -226,7 +226,31 @@ class BattleAssetImporter(RigAssetImporter):
         for glyph in glyphs.values():
             for quad in glyph['quads']:
                 if 'texture' in quad:quad['texture']='graphics/battle.ui.'+quad['texture']
-        document=dict(schema=1,glyphs=glyphs,source=dict(font_sha256=hashlib.sha256(font).hexdigest(),texture_sha256=hashlib.sha256(sprites).hexdigest()))
+        overlay=unpack(self.disc.file(self.disc.dirs[1]+14));base=0x8006faf0
+        digest=hashlib.sha256(overlay).hexdigest()
+        if digest!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':raise ValueError('Unverified battle menu layout implementation.')
+        layouts={}
+        for index,pointer in enumerate(struct.unpack_from('<19I',overlay,0x800c2f4c-base)):
+            rows=[];offset=pointer-base
+            if not 0<=offset<len(overlay):raise ValueError('Battle menu layout pointer exceeds its overlay.')
+            for row in range(128):
+                glyph,x,y,flags=struct.unpack_from('<4h',overlay,offset+row*8)
+                if glyph==-1:break
+                if glyph>=0x4000:
+                    if glyph-0x4000 not in (*range(16),16,17,18,20,21,22,24,25,26):raise ValueError('Unverified battle command glyph selector.')
+                elif str(glyph) not in glyphs:raise ValueError('Battle menu references a missing glyph.')
+                rows.append(dict(glyph=glyph,position=[x,y],flags=flags))
+            else:raise ValueError('Unterminated battle menu layout.')
+            layouts[str(index)]=rows
+        templates=[]
+        for pointer in struct.unpack_from('<19I',overlay,0x800c20f0-base):
+            offset=pointer-base
+            if not 0<=offset<=len(overlay)-8:raise ValueError('Battle command template exceeds its overlay.')
+            template=list(overlay[offset:offset+8])
+            if any(glyph!=255 and str(glyph) not in glyphs for glyph in template):raise ValueError('Battle command template references a missing glyph.')
+            templates.append(template)
+        menus=dict(states=[dict(batches=list(overlay[0x800c2f98-base+index*4:0x800c2f98-base+index*4+2]),layouts=list(overlay[0x800c2f98-base+index*4+2:0x800c2f98-base+index*4+4])) for index in range(26)],layouts=layouts,command_loadouts=templates[:16],alternatives=templates[16:])
+        document=dict(schema=1,glyphs=glyphs,menus=menus,source=dict(font_sha256=hashlib.sha256(font).hexdigest(),texture_sha256=hashlib.sha256(sprites).hexdigest(),menu_overlay_sha256=digest))
         raw=(json.dumps(document,separators=(',',':'))+'\n').encode();filename='battle-interface.json';(destination/filename).write_bytes(raw)
         assets['battle.interface']=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=document['source'])
         return assets

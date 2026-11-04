@@ -829,6 +829,23 @@ the damage digits and Miss glyph using native textures. The isolated arena
 render command above includes that preview. Exporting the interface does not
 yet connect normal battle controls to campaign encounters.
 
+The interface export also preserves 26 original menu states, 19 layout tables,
+16 command loadouts (including pointer aliases), and the three alternate
+command templates. `battle.menu` takes a menu index, a 28-byte glyph mapping,
+and the original 16-bit disabled-command mask. The game adapter expands these
+into shared `screen.quads.show` commands in the fitted source canvas; it owns
+no separate renderer or turn rules. `screen.quads.close` retires the menu by key.
+
+```sh
+.venv/bin/python tests/validate_battle_display.py /path/to/disc1.bin --executable=/path/to/owned-retail-executable
+```
+
+This also executes retail menu routine8008d598 across all 26 states, three
+loadouts and enabled/disabled masks (156 cases). The native adapter must match
+emitted glyph positions, packet order and RGB values. The source formatter is
+a bounded callback; this does not establish full PS1 GPU semi-transparency
+parity. The normal turn/action host and player input remain separate work.
+
 Returning field battles are a separate handoff from the opening cutscene's
 explicit return destination. Retail primary opcode71 starts the selected battle
 and advances three bytes; FE7F polls its pending flag and yields. The burning
