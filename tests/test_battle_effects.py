@@ -12,6 +12,11 @@ class BattleEffectsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'linked enemy death'):
             BattleCinematicCompiler.link_on_foot_queue(program,None,{(0,3,0,0):{}})
 
+    def test_enemy_queue_requires_a_party_death_program_for_its_target(self):
+        program=dict(world=dict(battle=dict(deaths={})))
+        with self.assertRaisesRegex(ValueError,'linked party death'):
+            BattleCinematicCompiler.link_on_foot_queue(program,None,{(3,0,31,0):{}})
+
     def test_mountain_death_retires_body_without_restoring_idle(self):
         data=bytearray(56);struct.pack_into('<H',data,44,48);struct.pack_into('<H',data,26,48)
         struct.pack_into('<2H',data,48,0,2);data[52:]=bytes.fromhex('be01008e')

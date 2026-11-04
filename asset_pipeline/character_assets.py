@@ -299,6 +299,13 @@ class CharacterAssetImporter:
                         continue
                     if op == 0x84:continue  # Reserved, no effect in the released field VM.
                     if op==0x8a:continue  # Stop horizontal locomotion; poses have no implicit X/Z motion.
+                    if op==0xc3 and self.data[cursor]==0x56 and animation_id==21 and isinstance(getattr(self,'battle_voice_character',None),int) and isinstance(getattr(self,'battle_attack_voice_enabled',None),bool):
+                        from .battle_assets import BattleAssetImporter
+                        character=self.battle_voice_character
+                        if not 0<=character<len(BattleAssetImporter.BATTLE_VOICE_FILES):raise ValueError('Invalid party death voice character.')
+                        markers.append(dict(tick=len(motion),type='marker',name='battle.voice.'+str(BattleAssetImporter.BATTLE_VOICE_FILES[character])))
+                        cursor+=1
+                        continue
                     if op==0xc3 and self.data[cursor]==0x56 and getattr(self,'battle_attack_voice_enabled',None) is False:
                         # US battle overlay 800b41b8 gates this attack voice on
                         # 800c3622. The opening event never enables the normal

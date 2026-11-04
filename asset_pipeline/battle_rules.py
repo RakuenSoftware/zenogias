@@ -173,19 +173,20 @@ class BattleRulesCompiler:
 
             # HP changes during queue preparation. Death presentation must not
             # start until the hits and their effects have retired, before the
-            # queued return home. Collect
-            # the whole death batch before waiting, so simultaneous deaths
+            # queued return home. Collect the whole batch before waiting,
+            # so simultaneous deaths
             # retain their independent source sprite programs.
+            death_slots=tuple(range(len(party)))+tuple(targets)
             death=['battle','deaths'];death_nodes={};new_deaths=[]
-            program['initial_world']['battle']['deaths']=dict(requested=0,completed=0,slots={str(slot):dict(requested=0,completed=0,running=0,scheduled=False) for slot in targets})
+            program['initial_world']['battle']['deaths']=dict(requested=0,completed=0,slots={str(slot):dict(requested=0,completed=0,running=0,scheduled=False) for slot in death_slots})
             program['initial_world']['presentation'].setdefault('effects_active',0)
-            for index,slot in enumerate(targets):
+            for index,slot in enumerate(death_slots):
                 actor=['battle_slots',str(slot)];own=death+['slots',str(slot)]
                 eligible={'all':[dict(path=actor+['filled'],value=True),dict(path=actor+['mounted'],value=False),dict(path=actor+['hp'],value=0),dict(path=actor+['status7c'],op='mask',value=0x8000),dict(path=own+['scheduled'],value=False)]}
                 new_deaths.append(eligible)
-                following=f'collect.{index+1}' if index+1<len(targets) else 'wait'
+                following=f'collect.{index+1}' if index+1<len(death_slots) else 'wait'
                 death_nodes[f'collect.{index}']=dict(transitions=[dict(automatic=True,when=eligible,effects=[dict(op='set',path=own+['scheduled'],value=True),dict(op='add',path=own+['requested'],value=1)],to=following),dict(automatic=True,to=following)])
-            death_nodes['wait']=dict(transitions=[dict(automatic=True,when={'all':[dict(path=death+['slots',str(slot),'completed'],value_path=death+['slots',str(slot),'requested']) for slot in targets]},effects=[dict(op='copy',path=death+['completed'],value_path=death+['requested'])],end='complete')])
+            death_nodes['wait']=dict(transitions=[dict(automatic=True,when={'all':[dict(path=death+['slots',str(slot),'completed'],value_path=death+['slots',str(slot),'requested']) for slot in death_slots]},effects=[dict(op='copy',path=death+['completed'],value_path=death+['requested'])],end='complete')])
             program['catalog'].append(dict(id='battle.deaths',auto_start=True,repeatable=True,journal_transitions=False,entry='collect.0',when={'all':[{'any':new_deaths},{'any':[dict(path=['battle','action_queue','sequence_completed'],value_path=['battle','action_queue','sequence_requested']),dict(path=['battle','action_queue','action','kind'],value='return')]},dict(path=['presentation','effects_active'],value=0)]},enter=[dict(op='add',path=death+['requested'],value=1)],nodes=death_nodes))
 
 

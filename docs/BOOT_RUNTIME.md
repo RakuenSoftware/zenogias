@@ -1307,8 +1307,10 @@ original rendered command glyphs.
 
 Mountain enemy death pose21 is now admitted for the two verified enemy banks.
 It uses the original drawing/effect programs and keeps the logical body hidden
-after its pooled sprites retire. Party death poses remain unsupported; their
-voice and held-body behavior require separate restoration. The native
+after its pooled sprites retire. Fei and Citan use their original native pose21 clips, retaining the held
+final drawing. Their source voice markers are extracted with the clips and
+compiled into actor-clock events; audio remains gated by the original bank
+setting. The native
 `battle.deaths` flow collects newly dead enemies after hit playback/effects and
 before the queued return home, requests all bodies in the batch, and waits for
 each linked playback completion. The return leaf waits for that batch. Logical
@@ -1328,3 +1330,23 @@ logical-body retirement, effect cleanup and the return-animation barrier:
 
 Use the isolated rendering environment described above for visual checks.
 The default installed campaign remains gated from these normal encounters.
+
+
+Party death playback uses the existing shared sprite timeline and completion
+barrier. It waits one source update before starting, retains the pose after
+completion, and leaves a dead party member visible. The death batch now covers
+party members as well as enemies. `--party-death --voices` imports Fei/Citan's
+real voice samples from the owned disc and checks the audio event against each
+clip's own marker (Fei after four drawing ticks, Citan at entry), including
+exactly one marker and sound command per death. The same check verifies that
+both final drawings remain held after further source updates. The lethal
+enemy-turn check also verifies prepared HP/status results, hit reactions, the
+held collapse, and the enemy return-animation barrier.
+
+```sh
+.venv/bin/python tests/validate_basic_attacks.py disc1.bin --party-death --voices
+.venv/bin/python tests/validate_basic_attacks.py disc1.bin --enemy --prepared --choreography --party-lethal --names --limit=1
+```
+
+This does not implement revival, the defeat screen, rewards or complete
+campaign encounter installation. Those boundaries remain unfinished.

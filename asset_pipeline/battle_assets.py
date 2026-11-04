@@ -15,6 +15,7 @@ from .rig_assets import RigAssetImporter
 
 class BattleAssetImporter(RigAssetImporter):
     PARTY_SPRITE_FILES=(1,2,4,3,5,6,7,8,9,10,11)
+    BATTLE_VOICE_FILES=tuple({9:2,10:6,8:15}.get(character,character)+0x52 for character in range(17))
 
     def rig_importers(self):
         if (self.field,self.battle)!=(2,1):raise ValueError('Only the verified opening Gear roster is enabled.')
@@ -145,10 +146,17 @@ class BattleAssetImporter(RigAssetImporter):
             raw=self.disc.file(self.disc.dirs[45]+self.PARTY_SPRITE_FILES[character]-2)
             identifier={0:'battle-fei',2:'battle-citan'}.get(character,f'battle-character-{character}')
             character_sprite=CharacterAssetImporter(raw,battle_attack_voice_enabled=battle_attack_voice_enabled,motion_hz=60,view_axis="x")
+            character_sprite.battle_voice_character=character
             if effects is not None:
                 bank=f'party.base.{character}';effects.sources[bank]=self.parts(raw)[0];effects.sprites[bank]=character_sprite
             assets.update(character_sprite.install(destination,identifier,animation_ids))
             assets['character.'+identifier]['source']=dict(character=character,directory=45,file_number=self.PARTY_SPRITE_FILES[character],sha256=hashlib.sha256(raw).hexdigest())
+            definition=json.loads((destination/assets['character.'+identifier]['file']).read_text())
+            if 'animation.21.0' in definition['animations']:
+                voices=[[(entry['tick'],entry['name']) for entry in definition['events'].get(f'animation.21.{direction}',[]) if entry.get('type')=='marker' and entry.get('name','').startswith('battle.voice.')] for direction in range(5)]
+                if len(voices[0])!=1 or any(voice!=voices[0] for voice in voices):raise ValueError('Unverified party death voice timing.')
+                assets['character.'+identifier]['source']['death']=dict(voice_tick=voices[0][0][0],voice_sample=self.BATTLE_VOICE_FILES[character],voice_enabled=battle_attack_voice_enabled)
+
         return assets
 
     def install_enemy_sprites(self,destination,animation_ids=None,*,effects=None):

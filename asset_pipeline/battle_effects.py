@@ -691,8 +691,8 @@ class BattleEffectCompiler:
                 if enabled is False:continue
                 character=context.get('voice_character');slot=context.get('context',{}).get('origin')
                 if enabled is not True or not isinstance(character,int) or not 0<=character<=16 or slot is None or not 0<=int(slot)<11:raise ValueError('Battle attack voice requires an explicitly enabled character and source slot.')
-                character={9:2,10:6,8:15}.get(character,character)
-                number=character+0x52;asset=f'battle.sprite.{number}'
+                from .battle_assets import BattleAssetImporter
+                number=BattleAssetImporter.BATTLE_VOICE_FILES[character];asset=f'battle.sprite.{number}'
                 self.audio_requests.add(('sprite_sound',number,'sound/'+asset))
                 voices=['battle_effects','_voices'];self.world.setdefault('_voices',dict(enabled=True,seen=0));bit=1<<int(slot)
                 self.dynamic_controllers.add(identifier)

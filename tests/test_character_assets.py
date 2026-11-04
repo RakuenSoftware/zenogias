@@ -116,6 +116,19 @@ class CharacterAssetsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
             with self.assertRaisesRegex(ValueError,'underflow'):importer.export(folder,[0])
 
+    def test_party_death_voice_cue_retains_its_original_drawing_tick(self):
+        importer=self.importer(bytes.fromhex('03 c356 00 81'))
+        data=bytearray(importer.data);data.extend(bytes(46-len(data)));struct.pack_into('<H',data,44,8);importer.data=bytes(data)
+        importer.battle_voice_character=0
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            for enabled in (False,True):
+                importer.battle_attack_voice_enabled=enabled
+                definition=importer.export(folder,[21])
+                for view in range(5):
+                    self.assertEqual(definition['events'][f'animation.21.{view}'],[dict(tick=4,type='marker',name='battle.voice.82')])
+                    self.assertEqual(definition['completion'][f'animation.21.{view}'],'hold')
+                    self.assertEqual(sum(sample['ticks'] for sample in definition['animations'][f'animation.21.{view}']),5)
+
     def test_attack_voice_callback_requires_explicit_disabled_bank(self):
         importer=self.importer(bytes.fromhex('00 c3 56 8e'))
         with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):

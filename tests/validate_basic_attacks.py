@@ -23,15 +23,15 @@ from asset_pipeline.xenogears_disc import XenogearsDisc
 def main():
     root=Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix='xeno-basic-attacks-') as temporary,XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
-        lethal='--lethal' in sys.argv;names='--names' in sys.argv;menu='--menu' in sys.argv;controls='--controls' in sys.argv
+        party_lethal='--party-lethal' in sys.argv;lethal='--lethal' in sys.argv;names='--names' in sys.argv;menu='--menu' in sys.argv;controls='--controls' in sys.argv
         if menu:assert controls,'--menu requires --controls.'
         commit='--commit' in sys.argv;prepared='--prepared' in sys.argv;choreography='--choreography' in sys.argv;clips={};movements={}
-        defend_cases=[];death_mode='--death' in sys.argv;death_clips={}
+        defend_cases=[];party_death='--party-death' in sys.argv;death_mode='--death' in sys.argv or party_death;death_clips={};party_deaths={}
         movement_mode='--movement' in sys.argv;enemy_alt='--enemy-alt' in sys.argv;enemy_mode='--enemy' in sys.argv or enemy_alt
-        if death_mode:assert enemy_mode and not prepared and not movement_mode and not choreography,'--death requires a standalone enemy fixture.'
+        if death_mode:assert (enemy_mode or party_death) and not prepared and not movement_mode and not choreography,'--death requires a standalone enemy fixture.'
         folder=Path(temporary);arena=BattleAssetImporter(disc,15,3 if enemy_mode and not enemy_alt else 0);document=arena.export(folder)
         effects=BattleEffectCompiler(disc,{str(slot):(dict(extent_path=['battle_slots',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) if '--live-extents' in sys.argv else dict(height=2)) for slot in (0,1,3)},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
-        assets=arena.install_enemy_sprites(folder,(0,1),effects=effects);assets.update(arena.install_party_sprites(folder,[0,2],(0,1),effects=effects,battle_attack_voice_enabled=(True if '--voices' in sys.argv else False) if enemy_mode else None));assets.update(arena.install_interface(folder,include_names=names))
+        assets=arena.install_enemy_sprites(folder,(0,1),effects=effects);assets.update(arena.install_party_sprites(folder,[0,2],(0,1,21) if party_death or prepared and enemy_mode else (0,1),effects=effects,battle_attack_voice_enabled=(True if '--voices' in sys.argv else False) if enemy_mode or party_death else None));assets.update(arena.install_interface(folder,include_names=names))
         reactions={} if movement_mode or death_mode else {(str(actor),animation):effects.on_foot_action(bank,actor,origin,animation,0,reaction=True) for bank,actor,origin in ([('party.base.0',0,3),('party.base.2',1,3)] if enemy_mode else [('enemy.1.1',3,0)]) for animation in ((10,12,15) if enemy_mode else (8,9,10,12))}
         if not movement_mode and not death_mode:
             # A normal encounter library contains travel poses alongside its
@@ -40,8 +40,14 @@ def main():
                 for animation in ((2,3,4) if choreography else (3,4)):
                     clip=effects.on_foot_action(bank,actor,target,animation,0,movement=True,destination_path=['battle','movement_goal'])
                     if (actor==3)==enemy_mode:movements[(actor,target,animation)]=clip
+        if party_death or prepared and enemy_mode:
+            party_deaths={slot:assets['character.'+name]['source']['death'] for slot,name in ((0,'battle-fei'),(1,'battle-citan'))}
         cases=[];actions={'battle.enter':dict(effects=[]),'battle.tick':dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])])}
         for character,actor,target in ([('party.base.0',0,3),('party.base.2',1,3),(f'enemy.1.{arena.configuration[8]&127}',3,0)] if movement_mode else [(('enemy.1.1' if enemy_alt else 'enemy.1.0'),3,0),(('enemy.1.1' if enemy_alt else 'enemy.1.0'),3,1)] if enemy_mode else [(0,0,3),(2,1,3)]):
+            if party_death:
+                name=f'test.party_death.{actor}';actions[name]=dict(effects=[])
+                cases.append(dict(action=name,root=name,root_path=['battle','deaths','slots',str(actor)],actor=actor,target=target,kind=0,animation=21,death=True,party_death=True))
+                continue
             if death_mode and target!=0:continue
             for attack in ((21,) if death_mode else (2,3,4) if movement_mode else (29,31) if enemy_alt else (29,30,31,32) if enemy_mode else range(7)):
                 for kind in ((0,) if movement_mode or death_mode else (0,4,5,6) if enemy_alt else (0,4,5)):
@@ -58,6 +64,10 @@ def main():
                         start,goal=(home,approach) if attack in (2,3) else (approach,home)
                         cases[-1].update(start=start,goal=goal)
                         actions[name]['effects'].append(dict(op='set',path=['battle','movement_goal'],value=dict(zip(('x','y','z'),goal))))
+        if party_lethal:
+            assert enemy_mode and prepared and choreography
+            cases=[case for case in cases if case['actor']==3 and case['target']==0 and case['animation']==31 and case['kind']==0]
+            cases[0]['fallen_party']=0
         if controls:assert commit,'--controls requires --commit.'
         if commit:
             assert prepared and choreography and not enemy_mode and not movement_mode
@@ -72,7 +82,7 @@ def main():
             cases=[case for case in cases if case['actor']==0 and case['costs']==(3,)]
         if prepared and not enemy_mode:
             death_clips[3]=effects.on_foot_action('enemy.1.1',3,0,21,0,reaction=True)
-        if '--voices' in sys.argv:
+        if '--voices' in sys.argv and not party_death:
             assert enemy_mode and {'sound/battle.sprite.82','sound/battle.sprite.84'} <= {request[2] for request in effects.audio_requests}
         source_actors=sum(1 for flow in effects.catalog if not flow['id'].endswith('.pool_release'))
         for flow in effects.catalog:
@@ -87,7 +97,7 @@ def main():
                         else:retained.append(command)
                     edge['commands']=retained
         effects.link_timelines();assets.update(effects.install(folder))
-        assert enemy_mode or movement_mode or len(effects.actors)<source_actors//4,(len(effects.actors),source_actors)
+        assert enemy_mode or movement_mode or party_death or len(effects.actors)<source_actors//4,(len(effects.actors),source_actors)
         for actor in effects.actors:assert 'character.'+actor['effect_asset'] in assets
         document.update(presentation_hz=60,combatants=[],interface='battle.interface'+('.'+str(arena.configuration[0]) if names else ''),effect_actors=effects.actors)
         document['characters']=[dict(id=slot,asset=asset,position=document['party_slots'][slot]['position']) for slot,asset in ((0,'battle-fei'),(1,'battle-citan'))]+document['enemy_characters']
@@ -109,8 +119,8 @@ def main():
             world['battle_slots']=copy.deepcopy(rules['initial_world']['battle_slots'])
             program['catalog'] += [flow for flow in rules['catalog'] if flow['id']=='battle.deaths']
             for case in cases:
-                program['actions'][case['action']]=dict(effects=[dict(op='set',path=['random_seed'],value=0),dict(op='set',path=['battle','deaths'],value=copy.deepcopy(world['battle']['deaths'])),dict(op='set',path=['battle_slots',str(case['actor']),'hp'],value=0),dict(op='set',path=['battle_slots',str(case['actor']),'status7c'],value=0x8000)])
-            BattleCinematicCompiler.link_on_foot_queue(program,effects,{},deaths=death_clips)
+                program['actions'][case['action']]=dict(effects=[dict(op='set',path=['battle_slots',slot,'hp'],value=stats['hp']) for slot,stats in world['battle_slots'].items()]+[dict(op='set',path=['battle_slots',slot,'status7c'],value=0) for slot in world['battle_slots']]+[dict(op='set',path=['random_seed'],value=0),dict(op='set',path=['battle','deaths'],value=copy.deepcopy(world['battle']['deaths'])),dict(op='set',path=['battle_slots',str(case['actor']),'hp'],value=0),dict(op='set',path=['battle_slots',str(case['actor']),'status7c'],value=0x8000)])
+            BattleCinematicCompiler.link_on_foot_queue(program,effects,{},deaths=death_clips,party_deaths=party_deaths)
         if prepared:
             # Real rules prepare successive original attack packets; the native
             # source queue and playback linker own it through completion.
@@ -147,8 +157,10 @@ def main():
                     changes += [dict(op='set',path=['battle_formations'],value=copy.deepcopy(rules['initial_world']['battle_formations']))]
                     changes += [dict(op='set',path=['battle_slots',slot,field],value=copy.deepcopy(stats[field])) for slot,stats in rules['initial_world']['battle_slots'].items() if stats['filled'] for field in ('row','member','home')]
                 changes += [dict(op='set',path=['battle_slots',str(actor),'special_accuracy'],value=0 if case['kind']==6 else 100)]
+                if party_lethal:
+                    changes += [dict(op='set',path=['battle_slots',str(target),'hp'],value=1),dict(op='set',path=['battle_slots',str(target),'max_hp'],value=1)]
                 if commit:
-                    changes += [dict(op='set',path=['battle_slots',str(target),'hp'],value=1 if lethal else 1000),dict(op='set',path=['battle_slots',str(target),'max_hp'],value=1 if lethal else 1000)]
+                    changes += [dict(op='set',path=['battle_slots',str(target),'hp'],value=1 if lethal or party_lethal else 1000),dict(op='set',path=['battle_slots',str(target),'max_hp'],value=1 if lethal or party_lethal else 1000)]
                     changes += [dict(op='set',path=['battle',key],value=value) for key,value in dict(phase='player',active_slot=actor,remaining_ap=3,chain=0,player_request=0,player_started=0,player_finished=0,formation_committed=False).items()]
                     changes += [dict(op='set',path=['battle','controls',key],value=value) for key,value in dict(enabled=controls,seen=0,menu_enabled=menu,menu=5,ready=True,turn_seen=0,rendered_actor=-1,rendered_menu=-1,rendered_disabled=-1).items()]
                     changes += [dict(op='set',path=['input'],value=dict(buttons=0,pressed=0,serial=0))]
@@ -181,11 +193,20 @@ def main():
                     changes += [dict(op='set',path=['battle','controls',key],value=value) for key,value in dict(enabled=True,seen=0,menu_enabled=True,menu=1,navigation_armed=0,ready=True,turn_seen=0,rendered_actor=-1,rendered_menu=-1,rendered_disabled=-1).items()]
                     changes += [dict(op='set',path=['battle_slots',str(slot),key],value=value) for slot in (actor,3) for key,value in dict(filled=True,mounted=False,hp=1000,status7c=0,entity_flags=0,commands_enabled=0).items()]
                     program['actions'][action]=dict(effects=changes);defend_cases.append(dict(actor=actor,action=action,completed=actor+2))
-            BattleCinematicCompiler.link_on_foot_queue(program,effects,clips,movements=movements if choreography else None,deaths=death_clips)
+            BattleCinematicCompiler.link_on_foot_queue(program,effects,clips,movements=movements if choreography else None,deaths=death_clips,party_deaths=party_deaths)
+        if party_deaths and '--voices' in sys.argv:
+            from asset_pipeline.audio_assets import AudioAssetImporter
+            effects.world.setdefault('_voices',dict(enabled=True,seen=0))
+            voice_requests=[('sprite_sound',descriptor['voice_sample'],f'sound/battle.sprite.{descriptor["voice_sample"]}') for descriptor in party_deaths.values()]
+            assets.update(AudioAssetImporter.install(disc,folder,voice_requests))
+            if party_death:
+                for case in cases:
+                    descriptor=party_deaths[case['actor']]
+                    case.update(voice_asset=f'battle.sprite.{descriptor["voice_sample"]}',voice_tick=descriptor['voice_tick']+1)
         effects.finalize(program)
         symbols={original:short for short,original in program['source']['symbols'].items()}
         for case in cases:
-            case['action']=symbols[case['action']];case['root']=symbols[case['root']]
+            case['action']=symbols.get(case['action'],case['action']);case['root']=symbols.get(case['root'],case['root'])
             if choreography:case['return_root']=symbols[movements[(case['actor'],case['target'],4)]['flow']['id']]
             if prepared:case['roots']={str(kind):symbols[result['flow']['id']] for (actor,target,animation,kind),result in clips.items() if (actor,target,animation)==(case['actor'],case['target'],case['animation'])}
         program_path=folder/'playback.json';program_path.write_text(json.dumps(program,separators=(',',':')));assets['battle.15.0.cinematic']=dict(file=program_path.name)
@@ -195,7 +216,7 @@ def main():
         limit=next((int(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--limit=')),len(cases)-offset);repeats=next((int(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--repeat=')),1)
         assert 0<=offset<len(cases) and 1<=limit<=len(cases)-offset and 1<=repeats<=100
         selected=[] if '--idle' in sys.argv or '--events-idle' in sys.argv else cases[offset:offset+limit]*repeats
-        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,cases=selected,defend_cases=defend_cases,death_roots={str(actor):symbols[clip['flow']['id']] for actor,clip in death_clips.items()},movement=movement_mode,choreography=choreography,idle='--idle' in sys.argv or '--events-idle' in sys.argv,events_idle='--events-idle' in sys.argv,live_extents='--live-extents' in sys.argv,effect_state=symbols.get('_pool','_pool'),pooled=len(effects.actors),source_actors=source_actors)))
+        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,cases=selected,defend_cases=defend_cases,party_death=party_death,death_roots={str(actor):symbols[clip['flow']['id']] for actor,clip in death_clips.items()},movement=movement_mode,choreography=choreography,idle='--idle' in sys.argv or '--events-idle' in sys.argv,events_idle='--events-idle' in sys.argv,live_extents='--live-extents' in sys.argv,effect_state=symbols.get('_pool','_pool'),pooled=len(effects.actors),source_actors=source_actors)))
         command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
         if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
         command+=['res://tests/validate_basic_attacks.tscn','--','--fixture='+str(fixture)]

@@ -171,7 +171,7 @@ class BattleCinematicCompiler:
         return self.program
 
     @staticmethod
-    def link_on_foot_queue(program,effects,clips,*,movements=None,deaths=None):
+    def link_on_foot_queue(program,effects,clips,*,movements=None,deaths=None,party_deaths=None):
         """Bind prepared attack entries to installed native sprite roots.
 
         Each clip key is (actor, target, original animation, result kind).
@@ -179,10 +179,14 @@ class BattleCinematicCompiler:
         only the result packet for hit displays and acknowledges playback
         after the root and its child/reaction tasks have retired.
         Approach, names, camera and return entries have their own leaves.
+        Enemy deaths use their sprite programs; party deaths use imported
+        held clips and voice cues on the same source actor clock.
         """
         queue=['battle','action_queue']
         dying_targets={int(target) for actor,target,_,_ in clips if int(actor)<3}
         if 'deaths' in program['world']['battle'] and not dying_targets<=set(int(actor) for actor in deaths or {}):raise ValueError('Player playback requires linked enemy death programs for every attack target.')
+        dying_party={int(target) for actor,target,_,_ in clips if int(actor)>=3 and int(target)<3}
+        if 'deaths' in program['world']['battle'] and not dying_party<=set(int(actor) for actor in party_deaths or {}):raise ValueError('Enemy playback requires linked party death programs for every attack target.')
         for (actor,target,animation,kind),clip in clips.items():
             actor,target=int(actor),int(target)
             if not ((3<=actor<11 and 0<=target<3 and animation in (29,30,31,32) and kind in (0,4,5,6)) or (0<=actor<3 and 3<=target<11 and 0<=animation<7 and kind in (0,4,5))):raise ValueError('Unverified on-foot queue playback variant.')
@@ -206,6 +210,21 @@ class BattleCinematicCompiler:
             if not 3<=actor<11 or not clip['flow']['id'].endswith('.21.0'):raise ValueError('Unverified enemy death playback binding.')
             own=['battle','deaths','slots',str(actor)];request=clip['request'];group=['battle_effects','_pool','reaction.'+str(actor)]
             program['catalog'].append(dict(id=f'battle.death_playback.{actor}',auto_start=True,repeatable=True,journal_transitions=False,entry='played',when=dict(path=own+['requested'],op='gt',value_path=own+['running']),enter=[dict(op='copy',path=own+['running'],value_path=own+['requested']),dict(op='add',path=group+['generation'],value=1),dict(op='add',path=request,value=1)],nodes={'played':dict(transitions=[dict(automatic=True,when={'all':[dict(path=request[:-1]+['completed'],value_path=request),dict(path=group+['owner'],value=''),dict(path=group+['active'],value=0)]},effects=[dict(op='copy',path=own+['completed'],value_path=own+['running'])],end='complete')])}))
+
+        for actor,descriptor in (party_deaths or {}).items():
+            actor=int(actor);tick=descriptor.get('voice_tick');sample=descriptor.get('voice_sample');enabled=descriptor.get('voice_enabled')
+            if not 0<=actor<3 or not isinstance(tick,int) or tick<0 or not isinstance(sample,int) or sample<0 or not isinstance(enabled,bool):raise ValueError('Unverified party death playback binding.')
+            own=['battle','deaths','slots',str(actor)];asset=f'battle.sprite.{sample}'
+            if enabled:effects.audio_requests.add(('sprite_sound',sample,'sound/'+asset))
+            nodes={
+                'begin':dict(transitions=[dict(automatic=True,when=dict(path=['presentation','actor_tick'],op='gte',value_path=own+['start_at']),effects=[dict(op='copy',path=own+['voice_at'],value_path=['presentation','actor_tick'],offset=tick)],commands=[dict(type='actor.animation',args=dict(actor=str(actor),animation=21))],to='voice')]),
+                'voice':dict(transitions=[dict(automatic=True,when=dict(path=['presentation','actor_tick'],op='gte',value_path=own+['voice_at']),to='sound')]),
+                'sound':dict(transitions=([dict(automatic=True,when=dict(path=['battle_effects','_voices','enabled'],value=True),commands=[dict(type='sound.play',args=dict(asset=asset,channel=-1,channels=list(range(7))))],to='wait')] if enabled else [])+[dict(automatic=True,to='wait')]),
+                'wait':dict(transitions=[dict(automatic=True,commands=[dict(type='actor.animation_wait',args=dict(actor=str(actor)),**{'await':True})],to='finished')]),
+                'finished':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',f'battle.party_death.{actor}']),effects=[dict(op='copy',path=own+['completed'],value_path=own+['running'])],end='complete')]),
+            }
+            program['world']['battle']['deaths']['slots'][str(actor)]['voice_at']=0
+            program['catalog'].append(dict(id=f'battle.party_death.{actor}',auto_start=True,repeatable=True,journal_transitions=False,cancel_wait_on_end=True,entry='begin',when=dict(path=own+['requested'],op='gt',value_path=own+['running']),enter=[dict(op='copy',path=own+['running'],value_path=own+['requested']),dict(op='copy',path=own+['start_at'],value_path=['presentation','actor_tick'],offset=1),dict(op='add',path=['presentation','effects_active'],value=1)],on_end=[dict(op='add',path=['presentation','effects_active'],value=-1)],nodes=nodes))
 
         if movements is None:return
         program['world']['battle_positions']={slot:deepcopy(stats['home']) for slot,stats in program['world']['battle_slots'].items() if stats['filled']}

@@ -21,6 +21,11 @@ public partial class ValidateBasicAttacks : Node
             var scenes = GetNode<SceneManager>("/root/SceneManager"); loop.FieldId = 15; loop.FieldEntry = 0; loop.State = new() { ["world"] = new GDictionary { ["vars"] = new GDictionary { ["0"] = 0 } } }; loop.StartBattle(new() { ["asset"] = 0, ["return_field"] = 15, ["entry"] = 0 });
             for (int frame = 0; frame < 1000 && (loop.FieldView == null || loop.Paused || scenes.IsTransitioning || GetTree().Paused); frame++) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); }
             var view = loop.FieldView ?? throw new InvalidOperationException("Basic attack arena did not load."); view.Field.SetPhysicsProcess(false); var homes = new System.Collections.Generic.Dictionary<string, Vector3>();
+            if (fixture.GetValueOrDefault("party_death", false).AsBool())
+            {
+                var framing = view.Field.PresentCommand(new() { ["type"] = "camera.fit", ["args"] = new GDictionary { ["actors"] = new GArray { "0", "1", "3" }, ["reference_distance"] = 64, ["minimum_distance"] = 16, ["radius"] = 120, ["reference_size"] = new GArray { 320, 224 }, ["elevation"] = 3 * Math.PI / 32, ["snap"] = true, ["visible_only"] = false } });
+                if (framing != Error.Ok) throw new InvalidOperationException("Party death test framing failed.");
+            }
             foreach (string actor in new[] { "0", "1", "3" })
             {
                 if (view.Field.PresentCommand(new() { ["type"] = "actor.ground", ["args"] = new GDictionary { ["actor"] = actor } }) != Error.Ok) throw new InvalidOperationException("Formation did not ground on its arena."); homes[actor] = view.Field.Actors[actor].Position;
@@ -55,6 +60,13 @@ public partial class ValidateBasicAttacks : Node
                 foreach (var home in homes) { view.Field.Actors[home.Key].Position = home.Value; view.Field.PresentCommand(new() { ["type"] = "actor.animation", ["args"] = new GDictionary { ["actor"] = home.Key, ["animation"] = 1 } }); }
                 if (test.ContainsKey("start")) { using var start = test["start"].AsGodotArray(); view.Field.Actors[attacker].Position = new(start[0].AsSingle(), start[1].AsSingle(), start[2].AsSingle()); view.Field.PresentCommand(new() { ["type"] = "actor.ground", ["args"] = new GDictionary { ["actor"] = attacker } }); }
                 foreach (string actor in new[] { attacker, target }) view.Field.PresentCommand(new() { ["type"] = "actor.face_actor", ["args"] = new GDictionary { ["actor"] = actor, ["target"] = actor == target ? attacker : target } });
+                long voiceStarted = loop.State["world"].AsGodotDictionary()["presentation"].AsGodotDictionary()["actor_tick"].AsInt64(); int voiceTick = -1;
+                int voiceMarkerTick = -1, voiceMarkers = 0; var voiceCommands = new System.Collections.Generic.HashSet<string>();
+                Wol.Engine.World.FieldScene.AnimationMarkerEventHandler voiceMarker = (body, marker) =>
+                {
+                    if (test.ContainsKey("voice_asset") && body == attacker && marker == test["voice_asset"].AsString().Replace("battle.sprite.", "battle.voice.")) { voiceMarkerTick = (int)(view.Field.ActorPresentationTick - voiceStarted); voiceMarkers++; }
+                };
+                view.Field.AnimationMarker += voiceMarker;
                 using var dispatched = loop.Runtime!.Dispatch(loop.State, test["action"].AsString()); if (!dispatched["ok"].AsBool()) throw new InvalidOperationException(dispatched["error"].AsString()); using var dispatchedState = dispatched["state"]; var previousState = loop.State; loop.State = loop.Runtime!.CurrentState!; previousState.Dispose(); loop.PresentCommands();
                 bool commit = test.GetValueOrDefault("commit", false).AsBool();
                 if (commit)
@@ -144,6 +156,12 @@ public partial class ValidateBasicAttacks : Node
                         }
                     }
                     loop._PhysicsProcess(1d / 60); frames++; if (loop.Failure != "") throw new InvalidOperationException(test["action"] + ": " + loop.Failure);
+                    if (test.ContainsKey("voice_asset"))
+                        foreach (var emittedValue in loop.State["outbox"].AsGodotArray())
+                        {
+                            using var emitted = emittedValue.AsGodotDictionary();
+                            if (emitted["type"].AsString() == "sound.play" && emitted["args"].AsGodotDictionary()["asset"].AsString() == test["voice_asset"].AsString()) { if (voiceTick < 0) voiceTick = (int)(view.Field.ActorPresentationTick - voiceStarted); voiceCommands.Add(emitted["id"].AsString()); }
+                        }
                     if (view.Field.ScreenQuads.ContainsKey("battle.attack_name.1")) sawAttackName = true;
                     if (routePoints.Count > 0) { var position = view.Field.Actors[attacker].Position; for (int index = 0; index < routePoints.Count; index++) if (new Vector2(position.X, position.Z).DistanceTo(routePoints[index]) < .12f) seenRoutePoints.Add(index); }
                     using var worldValue = loop.State["world"]; using var world = worldValue.AsGodotDictionary(); using var effectsValue = world["battle_effects"]; using var effects = effectsValue.AsGodotDictionary(); int active = world["presentation"].AsGodotDictionary()["effects_active"].AsInt32(); peak = Math.Max(peak, active);
@@ -152,7 +170,7 @@ public partial class ValidateBasicAttacks : Node
                         using var deaths = world["battle"].AsGodotDictionary().GetValueOrDefault("deaths", new GDictionary()).AsGodotDictionary();
                         if (deaths.Count > 0 && deaths["requested"].AsInt32() > deaths["completed"].AsInt32() && effects[test["return_root"]].AsGodotDictionary()["requested"].AsInt32() != previousReturns) throw new InvalidOperationException("Return animation started before enemy death playback retired.");
                     }
-                    using var root = effects[rootName].AsGodotDictionary(); bool free = true; using var pools = effects[fixture["effect_state"].AsString()].AsGodotDictionary(); foreach (var pool in pools.Values) { using var group = pool.AsGodotDictionary(); if (group["owner"].AsString() != "" || group["active"].AsInt32() != 0) free = false; }
+                    using var root = test.ContainsKey("root_path") ? Wol.Engine.Events.WorldRules.At(world, test["root_path"].AsGodotArray()).AsGodotDictionary() : effects[rootName].AsGodotDictionary(); bool free = true; using var pools = effects.GetValueOrDefault(fixture["effect_state"].AsString(), new GDictionary()).AsGodotDictionary(); foreach (var pool in pools.Values) { using var group = pool.AsGodotDictionary(); if (group["owner"].AsString() != "" || group["active"].AsInt32() != 0) free = false; }
                     if (fixture.GetValueOrDefault("live_extents", false).AsBool())
                     {
                         using var slots = world["battle_slots"].AsGodotDictionary();
@@ -215,7 +233,17 @@ public partial class ValidateBasicAttacks : Node
                 foreach (string body in new[] { attacker, target })
                 {
                     bool dead = bodyDeaths.ContainsKey(body) && bodyDeaths[body].AsGodotDictionary()["requested"].AsInt32() > 0 && bodyDeaths[body].AsGodotDictionary()["completed"].AsInt32() == bodyDeaths[body].AsGodotDictionary()["requested"].AsInt32();
-                    if (view.Field.Actors[body].Visible == dead) throw new InvalidOperationException("Source body visibility disagrees with attack/death completion.");
+                    if (view.Field.Actors[body].Visible != (!dead || int.Parse(body) < 3)) throw new InvalidOperationException("Source body visibility disagrees with attack/death completion.");
+                }
+                view.Field.AnimationMarker -= voiceMarker;
+                if (test.ContainsKey("voice_asset") && (voiceTick != test["voice_tick"].AsInt32() || voiceMarkerTick != voiceTick || voiceMarkers != 1 || voiceCommands.Count != 1)) throw new InvalidOperationException($"Party death voice tick differs: audio={voiceTick}, drawing={voiceMarkerTick}, expected={test["voice_tick"]}, markers={voiceMarkers}, sounds={voiceCommands.Count}.");
+                if (test.GetValueOrDefault("party_death", false).AsBool() || test.ContainsKey("fallen_party"))
+                {
+                    string fallen = test.ContainsKey("fallen_party") ? test["fallen_party"].AsInt32().ToString() : attacker;
+                    var body = view.Field.Actors[fallen].GetNode<AnimatedSprite3D>("Sprite"); int last = body.SpriteFrames.GetFrameCount(body.Animation) - 1;
+                    if (!body.Animation.ToString().StartsWith("animation.21.") || body.Frame != last || !view.Field.AnimationStates[fallen].Done) throw new InvalidOperationException("Party death did not hold its original final drawing.");
+                    for (int hold = 0; hold < 8; hold++) view.Field.AdvanceCharacterAnimation(fallen, 1d / 60);
+                    if (body.Frame != last || !body.Visible) throw new InvalidOperationException("Completed party death resumed or disappeared.");
                 }
                 if (test.GetValueOrDefault("death", false).AsBool())
                 {
