@@ -101,6 +101,16 @@ def main():
     if executable_path is not None:
         executable=executable_path.read_bytes();assert hashlib.sha256(executable).hexdigest()=='dc0b2dd786203d4cce5927c5a3fc85a18f39a3f7406078860076ebb0bbae7119'
         with XenogearsDisc(root/'disc1.bin') as disc:overlay=unpack(disc.file(disc.dirs[1]+14))
+    for extent in (0,1,2,3,22,44,255,510):
+        attached=[]
+        if executable is not None:
+            retail_movement(executable,overlay,0,0,False,bytes.fromhex('bc948e'),attachment_result=attached,parent_fields={0x74:struct.pack('<I',0x80160000),0x40038:struct.pack('<H',extent)})
+            assert attached==[3*65536,(-3-extent)*65536,4*65536],(extent,attached)
+        compiler=BattleEffectCompiler(None,{'3':dict(extent_path=['battle_slots','3','extent'])});compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('bc948e');compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target='3')))
+        identity='target_extent';catalogs[identity]=compiler.catalog
+        state=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world),battle_slots={'3':dict(extent=extent)});state['battle_effects']['effect']['requested']=1
+        cases.append(dict(name=f'target_extent_{extent}',catalog_id=identity,world=state,ticks=8,expected=[dict(path=['battle_effects','effect','attachment_y'],value=extent/64)],expected_command_counts={'actor.attach':1},expected_command_args={'actor.attach':dict(target='3',offset_y=extent/64,position_quantum=1/64,position_rounding=['floor','ceil','floor'])},configuration=dict(transition_budget=1024)))
     for character in (0,2,8,9,10,16):
         for slot in (0,2,7):
             for enabled in (False,True):
@@ -233,7 +243,7 @@ def main():
             frames=[]
             retail_movement(executable,overlay,0,0,False,bytes([opcode,0x8e]),frame_result=frames,parent_fields={0x34:struct.pack('<h',7),0x3c:struct.pack('<I',1),0x20:struct.pack('<I',0x80120300)})
             assert frames==[expected],(opcode,frames)
-    print(f'XENO_EFFECT_MOVEMENT_PASS cases={len(cases)} indexed_operations=1 signed_speed=1 low_byte_rng=1 source_calls=1 color_cases=42 voice_cases=72 retail_handlers={int(executable_path is not None)}')
+    print(f'XENO_EFFECT_MOVEMENT_PASS cases={len(cases)} indexed_operations=1 signed_speed=1 low_byte_rng=1 source_calls=1 color_cases=42 voice_cases=72 target_extents=8 retail_handlers={int(executable_path is not None)}')
 
 
 if __name__=='__main__':main()

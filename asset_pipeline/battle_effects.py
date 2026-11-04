@@ -508,8 +508,19 @@ class BattleEffectCompiler:
                 if kind!=0x94:raise ValueError(f'Untranslated battle effect target attachment {kind:#x} at {start:#x}.')
                 target=context['context']['target']
                 if target not in self.geometry:raise ValueError('Battle effect target dimensions were not supplied.')
-                half=int(self.geometry[target]['height']*64)//2
-                emit([dict(type='actor.attach',args=dict(actor=actor,target=target,offset=[0,(half-half//2)/64,0],follow=False))])
+                attachment=dict(type='actor.attach',args=dict(actor=actor,target=target,offset=[0,0,0],follow=False,position_quantum=1/64,position_rounding=['floor','ceil','floor']))
+                # Retail80020578 subtracts the full unsigned core38 extent;
+                # Noah's half-extent transcription is incorrect. The target's
+                # signed integer XYZ words are read before adding this offset.
+                extent_path=self.geometry[target].get('extent_path')
+                if extent_path:
+                    self.world[identifier]['attachment_extent']=0;self.world[identifier]['attachment_y']=0
+                    self.dynamic_controllers.add(identifier)
+                    attachment['args_from']=dict(offset_y=own+['attachment_y'])
+                    emit([attachment],[dict(op='copy',path=own+['attachment_extent'],value_path=list(extent_path),rounding='floor',bits=16,signed=False),dict(op='copy',path=own+['attachment_y'],value_path=own+['attachment_extent'],scale=1/64)])
+                else:
+                    attachment['args']['offset'][1]=(int(self.geometry[target]['height']*64)//2)/64
+                    emit([attachment])
             elif op==0xbf:
                 size=data[pc];pc+=1
                 if mode!=9:raise ValueError('Untranslated battle effect primitive dimension.')
@@ -1002,7 +1013,7 @@ class BattleEffectCompiler:
                 image.save(destination/filename)
                 key='graphics/character.'+name+'.frame.'+str(number)
                 assets[key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
-                definition['frames'][str(number)]=dict(asset=key,size=metadata['size'],offset=metadata['offset'])
+                definition['frames'][str(number)]=dict(asset=key,size=metadata['size'],offset=metadata['offset'],**(dict(source_extent=metadata['source_extent']) if 'source_extent' in metadata else {}))
                 for direction in range(5):
                     definition['animations'][f'frame.{number}.{direction}']=[dict(frame=number,ticks=1)]
                     definition['loops'][f'frame.{number}.{direction}']=True

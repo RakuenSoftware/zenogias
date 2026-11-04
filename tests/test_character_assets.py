@@ -12,7 +12,7 @@ class CharacterAssetsTests(unittest.TestCase):
     def test_frame_subgroup_translation_preserves_palette_and_anchor(self):
         data=bytearray(256)
         struct.pack_into('<H',data,2,16)
-        data[16]=1
+        data[16]=1;data[17]=37
         struct.pack_into('<H',data,22,32)
         data[26:32]=bytes([0xe4,3,254,0,0,0])
         data[128:133]=bytes([2,1,0,0,0x21])
@@ -23,6 +23,7 @@ class CharacterAssetsTests(unittest.TestCase):
         image,metadata=importer.frame(1)
         self.assertEqual([image.getpixel((x,0)) for x in range(2)],[(255,0,0,255),(0,255,0,255)])
         self.assertEqual(metadata['offset'],[4,1.5])
+        self.assertEqual(metadata['source_extent'],37)
         variant=bytearray(data)
         struct.pack_into('<2H',variant,200,1,1)
         variant.extend(bytes(32))

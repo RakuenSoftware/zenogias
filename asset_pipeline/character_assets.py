@@ -162,7 +162,7 @@ class CharacterAssetImporter:
         bottom = max(y + im.height for x, y, im in pieces)
         result = Image.new('RGBA', (right - left, bottom - top))
         for x, y, image in pieces:result.alpha_composite(image, (x - left, y - top))
-        metadata = dict(file=f'frame-{number:03d}.png', size=list(result.size), offset=[left + result.width / 2, -top - result.height / 2])
+        metadata = dict(file=f'frame-{number:03d}.png', size=list(result.size), offset=[left + result.width / 2, -top - result.height / 2],source_extent=self.data[base+1])
         self.images[number] = result, metadata
         return result, metadata
 

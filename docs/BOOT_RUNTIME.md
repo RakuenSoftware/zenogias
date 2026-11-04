@@ -1046,3 +1046,16 @@ the owned implementation. `validate_character_attack_audio.py` now decodes 17
 sounds, including Fei/Citan voices82/84. The enemy playback fixture still strips
 sound presentation; the audio check renders those banks separately through the
 original sound driver. These checks do not establish a complete encounter host.
+
+BC/94 hit attachments are checked against retail80020578. That implementation
+uses the full unsigned core38 extent and reads the target's signed integer XYZ
+words before applying the vertical offset. Noah's half-extent transcription is
+incorrect for this build. The conversion uses native snapshot quantization with
+floor/ceil/floor axes after reflecting source Y. An `extent_path` in supplied
+target geometry binds the live extent through ordinary native mutations;
+fixed `height` geometry remains an explicit fixture fallback. Eight owned-code
+cases verify the extent and coordinate behavior, alongside shared attachment
+contracts. Installed original frame records retain `source_extent` from their
+header so the normal host can supply frame-dependent values without reading
+source sprite bytes at runtime. Campaign linkage still needs to publish those
+live metrics; fixed fixture dimensions are not a substitute for it.
