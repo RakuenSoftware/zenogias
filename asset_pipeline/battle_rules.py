@@ -888,7 +888,8 @@ class BattleRulesCompiler:
             entry=[dict(op='set',path=own+['phase'],value='player' if slot<3 else 'enemy'),dict(op='set',path=cycle+['turn_slot'],value=slot),dict(op='add',path=cycle+['turn_requested'],value=1),dict(op='math',path=actor+['entity_flags'],operator='bit_and',value=254,bits=8,signed=False)]
             if slot<3:entry += [dict(op='copy',path=own+['remaining_ap'],value_path=actor+['ap_per_turn']),dict(op='set',path=own+['chain'],value=0),dict(op='set',path=own+['player_hit_mask'],value=0),dict(op='set',path=own+['formation_committed'],value=False)]
             else:entry += [dict(op='set',path=['battle_ai','ready_slot'],value=-1),dict(op='set',path=['battle_ai','turn_slot'],value=slot),dict(op='set',path=own+['action_queue','expected_actor'],value=str(slot)),dict(op='set',path=own+['action_queue','expected_program'],value='turn'),dict(op='add',path=own+['action_queue','sequence_requested'],value=1)]
-            nodes[name]=dict(transitions=[dict(automatic=True,when=live,effects=entry,to=name+'.active'),dict(automatic=True,effects=[dict(op='set',path=actor+['readiness_ready'],value=-1)],to='party')])
+            nodes[name]=dict(transitions=[dict(automatic=True,when=live,effects=[dict(op='set',path=own+['status_expiration','target'],value=slot),dict(op='add',path=own+['status_expiration','requested'],value=1)],to=name+'.status'),dict(automatic=True,effects=[dict(op='set',path=actor+['readiness_ready'],value=-1)],to='party')])
+            nodes[name+'.status']=dict(transitions=[dict(automatic=True,when=dict(path=own+['status_expiration','completed'],value_path=own+['status_expiration','requested']),effects=entry,to=name+'.active')])
             if slot>=3:
                 nodes[name+'.active']=dict(transitions=[dict(automatic=True,when=dict(path=own+['action_queue','sequence_completed'],value_path=own+['action_queue','sequence_requested']),effects=[dict(op='copy',path=cycle+['turn_completed'],value_path=cycle+['turn_requested'])],to=name+'.finish')])
             else:
@@ -909,7 +910,7 @@ class BattleRulesCompiler:
             nodes[name+'.reloaded']=dict(transitions=[dict(automatic=True,when=dict(path=own+['reload_completed_slot'],value=slot),effects=[dict(op='copy',path=actor+['readiness'],value_path=own+['reload_value']),dict(op='copy',path=actor+['readiness_saved'],value_path=own+['reload_value']),dict(op='set',path=actor+['readiness_ready'],value=0)],to='party')])
         flow=dict(id='battle.turn_cycle',auto_start=True,entry='initialize',when=dict(path=cycle+['enabled'],value=True),end_when=[dict(when=dict(path=own+['phase'],value='escaped'),reason='escape')],nodes=nodes,journal_transitions=False)
         timer=dict(id='battle.turn_clock',auto_start=True,repeatable=True,journal_transitions=False,when={'all':[dict(path=cycle+['enabled'],value=True),dict(path=own+['time_enabled'],value=True),dict(path=['presentation','actor_tick'],op='gt',value_path=cycle+['frame_seen'])]},entry='tick',nodes={'tick':dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=cycle+['frame_seen'],value_path=['presentation','actor_tick']),dict(op='add',path=own+['time_request'],value=1)],end='complete')])})
-        return dict(catalog=[flow,timer],initial_world=dict(battle=dict(player_hit_mask=0,cycle=dict(enabled=False,turn_slot=-1,turn_requested=0,turn_completed=0,time_seen=0,frame_seen=0,result=''))),actions={'battle.start':dict(when=dict(path=cycle+['enabled'],value=False),effects=[dict(op='set',path=cycle+['enabled'],value=True)])})
+        return dict(catalog=[flow,timer]+[BattleRulesCompiler.on_foot_status_expiration(slot) for slot in party+enemies],initial_world=dict(battle=dict(status_expiration=dict(requested=0,completed=0,target=-1,expired_mask=0),player_hit_mask=0,cycle=dict(enabled=False,turn_slot=-1,turn_requested=0,turn_completed=0,time_seen=0,frame_seen=0,result=''))),actions={'battle.start':dict(when=dict(path=cycle+['enabled'],value=False),effects=[dict(op='set',path=cycle+['enabled'],value=True)])})
 
     @staticmethod
     def action_sequence(slots,*,player_slots=()):
@@ -1285,6 +1286,63 @@ class BattleRulesCompiler:
                   on_end=[copy(own+['damage_completed'],own+['damage_request'])],nodes=nodes)
         return dict(catalog=[flow],initial_world=dict(battle=dict(damage_request=0,damage_completed=0,damage_result_mask=0,heal_base_stats=False,scratch=0,signed_amount=0,
                     damage={str(i):dict(type=-1,amount=0) for i in range(11)},hp_changed={str(i):0 for i in range(11)})))
+
+    @staticmethod
+    def status_duration(attacker,target,group,mask,duration,*,modifier_target=None):
+        """Retail 800995a0, including low-byte truncation between modifiers.
+
+        The calculation-context target supplies tier modifiers; the recipient
+        supplies its own duration trait. They can be different entities.
+        Timer zero keeps its existing stop_ticks owner; source timers1..13
+        occupy status_timers[0..12]. Caster duration comes from status8a.
+        """
+        if modifier_target is None:modifier_target=target
+        if any(not isinstance(slot,int) or not 0<=slot<11 for slot in (attacker,target,modifier_target)) or not 0<=duration<=255 or not 0<=group<=255 or not 0<=mask<=65535:raise ValueError('Invalid source status-duration arguments.')
+        index={(0,0x2000):0,(0,0x1000):1,(2,0x1000):2,(2,0x800):3,(5,0x8000):4,(5,0x4000):5,(7,0x8000):9,(7,0x4000):10,(7,0x1000):11}.get((group,mask))
+        if group==9:
+            if mask in (0x1000,0x2000,0x4000,0x8000):index=12
+            elif mask in (0x100,0x200,0x400,0x800):index=13
+        own=['battle','status_duration'];actor=['battle_slots',str(target)];value=own+['value'];nodes={}
+        if index is None:nodes['start']=dict(transitions=[dict(automatic=True,end='complete')])
+        else:
+            nodes['start']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=value,value=duration)],to='caster')])
+            stages=[('caster',dict(path=['battle_slots',str(attacker),'status8a'],op='mask',value=0x2000),'mul',2)]
+            if group in (5,7,9):
+                nodes['tiers']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=own+['tiers'],value_path=['battle_slots',str(modifier_target),'status88']),dict(op='math',path=own+['tiers'],operator='bit_or',value_path=['battle_slots',str(modifier_target),'status8a'],bits=16,signed=False)],to='double')])
+                stages.extend([('double',dict(path=own+['tiers'],op='mask',value=5),'mul',2),('half',dict(path=own+['tiers'],op='mask',value=10),'div',2),('recipient',dict(path=actor+['status32'],op='mask',value=0x40),'mul',2)])
+            for order,(name,condition,operation,factor) in enumerate(stages):
+                following='tiers' if name=='caster' and group in (5,7,9) else stages[order+1][0] if order+1<len(stages) else 'store'
+                nodes[name]=dict(transitions=[dict(automatic=True,when=condition,effects=[dict(op='math',path=value,operator=operation,value=factor,bits=8,signed=False)],to=following),dict(automatic=True,to=following)])
+            timer=actor+(['stop_ticks'] if index==0 else ['status_timers',str(index-1)])
+            nodes['store']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=timer,value_path=value,bits=8,signed=False)],end='complete')])
+        return dict(id=f'battle.status_duration.{attacker}.{target}.{modifier_target}.{group}.{mask}.{duration}',auto_start=True,repeatable=True,journal_transitions=False,entry='start',
+            when={'all':[dict(path=own+['requested'],op='gt',value_path=own+['completed'])]+[dict(path=own+[key],value=item) for key,item in dict(attacker=attacker,target=target,modifier_target=modifier_target,group=group,mask=mask,duration=duration).items()]},
+            on_end=[dict(op='copy',path=own+['completed'],value_path=own+['requested'])],nodes=nodes)
+
+    @staticmethod
+    def on_foot_status_expiration(slot):
+        """Retail 800998f4..80099cdc; called once before an on-foot turn.
+
+        Passive masks keep their corresponding active timers from decrementing.
+        Stop's timer is deliberately left to the continuous source clock.
+        """
+        if not isinstance(slot,int) or not 0<=slot<11:raise ValueError('Invalid status-expiration slot.')
+        own=['battle','status_expiration'];actor=['battle_slots',str(slot)];nodes={}
+        entries=[(1,'status7c',0x1000,None,0x4000),(2,'status80',0x1000,None,0x2000),(3,'status80',0x800,None,0x1000)]
+        entries += [(index,'status84',mask,'status86',notice) for index,mask,notice in ((4,0x8000,0x800),(5,0x4000,0x400),(6,0x2000,0x200),(7,0x1000,0x100),(8,0x800,0x80))]
+        entries += [(index,'status88',mask,'status8a',notice) for index,mask,notice in ((9,0x8000,0x40),(10,0x4000,0x20),(11,0x1000,0x10))]
+        entries += [(12,'status8c',0xf000,'status8e',8),(13,'status8c',0xf00,'status8e',4)]
+        for order,(index,status,mask,passive,notice) in enumerate(entries):
+            name=f'timer.{index}';following=f'timer.{entries[order+1][0]}' if order+1<len(entries) else 'done';timer=actor+['status_timers',str(index-1)]
+            active={'all':[dict(path=actor+[status],op='mask',value=mask)]+([{'not':dict(path=actor+[passive],op='mask',value=mask)}] if passive else [])}
+            nodes[name]=dict(transitions=[dict(automatic=True,when=active,effects=[dict(op='math',path=timer,operator='sub',value=1,bits=8,signed=False)],to=name+'.expired'),dict(automatic=True,to=following)])
+            cleared=[dict(op='math',path=actor+[status],operator='bit_and',value=65535^mask,bits=16,signed=False),dict(op='math',path=own+['expired_mask'],operator='bit_or',value=notice,bits=16,signed=False)]
+            if index==3:cleared.append(dict(op='math',path=actor+['commands_enabled'],operator='bit_and',value=0xffdf,bits=16,signed=False))
+            nodes[name+'.expired']=dict(transitions=[dict(automatic=True,when=dict(path=timer,value=0),effects=cleared,to=following),dict(automatic=True,to=following)])
+        nodes['done']=dict(transitions=[dict(automatic=True,end='complete')])
+        return dict(id=f'battle.status_expiration.{slot}',auto_start=True,repeatable=True,journal_transitions=False,entry='timer.1',
+            when={'all':[dict(path=own+['requested'],op='gt',value_path=own+['completed']),dict(path=own+['target'],value=slot),{'not':dict(path=actor+['entity_flags'],op='mask',value=0x80)}]},
+            enter=[dict(op='set',path=own+['expired_mask'],value=0)],on_end=[dict(op='copy',path=own+['completed'],value_path=own+['requested'])],nodes=nodes)
 
     @staticmethod
     def ability_candidate(slot,include_defeated=False):

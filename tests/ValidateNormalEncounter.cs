@@ -111,6 +111,11 @@ public partial class ValidateNormalEncounter : Node
                 using var world = loop.State["world"].AsGodotDictionary(); using var battle = world["battle"].AsGodotDictionary(); using var cycle = battle["cycle"].AsGodotDictionary();
                 using var queue = battle["action_queue"].AsGodotDictionary(); using var controls = battle["controls"].AsGodotDictionary();
                 string phase = battle["phase"].AsString();
+                if (phase is "player" or "enemy")
+                {
+                    using var expiration = battle["status_expiration"].AsGodotDictionary();
+                    if (expiration["requested"].AsInt32() == 0 || expiration["completed"].AsInt32() != expiration["requested"].AsInt32() || expiration["target"].AsInt32() != battle["active_slot"].AsInt32()) throw new InvalidOperationException("Turn began before the active character's status expiration completed.");
+                }
                 foreach (var memberHp in initialHp) damaged |= Wol.Engine.Events.WorldRules.At(world, new() { "battle_slots", memberHp.Key.ToString(), "hp" }).AsInt32() < memberHp.Value;
                 if (phase == "enemy" && queue["action"].AsGodotDictionary().GetValueOrDefault("kind", "").AsString() == "attack")
                 {
@@ -323,7 +328,7 @@ public partial class ValidateNormalEncounter : Node
             }
             using var results = loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["results"].AsGodotDictionary();
             if (!results["ready"].AsBool() || !results["levels_applied"].AsBool() || !results["unlocks_applied"].AsBool() || !results["ap_levels_applied"].AsBool() || !results["drops_ready"].AsBool() || !results["delivered"].AsBool() || !results["finalized"].AsBool() || !results["notices_ready"].AsBool() || results["exp"].AsInt32() <= 0) throw new InvalidOperationException("Installed Result rules did not process the completed encounter.");
-            GD.Print($"XENO_NORMAL_ENCOUNTER_PASS ticks={ticks} enemy_turns={enemyTurns} original_stats=1 native_ai=1 native_turns=1 keyboard=1 prepared_enemy_damage=1 hp_changed={damaged} death_barrier=1 victory=1 installed_assets=1 entity_identity=1 live_roster=1 native_results=1");
+            GD.Print($"XENO_NORMAL_ENCOUNTER_PASS ticks={ticks} enemy_turns={enemyTurns} original_stats=1 native_ai=1 native_turns=1 status_expiration_barrier=1 keyboard=1 prepared_enemy_damage=1 hp_changed={damaged} death_barrier=1 victory=1 installed_assets=1 entity_identity=1 live_roster=1 native_results=1");
             }
             else
             {

@@ -1696,3 +1696,36 @@ ID0 is the empty item record.
 These rule graphs are not yet linked as a playable Item command. Timed/special
 items, complete selection/target UI, turn coordination and original item-effect
 playback remain required before enabling normal campaign encounters.
+
+### Source status clocks and turn barriers
+
+`status_duration` translates `0x800995A0`, including the caster's passive
+`status8a & 0x2000` duration trait, the calculation-context target's tier masks,
+the recipient's duration trait and byte truncation between modifiers. The
+calculation-context target can differ from the recipient. Exact source masks
+select timers; unsupported combinations do not overwrite another timer.
+
+Stop retains its existing continuous `stop_ticks` clock. The other thirteen
+source timer bytes live in the canonical combatant's indexed `status_timers`
+map. Enemy values come from its original combatant record; party values reset
+at battle entry. `on_foot_status_expiration` translates `0x80099890`'s on-foot
+branch: eligible active timers decrement once at turn start, passive masks
+suppress expiration, zero wraps to 255 and expiring ether block also clears its
+command lock. Native turn progression awaits expiration before exposing player
+input or dispatching an enemy action, matching the call at `0x80071C58`.
+The Gear-specific expiration branch and presentation of expiration notices are
+separate work; this linker handles normal on-foot encounters.
+
+```sh
+.venv/bin/python tests/validate_status_timers.py disc1.bin
+.venv/bin/python tests/validate_battle_turn_cycle.py disc1.bin
+.venv/bin/python tests/validate_normal_encounter.py --party=0 --near-level-up --resume-assets-root=/path/to/owned/installation
+```
+
+The timer check compares all mapped duration families and on-foot expiration
+against bounded original instructions, then composes initiative, readiness,
+selection and turn progression to check command-lock expiration before a player
+turn. Reversing catalog order must preserve that barrier. The installed encounter
+check verifies the same barrier throughout real combat and field return.
+Duration rules are available for the remaining Item/Chi conversion; this does
+not yet make those commands playable.

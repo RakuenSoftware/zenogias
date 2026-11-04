@@ -95,7 +95,7 @@ class BattleAssetImporter(RigAssetImporter):
             enemy=self.configuration[8+slot-3] if 3<=slot<11 else 127
             filled=slot<len(party) if slot<3 else slot<11 and enemy&127!=127
             actor={name:0 for name in self.disc.CHARACTER_STATS};actor['ap_per_turn']=0
-            entity_flags=0;stop_ticks=0;character=-1;enemy_type=-1;row=0;member=0
+            entity_flags=0;stop_ticks=0;status_timers={str(i):0 for i in range(13)};character=-1;enemy_type=-1;row=0;member=0
             actor.update(exp_reward=0,gold_reward=0,reward_excluded=False,reward_visual_excluded=False,physical_exp_weight=1,ether_exp_weight=1,primary_drop_chance=0,secondary_drop_chance=0,primary_drop_item=0,secondary_drop_item=0,primary_drop_class=0,secondary_drop_class=0)
             if filled:
                 if slot<3:
@@ -106,7 +106,7 @@ class BattleAssetImporter(RigAssetImporter):
                     if enemy_type>=8:raise ValueError('Invalid encounter enemy type.')
                     base=0x32+enemy_type*0x170
                     actor.update({name:struct.unpack_from('<'+encoding,enemies,base+offset)[0] for name,(offset,encoding) in self.disc.CHARACTER_STATS.items()})
-                    entity_flags=enemies[base+0x15a];stop_ticks=enemies[base+0x15c];layout=self.configuration[24+slot-3]
+                    entity_flags=enemies[base+0x15a];stop_ticks=enemies[base+0x15c];status_timers={str(i):value for i,value in enumerate(enemies[base+0x15d:base+0x16a])};layout=self.configuration[24+slot-3]
                     actor.update(exp_reward=struct.unpack_from('<I',enemies,base+0x14c)[0],gold_reward=struct.unpack_from('<H',enemies,base+0x156)[0],
                                  **{f'{priority}_drop_{field}':enemies[base+offset] for priority,shift in (('primary',0),('secondary',1)) for field,offset in (('chance',0x150+shift),('item',0x152+shift),('class',0x154+shift))})
                 if (enemy if slot>=3 else layout)&128:raise ValueError('Mounted battle state requires Gear initialization.')
@@ -118,7 +118,7 @@ class BattleAssetImporter(RigAssetImporter):
             actor.update(filled=bool(filled),mounted=False,hidden=bool(filled and slot>=3 and self.configuration[16+slot-3]&128),character=character,enemy=enemy_type,row=row,member=member,entity_flags=entity_flags,
                          commands_default=actor['commands_enabled'],current_target=-1,action_modifier=0,source_mirror=False,source_scale=8192,frame_extent_scale=8192,frame_header_extent=0,frame_extent=0,
                          gear_hp=0,gear_max_hp=0,gear_status7c=0,gear_agility=0,fuel=0,max_fuel=0,
-                         ap_stock=0,readiness=0,readiness_saved=0,readiness_half=0,readiness_ready=0,stop_ticks=stop_ticks)
+                         ap_stock=0,readiness=0,readiness_saved=0,readiness_half=0,readiness_ready=0,stop_ticks=stop_ticks,status_timers=status_timers)
             slots[str(slot)]=actor
         positions={str(row):[dict(x=struct.unpack_from('<h',self.config,4+row*32+member*4)[0]/64,y=0,z=struct.unpack_from('<h',self.config,6+row*32+member*4)[0]/64) for member in range(8)] for row in range(4)}
         routes={}
