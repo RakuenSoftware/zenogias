@@ -1565,3 +1565,34 @@ must continue to its following instruction with the transition flag cleared.
 This is a controlled encounter trigger in the check; natural encounters remain
 unfinished. `--profile` prints combat CPU/allocation counters and the busiest
 native flows, separately from loading and field initialization.
+
+
+On-foot Escape now uses the original command mask and one resident RNG draw:
+`random15 % 100 < 50`. A failed attempt spends the actor's turn without Defend
+or AP-bank credit. Success runs the shared Result resource finalizer, retires
+Battle-only conditions and emits result `0x40` without EXP, gold, drops or Result
+pages. The offline check executes the owned resident RNG, Escape decision and
+Escape-time resource persistence routines, including 49/50 boundary rolls:
+
+```sh
+.venv/bin/python tests/validate_battle_escape.py disc1.bin
+.venv/bin/python tests/validate_normal_encounter.py --battle=3 --party=0 --escape --seed=2 --require-failed-escape --resume-assets-root=/path/to/owned/installation
+```
+
+Normal encounter grounding and facing are emitted by `battle.party_entry` through
+`enter_commands`. They cannot be attached to an action, which owns mutations
+only. The shared runtime now rejects nonempty action command lists rather than
+silently ignoring them. Regenerate older candidate encounter packages after this
+change. The entrance check loads the installed native entry flow and verifies
+that it emits commands which place occupied combatants on the original terrain
+before the first animation tick:
+
+```sh
+godot-dotnet --headless --audio-driver Dummy --path . res://tests/validate_battle_entrance.tscn -- --fixture=/path/to/encounter/fixture.json
+```
+
+The retained-field check compares the entire campaign, including RNG, immediately
+at the return boundary. It then advances the resumed field and checks story
+continuation, control and persistent records; ordinary field scripts may consume
+RNG after the handoff. Items, Chi, Combo, natural encounters, defeat, Result audio
+and save/load remain unfinished boundaries before enabling campaign encounters.

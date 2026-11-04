@@ -206,6 +206,8 @@ class BattleRulesCompiler:
             program['catalog']+=targeting['catalog'];program['initial_world']['battle'].update(targeting['initial_world']['battle']);program['actions'].update(targeting['actions'])
             templates=[list(overlay[pointer-0x8006faf0:pointer-0x8006faf0+8]) for pointer in struct.unpack_from('<19I',overlay,0x800c20f0-0x8006faf0)]
             loadouts={str(index):templates[index]+templates[16][:4]+templates[17][:4]+[255]*12 for index in range(16)}
+            escape=cls.escape(program['actions'],party_slots)
+            program['catalog']+=escape['catalog'];program['initial_world']['battle'].update(escape['initial_world']['battle']);program['actions'].update(escape['actions'])
             controls=cls.player_attack_input(program['actions'],party_slots,targets,loadouts)
             program['catalog']+=controls['catalog'];program['initial_world']['battle'].update(controls['initial_world']['battle']);program['initial_world']['input']=controls['initial_world']['input'];program['actions'].update(controls['actions'])
 
@@ -350,6 +352,12 @@ class BattleRulesCompiler:
                 dict(path=buttons,op='mask',value=0xb0),{'not':dict(path=buttons,op='mask',value=0xf000)},
                 {'any':[dict(path=buttons,op='mask',value=0x20),{'not':dict(path=buttons,op='mask',value=0x40)}]},defend['when'],
             ]},effects=defend['effects'],to='input'))
+            escape=deepcopy(actions[f'battle.escape.{slot}'])
+            transitions.append(dict(automatic=True,when={'all':[
+                dict(path=own+['enabled'],value=True),dict(path=own+['ready'],value=True),dict(path=own+['menu'],value=9),
+                dict(path=buttons,op='mask',value=0xb0),{'not':dict(path=buttons,op='mask',value=0xf000)},
+                {'any':[dict(path=buttons,op='mask',value=0x20),{'not':dict(path=buttons,op='mask',value=0x40)}]},escape['when'],
+            ]},effects=escape['effects'],to='input'))
             # Source circle-menu routes: primary destination/mask, then the
             # optional alternate reached through the blocked-direction latch.
             # A zero command mask denotes the unconditional Defend position.
@@ -421,6 +429,29 @@ class BattleRulesCompiler:
         effects=[dict(op='copy',path=buttons,value_path=['input','buttons']),dict(op='math',path=buttons,operator='bit_xor',value=65535,bits=16,signed=False),dict(op='copy',path=['input','buttons'],scope='facts',value_path=['buttons'],bits=16,signed=False),dict(op='math',path=buttons,operator='bit_and',value_path=['input','buttons'],bits=16,signed=False),dict(op='add',path=['input','serial'],value=1)]
         state=dict(enabled=False,seen=0,menu_enabled=False,menu=5,navigation_armed=0,ready=True,turn_seen=0,rendered_actor=-1,rendered_menu=-1,rendered_disabled=-1,mapping=[],loadouts=loadouts,camera_actors={'0':-1,'1':-1})
         return dict(catalog=catalog,initial_world=dict(battle=dict(controls=state),input=dict(buttons=0,pressed=0,serial=0)),actions={'input.buttons':dict(when={'all':[dict(scope='facts',path=['buttons'],op='gte',value=0),dict(scope='facts',path=['buttons'],op='lte',value=65535)]},effects=effects)})
+
+    @staticmethod
+    def escape(actions,party_slots=range(3)):
+        """Translate on-foot Escape, retail 80082504 and 8009a9d0.
+
+        One source random draw decides the attempt. Failure ends this turn;
+        success uses the same resource finalizer and returns without rewards.
+        """
+        from copy import deepcopy
+        own=['battle'];attempt=own+['escape'];declared={}
+        for slot in party_slots:
+            actor=['battle_slots',str(slot)]
+            guard=deepcopy(actions[f'battle.defend.{slot}']['when'])
+            guard['all'] += [{'not':dict(path=actor+['commands_enabled'],op='mask',value=0x80)},dict(path=attempt+['requested'],value_path=attempt+['completed'])]
+            declared[f'battle.escape.{slot}']=dict(when=guard,effects=[dict(op='add',path=attempt+['requested'],value=1),dict(op='set',path=attempt+['actor'],value=slot),dict(op='set',path=attempt+['succeeded'],value=False),dict(op='set',path=own+['phase'],value='escaping'),dict(op='set',path=own+['time_enabled'],value=False),dict(op='set',path=own+['controls','ready'],value=False)])
+        roll=[dict(op='random',path=attempt+['roll'],maximum=32767,seed_path=['random_seed']),dict(op='copy',path=attempt+['quotient'],value_path=attempt+['roll']),dict(op='math',path=attempt+['quotient'],operator='div',value=100,bits=32,signed=False),dict(op='math',path=attempt+['quotient'],operator='mul',value=100,bits=32,signed=False),dict(op='math',path=attempt+['roll'],operator='sub',value_path=attempt+['quotient'],bits=32,signed=False)]
+        nodes={
+            'roll':dict(transitions=[dict(automatic=True,effects=roll,to='outcome')]),
+            'outcome':dict(transitions=[dict(automatic=True,when=dict(path=attempt+['roll'],op='lt',value=50),effects=[dict(op='set',path=attempt+['succeeded'],value=True),dict(op='set',path=attempt+['stage'],value='finalizing'),dict(op='set',path=own+['phase'],value='escaped'),dict(op='set',path=own+['cycle','result'],value='escaped'),dict(op='set',path=own+['results','result_code'],value=0x40),dict(op='set',path=own+['results','finalize_requested'],value=True)],to='finalized'),dict(automatic=True,effects=[dict(op='set',path=attempt+['stage'],value='failed'),dict(op='set',path=own+['phase'],value='player'),dict(op='copy',path=own+['cycle','turn_completed'],value_path=own+['cycle','turn_requested'])],end='complete')]),
+            'finalized':dict(transitions=[dict(automatic=True,when=dict(path=own+['results','finalized'],value=True),effects=[dict(op='set',path=attempt+['stage'],value='returning')],commands=[dict(type='battle.script_return',args=dict(result=0x40),**{'await':True})],end='complete')]),
+        }
+        flow=dict(id='battle.escape',auto_start=True,repeatable=True,journal_transitions=False,when={'all':[dict(path=attempt+['requested'],op='gt',value_path=attempt+['completed']),dict(path=own+['phase'],value='escaping')]},entry='roll',enter=[dict(op='set',path=attempt+['stage'],value='rolling')],on_end=[dict(op='copy',path=attempt+['completed'],value_path=attempt+['requested'])],nodes=nodes)
+        return dict(catalog=[flow],initial_world=dict(battle=dict(escape=dict(requested=0,completed=0,actor=-1,roll=0,quotient=0,succeeded=False,stage='idle'))),actions=declared)
 
     @staticmethod
     def result_presentation(party_slots=range(3),character_library=(0,2)):
@@ -853,7 +884,7 @@ class BattleRulesCompiler:
                     nodes[post+'.wait']=dict(transitions=[dict(automatic=True,when=dict(path=queue+['sequence_completed'],value_path=queue+['sequence_requested']),to=following)])
             nodes[name+'.finish']=dict(transitions=[dict(automatic=True,when=live,effects=[dict(op='set',path=own+['reload_completed_slot'],value=-1),dict(op='set',path=own+['reload_slot'],value=slot)],to=name+'.reloaded'),dict(automatic=True,effects=[dict(op='set',path=actor+['readiness_ready'],value=-1)],to='party')])
             nodes[name+'.reloaded']=dict(transitions=[dict(automatic=True,when=dict(path=own+['reload_completed_slot'],value=slot),effects=[dict(op='copy',path=actor+['readiness'],value_path=own+['reload_value']),dict(op='copy',path=actor+['readiness_saved'],value_path=own+['reload_value']),dict(op='set',path=actor+['readiness_ready'],value=0)],to='party')])
-        flow=dict(id='battle.turn_cycle',auto_start=True,entry='initialize',when=dict(path=cycle+['enabled'],value=True),nodes=nodes,journal_transitions=False)
+        flow=dict(id='battle.turn_cycle',auto_start=True,entry='initialize',when=dict(path=cycle+['enabled'],value=True),end_when=[dict(when=dict(path=own+['phase'],value='escaped'),reason='escape')],nodes=nodes,journal_transitions=False)
         timer=dict(id='battle.turn_clock',auto_start=True,repeatable=True,journal_transitions=False,when={'all':[dict(path=cycle+['enabled'],value=True),dict(path=own+['time_enabled'],value=True),dict(path=['presentation','actor_tick'],op='gt',value_path=cycle+['frame_seen'])]},entry='tick',nodes={'tick':dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=cycle+['frame_seen'],value_path=['presentation','actor_tick']),dict(op='add',path=own+['time_request'],value=1)],end='complete')])})
         return dict(catalog=[flow,timer],initial_world=dict(battle=dict(player_hit_mask=0,cycle=dict(enabled=False,turn_slot=-1,turn_requested=0,turn_completed=0,time_seen=0,frame_seen=0,result=''))),actions={'battle.start':dict(when=dict(path=cycle+['enabled'],value=False),effects=[dict(op='set',path=cycle+['enabled'],value=True)])})
 

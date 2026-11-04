@@ -1,7 +1,7 @@
-"""Install an owned mountain encounter and play native turns through victory.
+"""Install an owned mountain encounter and exercise native combat and outcomes.
 
 No damage, stats, playback receipts or outcome acknowledgements are supplied
-by this fixture. The driver uses the original Defend/Attack menu through input.
+by this fixture. The driver uses the original Defend/Attack or Escape menu through input.
 Victory then advances the native Result sequence through keyboard input.
 Use --resume-assets-root to test a real mountain field/encounter round trip.
 Remaining combat commands are separate boundaries.
@@ -31,6 +31,9 @@ def main():
     parser.add_argument('--output',type=Path)
     parser.add_argument('--install-only',action='store_true')
     parser.add_argument('--near-level-up',action='store_true',help='Start from a legitimate campaign one EXP short of the next levels.')
+    parser.add_argument('--seed', type=int, default=0, help='Initial saved campaign RNG seed; never changed during combat.')
+    parser.add_argument('--require-failed-escape', action='store_true', help='Assert that the fixed-seed encounter includes a failed Escape before success.')
+    parser.add_argument('--escape', action='store_true', help='Use the original Escape menu and verify a reward-free retained-field return.')
     parser.add_argument('--profile', action='store_true', help='Report battle adapter and event CPU/allocation counters.')
     parser.add_argument('--resume-assets-root', type=Path, help='Owned installation containing Mountain Path field assets; verify the real field return.')
     parser.add_argument('--reuse',action='store_true',help='Use the already installed package in --output.')
@@ -50,6 +53,7 @@ def main():
         assert program['actions']['battle.enter']['effects'][0]['op']=='bind_roster'
         assert program['world']['party']==[] and not any(record['filled'] for record in program['world']['battle_slots'].values()),'Encounter installation bakes in participants.'
         assert not any(key.startswith('test.') for key in program['actions'])
+        assert not any(capability.get('commands') for capability in program['actions'].values()), 'Action commands are not event-flow commands.'
         campaign={}
         if args.near_level_up:
             actors=disc.initial_campaign_state()['character_stats']
@@ -58,6 +62,7 @@ def main():
                     actors[character][track+'_exp']+=actors[character][track+'_exp_remaining']-1
                     actors[character][track+'_exp_remaining']=1
             campaign=dict(actors=actors)
+        campaign['random_seed']=args.seed
         resume={}
         if args.resume_assets_root:
             header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1)
@@ -65,7 +70,7 @@ def main():
             # variable write verify that its original invocation resumes.
             handoff=FieldEventCompiler(bytes(header)+bytes([0x71,args.battle,0x80])+bytes.fromhex('fe7f 3500044d0040 00'),field=2).compile()
             resume=dict(resume_assets_root=str(args.resume_assets_root.resolve()),resume_handoff=handoff['flow'])
-        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,battle=args.battle,party=list(party),campaign=campaign,near_level_up=args.near_level_up,**resume)))
+        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,battle=args.battle,party=list(party),campaign=campaign,near_level_up=args.near_level_up,escape=args.escape,require_failed_escape=args.require_failed_escape,**resume)))
         print(f'XENO_NORMAL_PACKAGE_INSTALL_PASS assets={len(assets)} flows={len(program["catalog"])} bytes={sum((folder/record["file"]).stat().st_size for record in assets.values())} seconds={time.monotonic()-start:.3f} original_assets=1 namespaced=1',flush=True)
         if args.install_only:return
         for party in rosters:
@@ -73,9 +78,10 @@ def main():
                 parent=folder/('resume-field-'+ '-'.join(map(str,party))+'.json')
                 parent.write_text(json.dumps(compile_disc_field(disc,15,initial_progress=9,party=list(party),reachable_only=True)))
                 resume['resume_program']=str(parent.resolve())
-            fixture=folder/('fixture-'+ '-'.join(map(str,party))+'.json');fixture.write_text(json.dumps(dict(assets=assets,battle=args.battle,party=list(party),campaign=campaign,near_level_up=args.near_level_up,**resume)))
+            fixture=folder/('fixture-'+ '-'.join(map(str,party))+'.json');fixture.write_text(json.dumps(dict(assets=assets,battle=args.battle,party=list(party),campaign=campaign,near_level_up=args.near_level_up,escape=args.escape,require_failed_escape=args.require_failed_escape,**resume)))
             command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
             if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
+            elif os.environ.get('XENO_DISPLAY_DRIVER'):command+=['--display-driver',os.environ['XENO_DISPLAY_DRIVER']]
             command+=['res://tests/validate_normal_encounter.tscn','--','--fixture='+str(fixture.resolve())]
             if args.profile:command.append('--profile')
             if os.environ.get('XENO_CAPTURE'):command.append('--capture='+str(Path(os.environ['XENO_CAPTURE']).with_stem(Path(os.environ['XENO_CAPTURE']).stem+'-'+ '-'.join(map(str,party)))))

@@ -432,7 +432,8 @@ class BattleAssetImporter(RigAssetImporter):
             world['battle']['results']['lifecycle']['enabled']=True
             program=dict(presentation_hz=60,catalog=rules['catalog']+effects.catalog+reaction_catalog,world=world,actions=rules['actions'],configuration=dict(rules['configuration'],batch_clock_completions=True,journal_lifecycle=False),source=dict(rules['source'],character_library=list(library),normal_encounter=True,pending_commands=True,pending_outcomes=True))
             world['battle']['reaction_requests']=reaction_requests
-            program['actions']['battle.enter']['commands']=[command for actor in actors for command in (dict(type='actor.ground',args=dict(actor=str(actor))),dict(type='actor.face_actor',args=dict(actor=str(actor),target=str(enemies[0] if actor<3 else 0))))]
+            program['source']['entry_flow']='battle.party_entry'
+            next(flow for flow in program['catalog'] if flow['id']=='battle.party_entry')['enter_commands']=[command for actor in actors for command in (dict(type='actor.ground',args=dict(actor=str(actor))),dict(type='actor.face_actor',args=dict(actor=str(actor),target=str(enemies[0] if actor<3 else 0))))]
             party_deaths={(slot,character):assets['character.'+({0:'battle-fei',2:'battle-citan'}[character])]['source']['death'] for slot in party_slots for character in library}
             BattleCinematicCompiler.link_on_foot_queue(program,effects,clips,movements=movements,deaths=deaths,party_deaths=party_deaths)
             # Slot layouts are reusable definitions. No installed slot owns a
