@@ -1287,6 +1287,83 @@ class BattleRulesCompiler:
                     damage={str(i):dict(type=-1,amount=0) for i in range(11)},hp_changed={str(i):0 for i in range(11)})))
 
     @staticmethod
+    def ability_candidate(slot,include_defeated=False):
+        """Retail 80084108: Items/Chi use lifecycle eligibility, not reach.
+
+        Revival mode admits occupied visible candidates regardless of their
+        death/block masks; it does not restrict the list to fallen allies.
+        """
+        if not isinstance(slot,int) or not 0<=slot<11 or not isinstance(include_defeated,bool):raise ValueError('Invalid ability candidate or revival mode.')
+        actor=['battle_slots',str(slot)]
+        conditions=[dict(path=actor+['filled'],value=True),dict(path=actor+['hidden'],value=False)]
+        if not include_defeated:conditions.append({'any':[
+            {'all':[dict(path=actor+['mounted'],value=False),{'not':dict(path=actor+['status7c'],op='mask',value=0xc001)}]},
+            {'all':[dict(path=actor+['mounted'],value=True),{'not':dict(path=actor+['gear_status7c'],op='mask',value=0xc001)}]},
+        ]})
+        return {'all':conditions}
+
+    @staticmethod
+    def item_consumption():
+        """Commit the original post-calculation quantity decrement once.
+
+        The selected item stays in the canonical campaign inventory. The UI's
+        compact list is a view, so empty stacks clear their actual ordered slot
+        rather than an index in that view. A rejected Gear target spends no item.
+        """
+        own=['battle','items'];slots=['inventory_slots','0'];nodes={}
+        nodes['check']=dict(transitions=[dict(automatic=True,when=dict(path=own+['result_mask'],op='mask',value=0x8000),to='done'),dict(automatic=True,effects=[dict(op='copy',path=own+['quantity'],value_path=['inventory'],index_path=own+['item'],default=0),dict(op='array_find',path=own+['inventory_slot'],value_path=slots,needle_path=own+['item'])],to='quantity')])
+        nodes['quantity']=dict(transitions=[dict(automatic=True,when={'all':[dict(path=own+['quantity'],op='gt',value=0),dict(path=own+['inventory_slot'],op='gte',value=0)]},effects=[dict(op='math',path=own+['quantity'],operator='sub',value=1,bits=8,signed=False),dict(op='copy',path=['inventory'],target_index_path=own+['item'],value_path=own+['quantity'])],to='empty'),dict(automatic=True,effects=[dict(op='set',path=own+['consume_failed'],value=True)],to='done')])
+        nodes['empty']=dict(transitions=[dict(automatic=True,when=dict(path=own+['quantity'],value=0),effects=[dict(op='array_set',path=slots,index_path=own+['inventory_slot'],value=-1)],to='done'),dict(automatic=True,to='done')])
+        nodes['done']=dict(transitions=[dict(automatic=True,end='complete')])
+        flow=dict(id='battle.item.consume',auto_start=True,repeatable=True,journal_transitions=False,
+            when={'all':[dict(path=own+['consume_requested'],op='gt',value_path=own+['consume_completed']),dict(path=own+['completed'],value_path=own+['requested'])]},entry='check',
+            enter=[dict(op='copy',path=own+['consume_running'],value_path=own+['consume_requested']),dict(op='set',path=own+['consume_failed'],value=False)],
+            on_end=[dict(op='copy',path=own+['consume_completed'],value_path=own+['consume_running'])],nodes=nodes)
+        return dict(catalog=[flow],initial_world=dict(battle=dict(items=dict(consume_requested=0,consume_running=0,consume_completed=0,consume_failed=False,quantity=0,inventory_slot=-1))))
+
+    @staticmethod
+    def item_effect(record,target,item_id):
+        """Compile the retail recovery/cure/revival calculator, 80098d2c.
+
+        This is one target's calculation, before resource application or item
+        consumption. The caller owns the target batch, packet initialization,
+        base-resource override, inventory transaction and presentation. Mutable
+        technique target modes have one battle-local table shared with Chi.
+        Unsupported descriptor families fail installation rather than becoming
+        no-effect items. Their timed/special handlers are separate work.
+        """
+        import hashlib
+        import struct
+        if len(record)!=16 or not 0<=target<11 or not 1<=item_id<48:raise ValueError('Invalid battle consumable record or target.')
+        flags=struct.unpack_from('<H',record,10)[0];factor=record[8]
+        if not flags or (not flags&0xc000 and flags&~0x3100):raise ValueError('Unconverted timed/special battle consumable effect.')
+        own=['battle','items'];actor=['battle_slots',str(target)];damage=['battle','damage',str(target)];nodes={}
+        if flags&0xc000:
+            following='mp' if flags&0x4000 else 'done'
+            if flags&0x8000:
+                nodes['start']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=damage+['type'],value=2),dict(op='set',path=damage+['amount'],value=factor*50)],to='hp.boost')])
+                nodes['hp.boost']=dict(transitions=[dict(automatic=True,when=dict(path=actor+['status86'],op='mask',value=0x80),effects=[dict(op='math',path=damage+['amount'],operator='mul',value=2,bits=32,signed=False)],to='hp.convert'),dict(automatic=True,to='hp.convert')])
+                nodes['hp.convert']=dict(transitions=[dict(automatic=True,when=dict(path=actor+['status36'],op='mask',value=0x8000),effects=[dict(op='set',path=damage+['type'],value=0)],to=following),dict(automatic=True,to=following)])
+            else:nodes['start']=dict(transitions=[dict(automatic=True,to='mp')])
+            if flags&0x4000:nodes['mp']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=damage+['type'],value=3),dict(op='set',path=damage+['amount'],value=factor*10)],to='done')])
+        else:
+            nodes['start']=dict(transitions=[dict(automatic=True,when=dict(path=actor+['entity_flags'],op='mask',value=0x80),effects=[dict(op='math',path=own+['result_mask'],operator='bit_or',value=0x8000,bits=16,signed=False),dict(op='set',path=own+['message'],value=0x30)],end='complete'),dict(automatic=True,to='cure')])
+            effects=[]
+            if flags&0x2000:effects.append(dict(op='math',path=actor+['status7c'],operator='bit_and',value=0x8000,bits=16,signed=False))
+            if flags&0x1000:effects.extend([dict(op='set',path=actor+['status80'],value=0),dict(op='math',path=actor+['commands_enabled'],operator='bit_and',value=0xffdf,bits=16,signed=False)])
+            nodes['cure']=dict(transitions=[dict(automatic=True,effects=effects,to='revive.modes' if flags&0x100 else 'done')])
+            if flags&0x100:
+                nodes['revive.modes']=dict(transitions=[dict(automatic=True,when={'all':[dict(path=actor+['command_loadout'],value=2),dict(path=actor+['status88'],op='mask',value=0x400)]},effects=[dict(op='set',path=['battle','ability_targets',str(target),str(index)],value=0x2000) for index in (22,24,25,26,27,28,29,30,31,32)],to='revive'),dict(automatic=True,to='revive')])
+                nodes['revive']=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=actor+[name],value=0) for name in ('status7c','status80','status84','status88','status8c')]+[
+                    dict(op='copy',path=own+['revive_hp'],value_path=actor+['max_hp']),dict(op='math',path=own+['revive_hp'],operator='mul',value=factor,bits=32,signed=True),dict(op='math',path=own+['revive_hp'],operator='div',value=10,bits=32,signed=True),dict(op='copy',path=actor+['hp'],value_path=own+['revive_hp'],bits=16,signed=False),dict(op='math',path=own+['result_mask'],operator='set_bit',value=target,bits=16,signed=False),
+                ],to='done')])
+        nodes['done']=dict(transitions=[dict(automatic=True,end='complete')])
+        return dict(id=f'battle.item.effect.{item_id}.{target}',auto_start=True,repeatable=True,journal_transitions=False,
+            when={'all':[dict(path=own+['requested'],op='gt',value_path=own+['completed']),dict(path=own+['item'],value=item_id),dict(path=own+['target'],value=target)]},entry='start',
+            on_end=[dict(op='copy',path=own+['completed'],value_path=own+['requested'])],nodes=nodes,
+            source=dict(handler=0x80098d2c,record_sha256=hashlib.sha256(record).hexdigest(),flags=flags))
+
+    @staticmethod
     def drain(attack,attacker,target,attack_id):
         """Compile the retail US result-kind3 handler (80095d4c..80096014).
 

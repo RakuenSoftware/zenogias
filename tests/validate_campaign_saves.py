@@ -41,9 +41,9 @@ def main():
         campaign=disc.initial_campaign_state()
         campaign['character_stats']['0'].update(hp=17,ep=3,physical_exp=3,ether_exp=5,physical_exp_remaining=13,ether_exp_remaining=11,proficiency_0=5)
         campaign['gold']=317
-        campaign['inventory']['0']=3
-        if 0 not in campaign['inventory_slots']['0']:
-            empty=campaign['inventory_slots']['0'].index(-1);campaign['inventory_slots']['0'][empty]=0
+        campaign['inventory']['1']=3
+        if 1 not in campaign['inventory_slots']['0']:
+            empty=campaign['inventory_slots']['0'].index(-1);campaign['inventory_slots']['0'][empty]=1
         campaign['random_seed']=12345
         fixture=dict(background_events=not args.synchronous_events,capture=os.environ.get('XENO_CAPTURE',''),campaign=campaign,assets_root=str(args.assets_root.resolve()),field_program=str(folder/'field.json'),title_program=str(folder/'title.json'),save_root=str(folder/'saves'))
         (folder/'fixture.json').write_text(json.dumps(fixture))

@@ -1659,3 +1659,40 @@ Damaged files and invalid surface positions must leave the live campaign intact.
 This covers the initial mountain save point; the full route, world-map menu/save
 behavior, remaining save opportunities and retail menu presentation still need
 end-to-end verification.
+
+
+### Native Item rule boundaries
+
+`BattleRulesCompiler.ability_candidate` translates the original Items/Chi
+candidate predicate at `0x80084108`. Revival mode admits visible occupied slots
+including living candidates. Normal mode checks the appropriate character/Gear
+`0xC001` mask without basic-attack formation reach restrictions.
+
+`item_effect` translates recovery, physical/mental cures and revival from the
+first fourteen battle consumables. It preserves the original HP-item boost and
+result conversion, early recovery return, whole-word status clears, revival HP
+fraction and Citan’s ten restored technique-target modes. Resource packets feed
+the existing native damage application with the original base-stat item override.
+The caller supplies the mutable battle-local ability-target table. Timed and
+special effect families still fail conversion until their handlers are supplied.
+
+`item_consumption` waits for calculation completion and decrements the canonical
+inventory once per request. Its compact menu view never owns a second quantity
+store. Empty stacks clear their actual ordered inventory slot; rejected Gear
+targets preserve the quantity. The source result word owns both revival bits and
+the `0x8000` rejection flag. These are not separate mutable masks.
+
+```sh
+.venv/bin/python tests/validate_battle_items.py disc1.bin
+```
+
+The owned-disc check executes the retail candidate, item-calculation, resource
+application and quantity-decrement instructions offline. It checks canonical
+actor references, full/dead/wide resources, Gear routing, Citan target modes,
+existing result bits, calculation barriers, integer/float item IDs and repeated
+native ticks. The save/load fixture now uses real consumable ID1 (Aquasol);
+ID0 is the empty item record.
+
+These rule graphs are not yet linked as a playable Item command. Timed/special
+items, complete selection/target UI, turn coordination and original item-effect
+playback remain required before enabling normal campaign encounters.

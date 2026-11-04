@@ -5,6 +5,15 @@ from asset_pipeline.battle_enemy import BattleEnemyCompiler
 
 
 class BattleRulesTests(unittest.TestCase):
+    def test_item_conversion_rejects_unknown_effect_families_and_invalid_records(self):
+        import struct
+        record=bytearray(16);struct.pack_into('<H',record,10,0x8000)
+        for data,target,identifier in ((record[:15],0,1),(record,11,1),(record,0,0),(record,0,48)):
+            with self.subTest(target=target,item=identifier,length=len(data)),self.assertRaises(ValueError):BattleRulesCompiler.item_effect(data,target,identifier)
+        for flags in (0,0x400,0x101,0x1002):
+            struct.pack_into('<H',record,10,flags)
+            with self.subTest(flags=flags),self.assertRaises(ValueError):BattleRulesCompiler.item_effect(record,0,1)
+
     def test_unknown_drain_selectors_and_truncated_records_fail_conversion(self):
         base=bytearray(40);base[0x16]=3
         for offset,value in ((0x16,0),(0x18,2),(0x1a,4),(0x1a,6)):
