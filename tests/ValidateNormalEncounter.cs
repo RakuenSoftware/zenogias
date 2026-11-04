@@ -116,6 +116,7 @@ public partial class ValidateNormalEncounter : Node
             for (int slot = 0; slot < fixture["party"].AsGodotArray().Count; slot++) initialHp[slot] = Wol.Engine.Events.WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "battle_slots", slot.ToString(), "hp" }).AsInt32();
             var enemyAttacks = new System.Collections.Generic.HashSet<int>();
             int enemyTurns = 0, previousEnemyTurn = -1, ticks = 0; bool fought = false; bool damaged = false, captured = false, won = false, escaped = false, defeated = false;
+            bool exerciseTargeting = fixture["battle"].AsInt32() == 5 && !defeatTest && !escapeTest, targetInputSent = false, targetInputVerified = false; int targetingFrom = -1, targetingAp = 0, targetingPlayerRequests = 0;
             for (; ticks < 12000; ticks++)
             {
                 if (defeatTest && loop.FieldId < 0) { defeated = true; break; }
@@ -155,11 +156,19 @@ public partial class ValidateNormalEncounter : Node
                         string character = member.AsInt32().ToString(); int slot = fixture["party"].AsGodotArray().IndexOf(member); using var stats = Wol.Engine.Events.WorldRules.At(world, new() { "battle_slots", slot.ToString() }).AsGodotDictionary(); using var campaign = Wol.Engine.Events.WorldRules.At(world, new() { "character_stats", character }).AsGodotDictionary();
                         if (stats["hp"].AsInt32() != campaign["hp"].AsInt32() || stats["ep"].AsInt32() != campaign["ep"].AsInt32()) throw new InvalidOperationException("Campaign HP/EP differ from native damage results.");
                     }
+                    if (exerciseTargeting && !targetInputVerified) throw new InvalidOperationException("Three-enemy encounter did not exercise keyboard target selection.");
                     won = true; break;
                 }
                 if (phase == "player" && controls["ready"].AsBool() && queue["sequence_completed"].AsInt32() == queue["sequence_requested"].AsInt32())
                 {
                     int menu = controls["menu"].AsInt32();
+                    if (targetInputSent && !targetInputVerified)
+                    {
+                        using var navigation = battle["target_navigation"].AsGodotDictionary();
+                        int selected = battle["selected_target"].AsInt32();
+                        if (navigation["completed"].AsInt32() == 0 || navigation["completed"].AsInt32() != navigation["requested"].AsInt32() || selected == targetingFrom || battle["remaining_ap"].AsInt32() != targetingAp || battle["player_request"].AsInt32() != targetingPlayerRequests || cycle["turn_completed"].AsInt32() == cycle["turn_requested"].AsInt32() || controls["camera_actors"].AsGodotDictionary()["1"].AsInt32() != selected) throw new InvalidOperationException("Keyboard target movement changed combat resources or failed its native navigation/camera barrier.");
+                        targetInputVerified = true; GD.Print($"XENO_NATIVE_TARGET_INPUT_PASS from={targetingFrom} to={selected} keyboard=1 ap_unchanged=1 no_attack=1 turn_open=1 camera=1");
+                    }
                     if (escapeTest && menu == 9 && profile)
                     {
                         GD.Print($"XENO_ESCAPE_MENU seed={world["random_seed"]} actor_tick={view.Field.ActorPresentationTick} eye={view.Field.CameraEye} target={view.Field.CameraTarget}");
@@ -177,6 +186,10 @@ public partial class ValidateNormalEncounter : Node
                         using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(capture); captured = true;
                     }
                     Key key = defeatTest ? (menu == 3 ? Key.Enter : Key.Left) : escapeTest ? (menu == 9 ? Key.Enter : Key.Left) : !fought && menu == 1 ? Key.Left : fought && menu == 5 && battle["remaining_ap"].AsInt32() < 3 ? battle["remaining_ap"].AsInt32() == 2 ? Key.Y : Key.X : Key.Enter;
+                    if (exerciseTargeting && fought && menu == 5 && !targetInputSent)
+                    {
+                        key = Key.Right; targetInputSent = true; targetingFrom = battle["selected_target"].AsInt32(); targetingAp = battle["remaining_ap"].AsInt32(); targetingPlayerRequests = battle["player_request"].AsInt32();
+                    }
                     if ((defeatTest && menu is 1 or 3) || (escapeTest && menu is 1 or 3 or 9) || (!defeatTest && !escapeTest && ((!fought && menu is 1 or 3) || (fought && menu is 1 or 5))))
                     {
                         using var input = new InputEventKey { Keycode = key, PhysicalKeycode = key, Pressed = true }; loop._Input(input); input.Pressed = false; loop._Input(input);

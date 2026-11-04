@@ -1759,8 +1759,9 @@ The inventory check executes the original loader offline, including rebuilding
 a view after a final stack was consumed. The selection check compares every
 cursor/scroll/direction combination with bounded original menu instructions.
 The selection library remains disabled and unlinked in gameplay until native
-target movement/confirmation, list/description rendering, committed use,
-effects and turn completion are connected. The linked inventory build alone does not make
+list/description rendering, committed use, effects and turn completion are
+connected. Native target movement and confirmation produce a committed
+recipient mask; they do not spend inventory or finish the turn themselves. The linked inventory build alone does not make
 Item a playable combat command.
 
 `ability_targeting` translates the normal selector at `0x80084DE4` and its
@@ -1780,3 +1781,31 @@ The owned-code comparison covers every supported descriptor-bit combination,
 hidden and missing actors, on-foot/Gear status masks and canonical actor views.
 The list-selection check also composes target initialization, including revive
 selection, no fallen targets, and return to the same cursor after cancellation.
+
+### Shared target navigation within Xeno combat rules
+
+`target_navigation` translates `0x80084854` into native integer predicates and
+mutations. Both Attack and Item selection use this single provider. It reads
+live battle X/Z positions, preserves unsigned source coordinates, the SDK's
+quantized diagonal endpoints, signed distance arithmetic, stable priority ties
+and the initial selection as the search origin. The equivalent sector tests
+need integer cross products rather than an installed executable or angle table.
+The owned-code test runs the original SDK angle routine too.
+
+Attack target mode now handles directional input and updates its existing camera
+fit after a successful change. The three-enemy encounter check exercises this
+through keyboard input, verifies that AP and the open turn remain unchanged,
+then completes combat, Result and the retained mountain-field return.
+
+The inner Item list and target selector accept the source Confirm input; attack
+buttons do not confirm there. Its direction test reads the original dispatch
+table, so Down/Left routing is independently checked. The press opening target
+selection cannot also commit it. Single-target confirmation stores one bit;
+group confirmation preserves the initialized recipient mask. The Item command
+remains disabled until its rendering and execution/playback are linked.
+
+```sh
+.venv/bin/python tests/validate_target_navigation.py disc1.bin --executable=/path/to/owned/main.exe
+.venv/bin/python tests/validate_item_selection.py disc1.bin
+.venv/bin/python tests/validate_normal_encounter.py --battle=5 --party=0 --resume-assets-root=/path/to/owned/installation
+```

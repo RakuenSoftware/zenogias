@@ -25,15 +25,16 @@ def main():
     assert hashlib.sha256(overlay).hexdigest()=='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291'
     package=BattleRulesCompiler.item_selection(records,(0,));state=copy.deepcopy(package['initial_world'])
     state['battle']['items'].update(BattleRulesCompiler.item_inventory()['initial_world']['battle']['items'])
+    navigation=BattleRulesCompiler.target_navigation();package['catalog'].extend(navigation['catalog']);state['battle'].update(navigation['initial_world']['battle'])
     state['battle']['items']['inventory'].update(requested=1,completed=1,count=46,order=list(range(1,47))+[0,0])
     state['battle']['items']['menu'].update(enabled=True,stage='list',actor=0)
     state['battle'].update(phase='player',active_slot=0,controls=dict(enabled=True,menu_enabled=True,ready=False,menu=4))
     state['input']=dict(buttons=0,pressed=0,serial=0);state['battle_slots']=combat_world()['battle_slots']
     actions=dict(package['actions']);actions['input.buttons']=program['actions']['input.buttons']
-    cases=[]
+    cases=[];directions=struct.unpack_from('<4I',overlay,0x8007032c-0x8006faf0)
     for cursor in range(16):
         for scroll in range(17):
-            for button,entry in ((0x2000,0x8008c154),(0x4000,0x8008c194),(0x8000,0x8008c1d4),(0x1000,0x8008c214)):
+            for button,entry in zip((0x2000,0x4000,0x8000,0x1000),directions):
                 cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay);cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.emu_stop(),begin=0x8008c2f4,end=0x8008c2f8)
                 cpu.mem_write(0xd39d4,b'\x00')
                 for register,value in ((UC_MIPS_REG_S2,scroll),(UC_MIPS_REG_S3,cursor),(UC_MIPS_REG_S6,2),(UC_MIPS_REG_S7,2)):cpu.reg_write(register,value)
@@ -58,6 +59,17 @@ def main():
     cases.append(dict(name='no_target_reopens_list_without_spending_turn',catalog_id='selection',world=unavailable,action='input.buttons',facts=dict(buttons=0x20),expected=[dict(path=['battle','items','menu','stage'],value='list'),dict(path=['battle','items','menu','target_ready'],value=False),dict(path=['battle','items','menu','cursor'],value=0),dict(path=['battle','controls','ready'],value=False),dict(path=['battle','ability_targeting','completed'],value=1)]))
     living=copy.deepcopy(state);living['battle']['items']['menu']['cursor']=9
     cases.append(dict(name='revive_living_candidates_reopen_list',catalog_id='selection',world=living,action='input.buttons',facts=dict(buttons=0x20),expected=[dict(path=['battle','items','menu','stage'],value='list'),dict(path=['battle','items','menu','target_ready'],value=False),dict(path=['battle','items','menu','cursor'],value=9),dict(path=['battle','ability_targeting','candidate_count'],value=3),dict(path=['battle','ability_targeting','count'],value=0),dict(path=['battle','controls','ready'],value=False)]))
+    for button in (0x80,0x10):
+        cases.append(dict(name=f'inner_list_ignores_attack_button.{button}',catalog_id='selection',world=copy.deepcopy(state),action='input.buttons',facts=dict(buttons=button),expected=[dict(path=['battle','items','menu','stage'],value='list'),dict(path=['battle','ability_targeting','requested'],value=0)]))
+    held_confirm=copy.deepcopy(state)
+    cases.append(dict(name='list_confirm_is_not_buffered_into_target_confirmation',catalog_id='selection',world=held_confirm,action='input.buttons',facts=dict(buttons=0x20),dispatches=[dict(action='input.buttons',facts=dict(buttons=0x20))],expected=[dict(path=['battle','items','menu','stage'],value='targeting'),dict(path=['battle','items','menu','commit_requested'],value=0),dict(path=['battle','items','menu','target_ready'],value=True)]))
+    positions={str(i):dict(x=i*10,y=0,z=i*10) for i in range(11)};positions.update({'0':dict(x=0,y=0,z=0),'1':dict(x=1,y=0,z=0),'2':dict(x=0,y=0,z=1)})
+    moved=copy.deepcopy(state);moved['battle_positions']=positions
+    cases.append(dict(name='move_target_then_confirm_one_recipient',catalog_id='selection',world=moved,action='input.buttons',facts=dict(buttons=0x20),dispatches=[dict(action='input.buttons',facts=dict(buttons=button)) for button in (0,0x2000,0,0x20)],expected=[dict(path=['battle','items','menu','stage'],value='committed'),dict(path=['battle','items','menu','target'],value=1),dict(path=['battle','items','menu','committed_mask'],value=2),dict(path=['battle','items','menu','commit_requested'],value=1),dict(path=['battle','target_navigation','completed'],value=1),dict(path=['battle','controls','ready'],value=False),dict(path=['battle','phase'],value='player')]))
+    group=copy.deepcopy(state);group['battle']['items']['menu']['cursor']=4
+    cases.append(dict(name='confirm_group_recipient_mask',catalog_id='selection',world=group,action='input.buttons',facts=dict(buttons=0x20),dispatches=[dict(action='input.buttons',facts=dict(buttons=0)),dict(action='input.buttons',facts=dict(buttons=0x20)),dict(action='input.buttons',facts=dict(buttons=0x20))],expected=[dict(path=['battle','items','menu','stage'],value='committed'),dict(path=['battle','items','menu','committed_mask'],value=7),dict(path=['battle','items','menu','commit_requested'],value=1),dict(path=['battle','controls','ready'],value=False)]))
+    for button in (0x80,0x10):
+        cases.append(dict(name=f'inner_target_ignores_attack_button.{button}',catalog_id='selection',world=copy.deepcopy(state),action='input.buttons',facts=dict(buttons=0x20),dispatches=[dict(action='input.buttons',facts=dict(buttons=0)),dict(action='input.buttons',facts=dict(buttons=button))],expected=[dict(path=['battle','items','menu','stage'],value='targeting'),dict(path=['battle','items','menu','commit_requested'],value=0)]))
     for disabled in (False,True):
         world=copy.deepcopy(state);world['battle']['controls']['ready']=True;world['battle']['items']['menu']['stage']='idle'
         if disabled:world['battle_slots']['0']['commands_enabled']=0x20
