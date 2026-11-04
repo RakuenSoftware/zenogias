@@ -9,9 +9,26 @@ import unittest
 from unittest.mock import patch
 from PIL import Image
 from asset_pipeline.battle_assets import BattleAssetImporter
+from asset_pipeline.text import DialogueFontImporter
 
 
 class BattleInterfaceTests(unittest.TestCase):
+    def test_installed_label_preserves_font_ink_outline_advance_and_source_limit(self):
+        raw=struct.pack('<7H11H',16,14,14,0,1,0,16,0x80,*([0]*10))
+        disc=SimpleNamespace(dirs={1:0},file=lambda index:raw)
+        with tempfile.TemporaryDirectory() as directory,patch('asset_pipeline.xenogears_disc.unpack',side_effect=lambda data:data):
+            document=DialogueFontImporter.export(disc,directory,labels={'single':bytes([16]),'long':bytes([16])*29,'empty':b''})
+            self.assertEqual(document['labels']['single']['width'],8)
+            self.assertEqual(document['labels']['long']['width'],224)
+            self.assertNotIn('empty',document['labels'])
+            with Image.open(Path(directory)/document['labels']['single']['file']) as image:
+                self.assertEqual(image.size,(8,13))
+                self.assertEqual(image.getpixel((1,1)),(238,238,238,255))
+                self.assertEqual(image.getpixel((0,0)),(49,33,132,255))
+                self.assertEqual(image.getpixel((3,0)),(0,0,0,0))
+            with self.assertRaisesRegex(ValueError,'Untranslated control'):
+                DialogueFontImporter.export(disc,directory,labels={'control':bytes([15,0,1])})
+
     def test_original_quads_keep_offsets_flips_and_cropped_palette_pixels(self):
         font=struct.pack('<IH2H6h7H2B',1,6,1,0,2,52,2,1,-3,4,4,0,0,128,498,960,52,1,0)
         palette=bytearray(32);struct.pack_into('<2H',palette,2,31,31<<5)

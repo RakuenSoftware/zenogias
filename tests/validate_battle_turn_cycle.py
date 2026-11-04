@@ -168,6 +168,15 @@ def main():
         ('explicit_post_player_program_completes_sequence',last+[dict(action='test.tick',facts=dict(actor_tick=4))],[dict(path=own+['completed'],value=3),dict(path=own+['sequence_completed'],value=2)],0),
     ):
         cases.append(dict(name=name,catalog_id='sequence',action='test.start',actions=queue_actions,world=copy.deepcopy(queue_world),dispatches=dispatches,ticks=hold,expected=expected,configuration=dict(transition_budget=4096)))
+    named_world=copy.deepcopy(queue_world)
+    named_world['battle_ai'].update(plan_length=3,plan={'0':dict(kind='show_name',name=10),'1':dict(kind='hide_name',name=0),'2':dict(kind='attack',damage_record=1,animation=30,target_mask=1)})
+    for name,dispatches,expected in (
+        ('name_show_waits_for_source_update',[dict(action='test.calculate')],[dict(path=own+['requested'],value=1),dict(path=own+['completed'],value=0),dict(path=own+['name_next'],value=2),dict(path=own+['name_slot'],value=1)]),
+        ('name_hide_waits_for_source_update',[dict(action='test.calculate'),dict(action='test.tick',facts=dict(actor_tick=1))],[dict(path=own+['requested'],value=2),dict(path=own+['completed'],value=1),dict(path=own+['name_slot'],value=1)]),
+        ('name_operations_reach_following_attack',[dict(action='test.calculate'),dict(action='test.tick',facts=dict(actor_tick=1)),dict(action='test.tick',facts=dict(actor_tick=2))],[dict(path=own+['requested'],value=3),dict(path=own+['completed'],value=2),dict(path=own+['action','kind'],value='attack')]),
+        ('name_slots_retire_with_turn',[dict(action='test.calculate'),dict(action='test.tick',facts=dict(actor_tick=1)),dict(action='test.tick',facts=dict(actor_tick=2)),dict(action='test.played')],[dict(path=own+['sequence_completed'],value=1),dict(path=own+['name_next'],value=1)]),
+    ):
+        cases.append(dict(name=name,catalog_id='sequence',action='test.start',actions=queue_actions,world=copy.deepcopy(named_world),dispatches=dispatches,expected=expected,configuration=dict(transition_budget=4096)))
     # Queue preparation is compared to the bounded retail arithmetic handlers,
     # including changed HP seen by later attacks and per-target RNG order.
     templates=[]

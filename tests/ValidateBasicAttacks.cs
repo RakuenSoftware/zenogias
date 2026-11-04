@@ -102,7 +102,7 @@ public partial class ValidateBasicAttacks : Node
                     using var home = preparedWorld["battle_slots"].AsGodotDictionary()[attacker].AsGodotDictionary()["home"].AsGodotDictionary(); returnHome = new(home["x"].AsSingle(), home["z"].AsSingle());
                     if (routePoints.Count == 0) throw new InvalidOperationException("Cross-row fixture did not select an original intermediate route.");
                 }
-                bool ended = false, sawLiveExtent = false; int peak = 0, nextCost = 0; var capturedAttacks = new System.Collections.Generic.HashSet<int>();
+                bool ended = false, sawLiveExtent = false, sawAttackName = false; int peak = 0, nextCost = 0; var capturedAttacks = new System.Collections.Generic.HashSet<int>();
                 for (int tick = 0; tick < 1200; tick++)
                 {
                     if (commit && nextCost < test["costs"].AsGodotArray().Count)
@@ -143,6 +143,7 @@ public partial class ValidateBasicAttacks : Node
                         }
                     }
                     loop._PhysicsProcess(1d / 60); frames++; if (loop.Failure != "") throw new InvalidOperationException(test["action"] + ": " + loop.Failure);
+                    if (view.Field.ScreenQuads.ContainsKey("battle.attack_name.1")) sawAttackName = true;
                     if (routePoints.Count > 0) { var position = view.Field.Actors[attacker].Position; for (int index = 0; index < routePoints.Count; index++) if (new Vector2(position.X, position.Z).DistanceTo(routePoints[index]) < .12f) seenRoutePoints.Add(index); }
                     using var worldValue = loop.State["world"]; using var world = worldValue.AsGodotDictionary(); using var effectsValue = world["battle_effects"]; using var effects = effectsValue.AsGodotDictionary(); int active = world["presentation"].AsGodotDictionary()["effects_active"].AsInt32(); peak = Math.Max(peak, active);
                     using var root = effects[rootName].AsGodotDictionary(); bool free = true; using var pools = effects[fixture["effect_state"].AsString()].AsGodotDictionary(); foreach (var pool in pools.Values) { using var group = pool.AsGodotDictionary(); if (group["owner"].AsString() != "" || group["active"].AsInt32() != 0) free = false; }
@@ -194,6 +195,7 @@ public partial class ValidateBasicAttacks : Node
                             if (stats[actor.Key].AsGodotDictionary()[stat.Key].AsInt32() != stat.Value.AsInt32()) throw new InvalidOperationException("Prepared attack applied HP/EP/status a second time: " + actor.Key + "/" + stat.Key);
                     preparedAfter.Dispose();
                 }
+                if (test.ContainsKey("name") && (!sawAttackName || view.Field.ScreenQuads.ContainsKey("battle.attack_name.1"))) throw new InvalidOperationException("Queued enemy name was never displayed or survived turn cleanup.");
                 if (fixture.GetValueOrDefault("live_extents", false).AsBool() && !sawLiveExtent) throw new InvalidOperationException("Installed frame metrics were never published.");
                 if (!ended || peak == 0) throw new InvalidOperationException("Basic attack did not retire its source tasks: " + test["action"]);
                 if (view.Field.MotionBarriers.Count != 0 || view.Field.DistanceBarriers.Count != 0) throw new InvalidOperationException("Attack left a stale motion or approach barrier: " + test["action"] + " motion=" + string.Join(",", view.Field.MotionBarriers.Keys) + " distance=" + string.Join(",", view.Field.DistanceBarriers.Keys));

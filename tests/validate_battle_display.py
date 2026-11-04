@@ -32,7 +32,10 @@ def main():
         folder=Path(temporary)
         with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
             overlay=unpack(disc.file(disc.dirs[1]+14));font=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[0])
-            importer=BattleAssetImporter(disc,15,0);document=importer.export(folder);assets=importer.install_interface(folder)
+            importer=BattleAssetImporter(disc,15,0);document=importer.export(folder);assets=importer.install_interface(folder,include_names=True)
+            label_font=unpack(disc.file(disc.dirs[1]+4))
+            name_source=disc.file(disc.dirs[13]+importer.configuration[0]*2)
+            name_bundle=name_source[struct.unpack_from('<H',name_source,0x30)[0]:]
             assets.update(importer.install_party_sprites(folder,[0],(0,1)))
             assets.update(importer.install_enemy_sprites(folder,(0,1)))
         # Loaded battles switch from the boot origin to the draw context's
@@ -41,7 +44,35 @@ def main():
         cpu.hook_add(UC_HOOK_CODE,lambda machine,address,size,data:(projection.append([machine.reg_read(UC_MIPS_REG_A0),machine.reg_read(UC_MIPS_REG_A1)]),machine.emu_stop()),begin=0x8004a12c,end=0x8004a12c)
         cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(0x800b8284,0x801ff000,count=128)
         assert projection==[[160,164]],projection
-        interface=json.loads((folder/assets['battle.interface']['file']).read_text());menus=interface['menus']
+        interface_key=f'battle.interface.{importer.configuration[0]}'
+        interface=json.loads((folder/assets[interface_key]['file']).read_text());menus=interface['menus']
+        # Execute the original glyph rasterizer, not a second Python font
+        # renderer, for every installed encounter label and both packed lines.
+        from PIL import Image
+        name_cases=[]
+        palette=((0,0,0,0),(238,238,238,255),(49,33,132,255),(238,238,238,255))
+        for identifier,label in interface['names'].items():
+            offset=struct.unpack_from('<H',name_bundle,4+int(identifier)*2)[0]
+            encoded=name_bundle[offset:name_bundle.index(0,offset)]
+            for odd in (0,1):
+                cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
+                load,size=struct.unpack_from('<2I',executable,24);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cpu.mem_write(0x100000,label_font)
+                cpu.mem_write(0x59364,struct.pack('<I',16));cpu.mem_write(0x5935c,struct.pack('<I',0x8010000e));cpu.mem_write(0x1fe010,struct.pack('<I',odd));width=0
+                for code in encoded:
+                    advance=8 if code-16<struct.unpack_from('<H',label_font,8)[0] else 12
+                    if width+advance>228:break
+                    for register,value in ((UC_MIPS_REG_A0,0),(UC_MIPS_REG_A1,code),(UC_MIPS_REG_A2,0x80110000+width//4*2),(UC_MIPS_REG_A3,60),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):cpu.reg_write(register,value)
+                    cpu.emu_start(0x80034ffc,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+                    width+=advance
+                assert label['size']==[width,13]
+                raster=cpu.mem_read(0x110000,60*2*13)
+                with Image.open(folder/assets[label['texture']]['file']) as image:
+                    for y in range(13):
+                        for x in range(width):
+                            word=struct.unpack_from('<H',raster,y*120+x//4*2)[0];color=(word>>(x%4*4+odd*2))&3
+                            assert image.getpixel((x,y))==palette[color],(identifier,odd,x,y)
+            name_cases.append(dict(name=int(identifier),size=label['size']))
+        print(f'XENO_RETAIL_ENCOUNTER_NAMES_PASS labels={len(name_cases)} packed_lines=2 original_rasterizer=1 original_advances=1 outline=1')
         assert len(menus['states'])==26 and len(menus['layouts'])==19 and len(menus['command_loadouts'])==16
         assert menus['states'][1]==dict(batches=[0,255],layouts=[0,255])
         assert menus['layouts']['0'][0]==dict(glyph=0x4000,position=[128,72],flags=0x2009)
@@ -76,7 +107,7 @@ def main():
                             rectangles.append(dict(offset=[x+quad['offset'][0],y+quad['offset'][1]],size=quad['size'],brightness=color[0]/128))
                     menu_cases.append(dict(menu=menu_id,mapping=mapping,disabled=disabled,rectangles=list(reversed(rectangles))))
         print('XENO_RETAIL_BATTLE_MENU_LAYOUT_PASS cases=156 original_selector=1 command_masks=1 source_shading=1')
-        document['interface']='battle.interface';document['combatants']=[]
+        document['interface']=interface_key;document['combatants']=[]
         document['characters']=[dict(id=0,asset='battle-fei',position=document['party_slots'][0]['position'])]+document['enemy_characters']
         # Formation tables omit Y; the original arena collision supplies it.
         mesh=document['walkmeshes'][0]
@@ -168,7 +199,7 @@ def main():
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(gate_path)],capture_output=True,text=True,timeout=60)
         assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
         print('XENO_RETAIL_DAMAGE_DISPLAY_DISPATCH_PASS cases=9 source_consumption=1 missing_sprites=1 special_hit_order=1')
-        fixture=folder/'program.json';fixture.write_text(json.dumps(dict(catalog=package['catalog'],cases=cases,menu_cases=menu_cases,assets=str(assets_path),projection=projection[0])))
+        fixture=folder/'program.json';fixture.write_text(json.dumps(dict(catalog=package['catalog'],cases=cases,menu_cases=menu_cases,assets=str(assets_path),projection=projection[0],name_cases=name_cases)))
         command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
         if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
         command+=['res://tests/validate_battle_display.tscn','--','--program='+str(fixture)]

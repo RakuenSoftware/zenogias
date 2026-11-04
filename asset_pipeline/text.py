@@ -46,7 +46,7 @@ def messages(bundle):
 class DialogueFontImporter:
     """Original 16x11 boot glyphs as a native bitmap-font atlas."""
     @staticmethod
-    def export(disc, destination):
+    def export(disc, destination, *, labels=None):
         import hashlib
         import json
         from pathlib import Path
@@ -76,6 +76,39 @@ class DialogueFontImporter:
         destination.mkdir(parents=True,exist_ok=True)
         atlas.save(destination/'dialogue-font.png')
         document = dict(schema=1,size=11,ascent=11,descent=1,glyphs=glyphs,texture='graphics/dialogue.font',source_sha256=hashlib.sha256(raw).hexdigest())
+        if labels is not None:
+            # renderString's one-line buffer is 57 four-pixel cells. The
+            # original rasterizer ORs a one-pixel outline around each ink bit;
+            # index1/3 are the light font color, index2 is the blue outline.
+            # Keep the padded 13-row texture and source advances, including
+            # clearing the next scanline before compositing each glyph.
+            document['labels'] = {}
+            colors = ((0,0,0,0),(238,238,238,255),(49,33,132,255),(238,238,238,255))
+            for identifier, encoded in labels.items():
+                pixels = [[0]*240 for _ in range(13)]; cursor = 0
+                for code in encoded:
+                    if not base <= code <= highest:raise ValueError('Untranslated control or extended character in battle label.')
+                    advance = 8 if code-base < narrow else 12
+                    if cursor+advance > 228:break
+                    for y in (0,1):
+                        for x in range(12):pixels[y][cursor+x] = 0
+                    for row in range(11):
+                        for x in range(12):pixels[row+2][cursor+x] = 0
+                        bits = struct.unpack_from('<H',raw,offset+(code-base)*22+row*2)[0]
+                        for column in range(12):
+                            if not bits & (1 << (7-column if column<8 else 23-column)):continue
+                            # The packed source expands one font bit into a
+                            # 3x3 outline, with the central pixel as ink.
+                            for dy in range(3):
+                                for dx in range(3):
+                                    x = cursor+column+dx
+                                    if x < cursor+12:pixels[row+dy][x] |= 1 if dx==dy==1 else 2
+                    cursor += advance
+                if cursor == 0:continue
+                image = Image.new('RGBA',(cursor,13))
+                image.putdata([colors[pixels[y][x]] for y in range(13) for x in range(cursor)])
+                filename = 'dialogue-label-'+str(identifier)+'.png'; image.save(destination/filename)
+                document['labels'][str(identifier)] = dict(file=filename,width=cursor,height=13)
         (destination/'dialogue-font.json').write_text(json.dumps(document,separators=(',',':'))+'\n')
         return document
 

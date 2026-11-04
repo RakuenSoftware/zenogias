@@ -23,13 +23,13 @@ from asset_pipeline.xenogears_disc import XenogearsDisc
 def main():
     root=Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix='xeno-basic-attacks-') as temporary,XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
-        menu='--menu' in sys.argv;controls='--controls' in sys.argv
+        names='--names' in sys.argv;menu='--menu' in sys.argv;controls='--controls' in sys.argv
         if menu:assert controls,'--menu requires --controls.'
         commit='--commit' in sys.argv;prepared='--prepared' in sys.argv;choreography='--choreography' in sys.argv;clips={};movements={}
         movement_mode='--movement' in sys.argv;enemy_alt='--enemy-alt' in sys.argv;enemy_mode='--enemy' in sys.argv or enemy_alt
         folder=Path(temporary);arena=BattleAssetImporter(disc,15,3 if enemy_mode and not enemy_alt else 0);document=arena.export(folder)
         effects=BattleEffectCompiler(disc,{str(slot):(dict(extent_path=['battle_slots',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) if '--live-extents' in sys.argv else dict(height=2)) for slot in (0,1,3)},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
-        assets=arena.install_enemy_sprites(folder,(0,1),effects=effects);assets.update(arena.install_party_sprites(folder,[0,2],(0,1),effects=effects,battle_attack_voice_enabled=(True if '--voices' in sys.argv else False) if enemy_mode else None));assets.update(arena.install_interface(folder))
+        assets=arena.install_enemy_sprites(folder,(0,1),effects=effects);assets.update(arena.install_party_sprites(folder,[0,2],(0,1),effects=effects,battle_attack_voice_enabled=(True if '--voices' in sys.argv else False) if enemy_mode else None));assets.update(arena.install_interface(folder,include_names=names))
         reactions={} if movement_mode else {(str(actor),animation):effects.on_foot_action(bank,actor,origin,animation,0,reaction=True) for bank,actor,origin in ([('party.base.0',0,3),('party.base.2',1,3)] if enemy_mode else [('enemy.1.1',3,0)]) for animation in ((10,12,15) if enemy_mode else (8,9,10,12))}
         if not movement_mode:
             # A normal encounter library contains travel poses alongside its
@@ -80,7 +80,7 @@ def main():
         effects.link_timelines();assets.update(effects.install(folder))
         assert enemy_mode or movement_mode or len(effects.actors)<source_actors//4,(len(effects.actors),source_actors)
         for actor in effects.actors:assert 'character.'+actor['effect_asset'] in assets
-        document.update(presentation_hz=60,combatants=[],interface='battle.interface',effect_actors=effects.actors)
+        document.update(presentation_hz=60,combatants=[],interface='battle.interface'+('.'+str(arena.configuration[0]) if names else ''),effect_actors=effects.actors)
         document['characters']=[dict(id=slot,asset=asset,position=document['party_slots'][slot]['position']) for slot,asset in ((0,'battle-fei'),(1,'battle-citan'))]+document['enemy_characters']
         document['objects'].extend(dict(id=item['id'],model=-1,sprite=True,position=item['position']) for item in document['characters']);document['objects'].extend(effects.actors)
         for filename in document['textures'].values():assets[filename]=dict(file=filename)
@@ -143,6 +143,10 @@ def main():
                 plan=[]
                 if choreography:plan.append(dict(kind='approach',target_mask=1<<target,delay=0))
                 if choreography and not enemy_mode:plan.append(dict(kind='relocate',target_mask=1<<target,delay=0))
+                if names:
+                    assert enemy_mode and prepared
+                    plan.append(dict(kind='show_name',name=11 if enemy_alt else 10))
+                    case['name']=11 if enemy_alt else 10
                 plan.extend(dict(kind='attack',damage_record=record,animation=animation,target_mask=1<<target) for _ in range(2))
                 plan={str(index):action for index,action in enumerate(plan)}
                 if enemy_mode:changes += [dict(op='set',path=['battle_ai','ready_slot'],value=actor),dict(op='set',path=['battle_ai','ready_program'],value='turn'),dict(op='set',path=['battle_ai','plan'],value=plan),dict(op='set',path=['battle_ai','plan_length'],value=len(plan))]

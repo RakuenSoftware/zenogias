@@ -312,7 +312,7 @@ class BattleRulesCompiler:
                 'next':dict(transitions=[dict(automatic=True,when=dict(path=own+['index'],op='gte',value_path=own+['length']),to='program_end'),dict(automatic=True,effects=[dict(op='copy',path=own+['action'],value_path=own+['actions'],index_path=own+['index']),dict(op='add',path=own+['requested'],value=1)],to='played')]),
                 'played':dict(transitions=[dict(automatic=True,when=dict(path=own+['completed'],value_path=own+['requested']),effects=[dict(op='add',path=own+['index'],value=1)],to='next')]),
             }
-            nodes['program_end']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=own+['sequence_completed'],value_path=own+['running'])],end='complete')])
+            nodes['program_end']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=own+['sequence_completed'],value_path=own+['running']),dict(op='set',path=own+['name_next'],value=1)],commands=[dict(type='screen.quads.close',args=dict(key=f'battle.attack_name.{index}')) for index in range(1,9)],end='complete')])
             ready=[dict(path=own+['expected_actor'],value=str(slot)),dict(path=own+['sequence_requested'],op='gt',value_path=own+['running'])]
             if slot>=3:ready += [dict(path=['battle_ai','ready_slot'],value=slot),dict(path=['battle_ai','ready_program'],value_path=own+['expected_program'])]
             catalog.append(dict(id=f'battle.{"player_action" if slot<3 else "enemy_turn"}.{slot}',auto_start=True,repeatable=True,journal_transitions=False,entry='plan',when={'all':ready},enter=[dict(op='copy',path=own+['running'],value_path=own+['sequence_requested']),dict(op='set',path=own+['actor'],value=str(slot)),dict(op='copy',path=own+['program'],value_path=own+['expected_program'])],nodes=nodes))
@@ -323,8 +323,20 @@ class BattleRulesCompiler:
             'arm':dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=own+['deadline'],value_path=['presentation','actor_tick']),dict(op='math',path=own+['deadline'],operator='add',value_path=own+['action','delay'],bits=32,signed=True),dict(op='math',path=own+['deadline'],operator='add',value=1,bits=32,signed=True)],to='wait')]),
             'wait':dict(transitions=[dict(automatic=True,when=dict(path=['presentation','actor_tick'],op='gte',value_path=own+['deadline']),effects=[dict(op='copy',path=own+['completed'],value_path=own+['requested'])],end='complete')]),
         }))
+        # Name entries are queued playback operations, not AI decisions. The
+        # source keeps displayed slots until explicit hide/turn cleanup and
+        # advances to the next queued operation on the following actor update.
+        for kind in ('show_name','hide_name'):
+            nodes={
+                'show':dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=own+['deadline'],value_path=['presentation','actor_tick']),dict(op='add',path=own+['deadline'],value=1)]+([dict(op='copy',path=own+['name_slot'],value_path=own+['name_next']),dict(op='add',path=own+['name_next'],value=1)] if kind=='show_name' else [dict(op='copy',path=own+['name_slot'],value_path=own+['name_next'],offset=-1)]),to='present')]),
+                'present':dict(transitions=[dict(automatic=True,when={'all':[dict(path=own+['name_slot'],op='gte',value=1),dict(path=own+['name_slot'],op='lte',value=8)]},commands=[dict(type='battle.attack_name',args=dict(visible=kind=='show_name'),args_from=dict(slot=own+['name_slot'],name=own+['action','name']))],to='wait'),dict(automatic=True,to='wait')]),
+                'wait':dict(transitions=[dict(automatic=True,when=dict(path=['presentation','actor_tick'],op='gte',value_path=own+['deadline']),effects=[dict(op='copy',path=own+['completed'],value_path=own+['requested'])],end='complete')]),
+            }
+            nodes['show']['transitions'][0]['when']=dict(path=own+['name_next'],op='lte' if kind=='show_name' else 'gt',value=8 if kind=='show_name' else 1)
+            nodes['show']['transitions'].append(dict(automatic=True,effects=[dict(op='copy',path=own+['completed'],value_path=own+['requested'])],end='absent'))
+            catalog.append(dict(id='battle.queue_'+kind,auto_start=True,repeatable=True,journal_transitions=False,entry='show',when={'all':[dict(path=own+['requested'],op='gt',value_path=own+['completed']),dict(path=own+['action','kind'],value=kind)]},nodes=nodes))
         catalog.append(dict(id='battle.queue_relocate',auto_start=True,repeatable=True,journal_transitions=False,entry='done',when={'all':[dict(path=own+['requested'],op='gt',value_path=own+['completed']),dict(path=own+['action','kind'],value='relocate')]},nodes={'done':dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=own+['completed'],value_path=own+['requested'])],end='complete')])}))
-        return dict(catalog=catalog,initial_world=dict(battle=dict(player_plan=dict(actions={},length=0),action_queue=dict(running=0,sequence_requested=0,sequence_completed=0,expected_actor='',expected_program='',actor='',program='',actions={},length=0,index=0,action={},plan_requested=0,plan_completed=0,requested=0,completed=0,deadline=0))))
+        return dict(catalog=catalog,initial_world=dict(battle=dict(player_plan=dict(actions={},length=0),action_queue=dict(running=0,sequence_requested=0,sequence_completed=0,expected_actor='',expected_program='',actor='',program='',actions={},length=0,index=0,action={},plan_requested=0,plan_completed=0,requested=0,completed=0,deadline=0,name_next=1,name_slot=0))))
 
     @staticmethod
     def action_plan_calculation(catalog,slots,party_slots):

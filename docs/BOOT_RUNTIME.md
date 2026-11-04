@@ -1259,3 +1259,30 @@ rather than retaining the boot origin `(160,180)`. A bounded call to retail
 point matches that origin within .001 source pixel. The formatter/menu
 regression checks pass with this correction. The shared actor-fitting camera now handles native menu entry; other source
 camera contexts and cinematic transitions remain pending.
+
+
+Enemy playback now lowers `show_name`/`hide_name` queue entries into native
+flows, retaining their actor-update boundary and clearing displayed slots when
+the sequence retires. `BattleAssetImporter.install_interface(include_names=True)`
+installs an encounter-set-specific interface (`battle.interface.<set>`) and
+local name strips; consumers bind that key in the battle document. The existing
+font importer owns the original 13-row raster, source advances and outline.
+The owned-disc display check compares all 15 mountain labels, on both packed
+text lines, pixel for pixel with retail glyph rasterizer `80034ffc`, and checks
+their native canvas position and explicit removal. The surrounding source name
+window/border and the enemy-name heading are still pending. These leaves do
+not enable campaign encounters by themselves.
+
+Use `tests/validate_basic_attacks.py disc1.bin --enemy --prepared --choreography
+--names --limit=1` (or `--enemy-alt`) to exercise a named enemy attack through
+preparation, native movement, sprite playback and sequence cleanup. Rendering
+checks require the isolated display described above. The turn-cycle suite also
+checks show/hide ownership and progression into the following attack.
+
+The shared engine batches ordered dormant lifecycle predicates through its
+native rules owner. The controlled dormant-catalog benchmark improves scan
+time, but full battle timings vary and heavy effect allocation remains
+unresolved. Do not use that optimization as evidence that battle performance
+is finished. The display regression has also hit an intermittent native crash
+on the .NET finalizer thread; the captured core's original fault is in Godot,
+with a secondary JIT fault while handling it. The cause remains under investigation.

@@ -59,6 +59,17 @@ public partial class ValidateBattleDisplay : Node
                         }
                     }
                     view.Field.PresentCommand(new() { ["type"] = "screen.quads.close", ["args"] = new GDictionary { ["key"] = "test.menu" } });
+                    foreach (var nameValue in fixture["name_cases"].AsGodotArray())
+                    {
+                        using var name = nameValue.AsGodotDictionary(); using var size = name["size"].AsGodotArray();
+                        var status = view.PresentCommand(new() { ["type"] = "battle.attack_name", ["args"] = new GDictionary { ["slot"] = 1, ["name"] = name["name"] } });
+                        if (status != Error.Ok) throw new InvalidOperationException($"Encounter name {name["name"]} failed: {status}.");
+                        view.Field._Process(0); var control = (Control)view.Field.ScreenQuads["battle.attack_name.1"]["control"].AsGodotObject();
+                        if (!control.Visible || control.Position != new Vector2(154 - size[0].AsInt32() / 2, 202) || control.GetChildCount() != 1 || control.GetChild<TextureRect>(0).Size != new Vector2(size[0].AsSingle(), 13)) throw new InvalidOperationException("Encounter name lost its source screen coordinates or raster size.");
+                        status = view.PresentCommand(new() { ["type"] = "battle.attack_name", ["args"] = new GDictionary { ["slot"] = 1, ["name"] = name["name"], ["visible"] = false } });
+                        if (status != Error.Ok || view.Field.ScreenQuads.ContainsKey("battle.attack_name.1")) throw new InvalidOperationException("Encounter name did not close.");
+                    }
+                    GD.Print($"XENO_ENCOUNTER_NAME_PRESENTATION_PASS labels={fixture["name_cases"].AsGodotArray().Count} original_rasters=1 source_position=1 explicit_hide=1 shared_canvas=1");
                     GD.Print("XENO_BATTLE_MENU_PRESENTATION_PASS cases=156 original_glyphs=1 original_layouts=1 dynamic_commands=1 disabled_tints=1 shared_canvas=1");
                 }
                 var samples = test["samples"].AsGodotArray();

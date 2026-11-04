@@ -96,6 +96,7 @@ public partial class FieldView : Node3D, IScenePresentation
         using var argumentsValue = command["args"]; using var args = argumentsValue.AsGodotDictionary(); string actor = args.GetValueOrDefault("actor", "").AsString(), type = command["type"].AsString();
         switch (type)
         {
+            case "battle.attack_name":
             case "battle.menu":
             case "battle.damage_display":
             {
@@ -103,6 +104,28 @@ public partial class FieldView : Node3D, IScenePresentation
                 {
                     string key = Document.GetValueOrDefault("interface", "battle.interface").AsString(), path = _assets.ResolvedAssets.GetValueOrDefault(key, "").AsString(); if (path == "") return Error.FileMissingDependencies;
                     var parsed = Json.ParseString(FileAccess.GetFileAsString(path)); if (parsed.VariantType != Variant.Type.Dictionary || parsed.AsGodotDictionary().GetValueOrDefault("glyphs").VariantType != Variant.Type.Dictionary) return Error.FileCorrupt; _battleInterface = parsed.AsGodotDictionary();
+                }
+                if (type == "battle.attack_name")
+                {
+                    foreach (string name in new[] { "slot", "name" })
+                    {
+                        var value = args.GetValueOrDefault(name); if (value.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(value.AsDouble()) || value.AsDouble() != Math.Truncate(value.AsDouble())) return Error.InvalidData;
+                    }
+                    if (args["slot"].AsDouble() < 1 || args["slot"].AsDouble() > 8 || args["name"].AsDouble() < 0 || args["name"].AsDouble() > 255) return Error.InvalidData;
+                    int slot = args["slot"].AsInt32();
+                    string key = "battle.attack_name." + slot;
+                    if (args.GetValueOrDefault("visible", true).VariantType != Variant.Type.Bool) return Error.InvalidData;
+                    if (!args.GetValueOrDefault("visible", true).AsBool()) return Field.PresentCommand(new() { ["type"] = "screen.quads.close", ["args"] = new GDictionary { ["key"] = key } });
+                    using var names = _battleInterface.GetValueOrDefault("names", new GDictionary()).AsGodotDictionary(); string identifier = args["name"].AsInt32().ToString(CultureInfo.InvariantCulture);
+                    if (!names.ContainsKey(identifier)) return Error.FileMissingDependencies;
+                    using var label = names[identifier].AsGodotDictionary(); string textureKey = label["texture"].AsString();
+                    if (!_battleInterfaceImages.TryGetValue(textureKey, out var texture))
+                    {
+                        string path = _assets.ResolvedAssets.GetValueOrDefault(textureKey, "").AsString(); if (path == "") return Error.FileMissingDependencies;
+                        using var image = Image.LoadFromFile(path); if (image == null) return Error.FileCorrupt; texture = ImageTexture.CreateFromImage(image); _battleInterfaceImages[textureKey] = texture;
+                    }
+                    using var size = label["size"].AsGodotArray();
+                    return Field.PresentCommand(new() { ["type"] = "screen.quads.show", ["args"] = new GDictionary { ["key"] = key, ["screen_position"] = new GArray { 154 - size[0].AsInt32() / 2, 202 }, ["quads"] = new GArray { new GDictionary { ["texture"] = texture, ["offset"] = new GArray { 0, 0 }, ["size"] = size } } } });
                 }
                 var layout = new List<(int Glyph, int X, int Y, Color Tint)>();
                 bool menu = type == "battle.menu";

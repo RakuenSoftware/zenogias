@@ -203,7 +203,7 @@ class BattleAssetImporter(RigAssetImporter):
             assets['character.'+identifier]['source']=dict(enemy_set=enemy_set,enemy=selected,roster_sha256=hashlib.sha256(data).hexdigest(),default_animation=data[8+selected*12+11],animation_ids=None if animation_ids is None else list(animation_ids))
         return assets
 
-    def install_interface(self,destination):
+    def install_interface(self,destination,*,include_names=False):
         """Install the original battle glyph quads and their exact texture crops.
 
         Glyph IDs include complete words, bars and borders as well as digits.
@@ -265,8 +265,30 @@ class BattleAssetImporter(RigAssetImporter):
             templates.append(template)
         menus=dict(states=[dict(batches=list(overlay[0x800c2f98-base+index*4:0x800c2f98-base+index*4+2]),layouts=list(overlay[0x800c2f98-base+index*4+2:0x800c2f98-base+index*4+4])) for index in range(26)],layouts=layouts,command_loadouts=templates[:16],alternatives=templates[16:])
         document=dict(schema=1,glyphs=glyphs,menus=menus,source=dict(font_sha256=hashlib.sha256(font).hexdigest(),texture_sha256=hashlib.sha256(sprites).hexdigest(),menu_overlay_sha256=digest))
-        raw=(json.dumps(document,separators=(',',':'))+'\n').encode();filename='battle-interface.json';(destination/filename).write_bytes(raw)
-        assets['battle.interface']=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=document['source'])
+        if include_names:
+            from .text import DialogueFontImporter
+            source=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2)
+            start=struct.unpack_from('<H',source,0x30)[0];bundle=source[start:]
+            count=struct.unpack_from('<I',bundle)[0]+1
+            if not 1<=count<=256 or len(bundle)<4+count*2:raise ValueError('Invalid encounter name table.')
+            labels={}
+            for index,offset in enumerate(struct.unpack_from(f'<{count}H',bundle,4)):
+                if not 4+count*2<=offset<len(bundle):raise ValueError('Invalid encounter name offset.')
+                end=bundle.find(b'\0',offset)
+                if end<0:raise ValueError('Unterminated encounter name.')
+                labels[str(index)]=bundle[offset:end]
+            folder=destination/'battle-names'
+            font=DialogueFontImporter.export(self.disc,folder,labels=labels)
+            document['names']={}
+            for identifier,label in font['labels'].items():
+                filename='battle-names/'+label['file'];key=f'graphics/battle.names.{self.configuration[0]}.{identifier}'
+                assets[key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
+                document['names'][identifier]=dict(texture=key,size=[label['width'],label['height']])
+            document['source']['names_sha256']=hashlib.sha256(bundle).hexdigest()
+            document['source']['dialogue_font_sha256']=font['source_sha256']
+        interface='battle.interface'+('.'+str(self.configuration[0]) if include_names else '')
+        raw=(json.dumps(document,separators=(',',':'))+'\n').encode();filename=interface.replace('.','-')+'.json';(destination/filename).write_bytes(raw)
+        assets[interface]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=document['source'])
         return assets
 
     def install(self,destination):
