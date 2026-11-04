@@ -960,6 +960,7 @@ Mountain enemy playback checks use the same on-foot compiler and native runtime:
 
 ```sh
 .venv/bin/python tests/validate_basic_attacks.py /path/to/disc1.bin --enemy
+.venv/bin/python tests/validate_basic_attacks.py /path/to/disc1.bin --enemy-alt --voices
 .venv/bin/python tests/validate_basic_attacks.py /path/to/disc1.bin --enemy-alt
 ```
 
@@ -1004,3 +1005,19 @@ Signed byte deltas saturate through existing integer primitives; intermediate
 unsaturated components are private to that batch. The movement arithmetic check
 includes 42 RGB boundary cases compared with the owned retail handler, and the
 sprite-clock check retains full original particle fade curves and RNG waits.
+
+On-foot attacks, reactions and travel poses keep the logical combatant attached
+to its active playback body. Targeting and later hit attachments therefore read
+the current pose rather than the old formation position. Completion restores
+the original drawing and detaches the logical actor; the playback checks verify
+both live ownership and retirement across player, enemy and movement cases.
+
+Enabled C3/56 character voices use the original common sprite sequence and
+resident-plus-voice sample banks. The native flow preserves the enable gate,
+source-slot seen mask and character9→2,10→6,8→15 remapping. Attack roots clear
+the seen mask for a new action; repeated callbacks within it emit one voice.
+`validate_effect_movement.py --executable=...` compares 72 callback cases with
+the owned implementation. `validate_character_attack_audio.py` now decodes 17
+sounds, including Fei/Citan voices82/84. The enemy playback fixture still strips
+sound presentation; the audio check renders those banks separately through the
+original sound driver. These checks do not establish a complete encounter host.

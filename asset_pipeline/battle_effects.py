@@ -95,13 +95,15 @@ class BattleEffectCompiler:
             if reaction or character not in self.sources or attack not in (3,4) or not isinstance(destination_path,(tuple,list)) or not destination_path:raise ValueError('Unverified on-foot movement program.')
         elif damage_type not in (0,4,5) or (reaction and (character not in self.sources or attack not in (8,9,10,12,15))) or (not reaction and not ((character in (0,2) and 0<=attack<7) or (isinstance(character,str) and character.startswith('enemy.') and character in self.sources and attack in (29,30,31,32)))):raise ValueError('Unverified on-foot sprite program.')
         if self.clock_path is None:raise ValueError('Basic attack playback requires the actor clock.')
+        self.world.setdefault('_voices',dict(enabled=True,seen=0))
         actor,target=str(actor),str(target);bank=character if reaction or isinstance(character,str) else f'character.{character}'
         if bank not in self.sources:
             raw=self.disc.file(self.disc.dirs[45]+(16 if character==0 else 19))
             self.sources[bank]=Rig.parts(raw)[0];self.sprites[bank]=CharacterAssetImporter(raw,motion_hz=60,view_axis='x')
         data=self.sources[bank];header=struct.unpack_from('<H',data,2+attack*2)[0]
         identifier=f'battle.{"movement" if movement else "reaction" if reaction else "playback"}.{actor}.{target}.{attack}.{damage_type}'
-        root=self.controller(identifier,bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(pool_group='reaction.'+actor if reaction else 'movement' if movement else 'attack',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,context=dict(target=target,origin=actor)))
+        root=self.controller(identifier,bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(pool_group='reaction.'+actor if reaction else 'movement' if movement else 'attack',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,context=dict(target=target,origin=actor)))
+        if not reaction and not movement:root['flow']['enter'].append(dict(op='set',path=['battle_effects','_voices','seen'],value=0))
         if reaction:
             group=['battle_effects','_pool','reaction.'+actor]
             self.world.setdefault('_pool',{}).setdefault('reaction.'+actor,{}).setdefault('generation',0)
@@ -113,6 +115,10 @@ class BattleEffectCompiler:
             dict(type='actor.physics',args=dict(actor=root['actor'],ground=True,collision=False)),
             dict(type='sprite.style',args=dict(actor=root['actor'],facing_from_actor=actor,**(dict(facing_from_heading=True) if movement and bank in self.directional_banks else {})),args_from=dict(transform_mirror=['battle_slots',actor,'source_mirror'])),
             dict(type='actor.visible',args=dict(actor=actor,visible=False)),
+            # Keep the logical target at its live pose while the original
+            # drawing is rendered by a pooled playback actor. Subsequent
+            # attacks and hit attachments must not aim at the formation home.
+            dict(type='actor.attach',args=dict(actor=actor,target=root['actor'],follow=True)),
         ]
         root['flow']['end_commands'][:0]=[
             dict(type='actor.attach',args=dict(actor=actor,target=root['actor'],follow=False)),
@@ -657,10 +663,19 @@ class BattleEffectCompiler:
                 gravity=-int(value*2*2)*32/(65536*64)*3600
                 state['gravity']=gravity
                 emit([dict(type='actor.motion',args=dict(actor=actor,acceleration=[0,gravity,0],integration='explicit'))])
-            elif op==0xc3 and data[pc]==0x56 and getattr(self.sprites.get(bank),'battle_attack_voice_enabled',None) is False:
-                # The caller explicitly selected the retail disabled voice
-                # bank path. Enabled/unknown banks remain strict errors.
+            elif op==0xc3 and data[pc]==0x56:
                 pc+=1
+                enabled=getattr(self.sprites.get(bank),'battle_attack_voice_enabled',None)
+                if enabled is False:continue
+                character=context.get('voice_character');slot=context.get('context',{}).get('origin')
+                if enabled is not True or not isinstance(character,int) or not 0<=character<=16 or slot is None or not 0<=int(slot)<11:raise ValueError('Battle attack voice requires an explicitly enabled character and source slot.')
+                character={9:2,10:6,8:15}.get(character,character)
+                number=character+0x52;asset=f'battle.sprite.{number}'
+                self.audio_requests.add(('sprite_sound',number,'sound/'+asset))
+                voices=['battle_effects','_voices'];self.world.setdefault('_voices',dict(enabled=True,seen=0));bit=1<<int(slot)
+                self.dynamic_controllers.add(identifier)
+                key=str(step);emit()
+                nodes[key]['transitions']=[dict(automatic=True,when={'all':[dict(path=voices+['enabled'],value=True),{'not':dict(path=voices+['seen'],op='mask',value=bit)}]},effects=[dict(op='math',path=voices+['seen'],operator='bit_or',value=bit,bits=16,signed=False)],commands=[dict(type='sound.play',args=dict(asset=asset,channel=-1,channels=list(range(7))))],to=str(step)),dict(automatic=True,to=str(step))]
             elif op==0xc3 and data[pc]==0x23:
                 pc+=1
                 emit([dict(type='actor.face_point',args=dict(actor=actor,motion_destination=True))])

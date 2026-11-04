@@ -14,12 +14,12 @@ def main():
     root=Path(__file__).resolve().parents[1]
     requests=[('character_sound',character*256+sound,f'sound/character.{character}.{sound}')
               for character,sounds in ((0,(1,3,10,11,12,13)),(2,(11,12,13,14,15,16,17))) for sound in sounds]
-    requests += [('sprite_sound',64,'sound/battle.sprite.64'),('sound',19)]
+    requests += [('sprite_sound',number,f'sound/battle.sprite.{number}') for number in (64,82,84)]+[('sound',19)]
     with tempfile.TemporaryDirectory(prefix='xeno-attack-audio-') as temporary:
         output=Path(temporary)
         with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
             assets=AudioAssetImporter.install(disc,output,requests)
-        assert len(assets)==15
+        assert len(assets)==17
         for key,record in assets.items():
             assert record['frames']>0 and record['sample_rate']==44100,key
             assert (record['loop_start'] is not None)==(key=='sound/19'),key
@@ -29,7 +29,7 @@ def main():
             samples=np.frombuffer(decoded,dtype='<i2').astype(np.int32)
             assert samples.size>0 and np.abs(samples).max()>16,key
         assert assets['sound/character.0.10']['source']['additional_bank_sha256']!=assets['sound/character.2.13']['source']['additional_bank_sha256']
-    print('XENO_CHARACTER_ATTACK_AUDIO_PASS sounds=15 resident_and_fragment_banks=1 original_driver=1 decoded_audio=1')
+    print('XENO_CHARACTER_ATTACK_AUDIO_PASS sounds=17 resident_and_fragment_banks=1 original_driver=1 decoded_audio=1')
 
 
 if __name__=='__main__':main()

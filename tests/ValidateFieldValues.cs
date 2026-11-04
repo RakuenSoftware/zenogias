@@ -53,6 +53,18 @@ public partial class ValidateFieldValues : Node
                 for (int tick = 0; result["ok"].AsBool() && tick < test.GetValueOrDefault("ticks", 0).AsInt32(); tick++) result = runtime.AdvanceTicks(result["state"].AsGodotDictionary(), 1);
                 long ticks = Stopwatch.GetTimestamp() - started; elapsedTicks += ticks; maximumTicks = Math.Max(maximumTicks, ticks);
                 if (!result["ok"].AsBool()) throw new InvalidOperationException(test["name"].AsString() + ": " + result["error"].AsString());
+                foreach (var expected in test.GetValueOrDefault("expected_command_counts", new GDictionary()).AsGodotDictionary())
+                {
+                    int count = 0;
+                    foreach (var item in result["state"].AsGodotDictionary()["outbox"].AsGodotArray())
+                    {
+                        using var command = item.AsGodotDictionary(); if (command["type"].AsString() != expected.Key.AsString()) continue; count++;
+                        using var arguments = command["args"].AsGodotDictionary();
+                        foreach (var argument in test.GetValueOrDefault("expected_command_args", new GDictionary()).AsGodotDictionary().GetValueOrDefault(expected.Key, new GDictionary()).AsGodotDictionary())
+                            if (!arguments.ContainsKey(argument.Key) || !new Godot.Collections.Array { arguments[argument.Key] }.RecursiveEqual(new Godot.Collections.Array { argument.Value })) throw new InvalidOperationException($"Command argument differs for {test["name"]}: {argument.Key}, expected {argument.Value}, actual {Json.Stringify(arguments)}.");
+                    }
+                    if (count != expected.Value.AsInt32()) throw new InvalidOperationException($"Command count differs for {test["name"]}: {expected.Key} was {count}, expected {expected.Value}.");
+                }
                 var world=result["state"].AsGodotDictionary()["world"].AsGodotDictionary();
                 foreach (var assertion in test["expected"].AsGodotArray())
                 {

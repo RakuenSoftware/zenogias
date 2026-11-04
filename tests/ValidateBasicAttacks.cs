@@ -40,6 +40,12 @@ public partial class ValidateBasicAttacks : Node
                     loop._PhysicsProcess(1d / 60); frames++; if (loop.Failure != "") throw new InvalidOperationException(test["action"] + ": " + loop.Failure);
                     using var worldValue = loop.State["world"]; using var world = worldValue.AsGodotDictionary(); using var effectsValue = world["battle_effects"]; using var effects = effectsValue.AsGodotDictionary(); int active = world["presentation"].AsGodotDictionary()["effects_active"].AsInt32(); peak = Math.Max(peak, active);
                     using var root = effects[test["root"].AsString()].AsGodotDictionary(); bool free = true; using var pools = effects[fixture["effect_state"].AsString()].AsGodotDictionary(); foreach (var pool in pools.Values) { using var group = pool.AsGodotDictionary(); if (group["owner"].AsString() != "" || group["active"].AsInt32() != 0) free = false; }
+                    foreach (string combatant in new[] { attacker, target })
+                    {
+                        if (view.Field.Actors[combatant].Visible) continue;
+                        if (!view.Field.ActorAttachments.TryGetValue(combatant, out var pose)) throw new InvalidOperationException("Hidden logical combatant lost its live playback pose: " + combatant);
+                        if (!view.Field.Actors[pose["target"].AsString()].Visible) throw new InvalidOperationException("Logical combatant follows an invisible retired pose: " + combatant);
+                    }
                     if (!captured && capture != "" && tick == 16 && (test["kind"].AsInt32() == 5 && !fixture.GetValueOrDefault("movement", false).AsBool() || fixture.GetValueOrDefault("movement", false).AsBool() && attacker == "3") && DisplayServer.GetName() != "headless")
                     {
                         await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(capture); captured = true;
@@ -51,6 +57,7 @@ public partial class ValidateBasicAttacks : Node
                 if (view.Field.MotionBarriers.Count != 0 || view.Field.DistanceBarriers.Count != 0) throw new InvalidOperationException("Attack left a stale motion or approach barrier: " + test["action"] + " motion=" + string.Join(",", view.Field.MotionBarriers.Keys) + " distance=" + string.Join(",", view.Field.DistanceBarriers.Keys));
                 foreach (var effect in view.Document["effect_actors"].AsGodotArray()) if (view.Field.Actors[effect.AsGodotDictionary()["id"].AsInt32().ToString()].Visible) throw new InvalidOperationException("A pooled attack sprite remained visible after completion.");
                 if (test.ContainsKey("goal")) { using var goal = test["goal"].AsGodotArray(); var position = view.Field.Actors[attacker].Position; if (new Vector2(position.X - goal[0].AsSingle(), position.Z - goal[2].AsSingle()).Length() > .12f) throw new InvalidOperationException($"Movement missed its destination: {test["action"]} at {position}, expected {goal}."); }
+                if (view.Field.ActorAttachments.ContainsKey(attacker) || view.Field.ActorAttachments.ContainsKey(target)) throw new InvalidOperationException("A logical combatant retained its retired pose attachment.");
                 if (!view.Field.Actors[attacker].Visible || !view.Field.Actors[target].Visible) throw new InvalidOperationException("The source body was not restored after attack/reaction.");
                 if (count is 0 or 20 or 41) { using var sampledState = (Variant)loop.State; GD.Print($"XENO_BASIC_ATTACK_MEMORY case={count} saved_bytes={Json.Stringify(sampledState).Length} native_bytes={OS.GetStaticMemoryUsage()} managed_live={GC.GetTotalMemory(false)}"); }
                 GD.Print($"XENO_BASIC_ATTACK_CASE action={test["action"]} peak_tasks={peak}"); count++;
