@@ -6,6 +6,28 @@ from asset_pipeline.battle_effects import BattleEffectCompiler
 
 
 class BattleEffectsTests(unittest.TestCase):
+    def test_gear_effect_entry_retains_its_attachment_contract(self):
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=struct.pack('<2H',1,4)+struct.pack('<3H',0x500,4,0)+bytes.fromhex('8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        record=dict(animation=0,auxiliary_bundle=False,scale=256,bone=0,offset=[0,0,0],flags=0,placement=0,absolute_yaw=False)
+        request=compiler.compile('gear.effect',dict(record=record,actor='0'),SimpleNamespace(scale=1))
+        self.assertEqual(request,['battle_effects','gear.effect','requested'])
+        self.assertEqual(compiler.catalog[0]['enter_commands'][0]['args']['node'],'Gear')
+
+    def test_directional_frame_tables_keep_every_view_and_table_cursor(self):
+        compiler=BattleEffectCompiler(None)
+        data=bytearray(56);struct.pack_into('<7H',data,0,2,54,12,18,24,30,36)
+        for view in range(5):struct.pack_into('<2H',data,16+view*8,view+1|((view%2)<<9),view+10)
+        # Put the program after the independent directional table payload.
+        data.extend(bytes.fromhex('10 00 b300 10 8e'))
+        compiler.sources[None]=bytes(data);frames=[];compiler.sprites[None]=SimpleNamespace(frame=lambda number:frames.append(number),frame_count=32)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        samples=list(compiler.frame_styles[None].values())
+        self.assertEqual([[sample['frame'] for sample in row] for row in samples],[[1,2,3,4,5],[2,3,4,5,6],[10,11,12,13,14]])
+        self.assertEqual([sample['flip_x'] for sample in samples[0]],[False,True,False,True,False])
+        self.assertIn(None,compiler.directional_banks)
+
     def test_approach_callback_interrupts_a_native_hold_loop(self):
         compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
         compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('bcc0 fb080008 31 e1ffff 8b8e')

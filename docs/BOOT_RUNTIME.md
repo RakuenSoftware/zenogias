@@ -965,3 +965,19 @@ These playback fixtures still use explicit attachment extents and omit audio
 rendering. Party reaction voice banks are explicitly disabled in the enemy
 fixture; enabled/unknown banks remain rejected. They do not establish a complete
 normal encounter host, rewards, player controls or campaign encounter entry.
+
+On-foot travel-pose checks share the same attack library and source-clock driver:
+
+```sh
+.venv/bin/python tests/validate_basic_attacks.py /path/to/disc1.bin --movement
+.venv/bin/python tests/validate_basic_attacks.py /path/to/disc1.bin --movement --enemy
+```
+
+The twelve cases cover approach/return poses for Fei, Citan and both mountain
+enemies, ground contact, destination restoration and wait cleanup. The caller
+supplies a travel destination; full encounter route selection remains separate.
+Directional frame tables and their cursors become original per-view frame
+samples. The shared renderer supports fixed world sheets and per-animation
+2/4/8-direction counts. The owned-executable check compares 64 direction cases
+against `800223b0`, including table mirrors and the distinct view modes.
+Attack checks also load the travel clips to exercise shared bank definitions.

@@ -24,6 +24,8 @@ class BattleEffectCompiler:
         self.sources={}
         self.sprites={}
         self.frame_styles={}
+        self.directional_banks=set()
+        self.frame_view_counts={}
         self.actors=[]
         self.catalog=[]
         self.world={}
@@ -81,22 +83,25 @@ class BattleEffectCompiler:
         self.roots.append(identifier)
         return root['request']
 
-    def on_foot_action(self,character,actor,target,attack,damage_type,*,reaction=False):
-        """Compile an on-foot attack or reaction into finite native flows.
+    def on_foot_action(self,character,actor,target,attack,damage_type,*,reaction=False,movement=False,destination_path=None):
+        """Compile an on-foot attack, reaction or travel pose into native flows.
 
         The serial actor pool must finish before another attack starts. This
-        installs drawing/effect playback; approach/return movement, reaction
-        state and turn rules belong to the normal encounter linker.
+        installs drawing/effect playback and a supplied travel destination.
+        Route composition, reaction requests and turn rules belong to the
+        normal encounter linker.
         """
-        if damage_type not in (0,4,5) or (reaction and (character not in self.sources or attack not in (8,9,10,12,15))) or (not reaction and not ((character in (0,2) and 0<=attack<7) or (isinstance(character,str) and character.startswith('enemy.') and character in self.sources and attack in (29,30,31,32)))):raise ValueError('Unverified on-foot sprite program.')
+        if movement:
+            if reaction or character not in self.sources or attack not in (3,4) or not isinstance(destination_path,(tuple,list)) or not destination_path:raise ValueError('Unverified on-foot movement program.')
+        elif damage_type not in (0,4,5) or (reaction and (character not in self.sources or attack not in (8,9,10,12,15))) or (not reaction and not ((character in (0,2) and 0<=attack<7) or (isinstance(character,str) and character.startswith('enemy.') and character in self.sources and attack in (29,30,31,32)))):raise ValueError('Unverified on-foot sprite program.')
         if self.clock_path is None:raise ValueError('Basic attack playback requires the actor clock.')
         actor,target=str(actor),str(target);bank=character if reaction or isinstance(character,str) else f'character.{character}'
         if bank not in self.sources:
             raw=self.disc.file(self.disc.dirs[45]+(16 if character==0 else 19))
             self.sources[bank]=Rig.parts(raw)[0];self.sprites[bank]=CharacterAssetImporter(raw,motion_hz=60,view_axis='x')
         data=self.sources[bank];header=struct.unpack_from('<H',data,2+attack*2)[0]
-        identifier=f'battle.{"reaction" if reaction else "playback"}.{actor}.{target}.{attack}.{damage_type}'
-        root=self.controller(identifier,bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(pool_group='reaction.'+actor if reaction else 'attack',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,context=dict(target=target,origin=actor)))
+        identifier=f'battle.{"movement" if movement else "reaction" if reaction else "playback"}.{actor}.{target}.{attack}.{damage_type}'
+        root=self.controller(identifier,bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(pool_group='reaction.'+actor if reaction else 'movement' if movement else 'attack',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,context=dict(target=target,origin=actor)))
         if reaction:
             group=['battle_effects','_pool','reaction.'+actor]
             self.world.setdefault('_pool',{}).setdefault('reaction.'+actor,{}).setdefault('generation',0)
@@ -106,7 +111,7 @@ class BattleEffectCompiler:
         root['enter_commands'][:0]=[
             dict(type='actor.attach',args=dict(actor=root['actor'],target=actor,follow=False,inherit_heading=True)),
             dict(type='actor.physics',args=dict(actor=root['actor'],ground=True,collision=False)),
-            dict(type='sprite.style',args=dict(actor=root['actor'],facing_from_actor=actor),args_from=dict(transform_mirror=['battle_slots',actor,'source_mirror'])),
+            dict(type='sprite.style',args=dict(actor=root['actor'],facing_from_actor=actor,**(dict(facing_from_heading=True) if movement and bank in self.directional_banks else {})),args_from=dict(transform_mirror=['battle_slots',actor,'source_mirror'])),
             dict(type='actor.visible',args=dict(actor=actor,visible=False)),
         ]
         root['flow']['end_commands'][:0]=[
@@ -115,6 +120,11 @@ class BattleEffectCompiler:
             dict(type='actor.visible',args=dict(actor=actor,visible=True)),
             dict(type='actor.animation',args=dict(actor=actor,animation=1)),
         ]
+        if movement:
+            root['enter_commands'].append(dict(type='actor.motion',args=dict(actor=root['actor'],capture_destination=True),args_from=dict(destination=list(destination_path))))
+            # Approach completion snaps to mA0 (battleAnimationCallback_2);
+            # return cleanup restores the formation (cancelJumpAnim).
+            root['flow']['end_commands'][:0]=[dict(type='actor.position',args=dict(actor=root['actor']),args_from=dict(position=list(destination_path))),dict(type='actor.ground',args=dict(actor=root['actor']))]
         self.roots.append(identifier)
         return root
 
@@ -217,7 +227,7 @@ class BattleEffectCompiler:
         stack_pointer=16
         stack_values=[None]*16
         stack_maximum=[None]*16
-        frame=0
+        frame=0;table_index=63;frame_views=None
         frame_flip_x=False;frame_flip_y=False
         blend='mix'
         pc_nodes={};approach=None
@@ -245,15 +255,38 @@ class BattleEffectCompiler:
                 if op==0xbe:
                     packed=struct.unpack_from('<H',data,pc)[0];pc+=2
                     if packed&0x8000:raise ValueError('Untranslated battle effect frame-table mapping.')
+                    frame_views=None
                     frame=packed&511;frame_flip_x=bool(packed&0x200);frame_flip_y=bool(packed&0x400)
                     delay=((packed>>11)&15)+1
                 else:
                     if op<0x10:frame=0 if mode==9 else frame+1
-                    elif op<0x20:raise ValueError('Untranslated battle effect directional frame table.')
+                    elif op<0x20:
+                        direction_mode=flags&3
+                        if direction_mode==3 or mode==9:raise ValueError('Untranslated battle sprite view-table mode.')
+                        table_index=(table_index+1)&63;frame_views=[]
+                        for direction in range(5):
+                            view=direction if direction_mode==2 else direction//2 if direction_mode==1 else 0
+                            pointer=header+4+view*2
+                            table=pointer+struct.unpack_from('<H',data,pointer)[0]
+                            packed_frame=struct.unpack_from('<H',data,table+table_index*2)[0]
+                            frame_views.append(dict(frame=packed_frame&511,ticks=1,flip_x=bool(packed_frame&0x200),flip_y=frame_flip_y))
+                        self.directional_banks.add(sprite_bank)
+                        frame=frame_views[0]['frame']
                     elif op<0x30:frame=0 if mode==9 else frame-1
+                    if frame_views is not None and (op<0x10 or 0x20<=op<0x30):
+                        for sample in frame_views:sample['frame']+=1 if op<0x10 else -1
+                        frame=frame_views[0]['frame']
                     delay=(op&15)+1 if op<0x40 else 1
                 commands=[]
                 if mode==9:commands.append(dict(type='actor.visible',args=dict(actor=actor,visible=frame==0)))
+                elif frame_views is not None:
+                    for sample in frame_views:
+                        if not 0<=sample['frame']<=self.sprites[sprite_bank].frame_count:sample['frame']=0
+                        self.sprites[sprite_bank].frame(sample['frame'])
+                    name=f'frame.views{flags&3}.'+'.'.join(str(sample['frame'])+('f' if sample['flip_x'] else '')+('v' if sample['flip_y'] else '') for sample in frame_views)
+                    self.frame_styles.setdefault(sprite_bank,{})[name]=[dict(sample) for sample in frame_views]
+                    self.frame_view_counts.setdefault(sprite_bank,{})[name]={0:2,1:4,2:8}[flags&3]
+                    commands.append(dict(type='actor.animation',args=dict(actor=actor,name=name)))
                 elif frame or op==0xbe:
                     self.sprites[sprite_bank].frame(frame)
                     name=f'frame.{frame}'
@@ -277,6 +310,8 @@ class BattleEffectCompiler:
                 child=self.controller(identifier+'.child.'+str(step),child_bank,child_header,actor,state,context)
                 child['flow']['enter_commands']=child['enter_commands']
                 emit(effects=([dict(op='set',path=child['request'][:-1]+['parent_actor'],value=actor)] if self.actor_pool is not None else [])+[dict(op='copy',path=child['request'][:-1]+['move_speed'],value_path=own+['move_speed']),dict(op='add',path=child['request'],value=1)])
+            elif op==0xb3:
+                table_index=data[pc]&63;pc+=1
             elif op==0xb4:
                 if stack_pointer==0:raise ValueError('Battle sprite loop stack overflow.')
                 stack_pointer-=1;stack_values[stack_pointer]=dict(value=data[pc])
@@ -935,7 +970,7 @@ class BattleEffectCompiler:
         for bank,sprite in self.sprites.items():
             name='battle-effect.'+str(bank)
             if bank!='solid':sprite.frame(0)
-            definition=dict(schema=1,pixel_size=1/64,frames={},animations={},loops={},motions={},events={})
+            definition=dict(schema=1,pixel_size=1/64,frames={},animations={},loops={},motions={},events={},view_counts=self.frame_view_counts.get(bank,{}),**(dict(view_axis='world',mirror_positive=False) if bank in self.directional_banks else {}))
             for number,(image,metadata) in sprite.images.items():
                 filename=f'{name}-frame-{number}.png'
                 image.save(destination/filename)
@@ -948,7 +983,7 @@ class BattleEffectCompiler:
             for direction in range(5):definition['animations'][f'idle.{direction}']=[dict(frame=0,ticks=1)]
             for style_name,sample in self.frame_styles.get(bank,{}).items():
                 for direction in range(5):
-                    definition['animations'][f'{style_name}.{direction}']=[sample]
+                    definition['animations'][f'{style_name}.{direction}']=[sample[direction] if isinstance(sample,list) else sample]
                     definition['loops'][f'{style_name}.{direction}']=True
             filename='character-'+name+'.json'
             raw=(json.dumps(definition,separators=(',',':'))+'\n').encode()

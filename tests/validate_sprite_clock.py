@@ -133,7 +133,7 @@ def main():
                 overlay=unpack(disc.file(disc.dirs[1]+14));executable=Path(executable_path).read_bytes()
                 assert hashlib.sha256(executable).hexdigest()=='dc0b2dd786203d4cce5927c5a3fc85a18f39a3f7406078860076ebb0bbae7119'
                 from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
-                from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0
+                from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0
                 for previous,distance,wait,animation in ((100,32,7,0),(32,31,7,0),(31,32,7,0),(55,55,7,0),(55,55,0,0),(55,55,7,1)):
                     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
                     load,size=struct.unpack_from('<2I',executable,24);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cpu.mem_write(0x6faf0,overlay)
@@ -152,6 +152,30 @@ def main():
                     assert bool(deleted)==(triggered or wait==0 or animation!=0)
                     assert struct.unpack('<I',cpu.mem_read(0x160028,4))[0]==distance
                 print('XENO_SPRITE_APPROACH_RETAIL_PASS cases=6 strict_radius=1 increasing_distance=1 deferred_callback=1 owner_retirement=1')
+                roster=disc.file(disc.dirs[13]+3)
+                for enemy_type in (0,1):
+                    control=struct.unpack_from('<I',roster,8+enemy_type*12)[0];bank=RigAssetImporter.parts(roster[control:])[0]
+                    for animation in (3,4):
+                        header=struct.unpack_from('<H',bank,2+animation*2)[0];flags=struct.unpack_from('<H',bank,header)[0]
+                        views=BattleEffectCompiler(None,clock_path=['presentation','actor_tick']);views.sources['enemy']=bank;views.sprites['enemy']=SimpleNamespace(frame=lambda number:None,frame_count=511)
+                        views.controller('movement','enemy',header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target='0',origin='3'),sound=dict(kind='sprite_sound')))
+                        drawing=next(row for row in views.frame_styles['enemy'].values() if isinstance(row,list))
+                        for angle in range(0,4096,256):
+                            sector=((angle+(1536 if flags&3==1 else 1280))//(1024 if flags&3==1 else 512))&((3 if flags&3==1 else 7))
+                            view=2 if flags&3==0 else (0,2,4,2)[sector] if flags&3==1 else sector if sector<=4 else 8-sector
+                            mirror=((angle+1024)&4095)>2048 if flags&3==0 else sector==3 if flags&3==1 else sector>4
+                            cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
+                            load,size=struct.unpack_from('<2I',executable,24);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cpu.mem_write(0x6faf0,overlay);cpu.mem_write(0x150000,bank)
+                            for offset,value in ((0x20,0x80120300),(0x3c,1),(0x48,0x80150000),(0x58,0x80150000+header),(0xa8,(flags&3)<<20),(0xac,256<<7)):cpu.mem_write(0x120000+offset,struct.pack('<I',value))
+                            def source_replay(machine,address,size,data):machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+                            cpu.hook_add(UC_HOOK_CODE,source_replay,begin=0x80022660,end=0x80022660)
+                            cpu.reg_write(UC_MIPS_REG_A0,0x80120000);cpu.reg_write(UC_MIPS_REG_A1,angle);cpu.reg_write(UC_MIPS_REG_SP,0x801ef000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(0x800223b0,0x801ff000,count=10000)
+                            assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+                            table=struct.unpack('<I',cpu.mem_read(0x120054,4))[0];entry=struct.unpack('<H',cpu.mem_read(table&0x1fffffff,2))[0]
+                            facing=bool(struct.unpack('<I',cpu.mem_read(0x1200ac,4))[0]&4)
+                            assert drawing[view]['frame']==entry&511,(enemy_type,animation,angle,drawing[view],entry)
+                            assert (drawing[view]['flip_x']^mirror)==(bool(entry&512)^facing),(enemy_type,animation,angle,flags,view,mirror,drawing[view],entry,facing)
+                print('XENO_SPRITE_DIRECTION_TABLE_RETAIL_PASS cases=64 enemy_banks=2 movement_programs=2 world_views=1 table_flip=1')
                 for scalar in (4096,8192,12288):
                     for offset in (-64,-7,0,7,64):
                         for mirrored in (False,True):

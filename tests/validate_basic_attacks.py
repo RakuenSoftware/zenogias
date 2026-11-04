@@ -22,18 +22,29 @@ from asset_pipeline.xenogears_disc import XenogearsDisc
 def main():
     root=Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix='xeno-basic-attacks-') as temporary,XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
-        enemy_alt='--enemy-alt' in sys.argv;enemy_mode='--enemy' in sys.argv or enemy_alt
+        movement_mode='--movement' in sys.argv;enemy_alt='--enemy-alt' in sys.argv;enemy_mode='--enemy' in sys.argv or enemy_alt
         folder=Path(temporary);arena=BattleAssetImporter(disc,15,3 if enemy_mode and not enemy_alt else 0);document=arena.export(folder)
         effects=BattleEffectCompiler(disc,{str(slot):dict(height=2) for slot in (0,1,3)},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
         assets=arena.install_enemy_sprites(folder,(0,1),effects=effects);assets.update(arena.install_party_sprites(folder,[0,2],(0,1),effects=effects,battle_attack_voice_enabled=False if enemy_mode else None));assets.update(arena.install_interface(folder))
-        reactions={(str(actor),animation):effects.on_foot_action(bank,actor,origin,animation,0,reaction=True) for bank,actor,origin in ([('party.base.0',0,3),('party.base.2',1,3)] if enemy_mode else [('enemy.1.1',3,0)]) for animation in ((10,12,15) if enemy_mode else (8,9,10,12))}
+        reactions={} if movement_mode else {(str(actor),animation):effects.on_foot_action(bank,actor,origin,animation,0,reaction=True) for bank,actor,origin in ([('party.base.0',0,3),('party.base.2',1,3)] if enemy_mode else [('enemy.1.1',3,0)]) for animation in ((10,12,15) if enemy_mode else (8,9,10,12))}
+        if not movement_mode:
+            # A normal encounter library contains travel poses alongside its
+            # attack/reaction clips; exercise their shared bank definitions.
+            for bank,actor,target in [('party.base.0',0,3),('party.base.2',1,3),(f'enemy.1.{arena.configuration[8]&127}',3,0)]:
+                for animation in (3,4):effects.on_foot_action(bank,actor,target,animation,0,movement=True,destination_path=['battle','movement_goal'])
         cases=[];actions={'battle.enter':dict(effects=[]),'battle.tick':dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])])}
-        for character,actor,target in ([(('enemy.1.1' if enemy_alt else 'enemy.1.0'),3,0),(('enemy.1.1' if enemy_alt else 'enemy.1.0'),3,1)] if enemy_mode else [(0,0,3),(2,1,3)]):
-            for attack in ((29,31) if enemy_alt else (29,30,31,32) if enemy_mode else range(7)):
-                for kind in (0,4,5):
-                    result=effects.on_foot_action(character,actor,target,attack,kind);name=result['flow']['id']
+        for character,actor,target in ([('party.base.0',0,3),('party.base.2',1,3),(f'enemy.1.{arena.configuration[8]&127}',3,0)] if movement_mode else [(('enemy.1.1' if enemy_alt else 'enemy.1.0'),3,0),(('enemy.1.1' if enemy_alt else 'enemy.1.0'),3,1)] if enemy_mode else [(0,0,3),(2,1,3)]):
+            for attack in ((3,4) if movement_mode else (29,31) if enemy_alt else (29,30,31,32) if enemy_mode else range(7)):
+                for kind in ((0,) if movement_mode else (0,4,5)):
+                    result=effects.on_foot_action(character,actor,target,attack,kind,**(dict(movement=True,destination_path=['battle','movement_goal']) if movement_mode else {}));name=result['flow']['id']
                     actions[name]=dict(effects=[dict(op='add',path=result['request'],value=1),dict(op='set',path=['battle','attack_actor'],value=actor),dict(op='set',path=['battle','damage',str(target),'amount'],value=15),dict(op='set',path=['battle','damage',str(target),'type'],value=kind)])
                     cases.append(dict(action=name,root=name,actor=actor,target=target,kind=kind))
+                    if movement_mode:
+                        positions={str(slot):document['party_slots'][slot]['position'] for slot in (0,1)};positions.update({str(item['id']):item['position'] for item in document['enemy_characters']})
+                        home=positions[str(actor)];approach=list(positions[str(target)]);approach[0]+=(-1 if home[0]<approach[0] else 1)*1.25
+                        start,goal=(home,approach) if attack==3 else (approach,home)
+                        cases[-1].update(start=start,goal=goal)
+                        actions[name]['effects'].append(dict(op='set',path=['battle','movement_goal'],value=dict(zip(('x','y','z'),goal))))
         source_actors=sum(1 for flow in effects.catalog if not flow['id'].endswith('.pool_release'))
         for flow in effects.catalog:
             for node in flow['nodes'].values():
@@ -47,7 +58,7 @@ def main():
                         else:retained.append(command)
                     edge['commands']=retained
         effects.link_timelines();assets.update(effects.install(folder))
-        assert enemy_mode or len(effects.actors)<source_actors//4,(len(effects.actors),source_actors)
+        assert enemy_mode or movement_mode or len(effects.actors)<source_actors//4,(len(effects.actors),source_actors)
         for actor in effects.actors:assert 'character.'+actor['effect_asset'] in assets
         document.update(presentation_hz=60,combatants=[],interface='battle.interface',effect_actors=effects.actors)
         document['characters']=[dict(id=slot,asset=asset,position=document['party_slots'][slot]['position']) for slot,asset in ((0,'battle-fei'),(1,'battle-citan'))]+document['enemy_characters']
@@ -65,7 +76,7 @@ def main():
         program_path=folder/'playback.json';program_path.write_text(json.dumps(program,separators=(',',':')));assets['battle.15.0.cinematic']=dict(file=program_path.name)
         print(f'XENO_BASIC_ATTACK_CATALOG bytes={program_path.stat().st_size} flows={len(program["catalog"])} pooled={len(effects.actors)}',flush=True)
         assert program_path.stat().st_size<24*1024*1024,'Basic attack catalog exceeds the bounded playback fixture budget.'
-        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,cases=cases,effect_state=symbols.get('_pool','_pool'),pooled=len(effects.actors),source_actors=source_actors)))
+        fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,cases=cases,movement=movement_mode,effect_state=symbols.get('_pool','_pool'),pooled=len(effects.actors),source_actors=source_actors)))
         command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
         if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
         command+=['res://tests/validate_basic_attacks.tscn','--','--fixture='+str(fixture)]

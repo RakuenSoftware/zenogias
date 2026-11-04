@@ -31,6 +31,7 @@ public partial class ValidateBasicAttacks : Node
             {
                 var test = value.AsGodotDictionary(); string attacker = test["actor"].AsInt32().ToString(), target = test.GetValueOrDefault("target", 3).AsInt32().ToString();
                 foreach (var home in homes) { view.Field.Actors[home.Key].Position = home.Value; view.Field.PresentCommand(new() { ["type"] = "actor.animation", ["args"] = new GDictionary { ["actor"] = home.Key, ["animation"] = 1 } }); }
+                if (test.ContainsKey("start")) { using var start = test["start"].AsGodotArray(); view.Field.Actors[attacker].Position = new(start[0].AsSingle(), start[1].AsSingle(), start[2].AsSingle()); view.Field.PresentCommand(new() { ["type"] = "actor.ground", ["args"] = new GDictionary { ["actor"] = attacker } }); }
                 foreach (string actor in new[] { attacker, target }) view.Field.PresentCommand(new() { ["type"] = "actor.face_actor", ["args"] = new GDictionary { ["actor"] = actor, ["target"] = actor == target ? attacker : target } });
                 using var dispatched = loop.Runtime!.Dispatch(loop.State, test["action"].AsString()); if (!dispatched["ok"].AsBool()) throw new InvalidOperationException(dispatched["error"].AsString()); using var dispatchedState = dispatched["state"]; var previousState = loop.State; loop.State = loop.Runtime!.CurrentState!; previousState.Dispose(); loop.PresentCommands();
                 bool ended = false; int peak = 0;
@@ -39,7 +40,7 @@ public partial class ValidateBasicAttacks : Node
                     loop._PhysicsProcess(1d / 60); frames++; if (loop.Failure != "") throw new InvalidOperationException(test["action"] + ": " + loop.Failure);
                     using var worldValue = loop.State["world"]; using var world = worldValue.AsGodotDictionary(); using var effectsValue = world["battle_effects"]; using var effects = effectsValue.AsGodotDictionary(); int active = world["presentation"].AsGodotDictionary()["effects_active"].AsInt32(); peak = Math.Max(peak, active);
                     using var root = effects[test["root"].AsString()].AsGodotDictionary(); bool free = true; using var pools = effects[fixture["effect_state"].AsString()].AsGodotDictionary(); foreach (var pool in pools.Values) { using var group = pool.AsGodotDictionary(); if (group["owner"].AsString() != "" || group["active"].AsInt32() != 0) free = false; }
-                    if (!captured && capture != "" && tick == 16 && test["kind"].AsInt32() == 5 && DisplayServer.GetName() != "headless")
+                    if (!captured && capture != "" && tick == 16 && (test["kind"].AsInt32() == 5 && !fixture.GetValueOrDefault("movement", false).AsBool() || fixture.GetValueOrDefault("movement", false).AsBool() && attacker == "3") && DisplayServer.GetName() != "headless")
                     {
                         await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(capture); captured = true;
                     }
@@ -49,12 +50,13 @@ public partial class ValidateBasicAttacks : Node
                 if (!ended || peak == 0) throw new InvalidOperationException("Basic attack did not retire its source tasks: " + test["action"]);
                 if (view.Field.MotionBarriers.Count != 0 || view.Field.DistanceBarriers.Count != 0) throw new InvalidOperationException("Attack left a stale motion or approach barrier: " + test["action"] + " motion=" + string.Join(",", view.Field.MotionBarriers.Keys) + " distance=" + string.Join(",", view.Field.DistanceBarriers.Keys));
                 foreach (var effect in view.Document["effect_actors"].AsGodotArray()) if (view.Field.Actors[effect.AsGodotDictionary()["id"].AsInt32().ToString()].Visible) throw new InvalidOperationException("A pooled attack sprite remained visible after completion.");
+                if (test.ContainsKey("goal")) { using var goal = test["goal"].AsGodotArray(); var position = view.Field.Actors[attacker].Position; if (new Vector2(position.X - goal[0].AsSingle(), position.Z - goal[2].AsSingle()).Length() > .12f) throw new InvalidOperationException($"Movement missed its destination: {test["action"]} at {position}, expected {goal}."); }
                 if (!view.Field.Actors[attacker].Visible || !view.Field.Actors[target].Visible) throw new InvalidOperationException("The source body was not restored after attack/reaction.");
                 if (count is 0 or 20 or 41) { using var sampledState = (Variant)loop.State; GD.Print($"XENO_BASIC_ATTACK_MEMORY case={count} saved_bytes={Json.Stringify(sampledState).Length} native_bytes={OS.GetStaticMemoryUsage()} managed_live={GC.GetTotalMemory(false)}"); }
                 GD.Print($"XENO_BASIC_ATTACK_CASE action={test["action"]} peak_tasks={peak}"); count++;
             }
             GD.Print($"XENO_BASIC_ATTACK_PROFILE frames={frames} elapsed_usec={Time.GetTicksUsec() - started} managed_bytes={GC.GetTotalAllocatedBytes() - allocatedStart} working_bytes={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} engine={Json.Stringify(loop.Runtime!.Diagnostics)}");
-            GD.Print($"XENO_BASIC_ATTACKS_PASS cases={count} frames={frames} native_events=1 pooled_actors={fixture["pooled"]} source_tasks={fixture["source_actors"]} original_drawings=1 reactions=1 cleanup=1"); GetTree().CurrentScene = null; await scenes.RetireRenderedNode(view); GetTree().Quit();
+            GD.Print($"XENO_BASIC_ATTACKS_PASS cases={count} frames={frames} native_events=1 pooled_actors={fixture["pooled"]} source_tasks={fixture["source_actors"]} original_drawings=1 reactions={(fixture.GetValueOrDefault("movement", false).AsBool() ? 0 : 1)} movement={(fixture.GetValueOrDefault("movement", false).AsBool() ? 1 : 0)} cleanup=1"); GetTree().CurrentScene = null; await scenes.RetireRenderedNode(view); GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
     }
