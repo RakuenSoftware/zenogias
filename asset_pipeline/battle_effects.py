@@ -6,6 +6,7 @@ bytecode. Common particles use their own original atlas, even when their
 controller lives in a Gear auxiliary bundle (Noah creation modes 5 and 6).
 """
 import hashlib
+from copy import deepcopy
 import json
 import math
 from pathlib import Path
@@ -111,7 +112,7 @@ class BattleEffectCompiler:
         data=self.sources[bank];header=struct.unpack_from('<H',data,2+attack*2)[0]
         identifier=f'battle.{"movement" if movement else "reaction" if reaction else "playback"}.{actor}.{target}.{attack}.{damage_type}'
         if profile is not None:identifier+=f'.character.{profile}'
-        root=self.controller(identifier,bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(pool_group='reaction.'+actor if reaction else 'movement' if movement else 'attack',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,looping_travel=movement and attack==2,source_scale_path=self.geometry.get(actor,{}).get('source_scale_path'),voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,context=dict(target=target,origin=actor)))
+        root=self.controller(identifier,bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(pool_group='reaction.'+actor if reaction else 'movement' if movement else 'attack',camera_mode='fit',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,looping_travel=movement and attack==2,source_scale_path=self.geometry.get(actor,{}).get('source_scale_path'),voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,context=dict(target=target,origin=actor)))
         source_scale_path=self.geometry.get(actor,{}).get('source_scale_path')
         if source_scale_path:
             root['flow']['enter'].append(dict(op='set',path=list(source_scale_path),value=8192))
@@ -692,6 +693,21 @@ class BattleEffectCompiler:
                 gravity=-int(value*2*2)*32/(65536*64)*3600
                 state['gravity']=gravity
                 emit([dict(type='actor.motion',args=dict(actor=actor,acceleration=[0,gravity,0],integration='explicit'))])
+            elif op==0xc3 and data[pc]==0x07:
+                pc+=1
+                target=context.get('context',{}).get('target')
+                if isinstance(target,bool) or not isinstance(target,(int,str)) or str(target) not in tuple(map(str,range(11))):raise ValueError('Battle target camera requires an explicit source slot.')
+                if context.get('camera_mode')!='fit':raise ValueError('Battle target camera requires verified fitting mode.')
+                target=str(target)
+                from .battle_rules import BattleRulesCompiler
+                args=deepcopy(BattleRulesCompiler.CAMERA_FIT_COMMAND['args']);args['actors']={target:int(target)}
+                emit([dict(type='camera.fit',args=args)])
+            elif op==0xc3 and data[pc]==0x67:
+                pc+=1
+                if self.clock_path is None:raise ValueError('Battle camera wait requires the actor clock.')
+                if context.get('camera_mode')!='fit':raise ValueError('Battle camera wait requires verified fitting mode.')
+                self.dynamic_controllers.add(identifier)
+                emit(barrier=dict(type='camera.wait',args=dict(components=['eye','target'],fit_tolerance=4/64,clock='actors')))
             elif op==0xc3 and data[pc]==0x56:
                 pc+=1
                 enabled=getattr(self.sprites.get(bank),'battle_attack_voice_enabled',None)

@@ -23,6 +23,8 @@ replacing the root manifest. A failed/rejected installation keeps the previous
 manifest and content. Original data, manifests, archives and captures stay local
 and ignored. The default first-run destination is `user://xenogears/`; developers
 can also use the ignored `assets/local/xenogears/` installation.
+Asset roots denote directories. The loader accepts a path with or without its
+trailing slash and preserves Godot `res://`/`user://` roots.
 
 Development requirements are Python3.11+, the packages in `requirements.txt`, FFmpeg/ffprobe, Godot4.7.2 .NET, .NET10.0.403 and
 the native shared engine build. A packaged build must ship the installer scripts
@@ -1882,11 +1884,20 @@ retaining its TIM and Gear upload formats.
 ```
 
 The owned-assets check decodes every frame in the effect banks used by the
-converted consumables, plus the rejected-target effect. Sprite images are ready
-for native presentation; this check does not prove script playback. Camera and
-projection callbacks in the healing/revival scripts remain strict conversion
-errors until their behavior is translated. No callback is discarded to make an
-effect appear supported.
+converted consumables, plus the rejected-target effect. It also executes the
+original target-camera callback for all 11 slots and the camera-wait callback
+with the original SDK square-root routine across 162 eye/target cases. Its GTE
+vector-square and leading-zero instruction substitutions are explicit in the
+check; branch, rewind and wait-counter instructions remain original.
+
+Callbacks C3/07 and C3/67 translate in explicitly verified automatic-fitting
+contexts. The latter uses shared `camera.wait` with a strict `4/64` world-space
+tolerance for both eye and target; its completion follows the actor clock and
+holds through hit-stop while the camera keeps moving. Unverified camera modes
+remain conversion errors. Depth-dependent drawing/motion scaling (C3/64) and
+group-camera selection remain unfinished, so complete Item playback and the
+playable Item command remain gated. No callback is discarded to make an effect
+appear supported.
 
 ### Original Item list presentation
 

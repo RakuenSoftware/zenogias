@@ -30,6 +30,7 @@ public partial class XenogearsAssets : Node
     }
     public void ReloadAssets()
     {
+        if (RootPath.Length > 0 && !RootPath.EndsWith('/')) RootPath += "/";
         _characterImages.Clear(); Failure = "";
         if (!FileAccess.FileExists(RootPath + "manifest.json")) { Failure = "Provide your US Xenogears Disc1 and Disc2 images to install the game content."; return; }
         var parsed = Json.ParseString(FileAccess.GetFileAsString(RootPath + "manifest.json"));

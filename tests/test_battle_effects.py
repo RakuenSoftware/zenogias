@@ -7,6 +7,25 @@ from asset_pipeline.battle_cinematic import BattleCinematicCompiler
 
 
 class BattleEffectsTests(unittest.TestCase):
+    def test_target_camera_wait_remains_a_live_source_clock_barrier(self):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('c307 c367 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(camera_mode='fit',context=dict(target=3)))
+        compiler.roots=['effect'];compiler.link_timelines()
+        flow=next(flow for flow in compiler.catalog if flow['id']=='effect')
+        commands=[command for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
+        camera=next(command for command in commands if command['type']=='camera.fit')
+        self.assertEqual(camera['args']['actors'],{'3':3})
+        wait=next(command for command in commands if command['type']=='camera.wait')
+        self.assertTrue(wait['await'])
+        self.assertEqual(wait['args'],dict(components=['eye','target'],fit_tolerance=4/64,clock='actors'))
+        self.assertTrue(any(edge.get('action')=='event.complete' for node in flow['nodes'].values() for edge in node['transitions']))
+        with self.assertRaisesRegex(ValueError,'explicit source slot'):
+            compiler.controller('unbound',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        with self.assertRaisesRegex(ValueError,'verified fitting mode'):
+            compiler.controller('locked',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target='3')))
+
     def test_ability_effect_selectors_are_bounded_before_disc_access(self):
         compiler=BattleEffectCompiler(None)
         for bank in ('ability.-1','ability.512','ability.invalid'):
