@@ -18,7 +18,7 @@ public partial class ShopMenu : Node
         if (!IsInstanceValid(field) || sourceTick < 0) return Error.InvalidParameter;
         string page = shop.GetValueOrDefault("page", "").AsString();
         bool confirmationPage = page is "buy_confirm" or "buy_cancel" or "sell_confirm" or "sell_cancel";
-        if (page is not ("main" or "buy" or "sell" or "sell_items") && !confirmationPage) return Error.Unavailable;
+        if (page is not ("main" or "buy" or "sell" or "sell_items" or "sell_equipped") && !confirmationPage) return Error.Unavailable;
         int selection = 0;
         if (page is "main" or "sell")
         {
@@ -133,6 +133,25 @@ public partial class ShopMenu : Node
             if (!prices.ContainsKey(selectedId)) return Error.FileMissingDependencies;
             raster.Add((prices[selectedId].AsGodotDictionary(), headerPrice[0].AsSingle(), headerPrice[1].AsSingle(), Colors.White, "mix"));
         }
+        if (page == "sell_equipped")
+        {
+            if (shop.GetValueOrDefault("equipped_members").VariantType != Variant.Type.Array) return Error.InvalidParameter;
+            using var members = shop["equipped_members"].AsGodotArray(); using var selector = _interface["equipped_selector"].AsGodotDictionary(); using var positions = selector["portrait_x"].AsGodotArray();
+            var cursor = shop.GetValueOrDefault("equipped_cursor");
+            if (members.Count > positions.Count || cursor.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(cursor.AsDouble()) || cursor.AsDouble() != Math.Truncate(cursor.AsDouble()) || cursor.AsDouble() < 0 || cursor.AsDouble() >= Math.Max(1, members.Count)) return Error.InvalidParameter;
+            int previous = -1;
+            for (int index = 0; index < members.Count; index++)
+            {
+                var member = members[index]; if (member.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(member.AsDouble()) || member.AsDouble() != Math.Truncate(member.AsDouble()) || member.AsDouble() < 0 || member.AsDouble() > 10 || member.AsInt32() <= previous) return Error.InvalidParameter;
+                previous = member.AsInt32();
+                layout.Add((selector["portrait_glyph_base"].AsInt32() + previous, positions[index].AsSingle(), selector["portrait_y"].AsSingle(), 1, 1));
+            }
+            using var text = _interface["text"].AsGodotDictionary(); using var lines = selector["text"].AsGodotArray(); using var origins = selector["origins"].AsGodotArray();
+            for (int index = 0; index < lines.Count; index++)
+            {
+                using var position = origins[index].AsGodotArray(); raster.Add((text[lines[index].AsInt32().ToString()].AsGodotDictionary(), position[0].AsSingle(), position[1].AsSingle(), Colors.White, "mix"));
+            }
+        }
         if (confirmationPage)
         {
             var choice = shop.GetValueOrDefault("confirmation"); if (choice.VariantType != Variant.Type.Bool) return Error.InvalidParameter;
@@ -152,7 +171,7 @@ public partial class ShopMenu : Node
             }
         }
         var polygonsByLayer = new List<(GDictionary Quad, int Layer)>();
-        if (page is "buy" or "sell_items" || confirmationPage)
+        if (page is "buy" or "sell_items" or "sell_equipped" || confirmationPage)
         {
             using var windows = _interface["windows"].AsGodotDictionary(); using var boxes = windows[confirmationPage ? "confirmation" : page].AsGodotArray();
             foreach (var value in boxes)
@@ -160,6 +179,17 @@ public partial class ShopMenu : Node
                 using var box = value.AsGodotDictionary(); using var parts = box["quads"].AsGodotArray();
                 foreach (var part in parts) polygonsByLayer.Add((part.AsGodotDictionary().Duplicate(), -1));
                 polygonsByLayer.Add((new GDictionary { ["offset"] = box["origin"], ["size"] = box["size"], ["color"] = windows["fill_color"] }, -1));
+            }
+        }
+        if (page == "sell_equipped")
+        {
+            using var members = shop["equipped_members"].AsGodotArray();
+            if (members.Count > 0)
+            {
+                using var selector = _interface["equipped_selector"].AsGodotDictionary(); using var positions = selector["portrait_x"].AsGodotArray(); using var extent = selector["selected_size"].AsGodotArray();
+                float x = positions[shop["equipped_cursor"].AsInt32()].AsSingle(), y = selector["portrait_y"].AsSingle(), width = extent[0].AsSingle(), height = extent[1].AsSingle();
+                foreach (var edge in new[] { new Rect2(x, y, width, 1), new Rect2(x + width, y, 1, height), new Rect2(x, y + height, width, 1), new Rect2(x, y, 1, height) })
+                    polygonsByLayer.Add((new GDictionary { ["offset"] = new GArray { edge.Position.X, edge.Position.Y }, ["size"] = new GArray { edge.Size.X, edge.Size.Y }, ["color"] = selector["selected_color"] }, 2));
             }
         }
         foreach (var placement in layout)

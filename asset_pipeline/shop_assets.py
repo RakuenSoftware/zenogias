@@ -98,7 +98,7 @@ class ShopAssetImporter(RigAssetImporter):
         labels.update({f'digit.{digit}':bytes((22+digit,)) for digit in range(10)})
         for prefix,values,width in (('price',[(row['item'],row['price']) for row in self.stock],5),('count',[(quantity,quantity) for quantity in range(100)],2),('row_count',[(quantity,quantity) for quantity in range(100)],5),('sale_price',list(self.sale_prices.items()),5)):
             for identifier,value in values:labels[f'{prefix}.{identifier}']=b''.join(self.character_codes[code*2:code*2+2].lstrip(b'\0') for code in (195 if character==' ' else 16+int(character) for character in str(value).rjust(width)))
-        for table,identifiers,prefix in ((self.descriptions,[row['item'] for row in self.stock],'description'),(self.menu_text,[124]+list(range(140,152)),'menu')):
+        for table,identifiers,prefix in ((self.descriptions,[row['item'] for row in self.stock],'description'),(self.menu_text,[124]+list(range(140,155)),'menu')):
             count=struct.unpack_from('<I',table)[0]+1
             for identifier in identifiers:
                 if identifier>=count:raise ValueError('Missing original shop label.')
@@ -116,6 +116,10 @@ class ShopAssetImporter(RigAssetImporter):
         document['buy_rows']['stored_count_origin']=[248,142];document['buy_rows']['description_origin']=[44,18];document['buy_rows']['stored_label']=dict(id=124,origin=[236,126])
         document['sell_rows']=dict(name_origin=[36,50],count_origin=[140,50],row_height=13,quantity_y=54,quantity_marker=229,quantity_x=[180,188,196],header_name_origin=[44,18],header_price_origin=[152,18],cursor=document['buy_rows']['cursor'],source_rows=0x801d05bc,source_header=0x801cff58)
         document['windows']['sell_items']=windows['buy'][:2]
+        portrait_x=list(struct.unpack_from('<9i',self.overlay,0x801d21cc-0x801c5000))
+        if portrait_x!=list(range(72,281,26)):raise ValueError('Unverified original shop portrait positions.')
+        document['equipped_selector']=dict(portrait_glyph_base=334,portrait_x=portrait_x,portrait_y=166,selected_size=[24,22],selected_color=[1,0,0,1],text=[152,153,154],origins=[[80,80],[80,96],[80,112]],source_portraits=0x801cd5d0,source_outline_init=0x801c6b78,source_outline_draw=0x801cd030)
+        document['windows']['sell_equipped']=windows['confirmation']
         document['confirmation']=dict(text={'buy_confirm':[143,144,145],'buy_cancel':[140,141,142],'sell_confirm':[149,150,151],'sell_cancel':[146,147,148]},origins=[[80,80],[80,96],[80,112]],cursor_glyph=264,cursor_scale=.5,cursors={'yes':[132,120],'no':[228,120]},total_origin=[107,84],total_digits=9,total_spacing=8,source_text=0x801cb384,source_input=0x801cb894,source_total=0x801cf678)
         document['source']['descriptions_sha256']=hashlib.sha256(self.descriptions).hexdigest();document['source']['menu_text_sha256']=hashlib.sha256(self.menu_text).hexdigest()
         document['source']['name_tables_sha256']={str(bank):hashlib.sha256(table).hexdigest() for bank,table in self.names.items()}

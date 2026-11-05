@@ -105,7 +105,7 @@ def main():
                 with Image.open(folder/assets[label['texture']]['file']) as image:assert image.convert('RGBA').tobytes()==rgba,digit
                 source_digit_pixels+=1
             source_shop_text_pixels=0
-            for table,identifiers,group,cells,address in ((importer.descriptions,[row['item'] for row in compiler.stock],'descriptions',57,0x80174000),(importer.menu_text,[124],'text',24,0x80175000),(importer.menu_text,list(range(140,152)),'text',54,0x80175000)):
+            for table,identifiers,group,cells,address in ((importer.descriptions,[row['item'] for row in compiler.stock],'descriptions',57,0x80174000),(importer.menu_text,[124],'text',24,0x80175000),(importer.menu_text,list(range(140,155)),'text',54,0x80175000)):
                 name_cpu.mem_write(address&0x1fffffff,table)
                 for identifier in identifiers:
                     name_cpu.reg_write(UC_MIPS_REG_A0,address);name_cpu.reg_write(UC_MIPS_REG_A1,identifier);name_cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);name_cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);name_cpu.emu_start(0x80033728,0x801ff000,count=1000)
@@ -515,7 +515,7 @@ def main():
         category_source.append((sequence if selection is None else sequence[:-1],selection))
     category_cases=[]
     for sequence,selection in category_source:
-        world=copy.deepcopy(package['world']);world['shop'].update(open=True,page='sell');world.update(gold=100,inventory={'1':2},inventory_slots={**{str(bank):[-1]*capacity for bank,_,_,capacity in XenogearsDisc.INVENTORY_BANKS},'0':[-1,1]+[-1]*148})
+        world=copy.deepcopy(package['world']);world['shop'].update(open=True,page='sell');world.update(gold=100,available_party=[0],party_frame_mask=65535,inventory={'1':2},inventory_slots={**{str(bank):[-1]*capacity for bank,_,_,capacity in XenogearsDisc.INVENTORY_BANKS},'0':[-1,1]+[-1]*148})
         page='main' if selection is None else ('sell_equipped' if selection==0 else 'sell_items')
         expected=[dict(path=['shop','page'],value=page),dict(path=['shop','sell_category'],value=3 if selection is None else selection),dict(path=['shop','busy'],value=False),dict(path=['gold'],value=100),dict(path=['inventory'],value=world['inventory']),dict(path=['inventory_slots'],value=world['inventory_slots'])]
         if selection==3:expected += [dict(path=['shop','sell_entries'],value=[dict(slot=1,item=1,count=2,price=10)]),dict(path=['shop','sell_count'],value=1)]
@@ -828,11 +828,38 @@ def main():
     sell_view_cases.append(dict(name='sell_view_empty',catalog_id='shop',actions=package['actions'],world=world,action='shop.sell_input',facts=dict(button=4),expected=[dict(path=['shop','sell_view'],value=[]),dict(path=['inventory'],value={}),dict(path=['inventory_slots','0'],value=[-1]*150)]))
     label=interface['sale_prices']['0'];buy_samples.append(dict(shop=dict(page='sell_items',sell_view=[],cursor=7),source_tick=0,rasters=[dict(texture=label['texture'],origin=[152,18],size=label['size'],brightness=1,blend='mix')],glyphs=[],cursor=dict(glyph=351,origin=[28,141],size=[8,11])))
     cases.extend(sell_view_cases)
+    dialog_rects.clear();heap[0]=0x120000
+    for register,value in ((UC_MIPS_REG_A0,152),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):dialog_cpu.reg_write(register,value)
+    dialog_cpu.emu_start(0x801cb384,0x801ff000,count=1000000);assert dialog_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+    selector=interface['equipped_selector'];assert dialog_rects==[dict(origin=origin,size=interface['text'][str(identifier)]['size']) for origin,identifier in zip(selector['origins'],selector['text'])]
+    selector_samples=[]
+    selector_cases=[]
     equipped_cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);equipped_cpu.mem_map(0,0x200000);equipped_cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);equipped_cpu.mem_write(0x1c5000,store);equipped_cpu.mem_write(0x625a0,struct.pack('<I',0x80100000));equipped_cpu.mem_write(0x100450,struct.pack('<I',0x80110000))
     members=[0,2,10];slots={0:[1,0,2],2:[4,4,5],10:[0,0,0]};equipped_inputs=[];equipped_calls=[];equipped_prompts=[]
     for character in members:
         equipped_cpu.mem_write(0x10030c+character,b'\1');equipped_cpu.mem_write(0x6d634+0x26c+character*0xa4+XenogearsDisc.CHARACTER_STATS['weapon_id'][0],b'\7')
         for slot,item in enumerate(slots[character]):equipped_cpu.mem_write(0x6d634+0x26c+character*0xa4+XenogearsDisc.CHARACTER_STATS[f'accessory_{slot}'][0],bytes((item,)))
+    equipped_cpu.mem_write(0x1146a5,bytes((len(members),)))
+    equipped_cpu.mem_write(0x10033c,struct.pack('<I',0x80120000));equipped_cpu.reg_write(UC_MIPS_REG_SP,0x801fe000)
+    equipped_cpu.emu_start(0x801c6b78,0x801c6d88,count=100000);assert equipped_cpu.reg_read(UC_MIPS_REG_PC)==0x801c6d88
+    for index,x in enumerate(selector['portrait_x']):
+        for buffer in range(2):
+            top=bytes(equipped_cpu.mem_read(0x113890+(index*2+buffer)*24,24));bottom=bytes(equipped_cpu.mem_read(0x113a40+(index*2+buffer)*24,24))
+            assert top[4:7]==bottom[4:7]==bytes((255,0,0))
+            assert struct.unpack_from('<6h',top,8)==(x,166,x+24,166,x+24,188)
+            assert struct.unpack_from('<6h',bottom,8)==(x,166,x,188,x+24,188)
+    portrait_calls=[];portrait_frames=[]
+    portrait_font=equipped_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(portrait_calls.append(dict(glyph=machine.reg_read(UC_MIPS_REG_A1),origin=list(struct.unpack('<ii',machine.mem_read((machine.reg_read(UC_MIPS_REG_SP)+16)&0x1fffffff,8))))),machine.reg_write(UC_MIPS_REG_V0,1),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x8002675c,end=0x8002675c)
+    portrait_wait=equipped_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(portrait_frames.append(portrait_calls.copy()),portrait_calls.clear(),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x801cb014,end=0x801cb014)
+    for available in ([0],[0,2,10],[]):
+        for character in range(11):equipped_cpu.mem_write(0x10030c+character,bytes((int(character in available),)))
+        portrait_frames.clear();portrait_calls.clear();equipped_cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);equipped_cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+        equipped_cpu.emu_start(0x801cd5d0,0x801ff000,count=100000);assert equipped_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000 and len(portrait_frames)==11
+        assert portrait_frames[-1]==[dict(glyph=334+character,origin=[72+26*index,166]) for index,character in enumerate(available)]
+        for selected in range(max(1,len(available))):
+            selector_samples.append(dict(members=available,cursor=selected,glyphs=copy.deepcopy(portrait_frames[-1]),rasters=[dict(texture=interface['text'][str(identifier)]['texture'],origin=origin,size=interface['text'][str(identifier)]['size']) for identifier,origin in zip(selector['text'],selector['origins'])],outline=[] if not available else [dict(origin=[72+26*selected,166],size=[24,1]),dict(origin=[96+26*selected,166],size=[1,22]),dict(origin=[72+26*selected,188],size=[24,1]),dict(origin=[72+26*selected,166],size=[1,22])]))
+    equipped_cpu.hook_del(portrait_font);equipped_cpu.hook_del(portrait_wait)
+    for character in range(11):equipped_cpu.mem_write(0x10030c+character,bytes((int(character in members),)))
     equipped_cpu.mem_write(0x1146a5,bytes((len(members),)))
     for address in (0x801cd5d0,0x801cb7f4,0x801cac7c):equipped_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA)),begin=address,end=address)
     equipped_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(equipped_prompts.append(machine.reg_read(UC_MIPS_REG_A0)),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x801cb384,end=0x801cb384)
@@ -845,6 +872,39 @@ def main():
         assert equipped_calls==expected and equipped_cpu.reg_read(UC_MIPS_REG_V0)==int(owner is not None)
         for character in members:
             assert equipped_cpu.mem_read(0x6d634+0x26c+character*0xa4+0x74,3)==bytes(slots[character])
+        world=copy.deepcopy(package['world']);world.update(gold=100,available_party=[10,0,2],party_frame_mask=65535,actors={str(character):dict(weapon_id=7,**{f'accessory_{slot}':item for slot,item in enumerate(slots[character])}) for character in members},inventory={'516':9},inventory_slots={'2':[516]+[-1]*199});world['shop'].update(open=True,page='sell',sell_category=0)
+        entries=[] if owner is None else [dict(slot=index,item=512+item,count=1,price=compiler.equipment_sale_records[2][str(512+item)]['price']) for index,item in enumerate(item for item in slots[owner] if item)]
+        expected_native=[dict(path=['shop','page'],value='sell' if owner is None else 'sell_items'),dict(path=['shop','equipped_members'],value=members),dict(path=['shop','busy'],value=False)]+[dict(path=[key],value=world[key]) for key in ('actors','gold','inventory','inventory_slots')]
+        if owner is not None:expected_native += [dict(path=['shop','equipped_owner'],value=owner),dict(path=['shop','sell_entries'],value=entries),dict(path=['shop','sell_view'],value=[dict(entry,pending=0,remaining=1) for entry in entries])]
+        selector_cases.append(dict(name='equipped_selector_'+str(sequence),catalog_id='shop',actions=package['actions'],world=world,action='shop.sell_category_input',facts=dict(button=4),dispatches=[dict(action='shop.equipped_input',facts=dict(button=button)) for button in sequence],expected=expected_native))
+    cases.extend(selector_cases)
+    for name,sequence,confirmed in (('sell_first',[0,4,2,4],True),('sell_duplicate_second',[1,0,4,2,4],True),('cancel_default_no',[0,4,4],False),('discard',[0,5,2,4],False)):
+        case=copy.deepcopy(selector_cases[1]);case['name']='equipped_ui_'+name
+        prompt=False
+        for button in sequence:
+            case['dispatches'].append(dict(action='shop.confirm_input' if prompt else 'shop.sell_input',facts=dict(button=button)))
+            if button in (4,5):prompt=True
+        before=case['world'];actors=copy.deepcopy(before['actors']);gold=100
+        if confirmed:
+            actors['2']['accessory_0']=0;gold+=compiler.equipment_sale_records[2]['516']['price']
+        case['expected']=[dict(path=['actors'],value=actors),dict(path=['gold'],value=gold),dict(path=['inventory'],value=before['inventory']),dict(path=['inventory_slots'],value=before['inventory_slots']),dict(path=['shop','busy'],value=False),dict(path=['shop','page'],value='sell' if confirmed or name=='discard' else 'sell_items')]
+        selector_cases.append(case);cases.append(case)
+    for name,available,mask,sequence,members_expected,page in (
+        ('empty_roster',[],65535,[4],[],'sell_equipped'),
+        ('masked_roster',[10,0,2],0,[4],[],'sell_equipped'),
+        ('partial_mask',[10,0,2],5,[2,4],[0,2],'sell_items'),
+        ('navigation_only',[10,0,2],65535,[0],[0,2,10],'sell_equipped'),
+    ):
+        case=copy.deepcopy(selector_cases[0]);case['name']='equipped_selector_'+name;case['world'].update(available_party=available,party_frame_mask=mask)
+        case['dispatches']=[dict(action='shop.equipped_input',facts=dict(button=button)) for button in sequence]
+        case['expected']=[dict(path=['shop','equipped_members'],value=members_expected),dict(path=['shop','page'],value=page),dict(path=['shop','busy'],value=False)]+[dict(path=[key],value=case['world'][key]) for key in ('actors','gold','inventory','inventory_slots')]
+        if name=='partial_mask':case['expected'].append(dict(path=['shop','equipped_owner'],value=2))
+        selector_cases.append(case);cases.append(case)
+    case=copy.deepcopy(selector_cases[1]);case['name']='equipped_then_inventory_accessories'
+    case['dispatches'] += [dict(action=action,facts=dict(button=button)) for action,button in (('shop.sell_input',5),('shop.sell_category_input',3),('shop.sell_category_input',4))]
+    entry=dict(slot=0,item=516,count=9,price=compiler.equipment_sale_records[2]['516']['price'])
+    case['expected']=[dict(path=['shop','equipped_mode'],value=False),dict(path=['shop','sell_entries'],value=[entry]),dict(path=['shop','sell_view'],value=[dict(entry,pending=0,remaining=9)]),dict(path=['shop','busy'],value=False)]+[dict(path=[key],value=case['world'][key]) for key in ('actors','gold','inventory','inventory_slots')]
+    selector_cases.append(case);cases.append(case)
     equipped_sale_cases=[]
     for name,owner,original,sold,gold in (
         ('first',0,[1,0,2],[1,0],100),('after_hole',2,[0,4,5],[0,1],100),
@@ -871,11 +931,13 @@ def main():
         case['expected']=[dict(path=[key],value=case['world'][key]) for key in ('actors','gold','inventory','inventory_slots')]+[dict(path=['shop','result'],value='unavailable'),dict(path=['shop','busy'],value=False)]
         equipped_sale_cases.append(case)
     cases.extend(equipped_sale_cases)
+    for sample in selector_samples:
+        buy_samples.append(dict(shop=dict(page='sell_equipped',equipped_members=sample['members'],equipped_cursor=sample['cursor']),source_tick=0,rasters=[dict(label,brightness=1,blend='mix') for label in sample['rasters']],glyphs=sample['glyphs'],outline=sample['outline']))
     preview=next((argument.split('=',1)[1] for argument in sys.argv[2:] if argument.startswith('--shop-preview=')),None)
     if preview:
         preview=Path(preview).resolve();preview.mkdir(parents=True,exist_ok=True)
         with XenogearsDisc(sys.argv[1]) as owned:preview_assets=ShopAssetImporter(owned).install(preview)
-        (preview/'presentation-cases.json').write_text(json.dumps(dict(assets=preview_assets,samples=main_samples,buy_samples=buy_samples)))
+        (preview/'presentation-cases.json').write_text(json.dumps(dict(assets=preview_assets,samples=main_samples,buy_samples=buy_samples,selector_samples=selector_samples)))
     for case in cases:case['configuration']=package['configuration']
     with tempfile.TemporaryDirectory(prefix='xeno-shop-') as temporary:
         fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(dict(catalogs=catalogs,cases=cases)))
@@ -884,8 +946,10 @@ def main():
         print(result.stdout.strip())
     print(f'XENO_SHOP_SOURCE_PASS dispatch={dispatch_cases} real_operand_reader=1 merchant_byte=1 menu=4 awaited_flag=1 pc_wrap=1 stock_records=40 lahan_stock=4 prices=4 price_boundaries=8 original_compaction=1 original_buy_and_sell_price=1')
     print(f'XENO_SHOP_SALE_SOURCE_PASS eligibility={sale_list_cases} baskets={sale_baskets} item_flag_0x10=1 zero_price_allowed=1 ordered_holes=1 gold_cap=9999999 sound_stub=1')
+    print(f'XENO_SHOP_EQUIPPED_SELECTOR_LAYOUT_PASS states={len(selector_samples)} source_reveal_frames=11 original_portrait_calls=1 original_outline_primitives=18 original_prompt_geometry=1 font_layout_and_frame_wait_stub=1')
+    print(f'XENO_SHOP_EQUIPPED_SELECTOR_NATIVE_PASS cases={len(selector_cases)} source_sequences=6 canonical_roster=1 compact_slots=1 shared_input_confirmation=1 ui_unverified=1')
     print(f'XENO_SHOP_EQUIPPED_SALE_PASS source_baskets=7 native_cases={len(equipped_sale_cases)} first_matching_slot=1 duplicate_ids=1 original_owner=1 canonical_actor=1 inventory_unchanged=1 atomic_failure=1 ui_unverified=1')
-    print(f'XENO_SHOP_PURCHASE_NATIVE_PASS source_baskets={purchases} native_cases={len(cases)-len(sale_cases)-len(menu_cases)-len(buy_cases)-len(availability_cases)-len(sell_list_cases)-len(sell_input_cases)-len(category_cases)-len(equipment_cases)-len(details_cases)-len(confirmation_cases)-len(sell_view_cases)-len(equipped_sale_cases)-7} canonical_inventory=1 ordered_slots=1 atomic_failure=1 sound_stub=1 ui_unverified=1')
+    print(f'XENO_SHOP_PURCHASE_NATIVE_PASS source_baskets={purchases} native_cases={len(cases)-len(sale_cases)-len(menu_cases)-len(buy_cases)-len(availability_cases)-len(sell_list_cases)-len(sell_input_cases)-len(category_cases)-len(equipment_cases)-len(details_cases)-len(confirmation_cases)-len(sell_view_cases)-len(equipped_sale_cases)-len(selector_cases)-7} canonical_inventory=1 ordered_slots=1 atomic_failure=1 sound_stub=1 ui_unverified=1')
     print(f'XENO_SHOP_SALE_NATIVE_PASS source_baskets={sale_baskets-1} native_cases={len(sale_cases)} canonical_inventory=1 ordered_slots=1 atomic_failure=1 ui_unverified=1')
     print('XENO_SHOP_FIELD_NATIVE_PASS field=6 source_pc=0xb2 translation_errors=0 cases=7 original_merchant_routine=1 first_and_repeat_greetings=1 awaited_session=1 purchase_while_open=1 source_continuation_on_close=1 ui_unverified=1')
     print(f'XENO_SHOP_INTERFACE_ASSETS_PASS glyphs=385 textures={interface_images} independent_title_pixel_comparisons=6 shop_labels=3 max_polygons=18 installed_hashes=1 presentation_unverified=1')
