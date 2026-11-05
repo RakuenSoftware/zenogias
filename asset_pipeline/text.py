@@ -28,6 +28,14 @@ def messages(bundle):
                 elif sub == 2:
                     automatic += operand
                     tokens.append(dict(type='auto_close', offset=len(text), ticks=operand))
+                elif sub == 13:
+                    if bundle[cursor:cursor+2] != bytes((15,2)) or cursor+3 >= len(bundle) or bundle[cursor+3] != 0:
+                        raise ValueError('Nonterminal confirmable dialogue delay is not verified.')
+                    # Retail 800343E0 sets a confirmable delay and auto-close.
+                    # The render routine decrements once in the token frame,
+                    # twice in subsequent waiting frames, then closes on the
+                    # next update. Confirm skips to the following close token.
+                    tokens.append(dict(type='confirm_window',offset=len(text),ticks=(operand+2)//2,confirmed_ticks=(bundle[cursor+2]+2)//2+1,timeout_choice=255))
                 elif sub == 1:tokens.append(dict(type='style', offset=len(text), value=operand))
                 elif sub == 5:
                     names = ['Fei','Citan','Elly','Bart','Billy','Rico','Emeralda','Chu-Chu','Maria']

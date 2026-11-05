@@ -1704,11 +1704,27 @@ This check runs the original RPS interaction with insufficient gold, walks the
 original floor and stairs to the basement, chooses the elder's allowance branch,
 and verifies 120G and persistent bit7 of variable706. It walks upstairs and back
 down, then repeats the conversation to verify that reloading the field does not
-award a second allowance. It does not establish full RPS minigame fidelity:
-the timed choice contains text control `0F 0D 80`, whose retail handler at
-`800343E0` sets delay128, auto-close and the confirmable-delay flag. That timing
-and the winning streak/reward routes remain unverified; the item shop is also
-still absent from installation pending its store-menu command.
+award a second allowance. It then walks to the RPS opponent and uses normal
+interaction selection for timeout (15G penalty), win (50G), loss (50G), draw
+and a five-win streak. The subsequent original conversation awards item 76,
+sets bit15 of variable 718 and inserts one ordered inventory slot; another
+conversation must not award it again.
+
+Text control `0F 0D 80` now imports as a shared terminal `confirm_window` token.
+The retail handler at `800343E0` sets delay128, auto-close and a confirmable-delay
+flag. The original counter decrements in two places, so this window expires
+after 65 further dialogue updates; confirmation skips to the following close
+token and closes after 2 updates. Expiration returns choice 255 rather than the
+highlighted hand. Native render frames do not advance that source clock.
+
+```sh
+.venv/bin/python tests/validate_dialogue_timing.py disc1.bin
+```
+
+This executes the retail dispatcher, counter, text update and confirm routines
+for 256 delay operands and 512 confirmations, skipping only the video upload.
+Retail text-reveal pacing and choice-cursor/color presentation still need comparison. The item shop
+is absent from installation pending its store-menu command.
 
 
 ### Native Item rule boundaries

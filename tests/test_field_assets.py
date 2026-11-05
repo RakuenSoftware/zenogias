@@ -140,3 +140,12 @@ class FieldAssetTests(unittest.TestCase):
         self.assertEqual(decoded[0]['auto_close_ticks'], 20)
         self.assertEqual(decoded[0]['tokens'][0], dict(type='pause', offset=1, ticks=30))
         self.assertEqual(decoded[1]['text'], 'B')
+
+    def test_terminal_confirmable_delay_keeps_timeout_and_confirm_clocks(self):
+        for operand in range(256):
+            data=struct.pack('<IH2B',0,8,24,4)+bytes((32,15,13,operand,15,2,1,0))
+            message=messages(data)[0]
+            self.assertEqual(message['tokens'][0],dict(type='confirm_window',offset=1,ticks=(operand+2)//2,confirmed_ticks=2,timeout_choice=255))
+            self.assertEqual(message['auto_close_ticks'],1)
+        with self.assertRaisesRegex(ValueError,'Nonterminal confirmable'):
+            messages(struct.pack('<IH2B',0,8,24,4)+bytes((32,15,13,128,33,0)))
