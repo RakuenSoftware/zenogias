@@ -78,6 +78,10 @@ class ShopAssetImporter(RigAssetImporter):
         cursor_x=struct.unpack_from('<3i',self.overlay,0x801d2194-0x801c5000);cursor_y=struct.unpack_from('<3i',self.overlay,0x801d21b0-0x801c5000)
         main_menu=dict(entries=[dict(orb=pairs[index*2],label=pairs[index*2+1]) for index in range(3)],origin=[160,150],scale=4096,initial_selection=2,selection_actions=['exit','sell','buy'],selected_orb_offset=13,cursor_glyph=264,cursors=[list(point) for point in zip(cursor_x,cursor_y)])
         document=dict(schema=1,screen_size=[320,224],glyphs=glyphs,main_menu=main_menu,source=dict(directory=16,file=1,font_member=2,images_member=1,palette_member=0,font_sha256=hashlib.sha256(font).hexdigest(),images_sha256=hashlib.sha256(self.images).hexdigest(),palette_sha256=hashlib.sha256(self.palette).hexdigest(),layout_overlay_sha256=hashlib.sha256(self.overlay).hexdigest(),main_menu_table=0x801d1f54,main_menu_draw=0x801cc024,main_menu_control=0x801ccad8))
+        sell_pairs=struct.unpack_from('<8i',self.overlay,0x801d1f8c-0x801c5000)
+        if sell_pairs!=(272,315,273,314,274,313,275,312):raise ValueError('Unverified original sell categories.')
+        sell_x=struct.unpack_from('<4i',self.overlay,0x801d2194-0x801c5000+12);sell_y=struct.unpack_from('<4i',self.overlay,0x801d21b0-0x801c5000+12)
+        document['sell_menu']=dict(entries=[dict(orb=sell_pairs[index*2],label=sell_pairs[index*2+1]) for index in range(4)],origin=[160,150],scale=4096,initial_selection=3,selection_actions=['equipped','accessories','weapons','items'],selected_orb_offset=13,cursor_glyph=264,cursors=[list(point) for point in zip(sell_x,sell_y)],source_table=0x801d1f8c,source_draw=0x801cc720)
         document['windows']=dict(**windows,fill_color=[104/255,104/255,104/255,.5],source_init=0x801c7370,source_layout=0x801c875c)
         labels={}
         for bank,table in self.names.items():

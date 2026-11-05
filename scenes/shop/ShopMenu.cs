@@ -18,12 +18,12 @@ public partial class ShopMenu : Node
         if (!IsInstanceValid(field) || sourceTick < 0) return Error.InvalidParameter;
         string page = shop.GetValueOrDefault("page", "").AsString();
         bool confirmationPage = page is "buy_confirm" or "buy_cancel" or "sell_confirm" or "sell_cancel";
-        if (page is not ("main" or "buy") && !confirmationPage) return Error.Unavailable;
+        if (page is not ("main" or "buy" or "sell") && !confirmationPage) return Error.Unavailable;
         int selection = 0;
-        if (page == "main")
+        if (page is "main" or "sell")
         {
-            var value = shop.GetValueOrDefault("selection");
-            if (value.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(value.AsDouble()) || value.AsDouble() != Math.Truncate(value.AsDouble()) || value.AsDouble() < 0 || value.AsDouble() > 2) return Error.InvalidParameter;
+            var value = shop.GetValueOrDefault(page == "sell" ? "sell_category" : "selection");
+            if (value.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(value.AsDouble()) || value.AsDouble() != Math.Truncate(value.AsDouble()) || value.AsDouble() < 0 || value.AsDouble() > (page == "sell" ? 3 : 2)) return Error.InvalidParameter;
             selection = value.AsInt32();
         }
         var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
@@ -36,10 +36,10 @@ public partial class ShopMenu : Node
             _interface = parsed.AsGodotDictionary().Duplicate(true);
             if (_interface.GetValueOrDefault("glyphs").VariantType != Variant.Type.Dictionary || _interface.GetValueOrDefault("main_menu").VariantType != Variant.Type.Dictionary) return Error.FileCorrupt;
         }
-        using var menu = _interface["main_menu"].AsGodotDictionary(); using var glyphs = _interface["glyphs"].AsGodotDictionary();
+        using var menu = _interface[page == "sell" ? "sell_menu" : "main_menu"].AsGodotDictionary(); using var glyphs = _interface["glyphs"].AsGodotDictionary();
         using var entries = menu["entries"].AsGodotArray(); using var origin = menu["origin"].AsGodotArray();
         var layout = new List<(int Glyph, float X, float Y, int Layer, float Scale)>();
-        if (page == "main")
+        if (page is "main" or "sell")
         {
             for (int index = 0; index < entries.Count; index++)
             {

@@ -584,7 +584,20 @@ def main():
         expected=[]
         for index,entry in enumerate(interface['main_menu']['entries']):expected += [dict(glyph=entry['orb']+(13 if index==selection else 0),origin=[160,150]),dict(glyph=entry['label'],origin=[160,150])]
         expected.append(dict(glyph=264,origin=interface['main_menu']['cursors'][selection]));assert main_draw==expected
-        main_samples.append(dict(selection=selection,calls=copy.deepcopy(main_draw),draw_calls=[copy.deepcopy(main_draw[index]) for index in (4,2,0,5,3,1,6)]))
+        main_samples.append(dict(page='main',selection=selection,calls=copy.deepcopy(main_draw),draw_calls=[copy.deepcopy(main_draw[index]) for index in (4,2,0,5,3,1,6)]))
+    equipment_cpu.mem_write(0x100354,struct.pack('<I',0x80170000));equipment_cpu.mem_write(0x100336,b'\1');equipment_cpu.mem_write(0x10033a,b'\4')
+    equipment_cpu.mem_write(0x1001d4,struct.pack('<I',0x80190000));cursor_submissions=[]
+    equipment_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(cursor_submissions.append(machine.reg_read(UC_MIPS_REG_A1)),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x80043b48,end=0x80043b48)
+    for selection in range(4):
+        main_draw.clear();equipment_cpu.mem_write(0x100338,bytes((selection,)))
+        for register,value in ((UC_MIPS_REG_A0,0),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):equipment_cpu.reg_write(register,value)
+        equipment_cpu.emu_start(0x801cc720,0x801ff000,count=10000);assert equipment_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+        expected=[]
+        for index,entry in enumerate(interface['sell_menu']['entries']):expected += [dict(glyph=entry['orb']+(13 if index==selection else 0),origin=[160,150]),dict(glyph=entry['label'],origin=[160,150])]
+        expected.append(dict(glyph=264,origin=interface['sell_menu']['cursors'][selection]));assert main_draw==expected
+        main_samples.append(dict(page='sell',selection=selection,calls=copy.deepcopy(main_draw),draw_calls=[copy.deepcopy(main_draw[index]) for index in (6,4,2,0,7,5,3,1,8)]))
+        cursor_submissions.clear();equipment_cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);equipment_cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);equipment_cpu.emu_start(0x801c8e28,0x801ff000,count=1000);assert equipment_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+        assert cursor_submissions==[0x80180128,0x80180000]
     # Keep the complete retail buy-row setup and font blits. Substitute heap
     # ownership and GPU upload/wait only, capturing final row rectangles.
     name_cpu.mem_write(0x1c5000,store);name_cpu.mem_write(0x625a0,struct.pack('<I',0x80100000));name_cpu.mem_write(0x100450,struct.pack('<I',0x80110000));name_cpu.mem_write(0x100330,struct.pack('<I',0x80160000));name_cpu.mem_write(0x16001c,struct.pack('<I',0x80161000));name_cpu.mem_write(0x161000,items)
@@ -775,6 +788,7 @@ def main():
     print(f'XENO_SHOP_SELL_CATEGORY_NATIVE_PASS source_sequences={len(category_source)} source_dispatches=4 native_cases={len(category_cases)} initial_items=1 inventory_bank_mapping=1 category_draw_stub=1 equipped_transfers_unverified=1')
     print(f'XENO_SHOP_EQUIPMENT_SALE_NATIVE_PASS source_prices={equipment_prices} source_lists={equipment_lists} source_baskets={equipment_baskets} native_cases={len(equipment_cases)} canonical_bank_mapping=1 full_checkouts=2 equipped_items_unverified=1 presentation_unverified=1')
     print('XENO_SHOP_MAIN_DRAW_SOURCE_PASS selections=3 original_highlight=1 selected_orb_offset=13 cursor_tables=1 complete_font_call_sequence=1')
+    print('XENO_SHOP_SELL_MENU_DRAW_SOURCE_PASS selections=4 selected_orb_offset=13 cursor_table_offset=3 original_font_call_sequence=1 original_cursor_submissions=1 unused_backdrop_not_submitted=1')
     print(f'XENO_SHOP_NAME_ASSETS_PASS original_name_pointers={source_name_pointers} original_name_pixel_comparisons={source_name_pixels} original_digit_pixel_comparisons={source_digit_pixels} ink_outline_advance=1 raw_assets_private=1')
     print('XENO_SHOP_BUY_ROWS_SOURCE_PASS rectangles=8 raster_pixel_comparisons=8 pending_glyphs=10 quantity_states=3 availability=1 dim_tint=0.25 dim_blend=add gpu_upload_stub=1')
     print('XENO_SHOP_ROW_CURSOR_SOURCE_PASS ticks=60 rows=8 frames=5 frame_ticks=6 advance_before_draw=1 font_geometry_stub=1 gpu_emission_stub=1')

@@ -28,8 +28,8 @@ public partial class ValidateShopPresentation : Node
                 if (DisplayServer.GetName() != "headless") GetWindow().Size = size;
                 foreach (var sampleValue in fixture["samples"].AsGodotArray())
                 {
-                    using var sample = sampleValue.AsGodotDictionary(); int selection = sample["selection"].AsInt32();
-                    if (menu.Show(field, new() { ["page"] = "main", ["selection"] = selection }) != Error.Ok) throw new InvalidOperationException("Cannot draw source shop menu.");
+                    using var sample = sampleValue.AsGodotDictionary(); int selection = sample["selection"].AsInt32(); string page = sample["page"].AsString();
+                    if (menu.Show(field, new() { ["page"] = page, [page == "sell" ? "sell_category" : "selection"] = selection }) != Error.Ok) throw new InvalidOperationException("Cannot draw source shop menu.");
                     var control = (Control)field.ScreenQuads["shop.menu"]["control"].AsGodotObject();
                     if (retained != null && retained != control) throw new InvalidOperationException("Menu redraw replaced its shared control."); retained = control;
                     int index = 0;
@@ -52,12 +52,12 @@ public partial class ValidateShopPresentation : Node
                     if (DisplayServer.GetName() != "headless")
                     {
                         await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-                        using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); if (image.SavePng(root.PathJoin($"main-{size.X}-{selection}.png")) != Error.Ok) throw new InvalidOperationException("Cannot capture rendered shop menu.");
+                        using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); if (image.SavePng(root.PathJoin($"{page}-{size.X}-{selection}.png")) != Error.Ok) throw new InvalidOperationException("Cannot capture rendered shop menu.");
                     }
                     checks++;
                 }
             }
-            if (menu.Show(field, new() { ["page"] = "main", ["selection"] = -1 }) != Error.InvalidParameter || menu.Show(field, new() { ["page"] = "main", ["selection"] = 3 }) != Error.InvalidParameter || retained == null || retained.GetChildCount() != 8) throw new InvalidOperationException("Invalid selection changed the visible shop menu.");
+            if (menu.Show(field, new() { ["page"] = "main", ["selection"] = 2 }) != Error.Ok || menu.Show(field, new() { ["page"] = "main", ["selection"] = -1 }) != Error.InvalidParameter || menu.Show(field, new() { ["page"] = "main", ["selection"] = 3 }) != Error.InvalidParameter || menu.Show(field, new() { ["page"] = "sell", ["sell_category"] = 4 }) != Error.InvalidParameter || retained == null || retained.GetChildCount() != 8) throw new InvalidOperationException("Invalid selection changed the visible shop menu.");
             int buyChecks = 0; int confirmationChecks = 0;
             foreach (var size in new[] { new Vector2I(960, 720), new Vector2I(1280, 720) })
             {
