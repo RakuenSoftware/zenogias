@@ -15,7 +15,7 @@ from asset_pipeline.shop_rules import ShopRulesCompiler
 
 def main():
     from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
-    from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_V0,UC_MIPS_REG_S0,UC_MIPS_REG_S3,UC_MIPS_REG_S4,UC_MIPS_REG_S6,UC_MIPS_REG_SP,UC_MIPS_REG_RA,UC_MIPS_REG_PC
+    from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_A3,UC_MIPS_REG_V0,UC_MIPS_REG_S0,UC_MIPS_REG_S3,UC_MIPS_REG_S4,UC_MIPS_REG_S6,UC_MIPS_REG_SP,UC_MIPS_REG_RA,UC_MIPS_REG_PC
     with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else Path(__file__).resolve().parents[1]/'disc1.bin') as disc:
         executable=disc.executable();field=unpack(disc.file(36));store=disc.file(disc.dirs[16]+7)
         stock=unpack(RigAssetImporter.parts(disc.file(disc.dirs[16]-1))[6])
@@ -26,7 +26,7 @@ def main():
     assert struct.unpack_from('<I',field,0x800ae6a0-0x8006faf0+0x59*4)[0]==0x800939a0
     load,size=struct.unpack_from('<II',executable,24)
     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cpu.mem_write(0x6faf0,field);cpu.mem_write(0x1c5000,store)
-    for boundary in (0x801c6b70,0x801cdf74,0x801d013c):cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.reg_write(UC_MIPS_REG_PC,0x801ff000),begin=boundary,end=boundary)
+    for boundary in (0x801c6b70,0x801cdf74,0x801d013c,0x801d10a4):cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.reg_write(UC_MIPS_REG_PC,0x801ff000),begin=boundary,end=boundary)
     dispatch_cases=0
     for merchant in (0,1,39,255,256,32767):
         for pc in (123,65534):
@@ -67,6 +67,46 @@ def main():
     # Supply that budget and the four pending quantities, skipping only sound.
     # Its actual slot search, insertion and byte stack writes remain original.
     cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA)),begin=0x801cac7c,end=0x801cac7c)
+    # Run the original sale-list builder up to its first presentation call.
+    # Consumables use category 2. Bit 0x10 at item record +6 hides an item;
+    # neither a zero price nor other flag bits makes it ineligible.
+    sale_list_cases=0
+    for flags,price in ((0,0),(0,1),(0,20),(0x10,20),(0x11,20),(0xef,0)):
+        records=bytearray(items);records[16+6]=flags;struct.pack_into('<H',records,16+2,price)
+        cpu.mem_write(0x130000,bytes(records));cpu.mem_write(0x140000,bytes((1,0,1,1)));cpu.mem_write(0x140100,bytes((3,3,0,2)))
+        cpu.reg_write(UC_MIPS_REG_A0,4);cpu.reg_write(UC_MIPS_REG_A1,0x80140000);cpu.reg_write(UC_MIPS_REG_A2,0x80140100);cpu.reg_write(UC_MIPS_REG_A3,2)
+        cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.mem_write(0x1fe010,struct.pack('<III',1,0,0))
+        cpu.emu_start(0x801d0e68,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+        frame=0x1fe000-0xd0
+        ids,counts=struct.unpack('<I',cpu.mem_read(frame+0x60,4))[0],struct.unpack('<I',cpu.mem_read(frame+0x78,4))[0]
+        count=struct.unpack('<I',cpu.mem_read(frame+0x90,4))[0] if not flags&0x10 else 0
+        # The zero-result path never initializes the UI's count field.
+        assert cpu.mem_read(ids&0x1fffffff,4)==(bytes(4) if flags&0x10 else bytes((1,1,0,0)))
+        assert cpu.mem_read(counts&0x1fffffff,4)==(bytes(4) if flags&0x10 else bytes((3,2,0,0)))
+        assert count==(0 if flags&0x10 else 2)
+        sale_list_cases+=1
+    cpu.mem_write(0x130000,items)
+    # Sale confirmation commits the selected quantities against the original
+    # ordered bank. Exhausted stacks clear IDs in place, retaining later slots.
+    sale_baskets=0
+    for name,ids,counts,sold,gold in (
+        ('partial',[1,6,49],[3,2,1],[1,0,0],100),
+        ('exhausted_hole',[1,6,49],[3,2,1],[3,0,1],100),
+        ('preexisting_hole',[1,0,6,50],[2,0,3,1],[0,0,2,1],200),
+        ('cap',[1],[99],[99],9999990),
+        ('empty_basket',[1,6],[2,3],[0,0],100),
+    ):
+        capacity=150;ids=ids+[0]*(capacity-len(ids));counts=counts+[0]*(capacity-len(counts));sold=sold+[0]*(capacity-len(sold))
+        revenue=sum((struct.unpack_from('<H',items,item*16+2)[0]>>1)*quantity for item,quantity in zip(ids,sold))
+        cpu.mem_write(0x140000,bytes(ids));cpu.mem_write(0x140100,bytes(sold));cpu.mem_write(0x6f65a,bytes(ids));cpu.mem_write(0x6f5c4,bytes(counts))
+        cpu.reg_write(UC_MIPS_REG_A0,gold+revenue);cpu.reg_write(UC_MIPS_REG_A1,0x80140000);cpu.reg_write(UC_MIPS_REG_A2,0x80140100);cpu.reg_write(UC_MIPS_REG_A3,capacity)
+        cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.mem_write(0x1fe010,struct.pack('<IIIII',0x8006f65a,0x8006f5c4,0,1,0))
+        cpu.emu_start(0x801d0c18,0x801ff000,count=100000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000,name
+        expected_counts=[count-quantity for count,quantity in zip(counts,sold)]
+        assert list(cpu.mem_read(0x6f5c4,capacity))==expected_counts,name
+        assert list(cpu.mem_read(0x6f65a,capacity))==[item if count else 0 for item,count in zip(ids,expected_counts)],name
+        assert struct.unpack('<I',cpu.mem_read(0x6ef58,4))[0]==min(9999999,gold+revenue),name
+        sale_baskets+=1
     cases=[];purchases=0
     for name,slots,quantities,basket,gold in (
         ('new_basket',[-1]*150,{},[2,0,1,1],2000),
@@ -111,6 +151,7 @@ def main():
         assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
         print(result.stdout.strip())
     print(f'XENO_SHOP_SOURCE_PASS dispatch={dispatch_cases} real_operand_reader=1 merchant_byte=1 menu=4 awaited_flag=1 pc_wrap=1 stock_records=40 lahan_stock=4 prices=4 price_boundaries=8 original_compaction=1 original_buy_and_sell_price=1')
+    print(f'XENO_SHOP_SALE_SOURCE_PASS eligibility={sale_list_cases} baskets={sale_baskets} item_flag_0x10=1 zero_price_allowed=1 ordered_holes=1 gold_cap=9999999 sound_stub=1 native_sales_unverified=1')
     print(f'XENO_SHOP_PURCHASE_NATIVE_PASS source_baskets={purchases} native_cases={len(cases)} canonical_inventory=1 ordered_slots=1 atomic_failure=1 sound_stub=1 sales_and_ui_unverified=1')
 
 

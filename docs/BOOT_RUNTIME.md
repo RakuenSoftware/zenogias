@@ -1763,6 +1763,19 @@ cover atomic refusal, malformed quantities, shop permissions, repeated purchases
 retry after refusal and preservation of other inventory banks. Nested oracle
 comparisons use the same numeric policy as scalar checks, since JSON fixture
 numbers and native integer counters have different storage types.
+
+The sale probe executes the original list builder at `801D0E68` until its first
+presentation call. For category 2 items it requires nonzero IDs and quantities
+and excludes item-record byte 6 bit `0x10`. Zero-priced items remain eligible;
+other tested flag bits do not exclude them. The six cases include empty IDs,
+empty stacks, zero and odd prices, and the exclusion flag independently of price.
+The original sale confirmation at `801D0C18` is also executed with only sound
+substituted. Five baskets verify partial stacks, exhausted stacks, existing
+holes, an empty basket and the 9,999,999G cap. Exhausting a stack clears its ID
+in place without compacting later slots. These sale checks establish source
+behavior; they do not yet compare a native sale implementation. Equipped-item
+and other inventory-category sale paths remain unverified.
+
 Sale transfers, field-menu wiring and the original shop presentation remain
 unfinished; the shop is not yet installed as a playable field.
 
