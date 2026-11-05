@@ -55,16 +55,22 @@ def main():
             assert path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest()==record['sha256'],path
         program=json.loads((folder/assets[f'battle.15.{args.battle}.cinematic']['file']).read_text())
         for reference in program.get('catalog_assets',[]):program['catalog'].append(json.loads((folder/assets[reference]['file']).read_text()))
+        if program.get('template_assets'):program['configuration']['flow_templates']={reference:json.loads((folder/assets[reference]['file']).read_text()) for reference in program['template_assets']}
         if args.install_family:
-            references=[]
+            references=[];template_references=[]
             for encounter in active:
                 descriptor=json.loads((folder/assets[f'battle.15.{encounter}.cinematic']['file']).read_text())
                 assert descriptor['catalog']==[] and descriptor['catalog_assets'],'Formation embeds its own combat catalog.'
                 assert all(reference in assets for reference in descriptor['catalog_assets'])
                 references.extend(descriptor['catalog_assets'])
+                assert descriptor.get('template_assets') and 'flow_templates' not in descriptor['configuration'],'Formation embeds or omits its shared playback bodies.'
+                assert all(reference in assets for reference in descriptor['template_assets'])
+                template_references.extend(descriptor['template_assets'])
             assert len(set(references))<len(references),'Formation conversion did not share native definitions.'
             assert not any(f'normal-15-{encounter}' in key for key in assets for encounter in active),'Formation-local asset banks survived installation.'
+            assert len(set(template_references))<len(template_references),'Playback bodies were not shared across formations.'
             print(f'XENO_SHARED_BATTLE_LIBRARY_PASS formations={len(active)} referenced_flows={len(references)} unique_flows={len(set(references))} shared_sprite_banks=1',flush=True)
+            print(f'XENO_SHARED_PLAYBACK_PROGRAMS_PASS referenced_templates={len(template_references)} unique_templates={len(set(template_references))} instance_state_separate=1',flush=True)
         assert program['source']['normal_encounter'] and program['source']['character_library']==[0,2]
         assert program['world']['battle']['controls']['enabled'] and program['world']['battle']['controls']['menu_enabled']
         assert program['actions']['battle.enter']['effects'][0]['op']=='bind_roster'
@@ -75,7 +81,8 @@ def main():
         # Ordinary pose changes (including idle) stay scene commands.
         for flow in program['catalog']:
             name=program['source'].get('symbols',{}).get(flow['id'],flow['id'])
-            groups=[flow.get('enter',[])]+[edge.get('effects',[]) for node in flow['nodes'].values() for edge in node['transitions']]
+            nodes=flow['nodes'] if 'nodes' in flow else program['configuration']['flow_templates'][flow['template']]['nodes']
+            groups=[flow.get('enter',[])]+[edge.get('effects',[]) for node in nodes.values() for edge in node['transitions']]
             for operations in groups:
                 for operation in operations:
                     if operation['path']==['battle','attack_target_actor']:

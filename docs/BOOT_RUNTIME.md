@@ -2454,3 +2454,23 @@ checks passed at Mountain Path and the Lahan tutorial room with the encounter
 service installed. These are bounded checks: the complete route, every combat
 command, music transitions and real-time performance are not thereby verified.
 Combat startup and allocation costs still need substantial improvement.
+
+Playback installation now lowers repeated native effect bodies to WoL flow
+templates. Instance envelopes retain their own IDs, mutable state, lifecycle
+conditions, actor parameters and pending-command ownership. Constants remain
+with the immutable program. The engine resolves dependency indexes to each
+instance's world paths; a sibling particle write does not require rechecking
+all dormant flows. See the shared engine's `docs/world_events.md` for the schema.
+
+Formation descriptors list `catalog_assets` and `template_assets`. Both point
+to content-addressed files in the common installed battle library. Templates
+are stored once across formations, rather than embedded in each descriptor.
+`XenogearsAssets.EventContent` loads these references into the standard native
+WoL catalog and template registry. The consumer executes no sprite bytecode.
+Rebuild installed battle content when updating from the earlier expanded format.
+
+The normal-encounter validator supports both inline and referenced templates;
+its family check requires shared template bodies for every original active
+formation. The production route-install check independently inspects instance
+references and stored node counts. These checks do not establish acceptable
+startup memory, per-tick allocation or complete combat-command coverage.

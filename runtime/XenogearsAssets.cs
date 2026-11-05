@@ -126,19 +126,35 @@ public partial class XenogearsAssets : Node
         var parsed = Json.ParseString(FileAccess.GetFileAsString(path)); if (parsed.VariantType != Variant.Type.Dictionary) return new();
         var program = parsed.AsGodotDictionary();
         if (program.GetValueOrDefault("catalog").VariantType != Variant.Type.Array) return new();
-        if (!program.ContainsKey("catalog_assets")) return program;
-        if (program["catalog_assets"].VariantType != Variant.Type.Array) return new();
+        if (program.ContainsKey("catalog_assets") && program["catalog_assets"].VariantType != Variant.Type.Array) return new();
         var catalog = program["catalog"].AsGodotArray().Duplicate();
-        foreach (var reference in program["catalog_assets"].AsGodotArray())
+        foreach (var reference in program.GetValueOrDefault("catalog_assets", new GArray()).AsGodotArray())
         {
             if (reference.VariantType != Variant.Type.String) return new();
             string source = ResolvedAssets.GetValueOrDefault(reference, "").AsString(); if (source == "") return new();
             var value = Json.ParseString(FileAccess.GetFileAsString(source)); if (value.VariantType != Variant.Type.Dictionary) return new();
             var definition = value.AsGodotDictionary();
-            if (definition.GetValueOrDefault("id").VariantType != Variant.Type.String || definition.GetValueOrDefault("nodes").VariantType != Variant.Type.Dictionary) return new();
+            if (definition.GetValueOrDefault("id").VariantType != Variant.Type.String || definition.GetValueOrDefault("nodes").VariantType != Variant.Type.Dictionary && definition.GetValueOrDefault("template").VariantType != Variant.Type.String) return new();
             catalog.Add(definition);
         }
         program["catalog"] = catalog;
+        if (program.ContainsKey("template_assets"))
+        {
+            if (program["template_assets"].VariantType != Variant.Type.Array || program.GetValueOrDefault("configuration").VariantType != Variant.Type.Dictionary) return new();
+            var configuration = program["configuration"].AsGodotDictionary();
+            if (configuration.ContainsKey("flow_templates")) return new();
+            var templates = new GDictionary();
+            foreach (var reference in program["template_assets"].AsGodotArray())
+            {
+                if (reference.VariantType != Variant.Type.String || templates.ContainsKey(reference)) return new();
+                string source = ResolvedAssets.GetValueOrDefault(reference, "").AsString(); if (source == "") return new();
+                var value = Json.ParseString(FileAccess.GetFileAsString(source)); if (value.VariantType != Variant.Type.Dictionary) return new();
+                var body = value.AsGodotDictionary();
+                if (body.GetValueOrDefault("nodes").VariantType != Variant.Type.Dictionary || body.GetValueOrDefault("entry").VariantType != Variant.Type.String) return new();
+                templates[reference] = body;
+            }
+            configuration["flow_templates"] = templates;
+        }
         return program;
     }
     public GDictionary FieldContent(Variant id)

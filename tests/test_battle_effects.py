@@ -1,5 +1,6 @@
 """Synthetic nested-effect conversion contracts; no retail scripts or images."""
 import struct
+from copy import deepcopy
 from types import SimpleNamespace
 import unittest
 from asset_pipeline.battle_effects import BattleEffectCompiler
@@ -7,6 +8,47 @@ from asset_pipeline.battle_cinematic import BattleCinematicCompiler
 
 
 class BattleEffectsTests(unittest.TestCase):
+    def test_native_program_instances_share_code_without_copying_state(self):
+        flows=[]
+        for actor,identifier in enumerate(('first','second')):
+            own=['battle_effects',identifier]
+            flows.append(dict(id=identifier,entry='draw',when=dict(path=own+['requested'],op='gt',value_path=own+['completed']),nodes={'draw':dict(transitions=[dict(automatic=True,effects=[dict(op='add',path=own+['value'],value=1)],commands=[dict(type='sprite.style',args=dict(actor=str(actor),scale=2))],end='complete')])}))
+        program=dict(catalog=flows,world=dict(battle_effects={identifier:dict(value=index,requested=0,completed=0) for index,identifier in enumerate(('first','second'))}),source=dict(symbols={identifier:'battle.playback.'+identifier for identifier in ('first','second')}))
+        original=deepcopy(program)
+        BattleEffectCompiler.share_programs(program)
+        self.assertEqual(program['world'],original['world'])
+        self.assertEqual(len(program['configuration']['flow_templates']),1)
+        self.assertEqual(flows[0]['template'],flows[1]['template'])
+        for actor,flow in enumerate(flows):
+            self.assertNotIn('nodes',flow)
+            self.assertEqual(flow['context_path'],['battle_effects',flow['id']])
+            self.assertEqual(flow['when'],original['catalog'][actor]['when'])
+            self.assertEqual(flow['parameters'],{'0':str(actor)})
+        body=program['configuration']['flow_templates'][flows[0]['template']]
+        edge=body['nodes']['draw']['transitions'][0]
+        self.assertEqual(edge['effects'][0]['path'],['_event_context','state','value'])
+        self.assertEqual(edge['commands'][0]['args_from']['actor'],['_event_context','parameters','0'])
+        self.assertEqual(program['source']['shared_programs']['stored_nodes'],1)
+        with self.assertRaisesRegex(ValueError,'already lowered'):BattleEffectCompiler.share_programs(program)
+
+    def test_native_program_binding_preserves_facts_literals_and_existing_argument_sources(self):
+        program=dict(catalog=[],world=dict(battle_effects={'first':{},'second':{}}),source=dict(symbols={identifier:'battle.playback.'+identifier for identifier in ('first','second')}))
+        for identifier in ('first','second'):
+            own=['battle_effects',identifier]
+            program['catalog'].append(dict(id=identifier,entry='draw',nodes={'draw':dict(transitions=[dict(automatic=True,
+                when=dict(scope='facts',path=['battle_effects','first','flag'],value_path=own+['flag']),
+                effects=[dict(op='copy',path=own+['value'],scope='facts',value_path=['battle_effects','first','value']),dict(op='set',path=own+['literal'],value={'$ref':['battle_effects','first']})],
+                commands=[dict(type='sprite.style',args=dict(actor=identifier),args_from=dict(actor=['selected_actor']))],end='complete')])}))
+        BattleEffectCompiler.share_programs(program)
+        self.assertEqual(len(program['configuration']['flow_templates']),1)
+        edge=next(iter(program['configuration']['flow_templates'].values()))['nodes']['draw']['transitions'][0]
+        self.assertEqual(edge['when']['path'],['battle_effects','first','flag'])
+        self.assertEqual(edge['when']['value_path'],['_event_context','state','flag'])
+        self.assertEqual(edge['effects'][0]['value_path'],['battle_effects','first','value'])
+        self.assertEqual(edge['effects'][1]['value'],{'$ref':['battle_effects','first']})
+        self.assertEqual(edge['commands'][0]['args_from'],dict(actor=['selected_actor']))
+        self.assertEqual(edge['commands'][0]['args'],{})
+
     def test_shared_library_identifiers_do_not_depend_on_formation_catalog_order(self):
         published=[]
         for identifiers in (('shared.program','other.program'),('extra.program','other.program','shared.program')):

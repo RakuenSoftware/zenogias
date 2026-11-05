@@ -1082,6 +1082,71 @@ class BattleEffectCompiler:
             program.setdefault('source',{})['symbols']={short:original for original,short in symbols.items()}
 
 
+    @classmethod
+    def share_programs(cls,program):
+        """Lower repeated playback bodies to native WoL template instances.
+
+        Mutable state and invocation envelopes remain distinct. Actor bindings
+        are immutable program parameters, rather than copied world records.
+        Gameplay writes, RNG order, guards and command order are unchanged.
+        """
+        if program.get('configuration',{}).get('flow_templates') or any('template' in flow for flow in program['catalog']):raise ValueError('Playback program templates were already lowered.')
+        candidates={};groups={};symbols=program.get('source',{}).get('symbols',{})
+        states=program['world'].get('battle_effects',{})
+        path_fields=('path','value_path','seed_path','index_path','target_index_path','origin_path','heading_path','pitch_path','distance_path')
+        original_nodes=sum(len(flow['nodes']) for flow in program['catalog'])
+        for flow in program['catalog']:
+            identifier=flow['id'];source=symbols.get(identifier,identifier)
+            if identifier not in states or not source.startswith(('battle.playback.','battle.reaction.','battle.movement.')):continue
+            nodes=deepcopy(flow['nodes']);parameters={};actor_parameters={};references=[]
+            for name in sorted(nodes):
+                for edge in nodes[name]['transitions']:
+                    predicates=[edge.get('when',{})]
+                    while predicates:
+                        condition=predicates.pop()
+                        for group in ('all','any'):
+                            predicates.extend(condition.get(group,[]))
+                        if 'not' in condition:predicates.append(condition['not'])
+                        references.extend((condition,key) for key in ('path','value_path') if key in condition and (key!='path' or condition.get('scope','world')=='world'))
+                    for operation in edge.get('effects',[]):
+                        references.extend((operation,key) for key in path_fields if key in operation and (key!='value_path' or operation.get('scope','world')=='world'))
+                    for command in edge.get('commands',[]):
+                        references.extend((command['args_from'],key) for key in command.get('args_from',{}))
+                        arguments=command.get('args',{})
+                        for role in ('actor','target','facing_from_actor','angle_from_actor','scale_from_actor','velocity_from_actor'):
+                            value=arguments.get(role)
+                            if not isinstance(value,str):continue
+                            if role in command.get('args_from',{}):
+                                del arguments[role]
+                                continue
+                            if value not in actor_parameters:
+                                parameter=str(len(parameters));actor_parameters[value]=parameter;parameters[parameter]=value
+                            command.setdefault('args_from',{})[role]=['_event_context','parameters',actor_parameters[value]]
+                            del arguments[role]
+            for owner,key in references:
+                path=owner[key]
+                if path[:2]==['battle_effects',identifier]:owner[key]=['_event_context','state']+path[2:]
+                elif path==['_event_pending',identifier]:owner[key]=['_event_context','pending']
+            body=dict(entry=flow['entry'],nodes=nodes)
+            raw=(json.dumps(body,sort_keys=True,separators=(',',':'))+'\n').encode();digest=hashlib.sha256(raw).hexdigest()
+            template='battle.template.'+digest
+            groups.setdefault(template,[]).append(identifier)
+            candidates[identifier]=(template,body,parameters)
+        templates={};instances=0
+        for flow in program['catalog']:
+            if flow['id'] not in candidates:continue
+            template,body,parameters=candidates[flow['id']]
+            if len(groups[template])<2:continue
+            if template in templates and templates[template]!=body:raise ValueError('Native playback template hash collision.')
+            templates[template]=body;instances+=1
+            flow.pop('nodes');flow.update(template=template,context_path=['battle_effects',flow['id']],parameters=parameters)
+        if templates:
+            configuration=program.setdefault('configuration',{})
+            if configuration.get('flow_templates'):raise ValueError('Playback program templates were already lowered.')
+            configuration['flow_templates']=templates
+        program.setdefault('source',{})['shared_programs']=dict(instances=instances,templates=len(templates),original_nodes=original_nodes,
+            stored_nodes=sum(len(flow.get('nodes',{})) for flow in program['catalog'])+sum(len(body['nodes']) for body in templates.values()))
+
     def install(self,destination):
         destination=Path(destination)
         assets={}

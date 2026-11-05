@@ -557,6 +557,14 @@ class BattleAssetImporter(RigAssetImporter):
                             target=destination/filename;target.parent.mkdir(parents=True,exist_ok=True)
                             if not target.exists():shutil.copyfile(path,target)
                             installed[key]=dict(record,file=filename,sha256=digest)
+                    BattleEffectCompiler.share_programs(program)
+                    program['template_assets']=[]
+                    for key,body in program['configuration'].pop('flow_templates',{}).items():
+                        raw=(json.dumps(body,sort_keys=True,separators=(',',':'))+'\n').encode();digest=hashlib.sha256(raw).hexdigest()
+                        if key!='battle.template.'+digest:raise ValueError('Playback template changed after content addressing.')
+                        filename='battle-library/flows/'+digest+'.json';target=destination/filename;target.parent.mkdir(parents=True,exist_ok=True)
+                        if not target.exists():target.write_bytes(raw)
+                        installed[key]=dict(file=filename,sha256=digest);program['template_assets'].append(key)
                     program['catalog_assets']=[]
                     for flow in program['catalog']:
                         raw=(json.dumps(flow,sort_keys=True,separators=(',',':'))+'\n').encode();digest=hashlib.sha256(raw).hexdigest()

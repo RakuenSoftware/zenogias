@@ -17,7 +17,8 @@ def main():
     parser.add_argument('--installation',type=Path,required=True);parser.add_argument('--library',type=Path,required=True);parser.add_argument('--disc',type=Path,default=root/'disc1.bin');parser.add_argument('--synchronous',action='store_true')
     parser.add_argument('--profile-memory',action='store_true',help='Measure allocation and retired-runtime collectibility; forced collection is confined to this diagnostic test.')
     args=parser.parse_args()
-    library=json.loads((args.library/'fixture.json').read_text())['assets']
+    library_manifest=args.library/('fixture.json' if (args.library/'fixture.json').is_file() else 'manifest.json')
+    library=json.loads(library_manifest.read_text())['assets']
     assert all(f'battle.15.{n}.cinematic' in library for n in range(8))
     with tempfile.TemporaryDirectory(prefix='xeno-natural-encounter-') as temporary,XenogearsDisc(args.disc) as disc:
         folder=Path(temporary);program=compile_disc_field(disc,15,initial_progress=8,party=[0],reachable_only=True);assert not program['errors']

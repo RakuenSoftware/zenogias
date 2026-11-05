@@ -40,6 +40,15 @@ def main():
         required.update(f'battle.15.{encounter}{suffix}' for encounter in active for suffix in ('','.cinematic'))
         required.update(('rig.8','rig.8.definition'))
         assert required<=assets.keys(),sorted(required-assets.keys())
+        for encounter in active:
+            battle=json.loads((converted/assets[f'battle.15.{encounter}.cinematic']['file']).read_text())
+            assert battle['catalog']==[] and battle.get('template_assets') and 'flow_templates' not in battle['configuration'],('Unshared installed battle program',encounter)
+            templates={key:json.loads((converted/assets[key]['file']).read_text()) for key in battle['template_assets']}
+            flows=[json.loads((converted/assets[key]['file']).read_text()) for key in battle['catalog_assets']]
+            instances=[flow for flow in flows if 'template' in flow]
+            assert instances and all(flow['template'] in templates and 'nodes' not in flow and flow['context_path']==['battle_effects',flow['id']] for flow in instances),('Invalid native playback instance',encounter)
+            stored_nodes=sum(len(flow.get('nodes',{})) for flow in flows)+sum(len(body['nodes']) for body in templates.values())
+            assert stored_nodes==battle['source']['shared_programs']['stored_nodes']<battle['source']['shared_programs']['original_nodes'],('Playback program expanded during installation',encounter)
         for resource,animation in ((0,12),(8,7)):
             definition=json.loads((converted/assets[f'rig.{resource}.definition']['file']).read_text())
             assert str(animation) in definition['plans'],('Missing source flyover animation',resource,animation)
