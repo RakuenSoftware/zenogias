@@ -2474,3 +2474,14 @@ its family check requires shared template bodies for every original active
 formation. The production route-install check independently inspects instance
 references and stored node counts. These checks do not establish acceptable
 startup memory, per-tick allocation or complete combat-command coverage.
+
+Queue-linked on-foot packages discard standalone physical, drain and post-result
+flow definitions after embedding their bodies in serial action preparation.
+The independent damage-application flow remains available for item use. The
+standalone rule compiler remains available for bounded retail comparisons.
+This removes duplicate installed code while preserving queue mutation and RNG
+order. It does not remove the remaining expansion inside action preparation.
+
+See the engine's `docs/godot_interop.md` for SDK callback-pinning diagnosis and
+qualification. An isolated corrected editor is distinct from a completed
+developer/export toolchain integration; stock SDK stability remains unresolved.

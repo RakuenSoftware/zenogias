@@ -46,6 +46,8 @@ def main():
             templates={key:json.loads((converted/assets[key]['file']).read_text()) for key in battle['template_assets']}
             flows=[json.loads((converted/assets[key]['file']).read_text()) for key in battle['catalog_assets']]
             instances=[flow for flow in flows if 'template' in flow]
+            symbols=battle['source']['symbols']
+            assert not any(symbols.get(flow['id'],flow['id']).startswith(('battle.rules.physical.','battle.rules.drain.','battle.rules.post.')) for flow in flows),('Standalone attack calculations remained after queue linking',encounter)
             assert instances and all(flow['template'] in templates and 'nodes' not in flow and flow['context_path']==['battle_effects',flow['id']] for flow in instances),('Invalid native playback instance',encounter)
             stored_nodes=sum(len(flow.get('nodes',{})) for flow in flows)+sum(len(body['nodes']) for body in templates.values())
             assert stored_nodes==battle['source']['shared_programs']['stored_nodes']<battle['source']['shared_programs']['original_nodes'],('Playback program expanded during installation',encounter)

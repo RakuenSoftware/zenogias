@@ -190,8 +190,14 @@ class BattleRulesCompiler:
             sequence=cls.action_sequence(targets,player_slots=party_slots)
             program['catalog']+=sequence['catalog'];program['initial_world']['battle'].update(sequence['initial_world']['battle'])
             calculation=cls.action_plan_calculation(program['catalog'],targets,party_slots)
+            # Queue preparation already embeds the physical/drain/post bodies
+            # and completes their request counters before returning. Keeping
+            # the standalone definitions duplicates every actor/target/record
+            # graph even though the queue owns all attack requests here.
+            # Item use still invokes the independent damage-application flow.
+            program['catalog']=[flow for flow in program['catalog'] if not flow['id'].startswith(('battle.rules.physical.','battle.rules.drain.','battle.rules.post.'))]
             for flow in program['catalog']:
-                if flow['id'].startswith(('battle.rules.physical.','battle.rules.drain.','battle.rules.post.')) or flow['id']=='battle.rules.apply_damage':flow['when']={'all':[flow['when'],dict(path=['battle','inline_calculation'],value=False)]}
+                if flow['id']=='battle.rules.apply_damage':flow['when']={'all':[flow['when'],dict(path=['battle','inline_calculation'],value=False)]}
             program['catalog']+=calculation['catalog'];program['initial_world']['battle'].update(calculation['initial_world']['battle']);program['configuration']['transition_budget']=32768
 
 
