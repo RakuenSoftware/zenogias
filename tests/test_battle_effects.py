@@ -7,6 +7,92 @@ from asset_pipeline.battle_cinematic import BattleCinematicCompiler
 
 
 class BattleEffectsTests(unittest.TestCase):
+    def test_serial_attack_binds_live_target_without_recompiling_sprite_program(self):
+        source=bytearray(68)
+        struct.pack_into('<H',source,60,64)
+        struct.pack_into('<2H',source,64,0,2)
+        source.extend(bytes.fromhex('bc80 bcc0 bc94 c201 a40c c307 8e'))
+        geometry={str(slot):dict(extent_path=['battle_slots',str(slot),'frame_extent']) for slot in (0,1,3)}
+        compiler=BattleEffectCompiler(None,geometry,clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        compiler.sources['enemy.1.0']=bytes(source)
+        compiler.sprites['enemy.1.0']=SimpleNamespace(frame=lambda number:None,frame_count=2)
+        first=compiler.on_foot_action('enemy.1.0',3,0,29,0)
+        count=len(compiler.catalog)
+        second=compiler.on_foot_action('enemy.1.0',3,1,29,0)
+        self.assertIs(first,second)
+        self.assertEqual(len(compiler.catalog),count)
+        self.assertEqual(len(compiler.roots),1)
+        commands=[command for node in first['flow']['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
+        self.assertEqual(sum(command.get('args_from',{}).get('target')==['battle','attack_target_actor'] for command in commands),2)
+        self.assertEqual(sum(command.get('args_from',{}).get('destination_from_actor')==['battle','attack_target_actor'] for command in commands),2)
+        self.assertEqual(next(command for command in commands if command['type']=='actor.animation')['args_from']['actor'],['battle','attack_target_actor'])
+        self.assertEqual(next(command for command in commands if command['type']=='camera.fit')['args_from']['actors'],['battle','attack_camera_actors'])
+        extent_reads=[operation['value_path'] for node in first['flow']['nodes'].values() for edge in node['transitions'] for operation in edge.get('effects',[]) if operation['op']=='copy' and operation.get('value_path')==['battle','attack_target_extent']]
+        self.assertEqual(len(extent_reads),1)
+        program=dict(world=dict(battle=dict(reaction_requests={'0.12.3':{},'1.12.3':{}})),catalog=[])
+        BattleCinematicCompiler.link_on_foot_queue(program,compiler,{(3,0,29,0):first,(3,1,29,0):second})
+        self.assertEqual(len(program['catalog']),1)
+        flow=program['catalog'][0]
+        self.assertEqual(len(flow['when']['any']),2)
+        self.assertEqual(len(flow['nodes']['played']['transitions']),1)
+        for target,edge in enumerate(flow['nodes']['target']['transitions']):
+            self.assertEqual(edge['effects'][-1]['path'],first['request'])
+            self.assertEqual(edge['when'],dict(path=['battle','action_queue','action','target_mask'],value=1<<target))
+            bindings={tuple(operation['path']):operation for operation in edge['effects']}
+            self.assertEqual(bindings[('battle','attack_target_actor')]['value'],str(target))
+            self.assertEqual(bindings[('battle','attack_target_extent')]['value_path'],['battle_slots',str(target),'frame_extent'])
+            self.assertEqual(bindings[('battle','attack_camera_actors')]['value'],{str(target):target})
+            self.assertEqual(bindings[('battle','attack_reaction_keys')]['value'],{'12':f'{target}.12.3'})
+
+    def test_serial_movement_shares_one_program_across_targets(self):
+        data=bytearray(56)
+        struct.pack_into('<H',data,6,48)
+        struct.pack_into('<2H',data,48,0,2)
+        data[52:]=bytes.fromhex('be01008e')
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        compiler.sources['party.base.0']=bytes(data)
+        compiler.sprites['party.base.0']=SimpleNamespace(frame=lambda number:None,frame_count=2)
+        roots=[compiler.on_foot_action('party.base.0',0,target,2,0,movement=True,destination_path=['battle','movement_goal'],profile=0) for target in (3,4)]
+        actions={str(target):dict(effects=[dict(op='add',path=root['request'],value=1)]) for target,root in zip((3,4),roots)}
+        compiler.link_timelines()
+        program=dict(catalog=compiler.catalog,world={},actions=actions)
+        compiler.finalize(program,compact_identifiers=False)
+        retained=[flow for flow in program['catalog'] if flow['id'] in compiler.roots]
+        self.assertEqual(len(retained),1)
+        self.assertEqual(program['actions']['3'],program['actions']['4'])
+        self.assertEqual(sum(flow['id'].endswith('.pool_release') for flow in program['catalog']),1)
+        self.assertEqual(set(compiler.world)-{'_voices','_pool','_owners'},{retained[0]['id']})
+
+    def test_serial_target_camera_programs_do_not_merge(self):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('c307 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        for target in (3,4):
+            identifier=f'battle.playback.0.{target}.0.0'
+            root=compiler.controller(identifier,None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(pool_group='attack',camera_mode='fit',context=dict(origin='0',target=target)))
+            root['flow']['enter_commands']=root['enter_commands']
+            compiler.roots.append(identifier)
+        compiler.link_timelines()
+        program=dict(catalog=compiler.catalog,world={})
+        compiler.finalize(program,compact_identifiers=False)
+        self.assertEqual(sum(flow['id'] in compiler.roots for flow in program['catalog']),2)
+        cameras=[command['args']['actors'] for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='camera.fit']
+        self.assertEqual(cameras,[{'3':3},{'4':4}])
+
+    def test_interruptible_reactions_keep_independent_request_envelopes(self):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        for target in (3,4):
+            identifier=f'battle.reaction.0.{target}.12.0'
+            root=compiler.controller(identifier,None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(pool_group='reaction.0',context=dict(origin='0',target=target)))
+            root['flow']['enter_commands']=root['enter_commands']
+            compiler.roots.append(identifier)
+        compiler.link_timelines()
+        program=dict(catalog=compiler.catalog,world={})
+        compiler.finalize(program,compact_identifiers=False)
+        self.assertEqual(sum(flow['id'] in compiler.roots for flow in program['catalog']),2)
+
     def test_group_camera_uses_the_live_packet_recipient_binding(self):
         compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
         compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('c365 c367 8e')

@@ -414,7 +414,7 @@ class BattleAssetImporter(RigAssetImporter):
         assets[interface]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=document['source'])
         return assets
 
-    def install(self,destination):
+    def install(self,destination,*,audio_cache=None):
         """Install the opening or an explicitly selected mountain encounter.
 
         Normal encounters assemble original rules, AI, sprites and playback in
@@ -478,7 +478,10 @@ class BattleAssetImporter(RigAssetImporter):
                         commands=[]
                         for command in edge.get('commands',[]):
                             args=command.get('args',{});name=f"{args.get('actor')}.{args.get('animation')}.{effects.owner_by_identifier.get(flow['id'],'').removeprefix('actor.')}"
-                            if command['type']=='actor.animation' and name in reaction_requests:edge.setdefault('effects',[]).append(dict(op='add',path=['battle','reaction_requests',name,'requested'],value=1))
+                            if command['type']=='actor.animation' and command.get('args_from',{}).get('actor')==['battle','attack_target_actor'] and any(key.split('.')[1]==str(args['animation']) and key.split('.')[2]==effects.owner_by_identifier.get(flow['id'],'').removeprefix('actor.') for key in reaction_requests):
+                                key=['battle','attack_reaction_keys',str(args['animation'])];scratch=['battle','attack_reaction_request']
+                                edge.setdefault('effects',[]).extend([dict(op='copy',path=scratch,value_path=['battle','reaction_requests'],index_path=key),dict(op='add',path=scratch+['requested'],value=1),dict(op='copy',path=['battle','reaction_requests'],target_index_path=key,value_path=scratch)])
+                            elif command['type']=='actor.animation' and name in reaction_requests:edge.setdefault('effects',[]).append(dict(op='add',path=['battle','reaction_requests',name,'requested'],value=1))
                             else:commands.append(command)
                         edge['commands']=commands
             effects.link_timelines();assets.update(effects.install(folder))
@@ -498,7 +501,7 @@ class BattleAssetImporter(RigAssetImporter):
             empty=deepcopy(roster['11'])
             for slot in range(11):world['battle_slots'][str(slot)]=deepcopy(empty)
             effects.finalize(program)
-            assets.update(AudioAssetImporter.install(self.disc,folder,sorted(effects.audio_requests)))
+            assets.update(AudioAssetImporter.install(self.disc,folder,sorted(effects.audio_requests),cache=audio_cache))
             document.update(presentation_hz=60,combatants=[],interface='battle.interface.'+str(self.configuration[0]),result_interface='battle.result_interface',effect_actors=effects.actors)
             document['characters']=[dict(id=slot,roster_slot=slot,assets={'0':'battle-fei','2':'battle-citan'},position=document['party_slots'][slot]['position']) for slot in party_slots]+document['enemy_characters']
             document['objects'].extend(dict(id=item['id'],model=-1,sprite=True,position=item['position']) for item in document['characters']);document['objects'].extend(effects.actors)

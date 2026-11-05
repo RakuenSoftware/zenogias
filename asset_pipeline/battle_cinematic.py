@@ -187,6 +187,7 @@ class BattleCinematicCompiler:
         if 'deaths' in program['world']['battle'] and not dying_targets<=set(int(actor) for actor in deaths or {}):raise ValueError('Player playback requires linked enemy death programs for every attack target.')
         dying_party={int(key[1]) for key in clips if int(key[0])>=3 and int(key[1])<3}
         if 'deaths' in program['world']['battle'] and not dying_party<=set(int(actor[0] if isinstance(actor,tuple) else actor) for actor in party_deaths or {}):raise ValueError('Enemy playback requires linked party death programs for every attack target.')
+        attack_dispatch={}
         for binding,clip in clips.items():
             actor,target,animation,kind=binding[:4];profile=binding[4] if len(binding)>4 else None
             actor,target=int(actor),int(target)
@@ -194,7 +195,6 @@ class BattleCinematicCompiler:
             if movements is not None and not any(command['type']=='actor.motion' and command.get('args_from',{}).get('destination')==['battle','movement_goal'] for command in clip['enter_commands']):raise ValueError('Queued attacks must preserve their prepared movement destination.')
             root=clip['flow']['id'];request=clip['request'];completed=request[:-1]+['completed']
             identifier=root+'.queue';own=['battle','playback',identifier]
-            program['world'].setdefault('battle',{}).setdefault('playback',{})[identifier]=dict(running=0)
             pending={'all':[
                 dict(path=queue+['requested'],op='gt',value_path=queue+['completed']),
                 dict(path=queue+['actor'],value=str(actor)),dict(path=queue+['action','kind'],value='attack'),
@@ -202,10 +202,20 @@ class BattleCinematicCompiler:
                 dict(path=queue+['action','damage',str(target),'type'],value=kind),
             ]}
             if profile is not None:pending['all'].append(dict(path=['battle_slots',str(actor),'character'],value=profile))
-            program['catalog'].append(dict(id=identifier,auto_start=True,repeatable=True,journal_transitions=False,entry='played',when=pending,
-                enter=[dict(op='copy',path=own+['running'],value_path=queue+['requested']),dict(op='copy',path=['battle','damage'],value_path=queue+['action','damage']),dict(op='set',path=['battle','attack_actor'],value=actor),dict(op='set',path=['battle','attack_target'],value=target),dict(op='add',path=request,value=1)],
-                enter_commands=[dict(type='actor.face_actor',args=dict(actor=str(actor),target=str(target))),dict(type='actor.face_actor',args=dict(actor=str(target),target=str(actor)))],
-                nodes={'played':dict(transitions=[dict(automatic=True,when={'all':[dict(path=completed,value_path=request),dict(path=['presentation','effects_active'],value=0),dict(path=['battle_effects','_pool','attack','owner'],value='')]},effects=[dict(op='copy',path=queue+['completed'],value_path=own+['running'])],end='complete')])}))
+            if identifier not in attack_dispatch:
+                program['world'].setdefault('battle',{}).setdefault('playback',{})[identifier]=dict(running=0)
+                dispatcher=dict(id=identifier,auto_start=True,repeatable=True,journal_transitions=False,entry='target',when={'any':[]},
+                    enter=[dict(op='copy',path=own+['running'],value_path=queue+['requested']),dict(op='copy',path=['battle','damage'],value_path=queue+['action','damage']),dict(op='set',path=['battle','attack_actor'],value=actor)],
+                    nodes={'target':dict(transitions=[]),'played':dict(transitions=[dict(automatic=True,when={'all':[dict(path=completed,value_path=request),dict(path=['presentation','effects_active'],value=0),dict(path=['battle_effects','_pool','attack','owner'],value='')]},effects=[dict(op='copy',path=queue+['completed'],value_path=own+['running'])],end='complete')])})
+                attack_dispatch[identifier]=dispatcher;program['catalog'].append(dispatcher)
+            dispatcher=attack_dispatch[identifier];dispatcher['when']['any'].append(pending)
+            bindings=[]
+            if clip.get('target_bound'):
+                reaction_keys={key.split('.')[1]:key for key in program['world']['battle']['reaction_requests'] if key.split('.')[0]==str(target) and key.split('.')[2]==str(actor)}
+                bindings=[dict(op='set',path=['battle','attack_target_actor'],value=str(target)),dict(op='copy',path=['battle','attack_target_extent'],value_path=['battle_slots',str(target),'frame_extent']),dict(op='set',path=['battle','attack_camera_actors'],value={str(target):target}),dict(op='set',path=['battle','attack_reaction_keys'],value=reaction_keys)]
+            dispatcher['nodes']['target']['transitions'].append(dict(automatic=True,when=dict(path=queue+['action','target_mask'],value=1<<target),
+                effects=[dict(op='set',path=['battle','attack_target'],value=target)]+bindings+[dict(op='add',path=request,value=1)],
+                commands=[dict(type='actor.face_actor',args=dict(actor=str(actor),target=str(target))),dict(type='actor.face_actor',args=dict(actor=str(target),target=str(actor)))],to='played'))
 
         for actor,clip in (deaths or {}).items():
             actor=int(actor)

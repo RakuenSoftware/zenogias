@@ -41,6 +41,7 @@ class BattleEffectCompiler:
         self.next_actor=1000
         self.actor_pool={} if serial_actor_pool else None
         self.pool_ordinals={}
+        self.action_roots={}
 
     def source(self,bank):
         if bank not in self.sources:
@@ -96,7 +97,9 @@ class BattleEffectCompiler:
         The serial actor pool must finish before another attack starts. This
         installs drawing/effect playback and a supplied travel destination.
         Route composition, reaction requests and turn rules belong to the
-        normal encounter linker.
+        normal encounter linker. Serial attacks bind the live target once;
+        the queue retains that binding until the entire effect tree retires.
+        Interruptible reaction programs keep their own request envelopes.
         """
         death=reaction and attack==21 and damage_type==0 and character in ('enemy.1.0','enemy.1.1')
         if movement:
@@ -106,13 +109,16 @@ class BattleEffectCompiler:
         if self.clock_path is None:raise ValueError('Basic attack playback requires the actor clock.')
         self.world.setdefault('_voices',dict(enabled=True,seen=0))
         actor,target=str(actor),str(target);bank=character if reaction or isinstance(character,str) else f'character.{character}'
+        shared_target=self.actor_pool is not None and not reaction and not movement
+        action_key=(bank,actor,attack,damage_type,profile,tuple(destination_path or ()))
+        if shared_target and action_key in self.action_roots:return self.action_roots[action_key]
         if bank not in self.sources:
             raw=self.disc.file(self.disc.dirs[45]+(16 if character==0 else 19))
             self.sources[bank]=Rig.parts(raw)[0];self.sprites[bank]=CharacterAssetImporter(raw,motion_hz=60,view_axis='x')
         data=self.sources[bank];header=struct.unpack_from('<H',data,2+attack*2)[0]
-        identifier=f'battle.{"movement" if movement else "reaction" if reaction else "playback"}.{actor}.{target}.{attack}.{damage_type}'
+        identifier=f'battle.{"movement" if movement else "reaction" if reaction else "playback"}.{actor}.{"target" if shared_target else target}.{attack}.{damage_type}'
         if profile is not None:identifier+=f'.character.{profile}'
-        root=self.controller(identifier,bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(pool_group='reaction.'+actor if reaction else 'movement' if movement else 'attack',camera_mode='fit',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,looping_travel=movement and attack==2,source_scale_path=self.geometry.get(actor,{}).get('source_scale_path'),voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,context=dict(target=target,origin=actor)))
+        root=self.controller(identifier,bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(pool_group='reaction.'+actor if reaction else 'movement' if movement else 'attack',camera_mode='fit',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,looping_travel=movement and attack==2,source_scale_path=self.geometry.get(actor,{}).get('source_scale_path'),voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,context=dict(target=target,origin=actor),**(dict(target_path=['battle','attack_target_actor'],target_extent_path=['battle','attack_target_extent'],target_camera_path=['battle','attack_camera_actors']) if shared_target else {})))
         source_scale_path=self.geometry.get(actor,{}).get('source_scale_path')
         if source_scale_path:
             root['flow']['enter'].append(dict(op='set',path=list(source_scale_path),value=8192))
@@ -147,6 +153,9 @@ class BattleEffectCompiler:
             # return cleanup restores the formation (cancelJumpAnim).
             root['flow']['end_commands'][:0]=[dict(type='actor.position',args=dict(actor=root['actor']),args_from=dict(position=list(destination_path))),dict(type='actor.ground',args=dict(actor=root['actor']))]
         self.roots.append(identifier)
+        if shared_target:
+            root['target_bound']=True
+            self.action_roots[action_key]=root
         return root
 
     def controller(self,identifier,bank,header,parent,inherited,context,root_scale=None,task_owner=None):
@@ -522,20 +531,26 @@ class BattleEffectCompiler:
                     continue
                 if kind in (0x80,0xc0):
                     target=context['context']['target']
-                    emit([dict(type='actor.attach',args=dict(actor=actor,target=target,follow=False))] if kind==0x80 else [dict(type='actor.motion',args=dict(actor=actor,destination_from_actor=target,capture_destination=True))])
+                    command=dict(type='actor.attach',args=dict(actor=actor,target=target,follow=False)) if kind==0x80 else dict(type='actor.motion',args=dict(actor=actor,destination_from_actor=target,capture_destination=True))
+                    if context.get('target_path'):
+                        argument='target' if kind==0x80 else 'destination_from_actor'
+                        del command['args'][argument];command['args_from']={argument:list(context['target_path'])}
+                    emit([command])
                     continue
                 if kind!=0x94:raise ValueError(f'Untranslated battle effect target attachment {kind:#x} at {start:#x}.')
                 target=context['context']['target']
                 if target not in self.geometry:raise ValueError('Battle effect target dimensions were not supplied.')
                 attachment=dict(type='actor.attach',args=dict(actor=actor,target=target,offset=[0,0,0],follow=False,position_quantum=1/64,position_rounding=['floor','ceil','floor']))
+                if context.get('target_path'):
+                    del attachment['args']['target'];attachment['args_from']=dict(target=list(context['target_path']))
                 # Retail80020578 subtracts the full unsigned core38 extent;
                 # Noah's half-extent transcription is incorrect. The target's
                 # signed integer XYZ words are read before adding this offset.
-                extent_path=self.geometry[target].get('extent_path')
+                extent_path=context.get('target_extent_path') or self.geometry[target].get('extent_path')
                 if extent_path:
                     self.world[identifier]['attachment_extent']=0;self.world[identifier]['attachment_y']=0
                     self.dynamic_controllers.add(identifier)
-                    attachment['args_from']=dict(offset_y=own+['attachment_y'])
+                    attachment.setdefault('args_from',{})['offset_y']=own+['attachment_y']
                     emit([attachment],[dict(op='copy',path=own+['attachment_extent'],value_path=list(extent_path),rounding='floor',bits=16,signed=False),dict(op='copy',path=own+['attachment_y'],value_path=own+['attachment_extent'],scale=1/64)])
                 else:
                     attachment['args']['offset'][1]=(int(self.geometry[target]['height']*64)//2)/64
@@ -566,7 +581,10 @@ class BattleEffectCompiler:
                     offset=math.trunc(value*int(state['scale']*4096)/4096)/64
                     parameters.update(destination_from_actor=context['context']['target'],destination_y=0,destination_offset=[-offset,0,0],mirror_destination_x=True)
                     commands.extend([dict(type='actor.ground',args=dict(actor=actor)),dict(type='actor.offset',args=dict(actor=actor,offset=dict(x=0,y=1/64,z=0)))])
-                commands.append(dict(type='actor.motion',args=parameters));emit(commands)
+                command=dict(type='actor.motion',args=parameters)
+                if op==0xc2 and context.get('target_path'):
+                    del parameters['destination_from_actor'];command['args_from']=dict(destination_from_actor=list(context['target_path']))
+                commands.append(command);emit(commands)
             elif op==0xa3:
                 value=struct.unpack_from('<b',data,pc)[0];pc+=1
                 gravity=-value*128/(65536*64)*3600
@@ -605,7 +623,7 @@ class BattleEffectCompiler:
                 target=context.get('context',{}).get('target')
                 if target is None or animation<0:raise ValueError('Untranslated target animation bank change.')
                 self.target_animations.setdefault(str(target),set()).add(animation)
-                emit([dict(type='actor.animation',args=dict(actor=str(target),animation=animation))])
+                emit([dict(type='actor.animation',args=dict(animation=animation),args_from=dict(actor=list(context['target_path']))) if context.get('target_path') else dict(type='actor.animation',args=dict(actor=str(target),animation=animation))])
             elif op in (0xcd,0xce,0xcf):
                 packed=struct.unpack_from('<H',data,pc)[0];pc+=2
                 if mode==9:continue # Rectangle tasks have no transform block.
@@ -700,8 +718,10 @@ class BattleEffectCompiler:
                 if context.get('camera_mode')!='fit':raise ValueError('Battle target camera requires verified fitting mode.')
                 target=str(target)
                 from .battle_rules import BattleRulesCompiler
-                args=deepcopy(BattleRulesCompiler.CAMERA_FIT_COMMAND['args']);args['actors']={target:int(target)}
-                emit([dict(type='camera.fit',args=args)])
+                args=deepcopy(BattleRulesCompiler.CAMERA_FIT_COMMAND['args'])
+                if context.get('target_camera_path'):emit([dict(type='camera.fit',args=args,args_from=dict(actors=list(context['target_camera_path'])))])
+                else:
+                    args['actors']={target:int(target)};emit([dict(type='camera.fit',args=args)])
             elif op==0xc3 and data[pc]==0x65:
                 pc+=1
                 if context.get('camera_mode')!='fit':raise ValueError('Battle group camera requires verified fitting mode.')
@@ -958,17 +978,22 @@ class BattleEffectCompiler:
             if isinstance(value,dict):return {symbols.get(key,key):item if key=='message' else rename(item) for key,item in value.items()}
             return symbols.get(value,value) if isinstance(value,str) else value
         if self.actor_pool is not None:
-            # Serialized roots can reuse an identical native child program on
-            # the same pooled actor. Its commands, initial data, owner, timing
-            # and descendant references must all match after self-ID rebinding.
+            # Serialized attacks/travel and their children can reuse an
+            # identical native program on the same pooled actor. Commands,
+            # initial data, owner, timing and descendant references must all
+            # match after self-ID rebinding. Reactions retain independent
+            # request envelopes: a new hit can interrupt a running reaction.
             # Different live particle actors never share mutable storage.
             aliases={};canonical={};discard=set()
             for flow in reversed(program['catalog']):
                 identifier=flow['id']
-                if identifier in self.roots or identifier not in self.world:continue
+                if identifier not in self.world:continue
+                if identifier in self.roots and not identifier.startswith(('battle.movement.','battle.playback.')):continue
                 symbols=dict(aliases);symbols[identifier]='@self'
                 key=hashlib.sha256(json.dumps([rename(flow),rename(self.world[identifier])],sort_keys=True,separators=(',',':')).encode()).digest()
-                if key in canonical:aliases[identifier]=canonical[key];discard.add(identifier)
+                if key in canonical:
+                    aliases[identifier]=canonical[key];discard.add(identifier)
+                    if identifier in self.roots:discard.add(identifier+'.pool_release')
                 else:canonical[key]=identifier
             symbols=aliases
             program['catalog']=rename([flow for flow in program['catalog'] if flow['id'] not in discard])

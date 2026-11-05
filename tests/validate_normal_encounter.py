@@ -57,6 +57,19 @@ def main():
         assert program['world']['party']==[] and not any(record['filled'] for record in program['world']['battle_slots'].values()),'Encounter installation bakes in participants.'
         assert not any(key.startswith('test.') for key in program['actions'])
         assert not any(capability.get('commands') for capability in program['actions'].values()), 'Action commands are not event-flow commands.'
+        # Live target playback may request only installed native reactions.
+        # Ordinary pose changes (including idle) stay scene commands.
+        for flow in program['catalog']:
+            name=program['source'].get('symbols',{}).get(flow['id'],flow['id'])
+            groups=[flow.get('enter',[])]+[edge.get('effects',[]) for node in flow['nodes'].values() for edge in node['transitions']]
+            for operations in groups:
+                for operation in operations:
+                    if operation['path']==['battle','attack_target_actor']:
+                        assert isinstance(operation['value'],str) and operation['value'] in tuple(map(str,range(11))),'Scene actor bindings must retain string identities.'
+                    selector=operation.get('index_path',[])
+                    if selector[:2]!=['battle','attack_reaction_keys']:continue
+                    origin=name.split('.')[2]
+                    assert any(key.split('.')[1:]==[selector[2],origin] for key in program['world']['battle']['reaction_requests']),('Missing native reaction binding',name,selector)
         campaign={}
         if args.near_level_up:
             actors=disc.initial_campaign_state()['character_stats']
