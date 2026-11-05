@@ -1934,3 +1934,18 @@ camera routine for 177 recipient cases. The rendered native interaction check
 also verifies the actor set received by the shared camera. The spinning actor
 marker, pulsing direction arrows, effect/audio playback and final turn
 completion remain required. The Item command remains disabled in gameplay.
+
+The normal battle interface also installs the original spinning-marker mesh.
+`XenogearsDisc.executable()` resolves the boot filename through SYSTEM.CNF and
+the ISO9660 root directory; this data is outside the private game FAT. Both
+owned discs provide the same verified custom-polygon buffer at executable file
+offset `0xCF6C`. The importer decodes its two F3 and six G3 triangles into the
+existing native mesh format, preserving six source vertices, winding and
+per-vertex color channels. No executable or mesh is bundled with Xeno.
+
+The display check compares the imported corners/colors with the owned buffer,
+loads the result through `FieldScene.LoadModels`, and binds and rotates it
+through the shared actor model API. An isolated capture uses the `.marker.png`
+suffix. This verifies mesh conversion and presentation, not gameplay placement:
+source-clock spin, attachment height and projection-dependent sizing still
+need to be linked before enabling the marker in combat.

@@ -52,6 +52,21 @@ def main():
         assert projection==[[160,164]],projection
         interface_key=f'battle.interface.{importer.configuration[0]}'
         interface=json.loads((folder/assets[interface_key]['file']).read_text());menus=interface['menus']
+        marker=interface['target_marker'];raw_marker=executable[0xcf6c:0xcf6c+368]
+        assert marker['source_sha256']==hashlib.sha256(raw_marker).hexdigest()
+        assert marker['vertex_count']==6 and marker['triangle_count']==8
+        source_vertices=[struct.unpack_from('<3h',raw_marker,216+index*8) for index in range(6)]
+        marker_group=marker['model']['blocks'][0]['groups'][0];corner_index=0
+        # Fixed packet positions from the owned custom-poly buffer: two F3s
+        # followed by six G3s. Check source color channels as well as topology.
+        for index,offset in enumerate((40,56,72,96,120,144,168,192)):
+            for corner in range(3):
+                vertex=struct.unpack_from('<H',raw_marker,offset+(8 if index<2 else 16)+corner*2)[0]
+                x,y,z=source_vertices[vertex];color=offset+4+(corner*4 if index>=2 else 0)
+                assert marker_group['vertices'][corner_index]==[x/64,-y/64,z/64]
+                assert marker_group['colors'][corner_index]==[value/255 for value in raw_marker[color:color+3]]+[1]
+                corner_index+=1
+        print('XENO_TARGET_MARKER_ASSET_PASS source=boot_executable vertices=6 triangles=8 original_f3_g3=1 vertex_colors=1')
         # Execute the original glyph rasterizer, not a second Python font
         # renderer, for every installed encounter label and both packed lines.
         from PIL import Image
@@ -332,12 +347,16 @@ def main():
         item_steps += [dict(action='battle.tick',facts=dict(actor_tick=tick),stage='list') for tick in (0,1,2,2,17)]
         item_steps += [dict(action='input.buttons',facts=dict(buttons=button),stage='list') for _ in range(9) for button in (0,0x4000)]
         item_steps += [dict(action='input.buttons',facts=dict(buttons=0),stage='list'),dict(action='input.buttons',facts=dict(buttons=0x20),stage='targeting'),dict(action='battle.tick',facts=dict(actor_tick=100),stage='targeting'),dict(action='input.buttons',facts=dict(buttons=0),stage='targeting'),dict(action='input.buttons',facts=dict(buttons=0x40),stage='list'),dict(action='input.buttons',facts=dict(buttons=0),stage='list'),dict(action='input.buttons',facts=dict(buttons=0x40),stage='idle')]
-        fixture=folder/'program.json';fixture.write_text(json.dumps(dict(catalog=package['catalog'],cases=cases,menu_cases=menu_cases,assets=str(assets_path),projection=projection[0],name_cases=name_cases,result_cases=result_cases,item_cases=item_cases,item_flow=dict(catalog=item_flow['catalog'],actions=item_flow['actions'],world=item_world,steps=item_steps))))
+        fixture=folder/'program.json';fixture.write_text(json.dumps(dict(catalog=package['catalog'],cases=cases,menu_cases=menu_cases,assets=str(assets_path),projection=projection[0],name_cases=name_cases,result_cases=result_cases,item_cases=item_cases,target_marker=marker,item_flow=dict(catalog=item_flow['catalog'],actions=item_flow['actions'],world=item_world,steps=item_steps))))
         command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
         if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
         command+=['res://tests/validate_battle_display.tscn','--','--program='+str(fixture)]
         if os.environ.get('XENO_CAPTURE'):command.append('--capture='+os.environ['XENO_CAPTURE'])
-        result=subprocess.run(command,capture_output=True,text=True,timeout=180)
+        try:result=subprocess.run(command,capture_output=True,text=True,timeout=180)
+        except subprocess.TimeoutExpired as error:
+            for output in (error.stdout,error.stderr):
+                if output:print(output.decode(errors='replace') if isinstance(output,bytes) else output,file=sys.stderr)
+            raise
         assert result.returncode==0 and 'XENO_BATTLE_DISPLAY_PASS' in result.stdout,f'Godot exit {result.returncode}:\n'+result.stdout+result.stderr
         print(result.stdout.strip())
         print('XENO_RETAIL_BATTLE_DISPLAY_PASS kinds=12 directions=2 original_formatter=1 source_motion=1 hold=1 fade=1 miss=1')

@@ -98,6 +98,34 @@ class XenogearsDisc:
     def field(self, index):
         return self.file(self.dirs[4] + index * 2 + 182)
 
+    def executable(self):
+        """Read the root boot executable named by the disc's SYSTEM.CNF.
+
+        The boot program is an ISO9660 file, outside Xenogears' private FAT.
+        Disc 1 and Disc 2 use different names and sector locations.
+        """
+        import re
+        volume=self.read(16,2048)
+        if volume[:7]!=b'\x01CD001\x01' or struct.unpack_from('<H',volume,128)[0]!=2048:raise ValueError('Invalid boot ISO9660 volume.')
+        root=self.read(struct.unpack_from('<I',volume,158)[0],struct.unpack_from('<I',volume,166)[0])
+        files={};offset=0
+        while offset<len(root):
+            length=root[offset]
+            if not length:offset=(offset//2048+1)*2048;continue
+            if length<34 or offset+length>len(root):raise ValueError('Truncated boot directory record.')
+            record=root[offset:offset+length];count=record[32]
+            if 33+count>length:raise ValueError('Truncated boot directory name.')
+            if not record[25]&2:
+                files[record[33:33+count].upper()]=(struct.unpack_from('<I',record,2)[0],struct.unpack_from('<I',record,10)[0])
+            offset+=length
+        if b'SYSTEM.CNF;1' not in files:raise ValueError('Missing disc boot configuration.')
+        configuration=self.read(*files[b'SYSTEM.CNF;1'])
+        boot=re.search(rb'(?im)^\s*BOOT\s*=\s*cdrom:\\([^\\\r\n]+)\s*$',configuration)
+        if boot is None or boot[1].strip().upper() not in files:raise ValueError('Missing root boot executable.')
+        raw=self.read(*files[boot[1].strip().upper()])
+        if len(raw)<2048 or raw[:8]!=b'PS-X EXE' or struct.unpack_from('<I',raw,28)[0]>len(raw)-2048:raise ValueError('Truncated original boot executable.')
+        return raw
+
     def initial_campaign_state(self):
         """Decode the kernel's New Game party, not a guessed opening roster.
 

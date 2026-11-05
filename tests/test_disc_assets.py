@@ -9,6 +9,24 @@ from asset_pipeline.xenogears_disc import XenogearsDisc
 
 
 class DiscAssetTests(unittest.TestCase):
+    def test_executable_follows_boot_configuration_and_root_extent(self):
+        for filename in (b'SLUS_006.64;1',b'SLUS_006.69;1'):
+            executable=bytearray(4096);executable[:8]=b'PS-X EXE';struct.pack_into('<I',executable,28,2048)
+            configuration=b'BOOT = cdrom:\\'+filename+b'\r\nTCB = 4\r\n'
+            volume=bytearray(2048);volume[:7]=b'\x01CD001\x01';struct.pack_into('<H',volume,128,2048);struct.pack_into('<I',volume,158,22);struct.pack_into('<I',volume,166,2048)
+            directory=bytearray(2048);offset=0
+            for name,sector,payload in ((b'SYSTEM.CNF;1',180,configuration),(filename,185,executable)):
+                length=33+len(name)+(len(name)%2==0);record=bytearray(length);record[0]=length;record[32]=len(name);record[33:33+len(name)]=name
+                struct.pack_into('<I',record,2,sector);struct.pack_into('<I',record,10,len(payload));directory[offset:offset+length]=record;offset+=length;self.put(sector,payload)
+            self.put(16,volume);self.put(22,directory);self.path.write_bytes(self.raw)
+            with XenogearsDisc(self.path) as disc:self.assertEqual(disc.executable(),bytes(executable))
+            executable[:8]=b'BAD FILE';self.put(185,executable);self.path.write_bytes(self.raw)
+            with XenogearsDisc(self.path) as disc,self.assertRaisesRegex(ValueError,'boot executable'):disc.executable()
+            executable[:8]=b'PS-X EXE';struct.pack_into('<I',executable,28,4096);self.put(185,executable);self.path.write_bytes(self.raw)
+            with XenogearsDisc(self.path) as disc,self.assertRaisesRegex(ValueError,'boot executable'):disc.executable()
+        directory[0]=1;self.put(22,directory);self.path.write_bytes(self.raw)
+        with XenogearsDisc(self.path) as disc,self.assertRaisesRegex(ValueError,'directory record'):disc.executable()
+
     def test_initial_party_and_gear_assignments_come_from_kernel_save_data(self):
         data=bytearray(0x231c)
         data[0x1d34:0x1d37]=bytes([0,2,255])
@@ -30,6 +48,7 @@ class DiscAssetTests(unittest.TestCase):
         self.assertEqual(state['gold'],1234)
         expected={name:0 for name in XenogearsDisc.CHARACTER_STATS}
         expected.update(hp=7,max_hp=50,ep=3,max_ep=10,weight_base=50,weight_extra=3,attack=255,defence=12,agility=129,status84=0x8001,ap_per_turn=3)
+        expected.update({f'abilities_{word}':0 for word in range(4)})
         self.assertEqual(state['character_stats']['0'],expected)
         self.assertEqual(len(state['character_stats']),11)
     def setUp(self):

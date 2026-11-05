@@ -371,6 +371,29 @@ class BattleAssetImporter(RigAssetImporter):
                 document['source']['item_descriptions_sha256']=hashlib.sha256(descriptions).hexdigest()
                 document['source']['item_names_sha256']=hashlib.sha256(system[22]).hexdigest()
                 document['source']['item_labels_sha256']=hashlib.sha256(system[18]).hexdigest()
+                # The spinning selection marker is a custom F3/G3 packet
+                # buffer embedded in the boot executable, outside the FAT.
+                # Read it from the supplied disc, never Noah's binary copy.
+                marker=self.disc.executable()[0xcf6c:0xcf6c+368]
+                digest=hashlib.sha256(marker).hexdigest()
+                if digest!='831bfa067137aed3fed17327ed7738e768e499dca076162f99c67c02dac5d7b3':raise ValueError('Unverified original target-marker mesh.')
+                if struct.unpack_from('<I',marker,8)[0]!=1:raise ValueError('Unsupported target-marker subbuffers.')
+                vertex_offset,vertex_count=struct.unpack_from('<2I',marker,12)
+                packet_offset,packet_count=struct.unpack_from('<2I',marker,28)
+                points=[struct.unpack_from('<3h',marker,12+vertex_offset+index*8) for index in range(vertex_count)]
+                group=dict(texture='',blend='opaque',unshaded=True,cull='back',vertices=[],uv=[],colors=[])
+                cursor=12+packet_offset
+                for index in range(packet_count):
+                    words,_,flags,code=struct.unpack_from('<4B',marker,cursor)
+                    kind=(code&0x1c)|(((flags^1)&1)<<8)
+                    if (kind,words) not in ((0,4),(0x10,6)) or cursor+words*4>len(marker):raise ValueError('Unsupported target-marker polygon.')
+                    indices=struct.unpack_from('<3H',marker,cursor+(8 if kind==0 else 16))
+                    for corner,vertex in enumerate(indices):
+                        if vertex>=vertex_count:raise ValueError('Invalid target-marker vertex.')
+                        x,y,z=points[vertex];color=cursor+4+(corner*4 if kind==0x10 else 0)
+                        group['vertices'].append([x/64,-y/64,z/64]);group['uv'].append([0,0]);group['colors'].append([component/255 for component in marker[color:color+3]]+[1])
+                    cursor+=words*4
+                document['target_marker']=dict(model=dict(blocks=[dict(flags=0,groups=[group])]),source_sha256=digest,vertex_count=vertex_count,triangle_count=packet_count)
             label_folder='battle-result-names' if result_screen else 'battle-names';folder=destination/label_folder
             label_prefix='graphics/battle.result.names.' if result_screen else f'graphics/battle.names.{self.configuration[0]}.'
             raster=DialogueFontImporter.export(self.disc,folder,labels=labels)
