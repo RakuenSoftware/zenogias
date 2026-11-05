@@ -2007,7 +2007,17 @@ and cancellation. The normal-encounter check also requests and cancels a marker
 through the installed native runtime and checks the rendered model's source
 position and rotation, plus its target material tint.
 
-The headless and rendered encounter drivers currently reach victory after
-different numbers of manually driven source ticks. Their successful outcomes
-do not establish identical pacing; render-independent encounter timing remains
-an outstanding verification requirement.
+The retained-field fixture advances at least 181 logical field ticks before
+requesting its encounter. Loading attempts do not count toward that duration:
+otherwise different amounts of NPC activity can change the inherited RNG and
+initial readiness values before combat begins.
+
+```sh
+.venv/bin/python tests/validate_normal_encounter.py --battle=0 --party=0 --resume-assets-root=/path/to/owned/installation --compare-presentation
+```
+
+`--compare-presentation` reuses the same installed encounter for headless and
+isolated rendered runs. It compares the parent clock/RNG, initial readiness
+records, complete phase trace (including source ticks, positions and RNG),
+outcome and retained-field return. This checks parity for the selected roster
+and encounter; other encounters and real-time load remain separate validation.

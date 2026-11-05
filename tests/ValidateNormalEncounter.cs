@@ -67,10 +67,12 @@ public partial class ValidateNormalEncounter : Node
                     loop._PhysicsProcess(1d / 30); if (IsInstanceValid(loop.FieldView) && !loop.Paused && !GetTree().Paused) loop.FieldView!.Field._PhysicsProcess(1d / 30);
                     if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
                     if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-                    if (tick > 180 && IsInstanceValid(loop.FieldView) && !loop.Paused && !GetTree().Paused && loop.FieldView!.Field.ControlEnabled) break;
+                    if (IsInstanceValid(loop.FieldView) && !loop.Paused && !GetTree().Paused && loop.FieldView!.Field.ControlEnabled && loop.State["world"].AsGodotDictionary().GetValueOrDefault("_event_clock", 0).AsInt64() >= 181) break;
                 }
                 retained = loop.FieldView ?? throw new InvalidOperationException("Original mountain field did not load."); retainedRuntime = loop.Runtime!;
                 if (!retained.Field.ControlEnabled) throw new InvalidOperationException("Original mountain field did not become playable.");
+                if (loop.State["world"].AsGodotDictionary().GetValueOrDefault("_event_clock", 0).AsInt64() < 181) throw new InvalidOperationException("Mountain fixture did not advance its required source ticks.");
+                if (profile) GD.Print($"XENO_ENCOUNTER_PARENT_ENTRY event_clock={loop.State["world"].AsGodotDictionary()["_event_clock"]} actor_tick={retained.Field.ActorPresentationTick} rng={loop.State["world"].AsGodotDictionary()["random_seed"]}");
                 retainedPosition = retained.Field.Actors[retained.Field.PlayerId].Position; retainedEye = retained.Field.CameraEye; retainedTick = retained.Field.ActorPresentationTick;
                 using var start = retainedRuntime.Dispatch(loop.State, "test.encounter"); if (!start["ok"].AsBool()) throw new InvalidOperationException(start["error"].AsString()); loop.State = retainedRuntime.CurrentState!; loop.PresentCommands();
             }

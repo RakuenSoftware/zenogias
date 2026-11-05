@@ -35,6 +35,7 @@ def main():
     parser.add_argument('--require-failed-escape', action='store_true', help='Assert that the fixed-seed encounter includes a failed Escape before success.')
     parser.add_argument('--defeat', action='store_true', help='Start from a one-HP saved party, defend until defeated, and verify clean title return.')
     parser.add_argument('--escape', action='store_true', help='Use the original Escape menu and verify a reward-free retained-field return.')
+    parser.add_argument('--compare-presentation',action='store_true',help='Compare identical source-clock runs headlessly and on an isolated rendered display.')
     parser.add_argument('--profile', action='store_true', help='Report battle adapter and event CPU/allocation counters.')
     parser.add_argument('--resume-assets-root', type=Path, help='Owned installation containing Mountain Path field assets; verify the real field return.')
     parser.add_argument('--reuse',action='store_true',help='Use the already installed package in --output.')
@@ -87,13 +88,24 @@ def main():
                 resume['resume_program']=str(parent.resolve())
             fixture=folder/('fixture-'+ '-'.join(map(str,party))+'.json');fixture.write_text(json.dumps(dict(assets=assets,battle=args.battle,party=list(party),campaign=campaign,near_level_up=args.near_level_up,escape=args.escape,defeat=args.defeat,require_failed_escape=args.require_failed_escape,**resume)))
             command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
-            if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
+            if args.compare_presentation or os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
             elif os.environ.get('XENO_DISPLAY_DRIVER'):command+=['--display-driver',os.environ['XENO_DISPLAY_DRIVER']]
             command+=['res://tests/validate_normal_encounter.tscn','--','--fixture='+str(fixture.resolve())]
-            if args.profile:command.append('--profile')
+            if args.profile or args.compare_presentation:command.append('--profile')
             if os.environ.get('XENO_CAPTURE'):command.append('--capture='+str(Path(os.environ['XENO_CAPTURE']).with_stem(Path(os.environ['XENO_CAPTURE']).stem+'-'+ '-'.join(map(str,party)))))
-            result=subprocess.run(command,timeout=600)
-            assert result.returncode==0,(party,result.returncode)
+            if args.compare_presentation:
+                baseline=None
+                for mode,invocation in (('headless',command),('rendered',['gamescope','--backend','headless','--expose-wayland','-w','960','-h','720','-W','960','-H','720','--']+[part for part in command if part!='--headless'])):
+                    result=subprocess.run(invocation,timeout=600,capture_output=True,text=True)
+                    assert result.returncode==0,(party,mode,result.returncode,result.stdout[-4000:],result.stderr[-4000:])
+                    trace=[line for line in result.stdout.splitlines() if line.startswith(('XENO_ENCOUNTER_PARENT_ENTRY','XENO_ENCOUNTER_TIMER_ENTRY','XENO_ENCOUNTER_PHASE','XENO_NORMAL_ENCOUNTER_PASS','XENO_NORMAL_ESCAPE_PASS','XENO_NORMAL_DEFEAT_PASS','XENO_NORMAL_ENCOUNTER_RETURN_PASS'))]
+                    assert any(line.startswith('XENO_ENCOUNTER_TIMER_ENTRY') for line in trace) and any(line.startswith('XENO_ENCOUNTER_PHASE') for line in trace),(mode,'Missing source-state trace.')
+                    if baseline is None:baseline=trace
+                    else:assert trace==baseline,dict(party=party,headless=baseline,rendered=trace)
+                print(f'XENO_PRESENTATION_PACING_PASS members={party} modes=headless,rendered source_clock=1 initialization=1 phase_sequence=1 positions=1 rng=1',flush=True)
+            else:
+                result=subprocess.run(command,timeout=600)
+                assert result.returncode==0,(party,result.returncode)
             print(f'XENO_LIVE_ROSTER_PASS members={party} same_package=1 reinstall=0',flush=True)
         for record in assets.values():assert hashlib.sha256((folder/record['file']).read_bytes()).hexdigest()==record['sha256'],'Roster changes rewrote installed content.'
 
