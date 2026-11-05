@@ -5,6 +5,7 @@ from pathlib import Path
 import struct
 from .rig_assets import RigAssetImporter
 from .xenogears_disc import unpack
+from .text import DialogueFontImporter
 
 
 class ShopAssetImporter(RigAssetImporter):
@@ -13,6 +14,10 @@ class ShopAssetImporter(RigAssetImporter):
         bundle=self.parts(disc.file(disc.dirs[16]-1))
         self.palette,self.images,self.font=[unpack(bundle[index]) for index in range(3)]
         self.overlay=disc.file(disc.dirs[16]+7)
+        system=self.parts(unpack(disc.file(disc.dirs[1]+5)));equipment=self.parts(disc.file(disc.dirs[16]))
+        items=unpack(self.parts(disc.file(disc.dirs[12]+1))[2])
+        self.names={bank:system[member] for bank,member in ((0,22),(1,23),(2,17))}
+        self.name_limits={0:min(256,len(items)//16),1:min(256,len(unpack(equipment[4]))//16),2:min(256,len(unpack(equipment[5]))//16)}
         uploads=self.parts(self.images)+[self.palette]
         offsets=[];cursor=4+4*len(uploads)
         for upload in uploads:offsets.append(cursor);cursor+=len(upload)
@@ -47,6 +52,25 @@ class ShopAssetImporter(RigAssetImporter):
         cursor_x=struct.unpack_from('<3i',self.overlay,0x801d2194-0x801c5000);cursor_y=struct.unpack_from('<3i',self.overlay,0x801d21b0-0x801c5000)
         main_menu=dict(entries=[dict(orb=pairs[index*2],label=pairs[index*2+1]) for index in range(3)],origin=[160,150],scale=4096,initial_selection=2,selection_actions=['exit','sell','buy'],selected_orb_offset=13,cursor_glyph=264,cursors=[list(point) for point in zip(cursor_x,cursor_y)])
         document=dict(schema=1,screen_size=[320,224],glyphs=glyphs,main_menu=main_menu,source=dict(directory=16,file=1,font_member=2,images_member=1,palette_member=0,font_sha256=hashlib.sha256(font).hexdigest(),images_sha256=hashlib.sha256(self.images).hexdigest(),palette_sha256=hashlib.sha256(self.palette).hexdigest(),layout_overlay_sha256=hashlib.sha256(self.overlay).hexdigest(),main_menu_table=0x801d1f54,main_menu_draw=0x801cc024,main_menu_control=0x801ccad8))
+        labels={}
+        for bank,table in self.names.items():
+            count=struct.unpack_from('<I',table)[0]+1
+            if count<self.name_limits[bank] or len(table)<4+count*2:raise ValueError('Truncated shop name table.')
+            for item in range(1,self.name_limits[bank]):
+                offset=struct.unpack_from('<H',table,4+item*2)[0];end=table.find(b'\0',offset)
+                if offset<4+count*2 or end<offset:raise ValueError('Invalid shop name offset or terminator.')
+                encoded=table[offset:end]
+                if encoded not in (b'',b'\x01'):labels[str(bank*256+item)]=encoded
+        labels.update({f'digit.{digit}':bytes((22+digit,)) for digit in range(10)})
+        raster=DialogueFontImporter.export(self.disc,destination/'names',labels=labels)
+        document['names']={};document['digits']={}
+        for identifier,label in raster['labels'].items():
+            filename='names/'+label['file'];key='graphics/shop.names.'+identifier
+            assets[key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
+            target=document['digits'] if identifier.startswith('digit.') else document['names'];target[identifier.split('.')[-1]]=dict(texture=key,size=[label['width'],label['height']])
+        document['source']['name_tables_sha256']={str(bank):hashlib.sha256(table).hexdigest() for bank,table in self.names.items()}
+        document['source']['name_font_sha256']=raster['source_sha256']
+        if 'fallback_font_sha256' in raster:document['source']['fallback_font_sha256']=raster['fallback_font_sha256']
         raw=(json.dumps(document,separators=(',',':'))+'\n').encode();filename='shop-interface.json';(destination/filename).write_bytes(raw)
         assets['shop.interface']=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=document['source'])
         return assets

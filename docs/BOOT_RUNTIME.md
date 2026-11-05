@@ -1987,6 +1987,24 @@ the full shop background, entrance/cursor animation, other pages, input and
 `shop.open` presentation lifecycle are not connected yet. It is not a playable
 shop or proof of complete original-screen fidelity.
 
+The shop asset package now includes original names for defined items, weapons
+and accessories, plus the ten price-digit images, using the existing disc-font
+rasterizer. System name banks 22, 23 and 17 are verified by executing the original
+name getters at `80033818`, `80033848` and `800337E8`: all 337 returned pointers
+match the installed name selections. Unassigned entries remain unassigned.
+
+The check also runs the real font initializer and `80034EAC` rasterizer, skipping
+only allocation bookkeeping. All 271 nonempty name images match its packed
+ink/outline output and width, as do the ten digits using the price rasterizer's
+alternate bit planes. This exposed and fixed a shared label-conversion defect:
+two-byte extended glyphs must consume their prefix and select the corresponding
+font page. `FFFF` selects the original fallback bitmap in the supplied executable,
+not two ordinary glyphs. Its source hash is retained in the package. Synthetic
+checks cover extended-glyph selection and malformed input; the actual battle
+Result interface also exports successfully with the corrected common converter.
+Names remain private generated assets. Their conversion is verified, while
+buy/sell page layout and the live shop lifecycle still need implementation.
+
 
 ### Native Item rule boundaries
 

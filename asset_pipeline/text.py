@@ -92,17 +92,38 @@ class DialogueFontImporter:
             # clearing the next scanline before compositing each glyph.
             document['labels'] = {}
             colors = ((0,0,0,0),(238,238,238,255),(49,33,132,255),(238,238,238,255))
+            fallback = None
             for identifier, encoded in labels.items():
                 pixels = [[0]*240 for _ in range(13)]; cursor = 0
-                for code in encoded:
+                position = 0
+                while position < len(encoded):
+                    code = encoded[position]; position += 1
                     if not base <= code <= highest:raise ValueError('Untranslated control or extended character in battle label.')
                     advance = 8 if code-base < narrow else 12
+                    glyph_offset = offset+(code-base)*22
+                    bitmap = None
+                    # Retail 80034FFC selects a 256-glyph page for a prefix;
+                    # FFFF instead uses the boot executable's fallback bitmap.
+                    if lead and code >= lead:
+                        if position == len(encoded):raise ValueError('Truncated extended character in battle label.')
+                        second = encoded[position]; position += 1
+                        glyph_offset = offset+wide_offset+(code-lead)*256*22+second*22
+                        advance = 8 if code == lead and second < trail else 12
+                        if code == second == 255:
+                            if fallback is None:
+                                executable = disc.executable(); load = struct.unpack_from('<I',executable,24)[0]; start = 2048+0x800501d0-load
+                                if start < 2048 or start+22 > len(executable):raise ValueError('Missing original fallback font glyph.')
+                                fallback = executable[start:start+22]
+                            bitmap = fallback
+                    if bitmap is None:
+                        if glyph_offset < offset or glyph_offset+22 > len(raw):raise ValueError('Extended character exceeds original font.')
+                        bitmap = raw[glyph_offset:glyph_offset+22]
                     if cursor+advance > 228:break
                     for y in (0,1):
                         for x in range(12):pixels[y][cursor+x] = 0
                     for row in range(11):
                         for x in range(12):pixels[row+2][cursor+x] = 0
-                        bits = struct.unpack_from('<H',raw,offset+(code-base)*22+row*2)[0]
+                        bits = struct.unpack_from('<H',bitmap,row*2)[0]
                         for column in range(12):
                             if not bits & (1 << (7-column if column<8 else 23-column)):continue
                             # The packed source expands one font bit into a
@@ -117,6 +138,7 @@ class DialogueFontImporter:
                 image.putdata([colors[pixels[y][x]] for y in range(13) for x in range(cursor)])
                 filename = 'dialogue-label-'+str(identifier)+'.png'; image.save(destination/filename)
                 document['labels'][str(identifier)] = dict(file=filename,width=cursor,height=13)
+            if fallback is not None:document['fallback_font_sha256']=hashlib.sha256(fallback).hexdigest()
         (destination/'dialogue-font.json').write_text(json.dumps(document,separators=(',',':'))+'\n')
         return document
 

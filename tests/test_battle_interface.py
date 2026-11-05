@@ -14,7 +14,7 @@ from asset_pipeline.text import DialogueFontImporter
 
 class BattleInterfaceTests(unittest.TestCase):
     def test_installed_label_preserves_font_ink_outline_advance_and_source_limit(self):
-        raw=struct.pack('<7H11H',16,14,14,0,1,0,16,0x80,*([0]*10))
+        raw=struct.pack('<7H11H',16,14,0,0,1,0,16,0x80,*([0]*10))
         disc=SimpleNamespace(dirs={1:0},file=lambda index:raw)
         with tempfile.TemporaryDirectory() as directory,patch('asset_pipeline.xenogears_disc.unpack',side_effect=lambda data:data):
             document=DialogueFontImporter.export(disc,directory,labels={'single':bytes([16]),'long':bytes([16])*29,'empty':b''})
@@ -28,6 +28,19 @@ class BattleInterfaceTests(unittest.TestCase):
                 self.assertEqual(image.getpixel((3,0)),(0,0,0,0))
             with self.assertRaisesRegex(ValueError,'Untranslated control'):
                 DialogueFontImporter.export(disc,directory,labels={'control':bytes([15,0,1])})
+
+    def test_extended_label_consumes_prefix_and_uses_extended_bitmap(self):
+        raw=struct.pack('<7H',19,14,18,0,1,0,16)+bytes(22)+struct.pack('<11H',0x80,*([0]*10))+bytes(44)
+        disc=SimpleNamespace(dirs={1:0},file=lambda index:raw)
+        with tempfile.TemporaryDirectory() as directory,patch('asset_pipeline.xenogears_disc.unpack',side_effect=lambda data:data):
+            document=DialogueFontImporter.export(disc,directory,labels={'extended':bytes((18,1))})
+            self.assertEqual(document['labels']['extended']['width'],12)
+            with Image.open(Path(directory)/document['labels']['extended']['file']) as image:
+                self.assertEqual(image.getpixel((1,1)),(238,238,238,255))
+            with self.assertRaisesRegex(ValueError,'Truncated extended'):
+                DialogueFontImporter.export(disc,directory,labels={'truncated':bytes((18,))})
+            with self.assertRaisesRegex(ValueError,'exceeds original font'):
+                DialogueFontImporter.export(disc,directory,labels={'outside':bytes((18,250))})
 
     def test_original_quads_keep_offsets_flips_and_cropped_palette_pixels(self):
         font=struct.pack('<IH2H6h7H2B',1,6,1,0,2,52,2,1,-3,4,4,0,0,128,498,960,52,1,0)

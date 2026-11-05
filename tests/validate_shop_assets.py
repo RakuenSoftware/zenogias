@@ -33,7 +33,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix='xeno-shop-interface-') as folder:
             from PIL import Image
             import hashlib
-            assets=ShopAssetImporter(disc).install(folder);folder=Path(folder)
+            importer=ShopAssetImporter(disc);assets=importer.install(folder);folder=Path(folder)
             interface=json.loads((folder/assets['shop.interface']['file']).read_text())
             assert len(interface['glyphs'])==385
             original,_=extract_title_menu(disc)
@@ -52,6 +52,37 @@ def main():
             assert max(len(glyph['quads']) for glyph in interface['glyphs'].values())==18
             for record in assets.values():assert hashlib.sha256((folder/record['file']).read_bytes()).hexdigest()==record['sha256']
             interface_images=len(assets)-1
+            # Execute the original name lookups and one-line font rasterizer.
+            # Only font allocation bookkeeping is substituted; the packed
+            # pixel output, outline and glyph advances remain original code.
+            name_cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);name_cpu.mem_map(0,0x200000)
+            name_load,name_size=struct.unpack_from('<II',executable,24);name_cpu.mem_write(name_load&0x1fffffff,executable[2048:2048+name_size])
+            name_cpu.mem_write(0x120000,unpack(disc.file(disc.dirs[1]+4)));name_cpu.mem_write(0x59360,struct.pack('<I',0x80190000))
+            name_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA)),begin=0x800320a4,end=0x800320a4)
+            name_cpu.reg_write(UC_MIPS_REG_A0,0x80120000);name_cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);name_cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);name_cpu.emu_start(0x80033558,0x801ff000,count=10000);assert name_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+            source_name_pointers=0;source_name_pixels=0;source_digit_pixels=0;colors=((0,0,0,0),(238,238,238,255),(49,33,132,255),(238,238,238,255))
+            for bank,member,lookup,address in ((0,22,0x80033818,0x80150000),(1,23,0x80033848,0x80151000),(2,17,0x800337e8,0x80152000)):
+                table=importer.names[bank];name_cpu.mem_write(address&0x1fffffff,table);name_cpu.mem_write(0x190000+member*4,struct.pack('<I',address))
+                for item in range(1,importer.name_limits[bank]):
+                    name_cpu.reg_write(UC_MIPS_REG_A0,item);name_cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);name_cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);name_cpu.emu_start(lookup,0x801ff000,count=1000);assert name_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+                    offset=struct.unpack_from('<H',table,4+item*2)[0];assert name_cpu.reg_read(UC_MIPS_REG_V0)==address+offset;source_name_pointers+=1
+                    encoded=table[offset:table.index(0,offset)];identifier=str(bank*256+item)
+                    if encoded in (b'',b'\x01'):assert identifier not in interface['names'];continue
+                    label=interface['names'][identifier];name_cpu.mem_write(0x130000,encoded+b'\0');name_cpu.mem_write(0x140000,bytes(4096))
+                    for register,value in ((UC_MIPS_REG_A0,0x80130000),(UC_MIPS_REG_A1,0x80140000),(UC_MIPS_REG_A2,36),(UC_MIPS_REG_A3,0),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):name_cpu.reg_write(register,value)
+                    name_cpu.emu_start(0x80034eac,0x801ff000,count=1000000);assert name_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+                    width=name_cpu.reg_read(UC_MIPS_REG_V0);assert label['size']==[width,13],(identifier,label['size'],width);packed=bytes(name_cpu.mem_read(0x140000,4096))
+                    rgba=bytes(component for y in range(13) for x in range(width) for component in colors[(packed[y*80+x//2]>>((x%2)*4))&15])
+                    with Image.open(folder/assets[label['texture']]['file']) as image:assert image.convert('RGBA').tobytes()==rgba,identifier
+                    source_name_pixels+=1
+            for digit in range(10):
+                name_cpu.mem_write(0x130000,bytes((22+digit,0)));name_cpu.mem_write(0x140000,bytes(4096))
+                for register,value in ((UC_MIPS_REG_A0,0x80130000),(UC_MIPS_REG_A1,0x80140000),(UC_MIPS_REG_A2,36),(UC_MIPS_REG_A3,1),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):name_cpu.reg_write(register,value)
+                name_cpu.emu_start(0x80034eac,0x801ff000,count=1000000);assert name_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+                label=interface['digits'][str(digit)];width=name_cpu.reg_read(UC_MIPS_REG_V0);assert label['size']==[width,13];packed=bytes(name_cpu.mem_read(0x140000,4096))
+                rgba=bytes(component for y in range(13) for x in range(width) for component in colors[(packed[y*80+x//2]>>((x%2)*4+2))&3])
+                with Image.open(folder/assets[label['texture']]['file']) as image:assert image.convert('RGBA').tobytes()==rgba,digit
+                source_digit_pixels+=1
     assert code[0xb2:0xb6]==bytes.fromhex('fe590180')
     assert struct.unpack_from('<I',field,0x800ae6a0-0x8006faf0+0x59*4)[0]==0x800939a0
     load,size=struct.unpack_from('<II',executable,24)
@@ -550,6 +581,7 @@ def main():
     print(f'XENO_SHOP_SELL_CATEGORY_NATIVE_PASS source_sequences={len(category_source)} source_dispatches=4 native_cases={len(category_cases)} initial_items=1 inventory_bank_mapping=1 category_draw_stub=1 equipped_transfers_unverified=1')
     print(f'XENO_SHOP_EQUIPMENT_SALE_NATIVE_PASS source_prices={equipment_prices} source_lists={equipment_lists} source_baskets={equipment_baskets} native_cases={len(equipment_cases)} canonical_bank_mapping=1 full_checkouts=2 equipped_items_unverified=1 presentation_unverified=1')
     print('XENO_SHOP_MAIN_DRAW_SOURCE_PASS selections=3 original_highlight=1 selected_orb_offset=13 cursor_tables=1 complete_font_call_sequence=1')
+    print(f'XENO_SHOP_NAME_ASSETS_PASS original_name_pointers={source_name_pointers} original_name_pixel_comparisons={source_name_pixels} original_digit_pixel_comparisons={source_digit_pixels} ink_outline_advance=1 raw_assets_private=1')
 
 
 if __name__=='__main__':main()
