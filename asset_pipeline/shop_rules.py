@@ -1,0 +1,42 @@
+"""Xeno-owned shop transactions compiled to native wol-engine event graphs."""
+import struct
+from .rig_assets import RigAssetImporter
+from .text import messages
+from .xenogears_disc import XenogearsDisc,unpack
+
+
+class ShopRulesCompiler:
+    def __init__(self,disc,merchant=1):
+        if isinstance(merchant,bool) or not isinstance(merchant,int) or merchant!=1:raise ValueError('Only the verified Lahan item-shop stock is enabled.')
+        stock=unpack(RigAssetImporter.parts(disc.file(disc.dirs[16]-1))[6])
+        items=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[2])
+        names=messages(RigAssetImporter.parts(unpack(disc.file(disc.dirs[1]+5)))[22])
+        record=stock[merchant*92:merchant*92+90]
+        if len(record)!=90 or any(record[:60]):raise ValueError('Unverified Lahan shop category layout.')
+        self.merchant=merchant
+        self.stock=[dict(item=item,price=struct.unpack_from('<H',items,item*16+2)[0],name=names[item]['text']) for item in record[60:] if item]
+        if len(self.stock)!=4 or len({row['item'] for row in self.stock})!=4:raise ValueError('Unverified Lahan stock record.')
+        self.capacity=next(capacity for category,_,_,capacity in XenogearsDisc.INVENTORY_BANKS if category==0)
+
+    def compile(self):
+        own=['shop'];draft=own+['draft_inventory'];slots=own+['draft_slots'];cost=own+['cost'];quantities=own+['quantities']
+        conditions=[dict(path=own+['open'],value=True),dict(path=own+['merchant'],value=self.merchant),dict(path=own+['busy'],value=False),dict(scope='facts',path=['quantities',str(len(self.stock))],op='exists',value=False)]
+        conditions += [dict(scope='facts',path=['quantities',str(index)],op='in',value=list(range(100))) for index in range(len(self.stock))]
+        conditions.append({'any':[dict(scope='facts',path=['quantities',str(index)],op='gt',value=0) for index in range(len(self.stock))]})
+        nodes={}
+        for index,row in enumerate(self.stock):
+            item=str(row['item']);following=f'row.{index+1}' if index+1<len(self.stock) else 'budget';quantity=quantities+[str(index)]
+            nodes[f'row.{index}']=dict(transitions=[dict(automatic=True,when=dict(path=quantity,value=0),to=following),dict(automatic=True,effects=[
+                dict(op='set',path=own+['item'],value=row['item']),dict(op='copy',path=own+['count'],value_path=draft,index_path=own+['item'],default=0),dict(op='math',path=own+['count'],operator='add',value_path=quantity,bits=32,signed=False),
+                dict(op='copy',path=own+['row_cost'],value_path=quantity),dict(op='math',path=own+['row_cost'],operator='mul',value=row['price'],bits=32,signed=False),dict(op='math',path=cost,operator='add',value_path=own+['row_cost'],bits=32,signed=False),
+                dict(op='array_find',path=own+['slot'],value_path=slots,value=row['item']),dict(op='array_find',path=own+['free'],value_path=slots,value=-1)],to=f'place.{index}')])
+            nodes[f'place.{index}']=dict(transitions=[
+                dict(automatic=True,when=dict(path=own+['count'],op='gt',value=99),to='stack_full'),
+                dict(automatic=True,when=dict(path=own+['slot'],op='gte',value=0),effects=[dict(op='copy',path=draft+[item],value_path=own+['count'])],to=following),
+                dict(automatic=True,when=dict(path=own+['free'],op='gte',value=0),effects=[dict(op='array_set',path=slots,index_path=own+['free'],value=row['item']),dict(op='copy',path=draft+[item],value_path=own+['count'])],to=following),
+                dict(automatic=True,to='inventory_full')])
+        nodes['budget']=dict(transitions=[dict(automatic=True,when=dict(path=['gold'],op='gte',value_path=cost),effects=[dict(op='copy',path=['inventory'],value_path=draft),dict(op='copy',path=['inventory_slots','0'],value_path=slots),dict(op='math',path=['gold'],operator='sub',value_path=cost,bits=32,signed=False)],to='ok'),dict(automatic=True,to='insufficient_gold')])
+        for status in ('ok','stack_full','inventory_full','insufficient_gold'):
+            nodes[status]=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=own+['result'],value=status)],end='complete')])
+        flow=dict(id='shop.purchase',start_action='shop.purchase',repeatable=True,entry='row.0',journal_transitions=False,enter=[dict(op='set',path=own+['busy'],value=True),dict(op='set',path=cost,value=0),dict(op='copy',path=quantities,scope='facts',value_path=['quantities']),dict(op='copy',path=draft,value_path=['inventory']),dict(op='copy',path=slots,value_path=['inventory_slots','0'])],nodes=nodes,on_end=[dict(op='set',path=own+['busy'],value=False),dict(op='set',path=draft,value={}),dict(op='set',path=slots,value=[])])
+        return dict(catalog=[flow],actions={'shop.purchase':dict(when={'all':conditions})},world=dict(shop=dict(open=False,merchant=self.merchant,busy=False,result='',cost=0,quantities=[],draft_inventory={},draft_slots=[],stock=self.stock,capacity=self.capacity)),source=dict(merchant=self.merchant,stock_directory=16,stock_file=1,stock_member=6,record_stride=92))

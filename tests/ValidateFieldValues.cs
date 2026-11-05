@@ -75,7 +75,26 @@ public partial class ValidateFieldValues : Node
                 foreach (var assertion in test["expected"].AsGodotArray())
                 {
                     var expected=assertion.AsGodotDictionary();var actual=WorldRules.At(world,expected["path"].AsGodotArray());
-                    bool equal = expected["value"].VariantType == Variant.Type.Bool ? actual.VariantType == Variant.Type.Bool && actual.AsBool() == expected["value"].AsBool() : expected["value"].VariantType == Variant.Type.String ? actual.VariantType == Variant.Type.String && actual.AsString() == expected["value"].AsString() : expected["value"].VariantType is Variant.Type.Array or Variant.Type.Dictionary ? actual.VariantType == expected["value"].VariantType && new Godot.Collections.Array { actual }.RecursiveEqual(new Godot.Collections.Array { expected["value"] }) : actual.VariantType is Variant.Type.Int or Variant.Type.Float && Math.Abs(actual.AsDouble() - expected["value"].AsDouble()) <= expected.GetValueOrDefault("tolerance", 0).AsDouble();
+                    bool equal = true; var pending = new Stack<(Variant Actual, Variant Expected)>(); pending.Push((actual, expected["value"]));
+                    while (equal && pending.Count > 0)
+                    {
+                        var pair = pending.Pop(); var wanted = pair.Expected; var found = pair.Actual;
+                        if (wanted.VariantType is Variant.Type.Array or Variant.Type.Dictionary)
+                        {
+                            if (found.VariantType != wanted.VariantType) { equal = false; continue; }
+                            if (wanted.VariantType == Variant.Type.Array)
+                            {
+                                using var left = found.AsGodotArray(); using var right = wanted.AsGodotArray(); equal = left.Count == right.Count;
+                                if (equal) for (int index = 0; index < right.Count; index++) pending.Push((left[index], right[index]));
+                            }
+                            else
+                            {
+                                using var left = found.AsGodotDictionary(); using var right = wanted.AsGodotDictionary(); equal = left.Count == right.Count;
+                                if (equal) foreach (var entry in right) { if (!left.ContainsKey(entry.Key)) { equal = false; break; } pending.Push((left[entry.Key], entry.Value)); }
+                            }
+                        }
+                        else equal = wanted.VariantType == Variant.Type.Bool ? found.VariantType == Variant.Type.Bool && found.AsBool() == wanted.AsBool() : wanted.VariantType == Variant.Type.String ? found.VariantType == Variant.Type.String && found.AsString() == wanted.AsString() : wanted.VariantType == Variant.Type.Nil ? found.VariantType == Variant.Type.Nil : found.VariantType is Variant.Type.Int or Variant.Type.Float && Math.Abs(found.AsDouble() - wanted.AsDouble()) <= expected.GetValueOrDefault("tolerance", 0).AsDouble();
+                    }
                     if(!equal)throw new InvalidOperationException("Field value failed: "+test["name"]+" path="+Json.Stringify(expected["path"])+" actual="+actual);
                 }
                 if (Json.Stringify(initial) != unchanged) throw new InvalidOperationException("Field execution mutated caller state: " + test["name"]);

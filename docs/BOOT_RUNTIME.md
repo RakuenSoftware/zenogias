@@ -1742,8 +1742,29 @@ The stock table is member 6 of menu resource file 1 in FAT directory 16.
 Lahan stocks category 2 IDs 1, 6, 49, 50. The original item-price path reads offset 2
 of their sixteen-byte records, yielding 20G, 100G, 50G, 150G; the sell-price path
 uses an unsigned right shift by one. The check executes both paths for those
-entries and additional zero, odd and maximum-price cases. These results establish
-stock and pricing, not completed buy/sell transactions or a playable shop UI.
+entries and additional zero, odd and maximum-price cases. These probes establish
+the stock and pricing data contract for the purchase catalog below.
+
+`ShopRulesCompiler` owns the Xeno purchase catalog. It extracts the merchant's
+names, stock and prices from the supplied disc, then compiles a repeatable
+`shop.purchase` action whose `quantities` fact follows the four stock rows.
+The shared native event runtime prepares the whole basket, checks stack limits,
+ordered-slot capacity and total cost, then updates canonical inventory and gold
+together. A refused basket discards its draft without changing campaign items,
+slots or money. The interface will submit choices and display the native result
+from that same campaign inventory.
+
+The owned check compares basket mutations against the original commit routine
+at `801CF2A0`, with only sound playback substituted. Its supplied remaining-gold
+argument follows the separately verified price paths. Cases cover new stacks,
+existing stacks, ordered holes, a full bank's existing stacks, the last free
+slots and a 99-item stack consuming the exact budget. Native checks additionally
+cover atomic refusal, malformed quantities, shop permissions, repeated purchases,
+retry after refusal and preservation of other inventory banks. Nested oracle
+comparisons use the same numeric policy as scalar checks, since JSON fixture
+numbers and native integer counters have different storage types.
+Sale transfers, field-menu wiring and the original shop presentation remain
+unfinished; the shop is not yet installed as a playable field.
 
 
 ### Native Item rule boundaries
