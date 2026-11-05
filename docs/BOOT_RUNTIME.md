@@ -1726,6 +1726,25 @@ for 256 delay operands and 512 confirmations, skipping only the video upload.
 Retail text-reveal pacing and choice-cursor/color presentation still need comparison. The item shop
 is absent from installation pending its store-menu command.
 
+### Original shop data boundaries
+
+```sh
+.venv/bin/python tests/validate_shop_assets.py disc1.bin
+```
+
+The owned retail check executes the field `FE59` handler, including its operand
+reader, byte-sized merchant selection, menu 4 request, waiting flag and wrapped
+script PC. Lahan's source event requests merchant 1. The menu compacts nonzero
+entries from three thirty-byte category groups in each 92-byte merchant record;
+the check compares all 40 records against the original compaction instructions.
+The stock table is member 6 of menu resource file 1 in FAT directory 16.
+
+Lahan stocks category 2 IDs 1, 6, 49, 50. The original item-price path reads offset 2
+of their sixteen-byte records, yielding 20G, 100G, 50G, 150G; the sell-price path
+uses an unsigned right shift by one. The check executes both paths for those
+entries and additional zero, odd and maximum-price cases. These results establish
+stock and pricing, not completed buy/sell transactions or a playable shop UI.
+
 
 ### Native Item rule boundaries
 
