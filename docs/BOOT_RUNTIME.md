@@ -1916,6 +1916,25 @@ calls and checkout mutation are substituted in these routing probes; the real
 mutation routine is checked separately above. Sell-category selection,
 equipped/other-category sale rules and live shop presentation remain unfinished.
 
+`shop.sell_category_input` now implements native category navigation, wrapping,
+confirmation and cancellation, starting on Items (selection 3). Selecting Items
+uses the same list-construction nodes as `shop.sell_items`. Main-menu Sell resets
+this selection on every entry. Weapons, accessories and equipped-item selections
+route to their own page states; their lists and sale rules are not implemented
+yet, so these states do not establish playable equipment sales.
+
+Nine source navigation sequences execute `801D1CA4` in a four-entry setup,
+substituting category drawing and submenu presentation. The source dispatcher
+at `801D1B18` also executes all four selections. Its real item/weapon/accessory
+wrappers are retained up to their list call, proving their inventory pointers,
+capacities and source categories: selection 3 uses bank 0 items, 2 bank 1
+weapons, 1 bank 2 accessories, and 0 enters equipped-item selection. Native
+checks cover those routes, malformed input and session restrictions. A complete
+native path now goes from the main shop menu through Sell and Items selection
+to a two-row confirmed sale, preserving canonical slots across inventory holes.
+Live category construction, graphics and other-category transfers still need
+verification and implementation.
+
 
 ### Native Item rule boundaries
 
