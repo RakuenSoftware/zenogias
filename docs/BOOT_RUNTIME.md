@@ -1866,3 +1866,35 @@ for native presentation; this check does not prove script playback. Camera and
 projection callbacks in the healing/revival scripts remain strict conversion
 errors until their behavior is translated. No callback is discarded to make an
 effect appear supported.
+
+### Original Item list presentation
+
+The ordinary battle interface imports Item names from system member 22,
+descriptions from battle bundle member 15, and the original quantity and target
+labels from system member 18. The description mapping follows loader
+`801e56cc` and header `8009070c`; the descriptions are not system-name entries.
+Unused descriptions remain blank. Every label uses the existing original font
+rasterizer, including its outline, advances and 96-pixel Item-name clip.
+
+`FieldView` presents `battle.items_menu` through the same shared screen-quad
+canvas as the battle ring and results. Its arguments are the 48-cell identity
+view, canonical inventory quantities, visible cursor, row scroll and original
+pointer frame. Presentation does not own inventory, input or a clock. The two
+original windows, 13-pixel rows, quantity columns, selected-item header,
+description, side/multiplicity labels and scroll rail use original graphics.
+
+```sh
+.venv/bin/python tests/validate_battle_display.py disc1.bin --executable=/path/to/owned/main.exe
+```
+
+The check compares all imported Item rasters with the owned executable in both
+packed text modes. It executes the original descriptor-header switch for all
+47 Item entries and checks 48 list presentations, including scrolling, empty
+cells and all five pointer drawings. The same check can render on an isolated
+gamescope display with `XENO_RENDER_TEST=1` and `XENO_CAPTURE=/tmp/battle.png`;
+the list capture uses the `.items.png` suffix. These checks also retain the
+existing battle ring, damage, encounter-name and Result coverage.
+
+This is the display boundary. Native selection/display linkage, source-clock
+cursor animation, targeting feedback, effect/audio playback and final turn
+completion are still required. The Item command remains disabled in gameplay.

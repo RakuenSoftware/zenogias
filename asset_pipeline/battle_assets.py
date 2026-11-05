@@ -348,12 +348,40 @@ class BattleAssetImporter(RigAssetImporter):
                     end=bundle.find(b'\0',offset)
                     if end<0:raise ValueError('Unterminated encounter name.')
                     labels[str(index)]=bundle[offset:end]
+                # Battle loader 801e56cc relocates bundle member 15 into
+                # 800d329c; Item header 8009070c indexes that description
+                # table. It is not one of the system-name banks.
+                system=self.parts(unpack(self.disc.file(self.disc.dirs[1]+5)))
+                descriptions=unpack(banks[15]);records=unpack(banks[2])
+                for kind,source,identifiers in (('name',system[22],range(1,48)),('description',descriptions,range(1,48)),('label',system[18],(*range(10),17,18,19,22,23,31))):
+                    count=struct.unpack_from('<I',source)[0]+1
+                    if not 1<=count<=512 or len(source)<4+count*2:raise ValueError('Invalid Item label table.')
+                    for identifier in identifiers:
+                        if identifier>=count:raise ValueError('Missing Item label.')
+                        offset=struct.unpack_from('<H',source,4+identifier*2)[0]
+                        if not 4+count*2<=offset<len(source):raise ValueError('Invalid Item label offset.')
+                        end=source.find(b'\0',offset)
+                        if end<0:raise ValueError('Unterminated Item label.')
+                        encoded=source[offset:end]
+                        if encoded in (b'',b'\x01'):continue
+                        labels[f'item.{kind}.{identifier}']=encoded
+                if len(records)<48*16:raise ValueError('Truncated Item descriptors.')
+                document['items']=dict(descriptors=[struct.unpack_from('<H',records,index*16+4)[0] for index in range(48)])
+                document['window_style']=dict(color=[136/255,118/255,84/255,1],blend='subtract')
+                document['source']['item_descriptions_sha256']=hashlib.sha256(descriptions).hexdigest()
+                document['source']['item_names_sha256']=hashlib.sha256(system[22]).hexdigest()
+                document['source']['item_labels_sha256']=hashlib.sha256(system[18]).hexdigest()
             label_folder='battle-result-names' if result_screen else 'battle-names';folder=destination/label_folder
             label_prefix='graphics/battle.result.names.' if result_screen else f'graphics/battle.names.{self.configuration[0]}.'
             raster=DialogueFontImporter.export(self.disc,folder,labels=labels)
             document['names']={}
             for identifier,label in raster['labels'].items():
                 filename=label_folder+'/'+label['file'];key=label_prefix+identifier
+                # 80090a18 samples a 96-pixel-wide name strip. Preserve the
+                # source clip instead of squeezing long names into the column.
+                if identifier.startswith('item.name.') and label['width']>96:
+                    with Image.open(destination/filename) as image:image.crop((0,0,96,13)).save(destination/filename)
+                    label['width']=96
                 assets[key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
                 document['names'][identifier]=dict(texture=key,size=[label['width'],label['height']])
             document['source']['names_sha256']=hashlib.sha256(bundle).hexdigest()

@@ -36,6 +36,7 @@ def main():
             assets.update(importer.install_interface(folder,result_screen=True))
             result_overlay=disc.file(disc.dirs[16]+2);result_font=unpack(RigAssetImporter.parts(disc.file(disc.dirs[18]))[1]);kernel=disc.file(disc.dirs[16]+1)
             name_database=unpack(disc.file(disc.dirs[1]+5))
+            item_descriptions=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[15])
             label_font=unpack(disc.file(disc.dirs[1]+4))
             name_source=disc.file(disc.dirs[13]+importer.configuration[0]*2)
             name_bundle=name_source[struct.unpack_from('<H',name_source,0x30)[0]:]
@@ -52,11 +53,16 @@ def main():
         # Execute the original glyph rasterizer, not a second Python font
         # renderer, for every installed encounter label and both packed lines.
         from PIL import Image
-        name_cases=[]
+        name_cases=[];item_labels=0
+        name_banks=RigAssetImporter.parts(name_database)
         palette=((0,0,0,0),(238,238,238,255),(49,33,132,255),(238,238,238,255))
         for identifier,label in interface['names'].items():
-            offset=struct.unpack_from('<H',name_bundle,4+int(identifier)*2)[0]
-            encoded=name_bundle[offset:name_bundle.index(0,offset)]
+            if identifier.isdecimal():source=name_bundle;index=int(identifier)
+            else:
+                _,kind,index=identifier.split('.');index=int(index)
+                source={'name':name_banks[22],'description':item_descriptions,'label':name_banks[18]}[kind];item_labels+=1
+            offset=struct.unpack_from('<H',source,4+index*2)[0]
+            encoded=source[offset:source.index(0,offset)]
             for odd in (0,1):
                 cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
                 load,size=struct.unpack_from('<2I',executable,24);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cpu.mem_write(0x100000,label_font)
@@ -67,15 +73,37 @@ def main():
                     for register,value in ((UC_MIPS_REG_A0,0),(UC_MIPS_REG_A1,code),(UC_MIPS_REG_A2,0x80110000+width//4*2),(UC_MIPS_REG_A3,60),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):cpu.reg_write(register,value)
                     cpu.emu_start(0x80034ffc,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
                     width+=advance
-                assert label['size']==[width,13]
+                visible_width=min(width,96) if identifier.startswith('item.name.') else width
+                assert label['size']==[visible_width,13]
                 raster=cpu.mem_read(0x110000,60*2*13)
                 with Image.open(folder/assets[label['texture']]['file']) as image:
                     for y in range(13):
-                        for x in range(width):
+                        for x in range(visible_width):
                             word=struct.unpack_from('<H',raster,y*120+x//4*2)[0];color=(word>>(x%4*4+odd*2))&3
                             assert image.getpixel((x,y))==palette[color],(identifier,odd,x,y)
-            name_cases.append(dict(name=int(identifier),size=label['size']))
+            if identifier.isdecimal():name_cases.append(dict(name=int(identifier),size=label['size']))
         print(f'XENO_RETAIL_ENCOUNTER_NAMES_PASS labels={len(name_cases)} packed_lines=2 original_rasterizer=1 original_advances=1 outline=1')
+        print(f'XENO_RETAIL_ITEM_LABELS_PASS labels={item_labels} packed_lines=2 original_rasterizer=1 source_description_bank=15 name_clip=96')
+        # Execute the original header's descriptor switch. Widths below are
+        # identity tags at the text-plane emission boundary, not replacement
+        # logic for choosing a target side or multiplicity label.
+        cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
+        load,size=struct.unpack_from('<2I',executable,24);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cpu.mem_write(0x6faf0,overlay)
+        cpu.mem_write(0xc3ea4,struct.pack('<I',0x80120000));cpu.mem_write(0x12a230,struct.pack('<I',0x80140000))
+        cpu.mem_write(0xd2f68,b''.join(bytes([index+10,0,0,0]) for index in range(22)))
+        emitted=[];item_headers={}
+        def item_plane(machine,address,size,data):
+            stack=machine.reg_read(UC_MIPS_REG_SP)&0x1fffffff
+            emitted.append(dict(position=[machine.reg_read(UC_MIPS_REG_A1),machine.reg_read(UC_MIPS_REG_A2)],label=struct.unpack('<I',machine.mem_read(stack+20,4))[0]))
+            machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+        cpu.hook_add(UC_HOOK_CODE,item_plane,begin=0x80076c78,end=0x80076c78)
+        for item in range(1,48):
+            emitted.clear();cpu.mem_write(0xd2ce0,bytes([item]));cpu.mem_write(0xd2204+item*16,struct.pack('<H',interface['items']['descriptors'][item]))
+            for register,value in ((UC_MIPS_REG_A0,0),(UC_MIPS_REG_A1,0),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):cpu.reg_write(register,value)
+            cpu.emu_start(0x800904a0,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+            assert len(emitted)==2
+            item_headers[item]=[dict(name=f'item.label.{label["label"]}',position=label['position']) for label in emitted]
+        print('XENO_RETAIL_ITEM_HEADER_PASS descriptors=47 original_switch=1 original_coordinates=1')
         assert len(menus['states'])==26 and len(menus['layouts'])==19 and len(menus['command_loadouts'])==16
         assert menus['states'][1]==dict(batches=[0,255],layouts=[0,255])
         assert menus['layouts']['0'][0]==dict(glyph=0x4000,position=[128,72],flags=0x2009)
@@ -266,7 +294,27 @@ def main():
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(gate_path)],capture_output=True,text=True,timeout=60)
         assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
         print('XENO_RETAIL_DAMAGE_DISPLAY_DISPATCH_PASS cases=9 source_consumption=1 missing_sprites=1 special_hit_order=1')
-        fixture=folder/'program.json';fixture.write_text(json.dumps(dict(catalog=package['catalog'],cases=cases,menu_cases=menu_cases,assets=str(assets_path),projection=projection[0],name_cases=name_cases,result_cases=result_cases)))
+        item_cases=[];order=list(range(1,48))+[0];quantities={str(item):item*17%99+1 for item in range(1,48)}
+        for scroll in (0,8,16):
+            for cursor in range(16):
+                labels=[]
+                for cell,item in enumerate(order[2*scroll:2*scroll+16]):
+                    if not item:continue
+                    x=48+132*(cell%2);y=96+13*(cell//2);quantity=quantities[str(item)]
+                    labels.append(dict(name=f'item.name.{item}',position=[x,y]))
+                    if quantity>=10:labels.append(dict(name=f'item.label.{quantity//10}',position=[x+104,y]))
+                    labels.append(dict(name=f'item.label.{quantity%10}',position=[x+112,y]))
+                item=order[2*scroll+cursor]
+                if item:
+                    quantity=quantities[str(item)];descriptor=interface['items']['descriptors'][item]
+                    labels.append(dict(name=f'item.name.{item}',position=[24,51]))
+                    if quantity>=10:labels.append(dict(name=f'item.label.{quantity//10}',position=[132,51]))
+                    labels.append(dict(name=f'item.label.{quantity%10}',position=[140,51]))
+                    description=f'item.description.{item}'
+                    if description in interface['names']:labels.append(dict(name=description,position=[48,66]))
+                    labels.extend(item_headers[item])
+                item_cases.append(dict(args=dict(key='test.items',order=order,quantities=quantities,cursor=cursor,scroll=scroll,pointer=cursor%5),labels=[dict(position=label['position'],**interface['names'][label['name']]) for label in labels]))
+        fixture=folder/'program.json';fixture.write_text(json.dumps(dict(catalog=package['catalog'],cases=cases,menu_cases=menu_cases,assets=str(assets_path),projection=projection[0],name_cases=name_cases,result_cases=result_cases,item_cases=item_cases)))
         command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
         if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
         command+=['res://tests/validate_battle_display.tscn','--','--program='+str(fixture)]

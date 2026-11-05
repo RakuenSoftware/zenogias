@@ -59,6 +59,36 @@ public partial class ValidateBattleDisplay : Node
                         }
                     }
                     view.Field.PresentCommand(new() { ["type"] = "screen.quads.close", ["args"] = new GDictionary { ["key"] = "test.menu" } });
+                    foreach (var itemValue in fixture["item_cases"].AsGodotArray())
+                    {
+                        using var itemCase = itemValue.AsGodotDictionary(); using var parameters = itemCase["args"].AsGodotDictionary();
+                        var status = view.PresentCommand(new() { ["type"] = "battle.items_menu", ["args"] = parameters });
+                        if (status != Error.Ok) throw new InvalidOperationException("Item list was rejected: " + status);
+                        var panel = (Control)view.Field.ScreenQuads["test.items"]["control"].AsGodotObject();
+                        if (panel.Position != Vector2.Zero || !panel.Visible) throw new InvalidOperationException("Item list lost its fixed source canvas.");
+                        var matched = new System.Collections.Generic.HashSet<ulong>();
+                        foreach (var expectedValue in itemCase["labels"].AsGodotArray())
+                        {
+                            using var expected = expectedValue.AsGodotDictionary(); using var position = expected["position"].AsGodotArray(); using var size = expected["size"].AsGodotArray();
+                            using var original = Image.LoadFromFile(assets.ResolvedAssets[expected["texture"]].AsString()); bool found = false;
+                            foreach (var child in panel.GetChildren())
+                            {
+                                if (child is not TextureRect quad || matched.Contains(quad.GetInstanceId()) || quad.Position != new Vector2(position[0].AsSingle(), position[1].AsSingle()) || quad.Size != new Vector2(size[0].AsSingle(), size[1].AsSingle())) continue;
+                                using var actual = quad.Texture.GetImage();
+                                if (!actual.GetData().AsSpan().SequenceEqual(original.GetData())) continue;
+                                matched.Add(quad.GetInstanceId()); found = true; break;
+                            }
+                            if (!found) throw new InvalidOperationException("Item label differs from its source raster, clip, or coordinates: " + expected["texture"]);
+                        }
+                        if (panel.GetChildCount() != matched.Count + 36) throw new InvalidOperationException("Item list lost its pointer, scroll rail, borders, or fills.");
+                        if (parameters["cursor"].AsInt32() == 0 && parameters["scroll"].AsInt32() == 0 && capture != "" && DisplayServer.GetName() != "headless")
+                        {
+                            await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                            using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(Path.ChangeExtension(capture, ".items.png"));
+                        }
+                    }
+                    view.Field.PresentCommand(new() { ["type"] = "screen.quads.close", ["args"] = new GDictionary { ["key"] = "test.items" } });
+                    GD.Print("XENO_ITEM_MENU_DISPLAY_PASS cases=48 source_rasters=1 source_coordinates=1 original_borders=1 quantities=1 header=1 empty_cells=1");
                     foreach (var nameValue in fixture["name_cases"].AsGodotArray())
                     {
                         using var name = nameValue.AsGodotDictionary(); using var size = name["size"].AsGodotArray();

@@ -112,6 +112,7 @@ public partial class FieldView : Node3D, IScenePresentation
             case "battle.result_rewards":
             case "battle.result_summary":
             case "battle.attack_name":
+            case "battle.items_menu":
             case "battle.menu":
             case "battle.damage_display":
             {
@@ -145,11 +146,56 @@ public partial class FieldView : Node3D, IScenePresentation
                     return Field.PresentCommand(new() { ["type"] = "screen.quads.show", ["args"] = new GDictionary { ["key"] = key, ["screen_position"] = new GArray { 154 - size[0].AsInt32() / 2, 202 }, ["quads"] = new GArray { new GDictionary { ["texture"] = texture, ["offset"] = new GArray { 0, 0 }, ["size"] = size } } } });
                 }
                 var layout = new List<(int Glyph, int X, int Y, Color Tint)>();
-                bool menu = type == "battle.menu";
+                bool menu = type == "battle.menu", itemsMenu = type == "battle.items_menu";
                 var rasterLabels = new List<(string Name, int X, int Y)>(); var glyphSizes = new Dictionary<int, Vector2>();
-                var windows = resultProgress || resultNotice ? new[] { (40, 120, 232, 88) } : resultRewards ? new[] { (24, 24, 144, 160), (176, 56, 112, 56) } : System.Array.Empty<(int, int, int, int)>();
+                var windows = itemsMenu ? new[] { (32, 88, 280, 120), (16, 44, 296, 40) } : resultProgress || resultNotice ? new[] { (40, 120, 232, 88) } : resultRewards ? new[] { (24, 24, 144, 160), (176, 56, 112, 56) } : System.Array.Empty<(int, int, int, int)>();
                 List<(string Texture, int X, int Y, int Width)>? progressBars = null;
-                if (resultNotice)
+                if (itemsMenu)
+                {
+                    foreach (string name in new[] { "cursor", "scroll", "pointer" })
+                    {
+                        var value = args.GetValueOrDefault(name); int maximum = name == "cursor" ? 15 : name == "scroll" ? 16 : 4;
+                        if (value.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(value.AsDouble()) || value.AsDouble() != Math.Truncate(value.AsDouble()) || value.AsDouble() < 0 || value.AsDouble() > maximum) return Error.InvalidData;
+                    }
+                    if (args.GetValueOrDefault("order").VariantType != Variant.Type.Array || args.GetValueOrDefault("quantities").VariantType != Variant.Type.Dictionary || ui.GetValueOrDefault("items").VariantType != Variant.Type.Dictionary) return Error.InvalidData;
+                    using var order = args["order"].AsGodotArray(); using var quantities = args["quantities"].AsGodotDictionary(); using var names = ui["names"].AsGodotDictionary();
+                    if (order.Count != 48) return Error.InvalidData;
+                    foreach (var value in order)
+                    {
+                        if (value.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(value.AsDouble()) || value.AsDouble() != Math.Truncate(value.AsDouble()) || value.AsDouble() < 0 || value.AsDouble() > 47) return Error.InvalidData;
+                        if (value.AsInt32() == 0) continue;
+                        var quantity = quantities.GetValueOrDefault(value.AsInt32().ToString(CultureInfo.InvariantCulture));
+                        if (quantity.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(quantity.AsDouble()) || quantity.AsDouble() != Math.Truncate(quantity.AsDouble()) || quantity.AsDouble() < 0 || quantity.AsDouble() > 99) return Error.InvalidData;
+                    }
+                    int cursor = args["cursor"].AsInt32(), scroll = args["scroll"].AsInt32();
+                    // Retail 8009093c displays two 96-pixel name strips and
+                    // two 16-pixel quantity strips, with eight 13-pixel rows.
+                    for (int cell = 0; cell < 16; cell++)
+                    {
+                        int item = order[2 * scroll + cell].AsInt32(); if (item == 0) continue;
+                        string identifier = "item.name." + item.ToString(CultureInfo.InvariantCulture); if (!names.ContainsKey(identifier)) return Error.FileMissingDependencies;
+                        int x = 48 + 132 * (cell & 1), y = 96 + 13 * (cell / 2), quantity = quantities[item.ToString(CultureInfo.InvariantCulture)].AsInt32();
+                        rasterLabels.Add((identifier, x, y));
+                        if (quantity >= 10) rasterLabels.Add(("item.label." + (quantity / 10).ToString(CultureInfo.InvariantCulture), x + 104, y));
+                        rasterLabels.Add(("item.label." + (quantity % 10).ToString(CultureInfo.InvariantCulture), x + 112, y));
+                    }
+                    int selected = order[2 * scroll + cursor].AsInt32();
+                    if (selected != 0)
+                    {
+                        string item = selected.ToString(CultureInfo.InvariantCulture); int quantity = quantities[item].AsInt32();
+                        rasterLabels.Add(("item.name." + item, 24, 51));
+                        if (quantity >= 10) rasterLabels.Add(("item.label." + (quantity / 10).ToString(CultureInfo.InvariantCulture), 132, 51));
+                        rasterLabels.Add(("item.label." + (quantity % 10).ToString(CultureInfo.InvariantCulture), 140, 51));
+                        string description = "item.description." + item; if (names.ContainsKey(description)) rasterLabels.Add((description, 48, 66));
+                        using var descriptors = ui["items"].AsGodotDictionary()["descriptors"].AsGodotArray(); int descriptor = descriptors[selected].AsInt32();
+                        rasterLabels.Add(("item.label." + ((descriptor & 0x4000) != 0 ? 19 : (descriptor & 0x1000) != 0 ? 17 : 18), 168, 51));
+                        int mode = descriptor & 15; if (mode > 2) return Error.InvalidData;
+                        rasterLabels.Add(("item.label." + (mode == 0 ? 22 : mode == 1 ? 23 : 31), 208, 51));
+                    }
+                    layout.Add((0xe0 + args["pointer"].AsInt32(), 42 + 130 * (cursor & 1), 99 + 13 * (cursor / 2), Colors.White));
+                    for (int index = 0; index < 9; index++) layout.Add((0x66, 32, 100 + 8 * index + 2 * scroll, Colors.White));
+                }
+                else if (resultNotice)
                 {
                     foreach (string name in new[] { "slot", "character", "kind", "ability" })
                     {
@@ -275,14 +321,15 @@ public partial class FieldView : Node3D, IScenePresentation
                 }
                     foreach (var window in windows)
                     {
+                        int border = itemsMenu ? 0x4a : 0xf0;
                         int x = window.Item1, y = window.Item2, width = window.Item3, height = window.Item4, halfWidth = (width - 16) / 2, halfHeight = (height - 16) / 2;
-                        layout.Add((0xf0, x, y, Colors.White)); layout.Add((0xf2, x + width - 8, y, Colors.White)); layout.Add((0xf5, x, y + height - 8, Colors.White)); layout.Add((0xf7, x + width - 8, y + height - 8, Colors.White));
+                        layout.Add((border, x, y, Colors.White)); layout.Add((border + 2, x + width - 8, y, Colors.White)); layout.Add((border + 5, x, y + height - 8, Colors.White)); layout.Add((border + 7, x + width - 8, y + height - 8, Colors.White));
                         for (int half = 0; half < 2; half++)
                         {
-                            glyphSizes[layout.Count] = new Vector2(halfWidth, 16); layout.Add((0xf1, x + 8 + half * halfWidth, y, Colors.White));
-                            glyphSizes[layout.Count] = new Vector2(halfWidth, 16); layout.Add((0xf6, x + 8 + half * halfWidth, y + height - 8, Colors.White));
-                            glyphSizes[layout.Count] = new Vector2(16, halfHeight); layout.Add((0xf3, x, y + 8 + half * halfHeight, Colors.White));
-                            glyphSizes[layout.Count] = new Vector2(16, halfHeight); layout.Add((0xf4, x + width - 8, y + 8 + half * halfHeight, Colors.White));
+                            glyphSizes[layout.Count] = new Vector2(halfWidth, 16); layout.Add((border + 1, x + 8 + half * halfWidth, y, Colors.White));
+                            glyphSizes[layout.Count] = new Vector2(halfWidth, 16); layout.Add((border + 6, x + 8 + half * halfWidth, y + height - 8, Colors.White));
+                            glyphSizes[layout.Count] = new Vector2(16, halfHeight); layout.Add((border + 3, x, y + 8 + half * halfHeight, Colors.White));
+                            glyphSizes[layout.Count] = new Vector2(16, halfHeight); layout.Add((border + 4, x + width - 8, y + 8 + half * halfHeight, Colors.White));
                         }
                     }
                 var quads = new GArray(); var glyphs = ui["glyphs"].AsGodotDictionary();
@@ -326,7 +373,7 @@ public partial class FieldView : Node3D, IScenePresentation
                 // Retail inserts each emitted packet at the ordering-table head.
                 var ordered = new GArray(); for (int index = quads.Count - 1; index >= 0; index--) ordered.Add(quads[index]);
                 var presentation = new GDictionary { ["key"] = args["key"], ["quads"] = ordered };
-                if (menu || resultUi) presentation["screen_position"] = new GArray { 0, 0 };
+                if (menu || resultUi || itemsMenu) presentation["screen_position"] = new GArray { 0, 0 };
                 else { presentation["actor"] = actor; presentation["color"] = new GArray { args["red"], args["green"], args["blue"], args["opacity"] }; }
                 return Field.PresentCommand(new() { ["id"] = command.GetValueOrDefault("id", ""), ["await"] = command.GetValueOrDefault("await", false), ["type"] = "screen.quads.show", ["args"] = presentation });
             }
