@@ -201,6 +201,9 @@ class BattleRulesCompiler:
                 actor=['battle_slots',str(slot)];raw=['frame_extents',str(slot)]
                 frame_guards += [dict(scope='facts',path=raw,op='gte',value=0),dict(scope='facts',path=raw,op='lte',value=255)]
                 frame_updates += [dict(op='copy',path=actor+['frame_header_extent'],scope='facts',value_path=raw,rounding='floor',bits=8,signed=False),dict(op='copy',path=actor+['frame_extent_scale'],value_path=actor+['source_scale']),dict(op='copy',path=actor+['frame_extent'],value_path=actor+['frame_header_extent']),dict(op='math',path=actor+['frame_extent'],operator='mul',value_path=actor+['frame_extent_scale'],bits=32,signed=True),dict(op='math',path=actor+['frame_extent'],operator='div',value=4096,bits=16,signed=False)]
+                height=['frame_heights',str(slot)]
+                frame_guards += [dict(scope='facts',path=height,op='gte',value=0),dict(scope='facts',path=height,op='lte',value=255)]
+                frame_updates += [dict(op='copy',path=actor+['frame_header_height'],scope='facts',value_path=height,rounding='floor',bits=8,signed=False),dict(op='copy',path=actor+['frame_height'],value_path=actor+['frame_header_height']),dict(op='math',path=actor+['frame_height'],operator='mul',value_path=actor+['frame_extent_scale'],bits=32,signed=True),dict(op='math',path=actor+['frame_height'],operator='div',value=4096,bits=16,signed=False)]
             program['actions']['battle.frames']=dict(when={'all':frame_guards},effects=frame_updates)
             tick_updates=[];scale_guards=[]
             for operation in frame_updates:

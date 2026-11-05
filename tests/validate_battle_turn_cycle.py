@@ -45,7 +45,7 @@ def main():
         for slot,character in enumerate(initial['party']):
             expected.extend([dict(path=['battle_slots',str(slot),'current_target'],value=3),dict(path=['actors',str(character),'current_target'],value=3)])
         cases.append(dict(name=f'entry_initializes_canonical_remembered_targets_{name}',catalog_id=name,world=initial,action='battle.enter',actions=source['actions'],configuration=source['configuration'],expected=expected))
-    ticks=[dict(action='battle.tick',facts=dict(actor_tick=tick,frame_extents={'0':0,'3':0},frame_scales={'0':8192,'3':8192})) for tick in range(2,52)]
+    ticks=[dict(action='battle.tick',facts=dict(actor_tick=tick,frame_extents={'0':0,'3':0},frame_heights={'0':0,'3':0},frame_scales={'0':8192,'3':8192})) for tick in range(2,52)]
     frozen=checks+[dict(path=['battle','time_request'],value=1),dict(path=['battle','time_completed'],value=1)]
     cases.append(dict(name='awaiting_playback_freezes_source_timers',world=copy.deepcopy(state),dispatches=ticks,expected=frozen))
     cases.append(dict(name='completion_reloads_and_resumes_source_timers',world=copy.deepcopy(state),dispatches=ticks+[dict(action='test.finish_turn')],expected=[dict(path=['battle','cycle','turn_completed'],value=1),dict(path=['battle','cycle','result'],value=''),dict(path=['battle','time_request'],value=2),dict(path=['battle','time_completed'],value=2),dict(path=['battle_slots','0','readiness_ready'],value=0)]))

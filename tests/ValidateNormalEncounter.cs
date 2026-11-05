@@ -117,13 +117,20 @@ public partial class ValidateNormalEncounter : Node
             var initialHp = new System.Collections.Generic.Dictionary<int, int>();
             for (int slot = 0; slot < fixture["party"].AsGodotArray().Count; slot++) initialHp[slot] = Wol.Engine.Events.WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "battle_slots", slot.ToString(), "hp" }).AsInt32();
             var enemyAttacks = new System.Collections.Generic.HashSet<int>();
-            int enemyTurns = 0, previousEnemyTurn = -1, ticks = 0; bool fought = false; bool damaged = false, captured = false, won = false, escaped = false, defeated = false;
+            int enemyTurns = 0, previousEnemyTurn = -1, ticks = 0; bool sawDistinctHeight = false; bool fought = false; bool damaged = false, captured = false, won = false, escaped = false, defeated = false;
             bool exerciseTargeting = fixture["battle"].AsInt32() == 5 && !defeatTest && !escapeTest, targetInputSent = false, targetInputVerified = false; int targetingFrom = -1, targetingAp = 0, targetingPlayerRequests = 0;
             for (; ticks < 12000; ticks++)
             {
                 if (defeatTest && loop.FieldId < 0) { defeated = true; break; }
                 using var world = loop.State["world"].AsGodotDictionary(); using var battle = world["battle"].AsGodotDictionary(); using var cycle = battle["cycle"].AsGodotDictionary();
                 using var queue = battle["action_queue"].AsGodotDictionary(); using var controls = battle["controls"].AsGodotDictionary();
+                foreach (var slot in initialHp.Keys)
+                {
+                    using var dimensions = Wol.Engine.Events.WorldRules.At(world, new() { "battle_slots", slot.ToString() }).AsGodotDictionary();
+                    int rawHeight = dimensions["frame_header_height"].AsInt32(), rawExtent = dimensions["frame_header_extent"].AsInt32(), scale = dimensions["frame_extent_scale"].AsInt32();
+                    if (rawHeight < 0 || rawHeight > 255 || dimensions["frame_height"].AsInt32() != rawHeight * scale / 4096) throw new InvalidOperationException("Live frame height lost its original fixed-point scale.");
+                    sawDistinctHeight |= rawHeight > 0 && rawHeight != rawExtent;
+                }
                 string phase = battle["phase"].AsString();
                 if (phase is "player" or "enemy")
                 {
@@ -207,6 +214,8 @@ public partial class ValidateNormalEncounter : Node
                 }
                 if (ticks % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
+            if (!sawDistinctHeight) throw new InvalidOperationException("Encounter never sampled distinct source height and extent through its live frame adapter.");
+            GD.Print("XENO_LIVE_FRAME_HEIGHT_PASS original_header_height=1 distinct_from_extent=1 native_fixed_point=1");
             if (!(defeatTest ? defeated : escapeTest ? escaped : won)) throw new InvalidOperationException("Installed encounter did not reach its requested outcome in " + ticks + " source ticks: " + Json.Stringify(loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["action_queue"]));
             if (profile)
             {

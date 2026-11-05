@@ -1962,3 +1962,19 @@ This shared feature composes sampled visual poses through SceneManager's
 restoration owner. Shared contracts cover perspective and orthographic cameras,
 interpolation enabled/disabled, repeated renders without accumulating scale,
 authored rotations, replacement/disable, validation and bounded allocation.
+
+
+### Source sprite height for target feedback
+
+Frame conversion preserves `source_height` from header byte `+3` separately
+from `source_extent` at `+1`. The original upload paths store their scaled
+values in sprite-core `+0x36` and `+0x38`, respectively. Live battle frame facts
+carry both values through the native event batch; `frame_height` uses the same
+source fixed-point scale as the existing extent. Blank drawings retain the
+previous header values, as they do for extent.
+
+`validate_battle_state.py` checks both original upload paths against the owned
+executable for 36 header/scale pairs, using deliberately different height and
+extent bytes. Invalid height facts reject the frame update. The target marker
+captures core `+0x36` when created; healing attachment `BC94` reads core `+0x38`.
+These values must remain distinct when linking target feedback.

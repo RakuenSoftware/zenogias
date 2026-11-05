@@ -119,11 +119,17 @@ def main():
                         # Unicorn may report the last store's PC at this
                         # bounded block boundary; assert its written result.
                         cpu.emu_start(begin,end,count=64);assert cpu.reg_read(UC_MIPS_REG_PC) in (end,end-4) and struct.unpack('<H',cpu.mem_read(0x120038,2))[0]==expected_extent,(raw,scale,hex(begin),hex(cpu.reg_read(UC_MIPS_REG_PC)),struct.unpack('<H',cpu.mem_read(0x120038,2))[0],expected_extent)
+                    for begin,end,core_register,frame_register in ((0x8001d588,0x8001d5e4,UC_MIPS_REG_S5,UC_MIPS_REG_A0),(0x8001dc98,0x8001dce0,UC_MIPS_REG_S3,UC_MIPS_REG_FP)):
+                        cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);load,size=struct.unpack_from('<2I',executable,24);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size])
+                        cpu.mem_write(0x12002c,struct.pack('<h',scale));cpu.mem_write(0x130003,bytes([255-raw]));cpu.reg_write(core_register,0x80120000);cpu.reg_write(frame_register,0x80130000);cpu.reg_write(UC_MIPS_REG_SP,0x801fe000)
+                        cpu.emu_start(begin,end,count=64);assert struct.unpack('<H',cpu.mem_read(0x120036,2))[0]==(255-raw)*scale//4096,(raw,scale,hex(begin))
                 world=copy.deepcopy(program['initial_world']);world['battle_slots']['0']['source_scale']=scale
-                frame_facts=dict(frame_extents={str(slot):raw for slot in (0,1,3,4,5)})
-                fixture.append(dict(name=f'frame_extent_{raw}_{scale}',catalog=program['catalog'],actions=program['actions'],action='battle.frames',facts=frame_facts,world=world,configuration=program['configuration'],expected=[dict(path=['battle_slots','0','frame_header_extent'],value=raw),dict(path=['battle_slots','0','frame_extent_scale'],value=scale),dict(path=['battle_slots','0','frame_extent'],value=expected_extent)]))
+                frame_facts=dict(frame_extents={str(slot):raw for slot in (0,1,3,4,5)},frame_heights={str(slot):255-raw for slot in (0,1,3,4,5)})
+                fixture.append(dict(name=f'frame_extent_{raw}_{scale}',catalog=program['catalog'],actions=program['actions'],action='battle.frames',facts=frame_facts,world=world,configuration=program['configuration'],expected=[dict(path=['battle_slots','0','frame_header_extent'],value=raw),dict(path=['battle_slots','0','frame_extent_scale'],value=scale),dict(path=['battle_slots','0','frame_extent'],value=expected_extent),dict(path=['battle_slots','0','frame_header_height'],value=255-raw),dict(path=['battle_slots','0','frame_height'],value=(255-raw)*scale//4096)]))
         for bad in (-1,256):
-            fixture.append(dict(name=f'rejected_frame_extent_{bad}',catalog=program['catalog'],actions=program['actions'],action='battle.frames',facts=dict(frame_extents={str(slot):bad for slot in (0,1,3,4,5)}),world=copy.deepcopy(program['initial_world']),configuration=program['configuration'],rejected=True))
+            fixture.append(dict(name=f'rejected_frame_extent_{bad}',catalog=program['catalog'],actions=program['actions'],action='battle.frames',facts=dict(frame_extents={str(slot):bad for slot in (0,1,3,4,5)},frame_heights={str(slot):0 for slot in (0,1,3,4,5)}),world=copy.deepcopy(program['initial_world']),configuration=program['configuration'],rejected=True))
+        for bad in (-1,256):
+            fixture.append(dict(name=f'rejected_frame_height_{bad}',catalog=program['catalog'],actions=program['actions'],action='battle.frames',facts=dict(frame_extents={str(slot):37 for slot in (0,1,3,4,5)},frame_heights={str(slot):bad for slot in (0,1,3,4,5)}),world=copy.deepcopy(program['initial_world']),configuration=program['configuration'],rejected=True))
         with tempfile.TemporaryDirectory(prefix='xeno-battle-entry-') as temporary:
             for case in fixture:case.pop('catalog');case['catalog_id']='mountain'
             path=Path(temporary)/'case.json';path.write_text(json.dumps(dict(catalogs={'mountain':program['catalog']},cases=fixture)))
@@ -133,6 +139,7 @@ def main():
     print(f'XENO_BATTLE_ROUTES_PASS cases={route_cases} retail_initializer=1 intermediate_waypoints=1 landing_pose=1')
     print('XENO_BATTLE_ENTRY_PASS native_events=1 live_campaign_stats=1 enemy_records_preserved=1 source_vm=0')
     print(f'XENO_BATTLE_FRAME_EXTENTS_PASS cases=36 retail_paths={2 if executable is not None else 0} rejected=2 native_fixed_point=1')
+    print(f'XENO_BATTLE_FRAME_HEIGHTS_PASS cases=36 retail_paths={2 if executable is not None else 0} distinct_from_extent=1 rejected=2 native_fixed_point=1')
     print('XENO_PLAYER_BASIC_SELECTION_PASS valid_chains=48 rejected_actions=15 original_ap_table=1 native_transactions=1')
 
 

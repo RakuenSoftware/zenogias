@@ -246,11 +246,11 @@ public partial class TitleLoop : Node
                 var tickFacts = new GDictionary { ["positions"] = positions, ["actor_tick"] = FieldView.Field.ActorPresentationTick };
                 if (BattleRequest.Count > 0 && runtime.Actions.ContainsKey("battle.frames"))
                 {
-                    var extents = new GDictionary(); var scales = new GDictionary(); using var slots = positionWorld["battle_slots"].AsGodotDictionary();
+                    var extents = new GDictionary(); var heights = new GDictionary(); var scales = new GDictionary(); using var slots = positionWorld["battle_slots"].AsGodotDictionary();
                     foreach (var slot in slots.Keys)
                     {
                         using var combatant = WorldRules.At(positionWorld, new() { "battle_slots", slot.AsString() }).AsGodotDictionary();
-                        string pose = slot.AsString(); Variant extent = combatant["frame_header_extent"];
+                        string pose = slot.AsString(); Variant extent = combatant["frame_header_extent"], height = combatant["frame_header_height"];
                         while (combatant["filled"].AsBool() && FieldView.Field.ActorAttachments.TryGetValue(pose, out var attachment)) pose = attachment["target"].AsString();
                         if (combatant["filled"].AsBool() && FieldView.Field.Actors.TryGetValue(pose, out var body) && body.GetNodeOrNull<AnimatedSprite3D>("Sprite") is { } sprite && FieldView.Field.CharacterDefinitions.TryGetValue(pose, out var definition))
                         {
@@ -259,11 +259,12 @@ public partial class TitleLoop : Node
                             {
                                 using var sample = sequence[sprite.Frame].AsGodotDictionary(); using var frames = definition["frames"].AsGodotDictionary(); using var frame = frames[sample["frame"]].AsGodotDictionary();
                                 if (frame.TryGetValue("source_extent", out var authoredExtent)) extent = authoredExtent;
+                                if (frame.TryGetValue("source_height", out var authoredHeight)) height = authoredHeight;
                             }
                         }
-                        extents[slot] = extent; scales[slot] = combatant["source_scale"];
+                        extents[slot] = extent; heights[slot] = height; scales[slot] = combatant["source_scale"];
                     }
-                    tickFacts["frame_extents"] = extents; tickFacts["frame_scales"] = scales;
+                    tickFacts["frame_extents"] = extents; tickFacts["frame_heights"] = heights; tickFacts["frame_scales"] = scales;
                 }
                 operations.Add(new GDictionary { ["action"] = BattleRequest.Count == 0 ? "field.tick" : "battle.tick", ["facts"] = tickFacts });
             }

@@ -1043,7 +1043,7 @@ class BattleEffectCompiler:
                 image.save(destination/filename)
                 key='graphics/character.'+name+'.frame.'+str(number)
                 assets[key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
-                definition['frames'][str(number)]=dict(asset=key,size=metadata['size'],offset=metadata['offset'],**(dict(source_extent=metadata['source_extent']) if 'source_extent' in metadata else {}))
+                definition['frames'][str(number)]=dict(asset=key,size=metadata['size'],offset=metadata['offset'],**{key:metadata[key] for key in ('source_extent','source_height') if key in metadata})
                 for direction in range(5):
                     definition['animations'][f'frame.{number}.{direction}']=[dict(frame=number,ticks=1)]
                     definition['loops'][f'frame.{number}.{direction}']=True

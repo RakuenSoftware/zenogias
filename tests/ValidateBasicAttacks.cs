@@ -41,7 +41,7 @@ public partial class ValidateBasicAttacks : Node
                         if (fixture.GetValueOrDefault("events_idle", false).AsBool())
                         {
                             using var idleWorldValue = loop.State["world"]; using var idleWorld = idleWorldValue.AsGodotDictionary();
-                            using var facts = new GDictionary { ["actor_tick"] = sample * 241 + tick + 1, ["frame_extents"] = new GDictionary { ["0"] = 0, ["1"] = 0, ["3"] = 0 }, ["frame_scales"] = new GDictionary { ["0"] = 8192, ["1"] = 8192, ["3"] = 8192 }, ["positions"] = idleWorld["battle_positions"] };
+                            using var facts = new GDictionary { ["actor_tick"] = sample * 241 + tick + 1, ["frame_extents"] = new GDictionary { ["0"] = 0, ["1"] = 0, ["3"] = 0 }, ["frame_heights"] = new GDictionary { ["0"] = 0, ["1"] = 0, ["3"] = 0 }, ["frame_scales"] = new GDictionary { ["0"] = 8192, ["1"] = 8192, ["3"] = 8192 }, ["positions"] = idleWorld["battle_positions"] };
                             using var before = new GArray { new GDictionary { ["action"] = "battle.tick", ["facts"] = facts } }; using var result = loop.Runtime.AdvanceTicks(loop.State, before: before, validatedInput: true);
                             if (!result["ok"].AsBool()) throw new InvalidOperationException(result["error"].AsString()); var old = loop.State; loop.State = loop.Runtime.CurrentState!; old.Dispose();
                         }
