@@ -17,7 +17,7 @@ import tempfile
 
 class AudioAssetImporter:
     @classmethod
-    def install(cls,disc,destination,requests):
+    def install(cls,disc,destination,requests,*,cache=None):
         destination = Path(destination)
         destination.mkdir(parents=True,exist_ok=True)
         aliases = {}
@@ -31,13 +31,19 @@ class AudioAssetImporter:
                 if not isinstance(identifier,int) or identifier<0:raise ValueError('Invalid audio identifier.')
                 aliases[asset_key]=(kind,identifier)
             identities = sorted(set(aliases.values()))
-            jobs = [(kind,identifier,Path(temporary)/f'{kind}-{identifier}.wav') for kind,identifier in identities]
-            records = cls(disc).render(jobs)
             converted = {}
+            for kind,identifier in identities:
+                if cache is None or (disc,kind,identifier) not in cache:continue
+                payload,metadata=cache[(disc,kind,identifier)]
+                filename=f'{kind}-{identifier}.ogg';(destination/filename).write_bytes(payload)
+                converted[(kind,identifier)]=dict(metadata,file=filename)
+            jobs = [(kind,identifier,Path(temporary)/f'{kind}-{identifier}.wav') for kind,identifier in identities if (kind,identifier) not in converted]
+            records = cls(disc).render(jobs)
             for (kind,identifier,original),metadata in zip(jobs,records):
                 filename = f'{kind}-{identifier}.ogg'
                 subprocess.run(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-y','-i',str(original),'-c:a','libvorbis','-q:a','6',str(destination/filename)],check=True)
                 converted[(kind,identifier)] = dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest(),**metadata)
+                if cache is not None:cache[(disc,kind,identifier)]=((destination/filename).read_bytes(),dict(converted[(kind,identifier)]))
             return {key:converted[identity] for key,identity in aliases.items()}
 
     def __init__(self, disc):
