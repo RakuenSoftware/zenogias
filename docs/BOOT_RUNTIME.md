@@ -457,6 +457,12 @@ and retry after a cold load. Paired encounter checks retain each mode's timing
 and allocation summary as well as comparing source-state traces.
 The presentation contracts cover particle prewarm, fading, lifetime drain and
 steady-state allocation, alongside the source-clock presentation checks.
+Character timelines retain native name tokens and instant-animation metadata;
+animation-change callbacks invalidate stale playback state. The field contracts
+also check directional phase preservation and bound warmed single-frame playback
+allocation. The encounter profiler includes UTC combat bounds for external
+allocation traces, keeping scene loading and program compilation outside the
+measured gameplay interval.
 
 Mountain field17 is installed as a separately validated component. Its owned-disc
 check covers initialization, player movement and the bird-seed interaction’s
