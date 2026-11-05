@@ -99,6 +99,8 @@ def main():
                 for mode,invocation in (('headless',command),('rendered',['gamescope','--backend','headless','--expose-wayland','-w','960','-h','720','-W','960','-H','720','--']+render_command)):
                     result=subprocess.run(invocation,timeout=600,capture_output=True,text=True)
                     assert result.returncode==0,(party,mode,result.returncode,result.stdout[-4000:],result.stderr[-4000:])
+                    for line in result.stdout.splitlines():
+                        if line.startswith('XENO_NORMAL_ENCOUNTER_TIMING '):print(f'XENO_PRESENTATION_PROFILE mode={mode} {line}',flush=True)
                     trace=[line for line in result.stdout.splitlines() if line.startswith(('XENO_ENCOUNTER_PARENT_ENTRY','XENO_ENCOUNTER_TIMER_ENTRY','XENO_ENCOUNTER_PHASE','XENO_NORMAL_ENCOUNTER_PASS','XENO_NORMAL_ESCAPE_PASS','XENO_NORMAL_DEFEAT_PASS','XENO_NORMAL_ENCOUNTER_RETURN_PASS'))]
                     assert any(line.startswith('XENO_ENCOUNTER_TIMER_ENTRY') for line in trace) and any(line.startswith('XENO_ENCOUNTER_PHASE') for line in trace),(mode,'Missing source-state trace.')
                     if baseline is None:baseline=trace

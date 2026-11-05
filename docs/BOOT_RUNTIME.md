@@ -443,8 +443,13 @@ Engine-only contracts are maintained in the addon repository: native contracts,
 durable engine contracts, imported-event clocks/receipts/dependencies, field
 movement/logical-camera contracts, and rig/dialogue/audio presentation contracts.
 Run these from the independent engine project, which builds their managed hosts.
-`scripts/event_performance_contracts.tscn` additionally enforces a repeated-predicate
-allocation budget and linear pending-command allocation growth without game data.
+`scripts/event_performance_contracts.tscn` additionally enforces repeated-predicate
+and primitive-mutation allocation budgets, linear pending-command allocation
+growth and a warmed dormant-catalog budget without game data. The shared runtime
+retains settle queue capacity while clearing all candidates between transactions;
+rollback/retry and independent-state contracts guard that reuse. These isolated
+budgets do not establish full battle-frame performance. Settle allocation includes
+its nested mutation allocation, so those diagnostics must not be summed.
 The presentation contracts cover particle prewarm, fading, lifetime drain and
 steady-state allocation, alongside the source-clock presentation checks.
 
