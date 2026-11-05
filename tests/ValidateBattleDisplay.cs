@@ -42,6 +42,21 @@ public partial class ValidateBattleDisplay : Node
                     if (origin.DistanceTo(new(expectedOrigin[0].AsSingle(), expectedOrigin[1].AsSingle())) > .001f) throw new InvalidOperationException($"Loaded battle projection origin differs from retail: {origin}.");
                     GD.Print($"XENO_BATTLE_PROJECTION_PASS origin={origin} retail_draw_context=1");
                     using var marker = fixture["target_marker"].AsGodotDictionary(); int markerModel = view.Field.ModelMeshes.Count;
+                    var projectionField = new Wol.Engine.World.FieldScene(); AddChild(projectionField); projectionField.SetPhysicsProcess(false); projectionField.SetProcess(false);
+                    if (projectionField.LoadField(new() { ["schema"] = 1, ["objects"] = new GArray { new GDictionary { ["id"] = 0, ["model"] = 0, ["position"] = new GArray { 0, 0, 0 } } }, ["walkmeshes"] = new GArray(), ["models"] = new GArray { marker["model"] } }, new()) != Error.Ok) throw new InvalidOperationException("Marker projection fixture did not load.");
+                    bool interpolation = scenes.PresentationInterpolation; scenes.PresentationInterpolation = false;
+                    foreach (var scaleValue in fixture["marker_scales"].AsGodotArray())
+                    {
+                        using var scaleCase = scaleValue.AsGodotDictionary(); scenes.RestorePresentationPoses();
+                        float focal = scaleCase["projection"].AsSingle(); projectionField.Camera.SetPerspective(2 * Mathf.Atan(112 / focal) * 180 / Mathf.Pi, .05f, 1000);
+                        projectionField.Camera.GlobalTransform = new(Basis.Identity, new Vector3(0, 0, scaleCase["depth"].AsSingle() / 64));
+                        using var sizing = marker["screen_scale"].AsGodotDictionary().Duplicate(true); sizing["actor"] = "0";
+                        if (projectionField.PresentCommand(new() { ["type"] = "actor.model_screen_scale", ["args"] = sizing }) != Error.Ok) throw new InvalidOperationException("Original marker screen sizing was rejected.");
+                        projectionField._Process(0); float actual = projectionField.Actors["0"].GetChild<MeshInstance3D>(0).GlobalBasis.Scale.X;
+                        if (!Mathf.IsEqualApprox(actual, scaleCase["scale"].AsSingle()) || projectionField.Actors["0"].Scale != Vector3.One) throw new InvalidOperationException($"Marker scale differs from original divisions at P={focal}, Z={scaleCase["depth"]}: {actual} vs {scaleCase["scale"]}.");
+                    }
+                    scenes.RestorePresentationPoses(); await scenes.RetireRenderedNode(projectionField); scenes.PresentationInterpolation = interpolation; camera.MakeCurrent();
+                    GD.Print("XENO_TARGET_MARKER_PROJECTION_PASS cases=36 original_integer_scale=1 shared_model_screen_scale=1 actor_scale_unchanged=1");
                     if (view.Field.LoadModels(new GArray { marker["model"] }, new()) != Error.Ok) throw new InvalidOperationException("Owned target marker did not load through the shared mesh renderer.");
                     var mesh = view.Field.ModelMeshes[markerModel]; using var arrays = mesh.SurfaceGetArrays(0);
                     var vertices = arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array(); var colors = arrays[(int)Mesh.ArrayType.Color].AsColorArray();
@@ -55,6 +70,8 @@ public partial class ValidateBattleDisplay : Node
                     var markerActor = new Node3D { Name = "TargetMarkerTest", Position = axisPoint };
                     view.Field.Geometry.AddChild(markerActor); view.Field.Actors["target.marker.test"] = markerActor;
                     if (view.Field.SetModel("target.marker.test", markerModel) != Error.Ok) throw new InvalidOperationException("Target mesh did not bind to a shared actor.");
+                    using var markerSizing = marker["screen_scale"].AsGodotDictionary().Duplicate(true); markerSizing["actor"] = "target.marker.test";
+                    if (view.Field.PresentCommand(new() { ["type"] = "actor.model_screen_scale", ["args"] = markerSizing }) != Error.Ok) throw new InvalidOperationException("Target marker did not enable its original screen-size projection.");
                     for (int heading = 0; heading < 8; heading++)
                     {
                         var status = view.Field.PresentCommand(new() { ["type"] = "actor.model_rotation", ["args"] = new GDictionary { ["actor"] = "target.marker.test", ["axis"] = "y", ["radians"] = heading * Mathf.Pi / 4 } });
@@ -67,8 +84,8 @@ public partial class ValidateBattleDisplay : Node
                             using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(Path.ChangeExtension(capture, ".marker.png"));
                         }
                     }
-                    markerActor.Visible = false;
-                    GD.Print("XENO_TARGET_MARKER_MESH_PASS triangles=8 original_colors=1 shared_models=1 shared_rotation=8 gameplay_projection_unverified=1");
+                    view.Field.PresentCommand(new() { ["type"] = "actor.model_screen_scale", ["args"] = new GDictionary { ["actor"] = "target.marker.test", ["enabled"] = false } }); markerActor.Visible = false;
+                    GD.Print("XENO_TARGET_MARKER_MESH_PASS triangles=8 original_colors=1 shared_models=1 shared_rotation=8 original_projection_scale=1 gameplay_attachment_unverified=1");
                     foreach (var valueMenu in fixture["menu_cases"].AsGodotArray())
                     {
                         using var menu = valueMenu.AsGodotDictionary();

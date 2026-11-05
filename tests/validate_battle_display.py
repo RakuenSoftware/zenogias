@@ -67,6 +67,19 @@ def main():
                 assert marker_group['colors'][corner_index]==[value/255 for value in raw_marker[color:color+3]]+[1]
                 corner_index+=1
         print('XENO_TARGET_MARKER_ASSET_PASS source=boot_executable vertices=6 triangles=8 original_f3_g3=1 vertex_colors=1')
+        # Draw routine 800bceac, after matrix composition and ReadGeomScreen.
+        # The owned integer divisions run unchanged; setupVector is the
+        # emission boundary before applying that scale to the matrix.
+        marker_cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);marker_cpu.mem_map(0,0x200000);marker_cpu.mem_write(0x6faf0,overlay)
+        marker_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.emu_stop(),begin=0x80021b14,end=0x80021b14)
+        marker_scales=[]
+        for marker_projection in (32,64,127,256,513,1024):
+            for depth in (65,128,641,1024,8191,16384):
+                marker_cpu.mem_write(0x1fe034,struct.pack('<i',depth));marker_cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);marker_cpu.reg_write(UC_MIPS_REG_V0,marker_projection)
+                marker_cpu.emu_start(0x800bcef4,0x801ff000,count=1000);assert marker_cpu.reg_read(UC_MIPS_REG_PC)==0x80021b14
+                scale=marker_cpu.reg_read(UC_MIPS_REG_A1);assert scale==marker_cpu.reg_read(UC_MIPS_REG_A2)==marker_cpu.reg_read(UC_MIPS_REG_A3)
+                marker_scales.append(dict(projection=marker_projection,depth=depth,scale=scale/4096))
+        print(f'XENO_RETAIL_TARGET_MARKER_SCALE_PASS cases={len(marker_scales)} original_divisions=1 original_truncation=1')
         # Execute the original glyph rasterizer, not a second Python font
         # renderer, for every installed encounter label and both packed lines.
         from PIL import Image
@@ -347,7 +360,7 @@ def main():
         item_steps += [dict(action='battle.tick',facts=dict(actor_tick=tick),stage='list') for tick in (0,1,2,2,17)]
         item_steps += [dict(action='input.buttons',facts=dict(buttons=button),stage='list') for _ in range(9) for button in (0,0x4000)]
         item_steps += [dict(action='input.buttons',facts=dict(buttons=0),stage='list'),dict(action='input.buttons',facts=dict(buttons=0x20),stage='targeting'),dict(action='battle.tick',facts=dict(actor_tick=100),stage='targeting'),dict(action='input.buttons',facts=dict(buttons=0),stage='targeting'),dict(action='input.buttons',facts=dict(buttons=0x40),stage='list'),dict(action='input.buttons',facts=dict(buttons=0),stage='list'),dict(action='input.buttons',facts=dict(buttons=0x40),stage='idle')]
-        fixture=folder/'program.json';fixture.write_text(json.dumps(dict(catalog=package['catalog'],cases=cases,menu_cases=menu_cases,assets=str(assets_path),projection=projection[0],name_cases=name_cases,result_cases=result_cases,item_cases=item_cases,target_marker=marker,item_flow=dict(catalog=item_flow['catalog'],actions=item_flow['actions'],world=item_world,steps=item_steps))))
+        fixture=folder/'program.json';fixture.write_text(json.dumps(dict(catalog=package['catalog'],cases=cases,menu_cases=menu_cases,assets=str(assets_path),projection=projection[0],name_cases=name_cases,result_cases=result_cases,item_cases=item_cases,target_marker=marker,marker_scales=marker_scales,item_flow=dict(catalog=item_flow['catalog'],actions=item_flow['actions'],world=item_world,steps=item_steps))))
         command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
         if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
         command+=['res://tests/validate_battle_display.tscn','--','--program='+str(fixture)]

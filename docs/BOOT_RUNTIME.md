@@ -1947,5 +1947,18 @@ The display check compares the imported corners/colors with the owned buffer,
 loads the result through `FieldScene.LoadModels`, and binds and rotates it
 through the shared actor model API. An isolated capture uses the `.marker.png`
 suffix. This verifies mesh conversion and presentation, not gameplay placement:
-source-clock spin, attachment height and projection-dependent sizing still
-need to be linked before enabling the marker in combat.
+source-clock spin and attachment height still need to be linked before enabling
+the marker in combat.
+
+The renderer now supplies `actor.model_screen_scale`. The installed marker
+selects 32 reference pixels per native authored unit, source-depth quantization
+of `1/64`, integer focal length, reciprocal quantum `1/2048`, and final scale
+quantum `1/4096`. These produce the draw routine's two integer divisions in the
+same order. The display check runs the original arithmetic at `800BCEF4` for
+36 depth/projection combinations and compares the result with actual shared
+model transforms. The actor's authoritative scale remains unchanged.
+
+This shared feature composes sampled visual poses through SceneManager's
+restoration owner. Shared contracts cover perspective and orthographic cameras,
+interpolation enabled/disabled, repeated renders without accumulating scale,
+authored rotations, replacement/disable, validation and bounded allocation.
