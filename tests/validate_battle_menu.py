@@ -73,6 +73,16 @@ def main():
     for button in (0x40,0xc0,0x50):
         initial=copy.deepcopy(world);initial['battle']['controls']['menu']=3;initial['battle_slots']['0']['entity_flags']=0
         cases.append(dict(name=f'defend_cancel_priority_{button:04x}',world=initial,action='input.buttons',facts=dict(buttons=button),expected=[dict(path=['battle_slots','0','entity_flags'],value=0),dict(path=['battle','cycle','turn_completed'],value=0)]))
+    assert len({flow['id'] for flow in program['catalog']})==len(program['catalog'])
+    assert program['initial_world']['battle']['items']['menu']['enabled'] is False
+    assert sum(flow['id']=='battle.target_navigation' for flow in program['catalog'])==1
+    for gate in (False,True):
+        for disabled in (0,0x20):
+            for button in (0x20,0x80,0x10,0x40,0x60):
+                initial=copy.deepcopy(world);initial['battle']['controls']['menu']=4;initial['battle_slots']['0']['commands_enabled']=disabled
+                initial['battle']['items']['menu']['enabled']=gate;initial['battle']['items']['inventory'].update(requested=1,completed=1)
+                opened=gate and not disabled and button!=0x40
+                cases.append(dict(name=f'item_capability_gate_{gate}_{disabled}_{button}',world=initial,action='input.buttons',facts=dict(buttons=button),expected=[dict(path=['battle','items','menu','stage'],value='list' if opened else 'idle'),dict(path=['battle','controls','ready'],value=not opened),dict(path=['battle','controls','menu_enabled'],value=not opened),dict(path=['battle','remaining_ap'],value=3),dict(path=['battle','cycle','turn_completed'],value=0)]))
     fixture=dict(catalogs=dict(menu=catalog),cases=[])
     for case in cases:
         case.update(catalog_id='menu',actions={'input.buttons':program['actions']['input.buttons']},configuration=dict(transition_budget=4096));fixture['cases'].append(case)

@@ -2,6 +2,7 @@ using Godot;
 using System;
 using System.IO;
 using Wol.Engine;
+using Wol.Engine.Events;
 using GArray = Godot.Collections.Array;
 using GDictionary = Godot.Collections.Dictionary;
 
@@ -89,6 +90,31 @@ public partial class ValidateBattleDisplay : Node
                     }
                     view.Field.PresentCommand(new() { ["type"] = "screen.quads.close", ["args"] = new GDictionary { ["key"] = "test.items" } });
                     GD.Print("XENO_ITEM_MENU_DISPLAY_PASS cases=48 source_rasters=1 source_coordinates=1 original_borders=1 quantities=1 header=1 empty_cells=1");
+                    using var itemFlow = fixture["item_flow"].AsGodotDictionary();
+                    var itemRuntime = new WorldEventRuntime(itemFlow["catalog"].AsGodotArray(), itemFlow["actions"].AsGodotDictionary());
+                    if (itemRuntime.Errors.Count != 0) throw new InvalidOperationException(string.Join("; ", itemRuntime.Errors));
+                    var itemState = itemRuntime.InitialState(itemFlow["world"].AsGodotDictionary());
+                    string inventoryBefore = Json.Stringify(itemState["world"].AsGodotDictionary()["inventory"]); int itemCommands = 0;
+                    foreach (var stepValue in itemFlow["steps"].AsGodotArray())
+                    {
+                        using var step = stepValue.AsGodotDictionary();
+                        using var dispatched = itemRuntime.Dispatch(itemState, step["action"].AsString(), step.GetValueOrDefault("facts", new GDictionary()).AsGodotDictionary());
+                        if (!dispatched["ok"].AsBool()) throw new InvalidOperationException(dispatched["error"].AsString());
+                        itemState = dispatched["state"].AsGodotDictionary();
+                        while (itemState["outbox"].AsGodotArray().Count > 0)
+                        {
+                            using var command = itemState["outbox"].AsGodotArray()[0].AsGodotDictionary();
+                            var status = view.PresentCommand(command); if (status != Error.Ok) throw new InvalidOperationException("Native Item presentation command failed: " + status);
+                            using var completed = itemRuntime.CompleteCommand(itemState, command["id"].AsString());
+                            if (!completed["ok"].AsBool()) throw new InvalidOperationException(completed["error"].AsString());
+                            itemState = completed["state"].AsGodotDictionary(); itemCommands++;
+                        }
+                        using var itemWorld = itemState["world"].AsGodotDictionary(); using var battle = itemWorld["battle"].AsGodotDictionary(); using var itemMenu = battle["items"].AsGodotDictionary()["menu"].AsGodotDictionary();
+                        if (itemMenu["stage"].AsString() != step["stage"].AsString() || view.Field.ScreenQuads.ContainsKey("battle.items.list") != (step["stage"].AsString() == "list")) throw new InvalidOperationException("Native Item stage and visible canvas disagree.");
+                        if (Json.Stringify(itemWorld["inventory"]) != inventoryBefore || battle["phase"].AsString() != "player") throw new InvalidOperationException("Item navigation spent inventory or ended the open turn.");
+                        if (step["stage"].AsString() == "idle" && (!battle["controls"].AsGodotDictionary()["menu_enabled"].AsBool() || !battle["controls"].AsGodotDictionary()["ready"].AsBool())) throw new InvalidOperationException("Item cancellation did not restore the command ring.");
+                    }
+                    GD.Print($"XENO_ITEM_NATIVE_PRESENTATION_PASS steps={itemFlow["steps"].AsGodotArray().Count} commands={itemCommands} source_clock=1 native_input=1 scroll=1 target_hide=1 cancel_restore=1 no_spend=1");
                     foreach (var nameValue in fixture["name_cases"].AsGodotArray())
                     {
                         using var name = nameValue.AsGodotDictionary(); using var size = name["size"].AsGodotArray();

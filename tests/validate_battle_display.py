@@ -37,6 +37,8 @@ def main():
             result_overlay=disc.file(disc.dirs[16]+2);result_font=unpack(RigAssetImporter.parts(disc.file(disc.dirs[18]))[1]);kernel=disc.file(disc.dirs[16]+1)
             name_database=unpack(disc.file(disc.dirs[1]+5))
             item_descriptions=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[15])
+            item_records=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[2])
+            item_program=BattleRulesCompiler.from_disc(disc,15,0,party=(0,));item_input=item_program['actions']['input.buttons']
             label_font=unpack(disc.file(disc.dirs[1]+4))
             name_source=disc.file(disc.dirs[13]+importer.configuration[0]*2)
             name_bundle=name_source[struct.unpack_from('<H',name_source,0x30)[0]:]
@@ -314,7 +316,22 @@ def main():
                     if description in interface['names']:labels.append(dict(name=description,position=[48,66]))
                     labels.extend(item_headers[item])
                 item_cases.append(dict(args=dict(key='test.items',order=order,quantities=quantities,cursor=cursor,scroll=scroll,pointer=cursor%5),labels=[dict(position=label['position'],**interface['names'][label['name']]) for label in labels]))
-        fixture=folder/'program.json';fixture.write_text(json.dumps(dict(catalog=package['catalog'],cases=cases,menu_cases=menu_cases,assets=str(assets_path),projection=projection[0],name_cases=name_cases,result_cases=result_cases,item_cases=item_cases)))
+        from tests.validate_battle_rules import world as combat_world
+        item_flow=BattleRulesCompiler.item_selection(item_records,(0,));item_world=copy.deepcopy(item_flow['initial_world'])
+        item_flow['catalog'].append(next(flow for flow in item_program['catalog'] if flow['id']=='battle.player_attack_input'))
+        navigation=BattleRulesCompiler.target_navigation();item_flow['catalog']+=navigation['catalog'];item_world['battle'].update(navigation['initial_world']['battle'])
+        item_world['battle']['items'].update(BattleRulesCompiler.item_inventory()['initial_world']['battle']['items'])
+        item_world['battle']['items']['inventory'].update(requested=1,completed=1,order=order,count=47)
+        item_world['battle']['items']['menu']['enabled']=True
+        item_world['battle'].update(phase='player',active_slot=0,controls=copy.deepcopy(item_program['initial_world']['battle']['controls']),cycle=copy.deepcopy(item_program['initial_world']['battle']['cycle']))
+        item_world['battle']['controls'].update(enabled=True,menu_enabled=True,ready=True,menu=4)
+        item_world.update(input=dict(buttons=0,pressed=0,serial=0),inventory=quantities,battle_slots=combat_world()['battle_slots'])
+        item_flow['actions'].update({'input.buttons':item_input,'battle.tick':dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])])})
+        item_steps=[dict(action='input.buttons',facts=dict(buttons=0x20),stage='list')]
+        item_steps += [dict(action='battle.tick',facts=dict(actor_tick=tick),stage='list') for tick in (0,1,2,2,17)]
+        item_steps += [dict(action='input.buttons',facts=dict(buttons=button),stage='list') for _ in range(9) for button in (0,0x4000)]
+        item_steps += [dict(action='input.buttons',facts=dict(buttons=0),stage='list'),dict(action='input.buttons',facts=dict(buttons=0x20),stage='targeting'),dict(action='battle.tick',facts=dict(actor_tick=100),stage='targeting'),dict(action='input.buttons',facts=dict(buttons=0),stage='targeting'),dict(action='input.buttons',facts=dict(buttons=0x40),stage='list'),dict(action='input.buttons',facts=dict(buttons=0),stage='list'),dict(action='input.buttons',facts=dict(buttons=0x40),stage='idle')]
+        fixture=folder/'program.json';fixture.write_text(json.dumps(dict(catalog=package['catalog'],cases=cases,menu_cases=menu_cases,assets=str(assets_path),projection=projection[0],name_cases=name_cases,result_cases=result_cases,item_cases=item_cases,item_flow=dict(catalog=item_flow['catalog'],actions=item_flow['actions'],world=item_world,steps=item_steps))))
         command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
         if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
         command+=['res://tests/validate_battle_display.tscn','--','--program='+str(fixture)]

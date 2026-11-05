@@ -1844,7 +1844,7 @@ repeated requests, and distinct canonical/view inventory indices. Synthetic
 unavailable-stock checks verify that invalid requests do not apply effects.
 
 The transaction does not acknowledge animation playback, restore revived
-readiness timers or finish the actor's turn. Item rendering, remaining special
+readiness timers or finish the actor's turn. Target feedback, remaining special
 families, playback/audio and final turn integration remain required before
 connecting and enabling the command in gameplay.
 
@@ -1895,6 +1895,24 @@ gamescope display with `XENO_RENDER_TEST=1` and `XENO_CAPTURE=/tmp/battle.png`;
 the list capture uses the `.items.png` suffix. These checks also retain the
 existing battle ring, damage, encounter-name and Result coverage.
 
-This is the display boundary. Native selection/display linkage, source-clock
-cursor animation, targeting feedback, effect/audio playback and final turn
-completion are still required. The Item command remains disabled in gameplay.
+The encounter linker installs the Item selection graph alongside the canonical
+inventory view and shared target-navigation provider. The command ring reuses
+the Item-open capability behind its disabled-by-default feature gate; the
+opening button press cannot also select an Item. The selection graph emits its
+presentation directly. It retains the
+original five-frame pointer and its three-call counter on the battle
+presentation clock. Repeated display frames do not advance the counter; skipped
+source ticks produce the correct final phase. Entering target selection closes
+both Item windows, as `8008bc40` does. Cancelling restores the same cursor,
+scroll and pointer phase with one resumed menu call, without catching up time
+spent in targeting. Cancelling the list restores the command ring's input and
+visibility state. Unchanged drawings do not emit another UI command.
+
+`validate_item_selection.py` compares pointer states with 61 calls of the owned
+routine, in addition to list navigation and target confirmation. The display
+check also drives native opening, source ticks, keyboard scrolling, targeting,
+target cancellation and list cancellation through an actual FieldView canvas.
+These interactions preserve canonical inventory and the open turn.
+
+Targeting feedback, effect/audio playback and final turn completion are still
+required. The Item command remains disabled in gameplay.
