@@ -18,13 +18,15 @@ def main():
     parser.add_argument('--assets-root',type=Path,required=True)
     parser.add_argument('--disc',type=Path,default=root/'disc1.bin')
     parser.add_argument('--synchronous-events',action='store_true',help='Check the synchronous clock instead of the normal background event worker.')
+    parser.add_argument('--field',type=int,choices=(5,15),default=15,help='Original Lahan tutorial-room or Mountain Path save point.')
     args=parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='xeno-saves-') as temporary,XenogearsDisc(args.disc) as disc:
         folder=Path(temporary)
-        program=compile_disc_field(disc,15,initial_progress=9,party=[0],reachable_only=True)
+        progress=7 if args.field==5 else 9
+        program=compile_disc_field(disc,args.field,initial_progress=None if args.field==5 else progress,party=[0],reachable_only=True)
         assert not program['errors'],program['errors']
         checkpoint=next(flow for flow in program['catalog'] if flow['id']=='field.checkpoint')
-        update=next(flow for flow in program['catalog'] if flow['id']=='field.15.actor.0.script.1')
+        update=next(flow for flow in program['catalog'] if flow['id']==f'field.{args.field}.actor.0.script.1')
         observer=dict(id='test.observer',auto_start=True,when=update['when'],entry='read',nodes={'read':dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=['seen',axis],value_path=['vars',str(offset)]) for axis,offset in (('x',30),('z',32),('y',34))],end='complete')])})
         cases=[]
         for name,pending,complete,finish in (('restore',True,True,False),('initializing',True,False,False),('last_initializer',True,False,True),('ordinary_entry',False,True,False)):
@@ -45,7 +47,7 @@ def main():
         if 1 not in campaign['inventory_slots']['0']:
             empty=campaign['inventory_slots']['0'].index(-1);campaign['inventory_slots']['0'][empty]=1
         campaign['random_seed']=12345
-        fixture=dict(background_events=not args.synchronous_events,capture=os.environ.get('XENO_CAPTURE',''),campaign=campaign,assets_root=str(args.assets_root.resolve()),field_program=str(folder/'field.json'),title_program=str(folder/'title.json'),save_root=str(folder/'saves'))
+        fixture=dict(field=args.field,progress=progress,save_actor='15' if args.field==5 else '60',background_events=not args.synchronous_events,capture=os.environ.get('XENO_CAPTURE',''),campaign=campaign,assets_root=str(args.assets_root.resolve()),field_program=str(folder/'field.json'),title_program=str(folder/'title.json'),save_root=str(folder/'saves'))
         (folder/'fixture.json').write_text(json.dumps(fixture))
         command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
         if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')

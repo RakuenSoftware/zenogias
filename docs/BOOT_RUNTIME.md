@@ -1647,8 +1647,9 @@ title leaves its idle loop permanently blocked after the menu timeout.
 
 ### Campaign slots and Continue
 
-The original Mountain Path save-point event (`Field15`, actor60 interaction2)
-now opens fifteen campaign slots and resumes its awaited invocation when the
+The original Lahan tutorial-room save-point event (`Field5`, actor15 interaction2)
+and Mountain Path event (`Field15`, actor60 interaction2) open fifteen campaign
+slots and resume their awaited invocation when the
 menu closes. Title Continue opens the same slot selector in load mode. The
 application pauses both field presentation and source events while the selector
 is open. The selector currently uses Godot controls; retail card-grid graphics,
@@ -1671,6 +1672,7 @@ fields. Existing installations need regenerated field event packages.
 
 ```sh
 .venv/bin/python tests/validate_campaign_saves.py --assets-root=/path/to/owned/installation
+.venv/bin/python tests/validate_campaign_saves.py --assets-root=/path/to/owned/installation --field=5
 ```
 
 This check uses a campaign with spent HP/EP, non-default inventory/gold and
@@ -1679,7 +1681,12 @@ presses Save, returns to title, and loads through Continue. It verifies the save
 records and RNG before field initialization, then checks persistent records,
 source progress/treasure flags, player pose, facing and camera after initialization.
 Damaged files and invalid surface positions must leave the live campaign intact.
-This covers the initial mountain save point; the full route, world-map menu/save
+The tutorial room's geometry, sprites and event catalog are included in disc
+installation; its catalog retains runtime story conditions rather than fixing
+the visit to one progress value. The room check starts outside in Lahan, walks
+to its door and uses native interaction selection and the original door script
+to enter before saving. These checks cover the two original save-point
+scripts; the full route, world-map menu/save
 behavior, remaining save opportunities and retail menu presentation still need
 end-to-end verification.
 

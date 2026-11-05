@@ -19,11 +19,12 @@ public partial class ValidateCampaignSaves : Node
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false); loop.BackgroundEvents = fixture.GetValueOrDefault("background_events", true).AsBool(); loop.SaveRoot = fixture["save_root"].AsString();
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.RootPath = fixture["assets_root"].AsString().TrimEnd('/') + "/"; assets.ReloadAssets();
             if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
-            assets.ResolvedAssets["field.15.events.9"] = fixture["field_program"]; assets.EventProgram = Json.ParseString(FileAccess.GetFileAsString(fixture["title_program"].AsString())).AsGodotDictionary();
-            loop.State = new() { ["world"] = new GDictionary { ["vars"] = new GDictionary { ["0"] = 9 }, ["party"] = new GArray { 0 } } };
+            int fieldId = fixture["field"].AsInt32(), progress = fixture["progress"].AsInt32();
+            assets.ResolvedAssets[$"field.{fieldId}.events.{progress}"] = fixture["field_program"]; assets.EventProgram = Json.ParseString(FileAccess.GetFileAsString(fixture["title_program"].AsString())).AsGodotDictionary();
+            loop.State = new() { ["world"] = new GDictionary { ["vars"] = new GDictionary { ["0"] = progress }, ["party"] = new GArray { 0 } } };
             foreach (var pair in fixture["campaign"].AsGodotDictionary()) loop.State["world"].AsGodotDictionary()[pair.Key] = pair.Value;
             loop.State["world"].AsGodotDictionary()["vars"].AsGodotDictionary()["448"] = 4;
-            loop.ChangeField(15);
+            loop.ChangeField(fieldId == 5 ? 1 : fieldId);
             var scenes = GetNode<SceneManager>("/root/SceneManager");
             for (int tick = 0; tick < 1200; tick++)
             {
@@ -32,8 +33,30 @@ public partial class ValidateCampaignSaves : Node
                 if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                 if (tick > 120 && IsInstanceValid(loop.FieldView) && !loop.Paused && !GetTree().Paused && !scenes.IsTransitioning && loop.FieldView!.Field.ControlEnabled) break;
             }
-            var originalView = loop.FieldView ?? throw new InvalidOperationException("Mountain did not initialize."); var field = originalView.Field;
-            if (field.PlayerId != "1") throw new InvalidOperationException("Mountain has no player.");
+            if (fieldId == 5)
+            {
+                bool entered = false;
+                for (int tick = 0; tick < 1200; tick++)
+                {
+                    if (IsInstanceValid(loop.FieldView))
+                    {
+                        var approach = loop.FieldView!.Field; approach.SetPhysicsProcess(false);
+                        if (loop.FieldId == 1 && approach.ControlEnabled)
+                        {
+                            var direction = approach.Actors["53"].Position + approach.ActorInteractionOffsets.GetValueOrDefault("53") - approach.Actors[approach.PlayerId].Position; direction.Y = 0;
+                            approach.MoveActor(direction.Normalized(), 1d / 30); approach.RequestInteraction();
+                        }
+                        if (!loop.Paused && !GetTree().Paused) approach._PhysicsProcess(1d / 30);
+                    }
+                    loop._PhysicsProcess(1d / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    if (loop.FieldId == 5 && IsInstanceValid(loop.FieldView) && !loop.Paused && !scenes.IsTransitioning && loop.FieldView!.Field.ControlEnabled) { entered = true; break; }
+                }
+                if (!entered) throw new InvalidOperationException("Walking to Lahan's tutorial-room door did not enter the original room.");
+                GD.Print("XENO_LAHAN_SAVE_ROOM_ENTRY_PASS walking=1 interaction_selection=1 original_door_event=1");
+            }
+            var originalView = loop.FieldView ?? throw new InvalidOperationException("Save-point field did not initialize."); var field = originalView.Field;
+            if (field.PlayerId != "1") throw new InvalidOperationException("Save-point field has no player.");
             var entryPoint = field.Actors["1"].Position;
             for (int tick = 0; tick < 24; tick++) { field.MoveActor(Vector3.Right, 1d / 30); loop._PhysicsProcess(1d / 30); field._PhysicsProcess(1d / 30); }
             if (field.Actors["1"].Position.DistanceTo(entryPoint) < .1f) throw new InvalidOperationException("Save fixture never walked away from the field entry.");
@@ -41,9 +64,9 @@ public partial class ValidateCampaignSaves : Node
             for (int tick = 0; tick < 30; tick++) { loop._PhysicsProcess(1d / 30); field._PhysicsProcess(1d / 30); }
             // This requests the installed save-point script, never a synthetic
             // game.menu command or completion receipt.
-            loop.FieldInteractionRequested("60", false);
+            loop.FieldInteractionRequested(fixture["save_actor"].AsString(), false);
             for (int tick = 0; tick < 120 && !loop.Paused; tick++) loop._PhysicsProcess(1d / 30);
-            if (!loop.Paused || !GetTree().Paused || !loop.State["world"].AsGodotDictionary()["menu_open"].AsBool()) throw new InvalidOperationException("Original mountain save point did not open its menu.");
+            if (!loop.Paused || !GetTree().Paused || !loop.State["world"].AsGodotDictionary()["menu_open"].AsBool()) throw new InvalidOperationException("Original save point did not open its menu.");
             string capture = fixture.GetValueOrDefault("capture", "").AsString();
             if (capture != "" && DisplayServer.GetName() != "headless")
             {
@@ -104,14 +127,14 @@ public partial class ValidateCampaignSaves : Node
                 if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                 if (tick > 120 && IsInstanceValid(loop.FieldView) && !loop.Paused && !GetTree().Paused && !scenes.IsTransitioning && loop.FieldView!.Field.ControlEnabled) break;
             }
-            if (loop.FieldId != 15 || !IsInstanceValid(loop.FieldView) || loop.Paused || GetTree().Paused) throw new InvalidOperationException("Continue did not restore Mountain Path.");
+            if (loop.FieldId != fieldId || !IsInstanceValid(loop.FieldView) || loop.Paused || GetTree().Paused) throw new InvalidOperationException("Continue did not restore the save-point field.");
             var loaded = loop.FieldView!.Field; using var after = loop.State["world"].AsGodotDictionary();
             foreach (string key in new[] { "actors", "character_stats", "party", "party_frame_mask", "available_party", "gold", "inventory", "inventory_slots", "mounted", "assigned_gears" }) if (!WorldRules.Matches(new() { ["path"] = new GArray { key }, ["value"] = before[key] }, after)) throw new InvalidOperationException("Save/load changed persistent state: " + key + " before=" + Json.Stringify(before[key]) + " after=" + Json.Stringify(after[key]));
-            if (after["vars"].AsGodotDictionary()["0"].AsInt32() != 9 || after["vars"].AsGodotDictionary()["448"].AsInt32() != 4 || after["checkpoint"].AsGodotDictionary()["pending"].AsBool() || loaded.Actors["1"].Position.DistanceTo(point) > .001f || Math.Abs(Mathf.Wrap(loaded.ActorHeadings.GetValueOrDefault("1") - heading, -Mathf.Pi, Mathf.Pi)) > .001f || Math.Abs(Mathf.Wrap(loaded.OrbitHeading - camera, -Mathf.Pi, Mathf.Pi)) > .001f) throw new InvalidOperationException("Save/load changed story progress, position, heading or camera.");
+            if (after["vars"].AsGodotDictionary()["0"].AsInt32() != progress || after["vars"].AsGodotDictionary()["448"].AsInt32() != 4 || after["checkpoint"].AsGodotDictionary()["pending"].AsBool() || loaded.Actors["1"].Position.DistanceTo(point) > .001f || Math.Abs(Mathf.Wrap(loaded.ActorHeadings.GetValueOrDefault("1") - heading, -Mathf.Pi, Mathf.Pi)) > .001f || Math.Abs(Mathf.Wrap(loaded.OrbitHeading - camera, -Mathf.Pi, Mathf.Pi)) > .001f) throw new InvalidOperationException("Save/load changed story progress, position, heading or camera.");
             using var character = WorldRules.At(after, new() { "character_stats", "0" }).AsGodotDictionary(); using var actor = after["actors"].AsGodotDictionary()["0"].AsGodotDictionary();
             if (character["hp"].AsInt32() != actor["hp"].AsInt32()) throw new InvalidOperationException("Loaded party detached from its canonical actor.");
-            GD.Print("XENO_CAMPAIGN_SAVE_PASS source_save_point=1 menu_resume=1 atomic_slot=1 damaged_rejected=1 title_continue=1 persistent_records=1 pose_camera=1 canonical_party=1");
-            GetTree().CurrentScene = null; await scenes.RetireRenderedNode(loop.FieldView); GetTree().Quit();
+            GD.Print($"XENO_CAMPAIGN_SAVE_PASS field={fieldId} source_save_point=1 menu_resume=1 atomic_slot=1 damaged_rejected=1 title_continue=1 persistent_records=1 pose_camera=1 canonical_party=1");
+            loop.Paused = true; GetTree().CurrentScene = null; await scenes.RetireRenderedNode(loop.FieldView); GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
     }
