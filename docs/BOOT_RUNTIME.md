@@ -1879,6 +1879,22 @@ checks compare the source flags and verify refresh after consecutive quantity
 edits. These checks cover the comparison and native feedback state, while the
 complete original list renderer and live presentation remain unverified.
 
+`shop.sell_items` builds the item-sale view in native rules from canonical
+bank 0 slot order. Empty slots, empty stacks and item flag `0x10` are excluded;
+zero-priced eligible items remain present. Each compact row retains its
+canonical slot, item ID, quantity and half-price, with a native row count.
+Preparing the view resets the sale basket, cost, cursor and scroll without
+changing inventory, slot order or money. It runs under the existing bounded
+transaction budget and marks the page ready after completing the scan.
+
+Six bank layouts execute the original list builder at `801D0E68` through its
+first UI boundary and compare native rows with its compact IDs and quantities.
+They cover an empty bank, ordered holes, excluded/empty stacks, the final slot,
+all defined item IDs, and eligible zero-price items. Six further native checks
+verify session permissions. Other inventory banks remain unchanged. This
+establishes the item list, not the sell-category selector, quantity controls,
+confirmation UI or equipped/other-category sale behavior.
+
 
 ### Native Item rule boundaries
 
