@@ -109,8 +109,8 @@ def main():
         document_path=folder/'arena.json';document_path.write_text(json.dumps(document));assets['battle.15.0']=dict(file=document_path.name)
         displays=BattleRulesCompiler.damage_displays();world=copy.deepcopy(displays['initial_world'])
         world.update(random_seed=0,vars={'0':0},gear_positions={},battle_effects=effects.world,presentation=dict(actor_tick=0,effects_active=0))
-        world['battle'].update(attack_actor=0,damage={str(slot):dict(type=-1,amount=65535) for slot in range(11)})
-        world['battle_slots']={str(slot):dict(filled=slot in (0,1,3),source_mirror=False,source_scale=8192,frame_extent_scale=8192,frame_header_extent=0,frame_extent=0) for slot in range(12)}
+        world['battle'].update(target_markers=dict(ready=False),attack_actor=0,damage={str(slot):dict(type=-1,amount=65535) for slot in range(11)})
+        world['battle_slots']={str(slot):dict(filled=slot in (0,1,3),source_mirror=False,source_scale=8192,frame_extent_scale=8192,frame_header_extent=0,frame_extent=0,frame_header_height=0,frame_height=0) for slot in range(12)}
         if '--live-extents' in sys.argv:
             frame_actions=BattleRulesCompiler.from_disc(disc,15,arena.battle,party=(0,2))['actions']
             for key in ('battle.frames','battle.tick'):actions[key]=frame_actions[key]

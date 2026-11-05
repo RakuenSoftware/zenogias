@@ -21,7 +21,7 @@ def main():
     load,size=struct.unpack_from('<2I',executable,24)
     colors=[min(255,((struct.unpack_from('<h',executable,2048+0x800523f0-load+(phase*64)*4)[0]+4096)>>6)+128) for phase in range(64)]
     package=BattleRulesCompiler.target_markers(colors,(0,3));state=copy.deepcopy(package['initial_world']);state['presentation']=dict(actor_tick=0)
-    state['battle']['target_markers']['enabled']=True
+    state['battle']['target_markers'].update(enabled=True,ready=True)
     state['battle_slots']={'0':dict(filled=True,frame_height=74),'3':dict(filled=True,frame_height=50)}
     actions=dict(package['actions']);actions['test.height']=dict(effects=[dict(op='set',path=['battle_slots','3','frame_height'],value=100)]);actions['battle.tick']=dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])])
     cases=[]
@@ -46,6 +46,10 @@ def main():
     cases.append(dict(name='reselection_captures_new_height_and_resets_phase',catalog_id='markers',world=copy.deepcopy(state),action='battle.target_markers',facts=dict(mask=8),dispatches=[dict(action='test.height'),dict(action='battle.tick',facts=dict(actor_tick=20)),dict(action='battle.target_markers',facts=dict(mask=0)),dict(action='battle.target_markers',facts=dict(mask=8))],expected=[dict(path=own+['offset'],value=132/64),dict(path=own+['age'],value=1),dict(path=own+['visible'],value=True)]))
     cases.append(dict(name='same_mask_does_not_restart_or_redraw',catalog_id='markers',world=copy.deepcopy(state),action='battle.target_markers',facts=dict(mask=8),dispatches=[dict(action='battle.target_markers',facts=dict(mask=8))],expected=[dict(path=own+['age'],value=1)],expected_command_counts={'actor.visible':1,'actor.attach':1,'actor.model_rotation':1,'sprite.style':1}))
     for mask in (-1,2048):cases.append(dict(name=f'invalid_mask_{mask}',catalog_id='markers',world=copy.deepcopy(state),action='battle.target_markers',facts=dict(mask=mask),rejected=True,expected=[]))
+    actions['test.ready']=dict(effects=[dict(op='set',path=['battle','target_markers','ready'],value=True)])
+    awaiting=copy.deepcopy(state);awaiting['battle']['target_markers']['ready']=False
+    cases.append(dict(name='wait_for_authored_frame_dimensions',catalog_id='markers',world=copy.deepcopy(awaiting),action='battle.target_markers',facts=dict(mask=8),expected=[dict(path=own+['visible'],value=False),dict(path=own+['age'],value=0)],expected_command_counts={'actor.visible':0,'actor.attach':0,'actor.model_rotation':0,'sprite.style':0}))
+    cases.append(dict(name='first_frame_publishes_dimensions_before_creation',catalog_id='markers',world=awaiting,action='battle.target_markers',facts=dict(mask=8),dispatches=[dict(action='test.height'),dict(action='test.ready')],expected=[dict(path=own+['visible'],value=True),dict(path=own+['age'],value=1),dict(path=own+['offset'],value=132/64)]))
     for case in cases:case['actions']=actions
     with tempfile.TemporaryDirectory(prefix='xeno-target-markers-') as temporary:
         path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs={'markers':package['catalog']},cases=cases)))

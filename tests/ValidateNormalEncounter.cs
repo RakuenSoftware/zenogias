@@ -118,19 +118,18 @@ public partial class ValidateNormalEncounter : Node
             }
             loop._PhysicsProcess(1d / 60);
             if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
-            using (var request = loop.Runtime!.Dispatch(loop.State, "battle.target_markers", new() { ["mask"] = 8 }))
-            {
-                if (!request["ok"].AsBool()) throw new InvalidOperationException("Installed marker request rejected: " + request["error"]);
-                loop.State = loop.Runtime.CurrentState!; loop.PresentCommands();
-            }
+            int initialTarget = Wol.Engine.Events.WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "battle", "selected_target" }).AsInt32();
+            string initialTargetId = initialTarget.ToString(), initialMarkerId = (9000 + initialTarget).ToString();
             scenes.RestorePresentationPoses();
             using (var markerWorld = loop.State["world"].AsGodotDictionary())
             {
-                using var markerState = Wol.Engine.Events.WorldRules.At(markerWorld, new() { "battle", "target_markers", "slots", "3" }).AsGodotDictionary();
-                var markerNode = view.Field.Actors["9003"]; var targetPoint = view.Field.Actors["3"].Position;
+                using var markerState = Wol.Engine.Events.WorldRules.At(markerWorld, new() { "battle", "target_markers", "slots", initialTargetId }).AsGodotDictionary();
+                var markerNode = view.Field.Actors[initialMarkerId]; var targetPoint = view.Field.Actors[initialTargetId].Position;
+                int sourceHeight = Wol.Engine.Events.WorldRules.At(markerWorld, new() { "battle_slots", initialTargetId, "frame_height" }).AsInt32();
+                if (sourceHeight <= 0 || !Mathf.IsEqualApprox(markerState["offset"].AsSingle(), (sourceHeight + 32) / 64f)) throw new InvalidOperationException("Menu marker captured dimensions before the first source frame was available.");
                 var expectedPoint = new Vector3(Mathf.Floor(targetPoint.X * 64) / 64, Mathf.Ceil(targetPoint.Y * 64) / 64 + markerState["offset"].AsSingle(), Mathf.Floor(targetPoint.Z * 64) / 64);
                 if (!markerNode.Visible || !markerNode.Position.IsEqualApprox(expectedPoint) || !markerNode.GetChild<MeshInstance3D>(0).Basis.IsEqualApprox(new Basis(Vector3.Up, markerState["angle"].AsSingle()))) throw new InvalidOperationException("Native marker attachment or initial rotation differs from its source update.");
-                var tint = ((ShaderMaterial)view.Field.Actors["3"].GetNode<AnimatedSprite3D>("Sprite").MaterialOverride).GetShaderParameter("tint").AsColor();
+                var tint = ((ShaderMaterial)view.Field.Actors[initialTargetId].GetNode<AnimatedSprite3D>("Sprite").MaterialOverride).GetShaderParameter("tint").AsColor();
                 if (!Mathf.IsEqualApprox(tint.R, markerState["color"].AsSingle()) || tint.R != tint.G || tint.G != tint.B) throw new InvalidOperationException("Native marker did not apply the original highlight to its target.");
             }
             if (capture != "" && DisplayServer.GetName() != "headless")
@@ -138,13 +137,7 @@ public partial class ValidateNormalEncounter : Node
                 await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
                 using var markerImage = GetViewport().GetTexture().GetImage(); markerImage.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) markerImage.LinearToSrgb(); markerImage.SavePng(System.IO.Path.ChangeExtension(capture, ".marker.png"));
             }
-            using (var request = loop.Runtime!.Dispatch(loop.State, "battle.target_markers", new() { ["mask"] = 0 }))
-            {
-                if (!request["ok"].AsBool()) throw new InvalidOperationException("Installed marker cancellation rejected.");
-                loop.State = loop.Runtime.CurrentState!; loop.PresentCommands();
-            }
-            if (view.Field.Actors["9003"].Visible) throw new InvalidOperationException("Cancelled marker remained visible.");
-            GD.Print("XENO_NATIVE_TARGET_MARKER_PASS owned_mesh=1 native_flows=1 captured_height=1 quantized_attachment=1 rotation=1 target_highlight=1 cancellation=1");
+            GD.Print("XENO_NATIVE_TARGET_MARKER_PASS owned_mesh=1 native_flows=1 menu_owned=1 captured_height=1 quantized_attachment=1 rotation=1 target_highlight=1");
             var initialHp = new System.Collections.Generic.Dictionary<int, int>();
             for (int slot = 0; slot < fixture["party"].AsGodotArray().Count; slot++) initialHp[slot] = Wol.Engine.Events.WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "battle_slots", slot.ToString(), "hp" }).AsInt32();
             var enemyAttacks = new System.Collections.Generic.HashSet<int>();
@@ -157,6 +150,8 @@ public partial class ValidateNormalEncounter : Node
                 foreach (string name in new[] { "agility", "readiness", "readiness_saved", "readiness_ready", "readiness_half", "status7c", "status80", "status84", "status86", "mounted" }) timerState[name] = combatant[name];
                 GD.Print($"XENO_ENCOUNTER_TIMER_ENTRY slot={slot} state={Json.Stringify(timerState)}");
             }
+            var initialMenuPosition = view.Field.Actors["0"].Position;
+            bool selectionCancelChecked = false, selectedWithoutSpendingAp = false;
             string previousTrace = "";
             for (; ticks < 12000; ticks++)
             {
@@ -216,6 +211,14 @@ public partial class ValidateNormalEncounter : Node
                 if (phase == "player" && controls["ready"].AsBool() && queue["sequence_completed"].AsInt32() == queue["sequence_requested"].AsInt32())
                 {
                     int menu = controls["menu"].AsInt32();
+                    int expectedMask = battle["formation_committed"].AsBool() ? 0 : 1 << battle["selected_target"].AsInt32();
+                    if (battle["target_markers"].AsGodotDictionary()["mask"].AsInt32() != expectedMask) throw new InvalidOperationException("Menu marker mask disagrees with the selected or committed target.");
+                    foreach (var markerValue in view.Document["target_markers"].AsGodotArray())
+                    {
+                        string id = markerValue.AsGodotDictionary()["actor"].AsString(); int slot = int.Parse(id) - 9000;
+                        if (view.Field.Actors[id].Visible != ((expectedMask & (1 << slot)) != 0)) throw new InvalidOperationException("Menu target marker visibility disagrees with its native mask.");
+                    }
+
                     if (targetInputSent && !targetInputVerified)
                     {
                         using var navigation = battle["target_navigation"].AsGodotDictionary();
@@ -240,15 +243,28 @@ public partial class ValidateNormalEncounter : Node
                         using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(capture); captured = true;
                     }
                     Key key = defeatTest ? (menu == 3 ? Key.Enter : Key.Left) : escapeTest ? (menu == 9 ? Key.Enter : Key.Left) : !fought && menu == 1 ? Key.Left : fought && menu == 5 && battle["remaining_ap"].AsInt32() < 3 ? battle["remaining_ap"].AsInt32() == 2 ? Key.Y : Key.X : Key.Enter;
-                    if (exerciseTargeting && fought && menu == 5 && !targetInputSent)
+                    bool cancelUnused = !defeatTest && !escapeTest && fought && menu == 5 && !selectionCancelChecked && !battle["formation_committed"].AsBool();
+                    if (cancelUnused) key = Key.Escape;
+                    else if (exerciseTargeting && fought && menu == 5 && !targetInputSent)
                     {
                         key = Key.Right; targetInputSent = true; targetingFrom = battle["selected_target"].AsInt32(); targetingAp = battle["remaining_ap"].AsInt32(); targetingPlayerRequests = battle["player_request"].AsInt32();
                     }
                     if ((defeatTest && menu is 1 or 3) || (escapeTest && menu is 1 or 3 or 9) || (!defeatTest && !escapeTest && ((!fought && menu is 1 or 3) || (fought && menu is 1 or 5))))
                     {
+                        var positionBeforeInput = view.Field.Actors["0"].Position; int queueBeforeInput = queue["sequence_requested"].AsInt32(), apBeforeInput = battle["remaining_ap"].AsInt32();
                         using var input = new InputEventKey { Keycode = key, PhysicalKeycode = key, Pressed = true }; loop._Input(input); input.Pressed = false; loop._Input(input);
+                        bool previewSelection = (!defeatTest && !escapeTest && fought && menu == 1 && key == Key.Enter) || cancelUnused;
+                        if (previewSelection)
+                        {
+                            loop.PresentCommands();
+                            using var afterInput = loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary();
+                            if (!view.Field.Actors["0"].Position.IsEqualApprox(cancelUnused ? initialMenuPosition : positionBeforeInput) || afterInput["action_queue"].AsGodotDictionary()["sequence_requested"].AsInt32() != queueBeforeInput + (cancelUnused ? 0 : 1) || afterInput["remaining_ap"].AsInt32() != apBeforeInput || afterInput["phase"].AsString() != "player") throw new InvalidOperationException("Selection preview or unused cancellation changed AP, turn ownership, or its expected position/queue boundary.");
+                            if (cancelUnused) { if (afterInput["controls"].AsGodotDictionary()["menu"].AsInt32() != 1) throw new InvalidOperationException("Unused selection cancellation did not restore the command ring."); selectionCancelChecked = true; }
+                            else selectedWithoutSpendingAp = true;
+                        }
+
                         if (escapeTest && loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["phase"].AsString() == "escaped") continue;
-                        loop.PresentCommands();
+                        if (!previewSelection) loop.PresentCommands();
                     }
                 }
                 loop._PhysicsProcess(1d / 60); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
@@ -259,6 +275,8 @@ public partial class ValidateNormalEncounter : Node
                 }
                 if (ticks % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
+            if (!escapeTest && !defeatTest && (!selectionCancelChecked || !selectedWithoutSpendingAp)) throw new InvalidOperationException("Encounter did not exercise selection and unused cancellation before committing AP.");
+            if (!escapeTest && !defeatTest) GD.Print("XENO_NATIVE_TARGET_HANDOFF_PASS preview_approach=1 cancel_restores_home=1 cancel_keeps_turn=1 menu_markers=1");
             if (!sawDistinctHeight) throw new InvalidOperationException("Encounter never sampled distinct source height and extent through its live frame adapter.");
             GD.Print("XENO_LIVE_FRAME_HEIGHT_PASS original_header_height=1 distinct_from_extent=1 native_fixed_point=1");
             if (!(defeatTest ? defeated : escapeTest ? escaped : won)) throw new InvalidOperationException("Installed encounter did not reach its requested outcome in " + ticks + " source ticks: " + Json.Stringify(loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["action_queue"]));

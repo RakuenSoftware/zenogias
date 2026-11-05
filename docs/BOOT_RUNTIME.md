@@ -1185,7 +1185,7 @@ Basic player commands now commit through the native queue owner. The first
 attack updates formation membership once; later attacks retain it. AP remains
 blocked while playback runs, then input reopens if AP and the target remain.
 Final playback or target defeat acknowledges the turn before post-player enemy
-scripts run. `battle.target.<slot>` separately queues approach without spending
+scripts run. `battle.target.<slot>` separately queues a preview approach without spending
 AP or relocating the formation. The headless phase checks cover these
 boundaries, including rejection while another queue sequence is pending.
 
@@ -1236,12 +1236,12 @@ or starting another approach is rejected for the remainder of that turn.
 
 `--commit --controls --menu` opens the original Attack menu through the native
 turn owner, renders the disc's command glyphs, then confirms the default target
-and begins its approach without spending AP. A new attack press after the
-approach spends AP. Menu initialization retains a still-valid target from the
+and begins its preview approach without spending AP. A new attack press after
+the approach spends AP. Menu initialization retains a still-valid target from the
 actor's previous committed attack; disabled Attack and status bit2 select the
 source Chi/Item menu states. Circle-menu navigation now follows the original eight on-foot states and
-blocked-command latch. Directional target switching, cancellation, HUD details
-and the remaining command implementations are still pending.
+blocked-command latch. Directional target switching and unused cancellation keep the selection open;
+HUD details and the remaining command implementations are still pending.
 The existing renderer supplies the quads; no second menu renderer was added.
 
 Native menu entry selects the active actor and target for the shared
@@ -1356,8 +1356,8 @@ After a committed AP attack, Cancel now queues the existing native return-home
 playback and waits for it before completing the player turn. Keyboard and
 controller input use the same capability. Input while an attack is playing is
 consumed, held Cancel does not request another return, and confirm/direction
-priority remains owned by the source input rules. Cancel before spending any
-AP (which must stop an approach and restore the circle menu) remains unfinished.
+priority remains owned by the source input rules. Cancel before spending any AP restores the original home position and circle
+menu without spending AP or ending the turn.
 
 The turn owner banks remaining AP only after an executed attack. It preserves
 the retail byte addition followed by a cap at 28, without crediting Defend or
@@ -1987,8 +1987,10 @@ hidden native model actor per available battle slot (`9000 + slot`). FieldView
 binds their shared screen-size settings. The `battle.target_markers` capability
 accepts an eleven-bit `mask`; native `battle.target_marker.<slot>` flows own
 creation, captured height, per-source-tick position, rotation, highlight and
-cancellation. Menu input still needs to request these masks before this is
-ordinary player-facing target feedback.
+cancellation. Command-menu entry and target navigation publish the selected mask. Starting
+attack playback clears it; AP commitment locks further target navigation. Item
+targeting publishes its existing recipient mask and cancellation restores the
+remembered target. The Item command itself remains gated on complete playback.
 
 Creation performs the original immediate first update. Subsequent updates use
 the actor presentation clock, preserve captured height, quantize positions to
@@ -2001,7 +2003,7 @@ model and restores neutral target tint without resetting opacity.
 ```
 
 The check executes original callback `800BCFAC`, retaining the original cosine
-routine and skipping only subsprite emission. It compares 75 native cases,
+routine and skipping only subsprite emission. It compares 77 native cases,
 including creation, period boundaries, skipped ticks, independent group heights
 and cancellation. The normal-encounter check also requests and cancels a marker
 through the installed native runtime and checks the rendered model's source
@@ -2021,3 +2023,34 @@ isolated rendered runs. It compares the parent clock/RNG, initial readiness
 records, complete phase trace (including source ticks, positions and RNG),
 outcome and retained-field return. This checks parity for the selected roster
 and encounter; other encounters and real-time load remain separate validation.
+
+
+### Attack selection and preview cancellation
+
+Choosing Attack starts the source preview approach without spending AP or
+relocating formation membership. The first AP-cost attack commits that
+formation and locks further target navigation. Cancelling before any AP is
+spent restores the original home position, samples the ground, restores idle
+animation and reopens the command ring. Cancelling after an attack retains the
+existing awaited return and AP-bank rules.
+
+The source Attack-menu handler calls `startCharacterJumpToEnemy` before target
+selection. `removeBattleCursorDuringAttack` later removes the preview feedback
+when AP is committed. Those are distinct handoffs; the preview must remain.
+
+Marker creation waits for the first published frame dimensions. Otherwise the
+menu can open during encounter initialization and capture the placeholder
+height before the source drawing is available. The marker still updates once
+immediately on creation and keeps that captured height through its lifetime.
+
+The normal-encounter check enters and cancels selection through keyboard input,
+checks preview queue ownership, unchanged AP and home restoration, and observes
+ordinary menu-driven marker masks/visibility. Its first marker must use the
+actual source height. Rule checks also cover target locking after AP commitment.
+
+
+The paired encounter checker honors `XENO_DISPLAY_DRIVER` for its rendered
+half (for example `XENO_DISPLAY_DRIVER=x11`). A native Wayland run completed
+its gameplay and field-return assertions but hung joining Godot's Wayland
+thread during final shutdown; its live-process dump remains local. This exit
+failure is distinct from battle source timing and remains unresolved.

@@ -94,15 +94,16 @@ def main():
             if args.profile or args.compare_presentation:command.append('--profile')
             if os.environ.get('XENO_CAPTURE'):command.append('--capture='+str(Path(os.environ['XENO_CAPTURE']).with_stem(Path(os.environ['XENO_CAPTURE']).stem+'-'+ '-'.join(map(str,party)))))
             if args.compare_presentation:
-                baseline=None
-                for mode,invocation in (('headless',command),('rendered',['gamescope','--backend','headless','--expose-wayland','-w','960','-h','720','-W','960','-H','720','--']+[part for part in command if part!='--headless'])):
+                baseline=None;render_command=[part for part in command if part!='--headless']
+                if os.environ.get('XENO_DISPLAY_DRIVER'):render_command[1:1]=['--display-driver',os.environ['XENO_DISPLAY_DRIVER']]
+                for mode,invocation in (('headless',command),('rendered',['gamescope','--backend','headless','--expose-wayland','-w','960','-h','720','-W','960','-H','720','--']+render_command)):
                     result=subprocess.run(invocation,timeout=600,capture_output=True,text=True)
                     assert result.returncode==0,(party,mode,result.returncode,result.stdout[-4000:],result.stderr[-4000:])
                     trace=[line for line in result.stdout.splitlines() if line.startswith(('XENO_ENCOUNTER_PARENT_ENTRY','XENO_ENCOUNTER_TIMER_ENTRY','XENO_ENCOUNTER_PHASE','XENO_NORMAL_ENCOUNTER_PASS','XENO_NORMAL_ESCAPE_PASS','XENO_NORMAL_DEFEAT_PASS','XENO_NORMAL_ENCOUNTER_RETURN_PASS'))]
                     assert any(line.startswith('XENO_ENCOUNTER_TIMER_ENTRY') for line in trace) and any(line.startswith('XENO_ENCOUNTER_PHASE') for line in trace),(mode,'Missing source-state trace.')
                     if baseline is None:baseline=trace
                     else:assert trace==baseline,dict(party=party,headless=baseline,rendered=trace)
-                print(f'XENO_PRESENTATION_PACING_PASS members={party} modes=headless,rendered source_clock=1 initialization=1 phase_sequence=1 positions=1 rng=1',flush=True)
+                print(f'XENO_PRESENTATION_PACING_PASS members={party} modes=headless,rendered display_driver={os.environ.get('XENO_DISPLAY_DRIVER','auto')} source_clock=1 initialization=1 phase_sequence=1 positions=1 rng=1',flush=True)
             else:
                 result=subprocess.run(command,timeout=600)
                 assert result.returncode==0,(party,result.returncode)
