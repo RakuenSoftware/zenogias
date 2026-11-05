@@ -203,7 +203,6 @@ public partial class TitleLoop : Node
         {
             _assets.EnhanceSprites = config.GetValue("xeno", "enhance_sprites", true).AsBool();
             SoundMode = Math.Clamp(config.GetValue("audio", "mode", 0).AsInt32(), 0, 2); Volume = Mathf.Clamp(config.GetValue("audio", "volume", 1f).AsSingle(), 0, 1);
-            var packs = config.GetValue("content", "packs", new GArray()); if (packs.VariantType == Variant.Type.Array) { foreach (var id in packs.AsGodotArray()) if (id.VariantType == Variant.Type.String) _assets.EnabledPacks.Add(id); if (_assets.Failure == "") _assets.ReloadAssets(); }
         }
         AudioServer.AddBusEffect(0, SoundWidth); ApplyAudio();
     }

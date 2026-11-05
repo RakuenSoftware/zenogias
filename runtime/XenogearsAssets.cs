@@ -26,6 +26,12 @@ public partial class XenogearsAssets : Node
     public override void _Ready()
     {
         if (FileAccess.FileExists("user://xenogears/manifest.json")) RootPath = "user://xenogears/";
+        using var config = new ConfigFile();
+        if (config.Load(TitleLoop.Preferences) == Error.Ok)
+        {
+            using var packs = config.GetValue("content", "packs", new GArray());
+            if (packs.VariantType == Variant.Type.Array) foreach (var id in packs.AsGodotArray()) if (id.VariantType == Variant.Type.String) EnabledPacks.Add(id);
+        }
         ReloadAssets();
     }
     public void ReloadAssets()
