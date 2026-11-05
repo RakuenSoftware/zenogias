@@ -1791,8 +1791,17 @@ excess quantities, atomic rejection after a valid first row, and a sale followed
 by repurchase preserving the other inventory bank. Caller state and temporary
 draft cleanup are checked as for purchases.
 
-Field-menu wiring and the original shop presentation remain
-unfinished; the shop is not yet installed as a playable field.
+The field compiler translates `FE59 0180` at field 6 source PC `0xB2` into an
+awaited `shop.open` command and marks the native menu/shop session open. Its
+completion clears both flags before resuming the following source instruction.
+Only the verified merchant 1 is enabled. Fields containing this handoff receive
+the purchase/sale catalog and stock in their own native event program; other
+fields do not carry that data. Field 6 now translates without unsupported
+instructions. Native session checks verify the wait, purchasing while open,
+and source continuation only after the close receipt.
+
+The presentation adapter for `shop.open`, original shop interface and installer
+integration remain unfinished. Field 6 is not yet installed as a playable field.
 
 
 ### Native Item rule boundaries

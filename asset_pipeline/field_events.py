@@ -989,6 +989,14 @@ class FieldEventCompiler:
                 set_value(['menu_open'],True)
                 command('game.menu',{},True,dict(mode=['menu_mode']))
                 completion_mutations.append(dict(op='set',path=['menu_open'],value=False))
+            elif op==0xfe and ex==0x59:
+                length=4;merchant=immediate(2)&255
+                if merchant!=1:raise ValueError('Only the verified Lahan merchant is enabled.')
+                set_value(['menu_open'],True)
+                set_value(['shop','open'],True)
+                set_value(['shop','merchant'],merchant)
+                command('shop.open',dict(merchant=merchant),True)
+                completion_mutations.extend([dict(op='set',path=['shop','open'],value=False),dict(op='set',path=['menu_open'],value=False)])
             elif op==0xfe and ex==0x87 and not self.title:
                 length=2
                 join_condition=dict(path=['menu_open'],value=False)
@@ -1389,7 +1397,11 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                 for effect in edge.get('effects',[]):
                     path = effect.get('path',[])
                     if len(path)==2 and path[0]=='inventory':inventory.setdefault(str(path[1]),0)
+    shop_world={}
+    if any(command['type']=='shop.open' for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])):
+        from .shop_rules import ShopRulesCompiler
+        shop=ShopRulesCompiler(disc).compile();catalog+=shop['catalog'];actions.update(shop['actions']);shop_world=shop['world']
     return dict(schema=1,presentation_hz=30,catalog=catalog,actions=actions,interactions=interactions,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
                 world=dict(checkpoint=checkpoint,battle_transition=dict(pending=False),initialized_count=0,first_tick=False,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=dict(period=0,count=0,reset_requested=False),vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, inventory_slots=initial['inventory_slots'], gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,party_destinations={str(i):dict(x=0,z=0,angle=255) for i in range(3)},
-                    camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0,accumulated=0)),
+                    camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0,accumulated=0),**shop_world),
                 source=dict(field=field, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest()), errors=errors)

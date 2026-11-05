@@ -11,6 +11,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 from asset_pipeline.rig_assets import RigAssetImporter
 from asset_pipeline.shop_rules import ShopRulesCompiler
+from asset_pipeline.field_events import FieldEventCompiler,compile_disc_field
 
 
 def main():
@@ -22,6 +23,10 @@ def main():
         items=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[2])
         bundle=disc.field(6);script=unpack(bundle[struct.unpack_from('<I',bundle,0x144)[0]:]);actors=struct.unpack_from('<I',script,0x80)[0];code=script[0x84+actors*64:]
         compiler=ShopRulesCompiler(disc);package=compiler.compile()
+        field_package=compile_disc_field(disc,6,initial_progress=6)
+        assert not field_package['errors'] and all(name in field_package['actions'] for name in ('shop.purchase','shop.sale'))
+        shop_edges=[edge for flow in field_package['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] if any(command['type']=='shop.open' for command in edge.get('commands',[]))]
+        assert len(shop_edges)==1 and shop_edges[0]['source']['pc']==0xb2 and shop_edges[0]['source']['bytes']=='fe590180'
     assert code[0xb2:0xb6]==bytes.fromhex('fe590180')
     assert struct.unpack_from('<I',field,0x800ae6a0-0x8006faf0+0x59*4)[0]==0x800939a0
     load,size=struct.unpack_from('<II',executable,24)
@@ -170,16 +175,27 @@ def main():
     world=copy.deepcopy(package['world']);world['shop']['open']=True;world.update(gold=100,inventory={'1':2,'257':2},inventory_slots={'0':[1]+[-1]*149,'1':[257]+[-1]*99})
     sale_cases.append(dict(name='sale_then_repurchase',catalog_id='shop',actions=package['actions'],world=world,action='shop.sale',facts=dict(quantities=[2]+[0]*149),dispatches=[dict(action='shop.purchase',facts=dict(quantities=[1,0,0,0]))],expected=[dict(path=['gold'],value=100),dict(path=['inventory'],value={'1':1,'257':2}),dict(path=['inventory_slots','0'],value=[1]+[-1]*149),dict(path=['inventory_slots','1'],value=[257]+[-1]*99),dict(path=['shop','result'],value='ok')]))
     cases+=sale_cases
+    header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1)
+    session=FieldEventCompiler(bytes(header)+bytes.fromhex('fe59018087098000'),field=6).compile()
+    catalogs={'shop':package['catalog'],'shop.field':[session['flow']]+package['catalog']}
+    for name,receipts,dispatches,opened,count,result,gold,quantity in (
+        ('field_shop_wait',[],[],True,0,'',100,0),
+        ('field_shop_purchase',[],[dict(action='shop.purchase',facts=dict(quantities=[1,0,0,0]))],True,0,'ok',80,1),
+        ('field_shop_close',[dict(type='shop.open',args=dict(merchant=1))],[],False,1,'',100,0),
+    ):
+        world=copy.deepcopy(package['world']);world.update(menu_open=False,gold=100,inventory={'1':0},inventory_slots={'0':[-1]*150},vars=session['variables'],entities={'0':dict(initialized=False)},initialized_count=0)
+        cases.append(dict(name=name,catalog_id='shop.field',actions={'field.test':{},**package['actions']},world=world,action='field.test',receipts=receipts,dispatches=dispatches,expected_command_counts={} if receipts else {'shop.open':1},expected=[dict(path=['shop','open'],value=opened),dict(path=['menu_open'],value=opened),dict(path=['initialized_count'],value=count),dict(path=['vars','0'],value=9 if receipts else 0),dict(path=['gold'],value=gold),dict(path=['inventory','1'],value=quantity),dict(path=['shop','result'],value=result)]))
     for case in cases:case['configuration']=package['configuration']
     with tempfile.TemporaryDirectory(prefix='xeno-shop-') as temporary:
-        fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(dict(catalogs={'shop':package['catalog']},cases=cases)))
+        fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(dict(catalogs=catalogs,cases=cases)))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(Path(__file__).resolve().parents[1]),'res://tests/validate_field_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=60)
         assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
         print(result.stdout.strip())
     print(f'XENO_SHOP_SOURCE_PASS dispatch={dispatch_cases} real_operand_reader=1 merchant_byte=1 menu=4 awaited_flag=1 pc_wrap=1 stock_records=40 lahan_stock=4 prices=4 price_boundaries=8 original_compaction=1 original_buy_and_sell_price=1')
     print(f'XENO_SHOP_SALE_SOURCE_PASS eligibility={sale_list_cases} baskets={sale_baskets} item_flag_0x10=1 zero_price_allowed=1 ordered_holes=1 gold_cap=9999999 sound_stub=1')
-    print(f'XENO_SHOP_PURCHASE_NATIVE_PASS source_baskets={purchases} native_cases={len(cases)-len(sale_cases)} canonical_inventory=1 ordered_slots=1 atomic_failure=1 sound_stub=1 ui_unverified=1')
+    print(f'XENO_SHOP_PURCHASE_NATIVE_PASS source_baskets={purchases} native_cases={len(cases)-len(sale_cases)-3} canonical_inventory=1 ordered_slots=1 atomic_failure=1 sound_stub=1 ui_unverified=1')
     print(f'XENO_SHOP_SALE_NATIVE_PASS source_baskets={sale_baskets-1} native_cases={len(sale_cases)} canonical_inventory=1 ordered_slots=1 atomic_failure=1 ui_unverified=1')
+    print('XENO_SHOP_FIELD_NATIVE_PASS field=6 source_pc=0xb2 translation_errors=0 cases=3 awaited_session=1 purchase_while_open=1 source_continuation_on_close=1 ui_unverified=1')
 
 
 if __name__=='__main__':main()
