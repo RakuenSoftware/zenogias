@@ -2483,5 +2483,7 @@ This removes duplicate installed code while preserving queue mutation and RNG
 order. It does not remove the remaining expansion inside action preparation.
 
 See the engine's `docs/godot_interop.md` for SDK callback-pinning diagnosis and
-qualification. An isolated corrected editor is distinct from a completed
-developer/export toolchain integration; stock SDK stability remains unresolved.
+qualification. The engine build prepares a private corrected editor, and the
+shared project import selects its API for development and managed publish.
+Use `GODOT_BIN` from the engine's qualified build profile for validation;
+launching the original editor selects its original API independently.
