@@ -58,7 +58,7 @@ public partial class ValidateShopPresentation : Node
                 }
             }
             if (menu.Show(field, new() { ["page"] = "main", ["selection"] = 2 }) != Error.Ok || menu.Show(field, new() { ["page"] = "main", ["selection"] = -1 }) != Error.InvalidParameter || menu.Show(field, new() { ["page"] = "main", ["selection"] = 3 }) != Error.InvalidParameter || menu.Show(field, new() { ["page"] = "sell", ["sell_category"] = 4 }) != Error.InvalidParameter || retained == null || retained.GetChildCount() != 8) throw new InvalidOperationException("Invalid selection changed the visible shop menu.");
-            int buyChecks = 0; int confirmationChecks = 0;
+            int buyChecks = 0; int confirmationChecks = 0; int sellChecks = 0;
             foreach (var size in new[] { new Vector2I(960, 720), new Vector2I(1280, 720) })
             {
                 if (DisplayServer.GetName() != "headless") GetWindow().Size = size;
@@ -69,7 +69,7 @@ public partial class ValidateShopPresentation : Node
                     var control = (Control)field.ScreenQuads["shop.menu"]["control"].AsGodotObject();
                     if (control != retained) throw new InvalidOperationException("Buy page replaced the shared menu control.");
                     using var rasters = sample["rasters"].AsGodotArray(); int index = 0;
-                    using var windows = ui["windows"].AsGodotDictionary(); using var boxes = windows[shop["page"].AsString() == "buy" ? "buy" : "confirmation"].AsGodotArray(); using var fill = windows["fill_color"].AsGodotArray();
+                    using var windows = ui["windows"].AsGodotDictionary(); using var boxes = windows[shop["page"].AsString() is "buy" or "sell_items" ? shop["page"].AsString() : "confirmation"].AsGodotArray(); using var fill = windows["fill_color"].AsGodotArray();
                     for (int boxIndex = boxes.Count - 1; boxIndex >= 0; boxIndex--)
                     {
                         using var box = boxes[boxIndex].AsGodotDictionary(); using var origin = box["origin"].AsGodotArray(); using var extent = box["size"].AsGodotArray();
@@ -110,12 +110,12 @@ public partial class ValidateShopPresentation : Node
                     if (DisplayServer.GetName() != "headless")
                     {
                         await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-                        using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); if (image.SavePng(root.PathJoin($"{shop["page"].AsString()}-{size.X}-{buyChecks + confirmationChecks}.png")) != Error.Ok) throw new InvalidOperationException("Cannot capture buy rows.");
+                        using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); if (image.SavePng(root.PathJoin($"{shop["page"].AsString()}-{size.X}-{buyChecks + confirmationChecks + sellChecks}.png")) != Error.Ok) throw new InvalidOperationException("Cannot capture buy rows.");
                     }
-                    if (shop["page"].AsString() == "buy") buyChecks++; else confirmationChecks++;
+                    if (shop["page"].AsString() == "buy") buyChecks++; else if (shop["page"].AsString() == "sell_items") sellChecks++; else confirmationChecks++;
                 }
             }
-            GD.Print($"XENO_SHOP_PRESENTATION_PASS source_states={checks} buy_states={buyChecks} confirmation_states={confirmationChecks} shared_renderer=1 source_glyph_geometry=1 source_cursor=1 control_reuse=1 framing_4_3=1 full_shop_unverified=1"); GetTree().Quit();
+            GD.Print($"XENO_SHOP_PRESENTATION_PASS source_states={checks} buy_states={buyChecks} confirmation_states={confirmationChecks} sell_states={sellChecks} shared_renderer=1 source_glyph_geometry=1 source_cursor=1 control_reuse=1 framing_4_3=1 full_shop_unverified=1"); GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
     }

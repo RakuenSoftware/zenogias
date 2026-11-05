@@ -23,7 +23,7 @@ def main():
         executable=disc.executable();field=unpack(disc.file(36));store=disc.file(disc.dirs[16]+7)
         stock=unpack(RigAssetImporter.parts(disc.file(disc.dirs[16]-1))[6])
         items=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[2])
-        equipment_bundle=RigAssetImporter.parts(disc.file(disc.dirs[16]));equipment_records={1:unpack(equipment_bundle[4]),2:unpack(equipment_bundle[5])}
+        equipment_raw=disc.file(disc.dirs[16]);equipment_bundle=RigAssetImporter.parts(equipment_raw);equipment_records={1:unpack(equipment_bundle[1]),2:unpack(equipment_bundle[2])}
         bundle=disc.field(6);script=unpack(bundle[struct.unpack_from('<I',bundle,0x144)[0]:]);actors=struct.unpack_from('<I',script,0x80)[0];code=script[0x84+actors*64:]
         compiler=ShopRulesCompiler(disc);package=compiler.compile()
         field_package=compile_disc_field(disc,6,initial_progress=6)
@@ -64,6 +64,10 @@ def main():
             count_raster_pixels={}
             for quantity,label in interface['counts'].items():
                 with Image.open(folder/assets[label['texture']]['file']) as image:count_raster_pixels[int(quantity)]=image.convert('RGBA').tobytes()
+            sale_raster_pixels={}
+            for group in ('names','row_counts','sale_prices'):
+                for identifier,label in interface[group].items():
+                    with Image.open(folder/assets[label['texture']]['file']) as image:sale_raster_pixels[group,identifier]=image.convert('RGBA').tobytes()
             for row in compiler.stock:
                 for kind in ('names','prices'):
                     key=interface[kind][str(row['item'])]['texture']
@@ -523,6 +527,22 @@ def main():
         world=copy.deepcopy(package['world']);world['shop'].update(open=True,page='sell');world['shop'][field]=value
         category_cases.append(dict(name='sell_category_permission_'+field+'_'+str(value),catalog_id='shop',actions=package['actions'],world=world,action='shop.sell_category_input',facts=dict(button=4),rejected=True,expected=[]))
     cases+=category_cases
+    loader_cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);loader_cpu.mem_map(0,0x200000);loader_cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);loader_cpu.mem_write(0x1c5000,store)
+    loader_cpu.mem_write(0x625a0,struct.pack('<I',0x80100000));loader_cpu.mem_write(0x100330,struct.pack('<I',0x80110000));loader_cpu.mem_write(0x100450,struct.pack('<I',0x80111000));loader_heap=[0x120000];loader_inputs=[];loader_files=[]
+    loader_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(machine.reg_write(UC_MIPS_REG_V0,len(equipment_raw)),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x800288ec,end=0x800288ec)
+    loader_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(machine.reg_write(UC_MIPS_REG_V0,0x80000000+loader_heap[0]),loader_heap.__setitem__(0,(loader_heap[0]+machine.reg_read(UC_MIPS_REG_A0)+15)&~15),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x80031bdc,end=0x80031bdc)
+    loader_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(loader_files.append(machine.reg_read(UC_MIPS_REG_A0)),machine.mem_write(machine.reg_read(UC_MIPS_REG_A1)&0x1fffffff,equipment_raw),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x800295d8,end=0x800295d8)
+    for address in (0x80028a60,0x800320e8):loader_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA)),begin=address,end=address)
+    loader_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:loader_inputs.append(machine.reg_read(UC_MIPS_REG_A0)),begin=0x80032e88,end=0x80032e88)
+    for register,value in ((UC_MIPS_REG_A0,0),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):loader_cpu.reg_write(register,value)
+    loader_cpu.emu_start(0x801c6828,0x801ff000,count=5000000);assert loader_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000 and loader_files==[2]
+    offsets=struct.unpack_from('<56I',equipment_raw,4);members=(1,2,0,39,40,41);assert loader_inputs==[0x80120000+offsets[member] for member in members]
+    # Retail reads the complete archive. Unused trailing bytes can consume
+    # the next member's header; the imported stat records must still match.
+    for pointer,member in ((0x110000,1),(0x110004,2),(0x11001c,0),(0x115634,39),(0x115638,40),(0x115630,41)):
+        address=struct.unpack('<I',loader_cpu.mem_read(pointer,4))[0]&0x1fffffff;declared=struct.unpack_from('<I',equipment_bundle[member])[0];original=unpack(equipment_raw[offsets[member]:]);actual=bytes(loader_cpu.mem_read(address,declared));assert actual==original,(member,hex(address),declared)
+        if member in (0,1,2):assert actual[:declared//16*16]==unpack(equipment_bundle[member])[:declared//16*16]
+    assert unpack(equipment_bundle[0])==items
     equipment_cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);equipment_cpu.mem_map(0,0x200000);equipment_cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);equipment_cpu.mem_write(0x1c5000,store)
     equipment_cpu.mem_write(0x625a0,struct.pack('<I',0x80100000));equipment_cpu.mem_write(0x100330,struct.pack('<I',0x80110000));equipment_cpu.mem_write(0x110000,struct.pack('<II',0x80130000,0x80134000));equipment_cpu.mem_write(0x130000,equipment_records[1]);equipment_cpu.mem_write(0x134000,equipment_records[2])
     for boundary in (0x801d013c,0x801d10a4):equipment_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.reg_write(UC_MIPS_REG_PC,0x801ff000),begin=boundary,end=boundary)
@@ -762,6 +782,52 @@ def main():
                 glyphs_for_total=copy.deepcopy(total_glyphs);digits=str(total);assert glyphs_for_total==[dict(glyph=int(digit),origin=[107+(9-len(digits)+index)*8,84]) for index,digit in enumerate(digits)]
             rasters=[dict(texture=interface['text'][str(identifier)]['texture'],origin=origin,size=interface['text'][str(identifier)]['size'],brightness=1,blend='mix') for identifier,origin in zip(identifiers,interface['confirmation']['origins'])]
             buy_samples.append(dict(shop=dict(page=page,confirmation=accepted,basket_cost=total,sell_cost=total),source_tick=0,rasters=rasters,glyphs=glyphs_for_total,cursor=confirmation_cursors['yes' if accepted else 'no']))
+    name_cpu.mem_write(0x160000,struct.pack('<II',0x80162000,0x80164000));name_cpu.mem_write(0x162000,equipment_records[1]);name_cpu.mem_write(0x164000,equipment_records[2])
+    sell_view_cases=[];sell_row_pixels=0;sell_header_checks=0
+    for bank,source_category in ((0,2),(1,0),(2,1)):
+        for scroll,cursor in ((0,0),(1,7)):
+            raw_ids=list(range(1,10));owned=[99]*9;pending=[0,1,9,10,99,2,0,1,12];remaining=[count-quantity for count,quantity in zip(owned,pending)]
+            name_cpu.mem_write(0x178000,bytes(raw_ids)+bytes(191));name_cpu.mem_write(0x178100,bytes((source_category,))*9+bytes(191));name_cpu.mem_write(0x178200,bytes(pending)+bytes(191));name_cpu.mem_write(0x178300,bytes(remaining)+bytes(191));row_rects.clear();row_glyphs.clear()
+            for register,value in ((UC_MIPS_REG_A0,scroll),(UC_MIPS_REG_A1,0x80178000),(UC_MIPS_REG_A2,0x80178100),(UC_MIPS_REG_A3,0x80178200),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):name_cpu.reg_write(register,value)
+            name_cpu.mem_write(0x1fe010,struct.pack('<I',0x80178300));name_cpu.emu_start(0x801d05bc,0x801ff000,count=1000000);assert name_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000 and len(row_rects)==16
+            expected_view=[];rasters=[]
+            for row,index in enumerate(range(scroll,scroll+8)):
+                item=bank*256+raw_ids[index];expected_view.append(dict(item=item,slot=index,count=99,price=importer.sale_prices[item],remaining=remaining[index],pending=pending[index]))
+                for column,group,identifier,x,plane in ((0,'names',str(item),36,0),(1,'row_counts',str(remaining[index]),140,2)):
+                    rectangle=row_rects[row*2+column];label=interface[group].get(identifier);assert rectangle['origin']==[x,50+row*13]
+                    if label is None:assert rectangle['size']==[0,13];continue
+                    assert rectangle['size']==label['size'];packed=rectangle['packed'];width=label['size'][0];rgba=bytes(component for y in range(13) for pixel in range(width) for component in colors[(packed[y*80+pixel//2]>>((pixel%2)*4+plane))&3]);assert rgba==sale_raster_pixels[group,identifier]
+                    rasters.append(dict(texture=label['texture'],origin=rectangle['origin'],size=label['size'],brightness=1,blend='mix'));sell_row_pixels+=1
+            source_glyphs=copy.deepcopy(row_glyphs);selected=bank*256+raw_ids[scroll+cursor];row_rects.clear()
+            for register,value in ((UC_MIPS_REG_A0,selected%256),(UC_MIPS_REG_A1,source_category),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):name_cpu.reg_write(register,value)
+            name_cpu.emu_start(0x801cff58,0x801d03a4,count=1000000);assert name_cpu.reg_read(UC_MIPS_REG_PC)==0x801d03a4 and len(row_rects)==2
+            packed=bytes(name_cpu.mem_read(0x180000,1560))
+            for rectangle,group,origin,plane in zip(row_rects,('names','sale_prices'),([44,18],[152,18]),(0,2)):
+                label=interface[group].get(str(selected));assert rectangle['origin']==origin
+                if label is None:assert rectangle['size']==[0,13];continue
+                assert rectangle['size']==label['size'];width=label['size'][0];rgba=bytes(component for y in range(13) for pixel in range(width) for component in colors[(packed[y*120+pixel//2]>>((pixel%2)*4+plane))&3]);assert rgba==sale_raster_pixels[group,str(selected)]
+                rasters.append(dict(texture=label['texture'],origin=origin,size=label['size'],brightness=1,blend='mix'));sell_header_checks+=1
+            entries=[dict(item=bank*256+item,slot=index,count=99,price=importer.sale_prices[bank*256+item]) for index,item in enumerate(raw_ids)]
+            capacity=(150,100,200)[bank];world=copy.deepcopy(package['world']);world.update(gold=100,inventory={str(bank*256+item):99 for item in raw_ids},inventory_slots={str(bank):[bank*256+item for item in raw_ids]+[-1]*(capacity-9)});world['shop'].update(open=True,page='sell_items',active_sale_bank=bank,cursor=cursor,scroll=scroll,sell_count=9,sell_entries=entries,sell_basket=pending+[0]*(capacity-9))
+            sell_view_cases.append(dict(name=f'sell_view_{bank}_{scroll}',catalog_id='shop',actions=package['actions'],world=world,action='shop.sell_input',facts=dict(button=4),expected=[dict(path=['shop','sell_view'],value=expected_view),dict(path=['shop','sell_view_dirty'],value=False),dict(path=['inventory'],value=world['inventory']),dict(path=['inventory_slots'],value=world['inventory_slots'])]))
+            updated=copy.deepcopy(expected_view);updated[cursor]['pending']+=1;updated[cursor]['remaining']-=1
+            sell_view_cases.append(dict(name=f'sell_view_refresh_{bank}_{scroll}',catalog_id='shop',actions=package['actions'],world=copy.deepcopy(world),action='shop.sell_input',facts=dict(button=0),expected=[dict(path=['shop','sell_view'],value=updated),dict(path=['gold'],value=100),dict(path=['inventory'],value=world['inventory'])]))
+            buy_samples.append(dict(shop=dict(page='sell_items',sell_view=expected_view,cursor=cursor),source_tick=0,rasters=rasters,glyphs=source_glyphs,cursor=dict(glyph=351,origin=[28,50+cursor*13],size=[8,11])))
+    hole_case=copy.deepcopy(sell_view_cases[2]);hole_case['name']='sell_view_canonical_holes';hole_case['world']['inventory_slots']['0']=[-1]*150;hole_case['world']['shop']['sell_basket']=[0]*150
+    for index,slot in enumerate((0,2,4,6,8,10,12,14,149)):
+        entry=hole_case['world']['shop']['sell_entries'][index];entry['slot']=slot;hole_case['world']['inventory_slots']['0'][slot]=entry['item'];hole_case['world']['shop']['sell_basket'][slot]=pending[index]
+        if index>0:hole_case['expected'][0]['value'][index-1]['slot']=slot
+    hole_case['expected'][-1]['value']=hole_case['world']['inventory_slots'];sell_view_cases.append(hole_case)
+    for address in (0x178000,0x178100,0x178200,0x178300):name_cpu.mem_write(address,bytes(200))
+    row_rects.clear();row_glyphs.clear()
+    for register,value in ((UC_MIPS_REG_A0,0),(UC_MIPS_REG_A1,0x80178000),(UC_MIPS_REG_A2,0x80178100),(UC_MIPS_REG_A3,0x80178200),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):name_cpu.reg_write(register,value)
+    name_cpu.mem_write(0x1fe010,struct.pack('<I',0x80178300));name_cpu.emu_start(0x801d05bc,0x801ff000,count=1000000);assert name_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000 and not row_rects and not row_glyphs
+    for register,value in ((UC_MIPS_REG_A0,0),(UC_MIPS_REG_A1,2),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):name_cpu.reg_write(register,value)
+    name_cpu.emu_start(0x801cff58,0x801d03a4,count=1000000);assert name_cpu.reg_read(UC_MIPS_REG_PC)==0x801d03a4 and [(rectangle['origin'],rectangle['size']) for rectangle in row_rects]==[([44,18],[0,13]),([152,18],[40,13])]
+    world=copy.deepcopy(package['world']);world.update(gold=100,inventory={},inventory_slots={'0':[-1]*150});world['shop'].update(open=True,page='sell_items',cursor=7)
+    sell_view_cases.append(dict(name='sell_view_empty',catalog_id='shop',actions=package['actions'],world=world,action='shop.sell_input',facts=dict(button=4),expected=[dict(path=['shop','sell_view'],value=[]),dict(path=['inventory'],value={}),dict(path=['inventory_slots','0'],value=[-1]*150)]))
+    label=interface['sale_prices']['0'];buy_samples.append(dict(shop=dict(page='sell_items',sell_view=[],cursor=7),source_tick=0,rasters=[dict(texture=label['texture'],origin=[152,18],size=label['size'],brightness=1,blend='mix')],glyphs=[],cursor=dict(glyph=351,origin=[28,141],size=[8,11])))
+    cases.extend(sell_view_cases)
     preview=next((argument.split('=',1)[1] for argument in sys.argv[2:] if argument.startswith('--shop-preview=')),None)
     if preview:
         preview=Path(preview).resolve();preview.mkdir(parents=True,exist_ok=True)
@@ -775,7 +841,7 @@ def main():
         print(result.stdout.strip())
     print(f'XENO_SHOP_SOURCE_PASS dispatch={dispatch_cases} real_operand_reader=1 merchant_byte=1 menu=4 awaited_flag=1 pc_wrap=1 stock_records=40 lahan_stock=4 prices=4 price_boundaries=8 original_compaction=1 original_buy_and_sell_price=1')
     print(f'XENO_SHOP_SALE_SOURCE_PASS eligibility={sale_list_cases} baskets={sale_baskets} item_flag_0x10=1 zero_price_allowed=1 ordered_holes=1 gold_cap=9999999 sound_stub=1')
-    print(f'XENO_SHOP_PURCHASE_NATIVE_PASS source_baskets={purchases} native_cases={len(cases)-len(sale_cases)-len(menu_cases)-len(buy_cases)-len(availability_cases)-len(sell_list_cases)-len(sell_input_cases)-len(category_cases)-len(equipment_cases)-len(details_cases)-len(confirmation_cases)-7} canonical_inventory=1 ordered_slots=1 atomic_failure=1 sound_stub=1 ui_unverified=1')
+    print(f'XENO_SHOP_PURCHASE_NATIVE_PASS source_baskets={purchases} native_cases={len(cases)-len(sale_cases)-len(menu_cases)-len(buy_cases)-len(availability_cases)-len(sell_list_cases)-len(sell_input_cases)-len(category_cases)-len(equipment_cases)-len(details_cases)-len(confirmation_cases)-len(sell_view_cases)-7} canonical_inventory=1 ordered_slots=1 atomic_failure=1 sound_stub=1 ui_unverified=1')
     print(f'XENO_SHOP_SALE_NATIVE_PASS source_baskets={sale_baskets-1} native_cases={len(sale_cases)} canonical_inventory=1 ordered_slots=1 atomic_failure=1 ui_unverified=1')
     print('XENO_SHOP_FIELD_NATIVE_PASS field=6 source_pc=0xb2 translation_errors=0 cases=7 original_merchant_routine=1 first_and_repeat_greetings=1 awaited_session=1 purchase_while_open=1 source_continuation_on_close=1 ui_unverified=1')
     print(f'XENO_SHOP_INTERFACE_ASSETS_PASS glyphs=385 textures={interface_images} independent_title_pixel_comparisons=6 shop_labels=3 max_polygons=18 installed_hashes=1 presentation_unverified=1')
@@ -786,6 +852,7 @@ def main():
     print(f'XENO_SHOP_SELL_LIST_NATIVE_PASS source_banks={len(sell_list_source)} native_cases={len(sell_list_cases)} ordered_slots=1 excluded_flags=1 zero_price_allowed=1 canonical_inventory_unchanged=1 equipped_sales_unverified=1')
     print(f'XENO_SHOP_SELL_INPUT_NATIVE_PASS source_handler_cases={len(sell_input_source)} source_checkout_cases={len(sell_checkout_source)} native_cases={len(sell_input_cases)} scroll=1 canonical_slot_mapping=1 pending_only=1 native_checkout=1 presentation_unverified=1')
     print(f'XENO_SHOP_SELL_CATEGORY_NATIVE_PASS source_sequences={len(category_source)} source_dispatches=4 native_cases={len(category_cases)} initial_items=1 inventory_bank_mapping=1 category_draw_stub=1 equipped_transfers_unverified=1')
+    print('XENO_SHOP_RESOURCE_LOADER_PASS original_loader=1 pointer_relocation=1 original_decompression=1 tables=6 full_container_decompression=1 weapon_member=1 accessory_member=2 declared_bytes=1 allocator_and_disc_io_stubs=1')
     print(f'XENO_SHOP_EQUIPMENT_SALE_NATIVE_PASS source_prices={equipment_prices} source_lists={equipment_lists} source_baskets={equipment_baskets} native_cases={len(equipment_cases)} canonical_bank_mapping=1 full_checkouts=2 equipped_items_unverified=1 presentation_unverified=1')
     print('XENO_SHOP_MAIN_DRAW_SOURCE_PASS selections=3 original_highlight=1 selected_orb_offset=13 cursor_tables=1 complete_font_call_sequence=1')
     print('XENO_SHOP_SELL_MENU_DRAW_SOURCE_PASS selections=4 selected_orb_offset=13 cursor_table_offset=3 original_font_call_sequence=1 original_cursor_submissions=1 unused_backdrop_not_submitted=1')
@@ -797,6 +864,7 @@ def main():
     print(f'XENO_SHOP_STORED_COUNT_PASS source_counts={stored_source} original_lookup_and_font=1 native_cases={len(details_cases)} canonical_inventory=1 empty_rows=1 refresh_after_purchase=1 source_geometry=1')
     print(f'XENO_SHOP_CONFIRMATION_INPUT_PASS source_sequences={len(confirmation_sequences)} native_cases={len(confirmation_cases)} initial_no=1 left_yes=1 right_no=1 cancel_without_commit=1 shared_transaction_graphs=1 presentation_unverified=1')
     print('XENO_SHOP_CONFIRMATION_LAYOUT_PASS pages=4 choices=2 original_font_and_layout=1 original_total_glyphs=1 original_half_size_cursor=1 animation_wait_stub=1 gpu_upload_stub=1')
+    print(f'XENO_SHOP_SELL_VIEW_PASS native_cases={len(sell_view_cases)} source_row_pixels={sell_row_pixels} source_headers={sell_header_checks} banks=3 scroll=1 canonical_pending_slots=1 original_row_routine=1 original_header_geometry=1')
 
 
 if __name__=='__main__':main()

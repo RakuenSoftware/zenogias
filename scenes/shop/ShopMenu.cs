@@ -18,7 +18,7 @@ public partial class ShopMenu : Node
         if (!IsInstanceValid(field) || sourceTick < 0) return Error.InvalidParameter;
         string page = shop.GetValueOrDefault("page", "").AsString();
         bool confirmationPage = page is "buy_confirm" or "buy_cancel" or "sell_confirm" or "sell_cancel";
-        if (page is not ("main" or "buy" or "sell") && !confirmationPage) return Error.Unavailable;
+        if (page is not ("main" or "buy" or "sell" or "sell_items") && !confirmationPage) return Error.Unavailable;
         int selection = 0;
         if (page is "main" or "sell")
         {
@@ -50,6 +50,17 @@ public partial class ShopMenu : Node
             using var cursors = menu["cursors"].AsGodotArray(); using var cursor = cursors[selection].AsGodotArray();
             layout.Add((menu["cursor_glyph"].AsInt32(), cursor[0].AsSingle(), cursor[1].AsSingle(), 2, 1));
         }
+        int rowSelection = 0;
+        if (page is "buy" or "sell_items")
+        {
+            var cursorValue = shop.GetValueOrDefault("cursor");
+            if (cursorValue.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(cursorValue.AsDouble()) || cursorValue.AsDouble() != Math.Truncate(cursorValue.AsDouble()) || cursorValue.AsDouble() < 0 || cursorValue.AsDouble() > 7) return Error.InvalidParameter;
+            rowSelection = cursorValue.AsInt32();
+            using var rows = _interface[page == "buy" ? "buy_rows" : "sell_rows"].AsGodotDictionary();
+            using var cursor = rows["cursor"].AsGodotDictionary(); using var cursorOrigin = cursor["origin"].AsGodotArray(); using var frames = cursor["glyphs"].AsGodotArray();
+            int frame = (int)(((long)sourceTick + (cursor["advance_before_draw"].AsBool() ? 1 : 0)) / cursor["frame_ticks"].AsInt32() % frames.Count);
+            layout.Add((frames[frame].AsInt32(), cursorOrigin[0].AsSingle(), cursorOrigin[1].AsSingle() + cursorValue.AsInt32() * rows["row_height"].AsSingle(), 2, 1));
+        }
         var raster = new List<(GDictionary Label, float X, float Y, Color Tint, string Blend)>();
         if (page == "buy")
         {
@@ -58,11 +69,6 @@ public partial class ShopMenu : Node
             if (stock.Count > 8 || basket.Count != stock.Count || available.Count != 8) return Error.InvalidParameter;
             using var rows = _interface["buy_rows"].AsGodotDictionary(); using var nameOrigin = rows["name_origin"].AsGodotArray(); using var priceOrigin = rows["price_origin"].AsGodotArray(); using var quantityX = rows["quantity_x"].AsGodotArray();
             using var names = _interface["names"].AsGodotDictionary(); using var prices = _interface["prices"].AsGodotDictionary();
-            var cursorValue = shop.GetValueOrDefault("cursor");
-            if (cursorValue.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(cursorValue.AsDouble()) || cursorValue.AsDouble() != Math.Truncate(cursorValue.AsDouble()) || cursorValue.AsDouble() < 0 || cursorValue.AsDouble() > 7) return Error.InvalidParameter;
-            using var cursor = rows["cursor"].AsGodotDictionary(); using var cursorOrigin = cursor["origin"].AsGodotArray(); using var frames = cursor["glyphs"].AsGodotArray();
-            int frame = (int)(((long)sourceTick + (cursor["advance_before_draw"].AsBool() ? 1 : 0)) / cursor["frame_ticks"].AsInt32() % frames.Count);
-            layout.Add((frames[frame].AsInt32(), cursorOrigin[0].AsSingle(), cursorOrigin[1].AsSingle() + cursorValue.AsInt32() * rows["row_height"].AsSingle(), 2, 1));
             for (int row = 0; row < stock.Count; row++)
             {
                 using var item = stock[row].AsGodotDictionary(); string id = item["item"].AsInt32().ToString();
@@ -82,7 +88,7 @@ public partial class ShopMenu : Node
                     layout.Add((pending % 10, quantityX[2].AsSingle(), quantityY, 1, 1));
                 }
             }
-            int selected = cursorValue.AsInt32();
+            int selected = rowSelection;
             if (selected < stock.Count)
             {
                 using var item = stock[selected].AsGodotDictionary(); using var descriptions = _interface["descriptions"].AsGodotDictionary(); using var position = rows["description_origin"].AsGodotArray();
@@ -95,6 +101,37 @@ public partial class ShopMenu : Node
             if (storedCount.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(storedCount.AsDouble()) || storedCount.AsDouble() != Math.Truncate(storedCount.AsDouble()) || storedCount.AsDouble() < 0 || storedCount.AsDouble() > 99) return Error.InvalidParameter;
             using var counts = _interface["counts"].AsGodotDictionary(); using var countOrigin = rows["stored_count_origin"].AsGodotArray();
             raster.Add((counts[storedCount.AsInt32().ToString()].AsGodotDictionary(), countOrigin[0].AsSingle(), countOrigin[1].AsSingle(), Colors.White, "mix"));
+        }
+        if (page == "sell_items")
+        {
+            if (shop.GetValueOrDefault("sell_view").VariantType != Variant.Type.Array) return Error.InvalidParameter;
+            using var view = shop["sell_view"].AsGodotArray(); if (view.Count > 8) return Error.InvalidParameter;
+            using var rows = _interface["sell_rows"].AsGodotDictionary(); using var names = _interface["names"].AsGodotDictionary(); using var counts = _interface["row_counts"].AsGodotDictionary();
+            using var nameOrigin = rows["name_origin"].AsGodotArray(); using var countOrigin = rows["count_origin"].AsGodotArray(); using var quantityX = rows["quantity_x"].AsGodotArray();
+            string selectedId = "0";
+            for (int row = 0; row < view.Count; row++)
+            {
+                using var item = view[row].AsGodotDictionary(); string id = item["item"].AsInt32().ToString(); if (row == rowSelection) selectedId = id;
+                foreach (string member in new[] { "remaining", "pending" })
+                {
+                    var value = item.GetValueOrDefault(member); if (value.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(value.AsDouble()) || value.AsDouble() != Math.Truncate(value.AsDouble()) || value.AsDouble() < 0 || value.AsDouble() > 99) return Error.InvalidParameter;
+                }
+                float y = row * rows["row_height"].AsSingle();
+                if (names.ContainsKey(id)) raster.Add((names[id].AsGodotDictionary(), nameOrigin[0].AsSingle(), nameOrigin[1].AsSingle() + y, Colors.White, "mix"));
+                raster.Add((counts[item["remaining"].AsInt32().ToString()].AsGodotDictionary(), countOrigin[0].AsSingle(), countOrigin[1].AsSingle() + y, Colors.White, "mix"));
+                int pending = item["pending"].AsInt32();
+                if (pending > 0)
+                {
+                    float quantityY = rows["quantity_y"].AsSingle() + y;
+                    layout.Add((rows["quantity_marker"].AsInt32(), quantityX[0].AsSingle(), quantityY, 1, 1));
+                    if (pending >= 10) layout.Add((pending / 10, quantityX[1].AsSingle(), quantityY, 1, 1));
+                    layout.Add((pending % 10, quantityX[2].AsSingle(), quantityY, 1, 1));
+                }
+            }
+            using var headerName = rows["header_name_origin"].AsGodotArray(); using var headerPrice = rows["header_price_origin"].AsGodotArray(); using var prices = _interface["sale_prices"].AsGodotDictionary();
+            if (names.ContainsKey(selectedId)) raster.Add((names[selectedId].AsGodotDictionary(), headerName[0].AsSingle(), headerName[1].AsSingle(), Colors.White, "mix"));
+            if (!prices.ContainsKey(selectedId)) return Error.FileMissingDependencies;
+            raster.Add((prices[selectedId].AsGodotDictionary(), headerPrice[0].AsSingle(), headerPrice[1].AsSingle(), Colors.White, "mix"));
         }
         if (confirmationPage)
         {
@@ -115,9 +152,9 @@ public partial class ShopMenu : Node
             }
         }
         var polygonsByLayer = new List<(GDictionary Quad, int Layer)>();
-        if (page == "buy" || confirmationPage)
+        if (page is "buy" or "sell_items" || confirmationPage)
         {
-            using var windows = _interface["windows"].AsGodotDictionary(); using var boxes = windows[confirmationPage ? "confirmation" : "buy"].AsGodotArray();
+            using var windows = _interface["windows"].AsGodotDictionary(); using var boxes = windows[confirmationPage ? "confirmation" : page].AsGodotArray();
             foreach (var value in boxes)
             {
                 using var box = value.AsGodotDictionary(); using var parts = box["quads"].AsGodotArray();
