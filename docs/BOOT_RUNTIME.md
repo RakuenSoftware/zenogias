@@ -1773,7 +1773,8 @@ The original sale confirmation at `801D0C18` is also executed with only sound
 substituted. Six baskets verify partial stacks, exhausted stacks, existing
 holes, the final bank slot, an empty basket and the 9,999,999G cap. Exhausting a stack clears its ID
 in place without compacting later slots. These sale checks establish source
-behavior. Equipped-item and other inventory-category sale paths remain unverified.
+behavior. Equipped-item sale paths remain unverified; unequipped equipment
+comparisons are described below.
 
 `shop.sale` now prepares an atomic category 2 basket in the native event runtime.
 Its 150 quantities follow canonical bank 0 slots, including holes. The compiler
@@ -1913,15 +1914,15 @@ Native checks preserve this behavior, and also cover mixed zero/priced items,
 complete two-item checkout across inventory holes, exhausted-stack reentry,
 other-bank preservation, malformed input and session restrictions. Source UI
 calls and checkout mutation are substituted in these routing probes; the real
-mutation routine is checked separately above. Sell-category selection,
-equipped/other-category sale rules and live shop presentation remain unfinished.
+mutation routine is checked separately above. Equipped-item sale rules and live
+shop presentation remain unfinished.
 
 `shop.sell_category_input` now implements native category navigation, wrapping,
 confirmation and cancellation, starting on Items (selection 3). Selecting Items
 uses the same list-construction nodes as `shop.sell_items`. Main-menu Sell resets
-this selection on every entry. Weapons, accessories and equipped-item selections
-route to their own page states; their lists and sale rules are not implemented
-yet, so these states do not establish playable equipment sales.
+this selection on every entry. Weapons and accessories use the same native
+list/editor presentation state with an explicit active inventory bank, as
+described below. Equipped-item selection still routes to an unfinished page.
 
 Nine source navigation sequences execute `801D1CA4` in a four-entry setup,
 substituting category drawing and submenu presentation. The source dispatcher
@@ -1932,8 +1933,34 @@ weapons, 1 bank 2 accessories, and 0 enters equipped-item selection. Native
 checks cover those routes, malformed input and session restrictions. A complete
 native path now goes from the main shop menu through Sell and Items selection
 to a two-row confirmed sale, preserving canonical slots across inventory holes.
-Live category construction, graphics and other-category transfers still need
+Live category construction, graphics and equipped-item transfers still need
 verification and implementation.
+
+Unequipped weapons and accessories now use the existing sale and list graphs
+specialized at install time for bank 1 (100 slots) and bank 2 (200 slots).
+They retain canonical encoded IDs and their bank's ordered slots. Menu resource
+file 2, members 4/5, supplies their sixteen-byte records: weapon prices use
+unsigned half of offset 4, accessories half of offset 2. The original list
+builder applies its `0x10` exclusion only to the consumable category, so the
+equipment lists retain nonempty defined records regardless of that item flag.
+Equipped character slots are outside these bank transactions.
+
+`shop.sell_weapons` / `shop.sell_accessories` prepare the corresponding views;
+`shop.sale_weapons` / `shop.sale_accessories` are their atomic basket APIs.
+The category selector builds those views directly. The common editor retains
+the active bank through confirmation and checkout, which then uses the matching
+compiled transaction nodes. No independent persistent equipment inventory or
+runtime opcode interpretation is introduced.
+
+The owned check compares 188 prices with the original price paths, twelve
+equipment lists with the original list builder and twelve basket commits with
+the real sale mutation routine (only sound substituted). Cases cover partial
+and exhausted stacks, ordered holes, the final slot, all defined IDs and the
+gold cap. Two complete native category-to-checkout paths preserve the other
+bank. Additional native checks cover overdrawn quantities, wrong-bank IDs,
+atomic refusal after an earlier valid row and malformed request lengths/types.
+These prove unequipped bank transfers, not character equipment/stat changes or
+the live shop interface.
 
 
 ### Native Item rule boundaries

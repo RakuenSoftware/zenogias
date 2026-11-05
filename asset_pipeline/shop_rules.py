@@ -1,5 +1,6 @@
 """Xeno-owned shop transactions compiled to native wol-engine event graphs."""
 import struct
+from copy import deepcopy
 from .rig_assets import RigAssetImporter
 from .text import messages
 from .xenogears_disc import XenogearsDisc,unpack
@@ -18,6 +19,11 @@ class ShopRulesCompiler:
         if len(self.stock)!=4 or len({row['item'] for row in self.stock})!=4:raise ValueError('Unverified Lahan stock record.')
         self.capacity=next(capacity for category,_,_,capacity in XenogearsDisc.INVENTORY_BANKS if category==0)
         self.sale_records={str(item):dict(price=struct.unpack_from('<H',items,item*16+2)[0]>>1,allowed=not bool(items[item*16+6]&0x10)) for item in range(1,min(256,len(items)//16))}
+        equipment=RigAssetImporter.parts(disc.file(disc.dirs[16]))
+        self.equipment_sale_records={}
+        for bank,member,price_offset in ((1,4,4),(2,5,2)):
+            records=unpack(equipment[member])
+            self.equipment_sale_records[bank]={str(bank*256+item):dict(price=struct.unpack_from('<H',records,item*16+price_offset)[0]>>1,allowed=True) for item in range(1,min(256,len(records)//16))}
 
     def compile(self):
         own=['shop'];draft=own+['draft_inventory'];slots=own+['draft_slots'];cost=own+['cost'];quantities=own+['quantities']
@@ -137,4 +143,43 @@ class ShopRulesCompiler:
             category_edges.append(dict(automatic=True,when={'all':[dict(scope='facts',path=['button'],value=4),dict(path=own+['sell_category'],value=selection)]},effects=[dict(op='set',path=own+['page'],value=page)],end='complete'))
         category_edges.append(dict(automatic=True,effects=[dict(op='set',path=own+['page'],value='main')],end='complete'))
         category=dict(id='shop.sell_category_input',start_action='shop.sell_category_input',repeatable=True,journal_transitions=False,entry='input',nodes={**sell_list_nodes,'input':dict(transitions=category_edges)},on_end=sell_list['on_end'])
-        return dict(catalog=[flow,sale,main,buy,decide,availability,sell_list,sell_input,sell_decide,category],configuration=dict(transition_budget=2048,journal_lifecycle=False),actions={'shop.purchase':dict(when={'all':conditions}),'shop.sale':dict(when={'all':sale_conditions}),'shop.main_input':dict(when={'all':main_conditions}),'shop.buy_input':dict(when={'all':buy_conditions}),'shop.buy_decide':dict(when={'all':decide_conditions}),'shop.sell_items':dict(when={'all':sell_list_conditions}),'shop.sell_input':dict(when={'all':sell_input_conditions}),'shop.sell_decide':dict(when={'all':sell_decide_conditions}),'shop.sell_category_input':dict(when={'all':category_conditions})},world=dict(shop=dict(open=False,merchant=self.merchant,busy=False,page='main',selection=2,close_requested=False,sell_category=3,cursor=0,scroll=0,sell_count=0,sell_entries=[],sell_entry={},sell_basket=[0]*self.capacity,sell_cost=0,basket=[0]*len(self.stock),basket_cost=0,editing=False,remaining_gold=0,buy_available=[0]*8,availability_gold=-1,availability_cost=-1,result='',cost=0,sale_total=0,quantities=[],draft_inventory={},draft_slots=[],stock=self.stock,sale_records=self.sale_records,capacity=self.capacity)),source=dict(merchant=self.merchant,stock_directory=16,stock_file=1,stock_member=6,record_stride=92))
+        sell_list['enter'].append(dict(op='set',path=own+['active_sale_bank'],value=0))
+        equipment_catalog=[];equipment_actions={};equipment_world={}
+        for bank,capacity,kind in ((1,100,'weapons'),(2,200,'accessories')):
+            record_path=own+[f'sale_records_{bank}'];equipment_world[f'sale_records_{bank}']=self.equipment_sale_records[bank]
+            bank_sale=deepcopy(sale);bank_sale['id']=bank_sale['start_action']='shop.sale_'+kind
+            bank_sale['enter'][-1]['value_path']=['inventory_slots',str(bank)]
+            bank_sale['nodes']['read']['transitions'][0]['when']['value']=capacity
+            bank_sale['nodes']['item']['transitions'][1]['effects'][0]['value_path']=record_path
+            bank_sale['nodes']['commit']['transitions'][0]['effects'][1]['path']=['inventory_slots',str(bank)]
+            bank_conditions=deepcopy(sale_conditions[:3])+[dict(scope='facts',path=['quantities',str(capacity)],op='exists',value=False)]
+            bank_conditions += [dict(scope='facts',path=['quantities',str(index)],op='in',value=list(range(100))) for index in range(capacity)]
+            bank_conditions.append({'any':[dict(scope='facts',path=['quantities',str(index)],op='gt',value=0) for index in range(capacity)]})
+            equipment_actions[bank_sale['id']]=dict(when={'all':bank_conditions});equipment_catalog.append(bank_sale)
+            bank_list=deepcopy(sell_list);bank_list['id']=bank_list['start_action']='shop.sell_'+kind
+            for effect in bank_list['enter']:
+                if effect['path']==own+['sell_basket']:effect['value']=[0]*capacity
+                elif effect['path']==own+['active_sale_bank']:effect['value']=bank
+            bank_list['nodes']['read']['transitions'][0]['when']['value']=capacity
+            bank_list['nodes']['read']['transitions'][1]['effects'][0]['value_path']=['inventory_slots',str(bank)]
+            bank_list['nodes']['item']['transitions'][1]['effects'][1]['value_path']=record_path
+            bank_list['nodes']['eligible']['transitions'][0]['effects'][2]['maximum_count']=capacity
+            equipment_actions[bank_list['id']]=dict(when={'all':deepcopy(sell_list_conditions)});equipment_catalog.append(bank_list)
+            entry=category_edges[7 if bank==1 else 6];entry.pop('end');entry.update(effects=bank_list['enter'],to=kind+'.read')
+            for name,node in bank_list['nodes'].items():
+                node=deepcopy(node)
+                for edge in node['transitions']:
+                    if 'to' in edge:edge['to']=kind+'.'+edge['to']
+                category['nodes'][kind+'.'+name]=node
+            bank_checkout=[]
+            for effect in bank_sale['enter']:
+                effect=deepcopy(effect)
+                if effect.get('scope')=='facts' and effect.get('value_path')==['quantities']:effect.pop('scope');effect['value_path']=own+['sell_basket']
+                bank_checkout.append(effect)
+            sell_decision_nodes['answer']['transitions'].insert(-1,dict(automatic=True,when=dict(path=own+['active_sale_bank'],value=bank),effects=bank_checkout,to=kind+'.read'))
+            for name,node in bank_sale['nodes'].items():
+                node=deepcopy(sell_decision_nodes[name] if name in ('ok','unavailable','unsellable') else node)
+                for edge in node['transitions']:
+                    if 'to' in edge:edge['to']=kind+'.'+edge['to']
+                sell_decision_nodes[kind+'.'+name]=node
+        return dict(catalog=[flow,sale,main,buy,decide,availability,sell_list,sell_input,sell_decide,category]+equipment_catalog,configuration=dict(transition_budget=2048,journal_lifecycle=False),actions={'shop.purchase':dict(when={'all':conditions}),'shop.sale':dict(when={'all':sale_conditions}),'shop.main_input':dict(when={'all':main_conditions}),'shop.buy_input':dict(when={'all':buy_conditions}),'shop.buy_decide':dict(when={'all':decide_conditions}),'shop.sell_items':dict(when={'all':sell_list_conditions}),'shop.sell_input':dict(when={'all':sell_input_conditions}),'shop.sell_decide':dict(when={'all':sell_decide_conditions}),'shop.sell_category_input':dict(when={'all':category_conditions}),**equipment_actions},world=dict(shop=dict(open=False,merchant=self.merchant,busy=False,page='main',selection=2,close_requested=False,sell_category=3,active_sale_bank=0,cursor=0,scroll=0,sell_count=0,sell_entries=[],sell_entry={},sell_basket=[0]*self.capacity,sell_cost=0,basket=[0]*len(self.stock),basket_cost=0,editing=False,remaining_gold=0,buy_available=[0]*8,availability_gold=-1,availability_cost=-1,result='',cost=0,sale_total=0,quantities=[],draft_inventory={},draft_slots=[],stock=self.stock,sale_records=self.sale_records,capacity=self.capacity,**equipment_world)),source=dict(merchant=self.merchant,stock_directory=16,stock_file=1,stock_member=6,record_stride=92))
