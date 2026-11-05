@@ -85,7 +85,8 @@ class FieldAssetImporter:
             # Room 20 also contains later-disc scenes under entry IDs 2/3.
             # This route reaches its normal upstairs entrances 0/1; retain the
             # source graph without importing those unrelated late-game movies.
-            assets.update(BattleAssetImporter(disc,15,0).install(destination,audio_cache=audio_cache,encounters=range(6)))
+            mountain_battles=BattleAssetImporter(disc,15,0)
+            assets.update(mountain_battles.install(destination,audio_cache=audio_cache,encounters=tuple(index for index,weight in enumerate(mountain_battles.encounter_weights) if weight)))
             cinematic=json.loads((destination/assets['battle.2.1.cinematic']['file']).read_text())
             requests.update(tuple(request) for request in cinematic['audio_requests'])
             assets.update(AudioAssetImporter.install(disc,destination,requests,cache=audio_cache))

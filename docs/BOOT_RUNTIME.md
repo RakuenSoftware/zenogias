@@ -713,8 +713,8 @@ The action host acknowledges `battle.cycle.turn_requested` by setting
 `turn_completed` after its movement, attacks, reactions and end-turn contexts
 finish. Until then, source timers remain stopped. A finished cycle publishes
 `victory` or `defeat`; it does not award rewards or resume the campaign itself.
-Normal encounters remain gated until their player controls and action host are
-connected. The test below supplies explicit fixture-only playback completion:
+The isolated turn-cycle test below supplies explicit fixture-only playback
+completion. It does not exercise the installed campaign encounter handoff:
 
 ```sh
 .venv/bin/python tests/validate_battle_turn_cycle.py /path/to/disc1.bin
@@ -2420,3 +2420,37 @@ half (for example `XENO_DISPLAY_DRIVER=x11`). A native Wayland run completed
 its gameplay and field-return assertions but hung joining Godot's Wayland
 thread during final shutdown; its live-process dump remains local. This exit
 failure is distinct from battle source timing and remains unresolved.
+
+Mountain Path random encounters now use the original field encounter table.
+There are eight active formation slots, not six: the sixteen weight bytes at
+unpacked encounter offset 0x200 are `1,4,1,1,4,8,8,6,0,0,0,0,0,0,0,0`.
+Installation derives active slots from these bytes. Each descriptor supplies
+formation data to the shared converted battle library; it is not a separately
+authored fight. The four-enemy slot 7 has passed ordinary native turns,
+player/enemy actions, deaths, victory and rewards with Fei and Citan.
+
+`FieldEventCompiler.encounter_rules` translates the retail timer initialization
+(0x8008e718) and encounter check (0x80079288) into native WoL flows. The player
+update waits for those flows before its next source instruction, preserving
+campaign RNG order. Unsigned halfword timers, unique draws, rollover order,
+strict weighted selection and zero-roll misses match execution of the owned
+retail routines. OP14 enables encounters and OP15 disables them; the names in
+Noah must not be used to infer the opposite. Field changes wait while the
+battle handoff is pending. The host publishes current buttons, controlled actor
+and dialogue state as facts alongside the field's position snapshot; it does
+not run an encounter timer or a Xenogears opcode interpreter.
+
+```sh
+.venv/bin/python tests/validate_field_encounters.py /path/to/disc1.bin
+.venv/bin/python tests/validate_natural_encounter.py --installation=/path/to/installation --library=/path/to/installed/battle-library
+```
+
+The retail comparison currently covers 393 cases. The natural encounter check
+walks from the south entrance, verifies standing still preserves the timer,
+enters a four-enemy formation, uses the native Escape menu and verifies the
+retained field, source receipt, position, timer and canonical party records.
+Both synchronous and background event execution passed. Separate save-point
+checks passed at Mountain Path and the Lahan tutorial room with the encounter
+service installed. These are bounded checks: the complete route, every combat
+command, music transitions and real-time performance are not thereby verified.
+Combat startup and allocation costs still need substantial improvement.

@@ -11,6 +11,44 @@ from .xenogears_disc import XenogearsDisc,unpack
 
 
 class FieldEventCompiler:
+    @classmethod
+    def encounter_rules(cls,weights,actor_count=256):
+        """Translate retail 8008e718/80079288 into ordinary native flows.
+
+        Timers are unsigned halfwords. Initialization rejects duplicate draws;
+        rollover refills before decrementing timers. A weighted roll of zero
+        deliberately consumes the due timer without starting a battle.
+        """
+        weights=tuple(weights)
+        if len(weights)!=16 or any(not isinstance(value,int) or not 0<=value<=255 for value in weights):raise ValueError('Invalid original encounter weights.')
+        if not isinstance(actor_count,int) or not 1<=actor_count<=256:raise ValueError('Invalid field encounter actor count.')
+        own=['encounters'];index=own+['index'];timer=own+['candidate'];timers=own+['timers']
+        init={
+            'begin':dict(transitions=[dict(automatic=True,when=dict(path=own+['count'],value=0),effects=[dict(op='set',path=own+['period'],value=0)],end='complete'),dict(automatic=True,effects=[dict(op='set',path=timers,value=[65535]*32),dict(op='set',path=index,value=0)],to='generate')]),
+            'generate':dict(transitions=[dict(automatic=True,when=dict(path=index,op='gte',value_path=own+['count']),effects=[dict(op='set',path=index,value=0)],to='increment'),dict(automatic=True,effects=[dict(op='random',path=timer,seed_path=['random_seed'],maximum=32767),dict(op='copy',path=own+['span'],value_path=own+['period'],offset=1),dict(op='math',path=timer,operator='mul',value_path=own+['span'],bits=32,signed=True),dict(op='math',path=timer,operator='shift_right',value=15,bits=32,signed=True),dict(op='math',path=timer,operator='bit_and',value=65535,bits=32,signed=False),dict(op='array_find',path=own+['found'],value_path=timers,needle_path=timer)],to='unique')]),
+            'unique':dict(transitions=[dict(automatic=True,when=dict(path=own+['found'],op='gte',value=0),to='generate'),dict(automatic=True,effects=[dict(op='array_set',path=timers,index_path=index,value_path=timer),dict(op='add',path=index,value=1)],to='generate')]),
+            'increment':dict(transitions=[dict(automatic=True,when=dict(path=index,op='gte',value_path=own+['count']),end='complete'),dict(automatic=True,effects=[dict(op='copy',path=timer,value_path=timers,index_path=index),dict(op='math',path=timer,operator='add',value=1,bits=16,signed=False),dict(op='array_set',path=timers,index_path=index,value_path=timer),dict(op='add',path=index,value=1)],to='increment')]),
+        }
+        gates={'all':[dict(path=['encounters_enabled'],value=True),dict(path=own+['period'],op='gt',value=0),dict(path=own+['controlled_actor'],value='1'),dict(path=own+['buttons'],op='mask',value=0xf000),{'not':{'any':[dict(path=own+['dialogues',str(actor)],value=True) for actor in range(actor_count)]}}]}
+        check={
+            'gate':dict(transitions=[dict(automatic=True,when=gates,effects=[dict(op='add',path=own+['countdown'],value=-1)],to='rollover'),dict(automatic=True,end='complete')]),
+            'rollover':dict(transitions=[dict(automatic=True,when=dict(path=own+['countdown'],value=0),effects=[dict(op='set',path=own+['reset_requested'],value=True)],to='refilled'),dict(automatic=True,effects=[dict(op='set',path=index,value=0)],to='expire')]),
+            'refilled':dict(transitions=[dict(automatic=True,when=dict(path=own+['reset_requested'],value=False),effects=[dict(op='set',path=index,value=0)],to='expire')]),
+            'expire':dict(transitions=[dict(automatic=True,when=dict(path=index,op='gte',value_path=own+['count']),effects=[dict(op='array_find',path=own+['found'],value_path=timers,value=0)],to='due'),dict(automatic=True,effects=[dict(op='copy',path=timer,value_path=timers,index_path=index)],to='decrement')]),
+            'decrement':dict(transitions=[dict(automatic=True,when=dict(path=timer,value=65535),effects=[dict(op='add',path=index,value=1)],to='expire'),dict(automatic=True,effects=[dict(op='math',path=timer,operator='sub',value=1,bits=16,signed=False),dict(op='array_set',path=timers,index_path=index,value_path=timer),dict(op='add',path=index,value=1)],to='expire')]),
+            'due':dict(transitions=[dict(automatic=True,when=dict(path=own+['found'],op='lt',value=0),end='complete'),dict(automatic=True,effects=[dict(op='array_set',path=timers,index_path=own+['found'],value=65535),dict(op='random',path=own+['roll'],seed_path=['random_seed'],maximum=sum(weights))],to='select')]),
+            'select':dict(transitions=[]),
+            'battle':dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=['battle_transition','pending'],value=True)],commands=[dict(type='battle.play',args=dict(resume=True),args_from=dict(asset=own+['selected']),**{'await':True})],to='returned')]),
+            'returned':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending','field.encounters.check']),effects=[dict(op='set',path=['battle_transition','pending'],value=False)],end='complete')]),
+        }
+        for slot in range(15,-1,-1):
+            if weights[slot]:check['select']['transitions'].append(dict(automatic=True,when=dict(path=own+['roll'],op='gt',value=sum(weights[:slot])),effects=[dict(op='set',path=own+['selected'],value=slot)],to='battle'))
+        check['select']['transitions'].append(dict(automatic=True,end='complete'))
+        return dict(catalog=[
+            dict(id='field.encounters.initialize',auto_start=True,repeatable=True,journal_transitions=False,when=dict(path=own+['reset_requested'],value=True),entry='begin',enter=[dict(op='copy',path=own+['countdown'],value_path=own+['period'])],on_end=[dict(op='set',path=own+['reset_requested'],value=False)],nodes=init),
+            dict(id='field.encounters.check',auto_start=True,repeatable=True,journal_transitions=False,when=dict(path=own+['requested'],op='gt',value_path=own+['completed']),entry='gate',enter=[dict(op='copy',path=own+['running'],value_path=own+['requested'])],on_end=[dict(op='copy',path=own+['completed'],value_path=own+['running'])],nodes=check),
+        ],actions={'field.encounter_input':dict(effects=[dict(op='copy',path=own+[name],scope='facts',value_path=[name]) for name in ('buttons','controlled_actor','dialogues')])},world=dict(period=0,count=0,reset_requested=False,countdown=0,timers=[65535]*32,index=0,candidate=0,span=0,found=-1,roll=0,selected=-1,requested=0,running=0,completed=0,buttons=0,controlled_actor='',dialogues={}))
+
     def __init__(self, script, field=490, actor=0, slot=0, dialogs=None, initial_progress=None, party=None, triggers=None):
         self.source = script
         self.field = field
@@ -447,7 +485,9 @@ class FieldEventCompiler:
                 wait = True
             elif op in (0x14,0x15):
                 length = 1
-                set_value(['encounters_enabled'],op == 0x15)
+                # Retail 80093c48 clears fieldRandomBattleVar (enabled);
+                # 80093c6c sets -1. Noah's name for OP14 is misleading.
+                set_value(['encounters_enabled'],op == 0x14)
             elif op == 0xb5:
                 length = 5
                 # OP_B5Sub uses the same +4 eye/target basis as OP_A0.
@@ -619,6 +659,7 @@ class FieldEventCompiler:
                 command('actor.scale',dict(actor=str(self.actor),value=immediate(2)/4096))
             elif op == 0xfe and ex == 0x53:
                 length = 2
+                set_value(['encounters_enabled'],True)
                 command('control.enabled',dict(enabled=True))
             elif op == 0xfe and ex == 0x4a:
                 length = 4
@@ -963,6 +1004,7 @@ class FieldEventCompiler:
                 elif ex == 0x0e:
                     command('music.fade', dict(volume=immediate(2) / 127, ticks=immediate(4)))
                 elif ex == 0x54:
+                    set_value(['encounters_enabled'],False)
                     command('control.enabled', dict(enabled=False))
                 else:
                     command('camera.bounds_padding', dict(x=immediate(2), z=immediate(4)))
@@ -1404,7 +1446,32 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     if any(command['type']=='shop.open' for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])):
         from .shop_rules import ShopRulesCompiler
         shop=ShopRulesCompiler(disc).compile();catalog+=shop['catalog'];actions.update(shop['actions']);shop_world=shop['world']
+    encounters=dict(period=0,count=0,reset_requested=False)
+    if any(effect.get('path')==['encounters','period'] for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[])):
+        encounter_data=unpack(bundle[struct.unpack_from('<I',bundle,0x148)[0]:])
+        package=FieldEventCompiler.encounter_rules(encounter_data[0x200:0x210],actor_count)
+        encounters=package['world'];actions.update(package['actions'])
+        actions['field.tick']['effects']+=package['actions']['field.encounter_input']['effects']
+        for flow in catalog:
+            for name,node in list(flow['nodes'].items()):
+                for ordinal,edge in enumerate(node['transitions']):
+                    commands=edge.get('commands',[])
+                    if any(command['type']=='field.change' for command in commands):
+                        edge['when']={'all':[edge.get('when',{}),dict(path=['battle_transition','pending'],value=False)]}
+                    for command in commands:
+                        if command['type'] in ('dialogue.open','dialogue.close'):edge.setdefault('effects',[]).append(dict(op='set',path=['encounters','dialogues',command['args']['actor']],value=command['type']=='dialogue.open'))
+                    if not any(command['type']=='actor.update' and command['args']['actor']=='1' for command in commands):continue
+                    # The two native service flows lead the catalog, so they
+                    # finish synchronously at the original player-update call
+                    # before another actor can consume the campaign RNG.
+                    waiting=name+f'.encounter.{ordinal}'
+                    continuation=dict(automatic=True,when=dict(path=['encounters','completed'],value_path=['encounters','requested']))
+                    if 'end' in edge:continuation['end']=edge.pop('end')
+                    else:continuation['to']=edge['to']
+                    edge.setdefault('effects',[]).append(dict(op='add',path=['encounters','requested'],value=1));edge['to']=waiting
+                    flow['nodes'][waiting]=dict(transitions=[continuation])
+        catalog=package['catalog']+catalog
     return dict(schema=1,presentation_hz=30,catalog=catalog,actions=actions,interactions=interactions,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
-                world=dict(checkpoint=checkpoint,battle_transition=dict(pending=False),initialized_count=0,first_tick=False,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=dict(period=0,count=0,reset_requested=False),vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, inventory_slots=initial['inventory_slots'], gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,party_destinations={str(i):dict(x=0,z=0,angle=255) for i in range(3)},
+                world=dict(checkpoint=checkpoint,battle_transition=dict(pending=False),initialized_count=0,first_tick=False,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=encounters,encounters_enabled=True,vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, inventory_slots=initial['inventory_slots'], gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,party_destinations={str(i):dict(x=0,z=0,angle=255) for i in range(3)},
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0,accumulated=0),**shop_world),
                 source=dict(field=field, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest()), errors=errors)

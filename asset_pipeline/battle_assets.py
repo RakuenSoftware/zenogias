@@ -431,8 +431,8 @@ class BattleAssetImporter(RigAssetImporter):
             from .audio_assets import AudioAssetImporter
             library=(0,2)
             selected=(self.battle,) if encounters is None else tuple(encounters)
-            if not selected or len(set(selected))!=len(selected) or any(isinstance(battle,bool) or not isinstance(battle,int) or battle not in range(6) for battle in selected):
-                raise ValueError('Only the six original mountain encounters are verified.')
+            if len(self.encounter_weights)!=16 or not selected or len(set(selected))!=len(selected) or any(isinstance(battle,bool) or not isinstance(battle,int) or battle not in range(16) or not self.encounter_weights[battle] for battle in selected):
+                raise ValueError('Only active original mountain formations can be installed.')
             destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
             namespace=f'normal-{self.field}';installed={};shared_definitions={};shared_records={}
             if audio_cache is None:audio_cache={}
@@ -643,6 +643,7 @@ class BattleAssetImporter(RigAssetImporter):
         from .xenogears_disc import unpack
         encounters = unpack(bundle[struct.unpack_from('<I',bundle,0x148)[0]:])
         if not 0<=battle<16 or len(encounters)<512:raise ValueError('Invalid battle configuration.')
+        self.encounter_weights=tuple(encounters[0x200:0x210])
         self.configuration = encounters[battle*32:(battle+1)*32]
         self.arena = self.configuration[2]
         self.raw_model = disc.file(disc.dirs[15]+4+self.arena*2)

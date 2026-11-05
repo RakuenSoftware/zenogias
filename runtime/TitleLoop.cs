@@ -242,6 +242,7 @@ public partial class TitleLoop : Node
         else
         {
             if (SceneTickAccumulator < 1 - .000001) return; SceneTickAccumulator -= 1; fieldStarted = metrics.Count > 0 ? (long)Time.GetTicksUsec() : 0; var operations = new GArray();
+            int buttons = (Input.IsActionPressed("ui_accept") ? 0x20 : 0) | (Input.IsActionPressed("ui_cancel") ? 0x40 : 0) | (Input.IsActionPressed("field_jump") ? 0x80 : 0) | (BattleRequest.Count > 0 && Input.IsActionPressed("battle_medium") ? 0x10 : 0) | (Input.IsActionPressed("ui_up") ? 0x1000 : 0) | (Input.IsActionPressed("ui_right") ? 0x2000 : 0) | (Input.IsActionPressed("ui_down") ? 0x4000 : 0) | (Input.IsActionPressed("ui_left") ? 0x8000 : 0);
             if (IsInstanceValid(FieldView))
             {
                 Audio.AdvancePresentation(); if (PresentationPrepared) PresentationPrepared = false; else FieldView!.Field.AdvancePresentation(); FieldView!.Visible = true;
@@ -274,12 +275,17 @@ public partial class TitleLoop : Node
                     }
                     tickFacts["frame_extents"] = extents; tickFacts["frame_heights"] = heights; tickFacts["frame_scales"] = scales;
                 }
+                if (runtime.Actions.ContainsKey("field.encounter_input"))
+                {
+                    var dialogues = new GDictionary(); foreach (string actor in FieldView.Field.Dialogues.Keys) dialogues[actor] = true;
+                    tickFacts["buttons"] = buttons; tickFacts["controlled_actor"] = FieldView.Field.PlayerId; tickFacts["dialogues"] = dialogues;
+                }
                 operations.Add(new GDictionary { ["action"] = BattleRequest.Count == 0 ? "field.tick" : "battle.tick", ["facts"] = tickFacts });
             }
             using var inputWorldValue = State["world"]; using var world = inputWorldValue.AsGodotDictionary(); int previous = world["input"].AsGodotDictionary()["buttons"].AsInt32();
             foreach (int edge in FieldInputEdges) { if (edge != previous) operations.Add(new GDictionary { ["action"] = "input.buttons", ["facts"] = new GDictionary { ["buttons"] = edge } }); previous = edge; }
             FieldInputEdges.Clear();
-            int buttons = (Input.IsActionPressed("ui_accept") ? 0x20 : 0) | (Input.IsActionPressed("ui_cancel") ? 0x40 : 0) | (Input.IsActionPressed("field_jump") ? 0x80 : 0) | (BattleRequest.Count > 0 && Input.IsActionPressed("battle_medium") ? 0x10 : 0) | (Input.IsActionPressed("ui_up") ? 0x1000 : 0) | (Input.IsActionPressed("ui_right") ? 0x2000 : 0) | (Input.IsActionPressed("ui_down") ? 0x4000 : 0) | (Input.IsActionPressed("ui_left") ? 0x8000 : 0); if (previous != buttons) operations.Add(new GDictionary { ["action"] = "input.buttons", ["facts"] = new GDictionary { ["buttons"] = buttons } });
+            if (previous != buttons) operations.Add(new GDictionary { ["action"] = "input.buttons", ["facts"] = new GDictionary { ["buttons"] = buttons } });
             foreach (var pair in FieldInteractions)
             {
                 var interaction = pair.Value.AsGodotDictionary(); var request = world.GetValueOrDefault("requests", new GDictionary()).AsGodotDictionary().GetValueOrDefault(pair.Key, new GDictionary()).AsGodotDictionary();

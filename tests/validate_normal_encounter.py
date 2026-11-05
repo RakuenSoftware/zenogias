@@ -44,10 +44,12 @@ def main():
     if args.escape and args.defeat:parser.error('Choose either Escape or defeat for one encounter.')
     with tempfile.TemporaryDirectory(prefix='xeno-normal-encounter-') as temporary,XenogearsDisc(args.disc) as disc:
         folder=args.output or Path(temporary);rosters=((0,),(2,),(0,2),(2,0)) if args.party=='all' else (tuple(map(int,args.party.split(','))),);party=rosters[0];start=time.monotonic()
+        importer=BattleAssetImporter(disc,15,args.battle)
+        active=tuple(index for index,weight in enumerate(importer.encounter_weights) if weight)
         if args.reuse:
             assert args.output and (folder/'fixture.json').is_file(),'--reuse needs an installed --output folder.'
             assets=json.loads((folder/'fixture.json').read_text())['assets']
-        else:assets=BattleAssetImporter(disc,15,args.battle).install(folder,encounters=range(6) if args.install_family else None)
+        else:assets=importer.install(folder,encounters=active if args.install_family else None)
         for record in assets.values():
             path=folder/record['file']
             assert path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest()==record['sha256'],path
@@ -55,14 +57,14 @@ def main():
         for reference in program.get('catalog_assets',[]):program['catalog'].append(json.loads((folder/assets[reference]['file']).read_text()))
         if args.install_family:
             references=[]
-            for encounter in range(6):
+            for encounter in active:
                 descriptor=json.loads((folder/assets[f'battle.15.{encounter}.cinematic']['file']).read_text())
                 assert descriptor['catalog']==[] and descriptor['catalog_assets'],'Formation embeds its own combat catalog.'
                 assert all(reference in assets for reference in descriptor['catalog_assets'])
                 references.extend(descriptor['catalog_assets'])
             assert len(set(references))<len(references),'Formation conversion did not share native definitions.'
-            assert not any(f'normal-15-{encounter}' in key for key in assets for encounter in range(6)),'Formation-local asset banks survived installation.'
-            print(f'XENO_SHARED_BATTLE_LIBRARY_PASS formations=6 referenced_flows={len(references)} unique_flows={len(set(references))} shared_sprite_banks=1',flush=True)
+            assert not any(f'normal-15-{encounter}' in key for key in assets for encounter in active),'Formation-local asset banks survived installation.'
+            print(f'XENO_SHARED_BATTLE_LIBRARY_PASS formations={len(active)} referenced_flows={len(references)} unique_flows={len(set(references))} shared_sprite_banks=1',flush=True)
         assert program['source']['normal_encounter'] and program['source']['character_library']==[0,2]
         assert program['world']['battle']['controls']['enabled'] and program['world']['battle']['controls']['menu_enabled']
         assert program['actions']['battle.enter']['effects'][0]['op']=='bind_roster'

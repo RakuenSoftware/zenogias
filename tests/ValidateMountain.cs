@@ -123,10 +123,38 @@ public partial class ValidateMountain : Node
                     for (var at = finish; at != first; routeCount++) { var edge = parents[at]; points.Insert(0, (edge.Point, edge.Jump)); at = edge.Previous; }
                     points.Add((destination["position"].AsVector3(), false));
                     GD.Print($"MOUNTAIN_ASCENT_ROUTE start={field.Actors[field.PlayerId].Position} segments={routeCount} target={destination["position"]}");
-                    bool reached = false; int jumps = 0, stationary = 0; Vector3 last = field.Actors[field.PlayerId].Position;
+                    bool reached = false, inEncounter = false; int jumps = 0, stationary = 0, encounters = 0; long pendingInput = 0; Vector3 last = field.Actors[field.PlayerId].Position;
                     for (int tick = 0; tick < 18000; tick++)
                     {
                         foreach (string action in new[] { "ui_left", "ui_right", "ui_up", "ui_down", "field_jump" }) Input.ActionRelease(action);
+                        if (loop.BattleRequest.Count > 0)
+                        {
+                            if (!inEncounter) { inEncounter = true; pendingInput = 0; encounters++; GD.Print($"XENO_MOUNTAIN_RANDOM_ENCOUNTER formation={loop.BattleRequest["asset"]}"); }
+                            if (IsInstanceValid(loop.FieldView)) loop.FieldView!.Field.SetPhysicsProcess(false);
+                            if (!loop.Paused && loop.State["world"].AsGodotDictionary().TryGetValue("battle", out var value))
+                            {
+                                using var battle = value.AsGodotDictionary(); using var controls = battle["controls"].AsGodotDictionary();
+                                if (battle["phase"].AsString() == "player" && controls["ready"].AsBool() && controls["seen"].AsInt64() >= pendingInput && loop.FieldInputEdges.Count == 0 && controls["menu"].AsInt32() is 1 or 3 or 9)
+                                {
+                                    pendingInput = loop.State["world"].AsGodotDictionary()["input"].AsGodotDictionary()["serial"].AsInt64() + 2;
+                                    Key key = controls["menu"].AsInt32() == 9 ? Key.Enter : Key.Left;
+                                    using var input = new InputEventKey { Keycode = key, PhysicalKeycode = key, Pressed = true }; loop._Input(input); input.Pressed = false; loop._Input(input); loop.PresentCommands();
+                                }
+                            }
+                            loop._PhysicsProcess(1d / 60); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                            if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                            continue;
+                        }
+                        // FinishBattle restores the retained references before
+                        // SceneManager has reattached their nodes. Match the
+                        // game loop's pause barrier before driving movement.
+                        if (loop.Paused || !IsInstanceValid(loop.FieldView) || !loop.FieldView!.IsInsideTree())
+                        {
+                            loop._PhysicsProcess(1d / 30);
+                            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                            continue;
+                        }
+                        if (inEncounter) { inEncounter = false; stationary = 0; last = field.Actors[field.PlayerId].Position; }
                         if (IsInstanceValid(loop.FieldView))
                         {
                             var current = loop.FieldView!.Field; current.SetPhysicsProcess(false); current.AdvanceDialogue();
@@ -150,6 +178,7 @@ public partial class ValidateMountain : Node
                     }
                     foreach (string action in new[] { "ui_left", "ui_right", "ui_up", "ui_down", "field_jump" }) Input.ActionRelease(action);
                     if (!reached) throw new InvalidOperationException($"Mountain ascent did not reach Citan: field={loop.FieldId} position={last} remaining={points.Count}.");
+                    GD.Print($"XENO_MOUNTAIN_ENCOUNTER_TRAVERSAL_PASS natural_encounters={encounters} keyboard_escape=1 retained_path=1");
                     if (descent)
                     {
                         bool returned = false;

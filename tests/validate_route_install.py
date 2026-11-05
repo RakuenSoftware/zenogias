@@ -26,13 +26,18 @@ def main():
     output=args.output.resolve();output.mkdir(parents=True,exist_ok=True)
     converted=args.converted_assets.resolve() if args.converted_assets else output/'conversion'
     with XenogearsDisc(args.disc) as disc:
+        from asset_pipeline.xenogears_disc import unpack
+        import struct
+        mountain=disc.field(15);encounter_data=unpack(mountain[struct.unpack_from('<I',mountain,0x148)[0]:])
+        active=tuple(index for index,weight in enumerate(encounter_data[0x200:0x210]) if weight)
+        assert active==tuple(range(8)),('Original mountain formation table changed',active)
         if args.converted_assets:assets=json.loads((converted/'assets.json').read_text())
         else:
             assets=FieldAssetImporter.install_intro(disc,converted)
             (converted/'assets.json').write_text(json.dumps(assets))
         required={f'field.{field}' for field in (1,5,6,7,8,9,10,11,12,13,15,16,17,18,19,20,21,1024)}
         required.update(f'field.{field}.events' for field in (1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,1024))
-        required.update(f'battle.15.{encounter}{suffix}' for encounter in range(6) for suffix in ('','.cinematic'))
+        required.update(f'battle.15.{encounter}{suffix}' for encounter in active for suffix in ('','.cinematic'))
         required.update(('rig.8','rig.8.definition'))
         assert required<=assets.keys(),sorted(required-assets.keys())
         for resource,animation in ((0,12),(8,7)):
@@ -65,7 +70,7 @@ def main():
         records[key]=dict(record,file=str(relative))
     manifest=dict(schema=4,display_aspect=[4,3],source_discs=original['source_discs'],assets=records)
     pending=output/'manifest.json.tmp';pending.write_text(json.dumps(manifest,separators=(',',':'))+'\n');pending.replace(output/'manifest.json')
-    print(f'XENO_FRESH_ROUTE_INSTALL_PASS campaign_assets={len(assets)} fields=21 normal_encounters=6 cached_campaign_assets=0 source_script_hashes=12',flush=True)
+    print(f'XENO_FRESH_ROUTE_INSTALL_PASS campaign_assets={len(assets)} fields=21 normal_encounters={len(active)} cached_campaign_assets=0 source_script_hashes=12',flush=True)
     if args.route_checks:
         for scene,arguments,timeout in (
             ('validate_worldmap',['--installation='+str(output),'--mountain'],240),

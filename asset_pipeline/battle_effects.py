@@ -104,7 +104,7 @@ class BattleEffectCompiler:
         death=reaction and attack==21 and damage_type==0 and character in ('enemy.1.0','enemy.1.1')
         if movement:
             if reaction or character not in self.sources or attack not in (2,3,4) or not isinstance(destination_path,(tuple,list)) or not destination_path:raise ValueError('Unverified on-foot movement program.')
-        elif damage_type not in (0,4,5,6) or (reaction and (character not in self.sources or (attack not in (8,9,10,12,15) and not death))) or (not reaction and not ((character in (0,2) and 0<=attack<7) or (isinstance(character,str) and character.startswith('enemy.') and character in self.sources and attack in (29,30,31,32)))):raise ValueError('Unverified on-foot sprite program.')
+        elif damage_type not in (0,4,5,6) or (reaction and (character not in self.sources or (attack not in (8,9,10,12,15) and not death))) or (not reaction and not ((character in (0,2) and 0<=attack<7) or (isinstance(character,str) and character.startswith('enemy.') and character in self.sources and attack in (29,30,31,32)))):raise ValueError(f'Unverified on-foot sprite program: bank={character!r} actor={actor} target={target} animation={attack} damage={damage_type}.')
         if destination_path is not None and (not isinstance(destination_path,(tuple,list)) or not destination_path):raise ValueError('Invalid original battle destination binding.')
         if self.clock_path is None:raise ValueError('Basic attack playback requires the actor clock.')
         self.world.setdefault('_voices',dict(enabled=True,seen=0))
