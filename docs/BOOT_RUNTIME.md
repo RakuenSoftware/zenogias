@@ -455,6 +455,11 @@ each emission samples live world values and independently copies container
 arguments. Engine contracts cover parent replacement, missing-source rollback
 and retry after a cold load. Paired encounter checks retain each mode's timing
 and allocation summary as well as comparing source-state traces.
+Mutation validation reads live contexts through scoped leases. Transition
+destinations retain their original native string values in compiled program
+metadata, preserving saved node strings without repeated conversions. Engine
+contracts cover mutable touched paths, malformed contexts, cold receipts and
+rollback alongside these allocation budgets.
 The presentation contracts cover particle prewarm, fading, lifetime drain and
 steady-state allocation, alongside the source-clock presentation checks.
 Character timelines retain native name tokens and instant-animation metadata;
