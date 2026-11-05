@@ -1890,12 +1890,24 @@ with the original SDK square-root routine across 162 eye/target cases. Its GTE
 vector-square and leading-zero instruction substitutions are explicit in the
 check; branch, rewind and wait-counter instructions remain original.
 
-Callbacks C3/07 and C3/67 translate in explicitly verified automatic-fitting
-contexts. The latter uses shared `camera.wait` with a strict `4/64` world-space
+Callbacks C3/07, C3/65 and C3/67 translate in explicitly verified automatic-fitting
+contexts. Group selection requires an explicit live recipient-group path;
+there is no fallback to the user or a single target. It uses the shared fitter's
+explicit empty-group policy to retain the previous computed shot when no slots
+are selected. Native-event cases change recipients during the first source tick
+and verify the emitted camera arguments, including the empty group.
+The wait uses shared `camera.wait` with a strict `4/64` world-space
 tolerance for both eye and target; its completion follows the actor clock and
 holds through hit-stop while the camera keeps moving. Unverified camera modes
-remain conversion errors. Depth-dependent drawing/motion scaling (C3/64) and
-group-camera selection remain unfinished, so complete Item playback and the
+remain conversion errors. The owned callback check covers six original group
+masks and nine signed-threshold/scaling-capture cases, including preservation of
+unrelated flags. Another 84 cases execute retail movement with captured scales,
+including signed subpixel velocities and multiplication overflow: scaling applies
+to displacement after the source velocity shift, with negative products rounded
+toward zero; stored velocity and gravity remain unchanged. These are source
+contracts, not evidence that the native motion implementation supports the
+callback. Rendering, native motion and child propagation of that captured scale
+(C3/64) remain unfinished, so complete Item playback and the
 playable Item command remain gated. No callback is discarded to make an effect
 appear supported.
 

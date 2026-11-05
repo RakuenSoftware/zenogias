@@ -7,6 +7,21 @@ from asset_pipeline.battle_cinematic import BattleCinematicCompiler
 
 
 class BattleEffectsTests(unittest.TestCase):
+    def test_group_camera_uses_the_live_packet_recipient_binding(self):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('c365 c367 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        path=['battle','items','camera_actors']
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(camera_mode='fit',camera_actors_path=path))
+        compiler.roots=['effect'];compiler.link_timelines()
+        flow=next(flow for flow in compiler.catalog if flow['id']=='effect')
+        camera=next(command for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='camera.fit')
+        self.assertEqual(camera['args_from'],dict(actors=path))
+        self.assertNotIn('actors',camera['args'])
+        self.assertTrue(camera['args']['allow_empty'])
+        with self.assertRaisesRegex(ValueError,'live recipient path'):
+            compiler.controller('unbound',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(camera_mode='fit'))
+
     def test_target_camera_wait_remains_a_live_source_clock_barrier(self):
         compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
         compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('c307 c367 8e')

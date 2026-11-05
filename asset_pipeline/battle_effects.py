@@ -702,6 +702,14 @@ class BattleEffectCompiler:
                 from .battle_rules import BattleRulesCompiler
                 args=deepcopy(BattleRulesCompiler.CAMERA_FIT_COMMAND['args']);args['actors']={target:int(target)}
                 emit([dict(type='camera.fit',args=args)])
+            elif op==0xc3 and data[pc]==0x65:
+                pc+=1
+                if context.get('camera_mode')!='fit':raise ValueError('Battle group camera requires verified fitting mode.')
+                path=context.get('camera_actors_path')
+                if not isinstance(path,(list,tuple)) or not path or any(not isinstance(part,str) or not part for part in path):raise ValueError('Battle group camera requires an explicit live recipient path.')
+                from .battle_rules import BattleRulesCompiler
+                args=deepcopy(BattleRulesCompiler.CAMERA_FIT_COMMAND['args']);args['allow_empty']=True
+                emit([dict(type='camera.fit',args=args,args_from=dict(actors=list(path)))])
             elif op==0xc3 and data[pc]==0x67:
                 pc+=1
                 if self.clock_path is None:raise ValueError('Battle camera wait requires the actor clock.')
