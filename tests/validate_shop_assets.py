@@ -55,7 +55,8 @@ def main():
     assert struct.unpack_from('<I',field,0x800ae6a0-0x8006faf0+0x59*4)[0]==0x800939a0
     load,size=struct.unpack_from('<II',executable,24)
     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cpu.mem_write(0x6faf0,field);cpu.mem_write(0x1c5000,store)
-    for boundary in (0x801c6b70,0x801cdf74,0x801d013c,0x801d10a4):cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.reg_write(UC_MIPS_REG_PC,0x801ff000),begin=boundary,end=boundary)
+    boundary_hooks={}
+    for boundary in (0x801c6b70,0x801cdf74,0x801d013c,0x801d10a4):boundary_hooks[boundary]=cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.reg_write(UC_MIPS_REG_PC,0x801ff000),begin=boundary,end=boundary)
     dispatch_cases=0
     for merchant in (0,1,39,255,256,32767):
         for pc in (123,65534):
@@ -172,6 +173,21 @@ def main():
             world=copy.deepcopy(package['world']);world['shop']['open']=True;world.update(gold=gold,inventory={str(item):count for item,count in zip(ids,counts) if item},inventory_slots={'0':[item if item else -1 for item in ids]})
             sale_cases.append(dict(name='sale_'+name,catalog_id='shop',actions=package['actions'],world=world,action='shop.sale',facts=dict(quantities=sold),expected=[dict(path=['gold'],value=min(9999999,gold+revenue)),dict(path=['inventory'],value={str(item):count for item,count in zip(ids,expected_counts) if item}),dict(path=['inventory_slots','0'],value=[item if count else -1 for item,count in zip(ids,expected_counts)]),dict(path=['shop','result'],value='ok'),dict(path=['shop','busy'],value=False),dict(path=['shop','draft_inventory'],value={}),dict(path=['shop','draft_slots'],value=[])]))
         sale_baskets+=1
+    # The row renderer's availability byte is a signed budget/price compare.
+    # Stack capacity is checked separately by the quantity handler below.
+    cpu.hook_del(boundary_hooks[0x801cdf74])
+    cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.reg_write(UC_MIPS_REG_PC,0x801ff000),begin=0x801cdf98,end=0x801cdf98)
+    availability_source=[]
+    for gold,pending in [(gold,0) for gold in (0,19,20,49,50,99,100,149,150,200,9999999)]+[(200,1),(200,9)]:
+        remaining=gold-pending*20;flags=[]
+        for row in compiler.stock:
+            cpu.mem_write(0x1fe060,struct.pack('<I',remaining));cpu.mem_write(0x1fe068,struct.pack('<I',row['price']));cpu.mem_write(0x140200,b'\xff')
+            from unicorn.mips_const import UC_MIPS_REG_S7
+            cpu.reg_write(UC_MIPS_REG_S7,0x80140200);cpu.reg_write(UC_MIPS_REG_SP,0x801fe000)
+            cpu.emu_start(0x801cdf74,0x801ff000,count=100);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+            flag=cpu.mem_read(0x140200,1)[0];assert flag==(128 if remaining>=row['price'] else 0)
+            flags.append(flag)
+        availability_source.append((gold,pending,remaining,flags+[0]*4))
     buy_source=[]
     cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.reg_write(UC_MIPS_REG_PC,0x801ff000),begin=0x801cff04,end=0x801cff04)
     for button,cursor,pending,owned,gold,expected_cursor,expected_pending in (
@@ -318,6 +334,13 @@ def main():
         world=copy.deepcopy(package['world']);world['shop'].update(open=True,page='buy_confirm',basket=[1,0,0,0],basket_cost=20);world.update(gold=gold,inventory={'1':owned},inventory_slots={'0':[1]+[-1]*149 if owned else [-1]*150})
         buy_cases.append(dict(name='buy_checkout_refused_'+status,catalog_id='shop',actions=package['actions'],world=world,action='shop.buy_decide',facts=dict(confirm=True),expected=[dict(path=['shop','page'],value='buy'),dict(path=['shop','result'],value=status),dict(path=['shop','busy'],value=False),dict(path=['shop','draft_inventory'],value={}),dict(path=['shop','draft_slots'],value=[]),dict(path=['gold'],value=gold),dict(path=['inventory'],value={'1':owned}),dict(path=['inventory_slots'],value=world['inventory_slots'])]))
     cases+=buy_cases
+    availability_cases=[]
+    for gold,pending,remaining,flags in availability_source:
+        world=copy.deepcopy(package['world']);world['shop'].update(open=True,page='buy',basket=[pending,0,0,0],basket_cost=pending*20);world.update(gold=gold,inventory={},inventory_slots={'0':[-1]*150})
+        availability_cases.append(dict(name=f'buy_availability_{gold}_{pending}',catalog_id='shop',actions={'field.test':{},**package['actions']},world=world,action='field.test',expected=[dict(path=['shop','remaining_gold'],value=remaining),dict(path=['shop','buy_available'],value=flags),dict(path=['shop','availability_gold'],value=gold),dict(path=['shop','availability_cost'],value=pending*20),dict(path=['gold'],value=gold),dict(path=['inventory'],value={})]))
+    world=copy.deepcopy(package['world']);world['shop'].update(open=True,page='buy');world.update(gold=100,inventory={},inventory_slots={'0':[-1]*150})
+    availability_cases.append(dict(name='buy_availability_refresh_after_edit',catalog_id='shop',actions=package['actions'],world=world,action='shop.buy_input',facts=dict(button=0),dispatches=[dict(action='shop.buy_input',facts=dict(button=0))],expected=[dict(path=['shop','remaining_gold'],value=60),dict(path=['shop','buy_available'],value=[128,0,128,0,0,0,0,0]),dict(path=['shop','availability_cost'],value=40),dict(path=['gold'],value=100),dict(path=['inventory'],value={})]))
+    cases+=availability_cases
     for case in cases:case['configuration']=package['configuration']
     with tempfile.TemporaryDirectory(prefix='xeno-shop-') as temporary:
         fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(dict(catalogs=catalogs,cases=cases)))
@@ -326,13 +349,14 @@ def main():
         print(result.stdout.strip())
     print(f'XENO_SHOP_SOURCE_PASS dispatch={dispatch_cases} real_operand_reader=1 merchant_byte=1 menu=4 awaited_flag=1 pc_wrap=1 stock_records=40 lahan_stock=4 prices=4 price_boundaries=8 original_compaction=1 original_buy_and_sell_price=1')
     print(f'XENO_SHOP_SALE_SOURCE_PASS eligibility={sale_list_cases} baskets={sale_baskets} item_flag_0x10=1 zero_price_allowed=1 ordered_holes=1 gold_cap=9999999 sound_stub=1')
-    print(f'XENO_SHOP_PURCHASE_NATIVE_PASS source_baskets={purchases} native_cases={len(cases)-len(sale_cases)-len(menu_cases)-len(buy_cases)-7} canonical_inventory=1 ordered_slots=1 atomic_failure=1 sound_stub=1 ui_unverified=1')
+    print(f'XENO_SHOP_PURCHASE_NATIVE_PASS source_baskets={purchases} native_cases={len(cases)-len(sale_cases)-len(menu_cases)-len(buy_cases)-len(availability_cases)-7} canonical_inventory=1 ordered_slots=1 atomic_failure=1 sound_stub=1 ui_unverified=1')
     print(f'XENO_SHOP_SALE_NATIVE_PASS source_baskets={sale_baskets-1} native_cases={len(sale_cases)} canonical_inventory=1 ordered_slots=1 atomic_failure=1 ui_unverified=1')
     print('XENO_SHOP_FIELD_NATIVE_PASS field=6 source_pc=0xb2 translation_errors=0 cases=7 original_merchant_routine=1 first_and_repeat_greetings=1 awaited_session=1 purchase_while_open=1 source_continuation_on_close=1 ui_unverified=1')
     print(f'XENO_SHOP_INTERFACE_ASSETS_PASS glyphs=385 textures={interface_images} independent_title_pixel_comparisons=6 shop_labels=3 max_polygons=18 installed_hashes=1 presentation_unverified=1')
     print(f'XENO_SHOP_MENU_SOURCE_PASS draw_calls={len(draw_calls)} origin=160,150 scale=4096 navigation={navigation_cases} initial_selection=2 initial_action=buy dispatch=3 wrapping=1 cancel_without_transaction=1 presentation_stub=1')
     print(f'XENO_SHOP_MENU_NATIVE_PASS source_sequences={len(navigation)} cases={len(menu_cases)} initial_action=buy canonical_inventory_unchanged=1 presentation_unverified=1')
     print(f'XENO_SHOP_BUY_INPUT_NATIVE_PASS source_handler_cases={len(buy_source)} source_checkout_cases={len(checkout_source)} native_cases={len(buy_cases)} eight_row_cursor=1 pending_only=1 availability_flag_supplied=1 native_checkout=1 presentation_unverified=1')
+    print(f'XENO_SHOP_BUY_AVAILABILITY_NATIVE_PASS source_row_compares={len(availability_source)*4} native_cases={len(availability_cases)} budget_price_only=1 stack_cap_separate=1 refresh_after_edit=1 full_renderer_unverified=1')
 
 
 if __name__=='__main__':main()

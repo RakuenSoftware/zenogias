@@ -1865,6 +1865,20 @@ complete one- and two-row checkout sequences, repeat Buy entry, malformed
 inputs, session restrictions, and refusal cleanup. Live shop rendering,
 feedback, entrance timing and input-repeat parity remain unfinished.
 
+The row-availability comparison at `801CDF74..801CDF98` is now independently
+executed for all four prices across thirteen remaining-budget cases, including
+exact thresholds and pending basket costs. It writes `0x80` when the remaining
+budget covers the price and zero otherwise. The row flag itself does not apply
+the 99-item cap; the input handler applies that check separately.
+
+`shop.buy_availability` derives eight row flags and remaining gold in native
+rules, refreshing when canonical gold or pending cost changes. Empty rows retain
+zero flags. It waits for basket editing and transactions to finish so feedback
+cannot snapshot a half-edited basket and lag one input behind. Fourteen native
+checks compare the source flags and verify refresh after consecutive quantity
+edits. These checks cover the comparison and native feedback state, while the
+complete original list renderer and live presentation remain unverified.
+
 
 ### Native Item rule boundaries
 
