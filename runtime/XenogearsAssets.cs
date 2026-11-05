@@ -46,7 +46,7 @@ public partial class XenogearsAssets : Node
         {
             if (pair.Value.VariantType != Variant.Type.Dictionary || pair.Value.AsGodotDictionary().GetValueOrDefault("file").VariantType != Variant.Type.String) { Failure = "Invalid installed content: " + pair.Key; return; }
             var record = pair.Value.AsGodotDictionary(); string file = record["file"].AsString();
-            if (file != file.GetFile() || !FileAccess.FileExists(sourceRoot + file)) { Failure = "Missing installed asset: " + pair.Key; return; }
+            if (file.IsAbsolutePath() || file.Split('/').Contains("..") || file.Contains('\\') || !FileAccess.FileExists(sourceRoot + file)) { Failure = "Missing installed asset: " + pair.Key; return; }
             if (pair.Key.AsString() is not ("disc1_archive" or "disc2_archive") && FileAccess.GetSha256(sourceRoot + file) != record.GetValueOrDefault("sha256", "").AsString()) { Failure = "Installed asset checksum failed: " + pair.Key; return; }
         }
         ResolvedAssets.Clear(); AssetMetadata = assets.Duplicate(true);

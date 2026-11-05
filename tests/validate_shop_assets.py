@@ -933,6 +933,33 @@ def main():
     cases.extend(equipped_sale_cases)
     for sample in selector_samples:
         buy_samples.append(dict(shop=dict(page='sell_equipped',equipped_members=sample['members'],equipped_cursor=sample['cursor']),source_tick=0,rasters=[dict(label,brightness=1,blend='mix') for label in sample['rasters']],glyphs=sample['glyphs'],outline=sample['outline']))
+    money_cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);money_cpu.mem_map(0,0x200000);money_cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);money_cpu.mem_write(0x1c5000,store);money_cpu.mem_write(0x625a0,struct.pack('<I',0x80100000));money_cpu.mem_write(0x100450,struct.pack('<I',0x80110000));money_cpu.mem_write(0x10033c,struct.pack('<I',0x80120000))
+    money_calls=[];money_cases=[];money_sources=0
+    money_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(money_calls.append(dict(glyph=machine.reg_read(UC_MIPS_REG_A1),origin=list(struct.unpack('<ii',machine.mem_read((machine.reg_read(UC_MIPS_REG_SP)+16)&0x1fffffff,8))))),machine.reg_write(UC_MIPS_REG_V0,1),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x8002675c,end=0x8002675c)
+    for values in ((0,0,0),(100,20,80),(20000,10140,9860),(9999999,2000,10001999),(100,0,100),(9999999,0,9999999)):
+        money_calls.clear()
+        for register,value in ((UC_MIPS_REG_A0,values[0]),(UC_MIPS_REG_A1,values[1]),(UC_MIPS_REG_A2,values[2]),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):money_cpu.reg_write(register,value)
+        money_cpu.emu_start(0x801cd8d0,0x801ff000,count=100000);assert money_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+        assert money_calls==[dict(glyph=int(digit),origin=[232+(9-len(str(value))+index)*8,y]) for value,y in zip(values,(78,88,100)) for index,digit in enumerate(str(value))]
+        money_sources+=1
+    for page,address,glyph in (('buy',0x801cd6f8,229),('sell_items',0x801cd7e4,227)):
+        money_calls.clear();money_cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);money_cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);money_cpu.emu_start(address,0x801ff000,count=100000);assert money_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+        assert money_calls[-1]==dict(glyph=glyph,origin=[224,88]) and interface['money']['operators'][page]==glyph
+    for page,action,amount,result in (('buy','shop.buy_input',20,80),('sell_items','shop.sell_input',10,110)):
+        world=copy.deepcopy(package['world']);world.update(gold=100,inventory={'1':2},inventory_slots={'0':[1]+[-1]*149});world['shop'].update(open=True,page=page,sell_entries=[dict(slot=0,item=1,count=2,price=10)],sell_count=1)
+        for name,buttons,expected in (('increase',[0],[100,amount,result]),('decrease',[0,2],[100,0,100])):
+            money_cases.append(dict(name='money_'+page+'_'+name,catalog_id='shop',actions=package['actions'],world=copy.deepcopy(world),action=action,facts=dict(button=buttons[0]),dispatches=[dict(action=action,facts=dict(button=button)) for button in buttons[1:]],expected=[dict(path=['shop',field],value=value) for field,value in zip(('money_owned','money_transaction','money_result'),expected)]+[dict(path=['gold'],value=100),dict(path=['inventory'],value={'1':2})]))
+    case=copy.deepcopy(money_cases[0]);case['name']='money_refresh_after_purchase';case['dispatches']=[dict(action=action,facts=dict(button=button)) for action,button in (('shop.buy_input',4),('shop.confirm_input',2),('shop.confirm_input',4),('shop.main_input',4))];case['expected']=[dict(path=['shop',field],value=value) for field,value in zip(('money_owned','money_transaction','money_result'),(80,0,80))]+[dict(path=['gold'],value=80),dict(path=['inventory','1'],value=3)];money_cases.append(case)
+    case=copy.deepcopy(money_cases[2]);case['name']='money_sale_preview_before_gold_cap';case['world']['gold']=9999999;case['expected']=[dict(path=['shop',field],value=value) for field,value in zip(('money_owned','money_transaction','money_result'),(9999999,10,10000009))]+[dict(path=['gold'],value=9999999)];money_cases.append(case)
+    cases.extend(money_cases)
+    for sample in buy_samples:
+        shop=sample['shop'];page=shop['page']
+        if page not in ('buy','sell_items'):continue
+        transaction=sum(row['price']*pending for row,pending in zip(compiler.stock,shop['basket'])) if page=='buy' else sum(entry['price']*entry['pending'] for entry in shop['sell_view'])
+        values=(20000,transaction,20000+(-transaction if page=='buy' else transaction));shop.update(zip(('money_owned','money_transaction','money_result'),values));money_calls.clear()
+        for register,value in ((UC_MIPS_REG_A0,values[0]),(UC_MIPS_REG_A1,values[1]),(UC_MIPS_REG_A2,values[2]),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):money_cpu.reg_write(register,value)
+        money_cpu.emu_start(0x801cd8d0,0x801ff000,count=100000);assert money_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+        sample['glyphs']+=copy.deepcopy(money_calls)+[dict(glyph=interface['money']['operators'][page],origin=[224,88])]
     preview=next((argument.split('=',1)[1] for argument in sys.argv[2:] if argument.startswith('--shop-preview=')),None)
     if preview:
         preview=Path(preview).resolve();preview.mkdir(parents=True,exist_ok=True)
@@ -953,10 +980,11 @@ def main():
         print(result.stdout.strip())
     print(f'XENO_SHOP_SOURCE_PASS dispatch={dispatch_cases} real_operand_reader=1 merchant_byte=1 menu=4 awaited_flag=1 pc_wrap=1 stock_records=40 lahan_stock=4 prices=4 price_boundaries=8 original_compaction=1 original_buy_and_sell_price=1')
     print(f'XENO_SHOP_SALE_SOURCE_PASS eligibility={sale_list_cases} baskets={sale_baskets} item_flag_0x10=1 zero_price_allowed=1 ordered_holes=1 gold_cap=9999999 sound_stub=1')
+    print(f'XENO_SHOP_MONEY_PASS source_number_sets={money_sources} source_operators=2 native_cases={len(money_cases)} original_digit_conversion=1 owned_transaction_projected=1 preview_before_gold_cap=1 font_layout_stub=1')
     print(f'XENO_SHOP_EQUIPPED_SELECTOR_LAYOUT_PASS states={len(selector_samples)} source_reveal_frames=11 original_portrait_calls=1 original_outline_primitives=18 original_prompt_geometry=1 font_layout_and_frame_wait_stub=1')
     print(f'XENO_SHOP_EQUIPPED_SELECTOR_NATIVE_PASS cases={len(selector_cases)} source_sequences=6 canonical_roster=1 compact_slots=1 shared_input_confirmation=1 ui_unverified=1')
     print(f'XENO_SHOP_EQUIPPED_SALE_PASS source_baskets=7 native_cases={len(equipped_sale_cases)} first_matching_slot=1 duplicate_ids=1 original_owner=1 canonical_actor=1 inventory_unchanged=1 atomic_failure=1 ui_unverified=1')
-    print(f'XENO_SHOP_PURCHASE_NATIVE_PASS source_baskets={purchases} native_cases={len(cases)-len(sale_cases)-len(menu_cases)-len(buy_cases)-len(availability_cases)-len(sell_list_cases)-len(sell_input_cases)-len(category_cases)-len(equipment_cases)-len(details_cases)-len(confirmation_cases)-len(sell_view_cases)-len(equipped_sale_cases)-len(selector_cases)-7} canonical_inventory=1 ordered_slots=1 atomic_failure=1 sound_stub=1 ui_unverified=1')
+    print(f'XENO_SHOP_PURCHASE_NATIVE_PASS source_baskets={purchases} native_cases={len(cases)-len(sale_cases)-len(menu_cases)-len(buy_cases)-len(availability_cases)-len(sell_list_cases)-len(sell_input_cases)-len(category_cases)-len(equipment_cases)-len(details_cases)-len(confirmation_cases)-len(sell_view_cases)-len(equipped_sale_cases)-len(selector_cases)-len(money_cases)-7} canonical_inventory=1 ordered_slots=1 atomic_failure=1 sound_stub=1 ui_unverified=1')
     print(f'XENO_SHOP_SALE_NATIVE_PASS source_baskets={sale_baskets-1} native_cases={len(sale_cases)} canonical_inventory=1 ordered_slots=1 atomic_failure=1 ui_unverified=1')
     print('XENO_SHOP_FIELD_NATIVE_PASS field=6 source_pc=0xb2 translation_errors=0 cases=7 original_merchant_routine=1 first_and_repeat_greetings=1 awaited_session=1 purchase_while_open=1 source_continuation_on_close=1 ui_unverified=1')
     print(f'XENO_SHOP_INTERFACE_ASSETS_PASS glyphs=385 textures={interface_images} independent_title_pixel_comparisons=6 shop_labels=3 max_polygons=18 installed_hashes=1 presentation_unverified=1')

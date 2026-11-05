@@ -116,6 +116,9 @@ class ShopAssetImporter(RigAssetImporter):
         document['buy_rows']['stored_count_origin']=[248,142];document['buy_rows']['description_origin']=[44,18];document['buy_rows']['stored_label']=dict(id=124,origin=[236,126])
         document['sell_rows']=dict(name_origin=[36,50],count_origin=[140,50],row_height=13,quantity_y=54,quantity_marker=229,quantity_x=[180,188,196],header_name_origin=[44,18],header_price_origin=[152,18],cursor=document['buy_rows']['cursor'],source_rows=0x801d05bc,source_header=0x801cff58)
         document['windows']['sell_items']=windows['buy'][:2]
+        money_points=list(struct.unpack_from('<6i',self.overlay,0x801d2248-0x801c5000))
+        if money_points!=[232,78,232,88,232,100]:raise ValueError('Unverified original shop money positions.')
+        document['money']=dict(fields=['money_owned','money_transaction','money_result'],origins=[money_points[index:index+2] for index in range(0,6,2)],digits=9,spacing=8,operators={'buy':229,'sell_items':227},operator_origin=[224,88],source_values=0x801cd8d0,source_buy_operator=0x801cd6f8,source_sell_operator=0x801cd7e4)
         portrait_x=list(struct.unpack_from('<9i',self.overlay,0x801d21cc-0x801c5000))
         if portrait_x!=list(range(72,281,26)):raise ValueError('Unverified original shop portrait positions.')
         document['equipped_selector']=dict(portrait_glyph_base=334,portrait_x=portrait_x,portrait_y=166,selected_size=[24,22],selected_color=[1,0,0,1],text=[152,153,154],origins=[[80,80],[80,96],[80,112]],source_portraits=0x801cd5d0,source_outline_init=0x801c6b78,source_outline_draw=0x801cd030)

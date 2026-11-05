@@ -17,6 +17,20 @@ public partial class ValidateShopPresentation : Node
             string root = ""; foreach (string argument in OS.GetCmdlineUserArgs()) if (argument.StartsWith("--shop-root=")) root = argument[12..];
             using var fixture = Json.ParseString(FileAccess.GetFileAsString(root.PathJoin("presentation-cases.json"))).AsGodotDictionary();
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
+            if (assets.Failure != "") throw new InvalidOperationException("Installed asset validation failed: " + assets.Failure);
+            string installedRoot = assets.RootPath, rejectedRoot = root.PathJoin("rejected-install");
+            System.IO.Directory.CreateDirectory(rejectedRoot);
+            using (var installed = Json.ParseString(FileAccess.GetFileAsString(installedRoot.PathJoin("manifest.json"))).AsGodotDictionary())
+            {
+                var records = new GDictionary { ["000.test.escape"] = new GDictionary { ["file"] = "../shop-interface.json", ["sha256"] = FileAccess.GetSha256(root.PathJoin("shop-interface.json")) } };
+                foreach (var entry in installed["assets"].AsGodotDictionary()) records[entry.Key] = entry.Value;
+                installed.Remove("content_dir"); installed["assets"] = records;
+                using var output = FileAccess.Open(rejectedRoot.PathJoin("manifest.json"), FileAccess.ModeFlags.Write); output.StoreString(Json.Stringify(installed));
+            }
+            assets.RootPath = rejectedRoot; assets.ReloadAssets();
+            if (assets.Failure != "Missing installed asset: 000.test.escape") throw new InvalidOperationException("Parent-directory asset path was not rejected before loading unrelated files.");
+            assets.RootPath = installedRoot; assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
+            GD.Print("XENO_SHOP_INSTALL_PATHS_PASS nested_owned_assets=1 parent_directory_rejected=1 checksums_preserved=1");
             foreach (var pair in fixture["assets"].AsGodotDictionary()) assets.ResolvedAssets[pair.Key] = root.PathJoin(pair.Value.AsGodotDictionary()["file"].AsString());
             using var ui = Json.ParseString(FileAccess.GetFileAsString(root.PathJoin("shop-interface.json"))).AsGodotDictionary();
             using var glyphs = ui["glyphs"].AsGodotDictionary();

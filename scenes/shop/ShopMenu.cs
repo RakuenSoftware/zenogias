@@ -218,6 +218,18 @@ public partial class ShopMenu : Node
             if (!prices.ContainsKey(selectedId)) return Error.FileMissingDependencies;
             raster.Add((prices[selectedId].AsGodotDictionary(), headerPrice[0].AsSingle(), headerPrice[1].AsSingle(), Colors.White, "mix"));
         }
+        if (page is "buy" or "sell_items" && _interface.ContainsKey("money"))
+        {
+            using var money = _interface["money"].AsGodotDictionary(); using var fields = money["fields"].AsGodotArray(); using var origins = money["origins"].AsGodotArray();
+            for (int row = 0; row < fields.Count; row++)
+            {
+                var value = shop.GetValueOrDefault(fields[row]); if (value.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(value.AsDouble()) || value.AsDouble() != Math.Truncate(value.AsDouble()) || value.AsDouble() < 0 || value.AsDouble() > 999999999) return Error.InvalidParameter;
+                string digits = value.AsInt32().ToString(); using var numberOrigin = origins[row].AsGodotArray(); int first = money["digits"].AsInt32() - digits.Length;
+                for (int index = 0; index < digits.Length; index++) layout.Add((digits[index] - '0', numberOrigin[0].AsSingle() + (first + index) * money["spacing"].AsSingle(), numberOrigin[1].AsSingle(), 1, 1));
+            }
+            using var operators = money["operators"].AsGodotDictionary(); using var position = money["operator_origin"].AsGodotArray();
+            layout.Add((operators[page].AsInt32(), position[0].AsSingle(), position[1].AsSingle(), 1, 1));
+        }
         if (page == "sell_equipped")
         {
             if (shop.GetValueOrDefault("equipped_members").VariantType != Variant.Type.Array) return Error.InvalidParameter;
