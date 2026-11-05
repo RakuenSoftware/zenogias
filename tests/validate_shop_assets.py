@@ -514,6 +514,21 @@ def main():
             world=copy.deepcopy(package['world']);world['shop']['open']=True
             equipment_cases.append(dict(name=f'equipment_invalid_{kind}_{len(pending)}_{pending[0]}',catalog_id='shop',actions=package['actions'],world=world,action='shop.sale_'+kind,facts=dict(quantities=pending),rejected=True,expected=[]))
     cases+=equipment_cases
+    main_samples=[];main_draw=[]
+    equipment_cpu.mem_write(0x100350,struct.pack('<I',0x80150000));equipment_cpu.mem_write(0x10033c,struct.pack('<I',0x80160000));equipment_cpu.mem_write(0x100348,struct.pack('<I',0x80180000))
+    equipment_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(main_draw.append(dict(glyph=machine.reg_read(UC_MIPS_REG_A1),origin=list(struct.unpack('<ii',machine.mem_read((machine.reg_read(UC_MIPS_REG_SP)+16)&0x1fffffff,8))))),machine.reg_write(UC_MIPS_REG_V0,len(interface['glyphs'][str(machine.reg_read(UC_MIPS_REG_A1))]['quads'])),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x8002675c,end=0x8002675c)
+    for selection in range(3):
+        main_draw.clear();equipment_cpu.reg_write(UC_MIPS_REG_A0,3);equipment_cpu.reg_write(UC_MIPS_REG_A1,selection);equipment_cpu.reg_write(UC_MIPS_REG_A2,0x801d1f54);equipment_cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);equipment_cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+        equipment_cpu.emu_start(0x801cc54c,0x801ff000,count=10000);assert equipment_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+        expected=[]
+        for index,entry in enumerate(interface['main_menu']['entries']):expected += [dict(glyph=entry['orb']+(13 if index==selection else 0),origin=[160,150]),dict(glyph=entry['label'],origin=[160,150])]
+        expected.append(dict(glyph=264,origin=interface['main_menu']['cursors'][selection]));assert main_draw==expected
+        main_samples.append(dict(selection=selection,calls=copy.deepcopy(main_draw),draw_calls=[copy.deepcopy(main_draw[index]) for index in (4,2,0,5,3,1,6)]))
+    preview=next((argument.split('=',1)[1] for argument in sys.argv[2:] if argument.startswith('--shop-preview=')),None)
+    if preview:
+        preview=Path(preview).resolve();preview.mkdir(parents=True,exist_ok=True)
+        with XenogearsDisc(sys.argv[1]) as owned:preview_assets=ShopAssetImporter(owned).install(preview)
+        (preview/'presentation-cases.json').write_text(json.dumps(dict(assets=preview_assets,samples=main_samples)))
     for case in cases:case['configuration']=package['configuration']
     with tempfile.TemporaryDirectory(prefix='xeno-shop-') as temporary:
         fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(dict(catalogs=catalogs,cases=cases)))
@@ -534,6 +549,7 @@ def main():
     print(f'XENO_SHOP_SELL_INPUT_NATIVE_PASS source_handler_cases={len(sell_input_source)} source_checkout_cases={len(sell_checkout_source)} native_cases={len(sell_input_cases)} scroll=1 canonical_slot_mapping=1 pending_only=1 native_checkout=1 presentation_unverified=1')
     print(f'XENO_SHOP_SELL_CATEGORY_NATIVE_PASS source_sequences={len(category_source)} source_dispatches=4 native_cases={len(category_cases)} initial_items=1 inventory_bank_mapping=1 category_draw_stub=1 equipped_transfers_unverified=1')
     print(f'XENO_SHOP_EQUIPMENT_SALE_NATIVE_PASS source_prices={equipment_prices} source_lists={equipment_lists} source_baskets={equipment_baskets} native_cases={len(equipment_cases)} canonical_bank_mapping=1 full_checkouts=2 equipped_items_unverified=1 presentation_unverified=1')
+    print('XENO_SHOP_MAIN_DRAW_SOURCE_PASS selections=3 original_highlight=1 selected_orb_offset=13 cursor_tables=1 complete_font_call_sequence=1')
 
 
 if __name__=='__main__':main()

@@ -1962,6 +1962,31 @@ atomic refusal after an earlier valid row and malformed request lengths/types.
 These prove unequipped bank transfers, not character equipment/stat changes or
 the live shop interface.
 
+The shop main-menu foreground now has a C# presentation adapter in `ShopMenu`.
+It loads installed glyph/texture assets and emits shared `screen.quads.show`
+commands. Labels, selected orb variants, cursor origins, offsets, extents and
+flips come from the original menu data. The highlight routine `801CC54C` is
+executed for all three selections, retaining its real cursor setup and capturing
+the font setup calls. Menu label and orb buffers retain their separate layers,
+with the cursor above them. The adapter reuses the shared screen control and
+cached textures; it introduces no separate renderer or game-rule executor.
+
+```sh
+.venv/bin/python tests/validate_shop_assets.py disc1.bin --shop-preview=.cache/shop-preview
+dotnet build --no-restore
+godot-dotnet --headless --audio-driver Dummy --path . res://tests/validate_shop_presentation.tscn -- --shop-root=/absolute/path/to/xeno/.cache/shop-preview
+gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- godot-dotnet --display-driver x11 --audio-driver Dummy --path . res://tests/validate_shop_presentation.tscn -- --shop-root=/absolute/path/to/xeno/.cache/shop-preview
+```
+
+Both headless and isolated rendered checks pass six source menu states across
+4:3/widescreen window sizes. They compare the shared controls' geometry,
+textures, flips, ordering, control reuse and 4:3 framing. Rendered captures were
+visually inspected, including correcting an orb/label overlap. Generated data
+and captures remain private. This is the fully revealed main-menu foreground:
+the full shop background, entrance/cursor animation, other pages, input and
+`shop.open` presentation lifecycle are not connected yet. It is not a playable
+shop or proof of complete original-screen fidelity.
+
 
 ### Native Item rule boundaries
 
