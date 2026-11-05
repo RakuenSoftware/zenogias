@@ -1978,3 +1978,36 @@ executable for 36 header/scale pairs, using deliberately different height and
 extent bytes. Invalid height facts reject the frame update. The target marker
 captures core `+0x36` when created; healing attachment `BC94` reads core `+0x38`.
 These values must remain distinct when linking target feedback.
+
+
+### Native target-marker presentation
+
+Normal encounter installation includes the owned F3/G3 marker mesh and one
+hidden native model actor per available battle slot (`9000 + slot`). FieldView
+binds their shared screen-size settings. The `battle.target_markers` capability
+accepts an eleven-bit `mask`; native `battle.target_marker.<slot>` flows own
+creation, captured height, per-source-tick position, rotation, highlight and
+cancellation. Menu input still needs to request these masks before this is
+ordinary player-facing target feedback.
+
+Creation performs the original immediate first update. Subsequent updates use
+the actor presentation clock, preserve captured height, quantize positions to
+the original signed integer words, rotate 16/4096 turns per source tick, and
+sample the boot executable's original cosine table. Cancellation hides the
+model and restores neutral target tint without resetting opacity.
+
+```sh
+.venv/bin/python tests/validate_target_markers.py disc1.bin
+```
+
+The check executes original callback `800BCFAC`, retaining the original cosine
+routine and skipping only subsprite emission. It compares 75 native cases,
+including creation, period boundaries, skipped ticks, independent group heights
+and cancellation. The normal-encounter check also requests and cancels a marker
+through the installed native runtime and checks the rendered model's source
+position and rotation, plus its target material tint.
+
+The headless and rendered encounter drivers currently reach victory after
+different numbers of manually driven source ticks. Their successful outcomes
+do not establish identical pacing; render-independent encounter timing remains
+an outstanding verification requirement.

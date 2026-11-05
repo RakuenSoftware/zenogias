@@ -114,6 +114,35 @@ public partial class ValidateNormalEncounter : Node
                 var body = view.Field.Actors[entry.Key.AsString()]; using var surface = view.Field.SurfacePosition(body.Position, -1, view.Field.WalkmeshLayers[0].AsGodotDictionary());
                 if (!surface["ok"].AsBool() || !body.Position.IsEqualApprox(surface["position"].AsVector3())) throw new InvalidOperationException("Combatant began beneath its original terrain: " + entry.Key);
             }
+            loop._PhysicsProcess(1d / 60);
+            if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+            using (var request = loop.Runtime!.Dispatch(loop.State, "battle.target_markers", new() { ["mask"] = 8 }))
+            {
+                if (!request["ok"].AsBool()) throw new InvalidOperationException("Installed marker request rejected: " + request["error"]);
+                loop.State = loop.Runtime.CurrentState!; loop.PresentCommands();
+            }
+            scenes.RestorePresentationPoses();
+            using (var markerWorld = loop.State["world"].AsGodotDictionary())
+            {
+                using var markerState = Wol.Engine.Events.WorldRules.At(markerWorld, new() { "battle", "target_markers", "slots", "3" }).AsGodotDictionary();
+                var markerNode = view.Field.Actors["9003"]; var targetPoint = view.Field.Actors["3"].Position;
+                var expectedPoint = new Vector3(Mathf.Floor(targetPoint.X * 64) / 64, Mathf.Ceil(targetPoint.Y * 64) / 64 + markerState["offset"].AsSingle(), Mathf.Floor(targetPoint.Z * 64) / 64);
+                if (!markerNode.Visible || !markerNode.Position.IsEqualApprox(expectedPoint) || !markerNode.GetChild<MeshInstance3D>(0).Basis.IsEqualApprox(new Basis(Vector3.Up, markerState["angle"].AsSingle()))) throw new InvalidOperationException("Native marker attachment or initial rotation differs from its source update.");
+                var tint = ((ShaderMaterial)view.Field.Actors["3"].GetNode<AnimatedSprite3D>("Sprite").MaterialOverride).GetShaderParameter("tint").AsColor();
+                if (!Mathf.IsEqualApprox(tint.R, markerState["color"].AsSingle()) || tint.R != tint.G || tint.G != tint.B) throw new InvalidOperationException("Native marker did not apply the original highlight to its target.");
+            }
+            if (capture != "" && DisplayServer.GetName() != "headless")
+            {
+                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                using var markerImage = GetViewport().GetTexture().GetImage(); markerImage.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) markerImage.LinearToSrgb(); markerImage.SavePng(System.IO.Path.ChangeExtension(capture, ".marker.png"));
+            }
+            using (var request = loop.Runtime!.Dispatch(loop.State, "battle.target_markers", new() { ["mask"] = 0 }))
+            {
+                if (!request["ok"].AsBool()) throw new InvalidOperationException("Installed marker cancellation rejected.");
+                loop.State = loop.Runtime.CurrentState!; loop.PresentCommands();
+            }
+            if (view.Field.Actors["9003"].Visible) throw new InvalidOperationException("Cancelled marker remained visible.");
+            GD.Print("XENO_NATIVE_TARGET_MARKER_PASS owned_mesh=1 native_flows=1 captured_height=1 quantized_attachment=1 rotation=1 target_highlight=1 cancellation=1");
             var initialHp = new System.Collections.Generic.Dictionary<int, int>();
             for (int slot = 0; slot < fixture["party"].AsGodotArray().Count; slot++) initialHp[slot] = Wol.Engine.Events.WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "battle_slots", slot.ToString(), "hp" }).AsInt32();
             var enemyAttacks = new System.Collections.Generic.HashSet<int>();

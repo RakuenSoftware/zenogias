@@ -220,6 +220,10 @@ class BattleRulesCompiler:
             loadouts={str(index):templates[index]+templates[16][:4]+templates[17][:4]+[255]*12 for index in range(16)}
             escape=cls.escape(program['actions'],party_slots)
             program['catalog']+=escape['catalog'];program['initial_world']['battle'].update(escape['initial_world']['battle']);program['actions'].update(escape['actions'])
+            boot=disc.executable();boot_load=struct.unpack_from('<I',boot,24)[0]
+            marker_colors=[min(255,((struct.unpack_from('<h',boot,2048+0x800523f0-boot_load+phase*64*4)[0]+4096)>>6)+128) for phase in range(64)]
+            markers=cls.target_markers(marker_colors,tuple(party_slots)+tuple(targets))
+            program['catalog']+=markers['catalog'];program['initial_world']['battle'].update(markers['initial_world']['battle']);program['actions'].update(markers['actions'])
             controls=cls.player_attack_input(program['actions'],party_slots,targets,loadouts)
             program['catalog']+=controls['catalog'];program['initial_world']['battle'].update(controls['initial_world']['battle']);program['initial_world']['input']=controls['initial_world']['input'];program['actions'].update(controls['actions'])
 
@@ -1570,6 +1574,31 @@ class BattleRulesCompiler:
         state.update(feedback_target=-1,feedback_descriptor=-1,feedback_mask=0,restore_pending=False,camera_actors={},target_bit=0,commit_requested=0,committed_mask=0,shown=False,pointer=4,counter=0,clock_seen=0,elapsed=0,steps=0,quotient=0,draw_cursor=-1,draw_scroll=-1,draw_pointer=-1)
         initial['items']=dict(menu=state)
         return dict(catalog=catalog,actions=actions,initial_world=dict(battle=initial,presentation=dict(actor_tick=0)))
+
+    @staticmethod
+    def target_markers(colors,slots):
+        """Original 800bcfac cursor update, emitted as source-clocked native flows."""
+        if len(colors)!=64 or any(not isinstance(color,int) or not 128<=color<=255 for color in colors):raise ValueError('Invalid original target highlight cycle.')
+        slots=tuple(slots)
+        if len(set(slots))!=len(slots) or any(slot not in range(11) for slot in slots):raise ValueError('Invalid target-marker slots.')
+        own=['battle','target_markers'];clock=['presentation','actor_tick'];catalog=[];states={}
+        for slot in slots:
+            state=own+['slots',str(slot)];marker=str(9000+slot);actor=str(slot)
+            states[actor]=dict(visible=False,age=0,clock=0,elapsed=0,offset=0,angle=0,phase=0,color=1)
+            selected={'all':[dict(path=own+['mask'],op='mask',value=1<<slot),dict(path=['battle_slots',actor,'filled'],value=True)]}
+            nodes={
+                'select':dict(transitions=[dict(automatic=True,when=selected,to='show'),dict(automatic=True,to='hide')]),
+                'show':dict(transitions=[dict(automatic=True,when=dict(path=state+['visible'],value=False),effects=[dict(op='set',path=state+['visible'],value=True),dict(op='set',path=state+['age'],value=0),dict(op='copy',path=state+['clock'],value_path=clock),dict(op='add',path=state+['clock'],value=-1),dict(op='copy',path=state+['offset'],value_path=['battle_slots',actor,'frame_height']),dict(op='add',path=state+['offset'],value=32),dict(op='copy',path=state+['offset'],value_path=state+['offset'],scale=1/64)],commands=[dict(type='actor.visible',args=dict(actor=marker,visible=True))],to='tick'),dict(automatic=True,to='tick')]),
+                'hide':dict(transitions=[dict(automatic=True,when=dict(path=state+['visible'],value=True),effects=[dict(op='set',path=state+['visible'],value=False)],commands=[dict(type='actor.visible',args=dict(actor=marker,visible=False)),dict(type='sprite.style',args=dict(actor=actor,red=1,green=1,blue=1))],end='complete'),dict(automatic=True,end='complete')]),
+                'tick':dict(transitions=[dict(automatic=True,when=dict(path=clock,op='gt',value_path=state+['clock']),effects=[
+                    dict(op='copy',path=state+['elapsed'],value_path=clock),dict(op='math',path=state+['elapsed'],operator='sub',value_path=state+['clock'],bits=32,signed=False),dict(op='math',path=state+['age'],operator='add',value_path=state+['elapsed'],bits=32,signed=False),dict(op='copy',path=state+['clock'],value_path=clock),
+                    dict(op='copy',path=state+['phase'],value_path=state+['age']),dict(op='math',path=state+['phase'],operator='bit_and',value=63,bits=32,signed=False),dict(op='copy',path=state+['color'],value_path=own+['colors'],index_path=state+['phase']),dict(op='copy',path=state+['color'],value_path=state+['color'],scale=1/128),
+                    dict(op='copy',path=state+['angle'],value_path=state+['age']),dict(op='math',path=state+['angle'],operator='bit_and',value=255,bits=32,signed=False),dict(op='copy',path=state+['angle'],value_path=state+['angle'],scale=math.tau/256),
+                ],commands=[dict(type='actor.attach',args=dict(actor=marker,target=actor,follow=False,position_quantum=1/64,position_rounding=['floor','ceil','floor']),args_from=dict(offset_y=state+['offset'])),dict(type='actor.model_rotation',args=dict(actor=marker,axis='y'),args_from=dict(radians=state+['angle'])),dict(type='sprite.style',args=dict(actor=actor),args_from={channel:state+['color'] for channel in ('red','green','blue')})],end='complete'),dict(automatic=True,end='complete')]),
+            }
+            changed={'any':[{'all':[selected,dict(path=state+['visible'],value=False)]},{'all':[{'not':selected},dict(path=state+['visible'],value=True)]},{'all':[dict(path=state+['visible'],value=True),dict(path=clock,op='gt',value_path=state+['clock'])]}]}
+            catalog.append(dict(id=f'battle.target_marker.{slot}',auto_start=True,repeatable=True,journal_transitions=False,entry='select',when={'all':[dict(path=own+['enabled'],value=True),changed]},nodes=nodes))
+        return dict(catalog=catalog,initial_world=dict(battle=dict(target_markers=dict(enabled=False,mask=0,colors={str(i):color for i,color in enumerate(colors)},slots=states))),actions={'battle.target_markers':dict(when={'all':[dict(scope='facts',path=['mask'],op='gte',value=0),dict(scope='facts',path=['mask'],op='lte',value=2047)]},effects=[dict(op='copy',path=own+['mask'],scope='facts',value_path=['mask'],rounding='floor',bits=16,signed=False)])})
 
     @staticmethod
     def item_consumption():

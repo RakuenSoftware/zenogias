@@ -443,6 +443,10 @@ class BattleAssetImporter(RigAssetImporter):
             assets.update(self.install_party_sprites(folder,library,(0,1,21),effects=effects,battle_attack_voice_enabled=True))
             assets.update(self.install_interface(folder,include_names=True))
             assets.update(self.install_interface(folder,result_screen=True))
+            interface=json.loads((folder/assets['battle.interface.'+str(self.configuration[0])]['file']).read_text())
+            marker=interface['target_marker'];marker_model=len(document['models']);document['models'].append(marker['model'])
+            document['target_markers']=[dict(actor=str(9000+slot),screen_scale=marker['screen_scale']) for slot in actors]
+            document['objects'].extend(dict(id=9000+slot,model=marker_model,position=[0,0,0]) for slot in actors)
             clips={};movements={};deaths={};reactions={}
             for actor in actors:
                 targets=enemies if actor<3 else party_slots
@@ -480,6 +484,7 @@ class BattleAssetImporter(RigAssetImporter):
             effects.link_timelines();assets.update(effects.install(folder))
             world=deepcopy(rules['initial_world']);world.update(random_seed=0,vars={'0':0},gear_positions={},battle_effects=effects.world,presentation=dict(actor_tick=0,effects_active=0))
             world['battle']['controls'].update(enabled=True,menu_enabled=True)
+            world['battle']['target_markers']['enabled']=True
             world['battle']['results']['lifecycle']['enabled']=True
             world['battle']['defeat']['enabled']=True
             program=dict(presentation_hz=60,catalog=rules['catalog']+effects.catalog+reaction_catalog,world=world,actions=rules['actions'],configuration=dict(rules['configuration'],batch_clock_completions=True,journal_lifecycle=False),source=dict(rules['source'],character_library=list(library),normal_encounter=True,pending_commands=True,pending_outcomes=True))

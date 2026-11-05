@@ -34,6 +34,14 @@ public partial class FieldView : Node3D, IScenePresentation
         foreach (var light in lighting.GetValueOrDefault("lights", new GArray()).AsGodotArray()) Field.PresentCommand(new() { ["type"] = "lighting.directional", ["args"] = light });
         if (battle)
         {
+            foreach (var value in Document.GetValueOrDefault("target_markers", new GArray()).AsGodotArray())
+            {
+                using var marker = value.AsGodotDictionary(); string markerActor = marker["actor"].AsString();
+                var markerResult = Field.PresentCommand(new() { ["type"] = "actor.visible", ["args"] = new GDictionary { ["actor"] = markerActor, ["visible"] = false } });
+                using var sizing = marker["screen_scale"].AsGodotDictionary().Duplicate(true); sizing["actor"] = markerActor;
+                if (markerResult == Error.Ok) markerResult = Field.PresentCommand(new() { ["type"] = "actor.model_screen_scale", ["args"] = sizing });
+                if (markerResult != Error.Ok) { _loop.FieldFailed("Cannot bind target marker: " + markerResult); return; }
+            }
             Field.PresentCommand(new() { ["type"] = "camera.script", ["args"] = new GDictionary { ["enabled"] = true } }); Field.PresentCommand(new() { ["type"] = "environment.ambient", ["args"] = new GDictionary { ["color"] = new GArray { 1, 1, 1 } } });
             // The loaded battle draw context uses GTE origin (160, 164),
             // after the boot context's (160, 180). Godot's offset is relative
