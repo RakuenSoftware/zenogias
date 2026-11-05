@@ -1116,8 +1116,8 @@ upload paths (8001d5e4 and 8001dce0). Live-extent playback also requires the gam
 to publish actual nonzero original-frame metrics and retire all pose bindings.
 
 
-Enemy queue preparation now inlines the converted arithmetic graphs into a
-single native program. It computes all targets before applying each attack,
+Enemy queue preparation invokes shared physical, drain, post-result and damage-
+application flows through request/completion counters in the same source tick. It computes all targets before applying each attack,
 then snapshots damage and before/after HP, EP and death status for that queue
 entry. Later attacks see earlier changes. Eighteen additional owned-handler
 checks cover successive hits, multi-target order, drain success/failure,
@@ -2475,12 +2475,27 @@ formation. The production route-install check independently inspects instance
 references and stored node counts. These checks do not establish acceptable
 startup memory, per-tick allocation or complete combat-command coverage.
 
-Queue-linked on-foot packages discard standalone physical, drain and post-result
-flow definitions after embedding their bodies in serial action preparation.
-The independent damage-application flow remains available for item use. The
-standalone rule compiler remains available for bounded retail comparisons.
-This removes duplicate installed code while preserving queue mutation and RNG
-order. It does not remove the remaining expansion inside action preparation.
+On-foot packages retain small calculation instances with canonical actor,
+target and damage-record bindings. Physical damage has one shared body across
+actors, targets and Fei/Citan attack records; power and accuracy modifiers are
+immutable record parameters. Drain selectors share bodies by their source mode.
+Queue preparation requests each calculation and post-result stage, combines its
+target results, then invokes the one damage-application flow. It never embeds
+copies of those bodies. Damage displays and approach routes also share their
+state-scoped bodies. Source tick, RNG and result ordering remain unchanged.
+
+Validate an owned installation with the qualified editor:
+
+```sh
+.venv/bin/python tests/validate_normal_encounter.py disc1.bin --battle=7 --party=0,2 --output=.cache/shared-battle-library --install-family --profile
+.venv/bin/python tests/validate_natural_encounter.py --installation=/path/to/installation --library=.cache/shared-battle-library --profile-memory
+```
+
+The memory check distinguishes cumulative load allocation, retained managed
+memory and process residency, and verifies the retired event runtime is
+collectible. Explicit collection belongs only to this diagnostic; gameplay does
+not force GC. Reduced stored-node counts do not by themselves establish an
+acceptable startup memory budget.
 
 See the engine's `docs/godot_interop.md` for SDK callback-pinning diagnosis and
 qualification. The engine build prepares a private corrected editor, and the

@@ -95,7 +95,7 @@ public partial class ValidateFieldValues : Node
                         }
                         else equal = wanted.VariantType == Variant.Type.Bool ? found.VariantType == Variant.Type.Bool && found.AsBool() == wanted.AsBool() : wanted.VariantType == Variant.Type.String ? found.VariantType == Variant.Type.String && found.AsString() == wanted.AsString() : wanted.VariantType == Variant.Type.Nil ? found.VariantType == Variant.Type.Nil : found.VariantType is Variant.Type.Int or Variant.Type.Float && Math.Abs(found.AsDouble() - wanted.AsDouble()) <= expected.GetValueOrDefault("tolerance", 0).AsDouble();
                     }
-                    if(!equal)throw new InvalidOperationException("Field value failed: "+test["name"]+" path="+Json.Stringify(expected["path"])+" actual="+actual);
+                    if(!equal)throw new InvalidOperationException("Field value failed: "+test["name"]+" path="+Json.Stringify(expected["path"])+" expected="+Json.Stringify(expected["value"])+" actual="+actual);
                 }
                 if (Json.Stringify(initial) != unchanged) throw new InvalidOperationException("Field execution mutated caller state: " + test["name"]);
             }

@@ -78,7 +78,7 @@ def main():
             for field in ('type','amount'):assertions.append(dict(path=['battle','damage',str(i),field],value=result['battle']['damage'][str(i)][field]))
             for field in ('hp','status7c','status80','commands_enabled','kill_tracker'):assertions.append(dict(path=['battle_slots',str(i),field],value=result['battle_slots'][str(i)][field]))
         assertions += [dict(path=['battle',key],value=int(completed)) for key in ('attack_completed','damage_completed')]
-        cases.append(dict(name=name,world=state,catalog=catalog or [BattleRulesCompiler.physical(record,actor,target,index)]+application,configuration=dict(transition_budget=1024),expected=assertions))
+        cases.append(dict(name=name,world=copy.deepcopy(state),catalog=catalog or [BattleRulesCompiler.physical(record,actor,target,index)]+application,configuration=dict(transition_budget=1024),expected=assertions))
     # Minimal synthetic case has two hit rolls and one variance roll. Seed0
     # produces full hit and base damage floor((4*21-3*14)*5/20)=10, plus1.
     record=bytearray(40);record[0x11]=5;state=battle_world();expected=copy.deepcopy(state)

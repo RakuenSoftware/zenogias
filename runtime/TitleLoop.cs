@@ -106,9 +106,9 @@ public partial class TitleLoop : Node
         string key = BattleRequest.Count == 0 ? $"field.{FieldId}.events" : $"battle.{FieldId}.{BattleRequest["asset"].AsInt32()}.cinematic";
         string path = _assets.ResolvedAssets.GetValueOrDefault(key + "." + progress, _assets.ResolvedAssets.GetValueOrDefault(key, "")).AsString();
         if (path == "") { FieldFailed("The installed field events need rebuilding: " + FieldId); return; }
-        var program = _assets.EventContent(_assets.ResolvedAssets.ContainsKey(key + "." + progress) ? key + "." + progress : key);
+        using var program = _assets.EventContent(_assets.ResolvedAssets.ContainsKey(key + "." + progress) ? key + "." + progress : key);
         if (program.Count == 0 || program.GetValueOrDefault("errors", new GArray()).AsGodotArray().Count > 0) { FieldFailed("The installed field event catalog is incomplete."); return; }
-        var world = program["world"].AsGodotDictionary().Duplicate(true);
+        using var world = program["world"].AsGodotDictionary().Duplicate(true);
         if (program.GetValueOrDefault("source", new GDictionary()).AsGodotDictionary().GetValueOrDefault("normal_encounter", false).AsBool() && !FieldWorld.ContainsKey("party")) { FieldFailed("Encounter has no live party roster."); return; }
         if (BattleRequest.Count > 0)
         {
@@ -117,7 +117,7 @@ public partial class TitleLoop : Node
             foreach (var character in view.Document.GetValueOrDefault("characters", new GArray()).AsGodotArray()) entities[character.AsGodotDictionary()["id"].AsInt32().ToString()] = new GDictionary { ["enabled"] = true };
             if (!program["actions"].AsGodotDictionary().ContainsKey("input.buttons")) program["actions"].AsGodotDictionary()["input.buttons"] = Json.ParseString("""{"effects":[{"op":"copy","path":["input","buttons"],"scope":"facts","value_path":["buttons"]}]}""");
         }
-        var configuration = program.GetValueOrDefault("configuration", new GDictionary()).AsGodotDictionary();
+        using var configuration = program.GetValueOrDefault("configuration", new GDictionary()).AsGodotDictionary();
         configuration["reference_roots"] = new GArray { new GArray { "actors", "character_stats", "battle_slots" } };
         Runtime = new WorldEventRuntime(program["catalog"].AsGodotArray(), program["actions"].AsGodotDictionary(), new(), 3, configuration);
         var owner = Runtime;

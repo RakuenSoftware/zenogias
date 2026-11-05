@@ -23,13 +23,41 @@ class BattleEffectsTests(unittest.TestCase):
             self.assertNotIn('nodes',flow)
             self.assertEqual(flow['context_path'],['battle_effects',flow['id']])
             self.assertEqual(flow['when'],original['catalog'][actor]['when'])
-            self.assertEqual(flow['parameters'],{'0':str(actor)})
+            self.assertEqual(flow['parameters'],{'0':str(actor),'1':2})
         body=program['configuration']['flow_templates'][flows[0]['template']]
         edge=body['nodes']['draw']['transitions'][0]
         self.assertEqual(edge['effects'][0]['path'],['_event_context','state','value'])
         self.assertEqual(edge['commands'][0]['args_from']['actor'],['_event_context','parameters','0'])
         self.assertEqual(program['source']['shared_programs']['stored_nodes'],1)
         with self.assertRaisesRegex(ValueError,'already lowered'):BattleEffectCompiler.share_programs(program)
+
+    def test_effect_instances_share_body_with_distinct_child_and_entity_records(self):
+        program=dict(catalog=[],world=dict(battle_effects={name:{} for name in ('first','second')}),source=dict(symbols={name:'battle.playback.'+name for name in ('first','second')}))
+        for name,child,slot in (('first','child.a','0'),('second','child.b','3')):
+            program['catalog'].append(dict(id=name,entry='request',nodes={'request':dict(transitions=[dict(automatic=True,
+                effects=[dict(op='copy',path=['battle_effects',child,'requested'],value_path=['battle_slots',slot,'hp'])],
+                commands=[dict(type='actor.position',args_from=dict(position=['battle_slots',slot,'home']))],end='complete')])}))
+        BattleEffectCompiler.share_programs(program)
+        self.assertEqual(len(program['configuration']['flow_templates']),1)
+        first,second=program['catalog']
+        self.assertEqual(first['template'],second['template'])
+        self.assertEqual(first['bindings'],{'0':['battle_effects','child.a'],'1':['battle_slots','0']})
+        self.assertEqual(second['bindings'],{'0':['battle_effects','child.b'],'1':['battle_slots','3']})
+        self.assertEqual(program['world']['battle_effects'],{'first':{},'second':{}})
+
+    def test_scoped_non_effect_programs_share_their_canonical_state_views(self):
+        program=dict(catalog=[],world={},source={})
+        for name in ('first','second'):
+            own=['battle','popups',name]
+            program['catalog'].append(dict(id=name,context_path=own,entry='fade',nodes={'fade':dict(transitions=[dict(automatic=True,
+                effects=[dict(op='math',path=own+['opacity'],operator='sub',value=1,bits=8,signed=False)],
+                commands=[dict(type='screen.quads.style',args=dict(key=name),args_from=dict(opacity=own+['opacity']))],end='complete')])}))
+        BattleEffectCompiler.share_programs(program)
+        self.assertEqual(len(program['configuration']['flow_templates']),1)
+        for name,flow in zip(('first','second'),program['catalog']):
+            self.assertEqual(flow['context_path'],['battle','popups',name])
+        body=next(iter(program['configuration']['flow_templates'].values()))
+        self.assertEqual(body['nodes']['fade']['transitions'][0]['effects'][0]['path'],['_event_context','state','opacity'])
 
     def test_native_program_binding_preserves_facts_literals_and_existing_argument_sources(self):
         program=dict(catalog=[],world=dict(battle_effects={'first':{},'second':{}}),source=dict(symbols={identifier:'battle.playback.'+identifier for identifier in ('first','second')}))

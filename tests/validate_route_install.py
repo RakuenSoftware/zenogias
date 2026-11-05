@@ -47,8 +47,12 @@ def main():
             flows=[json.loads((converted/assets[key]['file']).read_text()) for key in battle['catalog_assets']]
             instances=[flow for flow in flows if 'template' in flow]
             symbols=battle['source']['symbols']
-            assert not any(symbols.get(flow['id'],flow['id']).startswith(('battle.rules.physical.','battle.rules.drain.','battle.rules.post.')) for flow in flows),('Standalone attack calculations remained after queue linking',encounter)
-            assert instances and all(flow['template'] in templates and 'nodes' not in flow and flow['context_path']==['battle_effects',flow['id']] for flow in instances),('Invalid native playback instance',encounter)
+            calculations=[flow for flow in flows if symbols.get(flow['id'],flow['id']).startswith(('battle.rules.physical.','battle.rules.drain.','battle.rules.post.'))]
+            assert calculations and all('template' in flow and flow.get('bindings') for flow in calculations),('Attack calculations lost their shared bound routines',encounter)
+            physicals=[flow for flow in calculations if symbols.get(flow['id'],flow['id']).startswith('battle.rules.physical.')]
+            assert len({flow['template'] for flow in physicals})==1,('Physical damage expanded by actor, target or character profile',encounter)
+            assert all(not any(name.startswith(('calculate.','post.','apply.')) for name in flow.get('nodes',{})) for flow in flows if symbols.get(flow['id'],flow['id']).startswith('battle.action_calculation.')),('Queue copied shared calculation bodies',encounter)
+            assert instances and all(flow['template'] in templates and 'nodes' not in flow and isinstance(flow.get('context_path'),list) and flow['context_path'] for flow in instances),('Invalid native program instance',encounter)
             stored_nodes=sum(len(flow.get('nodes',{})) for flow in flows)+sum(len(body['nodes']) for body in templates.values())
             assert stored_nodes==battle['source']['shared_programs']['stored_nodes']<battle['source']['shared_programs']['original_nodes'],('Playback program expanded during installation',encounter)
         for resource,animation in ((0,12),(8,7)):
