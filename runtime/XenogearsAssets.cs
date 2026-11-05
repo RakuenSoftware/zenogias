@@ -120,6 +120,27 @@ public partial class XenogearsAssets : Node
         stream.Loop = metadata.ContainsKey("loop_start") ? hasLoop : family == "music";
         stream.LoopOffset = hasLoop ? metadata["loop_start"].AsDouble() / metadata.GetValueOrDefault("sample_rate", 44100).AsDouble() : 0; return stream;
     }
+    public GDictionary EventContent(string key)
+    {
+        string path = ResolvedAssets.GetValueOrDefault(key, "").AsString(); if (path == "") return new();
+        var parsed = Json.ParseString(FileAccess.GetFileAsString(path)); if (parsed.VariantType != Variant.Type.Dictionary) return new();
+        var program = parsed.AsGodotDictionary();
+        if (program.GetValueOrDefault("catalog").VariantType != Variant.Type.Array) return new();
+        if (!program.ContainsKey("catalog_assets")) return program;
+        if (program["catalog_assets"].VariantType != Variant.Type.Array) return new();
+        var catalog = program["catalog"].AsGodotArray().Duplicate();
+        foreach (var reference in program["catalog_assets"].AsGodotArray())
+        {
+            if (reference.VariantType != Variant.Type.String) return new();
+            string source = ResolvedAssets.GetValueOrDefault(reference, "").AsString(); if (source == "") return new();
+            var value = Json.ParseString(FileAccess.GetFileAsString(source)); if (value.VariantType != Variant.Type.Dictionary) return new();
+            var definition = value.AsGodotDictionary();
+            if (definition.GetValueOrDefault("id").VariantType != Variant.Type.String || definition.GetValueOrDefault("nodes").VariantType != Variant.Type.Dictionary) return new();
+            catalog.Add(definition);
+        }
+        program["catalog"] = catalog;
+        return program;
+    }
     public GDictionary FieldContent(Variant id)
     {
         // Reuse decoded poses within a field without retaining prior regions.

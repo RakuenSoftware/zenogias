@@ -181,9 +181,11 @@ public partial class ValidateMountain : Node
             }
             world = loop.State["world"].AsGodotDictionary(); int hp = WorldRules.At(world, new() { "character_stats", "0", "hp" }).AsInt32();
             if (hp != 3) throw new InvalidOperationException($"Bird seed did not apply the original seven HP cost: {hp}.");
-            if (System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--interiors")) foreach (var route in new[] { (Door:47, Room:18, Exit:13, Entry:1), (Door:48, Room:19, Exit:18, Entry:2), (Door:49, Room:19, Exit:19, Entry:3), (Door:51, Room:21, Exit:13, Entry:5) })
+            if (System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--interiors")) foreach (var route in new[] { (Door:47, Room:18, Exit:13, Entry:1), (Door:48, Room:19, Exit:18, Entry:2), (Door:49, Room:19, Exit:19, Entry:3), (Door:50, Room:20, Exit:13, Entry:4), (Door:50, Room:20, Exit:12, Entry:6), (Door:51, Room:21, Exit:13, Entry:5), (Door:55, Room:20, Exit:13, Entry:4) })
             {
-                loop.State["world"].AsGodotDictionary()["vars"].AsGodotDictionary()["0"] = 7; loop.ChangeField(17, 0);
+                // Actor55 is the rooftop "go back down" ladder. Its original
+                // position guard rejects a request from the ground entrance.
+                loop.State["world"].AsGodotDictionary()["vars"].AsGodotDictionary()["0"] = 7; loop.ChangeField(17, route.Door == 55 ? 6 : 0);
                 for (int tick = 0; tick < 240; tick++)
                 {
                     if (IsInstanceValid(loop.FieldView)) { loop.FieldView!.Field.SetPhysicsProcess(false); loop.FieldView.Field.AdvanceDialogue(); }

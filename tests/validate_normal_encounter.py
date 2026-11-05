@@ -30,6 +30,7 @@ def main():
     parser.add_argument('--party',default='all',help='Live membership/order, or all four Fei/Citan rosters.')
     parser.add_argument('--output',type=Path)
     parser.add_argument('--install-only',action='store_true')
+    parser.add_argument('--install-family',action='store_true',help='Install all original mountain formations into one shared native library.')
     parser.add_argument('--near-level-up',action='store_true',help='Start from a legitimate campaign one EXP short of the next levels.')
     parser.add_argument('--seed', type=int, default=0, help='Initial saved campaign RNG seed; never changed during combat.')
     parser.add_argument('--require-failed-escape', action='store_true', help='Assert that the fixed-seed encounter includes a failed Escape before success.')
@@ -46,11 +47,22 @@ def main():
         if args.reuse:
             assert args.output and (folder/'fixture.json').is_file(),'--reuse needs an installed --output folder.'
             assets=json.loads((folder/'fixture.json').read_text())['assets']
-        else:assets=BattleAssetImporter(disc,15,args.battle).install(folder)
+        else:assets=BattleAssetImporter(disc,15,args.battle).install(folder,encounters=range(6) if args.install_family else None)
         for record in assets.values():
             path=folder/record['file']
             assert path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest()==record['sha256'],path
         program=json.loads((folder/assets[f'battle.15.{args.battle}.cinematic']['file']).read_text())
+        for reference in program.get('catalog_assets',[]):program['catalog'].append(json.loads((folder/assets[reference]['file']).read_text()))
+        if args.install_family:
+            references=[]
+            for encounter in range(6):
+                descriptor=json.loads((folder/assets[f'battle.15.{encounter}.cinematic']['file']).read_text())
+                assert descriptor['catalog']==[] and descriptor['catalog_assets'],'Formation embeds its own combat catalog.'
+                assert all(reference in assets for reference in descriptor['catalog_assets'])
+                references.extend(descriptor['catalog_assets'])
+            assert len(set(references))<len(references),'Formation conversion did not share native definitions.'
+            assert not any(f'normal-15-{encounter}' in key for key in assets for encounter in range(6)),'Formation-local asset banks survived installation.'
+            print(f'XENO_SHARED_BATTLE_LIBRARY_PASS formations=6 referenced_flows={len(references)} unique_flows={len(set(references))} shared_sprite_banks=1',flush=True)
         assert program['source']['normal_encounter'] and program['source']['character_library']==[0,2]
         assert program['world']['battle']['controls']['enabled'] and program['world']['battle']['controls']['menu_enabled']
         assert program['actions']['battle.enter']['effects'][0]['op']=='bind_roster'
@@ -92,7 +104,7 @@ def main():
         if args.defeat:
             title=folder/'defeat-title.json';title.write_text(json.dumps(compile_disc_title(disc)));resume['title_program']=str(title.resolve())
         fixture=folder/'fixture.json';fixture.write_text(json.dumps(dict(assets=assets,battle=args.battle,party=list(party),campaign=campaign,near_level_up=args.near_level_up,escape=args.escape,defeat=args.defeat,require_failed_escape=args.require_failed_escape,**resume)))
-        print(f'XENO_NORMAL_PACKAGE_INSTALL_PASS assets={len(assets)} flows={len(program["catalog"])} bytes={sum((folder/record["file"]).stat().st_size for record in assets.values())} seconds={time.monotonic()-start:.3f} original_assets=1 namespaced=1',flush=True)
+        print(f'XENO_NORMAL_BATTLE_INSTALL_PASS assets={len(assets)} flows={len(program["catalog"])} bytes={sum((folder/record["file"]).stat().st_size for record in assets.values())} seconds={time.monotonic()-start:.3f} original_assets=1 shared_library=1',flush=True)
         if args.install_only:return
         for party in rosters:
             if resume:

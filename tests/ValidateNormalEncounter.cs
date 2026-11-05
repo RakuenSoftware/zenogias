@@ -21,6 +21,22 @@ public partial class ValidateNormalEncounter : Node
             bool resume = fixture.ContainsKey("resume_assets_root"), escapeTest = fixture.GetValueOrDefault("escape", false).AsBool(), defeatTest = fixture.GetValueOrDefault("defeat", false).AsBool();
             if (resume) { assets.RootPath = fixture["resume_assets_root"].AsString().TrimEnd('/') + "/"; assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure); }
             foreach (var record in fixture["assets"].AsGodotDictionary()) assets.ResolvedAssets[record.Key] = Path.Combine(folder, record.Value.AsGodotDictionary()["file"].AsString());
+            string eventKey = $"battle.15.{fixture["battle"].AsInt32()}.cinematic";
+            using (var descriptor = Json.ParseString(Godot.FileAccess.GetFileAsString(assets.ResolvedAssets[eventKey].AsString())).AsGodotDictionary())
+            {
+                if (descriptor.ContainsKey("catalog_assets"))
+                {
+                    var references = descriptor["catalog_assets"].AsGodotArray();
+                    if (descriptor["catalog"].AsGodotArray().Count != 0 || references.Count == 0) throw new InvalidOperationException("Formation retained an independent native catalog.");
+                    string reference = references[0].AsString(), source = assets.ResolvedAssets[reference].AsString();
+                    assets.ResolvedAssets.Remove(reference);
+                    using (var missing = assets.EventContent(eventKey)) if (missing.Count != 0) throw new InvalidOperationException("Missing shared native definition silently dropped a flow.");
+                    string malformed = Path.Combine(folder, "invalid-library-definition.json"); System.IO.File.WriteAllText(malformed, "{\"id\":\"invalid\",\"nodes\":[]}"); assets.ResolvedAssets[reference] = malformed;
+                    using (var invalid = assets.EventContent(eventKey)) if (invalid.Count != 0) throw new InvalidOperationException("Malformed shared native definition entered the runtime.");
+                    assets.ResolvedAssets[reference] = source;
+                    GD.Print($"XENO_SHARED_EVENT_LOADING_PASS referenced_flows={references.Count} missing_rejected=1 malformed_rejected=1 native_executor=1");
+                }
+            }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false); loop.BackgroundEvents = false; loop.Paused = true;
             var scenes = GetNode<SceneManager>("/root/SceneManager");
             if (defeatTest)

@@ -31,7 +31,7 @@ class FieldAssetImporter:
         from .audio_assets import AudioAssetImporter
         destination = Path(destination)
         destination.mkdir(parents=True, exist_ok=True)
-        assets = {}
+        assets = {}; audio_cache = {}
         font = DialogueFontImporter.export(disc,destination)
         assets.update(DialoguePortraitImporter.install(disc,destination))
         assets.update(ShopAssetImporter(disc).install(destination))
@@ -39,18 +39,39 @@ class FieldAssetImporter:
             assets[key] = dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
         with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:
             temporary = Path(temporary)
-            assets.update(cls.install_fields(disc,destination,(4,2,14,13,1,5,6,7,8,10,11,17)))
+            assets.update(cls.install_fields(disc,destination,(4,2,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21)))
             character = CharacterAssetImporter(unpack(disc.file(disc.dirs[4] + 3)))
             assets.update(character.install(destination,'fei'))
             assets.update(CharacterAssetImporter(unpack(disc.file(disc.dirs[4]+5))).install(destination,'citan'))
             for resource in (60,61):
                 assets.update(CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+resource-2)).install(destination,f'special-{resource}'))
-            for resource in (0,29):assets.update(RigAssetImporter(disc,resource).install(destination))
             assets.update(BattleAssetImporter(disc,2,1).install(destination))
             from .worldmap_assets import WorldMapAssetImporter
             assets.update(WorldMapAssetImporter(disc).install(destination))
             programs = [compile_disc_field(disc,4)]+[compile_disc_field(disc,field,initial_progress=progress,party=disc.initial_campaign_state()['party'] if field in (2,14) else [0],reachable_only=True) for field,progress in [(2,3),(14,3),(14,7),(13,6),(13,7),(1,6),(1,7),(5,None),(6,None),(7,None),(8,None),(10,7),(11,7),(17,7)]]
+            # Keep the opening's specialized profiles, and install complete
+            # native room scripts for persistent story progress on this route.
+            programs += [compile_disc_field(disc,field,party=[0],reachable_only=True) for field in (1,9,10,11,12,15,16,17,18,19,20,21)]
+            field_rigs={}
             for program in programs:
+                bindings={};animations=[]
+                for flow in program['catalog']:
+                    for node in flow['nodes'].values():
+                        for edge in node['transitions']:
+                            for command in edge.get('commands',[]):
+                                args=command.get('args',{})
+                                if command['type']=='actor.rig':
+                                    resource=int(args['asset']);field_rigs.setdefault(resource,set());bindings.setdefault(args['actor'],set()).add(resource)
+                                elif command['type']=='rig.animation':animations.append(args)
+                for args in animations:
+                    resources=bindings.get(args['actor'],set())
+                    if len(resources)==1:field_rigs[next(iter(resources))].add(int(args['animation']))
+            for resource,animations in sorted(field_rigs.items()):
+                rig=RigAssetImporter(disc,resource)
+                rig.animation_ids=tuple(sorted(set(rig.animation_ids)|animations))
+                assets.update(rig.install(destination))
+            for program in programs:
+                if program['errors']:raise ValueError(f"Unconverted installed field events: {program['source']['field']}: {program['errors']}")
                 field,progress = program['source']['field'],program['source']['initial_progress']
                 suffix = '' if progress is None else f'.{progress}'
                 filename = f'field-{field}-events{suffix}.json'
@@ -61,9 +82,13 @@ class FieldAssetImporter:
                         for program in programs for flow in program['catalog'] for node in flow['nodes'].values()
                         for edge in node['transitions'] for command in edge.get('commands',[])
                         if (command['type']=='music.play' and int(command['args']['asset'])!=255) or (command['type']=='sound.play' and int(command['args']['asset'])!=0)}
+            # Room 20 also contains later-disc scenes under entry IDs 2/3.
+            # This route reaches its normal upstairs entrances 0/1; retain the
+            # source graph without importing those unrelated late-game movies.
+            assets.update(BattleAssetImporter(disc,15,0).install(destination,audio_cache=audio_cache,encounters=range(6)))
             cinematic=json.loads((destination/assets['battle.2.1.cinematic']['file']).read_text())
             requests.update(tuple(request) for request in cinematic['audio_requests'])
-            assets.update(AudioAssetImporter.install(disc,destination,requests))
+            assets.update(AudioAssetImporter.install(disc,destination,requests,cache=audio_cache))
         return assets
 
     @classmethod

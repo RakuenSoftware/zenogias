@@ -7,6 +7,19 @@ from asset_pipeline.battle_cinematic import BattleCinematicCompiler
 
 
 class BattleEffectsTests(unittest.TestCase):
+    def test_shared_library_identifiers_do_not_depend_on_formation_catalog_order(self):
+        published=[]
+        for identifiers in (('shared.program','other.program'),('extra.program','other.program','shared.program')):
+            compiler=BattleEffectCompiler(None)
+            compiler.world={identifier:dict(requested=0,completed=0) for identifier in identifiers}
+            compiler.catalog=[dict(id=identifier,entry='end',when=dict(path=['battle_effects',identifier,'requested'],op='gt',value_path=['battle_effects',identifier,'completed']),nodes={'end':dict(transitions=[dict(automatic=True,end='complete')])}) for identifier in identifiers]
+            program=dict(catalog=compiler.catalog,world={})
+            compiler.finalize(program,stable_identifiers=True)
+            symbols={original:short for short,original in program['source']['symbols'].items()}
+            published.append({identifier:symbols[identifier] for identifier in ('shared.program','other.program')})
+            self.assertEqual(len(set(program['source']['symbols'])),len(program['source']['symbols']))
+        self.assertEqual(published[0],published[1])
+
     def test_serial_attack_binds_live_target_without_recompiling_sprite_program(self):
         source=bytearray(68)
         struct.pack_into('<H',source,60,64)

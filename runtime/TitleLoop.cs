@@ -106,9 +106,9 @@ public partial class TitleLoop : Node
         string key = BattleRequest.Count == 0 ? $"field.{FieldId}.events" : $"battle.{FieldId}.{BattleRequest["asset"].AsInt32()}.cinematic";
         string path = _assets.ResolvedAssets.GetValueOrDefault(key + "." + progress, _assets.ResolvedAssets.GetValueOrDefault(key, "")).AsString();
         if (path == "") { FieldFailed("The installed field events need rebuilding: " + FieldId); return; }
-        var parsed = Json.ParseString(FileAccess.GetFileAsString(path));
-        if (parsed.VariantType != Variant.Type.Dictionary || parsed.AsGodotDictionary().GetValueOrDefault("errors", new GArray()).AsGodotArray().Count > 0) { FieldFailed("The installed field event catalog is incomplete."); return; }
-        var program = parsed.AsGodotDictionary(); var world = program["world"].AsGodotDictionary().Duplicate(true);
+        var program = _assets.EventContent(_assets.ResolvedAssets.ContainsKey(key + "." + progress) ? key + "." + progress : key);
+        if (program.Count == 0 || program.GetValueOrDefault("errors", new GArray()).AsGodotArray().Count > 0) { FieldFailed("The installed field event catalog is incomplete."); return; }
+        var world = program["world"].AsGodotDictionary().Duplicate(true);
         if (program.GetValueOrDefault("source", new GDictionary()).AsGodotDictionary().GetValueOrDefault("normal_encounter", false).AsBool() && !FieldWorld.ContainsKey("party")) { FieldFailed("Encounter has no live party roster."); return; }
         if (BattleRequest.Count > 0)
         {

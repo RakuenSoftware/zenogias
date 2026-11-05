@@ -965,7 +965,7 @@ class BattleEffectCompiler:
         linked.extend(definitions[interruption['monitor']] for interruption in self.interruptions.values())
         self.catalog=linked
 
-    def finalize(self,program,*,compact_identifiers=True):
+    def finalize(self,program,*,compact_identifiers=True,stable_identifiers=False):
         """Prune private storage and publish compact native program identifiers.
 
         This pass runs offline. Random writes retain their seed effects, parent
@@ -1071,10 +1071,12 @@ class BattleEffectCompiler:
         program['world']['battle_effects']=self.world
         if compact_identifiers:
             # One bijection changes references, never graph behavior. Retain the
-            # readable source names in the developer symbol map.
-            symbols={flow['id']:f'b{index}' for index,flow in enumerate(catalog)}
+            # readable source names in the developer symbol map. Shared library
+            # IDs must not change when another formation adds/removes a flow.
+            symbols={flow['id']:('b'+hashlib.sha256(flow['id'].encode()).hexdigest()[:16] if stable_identifiers else f'b{index}') for index,flow in enumerate(catalog)}
             for identifier in self.world:
-                if identifier not in symbols:symbols[identifier]=f'p{len(symbols)}'
+                if identifier not in symbols:symbols[identifier]='p'+hashlib.sha256(identifier.encode()).hexdigest()[:16] if stable_identifiers else f'p{len(symbols)}'
+            if len(set(symbols.values()))!=len(symbols):raise ValueError('Native battle identifier collision.')
             for key in ('catalog','actions','world'):
                 if key in program:program[key]=rename(program[key])
             program.setdefault('source',{})['symbols']={short:original for original,short in symbols.items()}
