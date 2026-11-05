@@ -1690,6 +1690,26 @@ scripts; the full route, world-map menu/save
 behavior, remaining save opportunities and retail menu presentation still need
 end-to-end verification.
 
+### Lahan side rooms
+
+Disc installation includes the RPS house (`Field7`) and its basement (`Field8`),
+their original event catalogs, Fei's special animation bank61 and the house's
+animated texture patches. The catalogs retain runtime story conditions.
+
+```sh
+godot-dotnet --headless --audio-driver Dummy --path . res://tests/validate_lahan_interiors.tscn -- --assets-root=/path/to/owned/installation
+```
+
+This check runs the original RPS interaction with insufficient gold, walks the
+original floor and stairs to the basement, chooses the elder's allowance branch,
+and verifies 120G and persistent bit7 of variable706. It walks upstairs and back
+down, then repeats the conversation to verify that reloading the field does not
+award a second allowance. It does not establish full RPS minigame fidelity:
+the timed choice contains text control `0F 0D 80`, whose retail handler at
+`800343E0` sets delay128, auto-close and the confirmable-delay flag. That timing
+and the winning streak/reward routes remain unverified; the item shop is also
+still absent from installation pending its store-menu command.
+
 
 ### Native Item rule boundaries
 

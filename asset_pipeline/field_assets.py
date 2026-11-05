@@ -37,17 +37,17 @@ class FieldAssetImporter:
             assets[key] = dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
         with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:
             temporary = Path(temporary)
-            assets.update(cls.install_fields(disc,destination,(4,2,14,13,1,5,10,11,17)))
+            assets.update(cls.install_fields(disc,destination,(4,2,14,13,1,5,7,8,10,11,17)))
             character = CharacterAssetImporter(unpack(disc.file(disc.dirs[4] + 3)))
             assets.update(character.install(destination,'fei'))
             assets.update(CharacterAssetImporter(unpack(disc.file(disc.dirs[4]+5))).install(destination,'citan'))
-            painting = CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+60-2))
-            assets.update(painting.install(destination,'special-60'))
+            for resource in (60,61):
+                assets.update(CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+resource-2)).install(destination,f'special-{resource}'))
             for resource in (0,29):assets.update(RigAssetImporter(disc,resource).install(destination))
             assets.update(BattleAssetImporter(disc,2,1).install(destination))
             from .worldmap_assets import WorldMapAssetImporter
             assets.update(WorldMapAssetImporter(disc).install(destination))
-            programs = [compile_disc_field(disc,4)]+[compile_disc_field(disc,field,initial_progress=progress,party=disc.initial_campaign_state()['party'] if field in (2,14) else [0],reachable_only=True) for field,progress in [(2,3),(14,3),(14,7),(13,6),(13,7),(1,6),(1,7),(5,None),(10,7),(11,7),(17,7)]]
+            programs = [compile_disc_field(disc,4)]+[compile_disc_field(disc,field,initial_progress=progress,party=disc.initial_campaign_state()['party'] if field in (2,14) else [0],reachable_only=True) for field,progress in [(2,3),(14,3),(14,7),(13,6),(13,7),(1,6),(1,7),(5,None),(7,None),(8,None),(10,7),(11,7),(17,7)]]
             for program in programs:
                 field,progress = program['source']['field'],program['source']['initial_progress']
                 suffix = '' if progress is None else f'.{progress}'
@@ -383,7 +383,7 @@ class FieldAssetImporter:
             image.save(destination/(name+'.png'))
             document['particle_shapes'][str(index)] = dict(texture=name,size=[width/2,height/2],offset=[dx/4,-dy/4])
         document['texture_patches'] = {}
-        if self.field in (11,12,13,19):
+        if self.field in (7,11,12,13,19):
             from .field_events import compile_disc_field
             program = compile_disc_field(self.disc,self.field,initial_progress=6 if self.field==13 else 7,party=[0],reachable_only=True)
             operations = {}
