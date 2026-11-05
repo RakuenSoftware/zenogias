@@ -2,6 +2,7 @@ using Godot;
 using System;
 using System.Collections.Generic;
 using Wol.Engine.World;
+using Wol.Engine.Events;
 using GArray = Godot.Collections.Array;
 using GDictionary = Godot.Collections.Dictionary;
 
@@ -12,6 +13,90 @@ public partial class ShopMenu : Node
 {
     private GDictionary _interface = new();
     private readonly Dictionary<string, Texture2D> _textures = new();
+
+    public WorldEventRuntime? Runtime;
+    public GDictionary State = new();
+    public bool IsOpen => _commandId != "";
+    private TitleLoop? _loop;
+    private string _commandId = "";
+    private bool _fieldProcessing, _wasPaused;
+    private double _accumulator;
+    private int _sourceTick, _renderedCursorFrame;
+
+    public Error Open(string commandId)
+    {
+        if (IsOpen || commandId == "") return Error.AlreadyInUse;
+        _loop = GetNode<TitleLoop>("/root/TitleLoop");
+        if (_loop.Runtime == null || !IsInstanceValid(_loop.FieldView) || _loop.Runtime.ClockTask != null) return Error.Unavailable;
+        _interface.Dispose(); _interface = new(); _textures.Clear();
+        using var catalog = new GArray(); using var actions = new GDictionary();
+        foreach (var value in _loop.Runtime.Catalog) if (value.AsGodotDictionary()["id"].AsString().StartsWith("shop.", StringComparison.Ordinal)) catalog.Add(value);
+        foreach (var entry in _loop.Runtime.Actions) if (entry.Key.AsString().StartsWith("shop.", StringComparison.Ordinal)) actions[entry.Key] = entry.Value;
+        if (catalog.Count == 0 || actions.Count == 0) return Error.FileMissingDependencies;
+        Runtime = new WorldEventRuntime(catalog, actions, partyCapacity: 3, configuration: new() { ["transition_budget"] = _loop.Runtime.TransitionBudget, ["journal_lifecycle"] = false, ["reference_roots"] = new GArray { new GArray { "actors", "character_stats" } } });
+        if (Runtime.Errors.Count > 0) return Error.InvalidData;
+        using var fieldWorld = _loop.State["world"].AsGodotDictionary(); using var world = new GDictionary { ["shop"] = fieldWorld["shop"].AsGodotDictionary().Duplicate(true) };
+        string transfer = WorldRules.MoveRoots(fieldWorld, world, TitleLoop.PersistentWorldRoots); if (transfer != "") return Error.InvalidData;
+        State = Runtime.InitialState(world); _commandId = commandId; _wasPaused = _loop.Paused; _fieldProcessing = _loop.FieldView!.Field.IsPhysicsProcessing();
+        _loop.Paused = true; _loop.FieldView.Field.SetPhysicsProcess(false); _loop.FieldInteractions.Clear(); _loop.FieldInputEdges.Clear(); _accumulator = 0; _sourceTick = 0; _renderedCursorFrame = 0;
+        var backdrop = _loop.FieldView.Field.PresentCommand(new() { ["type"] = "screen.quads.show", ["args"] = new GDictionary { ["key"] = "shop.backdrop", ["screen_position"] = new GArray { 0, 0 }, ["quads"] = new GArray { new GDictionary { ["offset"] = new GArray { 0, 0 }, ["size"] = new GArray { 320, 224 }, ["color"] = new GArray { 0, 0, 0, 1 } } } } });
+        return backdrop == Error.Ok ? Show(_loop.FieldView.Field, State["world"].AsGodotDictionary()["shop"].AsGodotDictionary()) : backdrop;
+    }
+
+    public Error Press(int button)
+    {
+        if (!IsOpen || Runtime == null || _loop?.FieldView == null || button < 0 || button > 5) return Error.InvalidParameter;
+        using var shop = State["world"].AsGodotDictionary()["shop"].AsGodotDictionary(); if (shop.GetValueOrDefault("busy", false).AsBool()) return Error.Ok;
+        string page = shop["page"].AsString();
+        if (page is "main" or "sell" && button is 0 or 2) return Error.Ok;
+        string action = page switch { "main" => "shop.main_input", "sell" => "shop.sell_category_input", "buy" => "shop.buy_input", "sell_items" => "shop.sell_input", "sell_equipped" => "shop.equipped_input", "buy_confirm" or "buy_cancel" or "sell_confirm" or "sell_cancel" => "shop.confirm_input", _ => "" };
+        if (action == "") return Error.Unavailable;
+        using var result = Runtime.Dispatch(State, action, new() { ["button"] = button }); if (!result["ok"].AsBool()) return Error.Failed;
+        var previous = State; State = Runtime.CurrentState!; previous.Dispose();
+        using var current = State["world"].AsGodotDictionary()["shop"].AsGodotDictionary();
+        if (current["close_requested"].AsBool()) { Close(); return Error.Ok; }
+        var presentation = Show(_loop.FieldView.Field, current, _sourceTick); _renderedCursorFrame = (_sourceTick + 1) / 6 % 5; return presentation;
+    }
+
+    public void Close()
+    {
+        if (!IsOpen || _loop == null) return;
+        using var world = State["world"].AsGodotDictionary(); using var fieldWorld = _loop.State["world"].AsGodotDictionary();
+        string transfer = WorldRules.MoveRoots(world, fieldWorld, TitleLoop.PersistentWorldRoots); if (transfer != "") { _loop.FieldFailed(transfer); return; }
+        fieldWorld["shop"] = world["shop"].AsGodotDictionary().Duplicate(true);
+        if (IsInstanceValid(_loop.FieldView))
+        {
+            foreach (string key in new[] { "shop.menu", "shop.backdrop" }) _loop.FieldView!.Field.PresentCommand(new() { ["type"] = "screen.quads.close", ["args"] = new GDictionary { ["key"] = key } });
+            _loop.FieldView!.Field.SetPhysicsProcess(_fieldProcessing);
+        }
+        string commandId = _commandId; _commandId = ""; _loop.FieldInputEdges.Clear(); _loop.FieldInteractions.Clear(); _loop.FieldCommandCompleted(commandId, new()); _loop.Paused = _wasPaused;
+        State.Dispose(); State = new(); Runtime = null;
+    }
+
+    public override void _PhysicsProcess(double delta)
+    {
+        if (!IsOpen || Runtime == null || _loop?.FieldView == null || _loop.Failure != "") return;
+        using var shop = State["world"].AsGodotDictionary()["shop"].AsGodotDictionary();
+        if (shop["page"].AsString() is not ("buy" or "sell_items")) return;
+        // The source row cursor advances per menu draw. Shop rules have no
+        // timed transitions: native Dispatch settles every input and derived
+        // view, so idle frames need neither event-state copies nor UI rebuilds.
+        _accumulator += delta * 60;
+        while (_accumulator >= 1 - .000001) { _accumulator -= 1; _sourceTick++; }
+        int frame = (_sourceTick + 1) / 6 % 5; if (frame == _renderedCursorFrame) return;
+        _renderedCursorFrame = frame;
+        var error = Show(_loop.FieldView.Field, shop, _sourceTick);
+        if (error != Error.Ok) _loop.FieldFailed("Shop presentation: " + error);
+    }
+
+    public override void _Input(InputEvent @event)
+    {
+        if (!IsOpen) return;
+        int button = @event.IsAction("ui_right") ? 0 : @event.IsAction("ui_down") ? 1 : @event.IsAction("ui_left") ? 2 : @event.IsAction("ui_up") ? 3 : @event.IsAction("ui_accept") ? 4 : @event.IsAction("ui_cancel") ? 5 : -1;
+        if (button < 0) return;
+        GetViewport().SetInputAsHandled(); if (!@event.IsPressed() || @event.IsEcho()) return;
+        var error = Press(button); if (error != Error.Ok) _loop?.FieldFailed("Shop input: " + error);
+    }
 
     public Error Show(FieldScene field, GDictionary shop, int sourceTick = 0)
     {

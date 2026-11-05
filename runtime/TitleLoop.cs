@@ -28,10 +28,11 @@ public partial class TitleLoop : Node
     public string Failure = "";
     public FieldView? FieldView;
     public AudioDirector Audio = null!;
+    public ShopMenu Shop = null!;
     public AcceptDialog? FailureDialog;
     public CanvasLayer? MovieOverlay;
     public double SceneTickAccumulator;
-    private static readonly GArray PersistentWorldRoots = new() { "actors", "character_stats", "party", "party_frame_mask", "available_party", "gold", "inventory", "inventory_slots", "mounted", "assigned_gears", "random_seed" };
+    internal static readonly GArray PersistentWorldRoots = new() { "actors", "character_stats", "party", "party_frame_mask", "available_party", "gold", "inventory", "inventory_slots", "mounted", "assigned_gears", "random_seed" };
     private static readonly string[] ActorEquipmentFields = { "weapon_id", "accessory_0", "accessory_1", "accessory_2" };
     private string _startupAction = "boot";
     private bool _titleExtraAmvNext;
@@ -50,6 +51,7 @@ public partial class TitleLoop : Node
     }
     public void ReturnToTitle()
     {
+        if (IsInstanceValid(Shop)) Shop.Close();
         CloseSaveSlots(); _loadedCheckpoint = new();
         FieldInputEdges.Clear(); FieldInteractions.Clear();
         if (Runtime != null && Runtime.ClockTask != null) { Runtime.ClockTask!.GetAwaiter().GetResult(); Runtime.AdvanceTicks(new(), background: true); }
@@ -196,7 +198,7 @@ public partial class TitleLoop : Node
     }
     public override void _Ready()
     {
-        _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); _scenes = GetNode<SceneManager>("/root/SceneManager"); Audio = new AudioDirector(); AddChild(Audio); Audio.CommandCompleted += FieldCommandCompleted;
+        _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); _scenes = GetNode<SceneManager>("/root/SceneManager"); Audio = new AudioDirector(); AddChild(Audio); Audio.CommandCompleted += FieldCommandCompleted; Shop = new ShopMenu(); AddChild(Shop);
         using var config = new ConfigFile(); if (config.Load(Preferences) == Error.Ok)
         {
             _assets.EnhanceSprites = config.GetValue("xeno", "enhance_sprites", true).AsBool();
@@ -302,6 +304,7 @@ public partial class TitleLoop : Node
     }
     public override void _Input(InputEvent @event)
     {
+        if (IsInstanceValid(Shop) && Shop.IsOpen) return;
         int button = @event.IsAction("ui_accept") ? 0x20 : BattleRequest.Count == 0 ? 0 : @event.IsAction("ui_cancel") ? 0x40 : @event.IsAction("field_jump") ? 0x80 : @event.IsAction("battle_medium") ? 0x10 : @event.IsAction("ui_up") ? 0x1000 : @event.IsAction("ui_right") ? 0x2000 : @event.IsAction("ui_down") ? 0x4000 : @event.IsAction("ui_left") ? 0x8000 : 0;
         if (Failure != "" || button == 0 || State.Count == 0) return;
         int held = FieldInputEdges.Count > 0 ? FieldInputEdges[^1] : State["world"].AsGodotDictionary()["input"].AsGodotDictionary()["buttons"].AsInt32();
@@ -337,7 +340,7 @@ public partial class TitleLoop : Node
     }
     public void PresentCommands()
     {
-        var acknowledged = new GArray(); var handoffs = new List<string>(); var requestedBattle = new GDictionary();
+        var acknowledged = new GArray(); var handoffs = new List<string>(); var requestedBattle = new GDictionary(); string requestedShop = "";
         if (IsInstanceValid(FieldView))
         {
             using var cancellationWorldValue = State["world"]; using var cancellationWorld = cancellationWorldValue.AsGodotDictionary();
@@ -402,6 +405,7 @@ public partial class TitleLoop : Node
                 case "battle.error": FieldFailed(args["message"].AsString()); return;
                 case "battle.play": requestedBattle = args.Duplicate(true); requestedBattle["handoff_id"] = id; break;
                 case "battle.script_return": if (BattleRequest.Count == 0) { FieldFailed("Battle return has no owning field handoff."); return; } if (args.GetValueOrDefault("result", 1).AsInt32() == 0x81) { _startupAction = "title.return"; ReturnToTitle(); return; } if (BattleRequest.GetValueOrDefault("resume", false).AsBool()) { _ = FinishBattle(); return; } NextField = new() { ["field"] = BattleRequest["return_field"], ["entry"] = BattleRequest["entry"] }; if (blocking) handoffs.Add(id); break;
+                case "shop.open": requestedShop = id; break;
                 case "game.menu": if (args.GetValueOrDefault("mode", 0).AsInt32() != 1) { FieldFailed("The normal game menu is not implemented yet."); return; } OpenSaveSlots(true, id); break;
                 case "music.ready": FieldCommandCompleted(id, new()); break;
                 default:
@@ -427,6 +431,7 @@ public partial class TitleLoop : Node
         if (NextField.Count > 0) { var destination = NextField.Duplicate(true); NextField.Clear(); if (destination.GetValueOrDefault("new_game", false).AsBool()) State.Clear(); ChangeField(destination["field"].AsInt32(), destination.GetValueOrDefault("entry", 0).AsInt32()); return; }
         var pending = new GDictionary(); foreach (var value in State["outbox"].AsGodotArray()) { string id = value.AsGodotDictionary()["id"].AsString(); if (Presented.ContainsKey(id)) pending[id] = true; }
         Presented = pending;
+        if (requestedShop != "" && Shop.Open(requestedShop) != Error.Ok) FieldFailed("Cannot open installed merchant session.");
     }
     public void ApplyAudio() { SoundWidth.PanPullout = new[] { 1f, 1.5f, 0f }[SoundMode]; AudioServer.SetBusVolumeDb(0, Mathf.LinearToDb(Math.Max(Volume, .0001f))); AudioServer.SetBusMute(0, Volume == 0); }
     public void SavePreferences()

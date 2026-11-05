@@ -27,17 +27,19 @@ class FieldAssetImporter:
         from .text import DialogueFontImporter, DialoguePortraitImporter
         from .rig_assets import RigAssetImporter
         from .battle_assets import BattleAssetImporter
+        from .shop_assets import ShopAssetImporter
         from .audio_assets import AudioAssetImporter
         destination = Path(destination)
         destination.mkdir(parents=True, exist_ok=True)
         assets = {}
         font = DialogueFontImporter.export(disc,destination)
         assets.update(DialoguePortraitImporter.install(disc,destination))
+        assets.update(ShopAssetImporter(disc).install(destination))
         for key,filename in [('font.dialogue','dialogue-font.json'),('graphics/dialogue.font','dialogue-font.png')]:
             assets[key] = dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
         with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:
             temporary = Path(temporary)
-            assets.update(cls.install_fields(disc,destination,(4,2,14,13,1,5,7,8,10,11,17)))
+            assets.update(cls.install_fields(disc,destination,(4,2,14,13,1,5,6,7,8,10,11,17)))
             character = CharacterAssetImporter(unpack(disc.file(disc.dirs[4] + 3)))
             assets.update(character.install(destination,'fei'))
             assets.update(CharacterAssetImporter(unpack(disc.file(disc.dirs[4]+5))).install(destination,'citan'))
@@ -47,7 +49,7 @@ class FieldAssetImporter:
             assets.update(BattleAssetImporter(disc,2,1).install(destination))
             from .worldmap_assets import WorldMapAssetImporter
             assets.update(WorldMapAssetImporter(disc).install(destination))
-            programs = [compile_disc_field(disc,4)]+[compile_disc_field(disc,field,initial_progress=progress,party=disc.initial_campaign_state()['party'] if field in (2,14) else [0],reachable_only=True) for field,progress in [(2,3),(14,3),(14,7),(13,6),(13,7),(1,6),(1,7),(5,None),(7,None),(8,None),(10,7),(11,7),(17,7)]]
+            programs = [compile_disc_field(disc,4)]+[compile_disc_field(disc,field,initial_progress=progress,party=disc.initial_campaign_state()['party'] if field in (2,14) else [0],reachable_only=True) for field,progress in [(2,3),(14,3),(14,7),(13,6),(13,7),(1,6),(1,7),(5,None),(6,None),(7,None),(8,None),(10,7),(11,7),(17,7)]]
             for program in programs:
                 field,progress = program['source']['field'],program['source']['initial_progress']
                 suffix = '' if progress is None else f'.{progress}'

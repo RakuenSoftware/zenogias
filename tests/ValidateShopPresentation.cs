@@ -1,6 +1,7 @@
 using Godot;
 using System;
 using Wol.Engine.World;
+using Wol.Engine.Events;
 using GArray = Godot.Collections.Array;
 using GDictionary = Godot.Collections.Dictionary;
 
@@ -134,6 +135,93 @@ public partial class ValidateShopPresentation : Node
                 new GDictionary { ["page"] = "sell_equipped", ["equipped_members"] = new GArray { 0, 2, 10 }, ["equipped_cursor"] = 3 },
                 new GDictionary { ["page"] = "sell_equipped", ["equipped_members"] = new GArray { .5 }, ["equipped_cursor"] = 0 } })
                 if (menu.Show(field, invalid) != Error.InvalidParameter || retained == null || retained.GetChildCount() != retainedCount) throw new InvalidOperationException("Invalid equipped selector changed its existing presentation.");
+            // Exercise the actual installed merchant field and modal adapter,
+            // beyond the independent pixel/layout checks above.
+            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false); loop.Shop.SetPhysicsProcess(false); loop.BackgroundEvents = false;
+            var scenes = GetNode<Wol.Engine.SceneManager>("/root/SceneManager");
+            GetTree().CurrentScene = null; await scenes.RetireRenderedNode(field);
+            loop.State = new() { ["world"] = new GDictionary { ["vars"] = new GDictionary { ["0"] = 6 }, ["party"] = new GArray { 0 }, ["gold"] = 100 } };
+            loop.ChangeField(6);
+            bool entered = false;
+            for (int tick = 0; tick < 1200; tick++)
+            {
+                if (IsInstanceValid(loop.FieldView)) loop.FieldView!.Field.SetPhysicsProcess(false);
+                loop._PhysicsProcess(1d / 30);
+                if (IsInstanceValid(loop.FieldView) && !loop.Paused) loop.FieldView!.Field._PhysicsProcess(1d / 30);
+                if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                if (tick > 120 && IsInstanceValid(loop.FieldView) && !loop.Paused && !scenes.IsTransitioning && loop.FieldView!.Field.ControlEnabled) { entered = true; break; }
+            }
+            if (!entered || loop.FieldId != 6) throw new InvalidOperationException("Original merchant interior did not initialize or remain active: " + loop.FieldId);
+            var merchantField = loop.FieldView!.Field;
+            int originalCount = loop.State["world"].AsGodotDictionary()["inventory"].AsGodotDictionary().GetValueOrDefault("1", 0).AsInt32();
+            using var actorBefore = WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "character_stats", "0" }).AsGodotDictionary();
+            int firstAccessory = actorBefore["accessory_0"].AsInt32();
+            using var rules = Json.ParseString(FileAccess.GetFileAsString(assets.ResolvedAssets["field.6.events"].AsString())).AsGodotDictionary();
+            int accessoryPrice = rules["world"].AsGodotDictionary()["shop"].AsGodotDictionary()["sale_records_2"].AsGodotDictionary()[(512 + firstAccessory).ToString()].AsGodotDictionary()["price"].AsInt32();
+            for (int visit = 0; visit < 2; visit++)
+            {
+                if (visit == 0 && DisplayServer.GetName() != "headless")
+                {
+                    await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                    using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(root.PathJoin("live-merchant-interior.png"));
+                }
+                bool approachedCounter = visit > 0;
+                loop.BackgroundEvents = visit == 1; merchantField.SetPhysicsProcess(true);
+                for (int tick = 0; tick < 600 && !loop.Shop.IsOpen; tick++)
+                {
+                    if (merchantField.Dialogues.Count > 0) merchantField.AdvanceDialogue();
+                    else if (merchantField.ControlEnabled)
+                    {
+                        var player = merchantField.Actors[merchantField.PlayerId].Position;
+                        // The source walkmesh marks the diagonal counter top as
+                        // blocked for the player. Approach its front corner.
+                        var corner = new Vector3(-1.7f, 0, -2.2f);
+                        if (!approachedCounter && player.DistanceTo(corner) < .12f) approachedCounter = true;
+                        var approach = (approachedCounter ? merchantField.Actors["11"].Position + merchantField.ActorInteractionOffsets.GetValueOrDefault("11") : corner) - player; approach.Y = 0;
+                        merchantField.MoveActor(approach.Normalized(), 1d / 30);
+                        float reach = merchantField.ActorBounds.GetValueOrDefault("11", new GDictionary()).GetValueOrDefault("radius", .25).AsSingle() + merchantField.ActorBounds.GetValueOrDefault(merchantField.PlayerId, new GDictionary()).GetValueOrDefault("radius", .25).AsSingle() + .5f;
+                        if (approachedCounter && approach.Length() < reach) merchantField.RequestInteraction();
+                    }
+                    loop._PhysicsProcess(1d / 30);
+                    if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    if (loop.FieldId != 6) throw new InvalidOperationException("Merchant approach exited its field: " + loop.FieldId);
+                    if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                }
+                if (!loop.Shop.IsOpen || !loop.Paused || merchantField.IsPhysicsProcessing() || loop.State["world"].AsGodotDictionary().ContainsKey("actors")) throw new InvalidOperationException($"Shop did not suspend field ownership and physics: open={loop.Shop.IsOpen}, paused={loop.Paused}, physics={merchantField.IsPhysicsProcessing()}, player={merchantField.Actors[merchantField.PlayerId].Position}, merchant={merchantField.Actors["11"].Position}, offset={merchantField.ActorInteractionOffsets.GetValueOrDefault("11")}, bounds={Json.Stringify(merchantField.ActorBounds.GetValueOrDefault("11", new()))}, requests={Json.Stringify(loop.State["world"].AsGodotDictionary()["requests"].AsGodotDictionary()["11.2"])}");
+                string frozen = Json.Stringify(loop.State), idleShop = Json.Stringify(loop.Shop.State); double accumulator = loop.SceneTickAccumulator;
+                for (int tick = 0; tick < 120; tick++) { loop._PhysicsProcess(1d / 30); loop.Shop._PhysicsProcess(1d / 60); }
+                if (Json.Stringify(loop.State) != frozen || Json.Stringify(loop.Shop.State) != idleShop || loop.SceneTickAccumulator != accumulator) throw new InvalidOperationException("Field events or clock advanced behind the shop.");
+                if (visit == 0 && DisplayServer.GetName() != "headless")
+                {
+                    await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                    using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(root.PathJoin("live-merchant-main.png"));
+                }
+                int[] sequence = visit == 0 ? new[] { 4, 0, 4, 2, 4, 5 } : new[] { 1, 4, 1, 1, 1, 4, 4, 0, 4, 2, 4, 5, 5 };
+                foreach (int button in sequence)
+                {
+                    string action = new[] { "ui_right", "ui_down", "ui_left", "ui_up", "ui_accept", "ui_cancel" }[button];
+                    Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = true }); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = false }); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    if (loop.Shop.IsOpen) loop.Shop._PhysicsProcess(1d / 60);
+                }
+                if (loop.Shop.IsOpen || loop.Paused || !merchantField.IsPhysicsProcessing() || loop.FieldCompletions.Count == 0) throw new InvalidOperationException("Shop did not restore the retained field and command receipt.");
+                for (int tick = 0; tick < 300; tick++)
+                {
+                    if (merchantField.Dialogues.Count > 0) merchantField.AdvanceDialogue();
+                    loop._PhysicsProcess(1d / 30);
+                    if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    if (loop.State["world"].AsGodotDictionary()["requests"].AsGodotDictionary()["11.2"].AsGodotDictionary()["completed"].AsInt32() == visit + 1) break;
+                }
+                using var campaign = loop.State["world"].AsGodotDictionary();
+                if (campaign["menu_open"].AsBool() || campaign["shop"].AsGodotDictionary()["open"].AsBool() || campaign["requests"].AsGodotDictionary()["11.2"].AsGodotDictionary()["completed"].AsInt32() != visit + 1 || campaign["vars"].AsGodotDictionary()["1030"].AsInt32() != 1 || campaign["gold"].AsInt32() != 80 + (visit == 1 ? accessoryPrice : 0) || campaign["inventory"].AsGodotDictionary().GetValueOrDefault("1", 0).AsInt32() != originalCount + 1) throw new InvalidOperationException("Shop return changed the purchase, gold or original merchant continuation.");
+                using var actor = WorldRules.At(campaign, new() { "character_stats", "0" }).AsGodotDictionary();
+                if (actor["accessory_0"].AsInt32() != (visit == 1 ? 0 : firstAccessory) || merchantField.ScreenQuads.ContainsKey("shop.menu") || merchantField.ScreenQuads.ContainsKey("shop.backdrop")) throw new InvalidOperationException("Equipped sale or modal cleanup did not reach the canonical field.");
+            }
+            GD.Print("XENO_SHOP_LIVE_SESSION_PASS field=6 visits=2 original_greetings_and_farewell=1 native_purchase=1 native_equipped_sale=1 canonical_ownership=1 frozen_field_clock=1 physics_restored=1 original_command_receipt=1 synchronous_and_background=1 idle_event_state_unchanged=1 actual_input_events=1 walking_and_interaction_selection=1");
+            loop.Paused = true; GetTree().CurrentScene = null; await scenes.RetireRenderedNode(loop.FieldView);
             GD.Print($"XENO_SHOP_PRESENTATION_PASS source_states={checks} buy_states={buyChecks} confirmation_states={confirmationChecks} sell_states={sellChecks} selector_states={selectorChecks} shared_renderer=1 source_glyph_geometry=1 source_cursor=1 control_reuse=1 framing_4_3=1 full_shop_unverified=1"); GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }

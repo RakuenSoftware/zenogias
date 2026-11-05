@@ -936,7 +936,14 @@ def main():
     preview=next((argument.split('=',1)[1] for argument in sys.argv[2:] if argument.startswith('--shop-preview=')),None)
     if preview:
         preview=Path(preview).resolve();preview.mkdir(parents=True,exist_ok=True)
-        with XenogearsDisc(sys.argv[1]) as owned:preview_assets=ShopAssetImporter(owned).install(preview)
+        from asset_pipeline.field_assets import FieldAssetImporter
+        with XenogearsDisc(sys.argv[1]) as owned:
+            preview_assets=ShopAssetImporter(owned).install(preview)
+            preview_assets.update(FieldAssetImporter.install_fields(owned,preview,(6,)))
+            preview_program=compile_disc_field(owned,6,initial_progress=None,party=[0],reachable_only=True)
+            assert not preview_program['errors'],preview_program['errors']
+        field_file='field-6-events.json';(preview/field_file).write_text(json.dumps(preview_program))
+        preview_assets['field.6.events']=dict(file=field_file)
         (preview/'presentation-cases.json').write_text(json.dumps(dict(assets=preview_assets,samples=main_samples,buy_samples=buy_samples,selector_samples=selector_samples)))
     for case in cases:case['configuration']=package['configuration']
     with tempfile.TemporaryDirectory(prefix='xeno-shop-') as temporary:
