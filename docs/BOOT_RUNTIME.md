@@ -450,6 +450,11 @@ retains settle queue capacity while clearing all candidates between transactions
 rollback/retry and independent-state contracts guard that reuse. These isolated
 budgets do not establish full battle-frame performance. Settle allocation includes
 its nested mutation allocation, so those diagnostics must not be summed.
+Presentation argument paths are retained as immutable program bindings while
+each emission samples live world values and independently copies container
+arguments. Engine contracts cover parent replacement, missing-source rollback
+and retry after a cold load. Paired encounter checks retain each mode's timing
+and allocation summary as well as comparing source-state traces.
 The presentation contracts cover particle prewarm, fading, lifetime drain and
 steady-state allocation, alongside the source-clock presentation checks.
 
