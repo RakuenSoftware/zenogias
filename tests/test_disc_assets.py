@@ -35,6 +35,7 @@ class DiscAssetTests(unittest.TestCase):
         struct.pack_into('<4H',data,0x26c+0x4c,7,50,3,10)
         data[0x26c+0x77:0x26c+0x79]=bytes([50,3])
         data[0x26c+0x58:0x26c+0x5b]=bytes([255,12,129])
+        data[0x26c+0x6a]=7;data[0x26c+0x74:0x26c+0x77]=bytes([1,0,149])
         struct.pack_into('<H',data,0x26c+0x84,0x8001)
         data[0x16c0+0x17]=3
         for i in range(11):struct.pack_into('<b',data,0x26c+i*0xa4+0xa0,-1)
@@ -48,6 +49,7 @@ class DiscAssetTests(unittest.TestCase):
         self.assertEqual(state['gold'],1234)
         expected={name:0 for name in XenogearsDisc.CHARACTER_STATS}
         expected.update(hp=7,max_hp=50,ep=3,max_ep=10,weight_base=50,weight_extra=3,attack=255,defence=12,agility=129,status84=0x8001,ap_per_turn=3)
+        expected.update(weapon_id=7,accessory_0=1,accessory_1=0,accessory_2=149)
         expected.update({f'abilities_{word}':0 for word in range(4)})
         self.assertEqual(state['character_stats']['0'],expected)
         self.assertEqual(len(state['character_stats']),11)

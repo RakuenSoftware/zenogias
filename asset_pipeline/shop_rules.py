@@ -189,6 +189,30 @@ class ShopRulesCompiler:
                 for edge in node['transitions']:
                     if 'to' in edge:edge['to']=kind+'.'+edge['to']
                 sell_decision_nodes[kind+'.'+name]=node
+        # Equipped sales use the source's compact accessory list, but clear
+        # the first matching physical slot. Duplicate IDs remain distinct rows.
+        equipped_conditions=deepcopy(sale_conditions[:3])+[
+            dict(scope='facts',path=['owner'],op='in',value=list(range(11))),
+            dict(scope='facts',path=['quantities','8'],op='exists',value=False),
+            {'any':[dict(scope='facts',path=['quantities',str(index)],value=1) for index in range(8)]}]
+        equipped_conditions += [dict(scope='facts',path=['quantities',str(index)],op='in',value=[0,1]) for index in range(8)]
+        equipped_nodes={'owner':dict(transitions=[dict(automatic=True,when={'all':[dict(path=own+['equipped_owner'],value=character),dict(path=['available_party'],op='contains',value=character)]},effects=[dict(op='copy',path=own+['equipped_original'],value_path=['actors',str(character)]),dict(op='copy',path=own+['equipped_draft'],value_path=['actors',str(character)])],to='slot.0') for character in range(11)]+[dict(automatic=True,to='unavailable')])}
+        for character,edge in enumerate(equipped_nodes['owner']['transitions'][:-1]):
+            edge['effects'] += [dict(op='copy',path=own+['equipped_mask'],value_path=['party_frame_mask']),dict(op='math',path=own+['equipped_mask'],operator='bit_and',value=1<<character,bits=16,signed=False)]
+            edge['to']='eligible'
+        equipped_nodes['eligible']=dict(transitions=[dict(automatic=True,when=dict(path=own+['equipped_mask'],op='gt',value=0),to='slot.0'),dict(automatic=True,to='unavailable')])
+        for slot in range(3):
+            following=f'slot.{slot+1}' if slot<2 else 'tail'
+            equipped_nodes[f'slot.{slot}']=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=own+['equipped_item'],value_path=own+['equipped_original',f'accessory_{slot}'])],to=f'row.{slot}')])
+            equipped_nodes[f'row.{slot}']=dict(transitions=[dict(automatic=True,when=dict(path=own+['equipped_item'],value=0),to=following),dict(automatic=True,effects=[dict(op='copy',path=own+['quantity'],value_path=quantities,index_path=own+['equipped_index']),dict(op='add',path=own+['equipped_index'],value=1)],to=f'select.{slot}')])
+            equipped_nodes[f'select.{slot}']=dict(transitions=[dict(automatic=True,when=dict(path=own+['quantity'],value=0),to=following),dict(automatic=True,effects=[dict(op='copy',path=own+['item'],value_path=own+['equipped_item']),dict(op='math',path=own+['item'],operator='add',value=512,bits=32,signed=False),dict(op='copy',path=own+['record'],value_path=own+['sale_records_2'],index_path=own+['item'],default={})],to=f'clear.{slot}')])
+            equipped_nodes[f'clear.{slot}']=dict(transitions=[dict(automatic=True,when={'all':[dict(path=own+['record','allowed'],value=True),dict(path=own+['equipped_draft',f'accessory_{physical}'],value_path=own+['equipped_item'])]},effects=[dict(op='set',path=own+['equipped_draft',f'accessory_{physical}'],value=0),dict(op='math',path=own+['sale_total'],operator='add',value_path=own+['record','price'],bits=32,signed=False)],to=following) for physical in range(3)]+[dict(automatic=True,to='unavailable')])
+        equipped_nodes['tail']=dict(transitions=[dict(automatic=True,when=dict(path=own+['equipped_index'],op='gte',value=8),to='commit'),dict(automatic=True,effects=[dict(op='copy',path=own+['quantity'],value_path=quantities,index_path=own+['equipped_index']),dict(op='add',path=own+['equipped_index'],value=1)],to='tail.check')])
+        equipped_nodes['tail.check']=dict(transitions=[dict(automatic=True,when=dict(path=own+['quantity'],value=0),to='tail'),dict(automatic=True,to='unavailable')])
+        equipped_nodes['commit']=dict(transitions=[dict(automatic=True,when=dict(path=own+['equipped_owner'],value=character),effects=[dict(op='copy',path=['actors',str(character),f'accessory_{slot}'],value_path=own+['equipped_draft',f'accessory_{slot}']) for slot in range(3)]+[dict(op='math',path=['gold'],operator='add',value_path=own+['sale_total'],bits=32,signed=False)],to='cap') for character in range(11)])
+        for status in ('cap','ok','unavailable'):equipped_nodes[status]=deepcopy(sale_nodes[status])
+        equipped_sale=dict(id='shop.sale_equipped',start_action='shop.sale_equipped',repeatable=True,journal_transitions=False,entry='owner',enter=[dict(op='set',path=own+['busy'],value=True),dict(op='copy',path=own+['equipped_owner'],scope='facts',value_path=['owner']),dict(op='copy',path=quantities,scope='facts',value_path=['quantities']),dict(op='set',path=own+['equipped_index'],value=0),dict(op='set',path=own+['sale_total'],value=0)],nodes=equipped_nodes,on_end=[dict(op='set',path=own+['busy'],value=False),dict(op='set',path=own+['equipped_original'],value={}),dict(op='set',path=own+['equipped_draft'],value={})])
+        equipment_catalog.append(equipped_sale);equipment_actions['shop.sale_equipped']=dict(when={'all':equipped_conditions})
         confirmation_conditions=[dict(path=own+['open'],value=True),dict(path=own+['merchant'],value=self.merchant),dict(path=own+['busy'],value=False),dict(path=own+['close_requested'],value=False),dict(path=own+['page'],op='in',value=['buy_confirm','buy_cancel','sell_confirm','sell_cancel']),dict(scope='facts',path=['button'],op='in',value=list(range(6)))]
         confirmation_nodes={
             'input':dict(transitions=[dict(automatic=True,when=dict(scope='facts',path=['button'],value=button),effects=[dict(op='set',path=own+['confirmation'],value=value)],end='complete') for button,value in ((0,False),(2,True))]+[dict(automatic=True,when=dict(scope='facts',path=['button'],value=5),effects=[dict(op='set',path=own+['confirmation'],value=False)],to='decide'),dict(automatic=True,when=dict(scope='facts',path=['button'],value=4),to='decide'),dict(automatic=True,end='complete')]),

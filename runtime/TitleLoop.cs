@@ -32,6 +32,7 @@ public partial class TitleLoop : Node
     public CanvasLayer? MovieOverlay;
     public double SceneTickAccumulator;
     private static readonly GArray PersistentWorldRoots = new() { "actors", "character_stats", "party", "party_frame_mask", "available_party", "gold", "inventory", "inventory_slots", "mounted", "assigned_gears", "random_seed" };
+    private static readonly string[] ActorEquipmentFields = { "weapon_id", "accessory_0", "accessory_1", "accessory_2" };
     private string _startupAction = "boot";
     private bool _titleExtraAmvNext;
     private XenogearsAssets _assets = null!;
@@ -150,6 +151,11 @@ public partial class TitleLoop : Node
             string id = entry.Key.AsString(); using var record = entry.Value.AsGodotDictionary();
             if (!record.ContainsKey("$ref") && !actorRegistry.ContainsKey(id)) actorRegistry[id] = record;
             if (record.ContainsKey("$ref") && !actorRegistry.ContainsKey(id)) { FieldFailed("Missing live entity record: " + id); return; }
+            if (!record.ContainsKey("$ref"))
+            {
+                using var actor = actorRegistry[id].AsGodotDictionary();
+                foreach (string equipmentKey in ActorEquipmentFields) if (!actor.ContainsKey(equipmentKey) && record.TryGetValue(equipmentKey, out var initialEquipment)) actor[equipmentKey] = initialEquipment;
+            }
         }
         world["actors"] = actorRegistry;
         using var characterViews = new GDictionary();

@@ -80,6 +80,21 @@ public partial class ValidateCampaignSaves : Node
             saveMenu.GetOkButton().EmitSignal(Button.SignalName.Pressed);
             string savePath = loop.SaveRoot.PathJoin("slot-01.json"); if (!FileAccess.FileExists(savePath)) throw new InvalidOperationException("Save button did not write its selected slot.");
             string stored = FileAccess.GetFileAsString(savePath);
+            bool legacyEquipment = fixture.GetValueOrDefault("legacy_equipment", false).AsBool();
+            using (var envelope = Json.ParseString(stored).AsGodotDictionary())
+            {
+                using var saved = Marshalls.Base64ToVariant(envelope["payload"].AsString()).AsGodotDictionary();
+                if (saved.GetValueOrDefault("equipment_schema", 0).AsInt32() != 1) throw new InvalidOperationException("New save omitted its equipped-slot version.");
+                if (legacyEquipment)
+                {
+                    saved.Remove("equipment_schema");
+                    using var actors = saved["world"].AsGodotDictionary()["actors"].AsGodotDictionary();
+                    foreach (var entry in actors) foreach (string key in new[] { "weapon_id", "accessory_0", "accessory_1", "accessory_2" }) if (entry.Key.AsString() != "0" || key != "accessory_0") entry.Value.AsGodotDictionary().Remove(key);
+                    string encoded = Marshalls.VariantToBase64(saved); envelope["payload"] = encoded;
+                    envelope["sha256"] = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(encoded)));
+                    stored = Json.Stringify(envelope); using var output = FileAccess.Open(savePath, FileAccess.ModeFlags.Write); output.StoreString(stored);
+                }
+            }
             if (FileAccess.FileExists(savePath + ".tmp")) throw new InvalidOperationException("Atomic save left its temporary file behind.");
             loop.CloseSaveSlots();
             for (int tick = 0; tick < 8; tick++) loop._PhysicsProcess(1d / 30);
@@ -98,6 +113,16 @@ public partial class ValidateCampaignSaves : Node
             }
             if (loop.LoadGame(0) == "" || !ReferenceEquals(loop.State, unchanged) || loop.FieldView != originalView) throw new InvalidOperationException("Invalid save location changed the live campaign.");
             using (var output = FileAccess.Open(savePath, FileAccess.ModeFlags.Write)) output.StoreString(stored);
+            if (!legacyEquipment)
+            {
+                using var envelope = Json.ParseString(stored).AsGodotDictionary(); using var invalid = Marshalls.Base64ToVariant(envelope["payload"].AsString()).AsGodotDictionary();
+                invalid["world"].AsGodotDictionary()["actors"].AsGodotDictionary()["0"].AsGodotDictionary().Remove("accessory_0");
+                string encoded = Marshalls.VariantToBase64(invalid); envelope["payload"] = encoded;
+                envelope["sha256"] = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(encoded)));
+                using (var output = FileAccess.Open(savePath, FileAccess.ModeFlags.Write)) output.StoreString(Json.Stringify(envelope));
+                if (loop.LoadGame(0) == "" || !ReferenceEquals(loop.State, unchanged) || loop.FieldView != originalView) throw new InvalidOperationException("Versioned save with missing equipment changed the live campaign.");
+                using (var output = FileAccess.Open(savePath, FileAccess.ModeFlags.Write)) output.StoreString(stored);
+            }
             loop.ReturnToTitle(); bool titleReady = false;
             for (int tick = 0; tick < 3000; tick++)
             {
@@ -133,7 +158,7 @@ public partial class ValidateCampaignSaves : Node
             if (after["vars"].AsGodotDictionary()["0"].AsInt32() != progress || after["vars"].AsGodotDictionary()["448"].AsInt32() != 4 || after["checkpoint"].AsGodotDictionary()["pending"].AsBool() || loaded.Actors["1"].Position.DistanceTo(point) > .001f || Math.Abs(Mathf.Wrap(loaded.ActorHeadings.GetValueOrDefault("1") - heading, -Mathf.Pi, Mathf.Pi)) > .001f || Math.Abs(Mathf.Wrap(loaded.OrbitHeading - camera, -Mathf.Pi, Mathf.Pi)) > .001f) throw new InvalidOperationException("Save/load changed story progress, position, heading or camera.");
             using var character = WorldRules.At(after, new() { "character_stats", "0" }).AsGodotDictionary(); using var actor = after["actors"].AsGodotDictionary()["0"].AsGodotDictionary();
             if (character["hp"].AsInt32() != actor["hp"].AsInt32()) throw new InvalidOperationException("Loaded party detached from its canonical actor.");
-            GD.Print($"XENO_CAMPAIGN_SAVE_PASS field={fieldId} source_save_point=1 menu_resume=1 atomic_slot=1 damaged_rejected=1 title_continue=1 persistent_records=1 pose_camera=1 canonical_party=1");
+            GD.Print($"XENO_CAMPAIGN_SAVE_PASS field={fieldId} source_save_point=1 menu_resume=1 atomic_slot=1 damaged_rejected=1 title_continue=1 persistent_records=1 pose_camera=1 canonical_party=1 equipped_slots=1 legacy_equipment={(legacyEquipment ? 1 : 0)}");
             loop.Paused = true; GetTree().CurrentScene = null; await scenes.RetireRenderedNode(loop.FieldView); GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }

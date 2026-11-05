@@ -70,6 +70,18 @@ public partial class TitleLoop
         var point = field.Actors["1"].Position;
         using var checkpoint = new GDictionary { ["pending"] = true, ["position"] = new GDictionary { ["x"] = point.X, ["y"] = point.Y, ["z"] = point.Z }, ["layer"] = field.ActorWalkmeshes.GetValueOrDefault("1"), ["heading"] = field.ActorHeadings.GetValueOrDefault("1"), ["camera_sector"] = field.OrbitHeading * 4 / Mathf.Pi };
         using var payload = new GDictionary { ["schema"] = 1, ["game"] = "xeno", ["field"] = FieldId, ["entry"] = FieldEntry, ["world"] = persistent, ["checkpoint"] = checkpoint };
+        bool equipmentReady = true;
+        using (var characters = world["character_stats"].AsGodotDictionary())
+        using (var actors = world["actors"].AsGodotDictionary())
+        {
+            if (characters.Count == 0) equipmentReady = false;
+            foreach (var character in characters)
+            {
+                using var actor = actors[character.Key].AsGodotDictionary();
+                foreach (string key in ActorEquipmentFields) if (!actor.ContainsKey(key)) equipmentReady = false;
+            }
+        }
+        if (equipmentReady) payload["equipment_schema"] = 1;
         if (!EventRuntime.JsonValue(payload)) return "Save contains invalid game state.";
         string encoded = Marshalls.VariantToBase64(payload);
         using var envelope = new GDictionary { ["encoding"] = "godot-variant-v1", ["payload"] = encoded, ["sha256"] = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(encoded))) };
@@ -101,6 +113,7 @@ public partial class TitleLoop
             if (value.VariantType != Variant.Type.Dictionary || !EventRuntime.JsonValue(value)) return "Save file is damaged.";
             using var saved = value.AsGodotDictionary();
             if (saved.GetValueOrDefault("schema").VariantType != Variant.Type.Int || saved["schema"].AsInt32() != 1 || saved.GetValueOrDefault("game", "").AsString() != "xeno") return "Unsupported save format.";
+            if (saved.TryGetValue("equipment_schema", out var equipmentVersion) && (equipmentVersion.VariantType != Variant.Type.Int || equipmentVersion.AsInt32() != 1)) return "Unsupported equipment save format.";
             foreach (string key in new[] { "world", "checkpoint" }) if (saved.GetValueOrDefault(key).VariantType != Variant.Type.Dictionary) return "Save file is incomplete.";
             using var world = saved["world"].AsGodotDictionary(); using var checkpoint = saved["checkpoint"].AsGodotDictionary();
             foreach (string key in new[] { "actors", "character_stats", "vars", "inventory", "inventory_slots", "mounted", "assigned_gears" }) if (world.GetValueOrDefault(key).VariantType != Variant.Type.Dictionary) return "Save is missing " + key + ".";
@@ -133,9 +146,21 @@ public partial class TitleLoop
                 string character = template.Key.AsString();
                 if (world["actors"].AsGodotDictionary().GetValueOrDefault(character).VariantType != Variant.Type.Dictionary || world["character_stats"].AsGodotDictionary().GetValueOrDefault(character).VariantType != Variant.Type.Dictionary) return "Save has incomplete character records.";
                 using var actor = world["actors"].AsGodotDictionary()[character].AsGodotDictionary(); using var reference = world["character_stats"].AsGodotDictionary()[character].AsGodotDictionary();
+                using var templateRecord = template.Value.AsGodotDictionary();
                 if (reference.GetValueOrDefault("$ref").VariantType != Variant.Type.Array) return "Save has an invalid character reference.";
                 using var target = reference["$ref"].AsGodotArray(); if (target.Count != 2 || target[0].AsString() != "actors" || target[1].AsString() != character) return "Save has an invalid character reference.";
-                foreach (var stat in template.Value.AsGodotDictionary()) if (actor.GetValueOrDefault(stat.Key).VariantType is not (Variant.Type.Int or Variant.Type.Float) || actor[stat.Key].AsDouble() != Math.Truncate(actor[stat.Key].AsDouble())) return "Save has incomplete character stats.";
+                foreach (string equipmentKey in ActorEquipmentFields)
+                {
+                    // Earlier builds never imported these slots. Upgrade only
+                    // missing legacy values; an explicit empty slot stays empty.
+                    if (!saved.ContainsKey("equipment_schema") && !actor.ContainsKey(equipmentKey) && templateRecord.TryGetValue(equipmentKey, out var initialEquipment)) actor[equipmentKey] = initialEquipment;
+                    if (saved.ContainsKey("equipment_schema"))
+                    {
+                        var item = actor.GetValueOrDefault(equipmentKey);
+                        if (item.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(item.AsDouble()) || item.AsDouble() != Math.Truncate(item.AsDouble()) || item.AsDouble() < 0 || item.AsDouble() > 255) return "Save has invalid equipped items.";
+                    }
+                }
+                foreach (var stat in templateRecord) if (actor.GetValueOrDefault(stat.Key).VariantType is not (Variant.Type.Int or Variant.Type.Float) || actor[stat.Key].AsDouble() != Math.Truncate(actor[stat.Key].AsDouble())) return "Save has incomplete character stats.";
                 foreach (string resource in new[] { "hp", "ep" }) if (actor[resource].AsDouble() < 0 || actor[resource].AsDouble() > actor["max_" + resource].AsDouble()) return "Save has invalid character resources.";
             }
             var geometry = new Wol.Engine.World.FieldScene();
