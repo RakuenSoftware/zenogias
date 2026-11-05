@@ -1895,6 +1895,27 @@ verify session permissions. Other inventory banks remain unchanged. This
 establishes the item list, not the sell-category selector, quantity controls,
 confirmation UI or equipped/other-category sale behavior.
 
+`shop.sell_input` now owns native item-sale cursor, scroll and basket editing.
+The eight-row cursor scrolls through the compact list and maps selected rows
+back to canonical bank slots. It cannot select more than the original stack
+quantity or remove a pending quantity below zero. Editing changes only the
+pending basket and its total. `shop.sell_decide` confirms or declines the sale
+or discard prompt. Confirmed sales reuse the same compiled transaction nodes
+as `shop.sale`; refusal restores editing and clears transaction drafts.
+
+Twelve original-handler cases execute from `801D1258` to the source loop boundary,
+checking cursor/scroll limits, pending quantities, remaining source quantities
+and prospective gold. Eight source confirmation paths verify both answers and
+the original prompt/commit routing. A zero-price-only basket cannot open sale
+confirmation because the original handler checks total value, even though its
+items appear in the list; cancelling such a basket exits without a prompt.
+Native checks preserve this behavior, and also cover mixed zero/priced items,
+complete two-item checkout across inventory holes, exhausted-stack reentry,
+other-bank preservation, malformed input and session restrictions. Source UI
+calls and checkout mutation are substituted in these routing probes; the real
+mutation routine is checked separately above. Sell-category selection,
+equipped/other-category sale rules and live shop presentation remain unfinished.
+
 
 ### Native Item rule boundaries
 
