@@ -39,6 +39,12 @@ def main():
     state['battle_slots']['0']['agility']=255;state['battle_slots']['3']['agility']=1
     checks=[dict(path=['battle','phase'],value='player'),dict(path=['battle','time_enabled'],value=False),dict(path=['battle','cycle','turn_slot'],value=0),dict(path=['battle','cycle','turn_requested'],value=1),dict(path=['battle','cycle','turn_completed'],value=0),dict(path=['battle','remaining_ap'],value=3),dict(path=['battle','chain'],value=0)]
     cases=[dict(name='first_player_turn',world=copy.deepcopy(state),expected=checks)]
+    for name,source in (('normal',program),('paired',paired)):
+        initial=copy.deepcopy(source['initial_world']);initial['random_seed']=0
+        expected=[dict(path=['battle','cycle','enabled'],value=True)]
+        for slot,character in enumerate(initial['party']):
+            expected.extend([dict(path=['battle_slots',str(slot),'current_target'],value=3),dict(path=['actors',str(character),'current_target'],value=3)])
+        cases.append(dict(name=f'entry_initializes_canonical_remembered_targets_{name}',catalog_id=name,world=initial,action='battle.enter',actions=source['actions'],configuration=source['configuration'],expected=expected))
     ticks=[dict(action='battle.tick',facts=dict(actor_tick=tick,frame_extents={'0':0,'3':0},frame_scales={'0':8192,'3':8192})) for tick in range(2,52)]
     frozen=checks+[dict(path=['battle','time_request'],value=1),dict(path=['battle','time_completed'],value=1)]
     cases.append(dict(name='awaiting_playback_freezes_source_timers',world=copy.deepcopy(state),dispatches=ticks,expected=frozen))
@@ -105,7 +111,8 @@ def main():
     cases.append(dict(name='cancel_during_attack_is_consumed_without_buffering',world=copy.deepcopy(cancel_world),dispatches=strike+[dict(action='input.buttons',facts=dict(buttons=0x40)),dict(action='test.play_current')],expected=[dict(path=['battle','phase'],value='player'),dict(path=['battle','action_queue','sequence_requested'],value=1),dict(path=['battle','cycle','turn_completed'],value=0),dict(path=['battle_slots','0','ap_stock'],value=0)]))
     cases.append(dict(name='held_cancel_does_not_queue_second_return',world=copy.deepcopy(cancel_world),dispatches=cancel_sequence+[dict(action='input.buttons',facts=dict(buttons=0x40))],expected=[dict(path=['battle','phase'],value='returning'),dict(path=['battle','action_queue','sequence_requested'],value=2),dict(path=['battle','cycle','turn_completed'],value=0)]))
     cases.append(dict(name='confirm_takes_priority_over_cancel_after_attack',world=copy.deepcopy(cancel_world),dispatches=completed+[dict(action='input.buttons',facts=dict(buttons=0x60))],expected=[dict(path=['battle','phase'],value='player'),dict(path=['battle','remaining_ap'],value=2),dict(path=['battle','action_queue','sequence_requested'],value=1),dict(path=['battle','cycle','turn_completed'],value=0)]))
-    for case in cases:case.update(catalog_id='normal',action='battle.start',actions=actions,configuration=program['configuration'])
+    for case in cases:
+        for key,value in dict(catalog_id='normal',action='battle.start',actions=actions,configuration=program['configuration']).items():case.setdefault(key,value)
     busy=copy.deepcopy(player);busy['battle'].update(phase='player',active_slot=0,remaining_ap=3,chain=0);busy['battle']['action_queue']['sequence_requested']=1
     cases.append(dict(name='queued_sequence_rejects_player_commit',catalog_id='normal',world=busy,action='battle.attack.0.1',facts=dict(target=3),actions=actions,configuration=program['configuration'],expected=[],rejected=True))
     for label,changes in (
@@ -154,6 +161,7 @@ def main():
     ):cases.append(dict(name=name,catalog_id='normal',world=copy.deepcopy(input_world),action='battle.start',dispatches=dispatches,actions=actions,configuration=program['configuration'],expected=[dict(path=['battle','remaining_ap'],value=ap),dict(path=['battle','player_request'],value=requests)]))
     for buttons,disabled,cost in ((0xa0,0,3),(0x90,0,1),(0x30,0,3),(0x60,0,3),(0xc0,0,0),(0x50,0,0),(0x2020,0,0),(0xa0,0x2000,0),(0x90,0x8000,0)):
         input_world=copy.deepcopy(player);input_world['battle'].update(selected_target=3);input_world['battle']['controls']['enabled']=True;input_world['battle_slots']['0']['commands_enabled']=disabled
+        input_world['battle_positions']={slot:copy.deepcopy(actor['home']) for slot,actor in input_world['battle_slots'].items() if 'home' in actor}
         cases.append(dict(name=f'raw_button_priority_{buttons:04x}_{disabled:04x}',catalog_id='normal',world=input_world,action='battle.start',dispatches=[dict(action='input.buttons',facts=dict(buttons=buttons))],actions=actions,configuration=program['configuration'],expected=[dict(path=['battle','remaining_ap'],value=3-cost),dict(path=['battle','player_request'],value=int(cost>0))]))
     # Retail target priority preserves slot order within same-row/other-row
     # groups, then swaps the lowest HP of the preferred group into entry zero.

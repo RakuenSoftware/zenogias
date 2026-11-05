@@ -30,6 +30,7 @@ def main():
     state['battle']['items']['menu'].update(enabled=True,stage='list',actor=0)
     state['battle'].update(phase='player',active_slot=0,controls=dict(enabled=True,menu_enabled=True,ready=False,menu=4))
     state['input']=dict(buttons=0,pressed=0,serial=0);state['battle_slots']=combat_world()['battle_slots'];state['inventory']={str(item):min(99,item+1) for item in range(1,48)}
+    state['battle_slots']['0']['current_target']=3
     actions=dict(package['actions']);actions['input.buttons']=program['actions']['input.buttons']
     actions['field.test']={};actions['battle.tick']=dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])])
     cases=[];directions=struct.unpack_from('<4I',overlay,0x8007032c-0x8006faf0)
@@ -75,6 +76,40 @@ def main():
         world=copy.deepcopy(state);world['battle']['controls']['ready']=True;world['battle']['items']['menu']['stage']='idle'
         if disabled:world['battle_slots']['0']['commands_enabled']=0x20
         cases.append(dict(name=f'open.{disabled}',catalog_id='selection',world=world,action='battle.items.open.0',rejected=disabled,expected=[dict(path=['battle','items','menu','stage'],value='list'),dict(path=['battle','controls','ready'],value=False)]))
+    # Target initialization and navigation have separate owned-code checks.
+    # Here they are emission boundaries, so the original selector's mode
+    # branch and cancel-camera restoration execute unchanged.
+    camera_cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);camera_cpu.mem_map(0,0x200000);camera_cpu.mem_write(0x6faf0,overlay)
+    camera_masks=[];selection={}
+    def target_callback(machine,address,size,data):
+        if address==0x80084de4:
+            machine.mem_write(0xc3e2c,bytes([selection['target']]));machine.mem_write(0xc3d64,struct.pack('<H',selection['mask']))
+        elif address==0x800716d8:machine.mem_write(0xd3014,b'\x04')
+        elif address==0x800bc404:camera_masks.append(machine.reg_read(UC_MIPS_REG_A0))
+        elif address==0x80084854:machine.reg_write(UC_MIPS_REG_V0,machine.reg_read(UC_MIPS_REG_A0))
+        machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+    for address in (0x80084de4,0x800716d8,0x800bc404,0x800bcd98,0x80084854):camera_cpu.hook_add(UC_HOOK_CODE,target_callback,begin=address,end=address)
+    camera_cases=0
+    for descriptor in (0,1,0x1000,0x1001,0x4000,0x4001,0x8000,0x8001):
+        for mask in (7,0x40d,0x7ff):
+            for target_slot in range(11):
+                if not mask&(1<<target_slot):continue
+                selection.update(target=target_slot,mask=mask);camera_masks.clear()
+                for register,value in ((UC_MIPS_REG_A0,descriptor),(UC_MIPS_REG_A1,0),(UC_MIPS_REG_A2,0),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):camera_cpu.reg_write(register,value)
+                camera_cpu.emu_start(0x80085084,0x801ff000,count=5000);assert camera_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000 and len(camera_masks)==1
+                expected_mask=camera_masks[0];actors={str(slot):slot for slot in range(11) if expected_mask&(1<<slot)}
+                world=copy.deepcopy(state);world['battle']['items']['menu'].update(stage='targeting',target_ready=True,target=target_slot,descriptor=descriptor);world['battle']['ability_targeting']['mask']=mask
+                cases.append(dict(name=f'target_camera.{descriptor}.{mask}.{target_slot}',catalog_id='selection',world=world,action='field.test',expected=[dict(path=['battle','items','menu','feedback_mask'],value=expected_mask)],expected_command_counts={'camera.fit':1},expected_command_args={'camera.fit':dict(actors=actors)}));camera_cases+=1
+    camera_cpu.mem_write(0xc3eac,struct.pack('<I',0x80150000))
+    restore_package=BattleRulesCompiler.item_selection(records,(0,1,2));catalog_id='restore'
+    for actor in range(3):
+        for remembered in range(11):
+            camera_masks.clear();camera_cpu.mem_write(0x15003c+actor*64,bytes([remembered]))
+            for register,value in ((UC_MIPS_REG_A0,actor),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):camera_cpu.reg_write(register,value)
+            camera_cpu.emu_start(0x8008bc98,0x801ff000,count=5000);assert camera_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000 and len(camera_masks)==1
+            actors={str(slot):slot for slot in range(11) if camera_masks[0]&(1<<slot)}
+            world=copy.deepcopy(restore_package['initial_world']);world['battle_slots']=copy.deepcopy(state['battle_slots']);world['battle_slots'][str(actor)]['current_target']=remembered;world['battle']['items']['menu'].update(actor=actor,restore_pending=True)
+            cases.append(dict(name=f'cancel_camera.{actor}.{remembered}',catalog_id=catalog_id,world=world,action='field.test',expected=[dict(path=['battle','items','menu','restore_pending'],value=False)],expected_command_counts={'camera.fit':1},expected_command_args={'camera.fit':dict(actors=actors)}));camera_cases+=1
     # Execute the source pointer routine, including its increment before draw,
     # for the initial frame, rollover, repeated ticks and skipped source ticks.
     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay);cpu.mem_write(0x150000,struct.pack('<IB',4,0));glyphs=[]
@@ -87,19 +122,19 @@ def main():
         pointer,counter=struct.unpack('<IB',cpu.mem_read(0x150000,5));assert glyphs[-1]==0xe0+pointer
         cases.append(dict(name=f'pointer_source_clock.{elapsed}',catalog_id='selection',world=copy.deepcopy(state),action='battle.tick',facts=dict(actor_tick=0),dispatches=[dict(action='battle.tick',facts=dict(actor_tick=elapsed)),dict(action='battle.tick',facts=dict(actor_tick=elapsed))],expected=[dict(path=['battle','items','menu','pointer'],value=pointer),dict(path=['battle','items','menu','counter'],value=counter),dict(path=['battle','items','menu','clock_seen'],value=elapsed)],expected_command_counts={'battle.items_menu':1+int(pointer!=4)}))
     paused=copy.deepcopy(state);paused['battle']['items']['menu'].update(shown=True,pointer=3,counter=2,clock_seen=7,draw_cursor=0,draw_scroll=0,draw_pointer=3);paused['presentation']['actor_tick']=7
-    cases.append(dict(name='target_cancel_resumes_pointer_without_inactive_catchup',catalog_id='selection',world=paused,action='input.buttons',facts=dict(buttons=0x20),dispatches=[dict(action='battle.tick',facts=dict(actor_tick=100)),dict(action='battle.items.cancel_target')],expected=[dict(path=['battle','items','menu','stage'],value='list'),dict(path=['battle','items','menu','pointer'],value=2),dict(path=['battle','items','menu','counter'],value=0),dict(path=['battle','items','menu','clock_seen'],value=100)],expected_command_counts={'screen.quads.close':1,'battle.items_menu':1}))
+    cases.append(dict(name='target_cancel_resumes_pointer_without_inactive_catchup',catalog_id='selection',world=paused,action='input.buttons',facts=dict(buttons=0x20),dispatches=[dict(action='battle.tick',facts=dict(actor_tick=100)),dict(action='battle.items.cancel_target')],expected=[dict(path=['battle','items','menu','stage'],value='list'),dict(path=['battle','items','menu','pointer'],value=2),dict(path=['battle','items','menu','counter'],value=0),dict(path=['battle','items','menu','clock_seen'],value=100)],expected_command_counts={'screen.quads.close':1,'battle.items_menu':1,'camera.fit':2}))
     no_targets=copy.deepcopy(paused)
     for actor in no_targets['battle_slots'].values():actor['filled']=False
-    cases.append(dict(name='empty_target_initialization_restores_list_with_one_resumed_call',catalog_id='selection',world=no_targets,action='input.buttons',facts=dict(buttons=0x20),expected=[dict(path=['battle','items','menu','stage'],value='list'),dict(path=['battle','items','menu','pointer'],value=2),dict(path=['battle','items','menu','counter'],value=0)],expected_command_counts={'screen.quads.close':1,'battle.items_menu':1}))
+    cases.append(dict(name='empty_target_initialization_restores_list_with_one_resumed_call',catalog_id='selection',world=no_targets,action='input.buttons',facts=dict(buttons=0x20),expected=[dict(path=['battle','items','menu','stage'],value='list'),dict(path=['battle','items','menu','pointer'],value=2),dict(path=['battle','items','menu','counter'],value=0)],expected_command_counts={'screen.quads.close':1,'battle.items_menu':1,'camera.fit':1}))
     cancelled=copy.deepcopy(state);cancelled['battle']['items']['menu'].update(shown=True,draw_cursor=0,draw_scroll=0,draw_pointer=4)
     cases.append(dict(name='list_cancel_closes_canvas_and_restores_ring',catalog_id='selection',world=cancelled,action='input.buttons',facts=dict(buttons=0x40),expected=[dict(path=['battle','items','menu','stage'],value='idle'),dict(path=['battle','items','menu','shown'],value=False),dict(path=['battle','controls','menu_enabled'],value=True),dict(path=['battle','controls','ready'],value=True)],expected_command_counts={'screen.quads.close':1,'battle.items_menu':0}))
     for case in cases:case['actions']=actions
     with tempfile.TemporaryDirectory(prefix='xeno-item-selection-') as temporary:
-        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs={'selection':package['catalog']},cases=cases)))
+        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs={'selection':package['catalog'],'restore':restore_package['catalog']},cases=cases)))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=180)
         assert result.returncode==0,result.stdout+result.stderr
         print(result.stdout.strip())
-    print(f'XENO_ITEM_SELECTION_PASS cases={len(cases)} retail_navigation=1 page_scroll=1 empty_cells=1 held_input=1 target_cancel=1 command_lock=1 source_pointer=61 native_display=1 paused_counter=1')
+    print(f'XENO_ITEM_SELECTION_PASS cases={len(cases)} retail_navigation=1 page_scroll=1 empty_cells=1 held_input=1 target_cancel=1 command_lock=1 source_pointer=61 native_display=1 paused_counter=1 source_camera={camera_cases}')
 
 
 if __name__=='__main__':main()

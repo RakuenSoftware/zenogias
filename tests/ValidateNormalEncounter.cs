@@ -99,6 +99,8 @@ public partial class ValidateNormalEncounter : Node
                 if (slot >= fixture["party"].AsGodotArray().Count) { if (entity["filled"].AsBool()) throw new InvalidOperationException("Absent party member occupied an encounter slot."); continue; }
                 int member = fixture["party"].AsGodotArray()[slot].AsInt32();
                 if (entity["character"].AsInt32() != member) throw new InvalidOperationException("Slot retained an installed character instead of the live roster member.");
+                int remembered = entity["current_target"].AsInt32();
+                if (remembered < 3 || remembered > 10 || !Wol.Engine.Events.WorldRules.At(entered, new() { "battle_slots", remembered.ToString(), "filled" }).AsBool()) throw new InvalidOperationException("Entry left the canonical remembered target uninitialized.");
                 using var reference = entered["battle_slots"].AsGodotDictionary()[slot.ToString()].AsGodotDictionary();
                 if (!reference.ContainsKey("$ref") || reference["$ref"].AsGodotArray()[1].AsString() != member.ToString()) throw new InvalidOperationException("Battle slot owns a stat copy instead of an entity reference.");
                 var definition = view.Field.CharacterDefinitions[slot.ToString()]; using var frames = definition["frames"].AsGodotDictionary();

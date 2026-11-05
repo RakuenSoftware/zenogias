@@ -1914,5 +1914,23 @@ check also drives native opening, source ticks, keyboard scrolling, targeting,
 target cancellation and list cancellation through an actual FieldView canvas.
 These interactions preserve canonical inventory and the open turn.
 
-Targeting feedback, effect/audio playback and final turn completion are still
-required. The Item command remains disabled in gameplay.
+Target selection now sends the original recipient set to the shared camera
+fit: a single selected slot for single-target items, or the complete candidate
+mask for group items. Changing targets updates that set; repeated ticks with
+the same selection do not enqueue another fit. Cancellation uses the Item user
+and its remembered attack target, following `8008bc98`. Attack and Item camera
+commands share one owning configuration.
+
+The retail loader initializes each party member's remembered target before the
+turn loop. Battle entry now does this through the existing target-priority
+provider, before enabling the turn clock. Each request names its actor instead
+of borrowing the active-turn slot, so initialization neither starts a turn nor
+changes the turn owner. The selected target is written through the canonical
+party binding. Entry checks cover Fei alone and Fei/Citan, and the actual
+encounter check rejects an uninitialized remembered target.
+
+The Item selection check executes the original selector mode branch and cancel
+camera routine for 177 recipient cases. The rendered native interaction check
+also verifies the actor set received by the shared camera. The spinning actor
+marker, pulsing direction arrows, effect/audio playback and final turn
+completion remain required. The Item command remains disabled in gameplay.

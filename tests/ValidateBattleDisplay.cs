@@ -112,9 +112,16 @@ public partial class ValidateBattleDisplay : Node
                         using var itemWorld = itemState["world"].AsGodotDictionary(); using var battle = itemWorld["battle"].AsGodotDictionary(); using var itemMenu = battle["items"].AsGodotDictionary()["menu"].AsGodotDictionary();
                         if (itemMenu["stage"].AsString() != step["stage"].AsString() || view.Field.ScreenQuads.ContainsKey("battle.items.list") != (step["stage"].AsString() == "list")) throw new InvalidOperationException("Native Item stage and visible canvas disagree.");
                         if (Json.Stringify(itemWorld["inventory"]) != inventoryBefore || battle["phase"].AsString() != "player") throw new InvalidOperationException("Item navigation spent inventory or ended the open turn.");
+                        using var selectedActors = itemMenu["camera_actors"].AsGodotDictionary();
+                        if (selectedActors.Count > 0)
+                        {
+                            using var fitted = view.Field.CameraFit["actors"].AsGodotArray();
+                            if (fitted.Count != selectedActors.Count) throw new InvalidOperationException("Item camera lost a selected recipient or retained an unrelated actor.");
+                            foreach (var selected in selectedActors.Values) if (!fitted.Contains(selected.AsInt32().ToString(System.Globalization.CultureInfo.InvariantCulture))) throw new InvalidOperationException("Item camera differs from the native target mask.");
+                        }
                         if (step["stage"].AsString() == "idle" && (!battle["controls"].AsGodotDictionary()["menu_enabled"].AsBool() || !battle["controls"].AsGodotDictionary()["ready"].AsBool())) throw new InvalidOperationException("Item cancellation did not restore the command ring.");
                     }
-                    GD.Print($"XENO_ITEM_NATIVE_PRESENTATION_PASS steps={itemFlow["steps"].AsGodotArray().Count} commands={itemCommands} source_clock=1 native_input=1 scroll=1 target_hide=1 cancel_restore=1 no_spend=1");
+                    GD.Print($"XENO_ITEM_NATIVE_PRESENTATION_PASS steps={itemFlow["steps"].AsGodotArray().Count} commands={itemCommands} source_clock=1 native_input=1 scroll=1 target_hide=1 cancel_restore=1 camera_mask=1 no_spend=1");
                     foreach (var nameValue in fixture["name_cases"].AsGodotArray())
                     {
                         using var name = nameValue.AsGodotDictionary(); using var size = name["size"].AsGodotArray();

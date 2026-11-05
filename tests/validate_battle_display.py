@@ -326,6 +326,7 @@ def main():
         item_world['battle'].update(phase='player',active_slot=0,controls=copy.deepcopy(item_program['initial_world']['battle']['controls']),cycle=copy.deepcopy(item_program['initial_world']['battle']['cycle']))
         item_world['battle']['controls'].update(enabled=True,menu_enabled=True,ready=True,menu=4)
         item_world.update(input=dict(buttons=0,pressed=0,serial=0),inventory=quantities,battle_slots=combat_world()['battle_slots'])
+        item_world['battle_slots']['0']['current_target']=3
         item_flow['actions'].update({'input.buttons':item_input,'battle.tick':dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])])})
         item_steps=[dict(action='input.buttons',facts=dict(buttons=0x20),stage='list')]
         item_steps += [dict(action='battle.tick',facts=dict(actor_tick=tick),stage='list') for tick in (0,1,2,2,17)]
