@@ -1817,6 +1817,25 @@ installed image and interface document is checked against its manifest hash.
 These are conversion checks, not proof of the live shop layout or controls.
 Generated assets stay private to the disc installation.
 
+The original main-menu table at `801D1F54` supplies orb/label glyph pairs.
+The probe executes menu construction at `801CC024`, substituting glyph packet
+emission and frame presentation while retaining its original staged loops.
+All twelve captured glyph calls use origin `(160,150)` and scale `4096`; their
+sequence is checked, and the imported interface stores this layout metadata.
+Eight input sequences execute `801CCAD8`, covering both wrap directions,
+confirmation and cancellation. A separate probe executes the selection
+dispatcher at `801CC97C`: selection 0 exits, 1 calls selling, and 2 calls buying.
+The initial selection is therefore Buy, despite index 2 and the label table's
+different order. Detailed submenus are substituted in this dispatch probe.
+
+`shop.main_input` implements those controls in the native event graph. It
+changes selection, chooses the buy/sell page, or requests closure; navigation
+does not change money or inventory. Eight native sequence comparisons and
+thirteen malformed-input/session checks pass. Every field shop entry resets
+the page, selection and close request, including repeat visits. Live rendering,
+menu entrance timing, input repeat and the buy/sell page controls still require
+implementation and comparison; this is not a complete shop presentation.
+
 
 ### Native Item rule boundaries
 

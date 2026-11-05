@@ -995,6 +995,9 @@ class FieldEventCompiler:
                 set_value(['menu_open'],True)
                 set_value(['shop','open'],True)
                 set_value(['shop','merchant'],merchant)
+                set_value(['shop','page'],'main')
+                set_value(['shop','selection'],2)
+                set_value(['shop','close_requested'],False)
                 command('shop.open',dict(merchant=merchant),True)
                 completion_mutations.extend([dict(op='set',path=['shop','open'],value=False),dict(op='set',path=['menu_open'],value=False)])
             elif op==0xfe and ex==0x87 and not self.title:

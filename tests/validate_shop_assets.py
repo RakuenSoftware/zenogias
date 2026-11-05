@@ -96,6 +96,38 @@ def main():
     # Supply that budget and the four pending quantities, skipping only sound.
     # Its actual slot search, insertion and byte stack writes remain original.
     cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA)),begin=0x801cac7c,end=0x801cac7c)
+    # Keep the original menu construction/control instructions. Substitute
+    # only glyph packet emission and frame presentation, capturing their API.
+    cpu.mem_write(0x100350,struct.pack('<I',0x80150000));cpu.mem_write(0x10033c,struct.pack('<I',0x80160000));cpu.mem_write(0x1002dc,struct.pack('<I',0x80170000))
+    draw_calls=[]
+    cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(draw_calls.append(dict(glyph=machine.reg_read(UC_MIPS_REG_A1),origin=list(struct.unpack('<ii',machine.mem_read((machine.reg_read(UC_MIPS_REG_SP)+16)&0x1fffffff,8))),scale=struct.unpack('<I',machine.mem_read((machine.reg_read(UC_MIPS_REG_SP)+24)&0x1fffffff,4))[0])),machine.reg_write(UC_MIPS_REG_V0,len(interface['glyphs'][str(machine.reg_read(UC_MIPS_REG_A1))]['quads'])),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x8002675c,end=0x8002675c)
+    presentation_hook=cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA)),begin=0x801cb014,end=0x801cb014)
+    cpu.reg_write(UC_MIPS_REG_A0,4);cpu.reg_write(UC_MIPS_REG_A1,0x801d1f54);cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+    cpu.emu_start(0x801cc024,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+    assert [call['glyph'] for call in draw_calls]==[265,265,266,309,265,266,267,309,310,309,310,311]
+    assert all(call['origin']==interface['main_menu']['origin'] and call['scale']==interface['main_menu']['scale'] for call in draw_calls)
+    cpu.hook_del(presentation_hook)
+    for stub in (0x801cc024,0x801cbc88,0x801cc54c,0x801cbcf0,0x801c6430):cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA)),begin=stub,end=stub)
+    selected=[];inputs=[]
+    cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(machine.mem_write(0x100325,bytes((inputs.pop(0),))),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x801cb014,end=0x801cb014)
+    selection_hook=cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(selected.append(machine.mem_read(0x100336,1)[0]),machine.reg_write(UC_MIPS_REG_V0,0),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x801cc97c,end=0x801cc97c)
+    navigation_cases=0;navigation=[]
+    for sequence,selection in (([4],2),([1,4],1),([1,1,4],0),([1,1,1,4],2),([3,4],0),([3,3,4],1),([3,3,3,4],2),([5],None)):
+        inputs[:]=sequence;selected.clear();cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+        cpu.emu_start(0x801ccad8,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000 and not inputs
+        assert selected==([] if selection is None else [selection]),(sequence,selected,selection)
+        navigation.append((sequence,selection))
+        navigation_cases+=1
+    cpu.hook_del(selection_hook)
+    destinations=[]
+    for address,destination in ((0x801d1ca4,'sell'),(0x801cf780,'buy')):
+        cpu.hook_add(UC_HOOK_CODE,lambda machine,*_,destination=destination:(destinations.append(destination),machine.reg_write(UC_MIPS_REG_V0,0),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=address,end=address)
+    cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA)),begin=0x801d1f10,end=0x801d1f10)
+    for selection in range(3):
+        destinations.clear();cpu.mem_write(0x100336,bytes((selection,)));cpu.reg_write(UC_MIPS_REG_A0,0);cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+        cpu.emu_start(0x801cc97c,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+        assert destinations==([] if selection==0 else [interface['main_menu']['selection_actions'][selection]])
+        assert cpu.reg_read(UC_MIPS_REG_V0)==(0 if selection==0 else 1)
     # Run the original sale-list builder up to its first presentation call.
     # Consumables use category 2. Bit 0x10 at item record +6 hides an item;
     # neither a zero price nor other flag bits makes it ineligible.
@@ -219,6 +251,18 @@ def main():
             receipts=[dict(type='dialogue.wait',facts=dict(choice=0))]
             if closing:receipts += [dict(type='shop.open',args=dict(merchant=1)),dict(type='dialogue.wait',facts=dict(choice=0))]
             cases.append(dict(name=f'merchant_first_{first_visit}_closed_{closing}',catalog_id='shop.merchant',actions={'field.test':{},**package['actions']},world=world,action='field.test',receipts=receipts,expected=[dict(path=['shop','open'],value=not closing),dict(path=['menu_open'],value=not closing),dict(path=['vars','1030'],value=1),dict(path=['requests','11.2','completed'],value=1 if closing else 0),dict(path=['gold'],value=world['gold']),dict(path=['inventory'],value=world['inventory']),dict(path=['inventory_slots'],value=world['inventory_slots'])]))
+    menu_cases=[]
+    for sequence,selection in navigation:
+        world=copy.deepcopy(package['world']);world['shop']['open']=True;world.update(gold=100,inventory={'1':2},inventory_slots={'0':[1]+[-1]*149})
+        closing=selection in (None,0);page='main' if closing else interface['main_menu']['selection_actions'][selection]
+        menu_cases.append(dict(name='main_menu_'+str(sequence),catalog_id='shop',actions=package['actions'],world=world,action='shop.main_input',facts=dict(button=sequence[0]),dispatches=[dict(action='shop.main_input',facts=dict(button=button)) for button in sequence[1:]],expected=[dict(path=['shop','selection'],value=2 if selection is None else selection),dict(path=['shop','page'],value=page),dict(path=['shop','close_requested'],value=closing),dict(path=['gold'],value=100),dict(path=['inventory'],value={'1':2}),dict(path=['inventory_slots','0'],value=[1]+[-1]*149)]))
+    for button in (0,2,6,-1,1.5,'1',True):
+        world=copy.deepcopy(package['world']);world['shop']['open']=True
+        menu_cases.append(dict(name='main_invalid_'+str(button),catalog_id='shop',actions=package['actions'],world=world,action='shop.main_input',facts=dict(button=button),rejected=True,expected=[]))
+    for field,value in (('open',False),('merchant',2),('busy',True),('page','buy'),('page','sell'),('close_requested',True)):
+        world=copy.deepcopy(package['world']);world['shop']['open']=True;world['shop'][field]=value
+        menu_cases.append(dict(name='main_permission_'+field+'_'+str(value),catalog_id='shop',actions=package['actions'],world=world,action='shop.main_input',facts=dict(button=1),rejected=True,expected=[]))
+    cases+=menu_cases
     for case in cases:case['configuration']=package['configuration']
     with tempfile.TemporaryDirectory(prefix='xeno-shop-') as temporary:
         fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(dict(catalogs=catalogs,cases=cases)))
@@ -227,10 +271,12 @@ def main():
         print(result.stdout.strip())
     print(f'XENO_SHOP_SOURCE_PASS dispatch={dispatch_cases} real_operand_reader=1 merchant_byte=1 menu=4 awaited_flag=1 pc_wrap=1 stock_records=40 lahan_stock=4 prices=4 price_boundaries=8 original_compaction=1 original_buy_and_sell_price=1')
     print(f'XENO_SHOP_SALE_SOURCE_PASS eligibility={sale_list_cases} baskets={sale_baskets} item_flag_0x10=1 zero_price_allowed=1 ordered_holes=1 gold_cap=9999999 sound_stub=1')
-    print(f'XENO_SHOP_PURCHASE_NATIVE_PASS source_baskets={purchases} native_cases={len(cases)-len(sale_cases)-7} canonical_inventory=1 ordered_slots=1 atomic_failure=1 sound_stub=1 ui_unverified=1')
+    print(f'XENO_SHOP_PURCHASE_NATIVE_PASS source_baskets={purchases} native_cases={len(cases)-len(sale_cases)-len(menu_cases)-7} canonical_inventory=1 ordered_slots=1 atomic_failure=1 sound_stub=1 ui_unverified=1')
     print(f'XENO_SHOP_SALE_NATIVE_PASS source_baskets={sale_baskets-1} native_cases={len(sale_cases)} canonical_inventory=1 ordered_slots=1 atomic_failure=1 ui_unverified=1')
     print('XENO_SHOP_FIELD_NATIVE_PASS field=6 source_pc=0xb2 translation_errors=0 cases=7 original_merchant_routine=1 first_and_repeat_greetings=1 awaited_session=1 purchase_while_open=1 source_continuation_on_close=1 ui_unverified=1')
     print(f'XENO_SHOP_INTERFACE_ASSETS_PASS glyphs=385 textures={interface_images} independent_title_pixel_comparisons=6 shop_labels=3 max_polygons=18 installed_hashes=1 presentation_unverified=1')
+    print(f'XENO_SHOP_MENU_SOURCE_PASS draw_calls={len(draw_calls)} origin=160,150 scale=4096 navigation={navigation_cases} initial_selection=2 initial_action=buy dispatch=3 wrapping=1 cancel_without_transaction=1 presentation_stub=1')
+    print(f'XENO_SHOP_MENU_NATIVE_PASS source_sequences={len(navigation)} cases={len(menu_cases)} initial_action=buy canonical_inventory_unchanged=1 presentation_unverified=1')
 
 
 if __name__=='__main__':main()

@@ -12,6 +12,7 @@ class ShopAssetImporter(RigAssetImporter):
         self.disc=disc;self.relocate=False;self.vram=[0]*(1024*512);self.textures={}
         bundle=self.parts(disc.file(disc.dirs[16]-1))
         self.palette,self.images,self.font=[unpack(bundle[index]) for index in range(3)]
+        self.overlay=disc.file(disc.dirs[16]+7)
         uploads=self.parts(self.images)+[self.palette]
         offsets=[];cursor=4+4*len(uploads)
         for upload in uploads:offsets.append(cursor);cursor+=len(upload)
@@ -41,7 +42,10 @@ class ShopAssetImporter(RigAssetImporter):
         for key,image in self.textures.items():
             filename='shop-ui-'+key+'.png';image.convert('RGBA').save(destination/filename)
             assets['graphics/shop.ui.'+key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
-        document=dict(schema=1,screen_size=[320,224],glyphs=glyphs,source=dict(directory=16,file=1,font_member=2,images_member=1,palette_member=0,font_sha256=hashlib.sha256(font).hexdigest(),images_sha256=hashlib.sha256(self.images).hexdigest(),palette_sha256=hashlib.sha256(self.palette).hexdigest()))
+        pairs=struct.unpack_from('<8i',self.overlay,0x801d1f54-0x801c5000)
+        if pairs!=(265,309,266,310,267,311,65535,65535):raise ValueError('Unverified original shop main menu.')
+        main_menu=dict(entries=[dict(orb=pairs[index*2],label=pairs[index*2+1]) for index in range(3)],origin=[160,150],scale=4096,initial_selection=2,selection_actions=['exit','sell','buy'])
+        document=dict(schema=1,screen_size=[320,224],glyphs=glyphs,main_menu=main_menu,source=dict(directory=16,file=1,font_member=2,images_member=1,palette_member=0,font_sha256=hashlib.sha256(font).hexdigest(),images_sha256=hashlib.sha256(self.images).hexdigest(),palette_sha256=hashlib.sha256(self.palette).hexdigest(),layout_overlay_sha256=hashlib.sha256(self.overlay).hexdigest(),main_menu_table=0x801d1f54,main_menu_draw=0x801cc024,main_menu_control=0x801ccad8))
         raw=(json.dumps(document,separators=(',',':'))+'\n').encode();filename='shop-interface.json';(destination/filename).write_bytes(raw)
         assets['shop.interface']=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=document['source'])
         return assets
