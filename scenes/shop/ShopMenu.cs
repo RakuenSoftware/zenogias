@@ -81,6 +81,19 @@ public partial class ShopMenu : Node
                     layout.Add((pending % 10, quantityX[2].AsSingle(), quantityY, 1));
                 }
             }
+            int selected = cursorValue.AsInt32();
+            if (selected < stock.Count)
+            {
+                using var item = stock[selected].AsGodotDictionary(); using var descriptions = _interface["descriptions"].AsGodotDictionary(); using var position = rows["description_origin"].AsGodotArray();
+                string id = item["item"].AsInt32().ToString(); if (!descriptions.ContainsKey(id)) return Error.FileMissingDependencies;
+                raster.Add((descriptions[id].AsGodotDictionary(), position[0].AsSingle(), position[1].AsSingle(), Colors.White, "mix"));
+            }
+            using var stored = rows["stored_label"].AsGodotDictionary(); using var storedOrigin = stored["origin"].AsGodotArray(); using var text = _interface["text"].AsGodotDictionary();
+            raster.Add((text[stored["id"].AsInt32().ToString()].AsGodotDictionary(), storedOrigin[0].AsSingle(), storedOrigin[1].AsSingle(), Colors.White, "mix"));
+            var storedCount = shop.GetValueOrDefault("stored_count");
+            if (storedCount.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(storedCount.AsDouble()) || storedCount.AsDouble() != Math.Truncate(storedCount.AsDouble()) || storedCount.AsDouble() < 0 || storedCount.AsDouble() > 99) return Error.InvalidParameter;
+            using var counts = _interface["counts"].AsGodotDictionary(); using var countOrigin = rows["stored_count_origin"].AsGodotArray();
+            raster.Add((counts[storedCount.AsInt32().ToString()].AsGodotDictionary(), countOrigin[0].AsSingle(), countOrigin[1].AsSingle(), Colors.White, "mix"));
         }
         var polygonsByLayer = new List<(GDictionary Quad, int Layer)>();
         if (page == "buy")
@@ -106,8 +119,8 @@ public partial class ShopMenu : Node
         }
         foreach (var label in raster)
         {
-            string key = label.Label["texture"].AsString();
-            polygonsByLayer.Add((new GDictionary { ["texture"] = key, ["offset"] = new GArray { label.X, label.Y }, ["size"] = label.Label["size"], ["color"] = new GArray { label.Tint.R, label.Tint.G, label.Tint.B, label.Tint.A }, ["blend"] = label.Blend }, 0));
+            using var record = label.Label; string key = record["texture"].AsString();
+            polygonsByLayer.Add((new GDictionary { ["texture"] = key, ["offset"] = new GArray { label.X, label.Y }, ["size"] = record["size"], ["color"] = new GArray { label.Tint.R, label.Tint.G, label.Tint.B, label.Tint.A }, ["blend"] = label.Blend }, 0));
         }
         foreach (var entry in polygonsByLayer)
         {
