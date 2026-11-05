@@ -48,8 +48,8 @@ class ShopAssetImporter(RigAssetImporter):
                     quad['texture']='graphics/shop.ui.'+texture
                 quads.append(quad)
             glyphs[str(identifier)]=dict(quads=quads,reserved=reserved)
-        windows=[]
-        for identifier,x,y,width,height,ornament in ((2,12,42,196,116,True),(3,32,14,252,20,False),(5,224,122,64,36,False)):
+        windows={'buy':[],'confirmation':[]}
+        for page,identifier,x,y,width,height,ornament in (('buy',2,12,42,196,116,True),('buy',3,32,14,252,20,False),('buy',5,224,122,64,36,False),('confirmation',4,66,70,188,64,False)):
             # Retail window 875C: four corners and two pieces per edge.
             half_width=(width-16)//2;half_height=(height-16)//2
             patches=[(253,x-8,y-8,16,16),(255,x+width-8,y-8,16,16),(258,x-8,y+height-8,16,16),(260,x+width-8,y+height-8,16,16)]
@@ -68,7 +68,7 @@ class ShopAssetImporter(RigAssetImporter):
                 for glyph,px,py,pw,ph,flip_y in ((261,x,y,8,8,False),(261,x,y+height-8,8,8,True),(262,x,y+8,8,height-8,False)):
                     polygon=glyphs[str(glyph)]['quads'][0]
                     quads.append(dict(texture=polygon['texture'],offset=[px,py],size=[pw,ph],flip_x=False,flip_y=flip_y,glyph=glyph))
-            windows.append(dict(id=identifier,origin=[x,y],size=[width,height],ornament=ornament,quads=quads))
+            windows[page].append(dict(id=identifier,origin=[x,y],size=[width,height],ornament=ornament,quads=quads))
         assets={}
         for key,image in self.textures.items():
             filename='shop-ui-'+key+'.png';image.convert('RGBA').save(destination/filename)
@@ -78,7 +78,7 @@ class ShopAssetImporter(RigAssetImporter):
         cursor_x=struct.unpack_from('<3i',self.overlay,0x801d2194-0x801c5000);cursor_y=struct.unpack_from('<3i',self.overlay,0x801d21b0-0x801c5000)
         main_menu=dict(entries=[dict(orb=pairs[index*2],label=pairs[index*2+1]) for index in range(3)],origin=[160,150],scale=4096,initial_selection=2,selection_actions=['exit','sell','buy'],selected_orb_offset=13,cursor_glyph=264,cursors=[list(point) for point in zip(cursor_x,cursor_y)])
         document=dict(schema=1,screen_size=[320,224],glyphs=glyphs,main_menu=main_menu,source=dict(directory=16,file=1,font_member=2,images_member=1,palette_member=0,font_sha256=hashlib.sha256(font).hexdigest(),images_sha256=hashlib.sha256(self.images).hexdigest(),palette_sha256=hashlib.sha256(self.palette).hexdigest(),layout_overlay_sha256=hashlib.sha256(self.overlay).hexdigest(),main_menu_table=0x801d1f54,main_menu_draw=0x801cc024,main_menu_control=0x801ccad8))
-        document['windows']=dict(buy=windows,fill_color=[104/255,104/255,104/255,.5],source_init=0x801c7370,source_layout=0x801c875c)
+        document['windows']=dict(**windows,fill_color=[104/255,104/255,104/255,.5],source_init=0x801c7370,source_layout=0x801c875c)
         labels={}
         for bank,table in self.names.items():
             count=struct.unpack_from('<I',table)[0]+1
@@ -91,7 +91,7 @@ class ShopAssetImporter(RigAssetImporter):
         labels.update({f'digit.{digit}':bytes((22+digit,)) for digit in range(10)})
         for prefix,values,width in (('price',[(row['item'],row['price']) for row in self.stock],5),('count',[(quantity,quantity) for quantity in range(100)],2)):
             for identifier,value in values:labels[f'{prefix}.{identifier}']=b''.join(self.character_codes[code*2:code*2+2].lstrip(b'\0') for code in (195 if character==' ' else 16+int(character) for character in str(value).rjust(width)))
-        for table,identifiers,prefix in ((self.descriptions,[row['item'] for row in self.stock],'description'),(self.menu_text,[124],'menu')):
+        for table,identifiers,prefix in ((self.descriptions,[row['item'] for row in self.stock],'description'),(self.menu_text,[124]+list(range(140,152)),'menu')):
             count=struct.unpack_from('<I',table)[0]+1
             for identifier in identifiers:
                 if identifier>=count:raise ValueError('Missing original shop label.')
@@ -107,6 +107,7 @@ class ShopAssetImporter(RigAssetImporter):
         document['buy_rows']=dict(name_origin=[36,50],price_origin=[140,50],row_height=13,quantity_y=54,quantity_marker=241,quantity_x=[180,188,196],unavailable_tint=.25,unavailable_blend='add')
         document['buy_rows']['cursor']=dict(origin=[28,50],glyphs=[351,350,349,348,347],frame_ticks=6,advance_before_draw=True)
         document['buy_rows']['stored_count_origin']=[248,142];document['buy_rows']['description_origin']=[44,18];document['buy_rows']['stored_label']=dict(id=124,origin=[236,126])
+        document['confirmation']=dict(text={'buy_confirm':[143,144,145],'buy_cancel':[140,141,142],'sell_confirm':[149,150,151],'sell_cancel':[146,147,148]},origins=[[80,80],[80,96],[80,112]],cursor_glyph=264,cursor_scale=.5,cursors={'yes':[132,120],'no':[228,120]},total_origin=[107,84],total_digits=9,total_spacing=8,source_text=0x801cb384,source_input=0x801cb894,source_total=0x801cf678)
         document['source']['descriptions_sha256']=hashlib.sha256(self.descriptions).hexdigest();document['source']['menu_text_sha256']=hashlib.sha256(self.menu_text).hexdigest()
         document['source']['name_tables_sha256']={str(bank):hashlib.sha256(table).hexdigest() for bank,table in self.names.items()}
         document['source']['character_codes_sha256']=hashlib.sha256(self.character_codes).hexdigest()

@@ -58,7 +58,7 @@ public partial class ValidateShopPresentation : Node
                 }
             }
             if (menu.Show(field, new() { ["page"] = "main", ["selection"] = -1 }) != Error.InvalidParameter || menu.Show(field, new() { ["page"] = "main", ["selection"] = 3 }) != Error.InvalidParameter || retained == null || retained.GetChildCount() != 8) throw new InvalidOperationException("Invalid selection changed the visible shop menu.");
-            int buyChecks = 0;
+            int buyChecks = 0; int confirmationChecks = 0;
             foreach (var size in new[] { new Vector2I(960, 720), new Vector2I(1280, 720) })
             {
                 if (DisplayServer.GetName() != "headless") GetWindow().Size = size;
@@ -69,7 +69,7 @@ public partial class ValidateShopPresentation : Node
                     var control = (Control)field.ScreenQuads["shop.menu"]["control"].AsGodotObject();
                     if (control != retained) throw new InvalidOperationException("Buy page replaced the shared menu control.");
                     using var rasters = sample["rasters"].AsGodotArray(); int index = 0;
-                    using var windows = ui["windows"].AsGodotDictionary(); using var boxes = windows["buy"].AsGodotArray(); using var fill = windows["fill_color"].AsGodotArray();
+                    using var windows = ui["windows"].AsGodotDictionary(); using var boxes = windows[shop["page"].AsString() == "buy" ? "buy" : "confirmation"].AsGodotArray(); using var fill = windows["fill_color"].AsGodotArray();
                     for (int boxIndex = boxes.Count - 1; boxIndex >= 0; boxIndex--)
                     {
                         using var box = boxes[boxIndex].AsGodotDictionary(); using var origin = box["origin"].AsGodotArray(); using var extent = box["size"].AsGodotArray();
@@ -101,8 +101,8 @@ public partial class ValidateShopPresentation : Node
                         }
                     }
                     using var cursor = sample["cursor"].AsGodotDictionary(); using var cursorOrigin = cursor["origin"].AsGodotArray(); using var cursorGlyph = glyphs[cursor["glyph"].AsInt32().ToString()].AsGodotDictionary(); using var cursorPolygons = cursorGlyph["quads"].AsGodotArray(); using var cursorQuad = cursorPolygons[0].AsGodotDictionary();
-                    var cursorPicture = control.GetChild<TextureRect>(index++);
-                    if (cursorPicture.Position != new Vector2(cursorOrigin[0].AsSingle(), cursorOrigin[1].AsSingle()) || cursorPicture.Size != new Vector2(8, 11) || cursorPicture.Texture.ResourceName != cursorQuad["texture"].AsString()) throw new InvalidOperationException("Row cursor differs from the original animation clock or row placement.");
+                    using var cursorSize = cursor["size"].AsGodotArray(); var cursorPicture = control.GetChild<TextureRect>(index++);
+                    if (cursorPicture.Position != new Vector2(cursorOrigin[0].AsSingle(), cursorOrigin[1].AsSingle()) || cursorPicture.Size != new Vector2(cursorSize[0].AsSingle(), cursorSize[1].AsSingle()) || cursorPicture.Texture.ResourceName != cursorQuad["texture"].AsString()) throw new InvalidOperationException("Row cursor differs from the original animation clock or row placement.");
                     if (control.GetChildCount() != index) throw new InvalidOperationException("Buy page retained stale main menu polygons.");
                     await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                     var viewport = GetViewport().GetVisibleRect().Size; var fitted = new Vector2(Math.Min(viewport.X, viewport.Y * 4 / 3), Math.Min(viewport.Y, viewport.X * 3 / 4));
@@ -110,12 +110,12 @@ public partial class ValidateShopPresentation : Node
                     if (DisplayServer.GetName() != "headless")
                     {
                         await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-                        using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); if (image.SavePng(root.PathJoin($"buy-{size.X}-{buyChecks}.png")) != Error.Ok) throw new InvalidOperationException("Cannot capture buy rows.");
+                        using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); if (image.SavePng(root.PathJoin($"{shop["page"].AsString()}-{size.X}-{buyChecks + confirmationChecks}.png")) != Error.Ok) throw new InvalidOperationException("Cannot capture buy rows.");
                     }
-                    buyChecks++;
+                    if (shop["page"].AsString() == "buy") buyChecks++; else confirmationChecks++;
                 }
             }
-            GD.Print($"XENO_SHOP_PRESENTATION_PASS source_states={checks} buy_states={buyChecks} shared_renderer=1 source_glyph_geometry=1 source_cursor=1 control_reuse=1 framing_4_3=1 full_shop_unverified=1"); GetTree().Quit();
+            GD.Print($"XENO_SHOP_PRESENTATION_PASS source_states={checks} buy_states={buyChecks} confirmation_states={confirmationChecks} shared_renderer=1 source_glyph_geometry=1 source_cursor=1 control_reuse=1 framing_4_3=1 full_shop_unverified=1"); GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
     }
