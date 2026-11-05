@@ -88,13 +88,14 @@ def main():
     cpu.mem_write(0x130000,items)
     # Sale confirmation commits the selected quantities against the original
     # ordered bank. Exhausted stacks clear IDs in place, retaining later slots.
-    sale_baskets=0
+    sale_baskets=0;sale_cases=[]
     for name,ids,counts,sold,gold in (
         ('partial',[1,6,49],[3,2,1],[1,0,0],100),
         ('exhausted_hole',[1,6,49],[3,2,1],[3,0,1],100),
         ('preexisting_hole',[1,0,6,50],[2,0,3,1],[0,0,2,1],200),
         ('cap',[1],[99],[99],9999990),
         ('empty_basket',[1,6],[2,3],[0,0],100),
+        ('last_slot',[0]*149+[1],[0]*149+[3],[0]*149+[2],100),
     ):
         capacity=150;ids=ids+[0]*(capacity-len(ids));counts=counts+[0]*(capacity-len(counts));sold=sold+[0]*(capacity-len(sold))
         revenue=sum((struct.unpack_from('<H',items,item*16+2)[0]>>1)*quantity for item,quantity in zip(ids,sold))
@@ -106,6 +107,9 @@ def main():
         assert list(cpu.mem_read(0x6f5c4,capacity))==expected_counts,name
         assert list(cpu.mem_read(0x6f65a,capacity))==[item if count else 0 for item,count in zip(ids,expected_counts)],name
         assert struct.unpack('<I',cpu.mem_read(0x6ef58,4))[0]==min(9999999,gold+revenue),name
+        if any(sold):
+            world=copy.deepcopy(package['world']);world['shop']['open']=True;world.update(gold=gold,inventory={str(item):count for item,count in zip(ids,counts) if item},inventory_slots={'0':[item if item else -1 for item in ids]})
+            sale_cases.append(dict(name='sale_'+name,catalog_id='shop',actions=package['actions'],world=world,action='shop.sale',facts=dict(quantities=sold),expected=[dict(path=['gold'],value=min(9999999,gold+revenue)),dict(path=['inventory'],value={str(item):count for item,count in zip(ids,expected_counts) if item}),dict(path=['inventory_slots','0'],value=[item if count else -1 for item,count in zip(ids,expected_counts)]),dict(path=['shop','result'],value='ok'),dict(path=['shop','busy'],value=False),dict(path=['shop','draft_inventory'],value={}),dict(path=['shop','draft_slots'],value=[])]))
         sale_baskets+=1
     cases=[];purchases=0
     for name,slots,quantities,basket,gold in (
@@ -145,14 +149,37 @@ def main():
     ):
         world=copy.deepcopy(package['world']);world['shop']['open']=True;world.update(gold=gold,inventory={},inventory_slots={'0':[-1]*150})
         cases.append(dict(name=name,catalog_id='shop',actions=package['actions'],world=world,action='shop.purchase',facts=dict(quantities=basket),dispatches=[dict(action='shop.purchase',facts=dict(quantities=next_basket))],expected=[dict(path=['gold'],value=expected_gold),dict(path=['inventory'],value=expected_inventory),dict(path=['inventory_slots','0'],value=expected_slots),dict(path=['shop','result'],value='ok'),dict(path=['shop','busy'],value=False)]))
+    for name,ids,inventory,basket,status in (
+        ('empty_slot',[-1]*150,{},[1]+[0]*149,'unavailable'),
+        ('missing_count',[1]+[-1]*149,{},[1]+[0]*149,'unavailable'),
+        ('too_many',[1]+[-1]*149,{'1':2},[3]+[0]*149,'unavailable'),
+        ('atomic_second_missing',[1,6]+[-1]*148,{'1':2,'6':1},[1,2]+[0]*148,'unavailable'),
+        ('outside_bank',[257]+[-1]*149,{'257':2},[1]+[0]*149,'unsellable'),
+    ):
+        world=copy.deepcopy(package['world']);world['shop']['open']=True;world.update(gold=100,inventory=inventory,inventory_slots={'0':ids})
+        sale_cases.append(dict(name='sale_'+name,catalog_id='shop',actions=package['actions'],world=world,action='shop.sale',facts=dict(quantities=basket),expected=[dict(path=['gold'],value=100),dict(path=['inventory'],value=inventory),dict(path=['inventory_slots','0'],value=ids),dict(path=['shop','result'],value=status),dict(path=['shop','busy'],value=False),dict(path=['shop','draft_inventory'],value={}),dict(path=['shop','draft_slots'],value=[])]))
+    unsellable=next(int(item) for item,record in compiler.sale_records.items() if not record['allowed'])
+    world=copy.deepcopy(package['world']);world['shop']['open']=True;world.update(gold=100,inventory={str(unsellable):2},inventory_slots={'0':[unsellable]+[-1]*149})
+    sale_cases.append(dict(name='sale_flagged_item',catalog_id='shop',actions=package['actions'],world=world,action='shop.sale',facts=dict(quantities=[1]+[0]*149),expected=[dict(path=['gold'],value=100),dict(path=['inventory'],value={str(unsellable):2}),dict(path=['inventory_slots','0'],value=[unsellable]+[-1]*149),dict(path=['shop','result'],value='unsellable')]))
+    for basket in ([0]*150,[1]+[0]*148,[1]+[0]*150,[100]+[0]*149,[-1]+[0]*149,[1.5]+[0]*149,['1']+[0]*149,[True]+[0]*149):
+        world=copy.deepcopy(package['world']);world['shop']['open']=True;world.update(gold=100,inventory={'1':99},inventory_slots={'0':[1]+[-1]*149})
+        sale_cases.append(dict(name='sale_invalid_'+str(basket[:2])+'_'+str(len(basket)),catalog_id='shop',actions=package['actions'],world=world,action='shop.sale',facts=dict(quantities=basket),rejected=True,expected=[]))
+    for field,value in (('open',False),('merchant',2),('busy',True)):
+        world=copy.deepcopy(package['world']);world['shop'].update(open=True);world['shop'][field]=value;world.update(gold=100,inventory={'1':2},inventory_slots={'0':[1]+[-1]*149})
+        sale_cases.append(dict(name='sale_permission_'+field,catalog_id='shop',actions=package['actions'],world=world,action='shop.sale',facts=dict(quantities=[1]+[0]*149),rejected=True,expected=[]))
+    world=copy.deepcopy(package['world']);world['shop']['open']=True;world.update(gold=100,inventory={'1':2,'257':2},inventory_slots={'0':[1]+[-1]*149,'1':[257]+[-1]*99})
+    sale_cases.append(dict(name='sale_then_repurchase',catalog_id='shop',actions=package['actions'],world=world,action='shop.sale',facts=dict(quantities=[2]+[0]*149),dispatches=[dict(action='shop.purchase',facts=dict(quantities=[1,0,0,0]))],expected=[dict(path=['gold'],value=100),dict(path=['inventory'],value={'1':1,'257':2}),dict(path=['inventory_slots','0'],value=[1]+[-1]*149),dict(path=['inventory_slots','1'],value=[257]+[-1]*99),dict(path=['shop','result'],value='ok')]))
+    cases+=sale_cases
+    for case in cases:case['configuration']=package['configuration']
     with tempfile.TemporaryDirectory(prefix='xeno-shop-') as temporary:
         fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(dict(catalogs={'shop':package['catalog']},cases=cases)))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(Path(__file__).resolve().parents[1]),'res://tests/validate_field_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=60)
         assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
         print(result.stdout.strip())
     print(f'XENO_SHOP_SOURCE_PASS dispatch={dispatch_cases} real_operand_reader=1 merchant_byte=1 menu=4 awaited_flag=1 pc_wrap=1 stock_records=40 lahan_stock=4 prices=4 price_boundaries=8 original_compaction=1 original_buy_and_sell_price=1')
-    print(f'XENO_SHOP_SALE_SOURCE_PASS eligibility={sale_list_cases} baskets={sale_baskets} item_flag_0x10=1 zero_price_allowed=1 ordered_holes=1 gold_cap=9999999 sound_stub=1 native_sales_unverified=1')
-    print(f'XENO_SHOP_PURCHASE_NATIVE_PASS source_baskets={purchases} native_cases={len(cases)} canonical_inventory=1 ordered_slots=1 atomic_failure=1 sound_stub=1 sales_and_ui_unverified=1')
+    print(f'XENO_SHOP_SALE_SOURCE_PASS eligibility={sale_list_cases} baskets={sale_baskets} item_flag_0x10=1 zero_price_allowed=1 ordered_holes=1 gold_cap=9999999 sound_stub=1')
+    print(f'XENO_SHOP_PURCHASE_NATIVE_PASS source_baskets={purchases} native_cases={len(cases)-len(sale_cases)} canonical_inventory=1 ordered_slots=1 atomic_failure=1 sound_stub=1 ui_unverified=1')
+    print(f'XENO_SHOP_SALE_NATIVE_PASS source_baskets={sale_baskets-1} native_cases={len(sale_cases)} canonical_inventory=1 ordered_slots=1 atomic_failure=1 ui_unverified=1')
 
 
 if __name__=='__main__':main()

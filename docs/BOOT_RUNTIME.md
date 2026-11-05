@@ -1770,13 +1770,28 @@ and excludes item-record byte 6 bit `0x10`. Zero-priced items remain eligible;
 other tested flag bits do not exclude them. The six cases include empty IDs,
 empty stacks, zero and odd prices, and the exclusion flag independently of price.
 The original sale confirmation at `801D0C18` is also executed with only sound
-substituted. Five baskets verify partial stacks, exhausted stacks, existing
-holes, an empty basket and the 9,999,999G cap. Exhausting a stack clears its ID
+substituted. Six baskets verify partial stacks, exhausted stacks, existing
+holes, the final bank slot, an empty basket and the 9,999,999G cap. Exhausting a stack clears its ID
 in place without compacting later slots. These sale checks establish source
-behavior; they do not yet compare a native sale implementation. Equipped-item
-and other inventory-category sale paths remain unverified.
+behavior. Equipped-item and other inventory-category sale paths remain unverified.
 
-Sale transfers, field-menu wiring and the original shop presentation remain
+`shop.sale` now prepares an atomic category 2 basket in the native event runtime.
+Its 150 quantities follow canonical bank 0 slots, including holes. The compiler
+extracts eligibility and half prices from the item records; the native flow
+rejects unavailable or excluded items before committing inventory, ordered
+slots and capped gold together. Zero-count dictionary entries follow the
+existing native Item-consumption convention; exhausted ordered slots become
+`-1`. A bounded loop avoids generating a separate event graph for every slot.
+The catalog supplies a 2,048-transition budget for the complete bounded basket;
+field catalogs already use a larger budget.
+
+Five nonempty retail baskets are compared with native sale results. Additional
+checks cover malformed requests, permissions, an excluded item, absent counts,
+excess quantities, atomic rejection after a valid first row, and a sale followed
+by repurchase preserving the other inventory bank. Caller state and temporary
+draft cleanup are checked as for purchases.
+
+Field-menu wiring and the original shop presentation remain
 unfinished; the shop is not yet installed as a playable field.
 
 
