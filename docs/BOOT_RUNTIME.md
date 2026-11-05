@@ -1833,8 +1833,37 @@ changes selection, chooses the buy/sell page, or requests closure; navigation
 does not change money or inventory. Eight native sequence comparisons and
 thirteen malformed-input/session checks pass. Every field shop entry resets
 the page, selection and close request, including repeat visits. Live rendering,
-menu entrance timing, input repeat and the buy/sell page controls still require
+menu entrance timing, input repeat and the sell page controls still require
 implementation and comparison; this is not a complete shop presentation.
+
+`shop.buy_input` edits a pending four-row basket and cost in native rules,
+without changing canonical money or items. It follows the retail eight-row
+cursor, single-item quantity increments/decrements, owned-plus-pending 99 cap,
+and budget limit. Source input codes 0/2 change quantities and 1/3 move the
+cursor. Entering Buy clears the previous basket, cursor and result. Confirming
+a nonempty priced basket enters purchase confirmation; cancelling it enters
+discard confirmation. An empty confirmation leaves the page open, while an
+empty cancellation returns to the main menu.
+
+`shop.buy_decide` accepts a boolean confirmation only on either confirmation
+page. Declining preserves the basket and returns to editing; confirming discard
+returns to the main menu without a transfer. Confirmed checkout uses the same
+compiled purchase nodes as `shop.purchase`, including atomic refusal and draft
+cleanup. Successful checkout returns to the main menu; refusal retains editing.
+The interface does not perform inventory or gold arithmetic.
+
+The owned probe executes `801CFAAC` through the original input dispatch and
+quantity/cursor handlers, stopping at `801CFF04`. Eleven cases check their
+cursor, pending quantity, total and remaining budget against native results.
+The input availability flags and current item price/count are supplied to this
+isolated handler; the original list renderer's availability computation is not
+yet independently verified. Six more source paths check prompt selection,
+declining/confirming and whether the purchase commit is invoked. UI calls and
+the commit are substituted for those routing checks; real commit mutations
+are covered separately by the basket comparisons above. Native checks include
+complete one- and two-row checkout sequences, repeat Buy entry, malformed
+inputs, session restrictions, and refusal cleanup. Live shop rendering,
+feedback, entrance timing and input-repeat parity remain unfinished.
 
 
 ### Native Item rule boundaries
