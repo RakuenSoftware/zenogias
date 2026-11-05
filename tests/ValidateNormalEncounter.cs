@@ -148,6 +148,14 @@ public partial class ValidateNormalEncounter : Node
             var enemyAttacks = new System.Collections.Generic.HashSet<int>();
             int enemyTurns = 0, previousEnemyTurn = -1, ticks = 0; bool sawDistinctHeight = false; bool fought = false; bool damaged = false, captured = false, won = false, escaped = false, defeated = false;
             bool exerciseTargeting = fixture["battle"].AsInt32() == 5 && !defeatTest && !escapeTest, targetInputSent = false, targetInputVerified = false; int targetingFrom = -1, targetingAp = 0, targetingPlayerRequests = 0;
+            if (profile) foreach (string slot in new[] { "0", "3" })
+            {
+                using var combatant = Wol.Engine.Events.WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "battle_slots", slot }).AsGodotDictionary();
+                using var timerState = new GDictionary();
+                foreach (string name in new[] { "agility", "readiness", "readiness_saved", "readiness_ready", "readiness_half", "status7c", "status80", "status84", "status86", "mounted" }) timerState[name] = combatant[name];
+                GD.Print($"XENO_ENCOUNTER_TIMER_ENTRY slot={slot} state={Json.Stringify(timerState)}");
+            }
+            string previousTrace = "";
             for (; ticks < 12000; ticks++)
             {
                 if (defeatTest && loop.FieldId < 0) { defeated = true; break; }
@@ -161,6 +169,12 @@ public partial class ValidateNormalEncounter : Node
                     sawDistinctHeight |= rawHeight > 0 && rawHeight != rawExtent;
                 }
                 string phase = battle["phase"].AsString();
+                if (profile)
+                {
+                    string trace = $"phase={phase} actor={battle["active_slot"]} menu={controls["menu"]} request={queue["sequence_requested"]} complete={queue["sequence_completed"]}";
+                    if (trace != previousTrace) { previousTrace = trace; GD.Print($"XENO_ENCOUNTER_PHASE tick={ticks} actor_tick={view.Field.ActorPresentationTick} {trace} rng={world["random_seed"]} fei={view.Field.Actors["0"].Position} enemy={view.Field.Actors["3"].Position}"); }
+                }
+
                 if (phase is "player" or "enemy")
                 {
                     using var expiration = battle["status_expiration"].AsGodotDictionary();
