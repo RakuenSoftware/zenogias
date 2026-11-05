@@ -74,6 +74,7 @@ class ShopAssetImporter(RigAssetImporter):
             assets[key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
             target=document['digits'] if identifier.startswith('digit.') else document['prices'] if identifier.startswith('price.') else document['names'];target[identifier.split('.')[-1]]=dict(texture=key,size=[label['width'],label['height']])
         document['buy_rows']=dict(name_origin=[36,50],price_origin=[140,50],row_height=13,quantity_y=54,quantity_marker=241,quantity_x=[180,188,196],unavailable_tint=.25,unavailable_blend='add')
+        document['buy_rows']['cursor']=dict(origin=[28,50],glyphs=[351,350,349,348,347],frame_ticks=6,advance_before_draw=True)
         document['source']['name_tables_sha256']={str(bank):hashlib.sha256(table).hexdigest() for bank,table in self.names.items()}
         document['source']['character_codes_sha256']=hashlib.sha256(self.character_codes).hexdigest()
         document['source']['name_font_sha256']=raster['source_sha256']

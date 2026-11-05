@@ -65,7 +65,7 @@ public partial class ValidateShopPresentation : Node
                 foreach (var sampleValue in fixture["buy_samples"].AsGodotArray())
                 {
                     using var sample = sampleValue.AsGodotDictionary(); using var shop = sample["shop"].AsGodotDictionary();
-                    if (menu.Show(field, shop) != Error.Ok) throw new InvalidOperationException("Cannot draw original buy rows.");
+                    if (menu.Show(field, shop, sample["source_tick"].AsInt32()) != Error.Ok) throw new InvalidOperationException("Cannot draw original buy rows.");
                     var control = (Control)field.ScreenQuads["shop.menu"]["control"].AsGodotObject();
                     if (control != retained) throw new InvalidOperationException("Buy page replaced the shared menu control.");
                     using var rasters = sample["rasters"].AsGodotArray(); int index = 0;
@@ -87,6 +87,9 @@ public partial class ValidateShopPresentation : Node
                             if (picture.Position != new Vector2(origin[0].AsSingle() + offset[0].AsSingle(), origin[1].AsSingle() + offset[1].AsSingle()) || picture.Size != new Vector2(extent[0].AsSingle(), extent[1].AsSingle()) || picture.Texture.ResourceName != polygon["texture"].AsString()) throw new InvalidOperationException("Pending quantity differs from original glyph call.");
                         }
                     }
+                    using var cursor = sample["cursor"].AsGodotDictionary(); using var cursorOrigin = cursor["origin"].AsGodotArray(); using var cursorGlyph = glyphs[cursor["glyph"].AsInt32().ToString()].AsGodotDictionary(); using var cursorPolygons = cursorGlyph["quads"].AsGodotArray(); using var cursorQuad = cursorPolygons[0].AsGodotDictionary();
+                    var cursorPicture = control.GetChild<TextureRect>(index++);
+                    if (cursorPicture.Position != new Vector2(cursorOrigin[0].AsSingle(), cursorOrigin[1].AsSingle()) || cursorPicture.Size != new Vector2(8, 11) || cursorPicture.Texture.ResourceName != cursorQuad["texture"].AsString()) throw new InvalidOperationException("Row cursor differs from the original animation clock or row placement.");
                     if (control.GetChildCount() != index) throw new InvalidOperationException("Buy page retained stale main menu polygons.");
                     await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                     var viewport = GetViewport().GetVisibleRect().Size; var fitted = new Vector2(Math.Min(viewport.X, viewport.Y * 4 / 3), Math.Min(viewport.Y, viewport.X * 3 / 4));

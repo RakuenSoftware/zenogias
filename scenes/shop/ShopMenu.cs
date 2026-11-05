@@ -13,9 +13,9 @@ public partial class ShopMenu : Node
     private GDictionary _interface = new();
     private readonly Dictionary<string, Texture2D> _textures = new();
 
-    public Error Show(FieldScene field, GDictionary shop)
+    public Error Show(FieldScene field, GDictionary shop, int sourceTick = 0)
     {
-        if (!IsInstanceValid(field)) return Error.InvalidParameter;
+        if (!IsInstanceValid(field) || sourceTick < 0) return Error.InvalidParameter;
         string page = shop.GetValueOrDefault("page", "").AsString();
         if (page is not ("main" or "buy")) return Error.Unavailable;
         int selection = 0;
@@ -57,6 +57,11 @@ public partial class ShopMenu : Node
             if (stock.Count > 8 || basket.Count != stock.Count || available.Count != 8) return Error.InvalidParameter;
             using var rows = _interface["buy_rows"].AsGodotDictionary(); using var nameOrigin = rows["name_origin"].AsGodotArray(); using var priceOrigin = rows["price_origin"].AsGodotArray(); using var quantityX = rows["quantity_x"].AsGodotArray();
             using var names = _interface["names"].AsGodotDictionary(); using var prices = _interface["prices"].AsGodotDictionary();
+            var cursorValue = shop.GetValueOrDefault("cursor");
+            if (cursorValue.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(cursorValue.AsDouble()) || cursorValue.AsDouble() != Math.Truncate(cursorValue.AsDouble()) || cursorValue.AsDouble() < 0 || cursorValue.AsDouble() > 7) return Error.InvalidParameter;
+            using var cursor = rows["cursor"].AsGodotDictionary(); using var cursorOrigin = cursor["origin"].AsGodotArray(); using var frames = cursor["glyphs"].AsGodotArray();
+            int frame = (int)(((long)sourceTick + (cursor["advance_before_draw"].AsBool() ? 1 : 0)) / cursor["frame_ticks"].AsInt32() % frames.Count);
+            layout.Add((frames[frame].AsInt32(), cursorOrigin[0].AsSingle(), cursorOrigin[1].AsSingle() + cursorValue.AsInt32() * rows["row_height"].AsSingle(), 2));
             for (int row = 0; row < stock.Count; row++)
             {
                 using var item = stock[row].AsGodotDictionary(); string id = item["item"].AsInt32().ToString();

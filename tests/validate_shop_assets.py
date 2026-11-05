@@ -596,6 +596,25 @@ def main():
         assert row_glyphs==[dict(glyph=glyph,origin=[x,y]) for glyph,x,y in expected_glyphs]
         assert len(row_rects)==8
         buy_samples.append(dict(shop=dict(page='buy',stock=compiler.stock,basket=pending,buy_available=[128,128,128,0,0,0,0,0]),rasters=buy_rasters,glyphs=copy.deepcopy(row_glyphs)))
+    # Retain the retail cursor clock, row placement and frame selection.
+    # Font preparation supplies the already-verified 8x11 glyph geometry;
+    # polygon emission is captured rather than sent to a PlayStation GPU.
+    cursor_cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cursor_cpu.mem_map(0,0x200000);cursor_cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cursor_cpu.mem_write(0x1c5000,store)
+    cursor_cpu.mem_write(0x625a0,struct.pack('<I',0x80100000));cursor_cpu.mem_write(0x100444,struct.pack('<I',0x80150000));cursor_cpu.mem_write(0x10033c,struct.pack('<I',0x80160000));cursor_cpu.mem_write(0x150070,struct.pack('<I',4))
+    cursor_calls=[];cursor_rects=[]
+    cursor_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(cursor_calls.append(machine.reg_read(UC_MIPS_REG_A1)),machine.reg_write(UC_MIPS_REG_V0,1),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x8002675c,end=0x8002675c)
+    cursor_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(cursor_rects.append(dict(origin=[machine.reg_read(UC_MIPS_REG_A1),machine.reg_read(UC_MIPS_REG_A2)],size=[machine.reg_read(UC_MIPS_REG_A3),struct.unpack('<I',machine.mem_read((machine.reg_read(UC_MIPS_REG_SP)+16)&0x1fffffff,4))[0]])),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x801c6e90,end=0x801c6e90)
+    cursor_samples=[]
+    for tick in range(60):
+        row=tick%8;cursor_cpu.mem_write(0x150008,struct.pack('<hh',0,0));cursor_cpu.mem_write(0x150010,struct.pack('<h',8));cursor_cpu.mem_write(0x150022,struct.pack('<h',11))
+        for register,value in ((UC_MIPS_REG_A0,row),(UC_MIPS_REG_A1,0),(UC_MIPS_REG_A2,0),(UC_MIPS_REG_A3,0),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):cursor_cpu.reg_write(register,value)
+        cursor_cpu.emu_start(0x801c7178,0x801ff000,count=1000);assert cursor_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+        glyph=351-((tick+1)//6)%5;assert cursor_calls[-1]==glyph and cursor_rects[-1]==dict(origin=[28,50+13*row],size=[8,11])
+        assert interface['glyphs'][str(glyph)]['quads'][0]['offset']==[0,0] and interface['glyphs'][str(glyph)]['quads'][0]['size']==[8,11]
+        cursor_samples.append(dict(glyph=glyph,origin=cursor_rects[-1]['origin']))
+    for sample in buy_samples:sample['shop']['cursor']=0;sample['source_tick']=0;sample['cursor']=cursor_samples[0]
+    for tick in (4,5,10,11,17,23,29,59):
+        sample=copy.deepcopy(buy_samples[0]);sample['shop']['cursor']=tick%8;sample['source_tick']=tick;sample['cursor']=cursor_samples[tick];buy_samples.append(sample)
     preview=next((argument.split('=',1)[1] for argument in sys.argv[2:] if argument.startswith('--shop-preview=')),None)
     if preview:
         preview=Path(preview).resolve();preview.mkdir(parents=True,exist_ok=True)
@@ -624,6 +643,7 @@ def main():
     print('XENO_SHOP_MAIN_DRAW_SOURCE_PASS selections=3 original_highlight=1 selected_orb_offset=13 cursor_tables=1 complete_font_call_sequence=1')
     print(f'XENO_SHOP_NAME_ASSETS_PASS original_name_pointers={source_name_pointers} original_name_pixel_comparisons={source_name_pixels} original_digit_pixel_comparisons={source_digit_pixels} ink_outline_advance=1 raw_assets_private=1')
     print('XENO_SHOP_BUY_ROWS_SOURCE_PASS rectangles=8 raster_pixel_comparisons=8 pending_glyphs=10 quantity_states=3 availability=1 dim_tint=0.25 dim_blend=add gpu_upload_stub=1')
+    print('XENO_SHOP_ROW_CURSOR_SOURCE_PASS ticks=60 rows=8 frames=5 frame_ticks=6 advance_before_draw=1 font_geometry_stub=1 gpu_emission_stub=1')
 
 
 if __name__=='__main__':main()
