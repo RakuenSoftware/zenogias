@@ -83,6 +83,16 @@ public partial class ShopMenu : Node
             }
         }
         var polygonsByLayer = new List<(GDictionary Quad, int Layer)>();
+        if (page == "buy")
+        {
+            using var windows = _interface["windows"].AsGodotDictionary(); using var boxes = windows["buy"].AsGodotArray();
+            foreach (var value in boxes)
+            {
+                using var box = value.AsGodotDictionary(); using var parts = box["quads"].AsGodotArray();
+                foreach (var part in parts) polygonsByLayer.Add((part.AsGodotDictionary().Duplicate(), -1));
+                polygonsByLayer.Add((new GDictionary { ["offset"] = box["origin"], ["size"] = box["size"], ["color"] = windows["fill_color"] }, -1));
+            }
+        }
         foreach (var placement in layout)
         {
             using var glyph = glyphs[placement.Glyph.ToString()].AsGodotDictionary(); using var polygons = glyph["quads"].AsGodotArray();
@@ -101,6 +111,7 @@ public partial class ShopMenu : Node
         }
         foreach (var entry in polygonsByLayer)
         {
+            if (!entry.Quad.ContainsKey("texture")) continue;
             string key = entry.Quad["texture"].AsString();
             if (!_textures.TryGetValue(key, out var texture))
             {
@@ -113,7 +124,7 @@ public partial class ShopMenu : Node
         // The menu submits separate label/orb buffers to its ordering table;
         // the final draw places the orbs behind labels, with the cursor above.
         var quads = new GArray();
-        for (int layer = 0; layer < 3; layer++) for (int index = polygonsByLayer.Count - 1; index >= 0; index--) if (polygonsByLayer[index].Layer == layer) quads.Add(polygonsByLayer[index].Quad);
+        for (int layer = -1; layer < 3; layer++) for (int index = polygonsByLayer.Count - 1; index >= 0; index--) if (polygonsByLayer[index].Layer == layer) quads.Add(polygonsByLayer[index].Quad);
         return field.PresentCommand(new() { ["type"] = "screen.quads.show", ["args"] = new GDictionary { ["key"] = "shop.menu", ["screen_position"] = new GArray { 0, 0 }, ["quads"] = quads } });
     }
 }

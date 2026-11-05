@@ -69,6 +69,19 @@ public partial class ValidateShopPresentation : Node
                     var control = (Control)field.ScreenQuads["shop.menu"]["control"].AsGodotObject();
                     if (control != retained) throw new InvalidOperationException("Buy page replaced the shared menu control.");
                     using var rasters = sample["rasters"].AsGodotArray(); int index = 0;
+                    using var windows = ui["windows"].AsGodotDictionary(); using var boxes = windows["buy"].AsGodotArray(); using var fill = windows["fill_color"].AsGodotArray();
+                    for (int boxIndex = boxes.Count - 1; boxIndex >= 0; boxIndex--)
+                    {
+                        using var box = boxes[boxIndex].AsGodotDictionary(); using var origin = box["origin"].AsGodotArray(); using var extent = box["size"].AsGodotArray();
+                        var background = control.GetChild<ColorRect>(index++);
+                        if (background.Position != new Vector2(origin[0].AsSingle(), origin[1].AsSingle()) || background.Size != new Vector2(extent[0].AsSingle(), extent[1].AsSingle()) || background.Color != new Color(fill[0].AsSingle(), fill[1].AsSingle(), fill[2].AsSingle(), fill[3].AsSingle())) throw new InvalidOperationException("Window fill differs from the original rectangle.");
+                        using var parts = box["quads"].AsGodotArray();
+                        for (int partIndex = parts.Count - 1; partIndex >= 0; partIndex--)
+                        {
+                            using var part = parts[partIndex].AsGodotDictionary(); using var position = part["offset"].AsGodotArray(); using var sizePart = part["size"].AsGodotArray(); var picture = control.GetChild<TextureRect>(index++);
+                            if (picture.Position != new Vector2(position[0].AsSingle(), position[1].AsSingle()) || picture.Size != new Vector2(sizePart[0].AsSingle(), sizePart[1].AsSingle()) || picture.Texture.ResourceName != part["texture"].AsString() || picture.FlipH != part["flip_x"].AsBool() || picture.FlipV != part["flip_y"].AsBool()) throw new InvalidOperationException("Window frame differs from the original corner or edge geometry.");
+                        }
+                    }
                     for (int row = rasters.Count - 1; row >= 0; row--)
                     {
                         using var raster = rasters[row].AsGodotDictionary(); using var origin = raster["origin"].AsGodotArray(); using var extent = raster["size"].AsGodotArray();

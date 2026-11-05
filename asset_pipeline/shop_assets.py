@@ -47,6 +47,27 @@ class ShopAssetImporter(RigAssetImporter):
                     quad['texture']='graphics/shop.ui.'+texture
                 quads.append(quad)
             glyphs[str(identifier)]=dict(quads=quads,reserved=reserved)
+        windows=[]
+        for identifier,x,y,width,height,ornament in ((2,12,42,196,116,True),(3,32,14,252,20,False),(5,224,122,64,36,False)):
+            # Retail window 875C: four corners and two pieces per edge.
+            half_width=(width-16)//2;half_height=(height-16)//2
+            patches=[(253,x-8,y-8,16,16),(255,x+width-8,y-8,16,16),(258,x-8,y+height-8,16,16),(260,x+width-8,y+height-8,16,16)]
+            patches += [(254,x+8+part*half_width,y-8,half_width,16) for part in range(2)]
+            patches += [(259,x+8+part*half_width,y+height-8,half_width,16) for part in range(2)]
+            patches += [(256,x-8,y+8+part*half_height,16,half_height) for part in range(2)]
+            patches += [(257,x+width-8,y+8+part*half_height,16,half_height) for part in range(2)]
+            quads=[]
+            for glyph,px,py,pw,ph in patches:
+                polygon=glyphs[str(glyph)]['quads'][0];base=polygon['texture'].removeprefix('graphics/shop.ui.');key=base+'-average'
+                if key not in self.textures:
+                    image=self.textures[base];palette=self.vram[polygon['clut'][1]*1024+polygon['clut'][0]:polygon['clut'][1]*1024+polygon['clut'][0]+16]
+                    average=image.copy();average.info['transparency']=bytes(0 if color==0 else 128 if color&0x8000 else 255 for color in palette);self.textures[key]=average
+                quads.append(dict(texture='graphics/shop.ui.'+key,offset=[px,py],size=[pw,ph],flip_x=polygon['flip_x'],flip_y=polygon['flip_y'],glyph=glyph))
+            if ornament:
+                for glyph,px,py,pw,ph,flip_y in ((261,x,y,8,8,False),(261,x,y+height-8,8,8,True),(262,x,y+8,8,height-8,False)):
+                    polygon=glyphs[str(glyph)]['quads'][0]
+                    quads.append(dict(texture=polygon['texture'],offset=[px,py],size=[pw,ph],flip_x=False,flip_y=flip_y,glyph=glyph))
+            windows.append(dict(id=identifier,origin=[x,y],size=[width,height],ornament=ornament,quads=quads))
         assets={}
         for key,image in self.textures.items():
             filename='shop-ui-'+key+'.png';image.convert('RGBA').save(destination/filename)
@@ -56,6 +77,7 @@ class ShopAssetImporter(RigAssetImporter):
         cursor_x=struct.unpack_from('<3i',self.overlay,0x801d2194-0x801c5000);cursor_y=struct.unpack_from('<3i',self.overlay,0x801d21b0-0x801c5000)
         main_menu=dict(entries=[dict(orb=pairs[index*2],label=pairs[index*2+1]) for index in range(3)],origin=[160,150],scale=4096,initial_selection=2,selection_actions=['exit','sell','buy'],selected_orb_offset=13,cursor_glyph=264,cursors=[list(point) for point in zip(cursor_x,cursor_y)])
         document=dict(schema=1,screen_size=[320,224],glyphs=glyphs,main_menu=main_menu,source=dict(directory=16,file=1,font_member=2,images_member=1,palette_member=0,font_sha256=hashlib.sha256(font).hexdigest(),images_sha256=hashlib.sha256(self.images).hexdigest(),palette_sha256=hashlib.sha256(self.palette).hexdigest(),layout_overlay_sha256=hashlib.sha256(self.overlay).hexdigest(),main_menu_table=0x801d1f54,main_menu_draw=0x801cc024,main_menu_control=0x801ccad8))
+        document['windows']=dict(buy=windows,fill_color=[104/255,104/255,104/255,.5],source_init=0x801c7370,source_layout=0x801c875c)
         labels={}
         for bank,table in self.names.items():
             count=struct.unpack_from('<I',table)[0]+1

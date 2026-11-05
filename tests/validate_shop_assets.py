@@ -52,6 +52,14 @@ def main():
             assert max(len(glyph['quads']) for glyph in interface['glyphs'].values())==18
             for record in assets.values():assert hashlib.sha256((folder/record['file']).read_bytes()).hexdigest()==record['sha256']
             interface_images=len(assets)-1
+            window_texture_checks=0
+            for box in interface['windows']['buy']:
+                for quad in box['quads']:
+                    if not quad['texture'].endswith('-average'):continue
+                    glyph=interface['glyphs'][str(quad['glyph'])]['quads'][0];base=importer.textures[glyph['texture'].removeprefix('graphics/shop.ui.')];cx,cy=glyph['clut'];palette=importer.vram[cy*1024+cx:cy*1024+cx+16]
+                    expected_alpha=bytes(0 if palette[index]==0 else 128 if palette[index]&0x8000 else 255 for index in base.tobytes())
+                    with Image.open(folder/assets[quad['texture']]['file']) as image:assert image.getchannel('A').tobytes()==expected_alpha
+                    window_texture_checks+=1
             row_raster_pixels={}
             for row in compiler.stock:
                 for kind in ('names','prices'):
@@ -615,6 +623,31 @@ def main():
     for sample in buy_samples:sample['shop']['cursor']=0;sample['source_tick']=0;sample['cursor']=cursor_samples[0]
     for tick in (4,5,10,11,17,23,29,59):
         sample=copy.deepcopy(buy_samples[0]);sample['shop']['cursor']=tick%8;sample['source_tick']=tick;sample['cursor']=cursor_samples[tick];buy_samples.append(sample)
+    window_cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);window_cpu.mem_map(0,0x200000);window_cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);window_cpu.mem_write(0x1c5000,store);window_cpu.mem_write(0x1b0000,importer.font)
+    window_cpu.mem_write(0x625a0,struct.pack('<I',0x80100000));window_cpu.mem_write(0x1002dc,struct.pack('<I',0x801b0000));window_cpu.mem_write(0x10033c,struct.pack('<I',0x80110000))
+    for index,glyph in enumerate((254,259,256,257)):
+        polygon=interface['glyphs'][str(glyph)]['quads'][0];u,v=polygon['uv'];tx,ty=polygon['tpage'];cx,cy=polygon['clut'];depth=polygon['depth']
+        window_cpu.mem_write(0x10046c+index*24,struct.pack('<6I',1,depth,cx,cy,(tx&0xffc0)+(u>>(4 if depth==0 else 2)),(ty&0xff00)+v))
+    window_parts=0
+    for box in interface['windows']['buy']:
+        window_cpu.mem_write(0x100364+box['id']*4,struct.pack('<I',0x80120000));window_cpu.mem_write(0x120000,bytes(0x720))
+        for register,value in ((UC_MIPS_REG_A0,box['id']),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):window_cpu.reg_write(register,value)
+        window_cpu.emu_start(0x801c7370,0x801ff000,count=100000);assert window_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+        for register,value in ((UC_MIPS_REG_A0,box['id']),(UC_MIPS_REG_A1,box['origin'][0]),(UC_MIPS_REG_A2,box['origin'][1]),(UC_MIPS_REG_A3,box['size'][0]),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):window_cpu.reg_write(register,value)
+        window_cpu.mem_write(0x1fe010,struct.pack('<4I',box['size'][1],1,4,int(box['ornament'])));window_cpu.emu_start(0x801c875c,0x801ff000,count=100000);assert window_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+        raw=bytes(window_cpu.mem_read(0x120000,0x720))
+        locations=[(0,0x510),(80,0x530),(160,0x550),(240,0x570),(0x140,0x590),(0x190,0x5b0),(0x1e0,0x5d0),(0x230,0x5f0),(0x280,0x610),(0x2d0,0x630),(0x320,0x650),(0x370,0x670)]
+        if box['ornament']:locations += [(0x410,0x6d0),(0x460,0x6f0),(0x3c0,0x6b0)]
+        assert len(locations)==len(box['quads'])
+        for (poly,vertices),quad in zip(locations,box['quads']):
+            points=[struct.unpack_from('<hhh',raw,vertices+part*8) for part in range(4)];xs=[point[0]+160 for point in points];ys=[point[1]+112 for point in points]
+            assert quad['offset']==[min(xs),min(ys)] and quad['size']==[max(xs)-min(xs),max(ys)-min(ys)]
+            assert quad['flip_x']==(xs[1]<xs[0]) and quad['flip_y']==(ys[2]<ys[0])
+            glyph=interface['glyphs'][str(quad['glyph'])]['quads'][0];cx,cy=glyph['clut'];assert struct.unpack_from('<H',raw,poly+14)[0]==cy*64+cx//16
+            assert raw[poly+7]&2==(0 if poly in (0x3c0,0x410,0x460) else 2)
+            window_parts+=1
+        assert list(raw[0x4b4:0x4b7])==[104]*3 and raw[0x4b7]&2==2
+        points=[struct.unpack_from('<hhh',raw,0x690+part*8) for part in range(4)];assert [points[0][0]+160,points[0][1]+112]==box['origin'] and [points[3][0]-points[0][0],points[3][1]-points[0][1]]==box['size']
     preview=next((argument.split('=',1)[1] for argument in sys.argv[2:] if argument.startswith('--shop-preview=')),None)
     if preview:
         preview=Path(preview).resolve();preview.mkdir(parents=True,exist_ok=True)
@@ -644,6 +677,7 @@ def main():
     print(f'XENO_SHOP_NAME_ASSETS_PASS original_name_pointers={source_name_pointers} original_name_pixel_comparisons={source_name_pixels} original_digit_pixel_comparisons={source_digit_pixels} ink_outline_advance=1 raw_assets_private=1')
     print('XENO_SHOP_BUY_ROWS_SOURCE_PASS rectangles=8 raster_pixel_comparisons=8 pending_glyphs=10 quantity_states=3 availability=1 dim_tint=0.25 dim_blend=add gpu_upload_stub=1')
     print('XENO_SHOP_ROW_CURSOR_SOURCE_PASS ticks=60 rows=8 frames=5 frame_ticks=6 advance_before_draw=1 font_geometry_stub=1 gpu_emission_stub=1')
+    print(f'XENO_SHOP_WINDOWS_SOURCE_PASS windows=3 textured_parts={window_parts} palette_alpha_checks={window_texture_checks} original_font_and_layout=1 fill_rgb=104 semi_transparency=1 final_gpu_blending_unverified=1')
 
 
 if __name__=='__main__':main()
