@@ -16,6 +16,10 @@ class ShopAssetImporter(RigAssetImporter):
         self.overlay=disc.file(disc.dirs[16]+7)
         system=self.parts(unpack(disc.file(disc.dirs[1]+5)));equipment=self.parts(disc.file(disc.dirs[16]))
         items=unpack(self.parts(disc.file(disc.dirs[12]+1))[2])
+        stock=unpack(bundle[6])[92:182]
+        if any(stock[:60]):raise ValueError('Unverified Lahan stock categories.')
+        self.stock=[dict(item=item,price=struct.unpack_from('<H',items,item*16+2)[0]) for item in stock[60:] if item]
+        self.character_codes=system[27]
         self.names={bank:system[member] for bank,member in ((0,22),(1,23),(2,17))}
         self.name_limits={0:min(256,len(items)//16),1:min(256,len(unpack(equipment[4]))//16),2:min(256,len(unpack(equipment[5]))//16)}
         uploads=self.parts(self.images)+[self.palette]
@@ -62,13 +66,16 @@ class ShopAssetImporter(RigAssetImporter):
                 encoded=table[offset:end]
                 if encoded not in (b'',b'\x01'):labels[str(bank*256+item)]=encoded
         labels.update({f'digit.{digit}':bytes((22+digit,)) for digit in range(10)})
+        labels.update({f'price.{row["item"]}':b''.join(self.character_codes[code*2:code*2+2].lstrip(b'\0') for code in (195 if character==' ' else 16+int(character) for character in str(row['price']).rjust(5))) for row in self.stock})
         raster=DialogueFontImporter.export(self.disc,destination/'names',labels=labels)
-        document['names']={};document['digits']={}
+        document['names']={};document['digits']={};document['prices']={}
         for identifier,label in raster['labels'].items():
             filename='names/'+label['file'];key='graphics/shop.names.'+identifier
             assets[key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
-            target=document['digits'] if identifier.startswith('digit.') else document['names'];target[identifier.split('.')[-1]]=dict(texture=key,size=[label['width'],label['height']])
+            target=document['digits'] if identifier.startswith('digit.') else document['prices'] if identifier.startswith('price.') else document['names'];target[identifier.split('.')[-1]]=dict(texture=key,size=[label['width'],label['height']])
+        document['buy_rows']=dict(name_origin=[36,50],price_origin=[140,50],row_height=13,quantity_y=54,quantity_marker=241,quantity_x=[180,188,196],unavailable_tint=.25,unavailable_blend='add')
         document['source']['name_tables_sha256']={str(bank):hashlib.sha256(table).hexdigest() for bank,table in self.names.items()}
+        document['source']['character_codes_sha256']=hashlib.sha256(self.character_codes).hexdigest()
         document['source']['name_font_sha256']=raster['source_sha256']
         if 'fallback_font_sha256' in raster:document['source']['fallback_font_sha256']=raster['fallback_font_sha256']
         raw=(json.dumps(document,separators=(',',':'))+'\n').encode();filename='shop-interface.json';(destination/filename).write_bytes(raw)

@@ -1,4 +1,5 @@
 using Godot;
+using System;
 using System.Collections.Generic;
 using Wol.Engine.World;
 using GArray = Godot.Collections.Array;
@@ -12,9 +13,18 @@ public partial class ShopMenu : Node
     private GDictionary _interface = new();
     private readonly Dictionary<string, Texture2D> _textures = new();
 
-    public Error ShowMain(FieldScene field, int selection)
+    public Error Show(FieldScene field, GDictionary shop)
     {
-        if (!IsInstanceValid(field) || selection is < 0 or > 2) return Error.InvalidParameter;
+        if (!IsInstanceValid(field)) return Error.InvalidParameter;
+        string page = shop.GetValueOrDefault("page", "").AsString();
+        if (page is not ("main" or "buy")) return Error.Unavailable;
+        int selection = 0;
+        if (page == "main")
+        {
+            var value = shop.GetValueOrDefault("selection");
+            if (value.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(value.AsDouble()) || value.AsDouble() != Math.Truncate(value.AsDouble()) || value.AsDouble() < 0 || value.AsDouble() > 2) return Error.InvalidParameter;
+            selection = value.AsInt32();
+        }
         var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
         if (_interface.Count == 0)
         {
@@ -28,14 +38,45 @@ public partial class ShopMenu : Node
         using var menu = _interface["main_menu"].AsGodotDictionary(); using var glyphs = _interface["glyphs"].AsGodotDictionary();
         using var entries = menu["entries"].AsGodotArray(); using var origin = menu["origin"].AsGodotArray();
         var layout = new List<(int Glyph, float X, float Y, int Layer)>();
-        for (int index = 0; index < entries.Count; index++)
+        if (page == "main")
         {
-            using var entry = entries[index].AsGodotDictionary();
-            layout.Add((entry["orb"].AsInt32() + (index == selection ? menu["selected_orb_offset"].AsInt32() : 0), origin[0].AsSingle(), origin[1].AsSingle(), 0));
-            layout.Add((entry["label"].AsInt32(), origin[0].AsSingle(), origin[1].AsSingle(), 1));
+            for (int index = 0; index < entries.Count; index++)
+            {
+                using var entry = entries[index].AsGodotDictionary();
+                layout.Add((entry["orb"].AsInt32() + (index == selection ? menu["selected_orb_offset"].AsInt32() : 0), origin[0].AsSingle(), origin[1].AsSingle(), 0));
+                layout.Add((entry["label"].AsInt32(), origin[0].AsSingle(), origin[1].AsSingle(), 1));
+            }
+            using var cursors = menu["cursors"].AsGodotArray(); using var cursor = cursors[selection].AsGodotArray();
+            layout.Add((menu["cursor_glyph"].AsInt32(), cursor[0].AsSingle(), cursor[1].AsSingle(), 2));
         }
-        using var cursors = menu["cursors"].AsGodotArray(); using var cursor = cursors[selection].AsGodotArray();
-        layout.Add((menu["cursor_glyph"].AsInt32(), cursor[0].AsSingle(), cursor[1].AsSingle(), 2));
+        var raster = new List<(GDictionary Label, float X, float Y, Color Tint, string Blend)>();
+        if (page == "buy")
+        {
+            if (shop.GetValueOrDefault("stock").VariantType != Variant.Type.Array || shop.GetValueOrDefault("basket").VariantType != Variant.Type.Array || shop.GetValueOrDefault("buy_available").VariantType != Variant.Type.Array) return Error.InvalidParameter;
+            using var stock = shop["stock"].AsGodotArray(); using var basket = shop["basket"].AsGodotArray(); using var available = shop["buy_available"].AsGodotArray();
+            if (stock.Count > 8 || basket.Count != stock.Count || available.Count != 8) return Error.InvalidParameter;
+            using var rows = _interface["buy_rows"].AsGodotDictionary(); using var nameOrigin = rows["name_origin"].AsGodotArray(); using var priceOrigin = rows["price_origin"].AsGodotArray(); using var quantityX = rows["quantity_x"].AsGodotArray();
+            using var names = _interface["names"].AsGodotDictionary(); using var prices = _interface["prices"].AsGodotDictionary();
+            for (int row = 0; row < stock.Count; row++)
+            {
+                using var item = stock[row].AsGodotDictionary(); string id = item["item"].AsInt32().ToString();
+                var quantity = basket[row]; if (quantity.VariantType is not (Variant.Type.Int or Variant.Type.Float) || !double.IsFinite(quantity.AsDouble()) || quantity.AsDouble() != Math.Truncate(quantity.AsDouble()) || quantity.AsDouble() < 0 || quantity.AsDouble() > 99) return Error.InvalidParameter;
+                if (!names.ContainsKey(id) || !prices.ContainsKey(id)) return Error.FileMissingDependencies;
+                int flag = available[row].AsInt32(); if (flag is not (0 or 128)) return Error.InvalidParameter;
+                float brightness = flag == 128 ? 1 : rows["unavailable_tint"].AsSingle(); var tint = new Color(brightness, brightness, brightness, 1);
+                float y = row * rows["row_height"].AsSingle();
+                raster.Add((names[id].AsGodotDictionary(), nameOrigin[0].AsSingle(), nameOrigin[1].AsSingle() + y, tint, flag == 128 ? "mix" : rows["unavailable_blend"].AsString()));
+                raster.Add((prices[id].AsGodotDictionary(), priceOrigin[0].AsSingle(), priceOrigin[1].AsSingle() + y, tint, flag == 128 ? "mix" : rows["unavailable_blend"].AsString()));
+                int pending = quantity.AsInt32();
+                if (pending > 0)
+                {
+                    float quantityY = rows["quantity_y"].AsSingle() + y;
+                    layout.Add((rows["quantity_marker"].AsInt32(), quantityX[0].AsSingle(), quantityY, 1));
+                    if (pending >= 10) layout.Add((pending / 10, quantityX[1].AsSingle(), quantityY, 1));
+                    layout.Add((pending % 10, quantityX[2].AsSingle(), quantityY, 1));
+                }
+            }
+        }
         var polygonsByLayer = new List<(GDictionary Quad, int Layer)>();
         foreach (var placement in layout)
         {
@@ -44,20 +85,30 @@ public partial class ShopMenu : Node
             {
                 using var polygon = value.AsGodotDictionary(); if (!polygon.ContainsKey("texture")) continue;
                 string key = polygon["texture"].AsString();
-                if (!_textures.TryGetValue(key, out var texture))
-                {
-                    string path = assets.ResolvedAssets.GetValueOrDefault(key, "").AsString(); if (path == "") return Error.FileMissingDependencies;
-                    using var image = Image.LoadFromFile(path); if (image == null) return Error.FileCorrupt;
-                    texture = ImageTexture.CreateFromImage(image); texture.ResourceName = key; _textures[key] = texture;
-                }
                 using var offset = polygon["offset"].AsGodotArray();
-                polygonsByLayer.Add((new GDictionary { ["texture"] = texture, ["offset"] = new GArray { placement.X + offset[0].AsSingle(), placement.Y + offset[1].AsSingle() }, ["size"] = polygon["size"], ["flip_x"] = polygon["flip_x"], ["flip_y"] = polygon["flip_y"] }, placement.Layer));
+                polygonsByLayer.Add((new GDictionary { ["texture"] = key, ["offset"] = new GArray { placement.X + offset[0].AsSingle(), placement.Y + offset[1].AsSingle() }, ["size"] = polygon["size"], ["flip_x"] = polygon["flip_x"], ["flip_y"] = polygon["flip_y"] }, placement.Layer));
             }
+        }
+        foreach (var label in raster)
+        {
+            string key = label.Label["texture"].AsString();
+            polygonsByLayer.Add((new GDictionary { ["texture"] = key, ["offset"] = new GArray { label.X, label.Y }, ["size"] = label.Label["size"], ["color"] = new GArray { label.Tint.R, label.Tint.G, label.Tint.B, label.Tint.A }, ["blend"] = label.Blend }, 0));
+        }
+        foreach (var entry in polygonsByLayer)
+        {
+            string key = entry.Quad["texture"].AsString();
+            if (!_textures.TryGetValue(key, out var texture))
+            {
+                string path = assets.ResolvedAssets.GetValueOrDefault(key, "").AsString(); if (path == "") return Error.FileMissingDependencies;
+                using var image = Image.LoadFromFile(path); if (image == null) return Error.FileCorrupt;
+                texture = ImageTexture.CreateFromImage(image); texture.ResourceName = key; _textures[key] = texture;
+            }
+            entry.Quad["texture"] = texture;
         }
         // The menu submits separate label/orb buffers to its ordering table;
         // the final draw places the orbs behind labels, with the cursor above.
         var quads = new GArray();
         for (int layer = 0; layer < 3; layer++) for (int index = polygonsByLayer.Count - 1; index >= 0; index--) if (polygonsByLayer[index].Layer == layer) quads.Add(polygonsByLayer[index].Quad);
-        return field.PresentCommand(new() { ["type"] = "screen.quads.show", ["args"] = new GDictionary { ["key"] = "shop.main", ["screen_position"] = new GArray { 0, 0 }, ["quads"] = quads } });
+        return field.PresentCommand(new() { ["type"] = "screen.quads.show", ["args"] = new GDictionary { ["key"] = "shop.menu", ["screen_position"] = new GArray { 0, 0 }, ["quads"] = quads } });
     }
 }

@@ -52,6 +52,11 @@ def main():
             assert max(len(glyph['quads']) for glyph in interface['glyphs'].values())==18
             for record in assets.values():assert hashlib.sha256((folder/record['file']).read_bytes()).hexdigest()==record['sha256']
             interface_images=len(assets)-1
+            row_raster_pixels={}
+            for row in compiler.stock:
+                for kind in ('names','prices'):
+                    key=interface[kind][str(row['item'])]['texture']
+                    with Image.open(folder/assets[key]['file']) as image:row_raster_pixels[key]=image.convert('RGBA').tobytes()
             # Execute the original name lookups and one-line font rasterizer.
             # Only font allocation bookkeeping is substituted; the packed
             # pixel output, outline and glyph advances remain original code.
@@ -60,6 +65,7 @@ def main():
             name_cpu.mem_write(0x120000,unpack(disc.file(disc.dirs[1]+4)));name_cpu.mem_write(0x59360,struct.pack('<I',0x80190000))
             name_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA)),begin=0x800320a4,end=0x800320a4)
             name_cpu.reg_write(UC_MIPS_REG_A0,0x80120000);name_cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);name_cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);name_cpu.emu_start(0x80033558,0x801ff000,count=10000);assert name_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+            name_cpu.mem_write(0x173000,importer.character_codes);name_cpu.mem_write(0x190000+27*4,struct.pack('<I',0x80173000))
             source_name_pointers=0;source_name_pixels=0;source_digit_pixels=0;colors=((0,0,0,0),(238,238,238,255),(49,33,132,255),(238,238,238,255))
             for bank,member,lookup,address in ((0,22,0x80033818,0x80150000),(1,23,0x80033848,0x80151000),(2,17,0x800337e8,0x80152000)):
                 table=importer.names[bank];name_cpu.mem_write(address&0x1fffffff,table);name_cpu.mem_write(0x190000+member*4,struct.pack('<I',address))
@@ -555,11 +561,46 @@ def main():
         for index,entry in enumerate(interface['main_menu']['entries']):expected += [dict(glyph=entry['orb']+(13 if index==selection else 0),origin=[160,150]),dict(glyph=entry['label'],origin=[160,150])]
         expected.append(dict(glyph=264,origin=interface['main_menu']['cursors'][selection]));assert main_draw==expected
         main_samples.append(dict(selection=selection,calls=copy.deepcopy(main_draw),draw_calls=[copy.deepcopy(main_draw[index]) for index in (4,2,0,5,3,1,6)]))
+    # Keep the complete retail buy-row setup and font blits. Substitute heap
+    # ownership and GPU upload/wait only, capturing final row rectangles.
+    name_cpu.mem_write(0x1c5000,store);name_cpu.mem_write(0x625a0,struct.pack('<I',0x80100000));name_cpu.mem_write(0x100450,struct.pack('<I',0x80110000));name_cpu.mem_write(0x100330,struct.pack('<I',0x80160000));name_cpu.mem_write(0x16001c,struct.pack('<I',0x80161000));name_cpu.mem_write(0x161000,items)
+    name_cpu.mem_write(0x101e30,bytes((1,6,49,50))+bytes(44));name_cpu.mem_write(0x101e60,bytes((2,2,2,2))+bytes(44));name_cpu.mem_write(0x114654,bytes((2,0,1,0))+bytes(44));name_cpu.mem_write(0x180000,bytes(4096))
+    name_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(machine.reg_write(UC_MIPS_REG_V0,0x80180000),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x80031bdc,end=0x80031bdc)
+    for address in (0x800320e8,0x80044894,0x800445d0):name_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA)),begin=address,end=address)
+    row_rects=[];row_glyphs=[]
+    name_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:row_rects.append(dict(origin=[machine.reg_read(UC_MIPS_REG_A1),machine.reg_read(UC_MIPS_REG_A2)],size=[machine.reg_read(UC_MIPS_REG_A3),struct.unpack('<I',machine.mem_read((machine.reg_read(UC_MIPS_REG_SP)+16)&0x1fffffff,4))[0]],packed=bytes(machine.mem_read(0x180000,1040)))),begin=0x801c6e90,end=0x801c6e90)
+    name_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(row_glyphs.append(dict(glyph=machine.reg_read(UC_MIPS_REG_A1),origin=list(struct.unpack('<ii',machine.mem_read((machine.reg_read(UC_MIPS_REG_SP)+16)&0x1fffffff,8))))),machine.reg_write(UC_MIPS_REG_V0,1),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x8002675c,end=0x8002675c)
+    name_cpu.reg_write(UC_MIPS_REG_A0,0);name_cpu.reg_write(UC_MIPS_REG_A1,100);name_cpu.reg_write(UC_MIPS_REG_A2,0x801a0000);name_cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);name_cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+    name_cpu.emu_start(0x801cdd14,0x801ff000,count=1000000);assert name_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+    assert len(row_rects)==8 and name_cpu.mem_read(0x1a0000,8)==bytes((128,128,128,0,0,0,0,0))
+    buy_rasters=[]
+    for index,row in enumerate(compiler.stock):
+        for column,kind,x,plane in ((0,'name',36,0),(1,'price',140,2)):
+            rectangle=row_rects[index*2+column];assert rectangle['origin']==[x,50+index*13]
+            label=interface['names' if kind=='name' else 'prices'][str(row['item'])];assert rectangle['size']==label['size'],(index,kind,rectangle['size'],label['size'])
+            # Compare source name/price bit planes with the installed rasters.
+            packed=rectangle['packed'];width=rectangle['size'][0];rgba=bytes(component for y in range(13) for pixel in range(width) for component in colors[(packed[y*80+pixel//2]>>((pixel%2)*4+plane))&3])
+            assert row_raster_pixels[label['texture']]==rgba
+            buy_rasters.append(dict(texture=label['texture'],origin=rectangle['origin'],size=rectangle['size'],brightness=1 if index<3 else .25,blend='mix' if index<3 else 'add'))
+    assert row_glyphs==[dict(glyph=241,origin=[180,54]),dict(glyph=2,origin=[196,54]),dict(glyph=241,origin=[180,80]),dict(glyph=1,origin=[196,80])]
+    for flag,brightness,semi,abr in ((129,128,0,0),(1,32,2,1)):
+        name_cpu.mem_write(0x185000,bytes(256));name_cpu.reg_write(UC_MIPS_REG_A0,0x80185000);name_cpu.reg_write(UC_MIPS_REG_A1,0);name_cpu.reg_write(UC_MIPS_REG_A2,128);name_cpu.reg_write(UC_MIPS_REG_A3,flag);name_cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);name_cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+        name_cpu.emu_start(0x801c5a7c,0x801ff000,count=10000);assert name_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+        assert name_cpu.mem_read(0x185004,3)==bytes((brightness,))*3 and name_cpu.mem_read(0x185007,1)[0]&2==semi
+        assert (struct.unpack('<H',name_cpu.mem_read(0x185016,2))[0]>>5)&3==abr
+    buy_samples=[dict(shop=dict(page='buy',stock=compiler.stock,basket=[2,0,1,0],buy_available=[128,128,128,0,0,0,0,0]),rasters=buy_rasters,glyphs=copy.deepcopy(row_glyphs))]
+    for pending,expected_glyphs in (([12,99,0,0],[(241,180,54),(1,188,54),(2,196,54),(241,180,67),(9,188,67),(9,196,67)]),([0,0,0,0],[])):
+        row_rects.clear();row_glyphs.clear();name_cpu.mem_write(0x114654,bytes(pending)+bytes(44))
+        for register,value in ((UC_MIPS_REG_A0,0),(UC_MIPS_REG_A1,100),(UC_MIPS_REG_A2,0x801a0000),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):name_cpu.reg_write(register,value)
+        name_cpu.emu_start(0x801cdd14,0x801ff000,count=1000000);assert name_cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+        assert row_glyphs==[dict(glyph=glyph,origin=[x,y]) for glyph,x,y in expected_glyphs]
+        assert len(row_rects)==8
+        buy_samples.append(dict(shop=dict(page='buy',stock=compiler.stock,basket=pending,buy_available=[128,128,128,0,0,0,0,0]),rasters=buy_rasters,glyphs=copy.deepcopy(row_glyphs)))
     preview=next((argument.split('=',1)[1] for argument in sys.argv[2:] if argument.startswith('--shop-preview=')),None)
     if preview:
         preview=Path(preview).resolve();preview.mkdir(parents=True,exist_ok=True)
         with XenogearsDisc(sys.argv[1]) as owned:preview_assets=ShopAssetImporter(owned).install(preview)
-        (preview/'presentation-cases.json').write_text(json.dumps(dict(assets=preview_assets,samples=main_samples)))
+        (preview/'presentation-cases.json').write_text(json.dumps(dict(assets=preview_assets,samples=main_samples,buy_samples=buy_samples)))
     for case in cases:case['configuration']=package['configuration']
     with tempfile.TemporaryDirectory(prefix='xeno-shop-') as temporary:
         fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(dict(catalogs=catalogs,cases=cases)))
@@ -582,6 +623,7 @@ def main():
     print(f'XENO_SHOP_EQUIPMENT_SALE_NATIVE_PASS source_prices={equipment_prices} source_lists={equipment_lists} source_baskets={equipment_baskets} native_cases={len(equipment_cases)} canonical_bank_mapping=1 full_checkouts=2 equipped_items_unverified=1 presentation_unverified=1')
     print('XENO_SHOP_MAIN_DRAW_SOURCE_PASS selections=3 original_highlight=1 selected_orb_offset=13 cursor_tables=1 complete_font_call_sequence=1')
     print(f'XENO_SHOP_NAME_ASSETS_PASS original_name_pointers={source_name_pointers} original_name_pixel_comparisons={source_name_pixels} original_digit_pixel_comparisons={source_digit_pixels} ink_outline_advance=1 raw_assets_private=1')
+    print('XENO_SHOP_BUY_ROWS_SOURCE_PASS rectangles=8 raster_pixel_comparisons=8 pending_glyphs=10 quantity_states=3 availability=1 dim_tint=0.25 dim_blend=add gpu_upload_stub=1')
 
 
 if __name__=='__main__':main()
