@@ -1806,6 +1806,17 @@ interaction return without changing inventory or gold.
 The presentation adapter for `shop.open`, original shop interface and installer
 integration remain unfinished. Field 6 is not yet installed as a playable field.
 
+`ShopAssetImporter` installs the original menu resource's 385 glyph records as
+native textured quads with 328 deduplicated texture crops. It uses the existing
+TIM upload and texture conversion paths, retaining authored palette placement,
+polygon offsets, UVs, flips and flags. This includes the two-polygon Buy label
+(309), single-strip Sell (310) and Exit (311), cursors and menu pieces with up
+to eighteen polygons. A local atlas was visually inspected; six title graphics
+also compare pixel for pixel against the independent title converter. Every
+installed image and interface document is checked against its manifest hash.
+These are conversion checks, not proof of the live shop layout or controls.
+Generated assets stay private to the disc installation.
+
 
 ### Native Item rule boundaries
 

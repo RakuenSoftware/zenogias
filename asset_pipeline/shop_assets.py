@@ -1,0 +1,47 @@
+"""Install the original menu glyphs used by the Xenogears shop interface."""
+import hashlib
+import json
+from pathlib import Path
+import struct
+from .rig_assets import RigAssetImporter
+from .xenogears_disc import unpack
+
+
+class ShopAssetImporter(RigAssetImporter):
+    def __init__(self,disc):
+        self.disc=disc;self.relocate=False;self.vram=[0]*(1024*512);self.textures={}
+        bundle=self.parts(disc.file(disc.dirs[16]-1))
+        self.palette,self.images,self.font=[unpack(bundle[index]) for index in range(3)]
+        uploads=self.parts(self.images)+[self.palette]
+        offsets=[];cursor=4+4*len(uploads)
+        for upload in uploads:offsets.append(cursor);cursor+=len(upload)
+        self.load_textures(struct.pack('<I',len(uploads))+struct.pack(f'<{len(uploads)}I',*offsets)+b''.join(uploads))
+
+    def install(self,destination):
+        destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
+        font=self.font;count=struct.unpack_from('<I',font)[0]
+        if count!=385 or len(font)<4+count*2:raise ValueError('Unverified original menu glyph table.')
+        glyphs={}
+        for identifier in range(count):
+            offset=struct.unpack_from('<H',font,4+identifier*2)[0]
+            if offset<4+count*2 or offset+4>len(font):raise ValueError('Invalid menu glyph offset.')
+            polygons,reserved=struct.unpack_from('<HH',font,offset)
+            if not 1<=polygons<=1024 or offset+4+28*polygons>len(font):raise ValueError('Truncated menu glyph polygons.')
+            quads=[]
+            for polygon in range(polygons):
+                u,v,width,height,x,y,flags,padding,depth,cx,cy,tx,ty,flip_x,flip_y=struct.unpack_from('<6h7H2B',font,offset+4+28*polygon)
+                if depth not in (0,1,2) or cx%16 or flip_x not in (0,1) or flip_y not in (0,1) or width<0 or height<0:raise ValueError('Unsupported menu glyph polygon.')
+                quad=dict(offset=[x,y],size=[width,height],uv=[u,v],depth=depth,clut=[cx,cy],tpage=[tx,ty],flip_x=bool(flip_x),flip_y=bool(flip_y),flags=flags,reserved=padding)
+                if width and height:
+                    texture=self.texture((tx//64&15)|((ty//256&1)<<4)|(depth<<7),(cy<<6)|(cx//16),(u,v,width,height))
+                    quad['texture']='graphics/shop.ui.'+texture
+                quads.append(quad)
+            glyphs[str(identifier)]=dict(quads=quads,reserved=reserved)
+        assets={}
+        for key,image in self.textures.items():
+            filename='shop-ui-'+key+'.png';image.convert('RGBA').save(destination/filename)
+            assets['graphics/shop.ui.'+key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
+        document=dict(schema=1,screen_size=[320,224],glyphs=glyphs,source=dict(directory=16,file=1,font_member=2,images_member=1,palette_member=0,font_sha256=hashlib.sha256(font).hexdigest(),images_sha256=hashlib.sha256(self.images).hexdigest(),palette_sha256=hashlib.sha256(self.palette).hexdigest()))
+        raw=(json.dumps(document,separators=(',',':'))+'\n').encode();filename='shop-interface.json';(destination/filename).write_bytes(raw)
+        assets['shop.interface']=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=document['source'])
+        return assets

@@ -12,6 +12,8 @@ from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 from asset_pipeline.rig_assets import RigAssetImporter
 from asset_pipeline.shop_rules import ShopRulesCompiler
 from asset_pipeline.field_events import FieldEventCompiler,compile_disc_field
+from asset_pipeline.shop_assets import ShopAssetImporter
+from asset_pipeline.title_menu import extract_title_menu
 
 
 def main():
@@ -27,6 +29,28 @@ def main():
         assert not field_package['errors'] and all(name in field_package['actions'] for name in ('shop.purchase','shop.sale'))
         shop_edges=[edge for flow in field_package['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] if any(command['type']=='shop.open' for command in edge.get('commands',[]))]
         assert len(shop_edges)==1 and shop_edges[0]['source']['pc']==0xb2 and shop_edges[0]['source']['bytes']=='fe590180'
+        with tempfile.TemporaryDirectory(prefix='xeno-shop-interface-') as folder:
+            from PIL import Image
+            import hashlib
+            assets=ShopAssetImporter(disc).install(folder);folder=Path(folder)
+            interface=json.loads((folder/assets['shop.interface']['file']).read_text())
+            assert len(interface['glyphs'])==385
+            original,_=extract_title_menu(disc)
+            for name,identifier in (('new_game',291),('continue',292),('sound',293),('cursor',264),('orb',265),('orb_selected',278)):
+                quads=interface['glyphs'][str(identifier)]['quads'];assert len(quads)==1
+                quad=quads[0]
+                with Image.open(folder/assets[quad['texture']]['file']) as image:
+                    image=image.convert('RGBA')
+                    if quad['flip_x']:image=image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                    if quad['flip_y']:image=image.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+                    assert image.size==original[name][0].size and image.tobytes()==original[name][0].tobytes(),name
+                assert quad['offset']==original[name][1]['offset'],name
+            # Buy spans two polygons; Sell/Exit are single image strips.
+            # Larger menu pieces need the full eighteen-polygon path.
+            assert [len(interface['glyphs'][str(identifier)]['quads']) for identifier in (309,310,311)]==[2,1,1]
+            assert max(len(glyph['quads']) for glyph in interface['glyphs'].values())==18
+            for record in assets.values():assert hashlib.sha256((folder/record['file']).read_bytes()).hexdigest()==record['sha256']
+            interface_images=len(assets)-1
     assert code[0xb2:0xb6]==bytes.fromhex('fe590180')
     assert struct.unpack_from('<I',field,0x800ae6a0-0x8006faf0+0x59*4)[0]==0x800939a0
     load,size=struct.unpack_from('<II',executable,24)
@@ -206,6 +230,7 @@ def main():
     print(f'XENO_SHOP_PURCHASE_NATIVE_PASS source_baskets={purchases} native_cases={len(cases)-len(sale_cases)-7} canonical_inventory=1 ordered_slots=1 atomic_failure=1 sound_stub=1 ui_unverified=1')
     print(f'XENO_SHOP_SALE_NATIVE_PASS source_baskets={sale_baskets-1} native_cases={len(sale_cases)} canonical_inventory=1 ordered_slots=1 atomic_failure=1 ui_unverified=1')
     print('XENO_SHOP_FIELD_NATIVE_PASS field=6 source_pc=0xb2 translation_errors=0 cases=7 original_merchant_routine=1 first_and_repeat_greetings=1 awaited_session=1 purchase_while_open=1 source_continuation_on_close=1 ui_unverified=1')
+    print(f'XENO_SHOP_INTERFACE_ASSETS_PASS glyphs=385 textures={interface_images} independent_title_pixel_comparisons=6 shop_labels=3 max_polygons=18 installed_hashes=1 presentation_unverified=1')
 
 
 if __name__=='__main__':main()
