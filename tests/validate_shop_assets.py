@@ -185,6 +185,16 @@ def main():
     ):
         world=copy.deepcopy(package['world']);world.update(menu_open=False,gold=100,inventory={'1':0},inventory_slots={'0':[-1]*150},vars=session['variables'],entities={'0':dict(initialized=False)},initialized_count=0)
         cases.append(dict(name=name,catalog_id='shop.field',actions={'field.test':{},**package['actions']},world=world,action='field.test',receipts=receipts,dispatches=dispatches,expected_command_counts={} if receipts else {'shop.open':1},expected=[dict(path=['shop','open'],value=opened),dict(path=['menu_open'],value=opened),dict(path=['initialized_count'],value=count),dict(path=['vars','0'],value=9 if receipts else 0),dict(path=['gold'],value=gold),dict(path=['inventory','1'],value=quantity),dict(path=['shop','result'],value=result)]))
+    # Retain the complete original merchant routine as well as the isolated
+    # opcode check: greeting, first-visit flag, shop wait, farewell and return.
+    merchant_flow=next(flow for flow in field_package['catalog'] if flow['id']=='field.6.actor.11.script.2')
+    catalogs['shop.merchant']=[merchant_flow]+package['catalog']
+    for first_visit in (True,False):
+        for closing in (False,True):
+            world=copy.deepcopy(field_package['world']);world['first_tick']=True;world['requests']['11.2']['requested']=1;world['vars']['1030']=0 if first_visit else 1
+            receipts=[dict(type='dialogue.wait',facts=dict(choice=0))]
+            if closing:receipts += [dict(type='shop.open',args=dict(merchant=1)),dict(type='dialogue.wait',facts=dict(choice=0))]
+            cases.append(dict(name=f'merchant_first_{first_visit}_closed_{closing}',catalog_id='shop.merchant',actions={'field.test':{},**package['actions']},world=world,action='field.test',receipts=receipts,expected=[dict(path=['shop','open'],value=not closing),dict(path=['menu_open'],value=not closing),dict(path=['vars','1030'],value=1),dict(path=['requests','11.2','completed'],value=1 if closing else 0),dict(path=['gold'],value=world['gold']),dict(path=['inventory'],value=world['inventory']),dict(path=['inventory_slots'],value=world['inventory_slots'])]))
     for case in cases:case['configuration']=package['configuration']
     with tempfile.TemporaryDirectory(prefix='xeno-shop-') as temporary:
         fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(dict(catalogs=catalogs,cases=cases)))
@@ -193,9 +203,9 @@ def main():
         print(result.stdout.strip())
     print(f'XENO_SHOP_SOURCE_PASS dispatch={dispatch_cases} real_operand_reader=1 merchant_byte=1 menu=4 awaited_flag=1 pc_wrap=1 stock_records=40 lahan_stock=4 prices=4 price_boundaries=8 original_compaction=1 original_buy_and_sell_price=1')
     print(f'XENO_SHOP_SALE_SOURCE_PASS eligibility={sale_list_cases} baskets={sale_baskets} item_flag_0x10=1 zero_price_allowed=1 ordered_holes=1 gold_cap=9999999 sound_stub=1')
-    print(f'XENO_SHOP_PURCHASE_NATIVE_PASS source_baskets={purchases} native_cases={len(cases)-len(sale_cases)-3} canonical_inventory=1 ordered_slots=1 atomic_failure=1 sound_stub=1 ui_unverified=1')
+    print(f'XENO_SHOP_PURCHASE_NATIVE_PASS source_baskets={purchases} native_cases={len(cases)-len(sale_cases)-7} canonical_inventory=1 ordered_slots=1 atomic_failure=1 sound_stub=1 ui_unverified=1')
     print(f'XENO_SHOP_SALE_NATIVE_PASS source_baskets={sale_baskets-1} native_cases={len(sale_cases)} canonical_inventory=1 ordered_slots=1 atomic_failure=1 ui_unverified=1')
-    print('XENO_SHOP_FIELD_NATIVE_PASS field=6 source_pc=0xb2 translation_errors=0 cases=3 awaited_session=1 purchase_while_open=1 source_continuation_on_close=1 ui_unverified=1')
+    print('XENO_SHOP_FIELD_NATIVE_PASS field=6 source_pc=0xb2 translation_errors=0 cases=7 original_merchant_routine=1 first_and_repeat_greetings=1 awaited_session=1 purchase_while_open=1 source_continuation_on_close=1 ui_unverified=1')
 
 
 if __name__=='__main__':main()

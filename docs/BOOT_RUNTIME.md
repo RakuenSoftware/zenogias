@@ -1798,7 +1798,10 @@ Only the verified merchant 1 is enabled. Fields containing this handoff receive
 the purchase/sale catalog and stock in their own native event program; other
 fields do not carry that data. Field 6 now translates without unsupported
 instructions. Native session checks verify the wait, purchasing while open,
-and source continuation only after the close receipt.
+and source continuation only after the close receipt. Four additional cases
+execute the complete original merchant routine for first and repeat visits,
+checking the greeting flag, wait before closing, farewell completion and
+interaction return without changing inventory or gold.
 
 The presentation adapter for `shop.open`, original shop interface and installer
 integration remain unfinished. Field 6 is not yet installed as a playable field.
