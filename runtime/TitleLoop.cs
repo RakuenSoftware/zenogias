@@ -19,6 +19,7 @@ public partial class TitleLoop : Node
     public WorldEventRuntime? Runtime;
     public GDictionary State = new(), ActiveMovie = new(), FieldWorld = new(), NextField = new(), BattleRequest = new();
     public HashSet<string> Presented = new();
+    private HashSet<string> _pendingPresented = new();
     public GArray FieldCompletions = new();
     public bool Paused, TitleConfirmConsumed, PresentationPrepared, FramePresentation;
     public int SoundMode, FieldId = -1, FieldEntry, SceneTickHz = 60;
@@ -313,15 +314,10 @@ public partial class TitleLoop : Node
                     using var combatant = WorldRules.At(positionWorld, new() { "battle_slots", slot.AsString() }).AsGodotDictionary();
                     string pose = slot.AsString(); Variant extent = combatant[TitleKey_frame_header_extent], height = combatant[TitleKey_frame_header_height];
                     while (combatant[TitleKey_filled].AsBool() && FieldView.Field.ActorAttachments.TryGetValue(pose, out var attachment)) pose = attachment[TitleKey_target].AsString();
-                    if (combatant[TitleKey_filled].AsBool() && FieldView.Field.Actors.TryGetValue(pose, out var body) && body.GetNodeOrNull<AnimatedSprite3D>("Sprite") is { } sprite && FieldView.Field.CharacterDefinitions.TryGetValue(pose, out var definition))
+                    if (combatant[TitleKey_filled].AsBool() && FieldView.Field.CurrentCharacterFrames.TryGetValue(pose, out var frame))
                     {
-                        using var animations = definition[TitleKey_animations].AsGodotDictionary(); using var sequence = animations.GetValueOrDefault(sprite.Animation.ToString(), new GArray()).AsGodotArray();
-                        if (sprite.Frame < sequence.Count)
-                        {
-                            using var sample = sequence[sprite.Frame].AsGodotDictionary(); using var frames = definition[TitleKey_frames].AsGodotDictionary(); using var frame = frames[sample[TitleKey_frame]].AsGodotDictionary();
-                            if (frame.TryGetValue(TitleKey_source_extent, out var authoredExtent)) extent = authoredExtent;
-                            if (frame.TryGetValue(TitleKey_source_height, out var authoredHeight)) height = authoredHeight;
-                        }
+                        if (frame.TryGetValue(TitleKey_source_extent, out var authoredExtent)) extent = authoredExtent;
+                        if (frame.TryGetValue(TitleKey_source_height, out var authoredHeight)) height = authoredHeight;
                     }
                     extents[slot] = extent; heights[slot] = height; scales[slot] = combatant[TitleKey_source_scale];
                 }
@@ -475,9 +471,9 @@ public partial class TitleLoop : Node
         foreach (string id in handoffs) { using var result = Runtime!.CompleteCommand(State, id); if (!result[TitleKey_ok].AsBool()) { FieldFailed(result[TitleKey_error].AsString()); return; } var previous = State; State = Runtime!.CurrentState!; previous.Dispose(); }
         if (requestedBattle.Count > 0) { StartBattle(requestedBattle); return; }
         if (NextField.Count > 0) { var destination = NextField.Duplicate(true); NextField.Clear(); if (destination.GetValueOrDefault(TitleKey_new_game, false).AsBool()) State.Clear(); ChangeField(destination[TitleKey_field].AsInt32(), destination.GetValueOrDefault(TitleKey_entry, 0).AsInt32()); return; }
-        var pending = new HashSet<string>(); using var pendingOutbox = new Godot.Collections.Dictionary<Variant, GArray>(State)[TitleKey_outbox];
+        var pending = _pendingPresented; pending.Clear(); using var pendingOutbox = new Godot.Collections.Dictionary<Variant, GArray>(State)[TitleKey_outbox];
         foreach (var record in new Godot.Collections.Array<GDictionary>(pendingOutbox)) { using var command = record; string id = new Godot.Collections.Dictionary<Variant, string>(command)[TitleKey_id]; if (Presented.Contains(id)) pending.Add(id); }
-        Presented = pending;
+        _pendingPresented = Presented; Presented = pending;
         if (requestedShop != "" && Shop.Open(requestedShop) != Error.Ok) FieldFailed("Cannot open installed merchant session.");
     }
     public void ApplyAudio() { SoundWidth.PanPullout = new[] { 1f, 1.5f, 0f }[SoundMode]; AudioServer.SetBusVolumeDb(0, Mathf.LinearToDb(Math.Max(Volume, .0001f))); AudioServer.SetBusMute(0, Volume == 0); }
