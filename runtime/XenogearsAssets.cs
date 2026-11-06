@@ -12,6 +12,7 @@ namespace Xeno;
 public partial class XenogearsAssets : Node
 {
     private static readonly StringName NativeProgramRules = "NativeWorldRules", FreezeProgramMethod = "freeze_program";
+    private static readonly StringName NativeFiles = "FileAccess", NativeJson = "JSON";
     public string RootPath = "res://assets/local/xenogears/", Failure = "", PackRoot = "user://packs/";
     public GDictionary EventProgram = new(), MenuTextures = new(), MenuSizes = new(), ResolvedAssets = new(), AssetMetadata = new();
     public VideoStream? BootMovie, OpeningMovie, StarsMovie;
@@ -40,7 +41,10 @@ public partial class XenogearsAssets : Node
         if (RootPath.Length > 0 && !RootPath.EndsWith('/')) RootPath += "/";
         _characterImages.Clear(); Failure = "";
         if (!FileAccess.FileExists(RootPath + "manifest.json")) { Failure = "Provide your US Xenogears Disc1 and Disc2 images to install the game content."; return; }
-        var parsed = Json.ParseString(FileAccess.GetFileAsString(RootPath + "manifest.json"));
+        Variant parsed;
+        using (var sourceText = ClassDB.ClassCallStatic(NativeFiles, FileAccess.MethodName.GetFileAsString, RootPath + "manifest.json"))
+            parsed = ClassDB.ClassCallStatic(NativeJson, Json.MethodName.ParseString, sourceText);
+        using var parsedManifest = parsed;
         if (parsed.VariantType != Variant.Type.Dictionary) { Failure = "The installation is invalid or needs updating. Reinstall your discs."; return; }
         var manifest = parsed.AsGodotDictionary();
         if (manifest.GetValueOrDefault("schema").AsInt32() != 4 || manifest.GetValueOrDefault("assets").VariantType != Variant.Type.Dictionary) { Failure = "The installation is invalid or needs updating. Reinstall your discs."; return; }
@@ -70,7 +74,9 @@ public partial class XenogearsAssets : Node
             var pack = entry.AsGodotDictionary(); if (pack["id"].AsString() != id.AsString()) continue;
             foreach (var pair in pack["assets"].AsGodotDictionary()) { ResolvedAssets[pair.Key] = pair.Value; AssetMetadata[pair.Key] = pack["records"].AsGodotDictionary()[pair.Key]; }
         }
-        parsed = Json.ParseString(FileAccess.GetFileAsString(sourceRoot + assets["title_events"].AsGodotDictionary()["file"].AsString()));
+        using (var sourceText = ClassDB.ClassCallStatic(NativeFiles, FileAccess.MethodName.GetFileAsString, sourceRoot + assets["title_events"].AsGodotDictionary()["file"].AsString()))
+            parsed = ClassDB.ClassCallStatic(NativeJson, Json.MethodName.ParseString, sourceText);
+        using var parsedTitle = parsed;
         if (parsed.VariantType != Variant.Type.Dictionary) { Failure = "Installed title events are invalid."; return; }
         var program = parsed.AsGodotDictionary();
         if (program.GetValueOrDefault("schema").AsInt32() != 1 || program.GetValueOrDefault("catalog").VariantType != Variant.Type.Array || program.GetValueOrDefault("world").VariantType != Variant.Type.Dictionary || program.GetValueOrDefault("actions").VariantType != Variant.Type.Dictionary) { Failure = "Installed title events are invalid."; return; }
@@ -89,7 +95,10 @@ public partial class XenogearsAssets : Node
         foreach (string folder in DirAccess.GetDirectoriesAt(PackRoot).Order(StringComparer.Ordinal))
         {
             string basePath = PackRoot.PathJoin(folder) + "/"; if (!FileAccess.FileExists(basePath + "pack.json")) continue;
-            var parsed = Json.ParseString(FileAccess.GetFileAsString(basePath + "pack.json"));
+            Variant parsed;
+            using (var sourceText = ClassDB.ClassCallStatic(NativeFiles, FileAccess.MethodName.GetFileAsString, basePath + "pack.json"))
+                parsed = ClassDB.ClassCallStatic(NativeJson, Json.MethodName.ParseString, sourceText);
+            using var parsedManifest = parsed;
             if (parsed.VariantType != Variant.Type.Dictionary) { PackErrors.Add(folder + ": invalid manifest"); continue; }
             var pack = parsed.AsGodotDictionary();
             if (pack.GetValueOrDefault("schema").AsInt32() != 1 || pack.GetValueOrDefault("id", "").AsString() != folder || pack.GetValueOrDefault("name").VariantType != Variant.Type.String || pack.GetValueOrDefault("assets").VariantType != Variant.Type.Dictionary) { PackErrors.Add(folder + ": invalid manifest"); continue; }
@@ -130,7 +139,10 @@ public partial class XenogearsAssets : Node
     public GDictionary EventContent(string key)
     {
         string path = ResolvedAssets.GetValueOrDefault(key, "").AsString(); if (path == "") return new();
-        using var parsed = Json.ParseString(FileAccess.GetFileAsString(path)); if (parsed.VariantType != Variant.Type.Dictionary) return new();
+        Variant parsed;
+        using (var sourceText = ClassDB.ClassCallStatic(NativeFiles, FileAccess.MethodName.GetFileAsString, path))
+            parsed = ClassDB.ClassCallStatic(NativeJson, Json.MethodName.ParseString, sourceText);
+        using var parsedDocument = parsed; if (parsed.VariantType != Variant.Type.Dictionary) return new();
         var program = parsed.AsGodotDictionary();
         if (program.GetValueOrDefault("catalog").VariantType != Variant.Type.Array) return new();
         if (program.ContainsKey("catalog_assets") && program["catalog_assets"].VariantType != Variant.Type.Array) return new();
@@ -145,7 +157,10 @@ public partial class XenogearsAssets : Node
         {
             if (reference.VariantType != Variant.Type.String) return new();
             string source = ResolvedAssets.GetValueOrDefault(reference, "").AsString(); if (source == "") return new();
-            using var value = Json.ParseString(FileAccess.GetFileAsString(source)); if (value.VariantType != Variant.Type.Dictionary) return new();
+            Variant value;
+            using (var sourceText = ClassDB.ClassCallStatic(NativeFiles, FileAccess.MethodName.GetFileAsString, source))
+                value = ClassDB.ClassCallStatic(NativeJson, Json.MethodName.ParseString, sourceText);
+            using var parsedDefinition = value; if (value.VariantType != Variant.Type.Dictionary) return new();
             using var definition = value.AsGodotDictionary();
             if (definition.GetValueOrDefault("id").VariantType != Variant.Type.String || definition.GetValueOrDefault("nodes").VariantType != Variant.Type.Dictionary && definition.GetValueOrDefault("template").VariantType != Variant.Type.String) return new();
             using var frozenDefinition = ClassDB.ClassCallStatic(NativeProgramRules, FreezeProgramMethod, emptyCatalogValue, value, interningValue);
@@ -166,7 +181,10 @@ public partial class XenogearsAssets : Node
             {
                 if (reference.VariantType != Variant.Type.String || templates.ContainsKey(reference)) return new();
                 string source = ResolvedAssets.GetValueOrDefault(reference, "").AsString(); if (source == "") return new();
-                using var value = Json.ParseString(FileAccess.GetFileAsString(source)); if (value.VariantType != Variant.Type.Dictionary) return new();
+                Variant value;
+                using (var sourceText = ClassDB.ClassCallStatic(NativeFiles, FileAccess.MethodName.GetFileAsString, source))
+                    value = ClassDB.ClassCallStatic(NativeJson, Json.MethodName.ParseString, sourceText);
+                using var parsedTemplate = value; if (value.VariantType != Variant.Type.Dictionary) return new();
                 using var body = value.AsGodotDictionary();
                 if (body.GetValueOrDefault("nodes").VariantType != Variant.Type.Dictionary || body.GetValueOrDefault("entry").VariantType != Variant.Type.String) return new();
                 using var frozenBody = ClassDB.ClassCallStatic(NativeProgramRules, FreezeProgramMethod, emptyCatalogValue, value, interningValue);
@@ -182,7 +200,10 @@ public partial class XenogearsAssets : Node
         // Reuse decoded poses within a field without retaining prior regions.
         _characterImages.Clear();
         string key = id.VariantType == Variant.Type.String ? id.AsString() : "field." + id.AsInt32(); string path = ResolvedAssets.GetValueOrDefault(key, "").AsString(); if (path == "") return new();
-        var parsed = Json.ParseString(FileAccess.GetFileAsString(path)); if (parsed.VariantType != Variant.Type.Dictionary) return new(); var document = parsed.AsGodotDictionary();
+        Variant parsed;
+        using (var sourceText = ClassDB.ClassCallStatic(NativeFiles, FileAccess.MethodName.GetFileAsString, path))
+            parsed = ClassDB.ClassCallStatic(NativeJson, Json.MethodName.ParseString, sourceText);
+        using var parsedDocument = parsed; if (parsed.VariantType != Variant.Type.Dictionary) return new(); var document = parsed.AsGodotDictionary();
         if (document.GetValueOrDefault("schema").AsInt32() != 1 || document.GetValueOrDefault("textures").VariantType != Variant.Type.Dictionary) return new();
         var textures = new GDictionary();
         foreach (var pair in document["textures"].AsGodotDictionary())
@@ -195,7 +216,10 @@ public partial class XenogearsAssets : Node
     }
     public GDictionary CharacterContent(string id)
     {
-        string path = ResolvedAssets.GetValueOrDefault("character." + id, "").AsString(); if (path == "") return new(); var parsed = Json.ParseString(FileAccess.GetFileAsString(path)); if (parsed.VariantType != Variant.Type.Dictionary) return new();
+        string path = ResolvedAssets.GetValueOrDefault("character." + id, "").AsString(); if (path == "") return new(); Variant parsed;
+        using (var sourceText = ClassDB.ClassCallStatic(NativeFiles, FileAccess.MethodName.GetFileAsString, path))
+            parsed = ClassDB.ClassCallStatic(NativeJson, Json.MethodName.ParseString, sourceText);
+        using var parsedDocument = parsed; if (parsed.VariantType != Variant.Type.Dictionary) return new();
         var definition = parsed.AsGodotDictionary(); if (definition.GetValueOrDefault("schema").AsInt32() != 1 || definition.GetValueOrDefault("frames").VariantType != Variant.Type.Dictionary) return new(); var images = new GDictionary();
         var frames = definition["frames"].AsGodotDictionary();
         foreach (var key in frames.Keys)
@@ -247,7 +271,10 @@ public partial class XenogearsAssets : Node
     }
     public Font? FontAsset(string id)
     {
-        string path = ResolvedAssets.GetValueOrDefault("font." + id, "").AsString(); if (path == "") return null; var parsed = Json.ParseString(FileAccess.GetFileAsString(path)); if (parsed.VariantType != Variant.Type.Dictionary) return null;
+        string path = ResolvedAssets.GetValueOrDefault("font." + id, "").AsString(); if (path == "") return null; Variant parsed;
+        using (var sourceText = ClassDB.ClassCallStatic(NativeFiles, FileAccess.MethodName.GetFileAsString, path))
+            parsed = ClassDB.ClassCallStatic(NativeJson, Json.MethodName.ParseString, sourceText);
+        using var parsedDocument = parsed; if (parsed.VariantType != Variant.Type.Dictionary) return null;
         var definition = parsed.AsGodotDictionary(); if (definition.GetValueOrDefault("schema").AsInt32() != 1 || definition.GetValueOrDefault("glyphs").VariantType != Variant.Type.Dictionary) return null;
         using var image = new Image(); string texturePath = ResolvedAssets.GetValueOrDefault(definition.GetValueOrDefault("texture", ""), "").AsString(); if (texturePath == "" || image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok) return null;
         int size = definition["size"].AsInt32(); var font = new FontFile { FixedSize = size }; var cache = new Vector2I(size, 0); font.SetTextureImage(0, cache, 0, image); font.SetCacheAscent(0, size, definition["ascent"].AsSingle()); font.SetCacheDescent(0, size, definition["descent"].AsSingle());
@@ -261,7 +288,10 @@ public partial class XenogearsAssets : Node
     public GDictionary RigContent(Variant id)
     {
         string key = "rig." + (id.VariantType is Variant.Type.Int or Variant.Type.Float ? id.AsInt32().ToString() : id.AsString()); string path = ResolvedAssets.GetValueOrDefault(key, "").AsString(), definitionPath = ResolvedAssets.GetValueOrDefault(key + ".definition", "").AsString(); if (path == "" || definitionPath == "") return new();
-        var parsed = Json.ParseString(FileAccess.GetFileAsString(definitionPath)); if (parsed.VariantType != Variant.Type.Dictionary) return new(); var definition = parsed.AsGodotDictionary(); if (definition.GetValueOrDefault("schema").AsInt32() != 1) return new();
+        Variant parsed;
+        using (var sourceText = ClassDB.ClassCallStatic(NativeFiles, FileAccess.MethodName.GetFileAsString, definitionPath))
+            parsed = ClassDB.ClassCallStatic(NativeJson, Json.MethodName.ParseString, sourceText);
+        using var parsedDocument = parsed; if (parsed.VariantType != Variant.Type.Dictionary) return new(); var definition = parsed.AsGodotDictionary(); if (definition.GetValueOrDefault("schema").AsInt32() != 1) return new();
         using var document = new GltfDocument(); using var gltf = new GltfState(); if (document.AppendFromBuffer(FileAccess.GetFileAsBytes(path), "", gltf) != Error.Ok) return new(); // Complete source clips include constant joint channels: removing them
         // lets previous attack poses leak into later holds and blends.
         var scene = document.GenerateScene(gltf, 30, false, false); if (scene == null) return new(); var textures = new GDictionary();
