@@ -82,6 +82,16 @@ public partial class ValidateNaturalEncounter : Node
                             {
                                 for (int pass = 0; pass < 3; pass++) { GC.Collect(); GC.WaitForPendingFinalizers(); }
                                 GD.Print($"XENO_ENCOUNTER_MEMORY stage=battle_collected managed={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()} heap_committed={GC.GetGCMemoryInfo().TotalCommittedBytes} heap_fragmented={GC.GetGCMemoryInfo().FragmentedBytes}");
+                                string release = fixture.GetValueOrDefault("hold_live_until", "").AsString();
+                                if (release != "")
+                                {
+                                    GD.Print($"XENO_ENCOUNTER_HEAP_CAPTURE_READY pid={OS.GetProcessId()}"); ulong captureDeadline = Time.GetTicksUsec() + 60000000;
+                                    while (!System.IO.File.Exists(release))
+                                    {
+                                        if (Time.GetTicksUsec() > captureDeadline) throw new InvalidOperationException("External heap capture did not release the battle within one minute.");
+                                        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                                    }
+                                }
                             }
                         }
                         int menu = battle["controls"].AsGodotDictionary()["menu"].AsInt32(), hp = WorldRules.At(world, new() { "battle_slots", "0", "hp" }).AsInt32();
