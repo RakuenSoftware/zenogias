@@ -14,6 +14,7 @@ namespace Xeno;
 /// <summary>Binds installed Xenogears assets to the shared renderer and event presentation.</summary>
 public partial class FieldView : Node3D, IScenePresentation
 {
+    private static readonly Variant FieldCommandKey_args = "args", FieldCommandKey_actor = "actor", FieldCommandKey_type = "type";
     public FieldScene Field = null!;
     public GDictionary Document = new(), Textures = new(), RigPlans = new();
     public readonly Dictionary<int, string> PartyActors = new();
@@ -112,7 +113,8 @@ public partial class FieldView : Node3D, IScenePresentation
     }
     public Error PresentCommand(GDictionary command)
     {
-        using var argumentsValue = command["args"]; using var args = argumentsValue.AsGodotDictionary(); string actor = args.GetValueOrDefault("actor", "").AsString(), type = command["type"].AsString();
+        using var args = new Godot.Collections.Dictionary<Variant, GDictionary>(command)[FieldCommandKey_args];
+        string actor = new Godot.Collections.Dictionary<Variant, string>(args).GetValueOrDefault(FieldCommandKey_actor, ""), type = new Godot.Collections.Dictionary<Variant, string>(command)[FieldCommandKey_type];
         switch (type)
         {
             case "battle.result_notice":
