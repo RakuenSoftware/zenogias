@@ -230,6 +230,7 @@ public partial class ValidateShopPresentation : Node
                     if (loop.State["world"].AsGodotDictionary()["requests"].AsGodotDictionary()["11.2"].AsGodotDictionary()["completed"].AsInt32() == visit + 1) break;
                 }
                 using var campaign = loop.State["world"].AsGodotDictionary();
+                if (!campaign.GetValueOrDefault("test_purchase_observed", false).AsBool()) throw new InvalidOperationException("Field lifecycle did not observe the campaign data returned by the shop.");
                 if (campaign["menu_open"].AsBool() || campaign["shop"].AsGodotDictionary()["open"].AsBool() || campaign["requests"].AsGodotDictionary()["11.2"].AsGodotDictionary()["completed"].AsInt32() != visit + 1 || campaign["vars"].AsGodotDictionary()["1030"].AsInt32() != 1 || campaign["gold"].AsInt32() != 80 + (visit == 1 ? accessoryPrice : 0) || campaign["inventory"].AsGodotDictionary().GetValueOrDefault("1", 0).AsInt32() != originalCount + 1) throw new InvalidOperationException("Shop return changed the purchase, gold or original merchant continuation.");
                 using var actor = WorldRules.At(campaign, new() { "character_stats", "0" }).AsGodotDictionary();
                 if (actor["accessory_0"].AsInt32() != (visit == 1 ? 0 : firstAccessory) || merchantField.ScreenQuads.ContainsKey("shop.menu") || merchantField.ScreenQuads.ContainsKey("shop.backdrop")) throw new InvalidOperationException("Equipped sale or modal cleanup did not reach the canonical field.");

@@ -969,6 +969,8 @@ def main():
             preview_assets.update(FieldAssetImporter.install_fields(owned,preview,(6,)))
             preview_program=compile_disc_field(owned,6,initial_progress=None,party=[0],reachable_only=True)
             assert not preview_program['errors'],preview_program['errors']
+            preview_program['world']['test_purchase_observed']=False
+            preview_program['catalog'].append(dict(id='test.purchase_observer',auto_start=True,when=dict(path=['inventory','1'],op='gt',value=preview_program['world']['inventory']['1']),entry='observe',nodes=dict(observe=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=['test_purchase_observed'],value=True)],end='observed')]))))
         field_file='field-6-events.json';(preview/field_file).write_text(json.dumps(preview_program))
         preview_assets['field.6.events']=dict(file=field_file)
         (preview/'presentation-cases.json').write_text(json.dumps(dict(assets=preview_assets,samples=main_samples,buy_samples=buy_samples,selector_samples=selector_samples)))

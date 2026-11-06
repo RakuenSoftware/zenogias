@@ -64,6 +64,9 @@ public partial class ShopMenu : Node
         using var world = State["world"].AsGodotDictionary(); using var fieldWorld = _loop.State["world"].AsGodotDictionary();
         string transfer = WorldRules.MoveRoots(world, fieldWorld, TitleLoop.PersistentWorldRoots); if (transfer != "") { _loop.FieldFailed(transfer); return; }
         fieldWorld["shop"] = world["shop"].AsGodotDictionary().Duplicate(true);
+        // Campaign roots changed outside the retained field transaction.
+        // Validate the returned state before its clock can trust it again.
+        if (!_loop.Runtime!.ValidState(_loop.State)) { _loop.FieldFailed("Shop returned an invalid field event state."); return; }
         if (IsInstanceValid(_loop.FieldView))
         {
             foreach (string key in new[] { "shop.menu", "shop.backdrop" }) _loop.FieldView!.Field.PresentCommand(new() { ["type"] = "screen.quads.close", ["args"] = new GDictionary { ["key"] = key } });
