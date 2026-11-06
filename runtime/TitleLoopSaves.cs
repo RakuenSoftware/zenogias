@@ -133,7 +133,7 @@ public partial class TitleLoop
             {
                 // One-time migration moves legacy records; it does not create
                 // a second character database or a combat copy.
-                string migration = WorldRules.ReconcileRoster(world, new GArray { "roster" }, new GArray { "party" }, new GArray { "actors" }, new GArray { new GArray { "actors" }, new GArray { "character_stats" } }, 3, RosterScalarViews);
+                string migration = WorldRules.ReconcileRoster(world, new GArray { "roster" }, new GArray { "party" }, new GArray { "character_stats" }, new GArray { new GArray { "actors" }, new GArray { "character_stats" } }, 3, RosterScalarViews);
                 if (migration != "") return migration;
             }
             else if (saved["roster_schema"].VariantType != Variant.Type.Int || saved["roster_schema"].AsInt32() != 1) return "Unsupported roster save format.";

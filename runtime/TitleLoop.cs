@@ -224,11 +224,6 @@ public partial class TitleLoop : Node
         // stats or imports fresh templates over existing live characters.
         using var actorRegistry = world.GetValueOrDefault("actors", new GDictionary()).AsGodotDictionary();
         using var characterRecords = world.GetValueOrDefault("character_stats", new GDictionary()).AsGodotDictionary();
-        if (!world.ContainsKey("roster"))
-        {
-            // Older builds retained encounter enemies in the campaign index.
-            foreach (var id in actorRegistry.Keys) if (id.AsString().StartsWith("enemy.", StringComparison.Ordinal)) actorRegistry.Remove(id);
-        }
         world["actors"] = actorRegistry;
         foreach (var entry in characterRecords)
         {
@@ -238,8 +233,8 @@ public partial class TitleLoop : Node
             using var actorValue = WorldRules.At(world, new GArray { "actors", id }); using var actor = actorValue.AsGodotDictionary();
             if (!record.ContainsKey("$ref")) foreach (string equipmentKey in ActorEquipmentFields) if (!actor.ContainsKey(equipmentKey) && record.TryGetValue(equipmentKey, out var initialEquipment)) actor[equipmentKey] = initialEquipment;
         }
-        world["character_stats"] = new GDictionary();
-        string rosterError = WorldRules.ReconcileRoster(world, new GArray { "roster" }, new GArray { "party" }, new GArray { "actors" }, new GArray { new GArray { "actors" }, new GArray { "character_stats" } }, 3, RosterScalarViews);
+        world["character_stats"] = characterRecords;
+        string rosterError = WorldRules.ReconcileRoster(world, new GArray { "roster" }, new GArray { "party" }, new GArray { "character_stats" }, new GArray { new GArray { "actors" }, new GArray { "character_stats" } }, 3, RosterScalarViews);
         if (rosterError != "") { FieldFailed(rosterError); return; }
         world["vars"].AsGodotDictionary()["2"] = FieldEntry;
         var initial = program.GetValueOrDefault("source", new GDictionary()).AsGodotDictionary().GetValueOrDefault("initial_progress");
