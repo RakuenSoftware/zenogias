@@ -2618,6 +2618,21 @@ It no longer scans the pending outbox on ticks. A scene attachment or loaded
 save replays its pending output once. The title menu also retains its emitted
 menu record directly rather than searching the outbox on every frame.
 
+WoL also keeps a command-ID index into those same outbox records. Emission
+registers the record, completion retires it directly, and only active timed
+commands participate in clock updates. The serialized outbox preserves its
+order; loading or independently editing a state rebuilds the index once.
+Acknowledging output must preserve that ownership metadata across native
+dictionary handles. A shared regression checks 1,024 pending presentation
+commands over 100 quiet ticks (1,768 managed bytes per tick locally), stable
+batch retirement, receipt handling without reindexing, and source timer order.
+This is command bookkeeping, not a second game-state representation.
+
+After these changes, another retained-fight run completed the same 1,645 ticks
+and four enemy turns, with about 88.5 KB of managed physics allocation per tick.
+Its physics median/p95/maximum were 1.201/10.717/66.027 ms. These measurements
+still leave substantial integration allocation and frame-time spikes to fix.
+
 Random-initialized finite particle drawings now use native clips too. Their
 original tint, heading, scale and frame changes remain source-tick cues; private
 RGB arithmetic is reconciled once before the following source logic executes.
