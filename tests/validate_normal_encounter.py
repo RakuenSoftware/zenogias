@@ -74,7 +74,8 @@ def main():
             print(f'XENO_SHARED_PLAYBACK_PROGRAMS_PASS referenced_templates={len(template_references)} unique_templates={len(set(template_references))} instance_state_separate=1',flush=True)
         assert program['source']['normal_encounter'] and program['source']['character_library']==[0,2]
         assert program['world']['battle']['controls']['enabled'] and program['world']['battle']['controls']['menu_enabled']
-        assert program['actions']['battle.enter']['effects'][0]['op']=='bind_roster'
+        assert [effect['op'] for effect in program['actions']['battle.enter']['effects'][:2]]==['roster','bind_roster']
+        assert program['actions']['battle.enter']['effects'][1]['records_path']==['roster','active']
         assert program['world']['party']==[] and not any(record['filled'] for record in program['world']['battle_slots'].values()),'Encounter installation bakes in participants.'
         assert not any(key.startswith('test.') for key in program['actions'])
         assert not any(capability.get('commands') for capability in program['actions'].values()), 'Action commands are not event-flow commands.'

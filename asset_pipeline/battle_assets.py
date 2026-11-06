@@ -116,7 +116,7 @@ class BattleAssetImporter(RigAssetImporter):
                 if member>=(5 if slot>=3 else 3):raise ValueError('On-foot formation exceeds its capacity.')
                 formation['count']+=1;formation['member_mask']|=1<<member
             actor.update(filled=bool(filled),mounted=False,hidden=bool(filled and slot>=3 and self.configuration[16+slot-3]&128),character=character,enemy=enemy_type,row=row,member=member,entity_flags=entity_flags,
-                         commands_default=actor['commands_enabled'],current_target=-1,action_modifier=0,source_mirror=False,source_scale=8192,frame_extent_scale=8192,frame_header_extent=0,frame_extent=0,frame_header_height=0,frame_height=0,
+                         commands_default=actor['commands_enabled'],current_target=-1,action_modifier=0,source_mirror=False,source_scale=8192,
                          gear_hp=0,gear_max_hp=0,gear_status7c=0,gear_agility=0,fuel=0,max_fuel=0,
                          ap_stock=0,readiness=0,readiness_saved=0,readiness_half=0,readiness_ready=0,stop_ticks=stop_ticks,status_timers=status_timers)
             slots[str(slot)]=actor
@@ -134,7 +134,7 @@ class BattleAssetImporter(RigAssetImporter):
                 routes[str(origin)][str(target)]=route
         for slot,actor in slots.items():
             if actor['filled']:actor['home']=dict(positions[str(actor['row'])][actor['member']+(3 if int(slot)>=3 else 0)])
-        return dict(battle_slots=slots,battle_formations=formations,battle_layout=dict(positions=positions,routes=routes,accessible={str(origin):{str(target):self.config[0x140+(origin*8+target)*8]==0 for target in range(4)} for origin in range(4)}),character_stats=campaign['character_stats'])
+        return dict(battle_frames={str(slot):dict(frame_extent_scale=8192,frame_header_extent=0,frame_extent=0,frame_header_height=0,frame_height=0) for slot in range(12)},battle_slots=slots,battle_formations=formations,battle_layout=dict(positions=positions,routes=routes,accessible={str(origin):{str(target):self.config[0x140+(origin*8+target)*8]==0 for target in range(4)} for origin in range(4)}),character_stats=campaign['character_stats'])
 
     def install_party_sprites(self,destination,party,animation_ids=None,*,battle_attack_voice_enabled=None,effects=None):
         """Install source-mapped human battle sprites, including directory file1."""
@@ -447,7 +447,7 @@ class BattleAssetImporter(RigAssetImporter):
                     if rules['source']['pending_damage_kinds']:raise ValueError('Encounter has unconverted damage rules.')
                     roster=rules['initial_world']['battle_slots'];enemies=tuple(int(slot) for slot,stats in roster.items() if int(slot)>=3 and stats['filled'])
                     party_slots=tuple(range(3));actors=party_slots+enemies
-                    effects=BattleEffectCompiler(importer.disc,{str(slot):dict(extent_path=['battle_slots',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) for slot in actors},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+                    effects=BattleEffectCompiler(importer.disc,{str(slot):dict(extent_path=['battle_frames',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) for slot in actors},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
                     assets=importer.install_enemy_sprites(folder,(0,1),effects=effects)
                     assets.update(importer.install_party_sprites(folder,library,(0,1,21),effects=effects,battle_attack_voice_enabled=True))
                     assets.update(importer.install_interface(folder,include_names=True))

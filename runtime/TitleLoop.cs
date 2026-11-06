@@ -34,8 +34,13 @@ public partial class TitleLoop : Node
     public AcceptDialog? FailureDialog;
     public CanvasLayer? MovieOverlay;
     public double SceneTickAccumulator;
-    internal static readonly GArray PersistentWorldRoots = new() { "actors", "character_stats", "party", "party_frame_mask", "available_party", "gold", "inventory", "inventory_slots", "mounted", "assigned_gears", "random_seed" };
+    internal static readonly GArray PersistentWorldRoots = new() { "roster", "actors", "character_stats", "party", "party_frame_mask", "available_party", "gold", "inventory", "inventory_slots", "mounted", "assigned_gears", "random_seed" };
     private static readonly StringName EventEnabledMeta = "event_enabled";
+    internal static readonly GDictionary RosterScalarViews = new()
+    {
+        ["mounted"] = new GDictionary { ["property"] = "mounted", ["default"] = false },
+        ["assigned_gears"] = new GDictionary { ["property"] = "assigned_gear", ["default"] = -1 },
+    };
     private static readonly string[] ActorEquipmentFields = { "weapon_id", "accessory_0", "accessory_1", "accessory_2" };
     // Native dictionary keys are immutable; command polling reuses their owners.
     private static readonly Variant TitleKey__event_cancelled = "_event_cancelled";
@@ -191,8 +196,8 @@ public partial class TitleLoop : Node
             if (!program["actions"].AsGodotDictionary().ContainsKey("input.buttons")) program["actions"].AsGodotDictionary()["input.buttons"] = Json.ParseString("""{"effects":[{"op":"copy","path":["input","buttons"],"scope":"facts","value_path":["buttons"]}]}""");
         }
         using var configuration = program.GetValueOrDefault("configuration", new GDictionary()).AsGodotDictionary();
-        configuration["reference_roots"] = new GArray { new GArray { "actors", "character_stats", "battle_slots" } };
-        Runtime = new WorldEventRuntime(program["catalog"].AsGodotArray(), program["actions"].AsGodotDictionary(), new(), 3, configuration);
+        configuration["reference_roots"] = new GArray { new GArray { "roster", "actors", "character_stats", "battle_slots" } };
+        Runtime = new WorldEventRuntime(program["catalog"].AsGodotArray(), program["actions"].AsGodotDictionary(), new(), 3, configuration, new Wol.Engine.Combat.CommandExecutor(new Xeno.Combat.XenogearsCombatRules()));
         if (Runtime.Errors.Count > 0) { FieldFailed(string.Join("; ", Runtime.Errors)); return; }
         foreach (var pair in FieldWorld.GetValueOrDefault("vars", new GDictionary()).AsGodotDictionary()) if (int.Parse(pair.Key.AsString()) < 0x400) world["vars"].AsGodotDictionary()[pair.Key] = pair.Value;
         if (FieldWorld.GetValueOrDefault("inventory").VariantType == Variant.Type.Dictionary && world.GetValueOrDefault("inventory").VariantType == Variant.Type.Dictionary)
@@ -214,26 +219,28 @@ public partial class TitleLoop : Node
         bool incomingEntities = FieldWorld.ContainsKey("actors"), incomingCharacters = FieldWorld.ContainsKey("character_stats");
         string transfer = WorldRules.MoveRoots(FieldWorld, world, PersistentWorldRoots); if (transfer != "") { FieldFailed(transfer); return; }
         if (!incomingEntities && incomingCharacters) world["actors"] = new GDictionary();
-        // Import legacy disc stat records into one entity registry. Existing
-        // live entities win over installed initial-value templates. Character
-        // and battle-slot paths are views of these records, never HP copies.
+        // Character lookup tables are addresses only. Active/inactive rosters
+        // own the records in both fields and combat; scene entry never clones
+        // stats or imports fresh templates over existing live characters.
         using var actorRegistry = world.GetValueOrDefault("actors", new GDictionary()).AsGodotDictionary();
         using var characterRecords = world.GetValueOrDefault("character_stats", new GDictionary()).AsGodotDictionary();
+        if (!world.ContainsKey("roster"))
+        {
+            // Older builds retained encounter enemies in the campaign index.
+            foreach (var id in actorRegistry.Keys) if (id.AsString().StartsWith("enemy.", StringComparison.Ordinal)) actorRegistry.Remove(id);
+        }
+        world["actors"] = actorRegistry;
         foreach (var entry in characterRecords)
         {
             string id = entry.Key.AsString(); using var record = entry.Value.AsGodotDictionary();
             if (!record.ContainsKey("$ref") && !actorRegistry.ContainsKey(id)) actorRegistry[id] = record;
-            if (record.ContainsKey("$ref") && !actorRegistry.ContainsKey(id)) { FieldFailed("Missing live entity record: " + id); return; }
-            if (!record.ContainsKey("$ref"))
-            {
-                using var actor = actorRegistry[id].AsGodotDictionary();
-                foreach (string equipmentKey in ActorEquipmentFields) if (!actor.ContainsKey(equipmentKey) && record.TryGetValue(equipmentKey, out var initialEquipment)) actor[equipmentKey] = initialEquipment;
-            }
+            if (!actorRegistry.ContainsKey(id)) { FieldFailed("Missing live character record: " + id); return; }
+            using var actorValue = WorldRules.At(world, new GArray { "actors", id }); using var actor = actorValue.AsGodotDictionary();
+            if (!record.ContainsKey("$ref")) foreach (string equipmentKey in ActorEquipmentFields) if (!actor.ContainsKey(equipmentKey) && record.TryGetValue(equipmentKey, out var initialEquipment)) actor[equipmentKey] = initialEquipment;
         }
-        world["actors"] = actorRegistry;
-        using var characterViews = new GDictionary();
-        foreach (var entry in characterRecords) characterViews[entry.Key] = new GDictionary { ["$ref"] = new GArray { "actors", entry.Key.AsString() } };
-        world["character_stats"] = characterViews;
+        world["character_stats"] = new GDictionary();
+        string rosterError = WorldRules.ReconcileRoster(world, new GArray { "roster" }, new GArray { "party" }, new GArray { "actors" }, new GArray { new GArray { "actors" }, new GArray { "character_stats" } }, 3, RosterScalarViews);
+        if (rosterError != "") { FieldFailed(rosterError); return; }
         world["vars"].AsGodotDictionary()["2"] = FieldEntry;
         var initial = program.GetValueOrDefault("source", new GDictionary()).AsGodotDictionary().GetValueOrDefault("initial_progress");
         if (initial.VariantType != Variant.Type.Nil && initial.AsInt32() != world["vars"].AsGodotDictionary().GetValueOrDefault("0", 0).AsInt32()) { FieldFailed("The installed scene does not match the current story progress."); return; }
@@ -328,7 +335,7 @@ public partial class TitleLoop : Node
             using var tickFacts = new GDictionary { [TitleKey_actor_tick] = FieldView.Field.ActorPresentationTick }; var factTables = new Godot.Collections.Dictionary<Variant, GDictionary>(tickFacts); factTables[TitleKey_positions] = positions;
             if (BattleRequest.Count > 0 && runtime.Actions.ContainsKey(TitleKey_battle_frames))
             {
-                using var extents = new GDictionary(); using var heights = new GDictionary(); using var scales = new GDictionary(); using var slots = positionWorld[TitleKey_battle_slots].AsGodotDictionary();
+                using var extents = new GDictionary(); using var heights = new GDictionary(); using var scales = new GDictionary(); using var slots = positionWorld[TitleKey_battle_slots].AsGodotDictionary(); using var frameRecords = positionWorld["battle_frames"].AsGodotDictionary();
                 using var frameSlots = (GArray)slots.Keys;
                 foreach (var slot in frameSlots)
                 {
@@ -336,7 +343,8 @@ public partial class TitleLoop : Node
                     string slotKey = slot.AsString();
                     if (!_battleSlotPaths.TryGetValue(slotKey, out var path)) { path = new() { TitleKey_battle_slots, slot }; path.MakeReadOnly(); _battleSlotPaths.Add(slotKey, path); }
                     using var combatantValue = WorldRules.At(positionWorld, path); using var combatant = combatantValue.AsGodotDictionary();
-                    string pose = slot.AsString(); Variant extent = combatant[TitleKey_frame_header_extent], height = combatant[TitleKey_frame_header_height];
+                    using var dimensions = frameRecords[slot].AsGodotDictionary();
+                    string pose = slot.AsString(); Variant extent = dimensions[TitleKey_frame_header_extent], height = dimensions[TitleKey_frame_header_height];
                     while (combatant[TitleKey_filled].AsBool() && FieldView.Field.ActorAttachments.TryGetValue(pose, out var attachment)) pose = attachment[TitleKey_target].AsString();
                     if (combatant[TitleKey_filled].AsBool() && FieldView.Field.CurrentCharacterFrames.TryGetValue(pose, out var frame))
                     {

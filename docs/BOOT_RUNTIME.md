@@ -451,6 +451,27 @@ each emission samples live world values and independently copies container
 arguments. Engine contracts cover parent replacement, missing-source rollback
 and retry after a cold load. Paired encounter checks retain each mode's timing
 and allocation summary as well as comparing source-state traces.
+Fixed counted particle fades compile to the shared character animation timeline,
+including saturated source RGB steps and optional fixed heading cues. Random
+initial colours and waits still consume the original game RNG in native event
+order. Cancelling or completing a controller retires its cue clip before pooled
+actors can be reused. Literal and retail-particle clock checks compare every
+source tint step and final RNG state.
+Shared queue conditions factor request/actor/animation guards outside target
+alternatives. Hidden, unselected target markers also have a guard independent
+of roster data. These preserve the Boolean conditions while allowing the engine
+to keep dormant programs asleep during unrelated stat or reward updates.
+Imported battle programs explicitly disable instruction-level transition journals.
+Their arithmetic and branch nodes remain ordinary WoL events. The engine executes
+unobservable automatic regions directly, preserving waits, cancellation, observers,
+RNG and command argument capture. It retains validation certification with frozen
+compiled operation owners, avoiding first-use schema decoding during a hit or
+reward. Node scheduling starts from active flow cursors; ordered lifecycle
+selection retains catalog order while its dirty-membership set needs no sorting.
+Sprite header dimensions and their scaled values live in `battle_frames`, outside
+the canonical roster. Updating a drawing must not invalidate HP, identity or EXP
+conditions through party-slot aliases. The encounter checks verify live original
+frame heights, targeting, canonical roster identity and return to the retained field.
 Mutation validation reads live contexts through scoped leases. Transition
 destinations retain their original native string values in compiled program
 metadata, preserving saved node strings without repeated conversions. Engine
@@ -2515,3 +2536,22 @@ qualification. The engine build prepares a private corrected editor, and the
 shared project import selects its API for development and managed publish.
 Use `GODOT_BIN` from the engine's qualified build profile for validation;
 launching the original editor selects its original API independently.
+
+### Active roster ownership
+
+`world.roster.active` owns every active character record in fields and combat.
+`world.roster.inactive` retains the same records when characters leave the
+party. `party` supplies ordered membership; `available_party` supplies source
+availability flags. Those lists contain identities, not stats.
+
+`actors` and `character_stats` are imported address indexes containing only
+`$ref` entries. Battle party slots bind directly to `roster.active`; enemies
+remain in encounter-local `enemies` storage. Mounted state and Gear assignment
+are character properties, with legacy import addresses retained as scalar
+references. Stats, equipment, progression and status do not get copied into a
+second combat database or synchronized on return.
+
+Field party-add/remove events invoke WoL's shared `roster` mutation at the
+membership change. The canonical roster root transfers with the campaign and
+is serialized once. Saves record `roster_schema: 1`; legacy saves move their
+existing records into the owning banks on load.

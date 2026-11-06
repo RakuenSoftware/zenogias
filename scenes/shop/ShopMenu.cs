@@ -33,7 +33,7 @@ public partial class ShopMenu : Node
         foreach (var value in _loop.Runtime.Catalog) if (value.AsGodotDictionary()["id"].AsString().StartsWith("shop.", StringComparison.Ordinal)) catalog.Add(value);
         foreach (var entry in _loop.Runtime.Actions) if (entry.Key.AsString().StartsWith("shop.", StringComparison.Ordinal)) actions[entry.Key] = entry.Value;
         if (catalog.Count == 0 || actions.Count == 0) return Error.FileMissingDependencies;
-        Runtime = new WorldEventRuntime(catalog, actions, partyCapacity: 3, configuration: new() { ["transition_budget"] = _loop.Runtime.TransitionBudget, ["journal_lifecycle"] = false, ["reference_roots"] = new GArray { new GArray { "actors", "character_stats" } } });
+        Runtime = new WorldEventRuntime(catalog, actions, partyCapacity: 3, configuration: new() { ["transition_budget"] = _loop.Runtime.TransitionBudget, ["journal_lifecycle"] = false, ["reference_roots"] = new GArray { new GArray { "roster", "actors", "character_stats" } } });
         if (Runtime.Errors.Count > 0) return Error.InvalidData;
         using var fieldWorld = _loop.State["world"].AsGodotDictionary(); using var world = new GDictionary { ["shop"] = fieldWorld["shop"].AsGodotDictionary().Duplicate(true) };
         string transfer = WorldRules.MoveRoots(fieldWorld, world, TitleLoop.PersistentWorldRoots); if (transfer != "") return Error.InvalidData;

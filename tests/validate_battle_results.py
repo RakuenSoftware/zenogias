@@ -170,9 +170,13 @@ def main():
         cases.append(dict(name=f'retail_ability_unlocks_{index}',catalog_id='unlocks',world=state,action='battle.apply_result_unlocks',actions=unlocks['actions'],expected=checks))
     for index in range(72):
         actor=index%3;record=index%9;state=dict(battle_slots={str(actor):dict(learning_rate=(0,1,255)[index//3%3],learning_modifier=(0,7,255)[index//9%3],**{f'proficiency_{i}':(0,64999,65000,65535)[index%4] for i in range(7)})},battle=dict(action_calculation=dict(action=dict(damage_record=record))))
-        flow=next(flow for flow in normal['catalog'] if flow['id']==f'battle.action_calculation.{actor}');node=copy.deepcopy(flow['nodes']['training'])
-        for edge in node['transitions']:edge.pop('to');edge['end']='complete'
-        catalog=[dict(id='training',auto_start=True,entry='training',nodes=dict(training=node))]
+        # Exercise the public command boundary rather than extracting an
+        # internal graph node. An empty target mask isolates source training
+        # arithmetic while retaining the normal plan/application pipeline.
+        stats=state['battle_slots'][str(actor)]
+        state=copy.deepcopy(normal['initial_world']);state['battle_slots'][str(actor)].update(stats)
+        state['battle']['action_queue'].update(actor=str(actor),plan_requested=1,plan_completed=0,length=1,actions={'0':dict(kind='attack',damage_record=record,target_mask=0)})
+        catalog=[dict(id='training',auto_start=True,entry='resolve',nodes=dict(resolve=dict(transitions=[dict(automatic=True,effects=[dict(op='combat',path=['battle'],command='xenogears.plan.calculate',arguments=dict(actor=actor,targets=[],profiles={'*':{str(record):{}}}))],end='complete')])))]
         cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,battle)
         cpu.mem_write(0xc34b0,struct.pack('<I',0x80110000));cpu.mem_write(0x115fc2,bytes([record]));cpu.mem_write(0xc3e04,bytes([actor]));cpu.mem_write(0xc3e00,struct.pack('<I',0x80110000+actor*0x170))
         stats=state['battle_slots'][str(actor)]

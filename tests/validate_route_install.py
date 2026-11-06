@@ -54,6 +54,8 @@ def main():
             assert all(not any(name.startswith(('calculate.','post.','apply.')) for name in flow.get('nodes',{})) for flow in flows if symbols.get(flow['id'],flow['id']).startswith('battle.action_calculation.')),('Queue copied shared calculation bodies',encounter)
             assert instances and all(flow['template'] in templates and 'nodes' not in flow and isinstance(flow.get('context_path'),list) and flow['context_path'] for flow in instances),('Invalid native program instance',encounter)
             stored_nodes=sum(len(flow.get('nodes',{})) for flow in flows)+sum(len(body['nodes']) for body in templates.values())
+            assert all(flow.get('journal_transitions') is False for flow in flows),('Imported instructions still emit transition journals',encounter)
+            assert 'battle_frames' in battle['world'] and all('frame_height' not in record for record in battle['world']['battle_slots'].values()),('Presentation dimensions pollute roster records',encounter)
             assert stored_nodes==battle['source']['shared_programs']['stored_nodes']<battle['source']['shared_programs']['original_nodes'],('Playback program expanded during installation',encounter)
         for resource,animation in ((0,12),(8,7)):
             definition=json.loads((converted/assets[f'rig.{resource}.definition']['file']).read_text())

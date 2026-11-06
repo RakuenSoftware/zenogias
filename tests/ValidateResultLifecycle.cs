@@ -20,7 +20,7 @@ public partial class ValidateResultLifecycle : Node
             foreach (bool silent in new[] { false, true })
             foreach (bool skip in new[] { false, true })
             {
-                var runtime = new WorldEventRuntime(fixture["catalog"].AsGodotArray(), fixture["actions"].AsGodotDictionary(), configuration: fixture["configuration"].AsGodotDictionary());
+                var runtime = new WorldEventRuntime(fixture["catalog"].AsGodotArray(), fixture["actions"].AsGodotDictionary(), configuration: fixture["configuration"].AsGodotDictionary(), combat: new Wol.Engine.Combat.CommandExecutor(new Xeno.Combat.XenogearsCombatRules()));
                 if (runtime.Errors.Count != 0) throw new InvalidOperationException(string.Join("; ", runtime.Errors));
                 using var initial = fixture["world"].AsGodotDictionary().Duplicate(true);
                 initial["battle"].AsGodotDictionary()["results"].AsGodotDictionary()["silent_result"] = silent;

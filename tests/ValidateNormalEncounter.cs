@@ -103,7 +103,7 @@ public partial class ValidateNormalEncounter : Node
                 return;
             }
             if (realtime && DisplayServer.GetName() != "headless" && !RenderingServer.IsOnRenderThread()) throw new InvalidOperationException("Combat verification requires the main-thread renderer.");
-            if (profile) { if (!pacingOnly) loop.Runtime!.Diagnostics = new() { ["enabled"] = true }; loop.Runtime!.TransitionCounts = new(); }
+            if (profile) { if (!pacingOnly) loop.Runtime!.Diagnostics = new() { ["enabled"] = true }; loop.Runtime!.TransitionCounts = new(); loop.Runtime!.LifecyclePredicateCounts = new(); }
             var battleRuntime = loop.Runtime!;
             long battleStarted = (long)Time.GetTicksUsec(), battleAllocated = GC.GetAllocatedBytesForCurrentThread();
             var battleStartedUtc = DateTime.UtcNow;
@@ -129,7 +129,7 @@ public partial class ValidateNormalEncounter : Node
                 int remembered = entity["current_target"].AsInt32();
                 if (remembered < 3 || remembered > 10 || !Wol.Engine.Events.WorldRules.At(entered, new() { "battle_slots", remembered.ToString(), "filled" }).AsBool()) throw new InvalidOperationException("Entry left the canonical remembered target uninitialized.");
                 using var reference = entered["battle_slots"].AsGodotDictionary()[slot.ToString()].AsGodotDictionary();
-                if (!reference.ContainsKey("$ref") || reference["$ref"].AsGodotArray()[1].AsString() != member.ToString()) throw new InvalidOperationException("Battle slot owns a stat copy instead of an entity reference.");
+                if (!reference.ContainsKey("$ref") || !reference["$ref"].AsGodotArray().RecursiveEqual(new GArray { "roster", "active", member.ToString() })) throw new InvalidOperationException("Battle slot owns a stat copy instead of an entity reference.");
                 var definition = view.Field.CharacterDefinitions[slot.ToString()]; using var frames = definition["frames"].AsGodotDictionary();
                 string artwork = ""; foreach (var frame in frames.Values) { artwork = frame.AsGodotDictionary()["asset"].AsString(); break; }
                 if (!artwork.Contains(member == 0 ? "battle-fei" : "battle-citan", StringComparison.Ordinal)) throw new InvalidOperationException("Presentation ignored the live character definition.");
@@ -150,7 +150,7 @@ public partial class ValidateNormalEncounter : Node
             {
                 using var markerState = Wol.Engine.Events.WorldRules.At(markerWorld, new() { "battle", "target_markers", "slots", initialTargetId }).AsGodotDictionary();
                 var markerNode = view.Field.Actors[initialMarkerId]; var targetPoint = view.Field.Actors[initialTargetId].Position;
-                int sourceHeight = Wol.Engine.Events.WorldRules.At(markerWorld, new() { "battle_slots", initialTargetId, "frame_height" }).AsInt32();
+                int sourceHeight = Wol.Engine.Events.WorldRules.At(markerWorld, new() { "battle_frames", initialTargetId, "frame_height" }).AsInt32();
                 if (sourceHeight <= 0 || !Mathf.IsEqualApprox(markerState["offset"].AsSingle(), (sourceHeight + 32) / 64f)) throw new InvalidOperationException("Menu marker captured dimensions before the first source frame was available.");
                 var expectedPoint = new Vector3(Mathf.Floor(targetPoint.X * 64) / 64, Mathf.Ceil(targetPoint.Y * 64) / 64 + markerState["offset"].AsSingle(), Mathf.Floor(targetPoint.Z * 64) / 64);
                 if (!markerNode.Visible || !markerNode.Position.IsEqualApprox(expectedPoint) || !markerNode.GetChild<MeshInstance3D>(0).Basis.IsEqualApprox(new Basis(Vector3.Up, markerState["angle"].AsSingle()))) throw new InvalidOperationException("Native marker attachment or initial rotation differs from its source update.");
@@ -202,13 +202,13 @@ public partial class ValidateNormalEncounter : Node
             }
             for (; ticks < 12000; ticks++)
             {
-                long tickStarted = (long)Time.GetTicksUsec(); int tickCollections = GC.CollectionCount(0); if (tickProfile) { battleRuntime.TransitionCounts!.Clear(); if (!pacingOnly) { battleRuntime.Diagnostics.Clear(); battleRuntime.Diagnostics["enabled"] = true; } }
+                long tickStarted = (long)Time.GetTicksUsec(); int tickCollections = GC.CollectionCount(0); if (tickProfile) { battleRuntime.TransitionCounts!.Clear(); battleRuntime.LifecyclePredicateCounts!.Clear(); if (!pacingOnly) { battleRuntime.Diagnostics.Clear(); battleRuntime.Diagnostics["enabled"] = true; } }
                 if (defeatTest && loop.FieldId < 0) { defeated = true; break; }
                 using var world = loop.State["world"].AsGodotDictionary(); using var battle = world["battle"].AsGodotDictionary(); using var cycle = battle["cycle"].AsGodotDictionary();
                 using var queue = battle["action_queue"].AsGodotDictionary(); using var controls = battle["controls"].AsGodotDictionary();
                 foreach (var slot in initialHp.Keys)
                 {
-                    using var dimensions = Wol.Engine.Events.WorldRules.At(world, new() { "battle_slots", slot.ToString() }).AsGodotDictionary();
+                    using var dimensions = Wol.Engine.Events.WorldRules.At(world, new() { "battle_frames", slot.ToString() }).AsGodotDictionary();
                     int rawHeight = dimensions["frame_header_height"].AsInt32(), rawExtent = dimensions["frame_header_extent"].AsInt32(), scale = dimensions["frame_extent_scale"].AsInt32();
                     if (rawHeight < 0 || rawHeight > 255 || dimensions["frame_height"].AsInt32() != rawHeight * scale / 4096) throw new InvalidOperationException("Live frame height lost its original fixed-point scale.");
                     sawDistinctHeight |= rawHeight > 0 && rawHeight != rawExtent;
@@ -328,7 +328,7 @@ public partial class ValidateNormalEncounter : Node
                 }
                 long updateStarted = (long)Time.GetTicksUsec(); loop._PhysicsProcess(1d / 60); lastUpdate = (long)Time.GetTicksUsec() - updateStarted; updateUsec.Add(lastUpdate); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
                 if (tickProfile && (long)Time.GetTicksUsec() - tickStarted > 15000)
-                    GD.Print($"XENO_SLOW_COMBAT_TICK tick={ticks} usec={(long)Time.GetTicksUsec() - tickStarted} phase={phase} physics_usec={(long)Time.GetTicksUsec() - updateStarted} gc0={GC.CollectionCount(0) - tickCollections} flows={System.Text.Json.JsonSerializer.Serialize(System.Linq.Enumerable.Take(System.Linq.Enumerable.OrderByDescending(battleRuntime.TransitionCounts!, pair => pair.Value), 6))} diagnostics={Json.Stringify(battleRuntime.Diagnostics)}");
+                    GD.Print($"XENO_SLOW_COMBAT_TICK tick={ticks} usec={(long)Time.GetTicksUsec() - tickStarted} phase={phase} physics_usec={(long)Time.GetTicksUsec() - updateStarted} gc0={GC.CollectionCount(0) - tickCollections} flows={System.Text.Json.JsonSerializer.Serialize(System.Linq.Enumerable.Take(System.Linq.Enumerable.OrderByDescending(battleRuntime.TransitionCounts!, pair => pair.Value), 6))} predicates={System.Text.Json.JsonSerializer.Serialize(System.Linq.Enumerable.Take(System.Linq.Enumerable.OrderByDescending(battleRuntime.LifecyclePredicateCounts!, pair => pair.Value), 6))} diagnostics={Json.Stringify(battleRuntime.Diagnostics)}");
                 if (!captured && capture != "" && damaged && phase == "resolving" && DisplayServer.GetName() != "headless")
                 {
                     await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
@@ -361,7 +361,7 @@ public partial class ValidateNormalEncounter : Node
                 if (IsInstanceValid(view) || resume && IsInstanceValid(retained) || loop.FieldView != null || loop.BattleRequest.Count != 0 || loop.FieldId != -1 || ReferenceEquals(loop.Runtime, battleRuntime) || loop.Paused) throw new InvalidOperationException("Defeat retained the battle, suspended field, runtime or pause state.");
                 if (resume && retainedRuntime!.CurrentState!["world"].AsGodotDictionary()["test_encounter_completed"].AsBool()) throw new InvalidOperationException("Defeat resumed the discarded field's story invocation.");
                 using var titleWorld = loop.State["world"].AsGodotDictionary();
-                foreach (string key in new[] { "actors", "character_stats", "party", "gold", "inventory", "inventory_slots" }) if (titleWorld.ContainsKey(key)) throw new InvalidOperationException("Title retained campaign state: " + key);
+                foreach (string key in new[] { "roster", "actors", "character_stats", "party", "gold", "inventory", "inventory_slots" }) if (titleWorld.ContainsKey(key)) throw new InvalidOperationException("Title retained campaign state: " + key);
                 if (!titleWorld["boot_done"].AsBool() || loop.State["flows"].AsGodotDictionary().ContainsKey("boot") || !titleWorld["extra_amv_next"].AsBool()) throw new InvalidOperationException("Defeat replayed boot logos or reset the attraction rotation.");
                 var expectedMovies = new[] { "stars_movie", "opening_movie" }; int movies = 0; bool titleReady = false;
                 for (int tick = 0; tick < 3600; tick++)
@@ -515,7 +515,7 @@ public partial class ValidateNormalEncounter : Node
             if (resume)
             {
                 using var battleWorld = loop.State["world"].AsGodotDictionary();
-                var campaign = new GDictionary(); foreach (string key in new[] { "actors", "character_stats", "party", "gold", "inventory", "inventory_slots", "random_seed" }) campaign[key] = battleWorld[key];
+                var campaign = new GDictionary(); foreach (string key in new[] { "roster", "actors", "character_stats", "party", "gold", "inventory", "inventory_slots", "random_seed" }) campaign[key] = battleWorld[key];
                 campaign = campaign.Duplicate(true);
                 loop.PresentCommands();
                 for (int frame = 0; frame < 300 && (loop.FieldView != retained || loop.Paused || scenes.IsTransitioning); frame++) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); }

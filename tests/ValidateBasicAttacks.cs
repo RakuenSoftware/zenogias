@@ -186,7 +186,7 @@ public partial class ValidateBasicAttacks : Node
                     using var root = test.ContainsKey("root_path") ? Wol.Engine.Events.WorldRules.At(world, test["root_path"].AsGodotArray()).AsGodotDictionary() : effects[rootName].AsGodotDictionary(); bool free = true; using var pools = effects.GetValueOrDefault(fixture["effect_state"].AsString(), new GDictionary()).AsGodotDictionary(); foreach (var pool in pools.Values) { using var group = pool.AsGodotDictionary(); if (group["owner"].AsString() != "" || group["active"].AsInt32() != 0) free = false; }
                     if (fixture.GetValueOrDefault("live_extents", false).AsBool())
                     {
-                        using var slots = world["battle_slots"].AsGodotDictionary();
+                        using var slots = world["battle_frames"].AsGodotDictionary();
                         foreach (string combatant in new[] { attacker, target })
                         {
                             using var metrics = slots[combatant].AsGodotDictionary();

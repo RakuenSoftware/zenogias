@@ -212,10 +212,19 @@ class BattleCinematicCompiler:
             bindings=[]
             if clip.get('target_bound'):
                 reaction_keys={key.split('.')[1]:key for key in program['world']['battle']['reaction_requests'] if key.split('.')[0]==str(target) and key.split('.')[2]==str(actor)}
-                bindings=[dict(op='set',path=['battle','attack_target_actor'],value=str(target)),dict(op='copy',path=['battle','attack_target_extent'],value_path=['battle_slots',str(target),'frame_extent']),dict(op='set',path=['battle','attack_camera_actors'],value={str(target):target}),dict(op='set',path=['battle','attack_reaction_keys'],value=reaction_keys)]
+                bindings=[dict(op='set',path=['battle','attack_target_actor'],value=str(target)),dict(op='copy',path=['battle','attack_target_extent'],value_path=['battle_frames',str(target),'frame_extent']),dict(op='set',path=['battle','attack_camera_actors'],value={str(target):target}),dict(op='set',path=['battle','attack_reaction_keys'],value=reaction_keys)]
             dispatcher['nodes']['target']['transitions'].append(dict(automatic=True,when=dict(path=queue+['action','target_mask'],value=1<<target),
                 effects=[dict(op='set',path=['battle','attack_target'],value=target)]+bindings+[dict(op='add',path=request,value=1)],
                 commands=[dict(type='actor.face_actor',args=dict(actor=str(actor),target=str(target))),dict(type='actor.face_actor',args=dict(actor=str(target),target=str(actor)))],to='played'))
+
+        # Shared playback roots dispatch several targets. Hoist the common
+        # pure guards so a finished request (or another actor/animation) keeps
+        # the root dormant independently of unrelated roster mutations.
+        for dispatcher in attack_dispatch.values():
+            branches=dispatcher['when']['any']
+            common=[guard for guard in branches[0]['all'] if all(guard in branch['all'] for branch in branches[1:])]
+            alternatives=[dict(all=[guard for guard in branch['all'] if guard not in common]) for branch in branches]
+            dispatcher['when']=dict(all=common+([dict(any=alternatives)] if all(branch['all'] for branch in alternatives) else []))
 
         for actor,clip in (deaths or {}).items():
             actor=int(actor)

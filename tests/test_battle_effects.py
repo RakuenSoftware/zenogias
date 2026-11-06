@@ -95,7 +95,7 @@ class BattleEffectsTests(unittest.TestCase):
         struct.pack_into('<H',source,60,64)
         struct.pack_into('<2H',source,64,0,2)
         source.extend(bytes.fromhex('bc80 bcc0 bc94 c201 a40c c307 8e'))
-        geometry={str(slot):dict(extent_path=['battle_slots',str(slot),'frame_extent']) for slot in (0,1,3)}
+        geometry={str(slot):dict(extent_path=['battle_frames',str(slot),'frame_extent']) for slot in (0,1,3)}
         compiler=BattleEffectCompiler(None,geometry,clock_path=['presentation','actor_tick'],serial_actor_pool=True)
         compiler.sources['enemy.1.0']=bytes(source)
         compiler.sprites['enemy.1.0']=SimpleNamespace(frame=lambda number:None,frame_count=2)
@@ -116,14 +116,16 @@ class BattleEffectsTests(unittest.TestCase):
         BattleCinematicCompiler.link_on_foot_queue(program,compiler,{(3,0,29,0):first,(3,1,29,0):second})
         self.assertEqual(len(program['catalog']),1)
         flow=program['catalog'][0]
-        self.assertEqual(len(flow['when']['any']),2)
+        self.assertEqual(flow['when']['all'][0],dict(path=['battle','action_queue','requested'],op='gt',value_path=['battle','action_queue','completed']))
+        self.assertEqual(len(flow['when']['all'][-1]['any']),2)
+        self.assertTrue(all(len(branch['all'])==2 for branch in flow['when']['all'][-1]['any']))
         self.assertEqual(len(flow['nodes']['played']['transitions']),1)
         for target,edge in enumerate(flow['nodes']['target']['transitions']):
             self.assertEqual(edge['effects'][-1]['path'],first['request'])
             self.assertEqual(edge['when'],dict(path=['battle','action_queue','action','target_mask'],value=1<<target))
             bindings={tuple(operation['path']):operation for operation in edge['effects']}
             self.assertEqual(bindings[('battle','attack_target_actor')]['value'],str(target))
-            self.assertEqual(bindings[('battle','attack_target_extent')]['value_path'],['battle_slots',str(target),'frame_extent'])
+            self.assertEqual(bindings[('battle','attack_target_extent')]['value_path'],['battle_frames',str(target),'frame_extent'])
             self.assertEqual(bindings[('battle','attack_camera_actors')]['value'],{str(target):target})
             self.assertEqual(bindings[('battle','attack_reaction_keys')]['value'],{'12':f'{target}.12.3'})
 
@@ -449,6 +451,15 @@ class BattleEffectsTests(unittest.TestCase):
         commands=[command for node in compiler.catalog[0]['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
         self.assertEqual(sum(command['type']=='actor.animation' for command in commands),3)
         self.assertFalse(any(command['type'].startswith('compiler.') for command in commands))
+
+        pooled=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        pooled.sources[None]=data;pooled.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        pooled.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(origin='0')))
+        pooled.roots=['effect'];pooled.link_timelines()
+        self.assertEqual([flow['id'] for flow in pooled.catalog],['effect','effect.pool_release'])
+        self.assertEqual(len(pooled.actors),4)
+        self.assertEqual(sum(command['type']=='actor.animation' for node in pooled.catalog[0]['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])),3)
+        self.assertFalse(any('.child.' in flow['id'] for flow in pooled.catalog))
 
     def test_same_instant_literal_styles_coalesce_without_crossing_motion_or_bound_reads(self):
         compiler=BattleEffectCompiler(None)

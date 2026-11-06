@@ -21,6 +21,19 @@ public partial class ValidateSpriteClock : Node
             using var pixels = Image.CreateEmpty(2, 2, false, Image.Format.Rgba8); pixels.Fill(Colors.White); using var texture = ImageTexture.CreateFromImage(pixels);
             var definition = Json.ParseString("""{"schema":1,"pixel_size":0.015625,"frames":{"0":{"size":[2,2],"offset":[0,0]}},"animations":{}}""").AsGodotDictionary();
             for (int direction = 0; direction < 5; direction++) definition["animations"].AsGodotDictionary()["idle." + direction] = Json.ParseString("""[{"frame":0,"ticks":1}]""");
+            definition["loops"] = new GDictionary(); definition["events"] = new GDictionary();
+            if (program.TryGetValue("drawing_clips", out var drawingClips))
+                foreach (var bank in drawingClips.AsGodotDictionary().Values) foreach (var clip in bank.AsGodotDictionary())
+                {
+                    if (!clip.Key.AsString().StartsWith("fade.")) continue;
+                    for (int direction = 0; direction < 5; direction++)
+                    {
+                        using var drawing = (clip.Value.VariantType == Variant.Type.Array ? clip.Value.AsGodotArray()[direction].AsGodotDictionary() : clip.Value.AsGodotDictionary()).Duplicate();
+                        string name = clip.Key.AsString() + "." + direction;
+                        definition["events"].AsGodotDictionary()[name] = drawing["events"]; drawing.Remove("events");
+                        definition["animations"].AsGodotDictionary()[name] = new GArray { drawing }; definition["loops"].AsGodotDictionary()[name] = false;
+                    }
+                }
             foreach (string actor in field.Actors.Keys) if (field.SetCharacter(actor, definition, new() { ["0"] = texture }) != Error.Ok) throw new InvalidOperationException("Synthetic sprite binding failed.");
             if (program.ContainsKey("initial_mirror")) { var sprite = field.Actors["1000"].GetNode<AnimatedSprite3D>("Sprite"); field.ActorSpriteMirrors["1000"] = program["initial_mirror"].AsBool(); sprite.SetMeta("direction_mirror", program["initial_mirror"]); field.CharacterFrameChanged("1000"); }
             if (program.ContainsKey("initial_transform_mirror")) field.Actors["1000"].GetNode<AnimatedSprite3D>("Sprite").SetMeta("transform_mirror", program["initial_transform_mirror"]);

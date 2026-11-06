@@ -280,8 +280,6 @@ def main():
             expected=copy.deepcopy(initial);assertions=[]
             for index,(record_id,mask) in enumerate(plans):
                 record=common[record_id*40:(record_id+1)*40]
-                for slot in range(11):
-                    for field in ('hp','ep','status7c'):assertions.append(dict(path=['battle','action_queue','actions',str(index),'before',str(slot),field],value=expected['battle_slots'][str(slot)][field]))
                 aggregate={str(slot):dict(type=-1,amount=0) for slot in range(11)}
                 for target in (0,1):
                     if not mask&(1<<target):continue
@@ -291,7 +289,6 @@ def main():
                         if row['type']!=-1:aggregate[slot]=copy.deepcopy(row)
                 expected['battle']['damage']=aggregate;expected=apply_reference(expected)
                 for slot in range(11):
-                    for field in ('hp','ep','status7c'):assertions.append(dict(path=['battle','action_queue','actions',str(index),'after',str(slot),field],value=expected['battle_slots'][str(slot)][field]))
                     for field,value in aggregate[str(slot)].items():assertions.append(dict(path=['battle','action_queue','actions',str(index),'damage',str(slot),field],value=value))
             for slot in range(11):
                 for field in ('hp','ep','status7c','status80','commands_enabled','kill_tracker'):assertions.append(dict(path=['battle_slots',str(slot),field],value=expected['battle_slots'][str(slot)][field]))
@@ -306,12 +303,9 @@ def main():
                 initial['battle']['action_queue'].update(expected_actor=str(actor),expected_program='player.attack',sequence_requested=1)
                 expected=copy.deepcopy(initial);assertions=[]
                 for index,record_id in enumerate(records):
-                    for slot in range(11):
-                        for field in ('hp','ep','status7c'):assertions.append(dict(path=['battle','action_queue','actions',str(index),'before',str(slot),field],value=expected['battle_slots'][str(slot)][field]))
                     record=party_records[character][record_id*40:(record_id+1)*40]
                     expected=apply_reference(retail_physical(overlay,record,expected,actor,3,post=True))
                     for slot in range(11):
-                        for field in ('hp','ep','status7c'):assertions.append(dict(path=['battle','action_queue','actions',str(index),'after',str(slot),field],value=expected['battle_slots'][str(slot)][field]))
                         for field,value in expected['battle']['damage'][str(slot)].items():assertions.append(dict(path=['battle','action_queue','actions',str(index),'damage',str(slot),field],value=value))
                 for slot in range(11):
                     for field in ('hp','ep','status7c','status80','commands_enabled','kill_tracker'):assertions.append(dict(path=['battle_slots',str(slot),field],value=expected['battle_slots'][str(slot)][field]))
@@ -355,7 +349,7 @@ def main():
         path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=dict(normal=program['catalog'],paired=paired['catalog'],targeting=targeting['catalog'],sequence=sequence['catalog']+[end_turn],deaths=[flow for flow in targeting['catalog'] if flow['id']=='battle.deaths'],calculation=calculation['catalog']),cases=cases)))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
         assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
-    print(f'XENO_BATTLE_TURN_CYCLE_PASS cases={len(cases)} native_scheduler=1 action_handshakes=1 queue_snapshot=1 end_turn=1 actor_delay=1 source_timers=1 explicit_playback_boundary=1 retail_prepared_results=1 retail_row_changes=1 shared_player_queue=1 player_ap=1 retail_ap_stock=1 cancel_return=1 enemy_contexts=1 victory=1 defeat=1')
+    print(f'XENO_BATTLE_TURN_CYCLE_PASS cases={len(cases)} native_scheduler=1 action_handshakes=1 command_sequence=1 end_turn=1 actor_delay=1 source_timers=1 explicit_playback_boundary=1 retail_prepared_results=1 retail_row_changes=1 shared_player_queue=1 player_ap=1 retail_ap_stock=1 cancel_return=1 enemy_contexts=1 victory=1 defeat=1')
 
 
 if __name__=='__main__':main()

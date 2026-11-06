@@ -743,7 +743,7 @@ class FieldEventCompiler:
                 length=3;character=self.code[pc+2]
                 if character>10:raise ValueError('Invalid staged party character.')
                 present=self.node_name(pc+5,stack);added=self.node_name(pc+3,stack)
-                self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=['party'],op='contains',value=character),effects=[dict(op='array_add',path=['available_party'],value=character,unique=True)],to=present),dict(automatic=True,effects=[dict(op='array_add',path=['party'],value=character,unique=True,maximum_count=3),dict(op='array_add',path=['available_party'],value=character,unique=True)],to=added)])
+                self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=['party'],op='contains',value=character),effects=[dict(op='array_add',path=['available_party'],value=character,unique=True)],to=present),dict(automatic=True,effects=[dict(op='array_add',path=['party'],value=character,unique=True,maximum_count=3),dict(op='roster',path=['roster'],members_path=['party'],records_path=['actors'],views=[['actors'],['character_stats']],capacity=3),dict(op='array_add',path=['available_party'],value=character,unique=True)],to=added)])
                 for edge in self.nodes[key]['transitions']:
                     for slot in range(3):
                         selector=['entities',str(self.actor),'party_slot_index']
@@ -751,7 +751,7 @@ class FieldEventCompiler:
                 queue.extend([(pc+3,stack),(pc+5,stack)]);continue
             elif op == 0xfe and ex==0x19:
                 length = 3
-                effects.append(dict(op='array_remove',path=['party'],value=self.code[pc+2]))
+                effects.extend([dict(op='array_remove',path=['party'],value=self.code[pc+2]),dict(op='roster',path=['roster'],members_path=['party'],records_path=['actors'],views=[['actors'],['character_stats']],capacity=3)])
                 for slot in range(3):
                     selector=['entities',str(self.actor),'party_slot_index']
                     effects.extend([dict(op='set',path=selector,value=slot),dict(op='copy',path=variable(0x3e+slot*2),value_path=['party'],index_path=selector,default=255)])

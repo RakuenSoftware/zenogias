@@ -248,7 +248,6 @@ class BattleEffectCompiler:
         emit(ticks=1)
         pc=header+2+relative
         stack=[]
-        native_loops={}
         calls=[]
         stack_pointer=16
         stack_values=[None]*16
@@ -353,22 +352,38 @@ class BattleEffectCompiler:
                 stack_pointer-=1;stack_values[stack_pointer]=dict(value=data[pc])
                 stack_maximum[stack_pointer]=data[pc]
                 stack.append((stack_pointer,data[pc]));pc+=1
-                # A runtime-colored fade with a fixed-frame hold has no
-                # compile-time frame/scale changes or child allocation. Keep
-                # its original counted loop as one native graph cycle rather
-                # than cloning the three-channel clamp for every iteration.
                 color_pc=pc+2 if pc+2<len(data) and data[pc]==0xa8 else pc
                 if color_pc+8<=len(data) and data[color_pc]==0xf2 and 0x30<=data[color_pc+4]<0x40 and data[color_pc+5]==0xe4 and color_pc+5+struct.unpack_from('<h',data,color_pc+6)[0]==pc:
-                    literal=None
-                    if not state.get('dynamic_color'):
-                        literal=list(state['color']);state['dynamic_color']=True
-                        self.world[identifier].setdefault('color_bytes',{str(index):value for index,value in enumerate(literal)})
-                        self.world[identifier].setdefault('display_color',{str(index):value/(255 if mode==9 else 128) for index,value in enumerate(literal)})
-                        emit(effects=[dict(op='set',path=own+['color_bytes'],value={str(index):value for index,value in enumerate(literal)}),dict(op='set',path=own+['display_color'],value={str(index):value/(255 if mode==9 else 128) for index,value in enumerate(literal)})])
-                    counter=own+['loops',str(step)];self.world[identifier].setdefault('loops',{})[str(step)]=0
-                    emit(effects=[dict(op='set',path=counter,value=stack_values[stack_pointer]['value'])])
-                    native_loops[stack_pointer]=dict(counter=counter,entry=str(step),end=color_pc+5,literal=literal,delta=[value-256 if value&128 else value for value in data[color_pc+1:color_pc+4]],count=stack_values[stack_pointer]['value']+1)
-                    self.dynamic_controllers.add(identifier)
+                    # The counted body changes only drawing tint (and an
+                    # optional fixed heading). Its source steps belong on the
+                    # shared animation clock, including random initial colours.
+                    count=data[pc-1]+1;hold=(data[color_pc+4]&15)+1
+                    delta=[value-256 if value&128 else value for value in data[color_pc+1:color_pc+4]]
+                    angle=struct.unpack_from('<b',data,pc+1)[0]*math.tau/256 if color_pc!=pc else None
+                    samples=[dict(sample,ticks=count*hold) for sample in frame_views] if frame_views is not None else [dict(frame=0 if mode==9 else frame,ticks=count*hold,flip_x=frame_flip_x,flip_y=frame_flip_y)]
+                    events=[];denominator=255 if mode==9 else 128
+                    for index in range(count):
+                        tick=index*hold
+                        if angle is not None:events.append(dict(tick=tick,type='command',command=dict(type='actor.turn',args=dict(radians=angle))))
+                        events.append(dict(tick=tick,type='command',command=dict(type='sprite.style',args=dict(color_delta=[value/denominator for value in delta],color_bounds=[0,255/denominator]))))
+                        if mode==9:events.append(dict(tick=tick,type='command',command=dict(type='actor.visible',args=dict(visible=frame==0))))
+                    for sample in samples:
+                        self.sprites[sprite_bank].frame(sample['frame']);sample['events']=events
+                    name='fade.'+hashlib.sha256(json.dumps(samples,sort_keys=True,separators=(',',':')).encode()).hexdigest()[:20]
+                    self.frame_styles.setdefault(sprite_bank,{})[name]=samples if frame_views is not None else samples[0]
+                    if frame_views is not None:self.frame_view_counts.setdefault(sprite_bank,{})[name]={0:2,1:4,2:8}[flags&3]
+                    emit([dict(type='actor.animation',args=dict(actor=actor,name=name))],ticks=count*hold)
+                    # A cancelled clip must not run later visibility/style cues.
+                    reset=dict(type='actor.animation',args=dict(actor=actor,name='idle'))
+                    if reset not in flow['end_commands']:flow['end_commands'].append(reset)
+                    if state.get('dynamic_color'):
+                        paths=[own+['color_bytes',str(index)] for index in range(3)]
+                        effects=[dict(op='math',path=path,operator='add',value=value*count,minimum=0,maximum=255,bits=8,signed=False) for path,value in zip(paths,delta) if value]
+                        effects.extend(dict(op='copy',path=own+['display_color',str(index)],value_path=path,scale=1/denominator) for index,path in enumerate(paths))
+                        emit(effects=effects)
+                    else:state['color']=[max(0,min(255,value+change*count)) for value,change in zip(state['color'],delta)]
+                    stack.pop();stack_pointer+=1;pc=color_pc+8
+                    continue
             elif op in (0xe1,0xe2):
                 if op==0xe2:
                     if len(calls)>=32:raise ValueError('Battle sprite call stack overflow.')
@@ -412,14 +427,6 @@ class BattleEffectCompiler:
                 if stack_pointer!=address or stack_values[address]!=dict(value=remaining):raise ValueError('Dynamic battle sprite loop counter requires native branching.')
                 stack_pointer+=1
                 offset=struct.unpack_from('<h',data,pc)[0]
-                if address in native_loops and start==native_loops[address]['end']:
-                    loop=native_loops.pop(address);key=str(step)
-                    emit()
-                    nodes[key]['transitions']=[dict(automatic=True,when=dict(path=loop['counter'],op='gt',value=0),effects=[dict(op='math',path=loop['counter'],operator='sub',value=1,bits=8,signed=False)],to=loop['entry']),dict(automatic=True,to=str(step))]
-                    if loop['literal'] is not None:
-                        state['dynamic_color']=False;state['color']=[max(0,min(255,initial+delta*loop['count'])) for initial,delta in zip(loop['literal'],loop['delta'])]
-                    pc+=2
-                    continue
                 if remaining:
                     stack_pointer-=1;stack_values[stack_pointer]=dict(value=remaining-1)
                     stack_maximum[stack_pointer]=remaining-1
@@ -656,24 +663,16 @@ class BattleEffectCompiler:
                 if state.get('dynamic_color'):
                     paths=[own+['color_bytes',str(index)] for index in range(3)]
                     self.dynamic_controllers.add(identifier)
-                    effects=[];scratch=own+['color_scratch']
+                    effects=[]
                     for path,value in zip(paths,values):
                         if op==0xf1:
                             effects.append(dict(op='set',path=path,value=value));continue
                         delta=value-256 if value&128 else value
                         if delta==0:continue
-                        # Source channels are bytes and F2 operands are signed
-                        # bytes. A negative update can only cross zero; a
-                        # positive update can only cross255 (at most382).
-                        # Batch the exact saturation in existing integer
-                        # primitives instead of exposing intermediate RGB
-                        # through multiple clamp transitions.
-                        self.world[identifier].setdefault('color_scratch',0)
-                        effects.extend([dict(op='math',path=path,operator='add',value=delta,bits=32,signed=True),dict(op='copy',path=scratch,value_path=path)])
-                        if delta<0:
-                            effects.extend([dict(op='math',path=scratch,operator='shift_right',value=31,bits=32,signed=True),dict(op='math',path=scratch,operator='bit_xor',value=-1,bits=32,signed=True),dict(op='math',path=path,operator='bit_and',value_path=scratch,bits=32,signed=True)])
-                        else:
-                            effects.extend([dict(op='math',path=scratch,operator='shift_right',value=8,bits=32,signed=True),dict(op='math',path=scratch,operator='mul',value=-1,bits=32,signed=True),dict(op='math',path=path,operator='bit_or',value_path=scratch,bits=32,signed=True),dict(op='math',path=path,operator='bit_and',value=255,bits=32,signed=False)])
+                        # Saturation is one bounded arithmetic operation. The
+                        # source byte plus signed byte cannot overflow 32 bits;
+                        # clamp before narrowing to the stored unsigned channel.
+                        effects.append(dict(op='math',path=path,operator='add',value=delta,minimum=0,maximum=255,bits=8,signed=False))
                     effects.extend(dict(op='copy',path=own+['display_color',str(index)],value_path=path,scale=1/(255 if mode==9 else 128)) for index,path in enumerate(paths))
                     emit([dict(type='sprite.style',args=dict(actor=actor,opacity=state['opacity']),args_from={name:own+['display_color',str(index)] for index,name in enumerate(('red','green','blue'))})],effects)
                     continue
@@ -816,7 +815,11 @@ class BattleEffectCompiler:
                             path=operation.get('path',[])
                             if operation['op']=='add' and path[:1]==['battle_effects'] and path[-1]=='requested' and path[1] not in family:
                                 family.add(path[1]);pending.append(path[1])
-            if self.actor_pool is not None or family&self.dynamic_controllers or self.owner_by_identifier.get(root) in self.cancellable_owners:
+            # Reusing drawing actors does not require independent controller
+            # graphs. Retain graph scheduling for actual dynamic/cancellation
+            # boundaries; pooled RNG must also retain its source task order.
+            pooled_boundary=self.actor_pool is not None and (definitions[root].get('sustain') or definitions[root].get('end_when') or any(operation.get('op')=='random' for identifier in family for operations in [definitions[identifier].get('enter',[]),definitions[identifier].get('on_end',[])]+[edge.get('effects',[]) for node in definitions[identifier]['nodes'].values() for edge in node['transitions']] for operation in operations))
+            if pooled_boundary or family&self.dynamic_controllers or self.owner_by_identifier.get(root) in self.cancellable_owners:
                 if self.clock_path is None:raise ValueError('Runtime-valued battle effects require the actor clock.')
                 # Random durations and color saturation are native graph
                 # branches, not fixed timeline offsets. Keep this finite tree
@@ -923,6 +926,7 @@ class BattleEffectCompiler:
             # The root counter is retired at its authored end above, while
             # this combined program waits for the last remaining child.
             flow['on_end']=[]
+            flow.pop('end_commands',None) # Already scheduled at the authored root end.
             if self.clock_path is not None:
                 self.world[root].update(clock_start=0,deadline=0)
                 flow['enter'].append(dict(op='copy',path=['battle_effects',root,'clock_start'],value_path=self.clock_path))
@@ -1187,8 +1191,11 @@ class BattleEffectCompiler:
             for direction in range(5):definition['animations'][f'idle.{direction}']=[dict(frame=0,ticks=1)]
             for style_name,sample in self.frame_styles.get(bank,{}).items():
                 for direction in range(5):
-                    definition['animations'][f'{style_name}.{direction}']=[sample[direction] if isinstance(sample,list) else sample]
-                    definition['loops'][f'{style_name}.{direction}']=True
+                    drawing=dict(sample[direction] if isinstance(sample,list) else sample)
+                    events=drawing.pop('events',None)
+                    definition['animations'][f'{style_name}.{direction}']=[drawing]
+                    definition['loops'][f'{style_name}.{direction}']=events is None
+                    if events is not None:definition['events'][f'{style_name}.{direction}']=events
             filename='character-'+name+'.json'
             raw=(json.dumps(definition,separators=(',',':'))+'\n').encode()
             (destination/filename).write_bytes(raw)

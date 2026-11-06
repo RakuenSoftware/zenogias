@@ -32,7 +32,7 @@ def main():
         movement_mode='--movement' in sys.argv;enemy_alt='--enemy-alt' in sys.argv;enemy_mode='--enemy' in sys.argv or enemy_alt
         if death_mode:assert (enemy_mode or party_death) and not prepared and not movement_mode and not choreography,'--death requires a standalone enemy fixture.'
         folder=Path(temporary);arena=BattleAssetImporter(disc,15,3 if enemy_mode and not enemy_alt else 0);document=arena.export(folder)
-        effects=BattleEffectCompiler(disc,{str(slot):(dict(extent_path=['battle_slots',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) if '--live-extents' in sys.argv else dict(height=2)) for slot in (0,1,3)},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        effects=BattleEffectCompiler(disc,{str(slot):(dict(extent_path=['battle_frames',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) if '--live-extents' in sys.argv else dict(height=2)) for slot in (0,1,3)},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
         assets=arena.install_enemy_sprites(folder,(0,1),effects=effects);assets.update(arena.install_party_sprites(folder,[0,2],(0,1,21) if party_death or prepared and enemy_mode else (0,1),effects=effects,battle_attack_voice_enabled=(True if '--voices' in sys.argv else False) if enemy_mode or party_death else None));assets.update(arena.install_interface(folder,include_names=names))
         reactions={} if movement_mode or death_mode else {(str(actor),animation):effects.on_foot_action(bank,actor,origin,animation,0,reaction=True) for bank,actor,origin in ([('party.base.0',0,3),('party.base.2',1,3)] if enemy_mode else [('enemy.1.1',3,0)]) for animation in ((10,12,15) if enemy_mode else (8,9,10,12))}
         if not movement_mode and not death_mode:
@@ -110,7 +110,8 @@ def main():
         displays=BattleRulesCompiler.damage_displays();world=copy.deepcopy(displays['initial_world'])
         world.update(random_seed=0,vars={'0':0},gear_positions={},battle_effects=effects.world,presentation=dict(actor_tick=0,effects_active=0))
         world['battle'].update(target_markers=dict(ready=False),attack_actor=0,damage={str(slot):dict(type=-1,amount=65535) for slot in range(11)})
-        world['battle_slots']={str(slot):dict(filled=slot in (0,1,3),source_mirror=False,source_scale=8192,frame_extent_scale=8192,frame_header_extent=0,frame_extent=0,frame_header_height=0,frame_height=0) for slot in range(12)}
+        world['battle_slots']={str(slot):dict(filled=slot in (0,1,3),source_mirror=False,source_scale=8192) for slot in range(12)}
+        world['battle_frames']={str(slot):dict(frame_extent_scale=8192,frame_header_extent=0,frame_extent=0,frame_header_height=0,frame_height=0) for slot in range(12)}
         if '--live-extents' in sys.argv:
             frame_actions=BattleRulesCompiler.from_disc(disc,15,arena.battle,party=(0,2))['actions']
             for key in ('battle.frames','battle.tick'):actions[key]=frame_actions[key]

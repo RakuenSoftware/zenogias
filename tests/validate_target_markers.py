@@ -22,8 +22,8 @@ def main():
     colors=[min(255,((struct.unpack_from('<h',executable,2048+0x800523f0-load+(phase*64)*4)[0]+4096)>>6)+128) for phase in range(64)]
     package=BattleRulesCompiler.target_markers(colors,(0,3));state=copy.deepcopy(package['initial_world']);state['presentation']=dict(actor_tick=0)
     state['battle']['target_markers'].update(enabled=True,ready=True)
-    state['battle_slots']={'0':dict(filled=True,frame_height=74),'3':dict(filled=True,frame_height=50)}
-    actions=dict(package['actions']);actions['test.height']=dict(effects=[dict(op='set',path=['battle_slots','3','frame_height'],value=100)]);actions['battle.tick']=dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])])
+    state['battle_slots']={'0':dict(filled=True),'3':dict(filled=True)};state['battle_frames']={'0':dict(frame_height=74),'3':dict(frame_height=50)}
+    actions=dict(package['actions']);actions['test.height']=dict(effects=[dict(op='set',path=['battle_frames','3','frame_height'],value=100)]);actions['battle.tick']=dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])])
     cases=[]
     for phase in (*range(1,65),127,255,256,257):
         cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cpu.mem_write(0x6faf0,overlay)

@@ -77,10 +77,11 @@ public partial class TitleLoop
             if (characters.Count == 0) equipmentReady = false;
             foreach (var character in characters)
             {
-                using var actor = actors[character.Key].AsGodotDictionary();
+                using var actorValue = WorldRules.At(world, new GArray { "actors", character.Key }); using var actor = actorValue.AsGodotDictionary();
                 foreach (string key in ActorEquipmentFields) if (!actor.ContainsKey(key)) equipmentReady = false;
             }
         }
+        payload["roster_schema"] = 1;
         if (equipmentReady) payload["equipment_schema"] = 1;
         if (!EventRuntime.JsonValue(payload)) return "Save contains invalid game state.";
         string encoded = Marshalls.VariantToBase64(payload);
@@ -128,6 +129,21 @@ public partial class TitleLoop
             {
                 if (member.VariantType is not (Variant.Type.Int or Variant.Type.Float) || member.AsDouble() != member.AsInt32() || member.AsInt32() is < 0 or > 10 || !members.Add(member.AsInt32()) || world["actors"].AsGodotDictionary().GetValueOrDefault(member.AsInt32().ToString()).VariantType != Variant.Type.Dictionary) return "Save has an invalid party member.";
             }
+            if (!saved.ContainsKey("roster_schema"))
+            {
+                // One-time migration moves legacy records; it does not create
+                // a second character database or a combat copy.
+                string migration = WorldRules.ReconcileRoster(world, new GArray { "roster" }, new GArray { "party" }, new GArray { "actors" }, new GArray { new GArray { "actors" }, new GArray { "character_stats" } }, 3, RosterScalarViews);
+                if (migration != "") return migration;
+            }
+            else if (saved["roster_schema"].VariantType != Variant.Type.Int || saved["roster_schema"].AsInt32() != 1) return "Unsupported roster save format.";
+            if (world.GetValueOrDefault("roster").VariantType != Variant.Type.Dictionary) return "Save has no character rosters.";
+            using var roster = world["roster"].AsGodotDictionary();
+            if (roster.GetValueOrDefault("active").VariantType != Variant.Type.Dictionary || roster.GetValueOrDefault("inactive").VariantType != Variant.Type.Dictionary) return "Save has invalid character rosters.";
+            using var active = roster["active"].AsGodotDictionary(); using var inactive = roster["inactive"].AsGodotDictionary();
+            if (active.Count != members.Count) return "Save active roster disagrees with party membership.";
+            foreach (var owned in active) if (!int.TryParse(owned.Key.AsString(), out int id) || !members.Contains(id) || inactive.ContainsKey(owned.Key) || owned.Value.VariantType != Variant.Type.Dictionary || owned.Value.AsGodotDictionary().ContainsKey("$ref")) return "Save has invalid active ownership.";
+            foreach (var owned in inactive) if (owned.Value.VariantType != Variant.Type.Dictionary || owned.Value.AsGodotDictionary().ContainsKey("$ref")) return "Save has invalid inactive ownership.";
             if (checkpoint.GetValueOrDefault("position").VariantType != Variant.Type.Dictionary || checkpoint.GetValueOrDefault("pending").VariantType != Variant.Type.Bool || !checkpoint["pending"].AsBool()) return "Save has no location.";
             foreach (string axis in new[] { "x", "y", "z" }) if (checkpoint["position"].AsGodotDictionary().GetValueOrDefault(axis).VariantType is not (Variant.Type.Int or Variant.Type.Float)) return "Save has an invalid location.";
             foreach (string key in new[] { "layer", "heading", "camera_sector" }) if (checkpoint.GetValueOrDefault(key).VariantType is not (Variant.Type.Int or Variant.Type.Float)) return "Save has an invalid location.";
@@ -145,10 +161,12 @@ public partial class TitleLoop
             {
                 string character = template.Key.AsString();
                 if (world["actors"].AsGodotDictionary().GetValueOrDefault(character).VariantType != Variant.Type.Dictionary || world["character_stats"].AsGodotDictionary().GetValueOrDefault(character).VariantType != Variant.Type.Dictionary) return "Save has incomplete character records.";
-                using var actor = world["actors"].AsGodotDictionary()[character].AsGodotDictionary(); using var reference = world["character_stats"].AsGodotDictionary()[character].AsGodotDictionary();
+                using var actorValue = WorldRules.At(world, new GArray { "actors", character }); using var actor = actorValue.AsGodotDictionary(); using var reference = world["character_stats"].AsGodotDictionary()[character].AsGodotDictionary();
                 using var templateRecord = template.Value.AsGodotDictionary();
                 if (reference.GetValueOrDefault("$ref").VariantType != Variant.Type.Array) return "Save has an invalid character reference.";
-                using var target = reference["$ref"].AsGodotArray(); if (target.Count != 2 || target[0].AsString() != "actors" || target[1].AsString() != character) return "Save has an invalid character reference.";
+                using var target = reference["$ref"].AsGodotArray(); if (target.Count != 3 || target[0].AsString() != "roster" || target[1].AsString() != (members.Contains(int.Parse(character)) ? "active" : "inactive") || target[2].AsString() != character) return "Save has an invalid character reference.";
+                using var index = world["actors"].AsGodotDictionary()[character].AsGodotDictionary();
+                if (index.Count != 1 || reference.Count != 1 || index.GetValueOrDefault("$ref").VariantType != Variant.Type.Array || !index["$ref"].AsGodotArray().RecursiveEqual(target)) return "Save has a duplicate character record.";
                 foreach (string equipmentKey in ActorEquipmentFields)
                 {
                     // Earlier builds never imported these slots. Upgrade only

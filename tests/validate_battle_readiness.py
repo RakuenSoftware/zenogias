@@ -165,7 +165,7 @@ def main():
         path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=dict(readiness=package['catalog'],reload=reload['catalog'],initialize=reload['catalog']+initialize['catalog'],selection=selection['catalog']),cases=cases)))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
         assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
-    print(f'XENO_BATTLE_READINESS_PASS cases={len(cases)} retail_tick=1 retail_reload=1 retail_selection=1 retail_initialize={int(executable_path is not None)} native_graphs=1')
+    print(f'XENO_BATTLE_READINESS_PASS cases={len(cases)} retail_tick=1 retail_reload=1 retail_selection=1 retail_initialize={int(executable_path is not None)} native_commands=1')
 
 
 if __name__=='__main__':main()

@@ -88,8 +88,21 @@ public partial class ValidateCampaignSaves : Node
                 if (legacyEquipment)
                 {
                     saved.Remove("equipment_schema");
-                    using var actors = saved["world"].AsGodotDictionary()["actors"].AsGodotDictionary();
-                    foreach (var entry in actors) foreach (string key in new[] { "weapon_id", "accessory_0", "accessory_1", "accessory_2" }) if (entry.Key.AsString() != "0" || key != "accessory_0") entry.Value.AsGodotDictionary().Remove(key);
+                    using var savedWorld = saved["world"].AsGodotDictionary();
+                    using var actors = savedWorld["actors"].AsGodotDictionary();
+                    foreach (var entry in actors) foreach (string key in new[] { "weapon_id", "accessory_0", "accessory_1", "accessory_2" }) if (entry.Key.AsString() != "0" || key != "accessory_0") WorldRules.At(savedWorld, new() { "actors", entry.Key }).AsGodotDictionary().Remove(key);
+                    // Exercise an actual pre-roster save as well as missing
+                    // equipment: one legacy registry plus its import views.
+                    using var legacyRecords = new GDictionary(); using var legacyViews = new GDictionary();
+                    using var mounted = new GDictionary(); using var gears = new GDictionary();
+                    foreach (var entry in actors)
+                    {
+                        using var record = WorldRules.At(savedWorld, new() { "actors", entry.Key }).AsGodotDictionary();
+                        legacyRecords[entry.Key] = record; legacyViews[entry.Key] = new GDictionary { ["$ref"] = new GArray { "actors", entry.Key } };
+                        mounted[entry.Key] = record["mounted"]; gears[entry.Key] = record["assigned_gear"];
+                    }
+                    savedWorld["actors"] = legacyRecords; savedWorld["character_stats"] = legacyViews; savedWorld["mounted"] = mounted; savedWorld["assigned_gears"] = gears;
+                    savedWorld.Remove("roster"); saved.Remove("roster_schema");
                     string encoded = Marshalls.VariantToBase64(saved); envelope["payload"] = encoded;
                     envelope["sha256"] = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(encoded)));
                     stored = Json.Stringify(envelope); using var output = FileAccess.Open(savePath, FileAccess.ModeFlags.Write); output.StoreString(stored);
@@ -116,7 +129,7 @@ public partial class ValidateCampaignSaves : Node
             if (!legacyEquipment)
             {
                 using var envelope = Json.ParseString(stored).AsGodotDictionary(); using var invalid = Marshalls.Base64ToVariant(envelope["payload"].AsString()).AsGodotDictionary();
-                invalid["world"].AsGodotDictionary()["actors"].AsGodotDictionary()["0"].AsGodotDictionary().Remove("accessory_0");
+                WorldRules.At(invalid["world"].AsGodotDictionary(), new() { "actors", "0" }).AsGodotDictionary().Remove("accessory_0");
                 string encoded = Marshalls.VariantToBase64(invalid); envelope["payload"] = encoded;
                 envelope["sha256"] = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(encoded)));
                 using (var output = FileAccess.Open(savePath, FileAccess.ModeFlags.Write)) output.StoreString(Json.Stringify(envelope));
@@ -143,7 +156,7 @@ public partial class ValidateCampaignSaves : Node
             AcceptDialog? slots = null; foreach (var child in loop.GetChildren()) if (child is AcceptDialog dialog && dialog.Title == "Continue") slots = dialog;
             if (slots == null || !loop.Paused || !GetTree().Paused) throw new InvalidOperationException("Continue did not open save slots.");
             slots.GetChild<ItemList>(slots.GetChildCount() - 1).EmitSignal(ItemList.SignalName.ItemActivated, 0);
-            foreach (string key in new[] { "actors", "character_stats", "party", "party_frame_mask", "available_party", "gold", "inventory", "inventory_slots", "mounted", "assigned_gears", "random_seed" })
+            foreach (string key in new[] { "roster", "actors", "character_stats", "party", "party_frame_mask", "available_party", "gold", "inventory", "inventory_slots", "mounted", "assigned_gears", "random_seed" })
                 if (!WorldRules.Matches(new() { ["path"] = new GArray { key }, ["value"] = before[key] }, loop.FieldWorld)) throw new InvalidOperationException("Continue changed a saved record before field initialization: " + key);
             for (int tick = 0; tick < 1400; tick++)
             {
@@ -154,9 +167,9 @@ public partial class ValidateCampaignSaves : Node
             }
             if (loop.FieldId != fieldId || !IsInstanceValid(loop.FieldView) || loop.Paused || GetTree().Paused) throw new InvalidOperationException("Continue did not restore the save-point field.");
             var loaded = loop.FieldView!.Field; using var after = loop.State["world"].AsGodotDictionary();
-            foreach (string key in new[] { "actors", "character_stats", "party", "party_frame_mask", "available_party", "gold", "inventory", "inventory_slots", "mounted", "assigned_gears" }) if (!WorldRules.Matches(new() { ["path"] = new GArray { key }, ["value"] = before[key] }, after)) throw new InvalidOperationException("Save/load changed persistent state: " + key + " before=" + Json.Stringify(before[key]) + " after=" + Json.Stringify(after[key]));
+            foreach (string key in new[] { "roster", "actors", "character_stats", "party", "party_frame_mask", "available_party", "gold", "inventory", "inventory_slots", "mounted", "assigned_gears" }) if (!WorldRules.Matches(new() { ["path"] = new GArray { key }, ["value"] = before[key] }, after)) throw new InvalidOperationException("Save/load changed persistent state: " + key + " before=" + Json.Stringify(before[key]) + " after=" + Json.Stringify(after[key]));
             if (after["vars"].AsGodotDictionary()["0"].AsInt32() != progress || after["vars"].AsGodotDictionary()["448"].AsInt32() != 4 || after["checkpoint"].AsGodotDictionary()["pending"].AsBool() || loaded.Actors["1"].Position.DistanceTo(point) > .001f || Math.Abs(Mathf.Wrap(loaded.ActorHeadings.GetValueOrDefault("1") - heading, -Mathf.Pi, Mathf.Pi)) > .001f || Math.Abs(Mathf.Wrap(loaded.OrbitHeading - camera, -Mathf.Pi, Mathf.Pi)) > .001f) throw new InvalidOperationException("Save/load changed story progress, position, heading or camera.");
-            using var character = WorldRules.At(after, new() { "character_stats", "0" }).AsGodotDictionary(); using var actor = after["actors"].AsGodotDictionary()["0"].AsGodotDictionary();
+            using var character = WorldRules.At(after, new() { "character_stats", "0" }).AsGodotDictionary(); using var actor = WorldRules.At(after, new() { "roster", "active", "0" }).AsGodotDictionary();
             if (character["hp"].AsInt32() != actor["hp"].AsInt32()) throw new InvalidOperationException("Loaded party detached from its canonical actor.");
             GD.Print($"XENO_CAMPAIGN_SAVE_PASS field={fieldId} source_save_point=1 menu_resume=1 atomic_slot=1 damaged_rejected=1 title_continue=1 persistent_records=1 pose_camera=1 canonical_party=1 equipped_slots=1 legacy_equipment={(legacyEquipment ? 1 : 0)}");
             loop.Paused = true; GetTree().CurrentScene = null; await scenes.RetireRenderedNode(loop.FieldView); GetTree().Quit();

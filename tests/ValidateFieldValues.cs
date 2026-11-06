@@ -29,7 +29,7 @@ public partial class ValidateFieldValues : Node
                 string identity = test.ContainsKey("catalog_id") ? test["catalog_id"].AsString() + "|" + Json.Stringify(configuration) + "|" + Json.Stringify(actions) : "";
                 if (!runtimes.TryGetValue(identity, out var runtime))
                 {
-                    runtime = new WorldEventRuntime(catalog, actions, configuration: configuration);
+                    runtime = new WorldEventRuntime(catalog, actions, configuration: configuration, combat: new Wol.Engine.Combat.CommandExecutor(new Xeno.Combat.XenogearsCombatRules()));
                     if (identity != "") runtimes[identity] = runtime;
                 }
                 if (runtime.Errors.Count > 0) throw new InvalidOperationException(string.Join("; ", runtime.Errors));
