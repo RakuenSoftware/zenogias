@@ -184,6 +184,8 @@ public partial class ValidateNormalEncounter : Node
             var initialMenuPosition = view.Field.Actors["0"].Position;
             bool selectionCancelChecked = false, selectedWithoutSpendingAp = false;
             string previousTrace = ""; var updateUsec = new System.Collections.Generic.List<long>(); var renderUsec = new System.Collections.Generic.List<long>();
+            if (profile) view.Field.CpuTimings = new();
+            long physicsAllocated = 0, eventAllocated = 0, inputAllocated = 0, presentationAllocated = 0;
             long lastRender = 0, lastUpdate = 0, lastDrawPipelines = (long)RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.PipelineCompilationsDraw); int lastRenderCollections = GC.CollectionCount(0); string renderPhase = "setup";
             Action? frameRecorded = null;
             if (pacingOnly && DisplayServer.GetName() != "headless")
@@ -237,9 +239,9 @@ public partial class ValidateNormalEncounter : Node
                     if (expiration["requested"].AsInt32() == 0 || expiration["completed"].AsInt32() != expiration["requested"].AsInt32() || expiration["target"].AsInt32() != battle["active_slot"].AsInt32()) throw new InvalidOperationException("Turn began before the active character's status expiration completed.");
                 }
                 foreach (var memberHp in initialHp) damaged |= Wol.Engine.Events.WorldRules.At(world, new() { "battle_slots", memberHp.Key.ToString(), "hp" }).AsInt32() < memberHp.Value;
-                if (phase == "enemy" && queue["action"].AsGodotDictionary().GetValueOrDefault("kind", "").AsString() == "attack")
+                if (phase == "enemy" && Wol.Engine.Events.WorldRules.At(world, new() { "battle", "action_queue", "action" }).AsGodotDictionary().GetValueOrDefault("kind", "").AsString() == "attack")
                 {
-                    using var attack = queue["action"].AsGodotDictionary();
+                    using var attack = Wol.Engine.Events.WorldRules.At(world, new() { "battle", "action_queue", "action" }).AsGodotDictionary();
                     if (attack.GetValueOrDefault("damage").VariantType != Variant.Type.Dictionary) throw new InvalidOperationException("Enemy attack has no prepared damage results.");
                     enemyAttacks.Add(queue["requested"].AsInt32());
                 }
@@ -326,7 +328,7 @@ public partial class ValidateNormalEncounter : Node
                         if (!previewSelection) loop.PresentCommands();
                     }
                 }
-                long updateStarted = (long)Time.GetTicksUsec(); loop._PhysicsProcess(1d / 60); lastUpdate = (long)Time.GetTicksUsec() - updateStarted; updateUsec.Add(lastUpdate); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                long updateAllocated = GC.GetAllocatedBytesForCurrentThread(), updateStarted = (long)Time.GetTicksUsec(); loop._PhysicsProcess(1d / 60); physicsAllocated += GC.GetAllocatedBytesForCurrentThread() - updateAllocated; eventAllocated += battleRuntime.TickAllocatedBytes; inputAllocated += loop.TickInputAllocatedBytes; presentationAllocated += loop.TickPresentationAllocatedBytes; lastUpdate = (long)Time.GetTicksUsec() - updateStarted; updateUsec.Add(lastUpdate); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
                 if (tickProfile && (long)Time.GetTicksUsec() - tickStarted > 15000)
                     GD.Print($"XENO_SLOW_COMBAT_TICK tick={ticks} usec={(long)Time.GetTicksUsec() - tickStarted} phase={phase} physics_usec={(long)Time.GetTicksUsec() - updateStarted} gc0={GC.CollectionCount(0) - tickCollections} flows={System.Text.Json.JsonSerializer.Serialize(System.Linq.Enumerable.Take(System.Linq.Enumerable.OrderByDescending(battleRuntime.TransitionCounts!, pair => pair.Value), 6))} predicates={System.Text.Json.JsonSerializer.Serialize(System.Linq.Enumerable.Take(System.Linq.Enumerable.OrderByDescending(battleRuntime.LifecyclePredicateCounts!, pair => pair.Value), 6))} diagnostics={Json.Stringify(battleRuntime.Diagnostics)}");
                 if (!captured && capture != "" && damaged && phase == "resolving" && DisplayServer.GetName() != "headless")
@@ -346,7 +348,7 @@ public partial class ValidateNormalEncounter : Node
             if (profile)
             {
                 updateUsec.Sort();
-                GD.Print($"XENO_COMBAT_UPDATE_PACING realtime={realtime} samples={updateUsec.Count} median_usec={updateUsec[updateUsec.Count / 2]} p95_usec={updateUsec[(int)(updateUsec.Count * .95)]} max_usec={updateUsec[^1]}");
+                GD.Print($"XENO_COMBAT_UPDATE_PACING realtime={realtime} samples={updateUsec.Count} physics_bytes_per_tick={physicsAllocated / updateUsec.Count} event_bytes_per_tick={eventAllocated / updateUsec.Count} adapter_input_bytes_per_tick={inputAllocated / updateUsec.Count} presentation_commands_bytes_per_tick={presentationAllocated / updateUsec.Count} field_bytes_per_tick={(view.Field.CpuTimings?.GetValueOrDefault("allocated_bytes") ?? 0) / updateUsec.Count} median_usec={updateUsec[updateUsec.Count / 2]} p95_usec={updateUsec[(int)(updateUsec.Count * .95)]} max_usec={updateUsec[^1]}");
                 if (renderUsec.Count > 0) { renderUsec.Sort(); GD.Print($"XENO_COMBAT_RENDER_PACING frames={renderUsec.Count} median_usec={renderUsec[renderUsec.Count / 2]} p95_usec={renderUsec[(int)(renderUsec.Count * .95)]} max_usec={renderUsec[^1]} draw_pipelines={lastDrawPipelines}"); }
                 battleProcess.Refresh();
                 GD.Print($"XENO_NORMAL_ENCOUNTER_TIMING ticks={ticks} cpu_ms={(battleProcess.TotalProcessorTime.Ticks - battleCpuStarted) / (double)TimeSpan.TicksPerMillisecond:F3} elapsed_ms={((long)Time.GetTicksUsec() - battleStarted) / 1000d:F3} managed_bytes_per_tick={(GC.GetAllocatedBytesForCurrentThread() - battleAllocated) / Math.Max(1, ticks)} started_utc={battleStartedUtc:O} ended_utc={DateTime.UtcNow:O} diagnostics={Json.Stringify(battleRuntime.Diagnostics)}");

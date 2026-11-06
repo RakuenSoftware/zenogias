@@ -10,18 +10,348 @@ namespace Xeno.Combat;
 /// <summary>Retail Xenogears integer rules; command lifecycle belongs to WoL.</summary>
 public sealed class XenogearsCombatRules : ICombatRules
 {
+    // Native commands declare their mutation boundaries once. The shared
+    // event owner can leave unrelated presentation programs asleep; arithmetic
+    // still resolves synchronously and no before/after world is manufactured.
+    public IReadOnlyDictionary<string, string[][]> WritePaths { get; } = new Dictionary<string, string[][]>
+    {
+        ["xenogears.ai.begin"] = new[] { new[] { "battle_ai" } },
+        ["xenogears.ai.append_action"] = new[] { new[] { "battle_ai", "plan" }, new[] { "battle_ai", "plan_length" } },
+        ["xenogears.ai.choose_target"] = new[] { new[] { "battle_ai", "enemies" }, new[] { "random_seed" } },
+        ["xenogears.ai.count_row"] = new[] { new[] { "battle_ai", "enemies" } },
+        ["xenogears.status.duration"] = new[] { new[] { "battle" }, new[] { "battle_slots" } },
+        ["xenogears.status.expire"] = new[] { new[] { "battle", "status_expiration" }, new[] { "battle_slots" } },
+        ["xenogears.targets.navigate"] = new[] { new[] { "battle", "target_navigation" } },
+        ["xenogears.targets.priority"] = new[] { new[] { "battle", "target_priority" } },
+        ["xenogears.sequence.begin"] = new[] { new[] { "battle", "action_queue" }, new[] { "battle", "player_plan" }, new[] { "battle_ai", "plan" } },
+        ["xenogears.sequence.next"] = new[] { new[] { "battle", "action_queue" } },
+        ["xenogears.sequence.finish"] = new[] { new[] { "battle", "action_queue" } },
+        ["xenogears.plan.calculate"] = new[] { new[] { "battle" }, new[] { "battle_slots" }, new[] { "battle_formations" }, new[] { "random_seed" } },
+        ["xenogears.turn.advance"] = new[] { new[] { "battle" }, new[] { "battle_slots" }, new[] { "battle_ai" } },
+        ["xenogears.readiness.tick"] = new[] { new[] { "battle" }, new[] { "battle_slots" } },
+        ["xenogears.readiness.select"] = new[] { new[] { "battle" } },
+        ["xenogears.readiness.reload"] = new[] { new[] { "battle" }, new[] { "random_seed" } },
+        ["xenogears.readiness.initialize"] = new[] { new[] { "battle" }, new[] { "battle_slots" }, new[] { "random_seed" } },
+        ["xenogears.physical"] = new[] { new[] { "battle" }, new[] { "battle_slots" }, new[] { "random_seed" } },
+        ["xenogears.drain"] = new[] { new[] { "battle" }, new[] { "battle_slots" }, new[] { "random_seed" } },
+        ["xenogears.post_attack"] = new[] { new[] { "battle" }, new[] { "battle_slots" }, new[] { "battle_formations" }, new[] { "random_seed" } },
+        ["xenogears.damage.apply"] = new[] { new[] { "battle" }, new[] { "battle_slots" }, new[] { "battle_formations" } },
+        ["xenogears.results.awards"] = new[] { new[] { "battle", "results" } },
+        ["xenogears.results.notices"] = new[] { new[] { "battle", "results" } },
+        ["xenogears.results.drops"] = new[] { new[] { "battle", "results" }, new[] { "random_seed" } },
+        ["xenogears.results.delivery"] = new[] { new[] { "battle", "results" }, new[] { "gold" }, new[] { "inventory" }, new[] { "inventory_slots" } },
+        ["xenogears.results.finalize"] = new[] { new[] { "battle", "results" }, new[] { "battle_slots" } },
+        ["xenogears.results.levels"] = new[] { new[] { "battle", "results" }, new[] { "actors" }, new[] { "random_seed" } },
+        ["xenogears.results.ap_levels"] = new[] { new[] { "battle", "results" }, new[] { "actors" } },
+        ["xenogears.results.unlocks"] = new[] { new[] { "battle", "results" }, new[] { "battle_slots" } },
+    };
     private readonly GArray[] _slots = new GArray[11];
+    private readonly GArray _queuePath = new() { "battle", "action_queue" };
+    private readonly GArray _sentinelSlotPath = new() { "battle_slots", "11" };
     private static readonly string[][] GrowthStats = { new[] { "max_hp", "attack", "defence", "hit", "evade" }, new[] { "max_ep", "ether", "ether_defence" } };
     private static readonly string[] GrowthTracks = { "physical", "ether" }, GrowthLevels = { "level", "ether_level" };
 
 
     public XenogearsCombatRules()
     {
+        _sentinelSlotPath.MakeReadOnly();
         for (int slot = 0; slot < _slots.Length; slot++) { _slots[slot] = new() { "battle_slots", slot.ToString() }; _slots[slot].MakeReadOnly(); }
     }
 
     public string Execute(string command, GDictionary world, GDictionary arguments, CommandExecutor executor)
     {
+        if (command == "xenogears.ai.begin")
+        {
+            using var ai = world["battle_ai"].AsGodotDictionary();
+            foreach (string name in new[] { "scratch", "plan" })
+                if (ai.TryGetValue(name, out var value)) { using var owned = value; using var record = value.AsGodotDictionary(); record.Clear(); }
+                else ai[name] = new GDictionary();
+            if (!ai.ContainsKey("contexts")) ai["contexts"] = new GDictionary();
+            using var contexts = ai["contexts"].AsGodotDictionary();
+            for (int cursor = 0; cursor < 32; cursor++)
+            {
+                string key = cursor.ToString(); if (!contexts.ContainsKey(key)) contexts[key] = new GDictionary();
+                using var row = contexts[key].AsGodotDictionary(); for (int column = 0; column < 8; column++) row[column.ToString()] = 0;
+            }
+            ai["plan_length"] = 0; return "";
+        }
+        if (command == "xenogears.ai.append_action")
+        {
+            using var ai = world["battle_ai"].AsGodotDictionary(); using var contexts = ai["contexts"].AsGodotDictionary(); using var plan = ai["plan"].AsGodotDictionary();
+            int cursor = arguments["cursor"].AsInt32(); string key = cursor.ToString(), kind = arguments["kind"].AsString(); using var row = contexts[key].AsGodotDictionary();
+            plan[key] = new GDictionary { ["kind"] = kind, ["damage_record"] = row["1"], ["animation"] = unchecked((sbyte)row["2"].AsInt32()), ["name"] = row["3"], ["argument"] = unchecked((short)(row["4"].AsInt32() | row["5"].AsInt32() << 8)), ["target_mask"] = row["6"].AsInt32() | row["7"].AsInt32() << 8, ["delay"] = row["4"] };
+            ai["plan_length"] = kind == "end" ? cursor : cursor + 1; return "";
+        }
+        if (command is "xenogears.ai.choose_target" or "xenogears.ai.count_row")
+        {
+            using var ai = world["battle_ai"].AsGodotDictionary(); using var enemies = ai["enemies"].AsGodotDictionary(); using var variables = enemies[arguments["slot"].AsInt32().ToString()].AsGodotDictionary(); using var words = variables["words"].AsGodotDictionary();
+            if (command == "xenogears.ai.choose_target")
+            {
+                using var actorValue = WorldRules.At(world, _slots[arguments["slot"].AsInt32()]); using var actor = actorValue.AsGodotDictionary();
+                int row = actor["row"].AsInt32(), eligible = 0, tested = 0, selected = 0; string mode = arguments["row_mode"].AsString(); bool mounted = arguments["mounted"].AsBool(), allowProtected = arguments["allow_protected"].AsBool();
+                for (int slot = 0; slot < 3; slot++)
+                {
+                    using var value = WorldRules.At(world, _slots[slot]); using var target = value.AsGodotDictionary();
+                    if (!target["filled"].AsBool() || target["hidden"].AsBool() || (target["status7c"].AsInt32() & 0xc002) != 0 || target["mounted"].AsBool() != mounted || !allowProtected && (target["status84"].AsInt32() & 0x20) != 0) continue;
+                    if (mode == "same" && target["row"].AsInt32() != row || mode == "other" && target["row"].AsInt32() == row) continue;
+                    eligible |= 1 << slot;
+                }
+                uint seed = unchecked((uint)world["random_seed"].AsInt64());
+                for (int draws = 0; ; draws++)
+                {
+                    if (draws >= 4096) return "Enemy target selection exceeds its draw bound.";
+                    seed = unchecked(seed * 1103515245u + 12345u); world["random_seed"] = seed; int bit = 1 << ((int)((seed >> 16) & 255) % 3);
+                    if ((eligible & bit) != 0) { selected = bit; break; }
+                    tested |= bit; if (tested == 7) break;
+                }
+                words[arguments["word"].AsInt32().ToString()] = selected; return "";
+            }
+            int mask = words[arguments["word"].AsInt32().ToString()].AsInt32(), first = 11, count = 0;
+            for (int slot = 0; slot < 11; slot++) if ((mask & (1 << slot)) != 0) { first = slot; break; }
+            using var rowValue = WorldRules.At(world, first == 11 ? _sentinelSlotPath : _slots[first]); using var rowActor = rowValue.AsGodotDictionary(); int selectedRow = rowActor["row"].AsInt32();
+            for (int slot = 3; slot < 11; slot++)
+            {
+                using var value = WorldRules.At(world, _slots[slot]); using var target = value.AsGodotDictionary();
+                if (target["filled"].AsBool() && !target["hidden"].AsBool() && (target["status7c"].AsInt32() & 0xc002) == 0 && (target["status84"].AsInt32() & 0x20) == 0 && target["row"].AsInt32() == selectedRow) count++;
+            }
+            using var bytes = variables["bytes"].AsGodotDictionary(); bytes[arguments["byte"].AsInt32().ToString()] = count; return "";
+        }
+        if (command == "xenogears.status.duration")
+        {
+            int group = arguments["group"].AsInt32(), mask = arguments["mask"].AsInt32();
+            int index = (group, mask) switch { (0,0x2000) => 0, (0,0x1000) => 1, (2,0x1000) => 2, (2,0x800) => 3, (5,0x8000) => 4, (5,0x4000) => 5, (7,0x8000) => 9, (7,0x4000) => 10, (7,0x1000) => 11, (9,0x1000 or 0x2000 or 0x4000 or 0x8000) => 12, (9,0x100 or 0x200 or 0x400 or 0x800) => 13, _ => -1 };
+            if (index >= 0)
+            {
+                using var casterValue = WorldRules.At(world, _slots[arguments["attacker"].AsInt32()]); using var caster = casterValue.AsGodotDictionary();
+                using var recipientValue = WorldRules.At(world, _slots[arguments["target"].AsInt32()]); using var recipient = recipientValue.AsGodotDictionary();
+                int duration = arguments["duration"].AsInt32();
+                if ((caster["status8a"].AsInt32() & 0x2000) != 0) duration = duration * 2 & 255;
+                if (group is 5 or 7 or 9)
+                {
+                    using var modifierValue = WorldRules.At(world, _slots[arguments["modifier_target"].AsInt32()]); using var modifier = modifierValue.AsGodotDictionary();
+                    int tiers = modifier["status88"].AsInt32() | modifier["status8a"].AsInt32();
+                    if ((tiers & 5) != 0) duration = duration * 2 & 255;
+                    if ((tiers & 10) != 0) duration /= 2;
+                    if ((recipient["status32"].AsInt32() & 0x40) != 0) duration = duration * 2 & 255;
+                }
+                if (index == 0) recipient["stop_ticks"] = duration;
+                else { using var timers = recipient["status_timers"].AsGodotDictionary(); timers[(index - 1).ToString()] = duration; }
+            }
+            if (arguments["publish"].AsBool())
+            {
+                using var statePath = arguments["state_path"].AsGodotArray(); using var stateValue = WorldRules.At(world, statePath); using var statusState = stateValue.AsGodotDictionary();
+                statusState["completed"] = statusState["requested"];
+            }
+            return "";
+        }
+        if (command == "xenogears.status.expire")
+        {
+            using var owner = world["battle"].AsGodotDictionary(); using var state = owner["status_expiration"].AsGodotDictionary();
+            using var value = WorldRules.At(world, _slots[arguments["target"].AsInt32()]); using var actor = value.AsGodotDictionary(); using var timers = actor["status_timers"].AsGodotDictionary();
+            int expired = 0;
+            for (int index = 1; index <= 13; index++)
+            {
+                string status = index == 1 ? "status7c" : index <= 3 ? "status80" : index <= 8 ? "status84" : index <= 11 ? "status88" : "status8c";
+                int mask = index switch { 1 or 2 or 7 or 11 => 0x1000, 3 or 8 => 0x800, 4 or 9 => 0x8000, 5 or 10 => 0x4000, 6 => 0x2000, 12 => 0xf000, _ => 0xf00 };
+                string passive = index <= 3 ? "" : index <= 8 ? "status86" : index <= 11 ? "status8a" : "status8e";
+                int active = actor[status].AsInt32(); if ((active & mask) == 0 || passive != "" && (actor[passive].AsInt32() & mask) != 0) continue;
+                string key = (index - 1).ToString(); int remaining = (timers[key].AsInt32() - 1) & 255; timers[key] = remaining;
+                if (remaining != 0) continue;
+                actor[status] = active & (65535 ^ mask); expired |= 1 << (15 - index);
+                if (index == 3) actor["commands_enabled"] = actor["commands_enabled"].AsInt32() & 0xffdf;
+            }
+            state["expired_mask"] = expired; state["completed"] = state["requested"]; return "";
+        }
+        if (command == "xenogears.targets.navigate")
+        {
+            using var targetingOwner = world["battle"].AsGodotDictionary(); using var state = targetingOwner["target_navigation"].AsGodotDictionary();
+            using var positions = world["battle_positions"].AsGodotDictionary();
+            int current = state["current"].AsInt32(), direction = state["direction"].AsInt32(), selected = current, best = 0xffffff;
+            using var origin = positions[current.ToString()].AsGodotDictionary();
+            int ox = unchecked((ushort)(long)Math.Floor(origin["x"].AsDouble() * 64)), oz = unchecked((ushort)(long)Math.Floor(origin["z"].AsDouble() * 64));
+            using var orderValue = state["order"]; using var array = orderValue.VariantType == Variant.Type.Array ? orderValue.AsGodotArray() : null;
+            using var records = orderValue.VariantType == Variant.Type.Dictionary ? orderValue.AsGodotDictionary() : null;
+            for (int index = 0; index < 11; index++)
+            {
+                int candidate = array != null ? array[index].AsInt32() : records![index.ToString()].AsInt32();
+                if (candidate < 0 || candidate == current) continue;
+                using var position = positions[candidate.ToString()].AsGodotDictionary();
+                int dx = unchecked((ushort)(long)Math.Floor(position["x"].AsDouble() * 64)) - ox, dz = unchecked((ushort)(long)Math.Floor(position["z"].AsDouble() * 64)) - oz;
+                int ax = Math.Abs(dx), az = Math.Abs(dz); bool below = az * 1024 < ax * 1023, above = ax * 1024 < az * 1023, zero = dx == 0 && dz == 0;
+                bool sector = direction switch
+                {
+                    0 => zero || dx >= 0 && dz >= 0 && below || dx >= 0 && dz < 0 && !above,
+                    1 => dx >= 0 && dz < 0 && above || dx < 0 && dz < 0 && !below,
+                    2 => dx < 0 && dz >= 0 && !above || dx < 0 && dz < 0 && below,
+                    3 => dx >= 0 && dz >= 0 && !below && !zero || dx < 0 && dz >= 0 && above,
+                    _ => false
+                };
+                if (!sector) continue;
+                int distance = unchecked(dx * dx + dz * dz);
+                if (distance < best) { best = distance; selected = candidate; }
+            }
+            state["selected"] = selected; state["completed"] = state["requested"];
+            return "";
+        }
+        if (command == "xenogears.targets.priority")
+        {
+            using var targetingOwner = world["battle"].AsGodotDictionary(); using var state = targetingOwner["target_priority"].AsGodotDictionary();
+            using var entries = state["entries"].AsGodotDictionary(); using var sameRows = state["same_row"].AsGodotDictionary();
+            using var actorValue = WorldRules.At(world, _slots[arguments["actor"].AsInt32()]); using var actor = actorValue.AsGodotDictionary();
+            int row = actor["row"].AsInt32();
+            using var layout = world["battle_layout"].AsGodotDictionary(); using var accessible = layout["accessible"].AsGodotDictionary();
+            using var targets = arguments["targets"].AsGodotArray();
+            Span<int> order = stackalloc int[12]; Span<int> hp = stackalloc int[12]; Span<bool> same = stackalloc bool[12]; int count = 0;
+            order.Fill(-1);
+            for (int pass = 0; pass < 2; pass++) foreach (var targetValue in targets)
+            {
+                int targetSlot = targetValue.AsInt32(); using var value = WorldRules.At(world, _slots[targetSlot]); using var target = value.AsGodotDictionary();
+                int targetRow = target["row"].AsInt32(); bool matchesRow = targetRow == row;
+                if (matchesRow != (pass == 0) || !target["filled"].AsBool() || target["hidden"].AsBool() || target["hp"].AsInt32() <= 0 || (target["status7c"].AsInt32() & 0xc001) != 0 || row < 0 || row > 3 || targetRow < 0 || targetRow > 3) continue;
+                using var destinations = accessible[row.ToString()].AsGodotDictionary();
+                if (!destinations[targetRow.ToString()].AsBool()) continue;
+                if (count == order.Length) return "Target priority exceeds the retail slot capacity.";
+                order[count] = targetSlot; hp[count] = target["hp"].AsInt32(); same[count++] = matchesRow;
+            }
+            // Retail swaps IDs, while row-priority flags stay in their original
+            // positions. Keep that tie/order behavior exactly.
+            for (int index = 1; index < count; index++)
+                if ((!same[0] || same[index]) && hp[index] < hp[0])
+                { (order[0], order[index]) = (order[index], order[0]); (hp[0], hp[index]) = (hp[index], hp[0]); }
+            for (int index = 0; index < order.Length; index++) { string key = index.ToString(); entries[key] = order[index]; sameRows[key] = index < count && same[index]; }
+            state["count"] = count; state["default"] = order[0]; state["completed"] = state["requested"];
+            return "";
+        }
+        if (command is "xenogears.results.awards" or "xenogears.results.notices" or "xenogears.results.drops" or "xenogears.results.delivery" or "xenogears.results.finalize")
+        {
+            using var resultOwner = world["battle"].AsGodotDictionary(); using var results = resultOwner["results"].AsGodotDictionary();
+            if (command == "xenogears.results.notices")
+            {
+                using var party = arguments["party_slots"].AsGodotArray(); using var display = results["display"].AsGodotDictionary(); using var notices = results["notices"].AsGodotArray();
+                foreach (var entry in party)
+                {
+                    string slot = entry.AsInt32().ToString(); using var actorValue = WorldRules.At(world, _slots[entry.AsInt32()]); using var actor = actorValue.AsGodotDictionary();
+                    if (!actor.GetValueOrDefault("filled", false).AsBool()) continue; using var before = display[slot].AsGodotDictionary();
+                    for (int kind = 0; kind < 2; kind++)
+                    {
+                        string word = "abilities_" + kind; int fresh = actor[word].AsInt32() & ~before[word].AsInt32();
+                        for (int bit = 0; bit < 16; bit++) if ((fresh & (0x8000 >> bit)) != 0) notices.Add(new GDictionary { ["slot"] = entry, ["kind"] = kind, ["ability"] = bit, ["character"] = actor["character"] });
+                    }
+                }
+                results["notice_count"] = notices.Count; results["notices_ready"] = true; return "";
+            }
+            if (command == "xenogears.results.finalize")
+            {
+                using var party = arguments["party_slots"].AsGodotArray(); using var conditions = arguments["conditions"].AsGodotArray();
+                foreach (var entry in party)
+                {
+                    using var actorValue = WorldRules.At(world, _slots[entry.AsInt32()]); using var actor = actorValue.AsGodotDictionary(); if (!actor.GetValueOrDefault("filled", false).AsBool()) continue;
+                    actor["hp"] = Math.Min(actor["hp"].AsInt64(), actor["max_hp"].AsInt64()); actor["ep"] = Math.Min(actor["ep"].AsInt64(), actor["max_ep"].AsInt64());
+                    if ((actor["status7c"].AsInt32() & 0xc000) != 0) actor["hp"] = 1;
+                    if (conditions.Count == 0) continue;
+                    using var entryConditions = resultOwner["entry_conditions"].AsGodotDictionary(); using var original = entryConditions[entry.AsInt32().ToString()].AsGodotDictionary();
+                    foreach (var field in conditions) actor[field] = original[field];
+                }
+                results["finalized"] = true; return "";
+            }
+            if (command == "xenogears.results.drops")
+            {
+                using var party = arguments["party_slots"].AsGodotArray(); using var enemies = arguments["enemy_slots"].AsGodotArray(); using var drops = results["drops"].AsGodotDictionary();
+                bool trader = results["trader_card"].AsBool();
+                foreach (var entry in party) { using var actorValue = WorldRules.At(world, _slots[entry.AsInt32()]); using var actor = actorValue.AsGodotDictionary(); if ((actor["status32"].AsInt32() & 0x800) != 0) trader = true; }
+                results["trader_card"] = trader; uint seed = unchecked((uint)world["random_seed"].AsInt64());
+                foreach (var entry in enemies)
+                {
+                    int slot = entry.AsInt32(); if ((results["enemy_mask"].AsInt32() & (1 << (slot-3))) == 0) continue;
+                    using var actorValue = WorldRules.At(world, _slots[slot]); using var actor = actorValue.AsGodotDictionary(); using var drop = drops[(slot-3).ToString()].AsGodotDictionary();
+                    for (int priority = 0; priority < 2; priority++)
+                    {
+                        seed = unchecked(seed * 1103515245u + 12345u); int fullRoll = (int)((seed >> 16) & 32767), roll = fullRoll % 100;
+                        world["random_seed"] = seed; results["drop_roll"] = roll; results["drop_quotient"] = fullRoll - roll;
+                        string prefix = priority == 0 ? "primary_drop_" : "secondary_drop_";
+                        if (roll >= actor[prefix+"chance"].AsInt32() && !(priority == 0 && trader)) continue;
+                        drop["class"] = actor[prefix+"class"]; drop["item"] = actor[prefix+"item"]; break;
+                    }
+                }
+                results["drops_ready"] = true; return "";
+            }
+            int code = results["result_code"].AsInt32(); bool eligible = (code & 0xc0) == 0 && code != 0x21 && !results["cancelled"].AsBool() && results["exit_mode"].AsInt32() != 3;
+            if (command == "xenogears.results.delivery")
+            {
+                if (eligible)
+                {
+                    if (!results["gold_committed"].AsBool()) { world["gold"] = results["gold_after"]; results["gold_committed"] = true; }
+                    if (!results["silent_result"].AsBool())
+                    {
+                        using var categories = arguments["categories"].AsGodotArray(); using var drops = results["drops"].AsGodotDictionary(); using var rows = results["reward_rows"].AsGodotDictionary(); using var order = results["reward_order"].AsGodotArray();
+                        using var inventory = world["inventory"].AsGodotDictionary(); using var banks = world["inventory_slots"].AsGodotDictionary();
+                        for (int lane = 0; lane < 8; lane++)
+                        {
+                            using var drop = drops[lane.ToString()].AsGodotDictionary(); int item = drop["item"].AsInt32(), categoryIndex = drop["class"].AsInt32();
+                            if (item <= 0 || (uint)categoryIndex >= categories.Count) continue;
+                            int category = categories[categoryIndex].AsInt32(), encoded = category * 256 + item; string key = encoded.ToString();
+                            if (!order.Contains(encoded)) order.Add(encoded); rows[key] = rows.GetValueOrDefault(key, 0).AsInt32() + 1;
+                            int quantity = inventory.GetValueOrDefault(key, 0).AsInt32(); if (quantity >= 99) continue;
+                            using var bank = banks[category.ToString()].AsGodotArray(); int free = -1, found = -1;
+                            for (int index = 0; index < bank.Count; index++) { int identity = bank[index].AsInt32(); if (identity == encoded && found < 0) found = index; if (identity == -1 && free < 0) free = index; }
+                            if (found < 0) { if (free < 0) continue; bank[free] = encoded; }
+                            inventory[key] = quantity + 1;
+                        }
+                    }
+                }
+                results["delivered"] = true; return "";
+            }
+            if (eligible)
+            {
+                using var party = arguments["party_slots"].AsGodotArray(); using var enemies = arguments["enemy_slots"].AsGodotArray(); using var gains = results["gains"].AsGodotDictionary();
+                uint exp = unchecked((uint)results["exp"].AsInt64()), gold = unchecked((uint)results["gold"].AsInt64()); int mask = results["enemy_mask"].AsInt32();
+                foreach (var entry in enemies)
+                {
+                    int slot = entry.AsInt32(); using var actorValue = WorldRules.At(world, _slots[slot]); using var actor = actorValue.AsGodotDictionary();
+                    if (!actor.GetValueOrDefault("filled", false).AsBool() || actor["reward_excluded"].AsBool() || actor["reward_visual_excluded"].AsBool() || (actor["status7c"].AsInt32() & 0x8000) == 0) continue;
+                    exp = unchecked(exp + (uint)actor["exp_reward"].AsInt64()); gold = unchecked(gold + (uint)actor["gold_reward"].AsInt64()); mask |= 1 << (slot-3);
+                }
+                results["exp"] = exp; results["gold"] = gold; results["enemy_mask"] = mask; results["gold_after"] = Math.Min(9999999u, unchecked((uint)world["gold"].AsInt64() + gold));
+                int adjustment = unchecked((int)(exp / 4) * results["quarter_step"].AsInt32()); uint adjusted = unchecked(exp - (uint)adjustment); int survivors = results["survivors"].AsInt32();
+                foreach (var entry in party) { using var actorValue = WorldRules.At(world, _slots[entry.AsInt32()]); using var actor = actorValue.AsGodotDictionary(); if (actor.GetValueOrDefault("filled", false).AsBool() && (actor["status7c"].AsInt32() & 0xc000) == 0) survivors++; }
+                results["adjustment"] = adjustment; results["adjusted_exp"] = adjusted; results["survivors"] = survivors;
+                if (survivors > 0)
+                {
+                    uint share = adjusted / (uint)survivors, bench = adjusted / 3 * 3 / 4; results["active_share"] = share; results["bench_share"] = bench;
+                    for (int character = 0; character < 11; character++)
+                    {
+                        int active = -1; foreach (var entry in party) { using var actorValue = WorldRules.At(world, _slots[entry.AsInt32()]); using var actor = actorValue.AsGodotDictionary(); if (actor.GetValueOrDefault("filled", false).AsBool() && actor["character"].AsInt32() == character) { active = entry.AsInt32(); break; } }
+                        using var gain = gains[character.ToString()].AsGodotDictionary();
+                        if (active < 0) { gain["eligible"] = true; gain["physical"] = bench; gain["ether"] = bench; continue; }
+                        using var value = WorldRules.At(world, _slots[active]); using var member = value.AsGodotDictionary(); if ((member["status7c"].AsInt32() & 0xc000) != 0) continue;
+                        gain["eligible"] = true; uint physicalWeight = Math.Max(1u, unchecked((uint)member["physical_exp_weight"].AsInt64())), etherWeight = Math.Max(1u, unchecked((uint)member["ether_exp_weight"].AsInt64()));
+                        uint physical = unchecked(share * physicalWeight) / (physicalWeight + etherWeight), ether = unchecked(share * etherWeight) / (physicalWeight + etherWeight);
+                        if (results["standard_progression"].AsBool()) physical = ether = share;
+                        physical = Math.Max(1u, physical); ether = Math.Max(1u, ether);
+                        int status = member["status32"].AsInt32(); if ((status & 0x2000) != 0) { physical = unchecked(physical + physical / 2); ether = unchecked(ether + ether / 2); }
+                        if ((status & 0x1000) != 0) ether = unchecked(ether + ether / 2);
+                        gain["physical"] = physical; gain["ether"] = ether;
+                    }
+                }
+            }
+            results["ready"] = true; return "";
+        }
+        if (command is "xenogears.sequence.begin" or "xenogears.sequence.next" or "xenogears.sequence.finish")
+        {
+            using var sequenceBattle = world["battle"].AsGodotDictionary(); using var queue = sequenceBattle["action_queue"].AsGodotDictionary();
+            if (command == "xenogears.sequence.finish") { queue["sequence_completed"] = queue["running"]; queue["name_next"] = 1; return ""; }
+            if (command == "xenogears.sequence.begin")
+            {
+                int actor = arguments["actor"].AsInt32();
+                using var producer = actor < 3 ? sequenceBattle["player_plan"].AsGodotDictionary() : world["battle_ai"].AsGodotDictionary();
+                string error = executor.BeginSequence(world, _queuePath, producer, actor < 3 ? "actions" : "plan", producer[actor < 3 ? "length" : "plan_length"].AsInt32());
+                if (error != "") return error;
+                queue["running"] = queue["sequence_requested"]; queue["actor"] = actor.ToString(); queue["program"] = queue["expected_program"];
+                queue["plan_requested"] = queue["plan_requested"].AsInt64() + 1; return "";
+            }
+            string advance = executor.AdvanceSequence(world, _queuePath); if (advance != "") return advance;
+            return "";
+        }
         if (command == "xenogears.plan.calculate")
         {
             using var planBattle = world["battle"].AsGodotDictionary(); using var queue = planBattle["action_queue"].AsGodotDictionary();
@@ -99,7 +429,6 @@ public sealed class XenogearsCombatRules : ICombatRules
         {
             using var turnBattle = world["battle"].AsGodotDictionary(); using var cycle = turnBattle["cycle"].AsGodotDictionary();
             using var party = cycle["party_slots"].AsGodotArray(); using var enemies = cycle["enemy_slots"].AsGodotArray(); using var reactions = cycle["end_turn_slots"].AsGodotArray();
-            using var queue = turnBattle["action_queue"].AsGodotDictionary(); using var ai = world["battle_ai"].AsGodotDictionary();
             for (int transitions = 0; transitions < 128; transitions++)
             {
                 string stage = cycle["stage"].AsString(); int slot = cycle["turn_slot"].AsInt32();
@@ -159,6 +488,7 @@ public sealed class XenogearsCombatRules : ICombatRules
                     }
                     else
                     {
+                        using var ai = world["battle_ai"].AsGodotDictionary(); using var queue = turnBattle["action_queue"].AsGodotDictionary();
                         ai["ready_slot"] = -1; ai["turn_slot"] = slot; queue["expected_actor"] = slot.ToString(); queue["expected_program"] = "turn";
                         queue["sequence_requested"] = queue["sequence_requested"].AsInt64() + 1;
                     }
@@ -168,6 +498,7 @@ public sealed class XenogearsCombatRules : ICombatRules
                 {
                     if (slot >= 3)
                     {
+                        using var queue = turnBattle["action_queue"].AsGodotDictionary();
                         if (queue["sequence_completed"].AsInt64() != queue["sequence_requested"].AsInt64()) return "";
                         cycle["turn_completed"] = cycle["turn_requested"]; cycle["stage"] = "finish"; continue;
                     }
@@ -177,6 +508,7 @@ public sealed class XenogearsCombatRules : ICombatRules
                 }
                 if (stage == "post_wait")
                 {
+                    using var queue = turnBattle["action_queue"].AsGodotDictionary();
                     if (queue["sequence_completed"].AsInt64() != queue["sequence_requested"].AsInt64()) return "";
                     cycle["stage"] = "post"; continue;
                 }
@@ -187,6 +519,7 @@ public sealed class XenogearsCombatRules : ICombatRules
                     int enemy = reactions[index].AsInt32(); cycle["post_index"] = index + 1;
                     using var value = WorldRules.At(world, _slots[enemy]); using var target = value.AsGodotDictionary();
                     if ((turnBattle["player_hit_mask"].AsInt32() & (1 << enemy)) == 0 || !target["filled"].AsBool() || target["hp"].AsInt32() <= 0 && (target["status34"].AsInt32() & 0x800) == 0) continue;
+                    using var ai = world["battle_ai"].AsGodotDictionary(); using var queue = turnBattle["action_queue"].AsGodotDictionary();
                     turnBattle["phase"] = "player_end"; ai["ready_slot"] = -1; ai["ready_program"] = ""; ai["end_turn_slot"] = enemy;
                     queue["expected_actor"] = enemy.ToString(); queue["expected_program"] = "end_turn"; queue["sequence_requested"] = queue["sequence_requested"].AsInt64() + 1;
                     cycle["stage"] = "post_wait"; return "";

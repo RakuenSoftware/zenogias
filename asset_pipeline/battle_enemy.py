@@ -95,9 +95,8 @@ class BattleEnemyCompiler:
                     # Lower committed source contexts to semantic action records
                     # during conversion. The host consumes named fields; it
                     # never needs to dispatch source context byte offsets.
-                    plan=['battle_ai','plan',str(cursor)];source=self.contexts+[str(cursor)]
                     kind={0:'end',1:'attack',2:'approach',4:'animation',7:'copy_enemy',12:'show_name',14:'delay',15:'camera',16:'hide_name'}.get(b,f'untranslated.{b}')
-                    effects += [set_(plan,dict(kind=kind)),copy(plan+['damage_record'],source+['1']),dict(op='copy',path=plan+['animation'],value_path=source+['2'],rounding='floor',bits=8,signed=True),copy(plan+['name'],source+['3']),copy(plan+['argument'],source+['5']),math(plan+['argument'],'mul',256),dict(op='math',path=plan+['argument'],operator='add',value_path=source+['4'],bits=16,signed=True),copy(plan+['target_mask'],source+['7']),math(plan+['target_mask'],'mul',256),math(plan+['target_mask'],'add',value_path=source+['6'],bits=16),copy(plan+['delay'],source+['4']),set_(['battle_ai','plan_length'],cursor if b==0 else cursor+1)]
+                    effects.append(dict(op='combat',path=['battle_ai'],command='xenogears.ai.append_action',arguments=dict(cursor=cursor,kind=kind)))
             elif op == 4:
                 effects.append(set_(self.variable('bytes',a),b))
             elif op == 0x0c:
@@ -137,48 +136,13 @@ class BattleEnemyCompiler:
             elif op == 0x64:
                 effects.append(set_(self.variable('words',a),1<<self.slot))
             elif op in (0x40,0x41,0x43,0x4a):
-                # Native graph retries retain each RNG draw, including draws
-                # of slots already tested. Selection is not a shuffled list.
-                output=self.variable('words',a)
-                tested=self.scratch+['tested']; picked=self.scratch+['picked']
-                draw=name+'.draw'; choose=name+'.choose'; done=key(target,cursor)
-                self.nodes[name]=dict(transitions=[dict(automatic=True,effects=[set_(output,0),set_(tested,0)],to=draw)])
-                self.nodes[draw]=dict(transitions=[dict(automatic=True,effects=[dict(op='random',path=picked,maximum=32767,seed_path=['random_seed']),math(picked,'bit_and',255)]+remainder(picked,3),to=choose)])
-                choices=[]
-                for candidate in range(3):
-                    actor=['battle_slots',str(candidate)]
-                    predicate=[dict(path=picked,value=candidate),dict(path=actor+['filled'],value=True),dict(path=actor+['hidden'],value=False),{'not':dict(path=actor+['status7c'],op='mask',value=0xc002)},dict(path=actor+['mounted'],value=op==0x4a)]
-                    if b==0: predicate.append({'not':dict(path=actor+['status84'],op='mask',value=0x20)})
-                    if op in (0x41,0x43): predicate.append(dict(path=actor+['row'],op='eq' if op==0x41 else 'ne',value_path=['battle_slots',str(self.slot),'row']))
-                    choices.append(dict(automatic=True,when={'all':predicate},effects=[set_(output,1<<candidate)],to=done))
-                    # Marking an already tested invalid candidate again is
-                    # harmless; the draw has still advanced the original RNG.
-                for candidate in range(3):
-                    mark=name+f'.tested.{candidate}'
-                    choices.append(dict(automatic=True,when=dict(path=picked,value=candidate),effects=[math(tested,'bit_or',1<<candidate)],to=mark))
-                    self.nodes[mark]=dict(transitions=[dict(automatic=True,when=dict(path=tested,value=7),to=done),dict(automatic=True,to=draw)])
-                self.nodes[choose]=dict(transitions=choices); pending.append((target,cursor)); continue
+                self.variable('words',a)
+                # Selection resolves synchronously, including every repeated
+                # retail RNG draw. The installed format names the target policy.
+                effects.append(dict(op='combat',path=self.base,command='xenogears.ai.choose_target',arguments=dict(slot=self.slot,word=a,mounted=op==0x4a,row_mode='same' if op==0x41 else 'other' if op==0x43 else 'any',allow_protected=b!=0)))
             elif op == 0x50:
-                # A zero target mask indexes slot 11 in the original code.
-                # Require that sentinel row in the battle state as well.
-                mask=self.variable('words',b); row=self.scratch+['row']; bit=self.scratch+['bit']
-                select=name+'.row'; count=name+'.count'
-                effects.append(copy(row,['battle_slots','11','row']))
-                self.nodes[name]=dict(transitions=[dict(automatic=True,effects=effects,to=select)])
-                for candidate in range(11):
-                    test=select+f'.{candidate}'
-                    following=select+f'.{candidate+1}' if candidate<10 else count
-                    self.nodes[test]=dict(transitions=[dict(automatic=True,effects=[copy(bit,mask),math(bit,'bit_and',1<<candidate)],to=test+'.check')])
-                    self.nodes[test+'.check']=dict(transitions=[dict(automatic=True,when=dict(path=bit,op='ne',value=0),effects=[copy(row,['battle_slots',str(candidate),'row'])],to=count),dict(automatic=True,to=following)])
-                self.nodes[select]=dict(transitions=[dict(automatic=True,to=select+'.0')])
-                output=self.variable('bytes',a)
-                self.nodes[count]=dict(transitions=[dict(automatic=True,effects=[set_(output,0)],to=count+'.3')])
-                for candidate in range(3,11):
-                    actor=['battle_slots',str(candidate)]
-                    destination=count+f'.{candidate+1}' if candidate<10 else key(target,cursor)
-                    predicate={'all':[dict(path=actor+['filled'],value=True),dict(path=actor+['hidden'],value=False),{'not':dict(path=actor+['status7c'],op='mask',value=0xc002)},{'not':dict(path=actor+['status84'],op='mask',value=0x20)},dict(path=actor+['row'],value_path=row)]}
-                    self.nodes[count+f'.{candidate}']=dict(transitions=[dict(automatic=True,when=predicate,effects=[dict(op='add',path=output,value=1)],to=destination),dict(automatic=True,to=destination)])
-                pending.append((target,cursor));continue
+                self.variable('bytes',a);self.variable('words',b)
+                effects.append(dict(op='combat',path=self.base,command='xenogears.ai.count_row',arguments=dict(slot=self.slot,byte=a,word=b)))
             elif op in (0x80,0x9a):
                 pass
             elif op in (0x81,0x82,0x83,0x85,0x8f,0x90):
@@ -195,7 +159,29 @@ class BattleEnemyCompiler:
                 while ((self.instruction(skipped)[0]+128)&255)>111: skipped+=4
                 transitions.append(edge((skipped,cursor)))
             self.nodes[name]=dict(transitions=transitions)
-        clear=[set_(self.scratch,{}),set_(self.contexts,{str(i):{str(j):0 for j in range(8)} for i in range(32)}),set_(['battle_ai','plan'],{}),set_(['battle_ai','plan_length'],0)]
+        clear=[dict(op='combat',path=['battle_ai'],command='xenogears.ai.begin',arguments={})]
         self.nodes['start']=dict(transitions=[dict(automatic=True,effects=clear,to=key(self.entry,0))])
+        # A source decision runs synchronously. Straight-line assignments
+        # form one ordered mutation batch; only actual clauses retain branches.
+        # Never merge an entry reached by another branch or a cycle.
+        incoming={key:set() for key in self.nodes}
+        for origin,node in self.nodes.items():
+            for edge in node['transitions']:
+                if edge.get('to') in incoming:incoming[edge['to']].add(origin)
+        for origin in list(self.nodes):
+            if origin not in self.nodes:continue
+            while len(self.nodes[origin]['transitions'])==1:
+                edge=self.nodes[origin]['transitions'][0];following=edge.get('to')
+                if not edge.get('automatic') or edge.get('when') or following==origin or following not in self.nodes or incoming[following]!={origin}:break
+                successor=self.nodes[following]['transitions']
+                if len(successor)!=1 or not successor[0].get('automatic') or successor[0].get('when'):break
+                successor=successor[0]
+                if any(operation['op']=='combat' for operation in edge.get('effects',[])+successor.get('effects',[])):break
+                edge.setdefault('effects',[]).extend(successor.get('effects',[]))
+                edge.pop('to',None)
+                if 'to' in successor:
+                    edge['to']=successor['to'];incoming[successor['to']].discard(following);incoming[successor['to']].add(origin)
+                else:edge['end']=successor['end']
+                del self.nodes[following]
         return dict(id=f'battle.enemy.{self.slot}'+({2:'.reaction',3:'.end_turn'}.get(self.program,'')),auto_start=True,entry='start',nodes=self.nodes,journal_transitions=False,
                     source=dict(format='enemy-decision',sha256=hashlib.sha256(self.source).hexdigest(),entry=self.entry,limit=self.limit,slot=self.slot,program=self.program,attack_ids=sorted(self.attack_ids),animation_ids=sorted(self.animation_ids),context_types=sorted(self.context_types),semantic_plan=True))

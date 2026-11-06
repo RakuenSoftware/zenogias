@@ -25,13 +25,13 @@ public partial class ValidateSpriteClock : Node
             if (program.TryGetValue("drawing_clips", out var drawingClips))
                 foreach (var bank in drawingClips.AsGodotDictionary().Values) foreach (var clip in bank.AsGodotDictionary())
                 {
-                    if (!clip.Key.AsString().StartsWith("fade.")) continue;
+                    if (!clip.Key.AsString().StartsWith("fade.") && !clip.Key.AsString().StartsWith("drawing.")) continue;
                     for (int direction = 0; direction < 5; direction++)
                     {
                         using var drawing = (clip.Value.VariantType == Variant.Type.Array ? clip.Value.AsGodotArray()[direction].AsGodotDictionary() : clip.Value.AsGodotDictionary()).Duplicate();
                         string name = clip.Key.AsString() + "." + direction;
                         definition["events"].AsGodotDictionary()[name] = drawing["events"]; drawing.Remove("events");
-                        definition["animations"].AsGodotDictionary()[name] = new GArray { drawing }; definition["loops"].AsGodotDictionary()[name] = false;
+                        definition["animations"].AsGodotDictionary()[name] = drawing.ContainsKey("sequence") ? drawing["sequence"] : new GArray { drawing }; definition["loops"].AsGodotDictionary()[name] = false;
                     }
                 }
             foreach (string actor in field.Actors.Keys) if (field.SetCharacter(actor, definition, new() { ["0"] = texture }) != Error.Ok) throw new InvalidOperationException("Synthetic sprite binding failed.");
@@ -75,6 +75,7 @@ public partial class ValidateSpriteClock : Node
                     {
                         var position = sample["position"].AsGodotArray(); if (!field.Actors["1000"].Position.IsEqualApprox(new Vector3(position[0].AsSingle(), position[1].AsSingle(), position[2].AsSingle()))) throw new InvalidOperationException("Sprite offset diverged at tick" + tick);
                     }
+                    if (sample.ContainsKey("heading") && Math.Abs(Mathf.AngleDifference(field.ActorHeadings.GetValueOrDefault("1000"), sample["heading"].AsSingle())) > .00001f) throw new InvalidOperationException("Sprite heading diverged at tick" + tick);
                     if (sample.ContainsKey("angle"))
                     {
                         var material = (ShaderMaterial)field.Actors["1000"].GetNode<AnimatedSprite3D>("Sprite").MaterialOverride;

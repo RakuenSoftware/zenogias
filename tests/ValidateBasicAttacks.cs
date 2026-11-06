@@ -197,7 +197,7 @@ public partial class ValidateBasicAttacks : Node
                     if (routePoints.Count > 0 && !commit)
                     {
                         using var battle = world["battle"].AsGodotDictionary(); using var queue = battle["action_queue"].AsGodotDictionary(); string pose = test["attack_pose"].AsString(); int serial = queue["requested"].AsInt32();
-                        if (queue["action"].AsGodotDictionary()["kind"].AsString() == "attack" && !capturedAttacks.Contains(serial) && view.Field.Actors[pose].Visible)
+                        if (Wol.Engine.Events.WorldRules.At(loop.State["world"].AsGodotDictionary(), new() { "battle", "action_queue", "action" }).AsGodotDictionary()["kind"].AsString() == "attack" && !capturedAttacks.Contains(serial) && view.Field.Actors[pose].Visible)
                         {
                             using var goal = battle["movement_goal"].AsGodotDictionary();
                             if (!view.Field.ActorMotion.TryGetValue(pose, out var motion) || !motion.ContainsKey("destination") || !motion["destination"].AsVector3().IsEqualApprox(new(goal["x"].AsSingle(), goal["y"].AsSingle(), goal["z"].AsSingle()))) throw new InvalidOperationException("Attack reset its prepared original destination.");

@@ -353,19 +353,22 @@ class BattleEffectCompiler:
                 stack_maximum[stack_pointer]=data[pc]
                 stack.append((stack_pointer,data[pc]));pc+=1
                 color_pc=pc+2 if pc+2<len(data) and data[pc]==0xa8 else pc
-                if color_pc+8<=len(data) and data[color_pc]==0xf2 and 0x30<=data[color_pc+4]<0x40 and data[color_pc+5]==0xe4 and color_pc+5+struct.unpack_from('<h',data,color_pc+6)[0]==pc:
+                turn_after=color_pc+5<len(data) and data[color_pc+4]==0xa8
+                wait_pc=color_pc+(6 if turn_after else 4)
+                if not (color_pc!=pc and turn_after) and wait_pc+4<=len(data) and data[color_pc]==0xf2 and 0x30<=data[wait_pc]<0x40 and data[wait_pc+1]==0xe4 and wait_pc+1+struct.unpack_from('<h',data,wait_pc+2)[0]==pc:
                     # The counted body changes only drawing tint (and an
                     # optional fixed heading). Its source steps belong on the
                     # shared animation clock, including random initial colours.
-                    count=data[pc-1]+1;hold=(data[color_pc+4]&15)+1
+                    count=data[pc-1]+1;hold=(data[wait_pc]&15)+1
                     delta=[value-256 if value&128 else value for value in data[color_pc+1:color_pc+4]]
-                    angle=struct.unpack_from('<b',data,pc+1)[0]*math.tau/256 if color_pc!=pc else None
+                    angle=struct.unpack_from('<b',data,pc+1 if color_pc!=pc else color_pc+5)[0]*math.tau/256 if color_pc!=pc or turn_after else None
                     samples=[dict(sample,ticks=count*hold) for sample in frame_views] if frame_views is not None else [dict(frame=0 if mode==9 else frame,ticks=count*hold,flip_x=frame_flip_x,flip_y=frame_flip_y)]
                     events=[];denominator=255 if mode==9 else 128
                     for index in range(count):
                         tick=index*hold
-                        if angle is not None:events.append(dict(tick=tick,type='command',command=dict(type='actor.turn',args=dict(radians=angle))))
+                        if angle is not None and not turn_after:events.append(dict(tick=tick,type='command',command=dict(type='actor.turn',args=dict(radians=angle))))
                         events.append(dict(tick=tick,type='command',command=dict(type='sprite.style',args=dict(color_delta=[value/denominator for value in delta],color_bounds=[0,255/denominator]))))
+                        if turn_after:events.append(dict(tick=tick,type='command',command=dict(type='actor.turn',args=dict(radians=angle))))
                         if mode==9:events.append(dict(tick=tick,type='command',command=dict(type='actor.visible',args=dict(visible=frame==0))))
                     for sample in samples:
                         self.sprites[sprite_bank].frame(sample['frame']);sample['events']=events
@@ -382,7 +385,7 @@ class BattleEffectCompiler:
                         effects.extend(dict(op='copy',path=own+['display_color',str(index)],value_path=path,scale=1/denominator) for index,path in enumerate(paths))
                         emit(effects=effects)
                     else:state['color']=[max(0,min(255,value+change*count)) for value,change in zip(state['color'],delta)]
-                    stack.pop();stack_pointer+=1;pc=color_pc+8
+                    stack.pop();stack_pointer+=1;pc=wait_pc+4
                     continue
             elif op in (0xe1,0xe2):
                 if op==0xe2:
@@ -766,6 +769,106 @@ class BattleEffectCompiler:
             else:raise ValueError(f'Untranslated battle effect opcode {op:02x} at {start:#x}.')
         else:raise ValueError('Unbounded battle effect program.')
         nodes[str(step)]=dict(transitions=[dict(automatic=True,end='complete')])
+        if parent is not None and mode!=9 and approach is None:
+            # Literal drawing runs are character animations, not per-frame
+            # event controllers. Random setup, child spawns and variable waits
+            # remain at their original source boundaries outside the clip.
+            incoming={}
+            for name,node in nodes.items():
+                for transition in node['transitions']:
+                    if 'to' in transition:incoming.setdefault(transition['to'],set()).add(name)
+            for first in list(nodes):
+                if first not in nodes or first.endswith('.waiting'):continue
+                key=first;consumed=[];clock=0;drawings=None;frames=[[] for _ in range(5)];markers=[];deferred=[];frame_commands=0;terminal=None;destination=None;views=8
+                while key in nodes and key not in consumed:
+                    edge_list=nodes[key]['transitions']
+                    if len(edge_list)!=1:break
+                    edge=edge_list[0]
+                    if not edge.get('automatic') or edge.get('when'):break
+                    commands=edge.get('commands',[]);effects=edge.get('effects',[])
+                    if effects:
+                        # Private RGB bookkeeping can retire at the end of a
+                        # finite drawing run. Tint itself advances on the native
+                        # clip, including randomized initial colour and saturation.
+                        denominator=128
+                        copies=[dict(op='copy',path=own+['display_color',str(index)],value_path=own+['color_bytes',str(index)],scale=1/denominator) for index in range(3)]
+                        if effects[-3:]!=copies or len(commands)!=1:break
+                        command=commands[0]
+                        sources={name:own+['display_color',str(index)] for index,name in enumerate(('red','green','blue'))}
+                        if command.get('type')!='sprite.style' or command.get('args_from')!=sources or command.get('await') or set(command.get('args',{}))-{'actor','opacity'}:break
+                        updates=effects[:-3];channels={};operation=None
+                        for update in updates:
+                            path=update.get('path',[])
+                            if path[:-1]!=own+['color_bytes'] or path[-1] not in ('0','1','2') or path[-1] in channels or not isinstance(update.get('value'),int):operation=None;break
+                            kind=update['op']
+                            if kind=='math' and update==dict(op='math',path=path,operator='add',value=update['value'],minimum=0,maximum=255,bits=8,signed=False):kind='delta'
+                            elif kind!='set' or set(update)!={'op','path','value'}:operation=None;break
+                            if operation is not None and operation!=kind:operation=None;break
+                            operation=kind;channels[path[-1]]=update['value']
+                        if operation=='set' and len(channels)==3:
+                            style=dict(color=[channels[str(index)]/denominator for index in range(3)]+[command['args'].get('opacity',1)])
+                        elif operation=='delta' or not updates:
+                            style=dict(color_delta=[channels.get(str(index),0)/denominator for index in range(3)],color_bounds=[0,255/denominator],opacity=command['args'].get('opacity',1))
+                        else:break
+                        commands=[dict(type='sprite.style',args=dict(actor=actor,**style))]
+                    waits=[];accepted=True;next_drawings=drawings;next_markers=[];changes=0
+                    for command in commands:
+                        kind=command['type'];args=command.get('args',{})
+                        if kind=='wait' and command.get('await') and not command.get('args_from') and isinstance(args.get('ticks'),int):waits.append(command);continue
+                        if command.get('await') or command.get('args_from') or args.get('actor',actor)!=actor:accepted=False;break
+                        if kind=='actor.animation':
+                            name=args.get('name','')
+                            if not name.startswith('frame.'):accepted=False;break
+                            style=self.frame_styles.get(sprite_bank,{}).get(name)
+                            if style is None:
+                                if not name[6:].isdigit():accepted=False;break
+                                style=dict(frame=int(name[6:]),ticks=1)
+                            next_drawings=[dict(style[direction] if isinstance(style,list) else style) for direction in range(5)]
+                            if any('events' in drawing or 'sequence' in drawing for drawing in next_drawings):accepted=False;break
+                            views=self.frame_view_counts.get(sprite_bank,{}).get(name,views);changes+=1
+                        elif kind in ('sprite.style','actor.turn','actor.offset','actor.visible'):
+                            cue=deepcopy(command);cue['args'].pop('actor',None);next_markers.append(dict(tick=clock,type='command',command=cue))
+                        else:accepted=False;break
+                    if not accepted or len(waits)>1:break
+                    after=edge.get('to');receipt=None;hold=0
+                    if waits:
+                        if next_drawings is None or after not in nodes:break
+                        reply=nodes[after]['transitions']
+                        if len(reply)!=1 or reply[0].get('action')!='event.complete' or reply[0].get('effects'):break
+                        receipt=after;after=reply[0].get('to');hold=waits[0]['args']['ticks']
+                        if hold<1:break
+                    consumed.append(key)
+                    if receipt is not None:consumed.append(receipt)
+                    drawings=next_drawings;markers.extend(next_markers);deferred.extend(deepcopy(effects));frame_commands+=changes
+                    if hold:
+                        for direction in range(5):frames[direction].append(dict(drawings[direction],ticks=hold))
+                        clock+=hold
+                    if 'end' in edge:terminal=edge['end'];destination=None;break
+                    destination=after
+                    if after is None or incoming.get(after,set())-set(consumed):break
+                    key=after
+                if clock<2 or frame_commands<2 or any(not sequence for sequence in frames):continue
+                # Without a timed final hold, leave the immediate trailing
+                # commands outside the clip rather than delaying their output.
+                if markers and markers[-1]['tick']>clock:continue
+                payload=dict(sequence=frames,events=markers,view_count=views)
+                clip='drawing.'+hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(',',':')).encode()).hexdigest()[:20]
+                self.frame_styles.setdefault(sprite_bank,{})[clip]=[dict(sequence=sequence,events=markers) for sequence in frames]
+                self.frame_view_counts.setdefault(sprite_bank,{})[clip]=views
+                waiting=first+'.drawing_wait'
+                for old in consumed:
+                    if old!=first:del nodes[old]
+                nodes[first]=dict(transitions=[dict(automatic=True,commands=[dict(type='actor.animation',args=dict(actor=actor,name=clip)),dict(type='wait',args=dict(ticks=clock),**{'await':True})],to=waiting)])
+                completion=dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identifier]))
+                if terminal is not None or deferred:
+                    ending=first+'.drawing_end';ending_edge=dict(automatic=True,effects=deferred)
+                    if terminal is not None:ending_edge['end']=terminal
+                    else:ending_edge['to']=destination
+                    nodes[ending]=dict(transitions=[ending_edge]);completion['to']=ending
+                else:completion['to']=destination
+                nodes[waiting]=dict(transitions=[completion])
+                reset=dict(type='actor.animation',args=dict(actor=actor,name='idle'))
+                if reset not in flow['end_commands']:flow['end_commands'].append(reset)
         if approach is not None:
             self.dynamic_controllers.add(identifier)
             self.world[identifier].update(approach_watch=0,approach_interrupt=0,approach_tick=0)
@@ -1058,19 +1161,16 @@ class BattleEffectCompiler:
         self.world=retain(self.world,('battle_effects',))
         if self.actor_pool is not None:
             # Idle controllers only need their request/completion envelope and
-            # spawn bindings. Allocate their scratch data at entry and retire
-            # it at completion, rather than copying every dormant attack's
-            # locals/colors/deadlines into every transactional source tick.
+            # spawn bindings. Initialize scratch fields on entry, then erase
+            # them in place on retirement; request counters and bindings keep
+            # their authoritative dictionary throughout pool reuse.
             for flow in catalog:
                 identifier=flow['id']
                 if identifier not in self.world:continue
                 initial=self.world[identifier];own=['battle_effects',identifier]
                 kept={key:value for key,value in initial.items() if key in ('requested','running','completed','move_speed','parent_actor')}
                 flow['enter'][:0]=[dict(op='set',path=own+[key],value=value) for key,value in initial.items() if key not in kept]
-                retirement=[dict(op='set',path=own+['_retired'],value={})]
-                retirement.extend(dict(op='copy',path=own+['_retired',key],value_path=own+[key]) for key in kept)
-                retirement.append(dict(op='copy',path=own,value_path=own+['_retired']))
-                flow.setdefault('on_end',[]).extend(retirement)
+                flow.setdefault('on_end',[]).append(dict(op='retain',path=own,keys=list(kept)))
                 self.world[identifier]=kept
         program['world']['battle_effects']=self.world
         if compact_identifiers:
@@ -1193,7 +1293,7 @@ class BattleEffectCompiler:
                 for direction in range(5):
                     drawing=dict(sample[direction] if isinstance(sample,list) else sample)
                     events=drawing.pop('events',None)
-                    definition['animations'][f'{style_name}.{direction}']=[drawing]
+                    definition['animations'][f'{style_name}.{direction}']=drawing.pop('sequence',[drawing])
                     definition['loops'][f'{style_name}.{direction}']=events is None
                     if events is not None:definition['events'][f'{style_name}.{direction}']=events
             filename='character-'+name+'.json'

@@ -54,9 +54,10 @@ def main():
     print('XENO_SPRITE_RUNTIME_VALUES_PASS seeds=3 stacked_locals=4 loop_relative_wait=1 saturated_rgb=1 actor_clock=1')
     # A literal fade is a native drawing clip, with the same saturated source
     # colour at every original actor tick and no RGB event arithmetic.
-    for hold in (1,2,4):
+    for hold,turn in ((hold,turn) for hold in (1,2,4) for turn in (None,"before","after")):
         compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
-        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes((0xb4,3,0xf2,252,8,128,0x30+hold-1,0xe4))+struct.pack('<h',-5)+bytes((0x8e,))
+        loop=(bytes((0xa8,8)) if turn=='before' else b'')+bytes((0xf2,252,8,128))+(bytes((0xa8,8)) if turn=='after' else b'')+bytes((0x30+hold-1,))
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes((0xb4,3))+loop+bytes((0xe4,))+struct.pack('<h',-len(loop))+bytes((0x8e,))
         compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
         compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
         compiler.roots=['effect'];compiler.link_timelines()
@@ -64,12 +65,12 @@ def main():
         samples=[]
         for tick in range(max(9,4*hold+2)):
             count=0 if tick==0 else min(4,1+(tick-1)//hold)
-            samples.append(dict(color=[(128-4*count)/128,(128+8*count)/128,max(0,128-128*count)/128,1],completed=int(tick>=4*hold+1)))
+            samples.append(dict(color=[(128-4*count)/128,(128+8*count)/128,max(0,128-128*count)/128,1],heading=count*math.tau/32 if turn is not None else 0,completed=int(tick>=4*hold+1)))
         with tempfile.TemporaryDirectory(prefix='xeno-sprite-literal-fade-') as temporary:
             path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples)))
             result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
             assert result.returncode==0 and 'XENO_SPRITE_CLOCK_PASS' in result.stdout,(hold,result.stdout+result.stderr)
-    print('XENO_SPRITE_LITERAL_FADE_PASS holds=3 original_ticks=1 saturation=1 native_clip=1')
+    print('XENO_SPRITE_LITERAL_FADE_PASS holds=3 turn_positions=3 original_ticks=1 saturation=1 native_clip=1')
     compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
     compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('b801 e50000 c8a700 a781 a701 8e');compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
     compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
@@ -272,6 +273,44 @@ def main():
                     result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
                     assert result.returncode==0 and 'XENO_SPRITE_CLOCK_PASS' in result.stdout,(seed,result.stdout+result.stderr)
         print('XENO_RETAIL_HIT_PARTICLE_PASS seeds=3 original_controller=1 twelve_fade_steps=1 random_final_wait=1 source_rng=1')
+
+    compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
+    compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('be0000 f1ff0000 be0008 f100ff00 be0000 f10000ff be0000 8e')
+    compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+    compiler.owner_by_actor['1']='test.owner'
+    compiler.controller('effect',None,0,'1',dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+    assert any(name.startswith('drawing.') for name in compiler.frame_styles[None]),'Literal drawing steps did not become a native clip.'
+    compiler.actors.append(dict(id=1,model=-1,sprite=True,position=[0,0,0]));compiler.roots=['effect'];compiler.link_timelines()
+    world=dict(random_seed=0,presentation=dict(effects_active=0,actor_tick=0),battle_effects=compiler.world);world['battle_effects']['effect']['requested']=1
+    colors=([1,1,1,1],[1,1,1,1],[255/128,0,0,1],[255/128,0,0,1],[0,255/128,0,1],[0,0,255/128,1],[0,0,255/128,1])
+    samples=[dict(color=color,completed=int(tick>=6)) for tick,color in enumerate(tuple(colors)+(colors[-1],colors[-1]))]
+    with tempfile.TemporaryDirectory(prefix='xeno-native-drawing-') as temporary:
+        path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples)))
+        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
+        assert result.returncode==0 and 'XENO_SPRITE_CLOCK_PASS' in result.stdout,result.stdout+result.stderr
+    print('XENO_NATIVE_DRAWING_SEQUENCE_PASS original_frames=1 original_tint_ticks=1 actor_clock=1 completion=1')
+    for seed in (0,13,64):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('b803 e500ff e501ff e502ff c8f100 be0000 a808 f2fc0800 b510 be0000 a808 f1ff0000 b520 be0000 a808 f2fc0800 b530 be0000 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None);compiler.owner_by_actor['1']='test.owner'
+        compiler.controller('effect',None,0,'1',dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        assert any(name.startswith('drawing.') for name in compiler.frame_styles[None]),'Random-initialized drawing did not become a native clip.'
+        compiler.actors.append(dict(id=1,model=-1,sprite=True,position=[0,0,0]));compiler.roots=['effect'];compiler.link_timelines()
+        rng=seed;initial=[]
+        for channel in range(3):rng=(rng*1103515245+12345)&0xffffffff;initial.append((((rng>>16)&255)*255)>>8)
+        faded=[max(0,min(255,value+delta)) for value,delta in zip(initial,(-4,8,0))]
+        colors=([128]*3,initial,faded,[255,0,0],[251,8,0])
+        samples=[]
+        for tick in range(9):
+            sample=dict(color=[value/128 for value in colors[min(tick,4)]]+[1],heading=max(0,min(3,tick-1))*math.tau/32,scale=[2 if tick<2 else min(3,tick-1)]*3,completed=int(tick>=5))
+            if tick>=5:sample['world']=[dict(path=['battle_effects','effect','color_bytes',str(index)],value=value) for index,value in enumerate((251,8,0))]
+            samples.append(sample)
+        world=dict(random_seed=seed,presentation=dict(effects_active=0,actor_tick=0),battle_effects=compiler.world);world['battle_effects']['effect']['requested']=1
+        with tempfile.TemporaryDirectory(prefix='xeno-dynamic-drawing-') as temporary:
+            path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples,expected_random_seed=rng)))
+            result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
+            assert result.returncode==0 and 'XENO_SPRITE_CLOCK_PASS' in result.stdout,(seed,result.stdout+result.stderr)
+    print('XENO_DYNAMIC_DRAWING_SEQUENCE_PASS seeds=3 source_rng=1 original_tint_ticks=1 scale=1 heading=1 final_color_state=1')
 
 
 if __name__=='__main__':main()

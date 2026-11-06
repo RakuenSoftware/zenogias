@@ -67,7 +67,7 @@ public partial class ValidateFieldValues : Node
                         using var command = item.AsGodotDictionary(); if (command["type"].AsString() != expected.Key.AsString()) continue; count++;
                         using var arguments = command["args"].AsGodotDictionary();
                         foreach (var argument in test.GetValueOrDefault("expected_command_args", new GDictionary()).AsGodotDictionary().GetValueOrDefault(expected.Key, new GDictionary()).AsGodotDictionary())
-                            if (!arguments.ContainsKey(argument.Key) || !new Godot.Collections.Array { arguments[argument.Key] }.RecursiveEqual(new Godot.Collections.Array { argument.Value })) throw new InvalidOperationException($"Command argument differs for {test["name"]}: {argument.Key}, expected {argument.Value}, actual {Json.Stringify(arguments)}.");
+                            if (!arguments.ContainsKey(argument.Key) || !EqualValue(arguments[argument.Key], argument.Value)) throw new InvalidOperationException($"Command argument differs for {test["name"]}: {argument.Key}, expected {argument.Value}, actual {Json.Stringify(arguments)}.");
                     }
                     if (count != expected.Value.AsInt32()) throw new InvalidOperationException($"Command count differs for {test["name"]}: {expected.Key} was {count}, expected {expected.Value}.");
                 }
@@ -75,26 +75,7 @@ public partial class ValidateFieldValues : Node
                 foreach (var assertion in test["expected"].AsGodotArray())
                 {
                     var expected=assertion.AsGodotDictionary();var actual=WorldRules.At(world,expected["path"].AsGodotArray());
-                    bool equal = true; var pending = new Stack<(Variant Actual, Variant Expected)>(); pending.Push((actual, expected["value"]));
-                    while (equal && pending.Count > 0)
-                    {
-                        var pair = pending.Pop(); var wanted = pair.Expected; var found = pair.Actual;
-                        if (wanted.VariantType is Variant.Type.Array or Variant.Type.Dictionary)
-                        {
-                            if (found.VariantType != wanted.VariantType) { equal = false; continue; }
-                            if (wanted.VariantType == Variant.Type.Array)
-                            {
-                                using var left = found.AsGodotArray(); using var right = wanted.AsGodotArray(); equal = left.Count == right.Count;
-                                if (equal) for (int index = 0; index < right.Count; index++) pending.Push((left[index], right[index]));
-                            }
-                            else
-                            {
-                                using var left = found.AsGodotDictionary(); using var right = wanted.AsGodotDictionary(); equal = left.Count == right.Count;
-                                if (equal) foreach (var entry in right) { if (!left.ContainsKey(entry.Key)) { equal = false; break; } pending.Push((left[entry.Key], entry.Value)); }
-                            }
-                        }
-                        else equal = wanted.VariantType == Variant.Type.Bool ? found.VariantType == Variant.Type.Bool && found.AsBool() == wanted.AsBool() : wanted.VariantType == Variant.Type.String ? found.VariantType == Variant.Type.String && found.AsString() == wanted.AsString() : wanted.VariantType == Variant.Type.Nil ? found.VariantType == Variant.Type.Nil : found.VariantType is Variant.Type.Int or Variant.Type.Float && Math.Abs(found.AsDouble() - wanted.AsDouble()) <= expected.GetValueOrDefault("tolerance", 0).AsDouble();
-                    }
+                    bool equal = EqualValue(actual, expected["value"], expected.GetValueOrDefault("tolerance", 0).AsDouble());
                     if(!equal)throw new InvalidOperationException("Field value failed: "+test["name"]+" path="+Json.Stringify(expected["path"])+" expected="+Json.Stringify(expected["value"])+" actual="+actual);
                 }
                 if (!initial.RecursiveEqual(result["state"].AsGodotDictionary())) throw new InvalidOperationException("Field execution detached the authoritative state: " + test["name"]);
@@ -104,4 +85,29 @@ public partial class ValidateFieldValues : Node
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
     }
+    private static bool EqualValue(Variant actual, Variant expectedValue, double tolerance = 0)
+    {
+        bool equal = true; var pending = new Stack<(Variant Actual, Variant Expected)>(); pending.Push((actual, expectedValue));
+        while (equal && pending.Count > 0)
+        {
+            var pair = pending.Pop(); var wanted = pair.Expected; var found = pair.Actual;
+            if (wanted.VariantType is Variant.Type.Array or Variant.Type.Dictionary)
+            {
+                if (found.VariantType != wanted.VariantType) { equal = false; continue; }
+                if (wanted.VariantType == Variant.Type.Array)
+                {
+                    using var left = found.AsGodotArray(); using var right = wanted.AsGodotArray(); equal = left.Count == right.Count;
+                    if (equal) for (int index = 0; index < right.Count; index++) pending.Push((left[index], right[index]));
+                }
+                else
+                {
+                    using var left = found.AsGodotDictionary(); using var right = wanted.AsGodotDictionary(); equal = left.Count == right.Count;
+                    if (equal) foreach (var entry in right) { if (!left.ContainsKey(entry.Key)) { equal = false; break; } pending.Push((left[entry.Key], entry.Value)); }
+                }
+            }
+            else equal = wanted.VariantType == Variant.Type.Bool ? found.VariantType == Variant.Type.Bool && found.AsBool() == wanted.AsBool() : wanted.VariantType == Variant.Type.String ? found.VariantType == Variant.Type.String && found.AsString() == wanted.AsString() : wanted.VariantType == Variant.Type.Nil ? found.VariantType == Variant.Type.Nil : found.VariantType is Variant.Type.Int or Variant.Type.Float && Math.Abs(found.AsDouble() - wanted.AsDouble()) <= tolerance;
+        }
+        return equal;
+    }
+
 }

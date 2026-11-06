@@ -19,8 +19,15 @@ public partial class TitleLoop : Node
     public WorldEventRuntime? Runtime;
     public GDictionary State = new(), ActiveMovie = new(), FieldWorld = new(), NextField = new(), BattleRequest = new();
     public HashSet<string> Presented = new();
-    private HashSet<string> _pendingPresented = new();
+    private WorldEventRuntime? _presentationRuntime;
+    private GDictionary _menuCommand = new();
+    private readonly Queue<GDictionary> _presentationCommands = new();
+    private readonly HashSet<string> _queuedPresentationIds = new();
+    private readonly Queue<(string Id, bool Interrupt)> _presentationCancellations = new();
     private readonly Dictionary<string, GArray> _battleSlotPaths = new();
+    // Reusable synchronous presentation inputs, never character/stat records.
+    private readonly GDictionary _tickPositions = new(), _tickFacts = new(), _tickExtents = new(), _tickHeights = new(), _tickScales = new(), _tickDialogues = new();
+    private readonly Dictionary<string, GDictionary> _tickCoordinates = new();
     public GArray FieldCompletions = new();
     public bool Paused, TitleConfirmConsumed, PresentationPrepared, FramePresentation;
     public int SoundMode, FieldId = -1, FieldEntry, SceneTickHz = 60;
@@ -34,6 +41,7 @@ public partial class TitleLoop : Node
     public AcceptDialog? FailureDialog;
     public CanvasLayer? MovieOverlay;
     public double SceneTickAccumulator;
+    public long TickInputAllocatedBytes, TickPresentationAllocatedBytes;
     internal static readonly GArray PersistentWorldRoots = new() { "roster", "actors", "character_stats", "party", "party_frame_mask", "available_party", "gold", "inventory", "inventory_slots", "mounted", "assigned_gears", "random_seed" };
     private static readonly StringName EventEnabledMeta = "event_enabled";
     internal static readonly GDictionary RosterScalarViews = new()
@@ -131,7 +139,7 @@ public partial class TitleLoop : Node
     public void ReturnToTitle()
     {
         if (IsInstanceValid(Shop)) Shop.Close();
-        CloseSaveSlots(); _loadedCheckpoint = new();
+        CloseSaveSlots(); _loadedCheckpoint = new(); _menuCommand.Dispose(); _menuCommand = new();
 
         for (int channel = 0; channel < 8; channel++) Audio.PresentCommand(new() { ["type"] = "sound.stop", ["args"] = new GDictionary { ["channel"] = channel } });
         Audio.PresentCommand(new() { ["type"] = "music.stop", ["args"] = new GDictionary() });
@@ -282,7 +290,12 @@ public partial class TitleLoop : Node
     public override void _ExitTree()
     {
         Paused = true;
-
+        if (_presentationRuntime != null) { _presentationRuntime.CommandEmitted -= CommandEmitted; _presentationRuntime.CommandRetired -= CommandRetired; }
+        while (_presentationCommands.TryDequeue(out var command)) command.Dispose();
+        foreach (var point in _tickCoordinates.Values) point.Dispose(); _tickCoordinates.Clear();
+        foreach (var path in _battleSlotPaths.Values) path.Dispose(); _battleSlotPaths.Clear();
+        _menuCommand.Dispose();
+        _tickPositions.Dispose(); _tickFacts.Dispose(); _tickExtents.Dispose(); _tickHeights.Dispose(); _tickScales.Dispose(); _tickDialogues.Dispose();
     }
     public void Start()
     {
@@ -296,8 +309,9 @@ public partial class TitleLoop : Node
     }
     public override void _PhysicsProcess(double delta)
     {
+        TickInputAllocatedBytes = 0; TickPresentationAllocatedBytes = 0;
         if (Paused || Failure != "" || State.Count == 0 || GetTree().Paused) return; SceneTickAccumulator += delta * SceneTickHz; var runtime = Runtime!; var metrics = runtime.Diagnostics; GDictionary result; long fieldStarted, eventsStarted;
-        if (SceneTickAccumulator < 1 - .000001) return; SceneTickAccumulator -= 1; fieldStarted = metrics.Count > 0 ? (long)Time.GetTicksUsec() : 0; using var operations = new GArray(); var operationRecords = new Godot.Collections.Array<GDictionary>(operations);
+        if (SceneTickAccumulator < 1 - .000001) return; SceneTickAccumulator -= 1; long inputAllocated = GC.GetAllocatedBytesForCurrentThread(); fieldStarted = metrics.Count > 0 ? (long)Time.GetTicksUsec() : 0; using var operations = new GArray(); var operationRecords = new Godot.Collections.Array<GDictionary>(operations);
         int buttons = (Input.IsActionPressed("ui_accept") ? 0x20 : 0) | (Input.IsActionPressed("ui_cancel") ? 0x40 : 0) | (Input.IsActionPressed("field_jump") ? 0x80 : 0) | (BattleRequest.Count > 0 && Input.IsActionPressed("battle_medium") ? 0x10 : 0) | (Input.IsActionPressed("ui_up") ? 0x1000 : 0) | (Input.IsActionPressed("ui_right") ? 0x2000 : 0) | (Input.IsActionPressed("ui_down") ? 0x4000 : 0) | (Input.IsActionPressed("ui_left") ? 0x8000 : 0);
         if (IsInstanceValid(FieldView))
         {
@@ -310,7 +324,7 @@ public partial class TitleLoop : Node
                 operationRecords.Add(operation);
             }
             FieldCompletions.Clear();
-            using var positions = new GDictionary(); var positionRecords = new Godot.Collections.Dictionary<Variant, GDictionary>(positions); using var positionWorldValue = State[TitleKey_world]; using var positionWorld = positionWorldValue.AsGodotDictionary(); using var positionEntities = positionWorld[TitleKey_entities].AsGodotDictionary();
+            var positions = _tickPositions; positions.Clear(); var positionRecords = new Godot.Collections.Dictionary<Variant, GDictionary>(positions); using var positionWorldValue = State[TitleKey_world]; using var positionWorld = positionWorldValue.AsGodotDictionary(); using var positionEntities = positionWorld[TitleKey_entities].AsGodotDictionary();
             // Navigation consumes combatant positions, not pooled effect actors.
             using var positionSlots = BattleRequest.Count > 0 && positionWorld.ContainsKey(TitleKey_battle_slots) ? positionWorld[TitleKey_battle_slots].AsGodotDictionary() : null;
             using var positionIds = (GArray)(positionSlots ?? positionEntities).Keys;
@@ -325,12 +339,14 @@ public partial class TitleLoop : Node
                     if (!combatant[TitleKey_filled].AsBool()) continue;
                 }
                 if (!FieldView.Field.Actors.TryGetValue(actor.AsString(), out var node)) { FieldFailed("Missing field actor " + actor); return; }
-                var point = node.Position; using var coordinates = new GDictionary { [TitleKey_x] = point.X, [TitleKey_y] = point.Y, [TitleKey_z] = point.Z }; positionRecords[actor] = coordinates;
+                string pointId = actor.AsString();
+                if (!_tickCoordinates.TryGetValue(pointId, out var coordinates)) { coordinates = new GDictionary(); _tickCoordinates.Add(pointId, coordinates); }
+                var point = node.Position; coordinates[TitleKey_x] = point.X; coordinates[TitleKey_y] = point.Y; coordinates[TitleKey_z] = point.Z; positionRecords[actor] = coordinates;
             }
-            using var tickFacts = new GDictionary { [TitleKey_actor_tick] = FieldView.Field.ActorPresentationTick }; var factTables = new Godot.Collections.Dictionary<Variant, GDictionary>(tickFacts); factTables[TitleKey_positions] = positions;
+            var tickFacts = _tickFacts; tickFacts.Clear(); tickFacts[TitleKey_actor_tick] = FieldView.Field.ActorPresentationTick; var factTables = new Godot.Collections.Dictionary<Variant, GDictionary>(tickFacts); factTables[TitleKey_positions] = positions;
             if (BattleRequest.Count > 0 && runtime.Actions.ContainsKey(TitleKey_battle_frames))
             {
-                using var extents = new GDictionary(); using var heights = new GDictionary(); using var scales = new GDictionary(); using var slots = positionWorld[TitleKey_battle_slots].AsGodotDictionary(); using var frameRecords = positionWorld["battle_frames"].AsGodotDictionary();
+                var extents = _tickExtents; var heights = _tickHeights; var scales = _tickScales; extents.Clear(); heights.Clear(); scales.Clear(); using var slots = positionWorld[TitleKey_battle_slots].AsGodotDictionary(); using var frameRecords = positionWorld["battle_frames"].AsGodotDictionary();
                 using var frameSlots = (GArray)slots.Keys;
                 foreach (var slot in frameSlots)
                 {
@@ -352,7 +368,7 @@ public partial class TitleLoop : Node
             }
             if (runtime.Actions.ContainsKey(TitleKey_field_encounter_input))
             {
-                using var dialogues = new GDictionary(); foreach (string actor in FieldView.Field.Dialogues.Keys) dialogues[actor] = true;
+                var dialogues = _tickDialogues; dialogues.Clear(); foreach (string actor in FieldView.Field.Dialogues.Keys) dialogues[actor] = true;
                 tickFacts[TitleKey_buttons] = buttons; tickFacts[TitleKey_controlled_actor] = FieldView.Field.PlayerId; factTables[TitleKey_dialogues] = dialogues;
             }
             using var tickOperation = new GDictionary { [TitleKey_action] = BattleRequest.Count == 0 ? "field.tick" : "battle.tick" };
@@ -364,6 +380,7 @@ public partial class TitleLoop : Node
             using var inputFacts = new GDictionary { [TitleKey_buttons] = buttons }; using var inputOperation = new GDictionary { [TitleKey_action] = "input.buttons" };
             new Godot.Collections.Dictionary<Variant, GDictionary>(inputOperation)[TitleKey_facts] = inputFacts; operationRecords.Add(inputOperation);
         }
+        TickInputAllocatedBytes = GC.GetAllocatedBytesForCurrentThread() - inputAllocated;
         eventsStarted = metrics.Count > 0 ? (long)Time.GetTicksUsec() : 0; result = runtime.AdvanceTicks(State, before: operations, validatedInput: true);
         if (!result[TitleKey_ok].AsBool()) { FieldFailed(result[TitleKey_error].AsString()); result.Dispose(); return; }
         using var resultStateValue = result[TitleKey_state]; var previousState = State; State = runtime.CurrentState!; previousState.Dispose(); result.Dispose();
@@ -377,7 +394,8 @@ public partial class TitleLoop : Node
                 if (node.GetMeta(EventEnabledMeta, true).AsBool() != enabled) node.SetMeta(EventEnabledMeta, enabled);
             }
         }
-        long presentationStarted = metrics.Count > 0 ? (long)Time.GetTicksUsec() : 0; FramePresentation = true; PresentCommands(); FramePresentation = false;
+        long presentationAllocated = GC.GetAllocatedBytesForCurrentThread(), presentationStarted = metrics.Count > 0 ? (long)Time.GetTicksUsec() : 0; FramePresentation = true; PresentCommands(); FramePresentation = false;
+        TickPresentationAllocatedBytes = GC.GetAllocatedBytesForCurrentThread() - presentationAllocated;
         if (metrics.Count > 0)
         {
             metrics[TitleKey_adapter_samples] = metrics.GetValueOrDefault(TitleKey_adapter_samples, 0).AsInt64() + 1; metrics[TitleKey_adapter_field_usec] = metrics.GetValueOrDefault(TitleKey_adapter_field_usec, 0).AsInt64() + eventsStarted - fieldStarted;
@@ -398,7 +416,8 @@ public partial class TitleLoop : Node
         if (FieldId < 0 && !Paused && ActiveMovie.Count == 0 && @event.IsPressed() && MenuCommand().Count == 0) { TitleConfirmConsumed = true; GetViewport().SetInputAsHandled(); }
         else if (TitleConfirmConsumed) { GetViewport().SetInputAsHandled(); if (!@event.IsPressed()) TitleConfirmConsumed = false; }
     }
-    public GDictionary MenuCommand() { foreach (var value in State.GetValueOrDefault("outbox", new GArray()).AsGodotArray()) { var command = value.AsGodotDictionary(); if (command["type"].AsString() == "menu.open") return command; } return new(); }
+    public GDictionary MenuCommand() => _menuCommand;
+
     public void MenuActivity() { var command = MenuCommand(); if (command.Count == 0) return; var result = Runtime!.DeferCommand(State, command["id"].AsString(), 601); if (result["ok"].AsBool()) State = Runtime!.CurrentState!; }
     public void MenuSelected(int resultCode)
     {
@@ -421,30 +440,50 @@ public partial class TitleLoop : Node
         foreach (var value in State["outbox"].AsGodotArray()) if (value.AsGodotDictionary()["type"].AsString() is "game.handoff" or "title.show" or "movie.play") { restore = false; break; }
         PresentCommands(); if (restore) _ = _scenes.ChangeScene("res://scenes/title/title.tscn", 0);
     }
+    private void CommandEmitted(GDictionary command)
+    {
+        string type = command[TitleKey_type].AsString();
+        if (type == "wait") return;
+        if (type == "menu.open") { _menuCommand.Dispose(); using var menuLease = (Variant)command; _menuCommand = menuLease.AsGodotDictionary(); }
+        string id = command[TitleKey_id].AsString();
+        if (Presented.Contains(id) || !_queuedPresentationIds.Add(id)) return;
+        using var lease = (Variant)command; _presentationCommands.Enqueue(lease.AsGodotDictionary());
+    }
+    private void CommandRetired(string id, bool cancelled)
+    {
+        if (_menuCommand.Count > 0 && _menuCommand[TitleKey_id].AsString() == id) { _menuCommand.Dispose(); _menuCommand = new(); }
+        if (cancelled) _presentationCancellations.Enqueue((id, Presented.Contains(id)));
+        _queuedPresentationIds.Remove(id); Presented.Remove(id);
+    }
     public void PresentCommands()
     {
-        using var acknowledged = new GArray(); var acknowledgedIds = new Godot.Collections.Array<string>(acknowledged); var diagnostics = Runtime!.Diagnostics; bool diagnostic = diagnostics.Count > 0; var handoffs = new List<string>(); var requestedBattle = new GDictionary(); string requestedShop = "";
-        if (IsInstanceValid(FieldView))
+        if (!ReferenceEquals(_presentationRuntime, Runtime))
         {
-            using var cancellationWorldValue = State[TitleKey_world]; using var cancellationWorld = cancellationWorldValue.AsGodotDictionary();
-            if (cancellationWorld.TryGetValue(TitleKey__event_cancelled, out var cancelledValue)) using (cancelledValue) using (var cancellations = cancelledValue.AsGodotDictionary())
-            foreach (var cancelled in cancellations.Keys)
-            {
-                string cancelledId = cancelled.AsString();
-                if (Presented.Contains(cancelledId))
-                {
-                    using var cancellation = new GDictionary { [TitleKey_type] = "presentation.cancel_wait", [TitleKey_args] = new GDictionary { [TitleKey_command_id] = cancelledId } };
-                    FieldView!.Field.PresentCommand(cancellation); Audio.PresentCommand(cancellation);
-                }
-                bool queued = false; foreach (var receipt in FieldCompletions) if (receipt.AsGodotDictionary()[TitleKey_id].AsString() == cancelledId) { queued = true; break; }
-                if (!queued) FieldCompletions.Add(new GDictionary { [TitleKey_id] = cancelledId, [TitleKey_facts] = new GDictionary() });
-                Presented.Remove(cancelledId);
-            }
+            if (_presentationRuntime != null) { _presentationRuntime.CommandEmitted -= CommandEmitted; _presentationRuntime.CommandRetired -= CommandRetired; }
+            while (_presentationCommands.TryDequeue(out var abandoned)) abandoned.Dispose();
+            _queuedPresentationIds.Clear(); _presentationCancellations.Clear(); _menuCommand.Dispose(); _menuCommand = new();
+            _presentationRuntime = Runtime!; _presentationRuntime.CommandEmitted += CommandEmitted; _presentationRuntime.CommandRetired += CommandRetired;
+            _presentationRuntime.ReplayPresentationCommands();
         }
-        using var outboxValue = State[TitleKey_outbox]; using var liveOutbox = outboxValue.AsGodotArray();
-        foreach (var record in new Godot.Collections.Array<GDictionary>(liveOutbox))
+        while (_presentationCancellations.TryDequeue(out var cancelled))
         {
-            using var command = record; var text = new Godot.Collections.Dictionary<Variant, string>(command); string id = text[TitleKey_id], type = text[TitleKey_type]; if (Presented.Contains(id) || type == "wait") continue; Presented.Add(id); using var argumentsValue = command[TitleKey_args]; using var args = argumentsValue.AsGodotDictionary(); bool blocking = command[TitleKey_await].AsBool();
+            if (cancelled.Interrupt && IsInstanceValid(FieldView))
+            {
+                using var cancellation = new GDictionary { [TitleKey_type] = "presentation.cancel_wait", [TitleKey_args] = new GDictionary { [TitleKey_command_id] = cancelled.Id } };
+                FieldView!.Field.PresentCommand(cancellation); Audio.PresentCommand(cancellation);
+            }
+            bool queued = false; foreach (var receipt in FieldCompletions) if (receipt.AsGodotDictionary()[TitleKey_id].AsString() == cancelled.Id) { queued = true; break; }
+            if (!queued) FieldCompletions.Add(new GDictionary { [TitleKey_id] = cancelled.Id, [TitleKey_facts] = new GDictionary() });
+        }
+        if (_presentationCommands.Count == 0) return;
+        using var acknowledged = new GArray(); var acknowledgedIds = new Godot.Collections.Array<string>(acknowledged); var diagnostics = Runtime!.Diagnostics; bool diagnostic = diagnostics.Count > 0; var handoffs = new List<string>(); var requestedBattle = new GDictionary(); string requestedShop = "";
+        int pendingCount = _presentationCommands.Count;
+        for (int packet = 0; packet < pendingCount; packet++)
+        {
+            using var command = _presentationCommands.Dequeue();
+            var text = new Godot.Collections.Dictionary<Variant, string>(command); string id = text[TitleKey_id], type = text[TitleKey_type];
+            if (!_queuedPresentationIds.Remove(id) || !Presented.Add(id)) continue;
+            using var argumentsValue = command[TitleKey_args]; using var args = argumentsValue.AsGodotDictionary(); bool blocking = command[TitleKey_await].AsBool();
             long commandStarted = diagnostic ? (long)Time.GetTicksUsec() : 0;
             switch (type)
             {
@@ -512,9 +551,6 @@ public partial class TitleLoop : Node
         foreach (string id in handoffs) { using var result = Runtime!.CompleteCommand(State, id, validatedInput: true); if (!result[TitleKey_ok].AsBool()) { FieldFailed(result[TitleKey_error].AsString()); return; } var previous = State; State = Runtime!.CurrentState!; previous.Dispose(); }
         if (requestedBattle.Count > 0) { StartBattle(requestedBattle); return; }
         if (NextField.Count > 0) { var destination = NextField.Duplicate(true); NextField.Clear(); if (destination.GetValueOrDefault(TitleKey_new_game, false).AsBool()) State.Clear(); ChangeField(destination[TitleKey_field].AsInt32(), destination.GetValueOrDefault(TitleKey_entry, 0).AsInt32()); return; }
-        var pending = _pendingPresented; pending.Clear(); using var pendingOutbox = new Godot.Collections.Dictionary<Variant, GArray>(State)[TitleKey_outbox];
-        foreach (var record in new Godot.Collections.Array<GDictionary>(pendingOutbox)) { using var command = record; string id = new Godot.Collections.Dictionary<Variant, string>(command)[TitleKey_id]; if (Presented.Contains(id)) pending.Add(id); }
-        _pendingPresented = Presented; Presented = pending;
         if (requestedShop != "" && Shop.Open(requestedShop) != Error.Ok) FieldFailed("Cannot open installed merchant session.");
     }
     public void ApplyAudio() { SoundWidth.PanPullout = new[] { 1f, 1.5f, 0f }[SoundMode]; AudioServer.SetBusVolumeDb(0, Mathf.LinearToDb(Math.Max(Volume, .0001f))); AudioServer.SetBusMute(0, Volume == 0); }

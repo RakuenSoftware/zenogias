@@ -2555,3 +2555,72 @@ Field party-add/remove events invoke WoL's shared `roster` mutation at the
 membership change. The canonical roster root transfers with the campaign and
 is serialized once. Saves record `roster_schema: 1`; legacy saves move their
 existing records into the owning banks on load.
+
+
+### Synchronous combat commands and presentation playback
+
+WoL's `CommandExecutor` owns ordered execution and playback receipts. Xeno's
+`XenogearsCombatRules` resolves source arithmetic directly against the active
+roster and encounter-local enemies. Damage, readiness, turn progression,
+target priority/navigation, enemy target selection/action construction, status
+duration/expiration and Result arithmetic
+use synchronous rules. World-event flows coordinate their actual input,
+animation, reaction, death and field-return boundaries.
+
+A playback queue takes ownership of its producer's indexed action list. Its
+current action is an address view into that list; advancing waits for the
+matching completion and never copies an action or combatant. Native commands
+declare write paths so unrelated event programs remain asleep. Shared event
+cursors retain handles to their authoritative flow records, and pooled effect
+retirement prunes scratch keys in place with WoL's `retain` mutation.
+
+Literal particle drawing runs and counted tint fades become shared character
+animation clips with source-tick cues. Original drawings, tint saturation,
+heading changes and completion ticks remain intact. Dynamic RNG, spawning,
+physics and cancellation retain their owning source boundaries. This is
+installation-time translation, with no runtime Xenogears opcode interpreter.
+
+Validation includes 465 turn/command cases, 716 target-navigation cases, 708
+Result cases, 3,218 status-timer cases and 786 Item transaction cases against
+owned source routines. Shared command, field, mutation, event continuation and
+allocation contracts pass. Original sprite clocks and 30/60-Hz source clocks
+are also checked with 30/60/120/240-Hz callbacks.
+
+The retained Mountain Path fight still takes 1,645 source ticks and four enemy
+turns through victory, Result and return to the same field/runtime. One isolated
+headless measurement after this migration was 0.711 ms median, 6.692 ms p95 and
+29.701 ms maximum physics update, versus 1.831/54.287/159.832 ms before the
+migration. These are local measurements, not a whole-game performance claim.
+A rendered 60-Hz run also completed; its frame-time outliers and roughly 93 KB
+of managed physics allocation per tested tick remain unresolved. Further
+presentation/integration work must reduce that allocation and remaining
+collection spikes before combat can be considered finished.
+
+Enemy decisions also lower random target retries, same-row counting and action
+construction to direct semantic rules. Source clauses remain conditional;
+straight-line assignments become ordered native mutation batches. The 809
+owned-disc decision checks preserve contexts, variables, target masks and every
+RNG draw. This adds no per-encounter rules or runtime source-opcode decoder.
+
+Field preparation now uses WoL's shared sprite-material preparation, covering
+all three supported blend modes without advancing source clocks. Sprite blend
+changes reuse actor-owned materials with current frame, tint and rotation.
+Headless and isolated rendered presentation contracts verify restoration and
+reuse. This does not by itself establish that every rendered frame-time spike
+has been removed.
+
+
+Presentation consumes WoL's command emission/retirement notifications. The
+adapter retains only new command-record handles until synchronous execution
+returns, presents them once and removes their IDs on retirement. Cancellation
+notifications interrupt native presentation and acknowledge the retired wait.
+It no longer scans the pending outbox on ticks. A scene attachment or loaded
+save replays its pending output once. The title menu also retains its emitted
+menu record directly rather than searching the outbox on every frame.
+
+Random-initialized finite particle drawings now use native clips too. Their
+original tint, heading, scale and frame changes remain source-tick cues; private
+RGB arithmetic is reconciled once before the following source logic executes.
+The sampled heavy particle controller drops from 66 to 18 event nodes. Synthetic
+source-clock checks cover three RNG seeds, saturated tint, absolute colour
+resets, turns, scale, completion and the final private colour state.
