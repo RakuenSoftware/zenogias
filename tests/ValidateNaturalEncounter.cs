@@ -34,6 +34,12 @@ public partial class ValidateNaturalEncounter : Node
             bool profileMemory = fixture.GetValueOrDefault("profile_memory", false).AsBool();
             long allocatedBefore = GC.GetTotalAllocatedBytes(false);
             if (profileMemory) GD.Print($"XENO_ENCOUNTER_MEMORY stage=field managed={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()} heap_committed={GC.GetGCMemoryInfo().TotalCommittedBytes} heap_fragmented={GC.GetGCMemoryInfo().FragmentedBytes} gen2={GC.CollectionCount(2)}");
+            bool collectLive = fixture.GetValueOrDefault("collect_live", false).AsBool();
+            if (collectLive)
+            {
+                for (int pass = 0; pass < 3; pass++) { GC.Collect(); GC.WaitForPendingFinalizers(); }
+                GD.Print($"XENO_ENCOUNTER_MEMORY stage=field_collected managed={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()} heap_committed={GC.GetGCMemoryInfo().TotalCommittedBytes} heap_fragmented={GC.GetGCMemoryInfo().FragmentedBytes}");
+            }
             var retained = loop.FieldView!; var owner = loop.Runtime!; var start = retained.Field.Actors[retained.Field.PlayerId].Position;
             int countdown = loop.State["world"].AsGodotDictionary()["encounters"].AsGodotDictionary()["countdown"].AsInt32();
             for (int tick = 0; tick < 60; tick++)
@@ -72,6 +78,11 @@ public partial class ValidateNaturalEncounter : Node
                         {
                             retiredRuntime = new(loop.Runtime!);
                             GD.Print($"XENO_ENCOUNTER_MEMORY stage=battle managed={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()} heap_committed={GC.GetGCMemoryInfo().TotalCommittedBytes} heap_fragmented={GC.GetGCMemoryInfo().FragmentedBytes} gen2={GC.CollectionCount(2)} allocated={GC.GetTotalAllocatedBytes(false) - allocatedBefore}");
+                            if (collectLive)
+                            {
+                                for (int pass = 0; pass < 3; pass++) { GC.Collect(); GC.WaitForPendingFinalizers(); }
+                                GD.Print($"XENO_ENCOUNTER_MEMORY stage=battle_collected managed={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()} heap_committed={GC.GetGCMemoryInfo().TotalCommittedBytes} heap_fragmented={GC.GetGCMemoryInfo().FragmentedBytes}");
+                            }
                         }
                         int menu = battle["controls"].AsGodotDictionary()["menu"].AsInt32(), hp = WorldRules.At(world, new() { "battle_slots", "0", "hp" }).AsInt32();
                         if (menu != previousMenu || hp != previousHp) { GD.Print($"XENO_NATURAL_ENCOUNTER_STATE tick={tick} phase={battle["phase"]} menu={menu} hp={hp} escape={Json.Stringify(battle["escape"])}"); previousMenu = menu; previousHp = hp; }
