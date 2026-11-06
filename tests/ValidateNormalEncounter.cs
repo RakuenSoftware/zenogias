@@ -100,6 +100,7 @@ public partial class ValidateNormalEncounter : Node
             var battleRuntime = loop.Runtime!;
             long battleStarted = (long)Time.GetTicksUsec(), battleAllocated = GC.GetAllocatedBytesForCurrentThread();
             var battleStartedUtc = DateTime.UtcNow;
+            using var battleProcess = System.Diagnostics.Process.GetCurrentProcess(); battleProcess.Refresh(); long battleCpuStarted = battleProcess.TotalProcessorTime.Ticks;
             using var entered = loop.State["world"].AsGodotDictionary();
             using (var inventoryView = entered["battle"].AsGodotDictionary()["items"].AsGodotDictionary()["inventory"].AsGodotDictionary())
             {
@@ -299,7 +300,8 @@ public partial class ValidateNormalEncounter : Node
             if (!(defeatTest ? defeated : escapeTest ? escaped : won)) throw new InvalidOperationException("Installed encounter did not reach its requested outcome in " + ticks + " source ticks: " + Json.Stringify(loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["action_queue"]));
             if (profile)
             {
-                GD.Print($"XENO_NORMAL_ENCOUNTER_TIMING ticks={ticks} elapsed_ms={((long)Time.GetTicksUsec() - battleStarted) / 1000d:F3} managed_bytes_per_tick={(GC.GetAllocatedBytesForCurrentThread() - battleAllocated) / Math.Max(1, ticks)} started_utc={battleStartedUtc:O} ended_utc={DateTime.UtcNow:O} diagnostics={Json.Stringify(battleRuntime.Diagnostics)}");
+                battleProcess.Refresh();
+                GD.Print($"XENO_NORMAL_ENCOUNTER_TIMING ticks={ticks} cpu_ms={(battleProcess.TotalProcessorTime.Ticks - battleCpuStarted) / (double)TimeSpan.TicksPerMillisecond:F3} elapsed_ms={((long)Time.GetTicksUsec() - battleStarted) / 1000d:F3} managed_bytes_per_tick={(GC.GetAllocatedBytesForCurrentThread() - battleAllocated) / Math.Max(1, ticks)} started_utc={battleStartedUtc:O} ended_utc={DateTime.UtcNow:O} diagnostics={Json.Stringify(battleRuntime.Diagnostics)}");
                 foreach (var entry in System.Linq.Enumerable.Take(System.Linq.Enumerable.OrderByDescending(battleRuntime.TransitionCounts!, pair => pair.Value), 12)) GD.Print($"XENO_BATTLE_FLOW_PROFILE event={entry.Key} transitions={entry.Value}");
             }
             if (defeatTest)

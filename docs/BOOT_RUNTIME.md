@@ -2497,6 +2497,8 @@ Validate an owned installation with the qualified editor:
 .venv/bin/python tests/validate_natural_encounter.py --installation=/path/to/installation --library=.cache/shared-battle-library --profile-memory
 ```
 
+The normal-encounter `--profile` report includes process CPU time as well as elapsed time. Compare identical fixtures under similar host load; contention and CPU frequency changes can affect wall time and CPU time. Neither metric alone proves a rendering frame-rate budget.
+
 The memory check distinguishes cumulative load allocation, retained managed
 memory, live Godot native allocation and process residency, and verifies the
 retired event runtime is collectible. Add `--collect-live` to collect while the field and battle are still active and distinguish their retained graphs from loading garbage. This extra collection changes the diagnostic memory trajectory; compare it only with another `--collect-live` run. Process residency can remain above live
