@@ -143,6 +143,10 @@ public partial class XenogearsAssets : Node
             if (definition.GetValueOrDefault("id").VariantType != Variant.Type.String || definition.GetValueOrDefault("nodes").VariantType != Variant.Type.Dictionary && definition.GetValueOrDefault("template").VariantType != Variant.Type.String) return new();
             catalog.Add(value);
         }
+        // This loader owns the decoded definitions. Freeze them before passing
+        // them to the shared runtime so immutable bodies need no second graph.
+        using var emptyActions = new GDictionary();
+        using var frozenCatalog = ClassDB.ClassCallStatic("NativeWorldRules", "freeze_program", catalog, emptyActions);
         program["catalog"] = catalog;
         if (program.ContainsKey("template_assets"))
         {
@@ -159,6 +163,8 @@ public partial class XenogearsAssets : Node
                 if (body.GetValueOrDefault("nodes").VariantType != Variant.Type.Dictionary || body.GetValueOrDefault("entry").VariantType != Variant.Type.String) return new();
                 templates[reference] = value;
             }
+            using var emptyCatalog = new GArray();
+            using var frozenTemplates = ClassDB.ClassCallStatic("NativeWorldRules", "freeze_program", emptyCatalog, templates);
             configuration["flow_templates"] = templates;
         }
         return program;
