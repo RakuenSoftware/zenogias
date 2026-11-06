@@ -266,7 +266,9 @@ public partial class ValidateMountain : Node
             foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--capture=") && DisplayServer.GetName() != "headless")
             { for (int tick = 0; tick < 30; tick++) { loop.FieldView!.Field._PhysicsProcess(1d / 30); loop.FieldView.Field.AdvancePresentation(); } await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(arg[10..]); }
             if (!path) GD.Print("XENO_MOUNTAIN_FIELD17_PASS initialization=1 movement=1 source_bird_seed_event=1 hp=3"); loop.Paused = true;
-            await GetNode<SceneManager>("/root/SceneManager").RetireRenderedNode(GetTree().CurrentScene); GetTree().Quit();
+            // Use the normal close lifecycle: field control can resume before
+            // the scene transition has released all outgoing render resources.
+            GetNode<SceneManager>("/root/SceneManager")._Notification((int)NotificationWMCloseRequest);
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
     }

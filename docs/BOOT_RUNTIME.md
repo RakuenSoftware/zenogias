@@ -998,21 +998,27 @@ Set `XENO_RENDER_TEST=1` and `XENO_CAPTURE=/tmp/xeno-basic.png` in an isolated
 gamescope session to inspect the original drawings and effects.
 
 The shared rules bridge retains at most the current mutable world argument
-per thread and call family. Native snapshot values have explicit lifetimes;
+per thread and call family. Native argument values have explicit lifetimes;
 weak-key caches remain for immutable program references. Read dependencies
 use ancestor/descendant indexes during catalog construction. Shared imported
-and performance contracts verify invalidation, recruitment, rollback and a
-bounded snapshot-retention case without explicit collection.
+and performance contracts verify invalidation, recruitment, in-place ownership and a
+bounded retired-state retention case without explicit collection.
 
-`AdvanceTicks(validatedInput: true)` is restricted to a live, previously
-validated runtime result that the caller has not edited. Transactions still
-copy the input and roll back failures. The game clock uses that contract;
-cold saves and caller-edited states require the default full validation.
+`AdvanceTicks`, `Dispatch` and `CompleteCommand` use `validatedInput: true`
+only for a live, previously validated runtime result that the caller has not
+edited. Game input and presentation acknowledgements execute synchronously,
+preserve the scheduler's dependency revisions and do not copy the world.
+Cold saves and caller-edited states require default full validation.
+Blocked event steps are woken through shared-engine dependency indexes rather
+than rescanned after unrelated transitions. Command-only template blocks retain
+the current instance's argument capture and stop at state writes and waits.
+The battle adapter reuses immutable slot-address paths while reading the live
+roster; it does not retain a second combatant state.
 
 Live event consumers use `CurrentState` after a successful public operation.
 It contains the same saveable state as the result envelope while preserving
 the managed flow cursor identity. The caller owns that dictionary lifetime;
-failed operations leave the previous output intact. Command presenters release
+failed operations stop execution and report the live partial state. Command presenters release
 borrowed argument wrappers after presentation and copy retained commands.
 
 Mountain enemy playback checks use the same on-foot compiler and native runtime:
@@ -1581,7 +1587,11 @@ records must match the finalized battle state. The original awaited invocation
 must continue to its following instruction with the transition flag cleared.
 This is a controlled encounter trigger in the check; natural encounters remain
 unfinished. `--profile` prints combat CPU/allocation counters and the busiest
-native flows, separately from loading and field initialization.
+native flows, separately from loading and field initialization. The C# scene
+also accepts `--pacing` to measure updates with deep event diagnostics disabled;
+combine it with `--realtime` for frame-paced execution. `--tick-profile` logs
+slow updates, transition counts and collection activity. These diagnostic records
+are local outputs, not campaign fixtures.
 
 
 On-foot Escape now uses the original command mask and one resident RNG draw:
