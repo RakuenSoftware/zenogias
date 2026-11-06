@@ -97,7 +97,7 @@ public partial class ValidateFieldValues : Node
                     }
                     if(!equal)throw new InvalidOperationException("Field value failed: "+test["name"]+" path="+Json.Stringify(expected["path"])+" expected="+Json.Stringify(expected["value"])+" actual="+actual);
                 }
-                if (Json.Stringify(initial) != unchanged) throw new InvalidOperationException("Field execution mutated caller state: " + test["name"]);
+                if (!initial.RecursiveEqual(result["state"].AsGodotDictionary())) throw new InvalidOperationException("Field execution detached the authoritative state: " + test["name"]);
             }
             if (profile) GD.Print($"XENO_RULES_TIMING cases={cases.Count} average_ms={elapsedTicks * 1000.0 / Stopwatch.Frequency / cases.Count:F3} max_ms={maximumTicks * 1000.0 / Stopwatch.Frequency:F3}");
             GD.Print($"XENO_FIELD_VALUES_PASS cases={cases.Count} live_party_slots=1 nonlethal_damage=1 recovery_all_characters=1 inventory=1"); GetTree().Quit();

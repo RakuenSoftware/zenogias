@@ -59,7 +59,7 @@ public partial class TitleLoop
     public string SaveGame(int slot)
     {
         if (slot is < 0 or >= 15) return "Invalid save slot.";
-        if (_saveCommandId == "" || BattleRequest.Count != 0 || !IsInstanceValid(FieldView) || Runtime == null || Runtime.ClockTask != null) return "Save at a save point.";
+        if (_saveCommandId == "" || BattleRequest.Count != 0 || !IsInstanceValid(FieldView) || Runtime == null) return "Save at a save point.";
         var field = FieldView!.Field;
         if (field.PlayerId != "1" || !field.Actors.ContainsKey("1") || field.PlayerJump.Count != 0) return "The party cannot save here yet.";
         using var world = State["world"].AsGodotDictionary(); using var persistent = new GDictionary();
@@ -174,8 +174,8 @@ public partial class TitleLoop
             // Validation above has no campaign side effects. Only accepted saves
             // replace the current scene, and the shared engine restores the pose.
             _saveCommandId = ""; CloseSaveSlots();
-            State = new() { ["world"] = world.Duplicate(true) }; State["world"].AsGodotDictionary()["vars"].AsGodotDictionary()["70"] = 2;
-            _loadedCheckpoint = checkpoint.Duplicate(true); ChangeField(field, entry); return "";
+            State = new() { ["world"] = world }; State["world"].AsGodotDictionary()["vars"].AsGodotDictionary()["70"] = 2;
+            using var checkpointValue = (Variant)checkpoint; _loadedCheckpoint = checkpointValue.AsGodotDictionary(); ChangeField(field, entry); return "";
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return "Could not read save: " + error.Message; }
     }

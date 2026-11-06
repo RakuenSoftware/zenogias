@@ -16,7 +16,7 @@ public partial class ValidateBattleResume : Node
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); GetTree().CurrentScene = null;
         try
         {
-            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false); loop.BackgroundEvents = false; loop.Paused = true;
+            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false); loop.Paused = true;
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); string fixturePath = "", capture = "";
             foreach (string arg in OS.GetCmdlineUserArgs()) { if (arg.StartsWith("--assets-root=")) { assets.RootPath = arg[14..].TrimEnd('/') + "/"; assets.ReloadAssets(); } if (arg.StartsWith("--program=")) fixturePath = arg[10..]; if (arg.StartsWith("--capture=")) capture = arg[10..]; }
             if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);

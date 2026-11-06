@@ -37,6 +37,7 @@ def main():
     parser.add_argument('--defeat', action='store_true', help='Start from a one-HP saved party, defend until defeated, and verify clean title return.')
     parser.add_argument('--escape', action='store_true', help='Use the original Escape menu and verify a reward-free retained-field return.')
     parser.add_argument('--compare-presentation',action='store_true',help='Compare identical source-clock runs headlessly and on an isolated rendered display.')
+    parser.add_argument('--realtime', action='store_true', help='Pace combat updates at actual physics frames instead of fast-forwarding the logical clock.')
     parser.add_argument('--profile', action='store_true', help='Report battle adapter and event CPU/allocation counters.')
     parser.add_argument('--resume-assets-root', type=Path, help='Owned installation containing Mountain Path field assets; verify the real field return.')
     parser.add_argument('--reuse',action='store_true',help='Use the already installed package in --output.')
@@ -126,6 +127,7 @@ def main():
             elif os.environ.get('XENO_DISPLAY_DRIVER'):command+=['--display-driver',os.environ['XENO_DISPLAY_DRIVER']]
             command+=['res://tests/validate_normal_encounter.tscn','--','--fixture='+str(fixture.resolve())]
             if args.profile or args.compare_presentation:command.append('--profile')
+            if args.realtime:command.append('--realtime')
             if os.environ.get('XENO_CAPTURE'):command.append('--capture='+str(Path(os.environ['XENO_CAPTURE']).with_stem(Path(os.environ['XENO_CAPTURE']).stem+'-'+ '-'.join(map(str,party)))))
             if args.compare_presentation:
                 baseline=None;render_command=[part for part in command if part!='--headless']

@@ -14,8 +14,8 @@ public partial class ValidateNormalEncounter : Node
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); GetTree().CurrentScene = null;
         try
         {
-            string fixturePath = "", capture = ""; bool profile = false;
-            foreach (string arg in OS.GetCmdlineUserArgs()) { if (arg.StartsWith("--fixture=")) fixturePath = arg[10..]; if (arg.StartsWith("--capture=")) capture = arg[10..]; if (arg == "--profile") profile = true; }
+            string fixturePath = "", capture = ""; bool profile = false, interactive = false, realtime = false;
+            foreach (string arg in OS.GetCmdlineUserArgs()) { if (arg.StartsWith("--fixture=")) fixturePath = arg[10..]; if (arg.StartsWith("--capture=")) capture = arg[10..]; if (arg == "--profile") profile = true; if (arg == "--interactive") interactive = true; if (arg == "--realtime") realtime = true; }
             using var fixture = Json.ParseString(Godot.FileAccess.GetFileAsString(fixturePath)).AsGodotDictionary();
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); string folder = Path.GetDirectoryName(fixturePath)!;
             bool resume = fixture.ContainsKey("resume_assets_root"), escapeTest = fixture.GetValueOrDefault("escape", false).AsBool(), defeatTest = fixture.GetValueOrDefault("defeat", false).AsBool();
@@ -37,7 +37,7 @@ public partial class ValidateNormalEncounter : Node
                     GD.Print($"XENO_SHARED_EVENT_LOADING_PASS referenced_flows={references.Count} missing_rejected=1 malformed_rejected=1 native_executor=1");
                 }
             }
-            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false); loop.BackgroundEvents = false; loop.Paused = true;
+            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false); loop.Paused = true;
             var scenes = GetNode<SceneManager>("/root/SceneManager");
             if (defeatTest)
             {
@@ -96,6 +96,13 @@ public partial class ValidateNormalEncounter : Node
             for (int frame = 0; frame < 1000 && (loop.FieldView == null || loop.Paused || scenes.IsTransitioning || GetTree().Paused); frame++) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); }
             var view = loop.FieldView ?? throw new InvalidOperationException("Installed encounter did not load."); view.Field.SetPhysicsProcess(false);
             if (resume && (view == retained || retained!.IsInsideTree() || retainedRuntime!.CurrentState!["world"].AsGodotDictionary().ContainsKey("actors") || retainedRuntime.CurrentState["world"].AsGodotDictionary().ContainsKey("party"))) throw new InvalidOperationException("Encounter did not suspend the field and transfer entity ownership.");
+            if (interactive)
+            {
+                view.Field.SetPhysicsProcess(true); if (retained != null) retained.Field.SetPhysicsProcess(true); loop.SetPhysicsProcess(true);
+                GD.Print("XENO_INTERACTIVE_COMBAT_READY native_controls=1 automatic_test_driver=0 retained_field_return=" + resume);
+                return;
+            }
+            if (realtime && DisplayServer.GetName() != "headless" && !RenderingServer.IsOnRenderThread()) throw new InvalidOperationException("Combat verification requires the main-thread renderer.");
             if (profile) { loop.Runtime!.Diagnostics = new() { ["enabled"] = true }; loop.Runtime.TransitionCounts = new(); }
             var battleRuntime = loop.Runtime!;
             long battleStarted = (long)Time.GetTicksUsec(), battleAllocated = GC.GetAllocatedBytesForCurrentThread();
@@ -168,9 +175,15 @@ public partial class ValidateNormalEncounter : Node
                 foreach (string name in new[] { "agility", "readiness", "readiness_saved", "readiness_ready", "readiness_half", "status7c", "status80", "status84", "status86", "mounted" }) timerState[name] = combatant[name];
                 GD.Print($"XENO_ENCOUNTER_TIMER_ENTRY slot={slot} state={Json.Stringify(timerState)}");
             }
+            if (profile) foreach (var actor in view.Field.Actors)
+                if (actor.Value.GetNodeOrNull<AnimatedSprite3D>("Sprite") is { Visible: true } drawing)
+                {
+                    view.Field.ActorHeadings.TryGetValue(actor.Key, out float heading);
+                    GD.Print($"XENO_BATTLE_DRAWING_FACING actor={actor.Key} heading={heading} mirror_override={view.Field.ActorSpriteMirrors.ContainsKey(actor.Key)} mirror={drawing.GetMeta("direction_mirror", false)} position={drawing.GlobalPosition}");
+                }
             var initialMenuPosition = view.Field.Actors["0"].Position;
             bool selectionCancelChecked = false, selectedWithoutSpendingAp = false;
-            string previousTrace = "";
+            string previousTrace = ""; var updateUsec = new System.Collections.Generic.List<long>();
             for (; ticks < 12000; ticks++)
             {
                 if (defeatTest && loop.FieldId < 0) { defeated = true; break; }
@@ -285,13 +298,14 @@ public partial class ValidateNormalEncounter : Node
                         if (!previewSelection) loop.PresentCommands();
                     }
                 }
-                loop._PhysicsProcess(1d / 60); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                long updateStarted = (long)Time.GetTicksUsec(); loop._PhysicsProcess(1d / 60); updateUsec.Add((long)Time.GetTicksUsec() - updateStarted); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
                 if (!captured && capture != "" && damaged && phase == "resolving" && DisplayServer.GetName() != "headless")
                 {
                     await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
                     using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(capture); captured = true;
                 }
-                if (ticks % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                if (realtime) await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+                else if (ticks % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
             if (!escapeTest && !defeatTest && (!selectionCancelChecked || !selectedWithoutSpendingAp)) throw new InvalidOperationException("Encounter did not exercise selection and unused cancellation before committing AP.");
             if (!escapeTest && !defeatTest) GD.Print("XENO_NATIVE_TARGET_HANDOFF_PASS preview_approach=1 cancel_restores_home=1 cancel_keeps_turn=1 menu_markers=1");
@@ -300,6 +314,8 @@ public partial class ValidateNormalEncounter : Node
             if (!(defeatTest ? defeated : escapeTest ? escaped : won)) throw new InvalidOperationException("Installed encounter did not reach its requested outcome in " + ticks + " source ticks: " + Json.Stringify(loop.State["world"].AsGodotDictionary()["battle"].AsGodotDictionary()["action_queue"]));
             if (profile)
             {
+                updateUsec.Sort();
+                GD.Print($"XENO_COMBAT_UPDATE_PACING realtime={realtime} samples={updateUsec.Count} median_usec={updateUsec[updateUsec.Count / 2]} p95_usec={updateUsec[(int)(updateUsec.Count * .95)]} max_usec={updateUsec[^1]}");
                 battleProcess.Refresh();
                 GD.Print($"XENO_NORMAL_ENCOUNTER_TIMING ticks={ticks} cpu_ms={(battleProcess.TotalProcessorTime.Ticks - battleCpuStarted) / (double)TimeSpan.TicksPerMillisecond:F3} elapsed_ms={((long)Time.GetTicksUsec() - battleStarted) / 1000d:F3} managed_bytes_per_tick={(GC.GetAllocatedBytesForCurrentThread() - battleAllocated) / Math.Max(1, ticks)} started_utc={battleStartedUtc:O} ended_utc={DateTime.UtcNow:O} diagnostics={Json.Stringify(battleRuntime.Diagnostics)}");
                 foreach (var entry in System.Linq.Enumerable.Take(System.Linq.Enumerable.OrderByDescending(battleRuntime.TransitionCounts!, pair => pair.Value), 12)) GD.Print($"XENO_BATTLE_FLOW_PROFILE event={entry.Key} transitions={entry.Value}");

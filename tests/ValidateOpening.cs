@@ -17,8 +17,7 @@ public partial class ValidateOpening : Node
         GetTree().CurrentScene = null; // Test host survives normal game scene retirement.
         try
         {
-            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false); loop.BackgroundEvents = false;
-            var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); string output = "";
+            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false); var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); string output = "";
             foreach (string arg in OS.GetCmdlineUserArgs()) { if (arg.StartsWith("--installation=")) assets.RootPath = arg[15..]; if (arg.StartsWith("--output=")) output = arg[9..]; }
             assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure); loop.ReturnToTitle(); bool selected = false;
             for (int tick = 0; tick < 200; tick++)

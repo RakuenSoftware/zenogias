@@ -15,8 +15,7 @@ public partial class ValidateMountain : Node
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); GetTree().CurrentScene = null;
         try
         {
-            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false); loop.BackgroundEvents = false;
-            var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
+            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false); var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
             foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--assets-root=")) { assets.RootPath = arg[14..].TrimEnd('/') + "/"; assets.ReloadAssets(); }
             if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
             var program = Json.ParseString(FileAccess.GetFileAsString(assets.ResolvedAssets["field.17.events.7"].AsString())).AsGodotDictionary();
@@ -134,7 +133,7 @@ public partial class ValidateMountain : Node
                             if (!loop.Paused && loop.State["world"].AsGodotDictionary().TryGetValue("battle", out var value))
                             {
                                 using var battle = value.AsGodotDictionary(); using var controls = battle["controls"].AsGodotDictionary();
-                                if (battle["phase"].AsString() == "player" && controls["ready"].AsBool() && controls["seen"].AsInt64() >= pendingInput && loop.FieldInputEdges.Count == 0 && controls["menu"].AsInt32() is 1 or 3 or 9)
+                                if (battle["phase"].AsString() == "player" && controls["ready"].AsBool() && controls["seen"].AsInt64() >= pendingInput && controls["menu"].AsInt32() is 1 or 3 or 9)
                                 {
                                     pendingInput = loop.State["world"].AsGodotDictionary()["input"].AsGodotDictionary()["serial"].AsInt64() + 2;
                                     Key key = controls["menu"].AsInt32() == 9 ? Key.Enter : Key.Left;

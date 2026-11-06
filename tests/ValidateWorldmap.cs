@@ -15,8 +15,7 @@ public partial class ValidateWorldmap : Node
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); GetTree().CurrentScene = null;
         try
         {
-            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false); loop.BackgroundEvents = false;
-            var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--installation=")) assets.RootPath = arg[15..]; assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
+            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false); var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--installation=")) assets.RootPath = arg[15..]; assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
             loop.State = new() { ["world"] = Json.ParseString("""{"vars":{"0":7},"party":[0],"inventory":{"61":1},"gold":123}""") };
             var sourceProgram = Json.ParseString(FileAccess.GetFileAsString(assets.ResolvedAssets["field.1.events.7"].AsString())).AsGodotDictionary();
             var stats = sourceProgram["world"].AsGodotDictionary()["character_stats"].AsGodotDictionary().Duplicate(true); stats["0"].AsGodotDictionary()["hp"] = 7; stats["0"].AsGodotDictionary()["ep"] = 3;

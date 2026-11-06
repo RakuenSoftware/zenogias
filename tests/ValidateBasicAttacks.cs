@@ -14,8 +14,7 @@ public partial class ValidateBasicAttacks : Node
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); GetTree().CurrentScene = null;
         try
         {
-            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false); loop.BackgroundEvents = false;
-            string path = "", capture = ""; foreach (string arg in OS.GetCmdlineUserArgs()) { if (arg.StartsWith("--fixture=")) path = arg[10..]; if (arg.StartsWith("--capture=")) capture = arg[10..]; }
+            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false); string path = "", capture = ""; foreach (string arg in OS.GetCmdlineUserArgs()) { if (arg.StartsWith("--fixture=")) path = arg[10..]; if (arg.StartsWith("--capture=")) capture = arg[10..]; }
             var fixture = Json.ParseString(Godot.FileAccess.GetFileAsString(path)).AsGodotDictionary(); string folder = Path.GetDirectoryName(path)!; var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
             foreach (var record in fixture["assets"].AsGodotDictionary()) assets.ResolvedAssets[record.Key] = Path.Combine(folder, record.Value.AsGodotDictionary()["file"].AsString());
             var scenes = GetNode<SceneManager>("/root/SceneManager"); loop.FieldId = 15; loop.FieldEntry = 0; loop.State = new() { ["world"] = new GDictionary { ["vars"] = new GDictionary { ["0"] = 0 } } }; loop.StartBattle(new() { ["asset"] = 0, ["return_field"] = 15, ["entry"] = 0 });

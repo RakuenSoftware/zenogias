@@ -148,7 +148,9 @@ class BattleAssetImporter(RigAssetImporter):
             if not isinstance(character,int) or not 0<=character<len(self.PARTY_SPRITE_FILES):raise ValueError('Invalid human battle character.')
             raw=self.disc.file(self.disc.dirs[45]+self.PARTY_SPRITE_FILES[character]-2)
             identifier={0:'battle-fei',2:'battle-citan'}.get(character,f'battle-character-{character}')
-            character_sprite=CharacterAssetImporter(raw,battle_attack_voice_enabled=battle_attack_voice_enabled,motion_hz=60,view_axis="x")
+            # The authored party drawing faces right; keep its visual basis
+            # separate from the source-space movement/facing bit.
+            character_sprite=CharacterAssetImporter(raw,battle_attack_voice_enabled=battle_attack_voice_enabled,motion_hz=60,view_axis="x",mirror_positive=True)
             character_sprite.battle_voice_character=character
             if effects is not None:
                 bank=f'party.base.{character}';effects.sources[bank]=self.parts(raw)[0];effects.sprites[bank]=character_sprite

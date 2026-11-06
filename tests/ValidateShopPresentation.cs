@@ -151,8 +151,7 @@ public partial class ValidateShopPresentation : Node
                 if (menu.Show(field, invalid) != Error.InvalidParameter || retained == null || retained.GetChildCount() != retainedCount) throw new InvalidOperationException("Invalid equipped selector changed its existing presentation.");
             // Exercise the actual installed merchant field and modal adapter,
             // beyond the independent pixel/layout checks above.
-            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false); loop.Shop.SetPhysicsProcess(false); loop.BackgroundEvents = false;
-            var scenes = GetNode<Wol.Engine.SceneManager>("/root/SceneManager");
+            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false); loop.Shop.SetPhysicsProcess(false); var scenes = GetNode<Wol.Engine.SceneManager>("/root/SceneManager");
             GetTree().CurrentScene = null; await scenes.RetireRenderedNode(field);
             loop.State = new() { ["world"] = new GDictionary { ["vars"] = new GDictionary { ["0"] = 6 }, ["party"] = new GArray { 0 }, ["gold"] = 100 } };
             loop.ChangeField(6);
@@ -181,7 +180,7 @@ public partial class ValidateShopPresentation : Node
                     using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(root.PathJoin("live-merchant-interior.png"));
                 }
                 bool approachedCounter = visit > 0;
-                loop.BackgroundEvents = visit == 1; merchantField.SetPhysicsProcess(true);
+                merchantField.SetPhysicsProcess(true);
                 for (int tick = 0; tick < 600 && !loop.Shop.IsOpen; tick++)
                 {
                     if (merchantField.Dialogues.Count > 0) merchantField.AdvanceDialogue();

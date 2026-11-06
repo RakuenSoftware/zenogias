@@ -12,12 +12,11 @@ public partial class ValidateWell : Node
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); GetTree().CurrentScene = null;
         try
         {
-            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false); loop.BackgroundEvents = Array.IndexOf(OS.GetCmdlineUserArgs(), "--background") >= 0;
-            var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--installation=")) assets.RootPath = arg[15..]; assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
+            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false); var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--installation=")) assets.RootPath = arg[15..]; assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
             loop.State = new() { ["world"] = Json.ParseString("""{"vars":{"0":7}}""") }; loop.ChangeField(1,7);
             for (int tick = 0; tick < 160; tick++)
             {
-                loop._PhysicsProcess(1.0 / 30); while (loop.Runtime != null && loop.Runtime.ClockTask != null && loop.Failure == "") { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); loop._PhysicsProcess(0); }
+                loop._PhysicsProcess(1.0 / 30);
                 if (IsInstanceValid(loop.FieldView)) loop.FieldView!.Field.SetPhysicsProcess(false); if (tick % 10 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
             if (loop.Failure != "" || !IsInstanceValid(loop.FieldView)) throw new InvalidOperationException("Well initialization: " + loop.Failure); var field = loop.FieldView!.Field;
@@ -44,7 +43,7 @@ public partial class ValidateWell : Node
                 for (int tick = 0; tick < 700; tick++)
                 {
                     if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); if (field.ControlEnabled && !entered) field.MoveActor(Vector3.Forward, 1.0 / 30, jump: tick == 12); field._PhysicsProcess(0); loop._PhysicsProcess(1.0 / 30);
-                    while (loop.Runtime != null && loop.Runtime.ClockTask != null && loop.Failure == "") { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); loop._PhysicsProcess(0); }
+
                     entered |= !field.ControlEnabled; if (field.Dialogues.Count > 0) { dialogue = true; field.AdvanceDialogue(); }
                     var request = loop.State["world"].AsGodotDictionary()["requests"].AsGodotDictionary()["14.3"].AsGodotDictionary(); if (entered && field.ControlEnabled && request["completed"].AsInt32() == request["requested"].AsInt32()) { completed = true; break; } if (tick % 10 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                 }

@@ -7,7 +7,7 @@ using GDictionary = Godot.Collections.Dictionary;
 
 namespace Xeno.Tests;
 
-/// <summary>Measures the real presentation and background event pump, without simulated receipts.</summary>
+/// <summary>Measures the real presentation and synchronous event loop, without simulated receipts.</summary>
 public partial class BenchmarkField : Node
 {
     public override async void _Ready()
@@ -29,11 +29,11 @@ public partial class BenchmarkField : Node
             while (Time.GetTicksUsec() < deadline && loop.State["world"].AsGodotDictionary()["_event_clock"].AsInt32() - firstClock < ticks)
             {
                 if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); loop.FieldView!.Field.AdvanceDialogue(); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); ulong now = Time.GetTicksUsec(); int clock = loop.State["world"].AsGodotDictionary()["_event_clock"].AsInt32(); if (clock - firstClock > 30) samples.Add((now - last) / 1000d); else { measuredStart = now; measuredClock = clock; }
-                if (lastClock != clock) { jobs.Add(loop.Runtime.ClockJobUsec / 1000d); allocatedBytes += loop.Runtime.ClockJobAllocatedBytes; allocatedJobs++; lastClock = clock; }
+                if (lastClock != clock) { jobs.Add(loop.Runtime.TickUsec / 1000d); allocatedBytes += loop.Runtime.TickAllocatedBytes; allocatedJobs++; lastClock = clock; }
                 last = now;
             }
             samples.Sort(); jobs.Sort(); if (samples.Count == 0) throw new InvalidOperationException("No benchmark samples."); double seconds = (last - measuredStart) / 1000000d;
-            GD.Print($"XENO_CSHARP_BENCHMARK scene={(battle ? "battle" : "village")} frames={samples.Count} fps={samples.Count / seconds:F2} logical_hz={(lastClock - measuredClock) / seconds:F2} median_ms={samples[samples.Count / 2]:F3} p95_ms={samples[(int)(samples.Count * .95)]:F3} event_job_p95_ms={jobs[(int)(jobs.Count * .95)]:F3} event_bytes_per_tick={allocatedBytes / Math.Max(1, allocatedJobs)} scale={GetViewport().Scaling3DScale} msaa={GetViewport().Msaa3D} size={GetViewport().GetVisibleRect().Size} physics_ms={Performance.GetMonitor(Performance.Monitor.TimePhysicsProcess) * 1000:F3} gpu_ms={RenderingServer.ViewportGetMeasuredRenderTimeGpu(GetViewport().GetViewportRid()):F3} gc={GC.CollectionCount(0)},{GC.CollectionCount(1)},{GC.CollectionCount(2)} managed_mb={GC.GetTotalMemory(false) / 1048576d:F1} metrics={Json.Stringify(loop.Runtime.Diagnostics)}");
+            GD.Print($"XENO_CSHARP_BENCHMARK scene={(battle ? "battle" : "village")} frames={samples.Count} fps={samples.Count / seconds:F2} logical_hz={(lastClock - measuredClock) / seconds:F2} median_ms={samples[samples.Count / 2]:F3} p95_ms={samples[(int)(samples.Count * .95)]:F3} event_tick_p95_ms={jobs[(int)(jobs.Count * .95)]:F3} event_bytes_per_tick={allocatedBytes / Math.Max(1, allocatedJobs)} scale={GetViewport().Scaling3DScale} msaa={GetViewport().Msaa3D} size={GetViewport().GetVisibleRect().Size} physics_ms={Performance.GetMonitor(Performance.Monitor.TimePhysicsProcess) * 1000:F3} gpu_ms={RenderingServer.ViewportGetMeasuredRenderTimeGpu(GetViewport().GetViewportRid()):F3} gc={GC.CollectionCount(0)},{GC.CollectionCount(1)},{GC.CollectionCount(2)} managed_mb={GC.GetTotalMemory(false) / 1048576d:F1} metrics={Json.Stringify(loop.Runtime.Diagnostics)}");
             if (loop.FieldView!.Field.CpuTimings != null) GD.Print("PRESENTATION_CPU " + System.Text.Json.JsonSerializer.Serialize(loop.FieldView.Field.CpuTimings));
             if (loop.Runtime.TransitionCounts != null) GD.Print("EVENT_FLOW_COUNTS " + System.Text.Json.JsonSerializer.Serialize(loop.Runtime.TransitionCounts.OrderByDescending(pair => pair.Value).Take(16)));
             foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--capture=") && DisplayServer.GetName() != "headless")

@@ -14,8 +14,7 @@ public partial class ValidateLahanInteriors : Node
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); GetTree().CurrentScene = null;
         try
         {
-            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false); loop.BackgroundEvents = false;
-            var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
+            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false); var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
             foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--assets-root=")) { assets.RootPath = arg[14..]; assets.ReloadAssets(); }
             if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
             using var program = Json.ParseString(FileAccess.GetFileAsString(assets.ResolvedAssets["field.7.events"].AsString())).AsGodotDictionary();

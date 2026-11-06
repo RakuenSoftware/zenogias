@@ -60,7 +60,7 @@ public partial class XenogearsAssets : Node
             if (file.IsAbsolutePath() || file.Split('/').Contains("..") || file.Contains('\\') || !FileAccess.FileExists(sourceRoot + file)) { Failure = "Missing installed asset: " + pair.Key; return; }
             if (pair.Key.AsString() is not ("disc1_archive" or "disc2_archive") && FileAccess.GetSha256(sourceRoot + file) != record.GetValueOrDefault("sha256", "").AsString()) { Failure = "Installed asset checksum failed: " + pair.Key; return; }
         }
-        ResolvedAssets.Clear(); AssetMetadata = assets.Duplicate(true);
+        ResolvedAssets.Clear(); AssetMetadata.Dispose(); AssetMetadata = assets;
         foreach (var pair in assets) ResolvedAssets[pair.Key] = sourceRoot + pair.Value.AsGodotDictionary()["file"].AsString();
         foreach (string key in new[] { "new_game", "continue", "sound", "settings", "cursor", "orb", "orb_selected" })
         {

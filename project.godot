@@ -21,6 +21,7 @@ window/stretch/aspect="expand"
 window/dpi/allow_hidpi=true
 
 [rendering]
+driver/threads/thread_model=1
 rendering_device/driver.windows="d3d12"
 viewport/hdr_2d=true
 renderer/rendering_method="forward_plus"

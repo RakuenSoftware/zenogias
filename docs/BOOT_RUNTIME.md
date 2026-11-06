@@ -77,7 +77,7 @@ through intermediate positions.
 `SceneManager` owns the shared sampler. Producers restore authoritative poses
 before simulation and capture completed source poses afterward. Imported fields
 and painted-frame characters consume this same sampler; collision roots and
-source event state remain authoritative. Same-tick asynchronous revisions update
+source event state remain authoritative. Same-tick presentation revisions update
 the endpoint without restarting its interpolation. Visual sampling buffers one
 source interval, rather than predicting future movement. If rendering falls
 below the source rate, it catches up to the newest pose instead of accumulating
@@ -176,14 +176,13 @@ lengths on the same clock and preserves remaining wall time across scene-clock
 changes. Field Gear root samples use one native tick per 30 Hz sample.
 the engine field contracts checks one second at30/60/120/240 callback rates.
 
-Field event transactions run through the shared runtime's optional background
-`advance_ticks` execution. Rendering and input stay on the main thread; one
-snapshotted transaction runs at a time, and its ordered commands are presented
-when the result arrives. The source clock still advances once per logical tick.
-Confirm edges, interaction requests and presentation receipts are queued at that
-boundary. Title events remain synchronous. Deterministic route checks explicitly
-own their clock and use synchronous execution; the clock-batch check compares
-worker results with synchronous state, outbox, ordering and rollback.
+Field, city, dungeon, battle and world-map events execute synchronously on the
+main game thread. `AdvanceTicks`, dispatch, deadline changes and command
+completion update one authoritative state in place. They do not copy the state
+or hand it to a worker. Immutable event definitions load once; the renderer
+consumes presentation commands and pose samples, not an event-state snapshot.
+Invalid execution reports an error and stops the game adapter; there is no
+snapshot rollback. Source ticks remain independent of display interpolation.
 
 Imported movement data retains actor-class masks and jump restrictions. Both
 controlled movement and NPC steering use the engine's `move_actor` owner. Fei's
@@ -362,7 +361,7 @@ for every room.
 The well check physically jumps through the rim and repeats the recovery script
 until all three one-time rewards and exhausted dialogue occur. It also checks
 NPC exclusion, the bucket margin and eight boulder approaches at 30/60/120/240
-movement cadences. `--background` exercises managed worker event scheduling.
+movement cadences. Events use the same synchronous path at every cadence.
 The world-map check stages Fei at the eastern boundary, then executes the source
 exit flow, walks the converted terrain and confirms Lahan entry9 while preserving
 inventory and gold. This isolates the transition; it is not an end-to-end walk
@@ -411,23 +410,18 @@ Check battle playback against wall time, including a slower render cap:
 gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- godot-dotnet --audio-driver Dummy --path . --resolution 1280x720 --max-fps 30 res://tests/validate_battle_timing.tscn
 ```
 
-This runs the production asynchronous event pump for twelve seconds and requires
+This runs the production synchronous event loop for twelve seconds and requires
 the 60 Hz battle clock to keep pace without a growing tick backlog. Repeat with
 `--max-fps 60` to check the normal display cadence. Add `-- --full` to run
 through the finishing strike and verify its frame-time window; `-- --full
---profile` also records command timings and presentation counters. At the next source deadline,
-the game adapter consumes the previous worker result before starting the next
-tick; rendering continuations must not stretch animation or motion time.
-Xeno holds the input state graph unchanged while a worker is pending and opts
-into the engine's `copyOnWorker` mode. This leaves transactional copying on the
-worker and avoids a second deep copy on the render thread. The default API still
-detaches input immediately for callers that cannot hold that guarantee.
+--profile` also records command timings and presentation counters. Tick execution
+uses the authoritative state directly, with no worker handoff or state copy.
 Consecutive literal effect-style writes at one source instant coalesce during
 installation; motion-derived angles and bound values preserve their ordering.
 
-The benchmark runs the real renderer and background event pump. Default is the
+The benchmark runs the real renderer and synchronous event loop. Default is the
 village with NPCs and player movement; `--battle` follows the nightmare handoff
-into the first Gear battle. Frame rate and event-job duration are reported
+into the first Gear battle. Frame rate and event-tick duration are reported
 separately so a smooth renderer cannot conceal a slow source clock. Measurements
 and captures stay private. No synthetic presentation completions are substituted.
 Use `--no-diagnostics` for the production event path, `--presentation-profile`
@@ -624,7 +618,7 @@ milestone. Mountain Path events and battles, remaining village interactions and
 later progression still require chronological implementation and verification.
 
 The game runs authored ticks independently from monitor refresh. Under heavy CPU
-load the event worker can still exceed its source-tick budget; a roughly 60 FPS
+load event execution can still exceed its source-tick budget; a roughly 60 FPS
 renderer does not guarantee a real-time logical clock. Further event CPU work is
 tracked separately from the completed C# language migration and functional route
 checks.
@@ -2449,7 +2443,7 @@ The retail comparison currently covers 393 cases. The natural encounter check
 walks from the south entrance, verifies standing still preserves the timer,
 enters a four-enemy formation, uses the native Escape menu and verifies the
 retained field, source receipt, position, timer and canonical party records.
-Both synchronous and background event execution passed. Separate save-point
+Event execution now uses a single synchronous path. Separate save-point
 checks passed at Mountain Path and the Lahan tutorial room with the encounter
 service installed. These are bounded checks: the complete route, every combat
 command, music transitions and real-time performance are not thereby verified.

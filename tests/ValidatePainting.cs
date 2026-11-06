@@ -11,7 +11,7 @@ public partial class ValidatePainting : Node
         await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);GetTree().CurrentScene=null;
         try
         {
-            var loop=GetNode<TitleLoop>("/root/TitleLoop");loop.Paused=true;loop.SetPhysicsProcess(false);loop.BackgroundEvents=false;loop.State=new(){["world"]=Json.ParseString("""{"vars":{"0":3}}""")};loop.ChangeField(14);
+            var loop=GetNode<TitleLoop>("/root/TitleLoop");loop.Paused=true;loop.SetPhysicsProcess(false);loop.State=new(){["world"]=Json.ParseString("""{"vars":{"0":3}}""")};loop.ChangeField(14);
             for(int frame=0;frame<10;frame++)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);var field=loop.FieldView!.Field;field.SetPhysicsProcess(false);Input.ActionPress("ui_accept");var previous=-field.Camera.Basis.Z;Vector3 stable=Vector3.Zero;float maximum=0;
             for(int tick=0;tick<1000;tick++)
             {

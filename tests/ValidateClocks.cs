@@ -12,7 +12,7 @@ public partial class ValidateClocks : Node
     {
         try
         {
-            var loop=GetNode<TitleLoop>("/root/TitleLoop");loop.SetPhysicsProcess(false);loop.BackgroundEvents=false;loop.FieldId=-1;loop.FieldView=null;loop.Paused=false;
+            var loop=GetNode<TitleLoop>("/root/TitleLoop");loop.SetPhysicsProcess(false);loop.FieldId=-1;loop.FieldView=null;loop.Paused=false;
             var catalog=Json.ParseString("""
             [{"id":"clock","start_action":"begin","entry":"delay","nodes":{
               "delay":{"transitions":[{"automatic":true,"commands":[{"type":"wait","args":{"ticks":1},"await":true}],"to":"waiting"}]},
@@ -27,7 +27,7 @@ public partial class ValidateClocks : Node
                 var world=loop.State["world"].AsGodotDictionary();
                 if(loop.Failure!=""||world["_event_clock"].AsInt32()!=source||world["count"].AsInt32()!=source)throw new InvalidOperationException($"Source {source} clock changed at {callback} callbacks: {Json.Stringify(world)}");
             }
-            loop.Runtime!.AdvanceTicks(loop.State,background:true);
+
             GD.Print("XENO_CSHARP_CLOCKS_PASS source_hz=30,60 callback_hz=30,60,120,240 seconds=1 receipts_exact=1");GetTree().Quit();
         }
         catch(Exception error){GD.PushError(error.ToString());GetTree().Quit(1);}

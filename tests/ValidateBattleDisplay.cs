@@ -16,8 +16,7 @@ public partial class ValidateBattleDisplay : Node
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); GetTree().CurrentScene = null;
         try
         {
-            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false); loop.BackgroundEvents = false;
-            var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); string path = "", capture = "";
+            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false); var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); string path = "", capture = "";
             foreach (string arg in OS.GetCmdlineUserArgs()) { if (arg.StartsWith("--program=")) path = arg[10..]; if (arg.StartsWith("--capture=")) capture = arg[10..]; }
             var fixture = Json.ParseString(Godot.FileAccess.GetFileAsString(path)).AsGodotDictionary(); string assetsPath = fixture["assets"].AsString(), folder = Path.GetDirectoryName(assetsPath)!;
             var records = Json.ParseString(Godot.FileAccess.GetFileAsString(assetsPath)).AsGodotDictionary();

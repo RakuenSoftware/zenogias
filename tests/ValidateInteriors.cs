@@ -24,8 +24,7 @@ public partial class ValidateInteriors : Node
         await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);GetTree().CurrentScene=null;
         try
         {
-            _loop=GetNode<TitleLoop>("/root/TitleLoop");_loop.Paused=true;_loop.SetPhysicsProcess(false);_loop.BackgroundEvents=false;
-            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");if(assets.Failure!="")throw new InvalidOperationException(assets.Failure);
+            _loop=GetNode<TitleLoop>("/root/TitleLoop");_loop.Paused=true;_loop.SetPhysicsProcess(false);var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");if(assets.Failure!="")throw new InvalidOperationException(assets.Failure);
             foreach(var route in new[]{(Door:57,Room:10,Exit:12,Entrance:5),(Door:51,Room:11,Exit:13,Entrance:6)})
             {
                 _loop.State=new(){["world"]=Json.ParseString("""{"vars":{"0":7}}""")};_loop.ChangeField(1,7);await Pump(180);

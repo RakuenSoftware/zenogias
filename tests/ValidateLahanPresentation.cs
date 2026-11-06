@@ -13,8 +13,7 @@ public partial class ValidateLahanPresentation : Node
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); GetTree().CurrentScene = null;
         try
         {
-            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false); loop.BackgroundEvents = false;
-            loop.State = new() { ["world"] = Json.ParseString("""{"vars":{"0":7},"party":[0]}""") }; loop.ChangeField(1, 7);
+            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false); loop.State = new() { ["world"] = Json.ParseString("""{"vars":{"0":7},"party":[0]}""") }; loop.ChangeField(1, 7);
             for (int tick = 0; tick < 180; tick++) { loop._PhysicsProcess(1d / 30); if (IsInstanceValid(loop.FieldView)) loop.FieldView!.Field.SetPhysicsProcess(false); if (tick % 10 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
             if (loop.Failure != "" || !IsInstanceValid(loop.FieldView)) throw new InvalidOperationException(loop.Failure);
             var field = loop.FieldView!.Field; var bad = new HashSet<string>(); field._PhysicsProcess(1d / 60);

@@ -27,7 +27,7 @@ public partial class ShopMenu : Node
     {
         if (IsOpen || commandId == "") return Error.AlreadyInUse;
         _loop = GetNode<TitleLoop>("/root/TitleLoop");
-        if (_loop.Runtime == null || !IsInstanceValid(_loop.FieldView) || _loop.Runtime.ClockTask != null) return Error.Unavailable;
+        if (_loop.Runtime == null || !IsInstanceValid(_loop.FieldView)) return Error.Unavailable;
         _interface.Dispose(); _interface = new(); _textures.Clear();
         using var catalog = new GArray(); using var actions = new GDictionary();
         foreach (var value in _loop.Runtime.Catalog) if (value.AsGodotDictionary()["id"].AsString().StartsWith("shop.", StringComparison.Ordinal)) catalog.Add(value);
@@ -38,7 +38,7 @@ public partial class ShopMenu : Node
         using var fieldWorld = _loop.State["world"].AsGodotDictionary(); using var world = new GDictionary { ["shop"] = fieldWorld["shop"].AsGodotDictionary().Duplicate(true) };
         string transfer = WorldRules.MoveRoots(fieldWorld, world, TitleLoop.PersistentWorldRoots); if (transfer != "") return Error.InvalidData;
         State = Runtime.InitialState(world); _commandId = commandId; _wasPaused = _loop.Paused; _fieldProcessing = _loop.FieldView!.Field.IsPhysicsProcessing();
-        _loop.Paused = true; _loop.FieldView.Field.SetPhysicsProcess(false); _loop.FieldInteractions.Clear(); _loop.FieldInputEdges.Clear(); _accumulator = 0; _sourceTick = 0; _renderedCursorFrame = 0;
+        _loop.Paused = true; _loop.FieldView.Field.SetPhysicsProcess(false); _accumulator = 0; _sourceTick = 0; _renderedCursorFrame = 0;
         var backdrop = _loop.FieldView.Field.PresentCommand(new() { ["type"] = "screen.quads.show", ["args"] = new GDictionary { ["key"] = "shop.backdrop", ["screen_position"] = new GArray { 0, 0 }, ["quads"] = new GArray { new GDictionary { ["offset"] = new GArray { 0, 0 }, ["size"] = new GArray { 320, 224 }, ["color"] = new GArray { 0, 0, 0, 1 } } } } });
         return backdrop == Error.Ok ? Show(_loop.FieldView.Field, State["world"].AsGodotDictionary()["shop"].AsGodotDictionary()) : backdrop;
     }
@@ -72,7 +72,7 @@ public partial class ShopMenu : Node
             foreach (string key in new[] { "shop.menu", "shop.backdrop" }) _loop.FieldView!.Field.PresentCommand(new() { ["type"] = "screen.quads.close", ["args"] = new GDictionary { ["key"] = key } });
             _loop.FieldView!.Field.SetPhysicsProcess(_fieldProcessing);
         }
-        string commandId = _commandId; _commandId = ""; _loop.FieldInputEdges.Clear(); _loop.FieldInteractions.Clear(); _loop.FieldCommandCompleted(commandId, new()); _loop.Paused = _wasPaused;
+        string commandId = _commandId; _commandId = ""; _loop.FieldCommandCompleted(commandId, new()); _loop.Paused = _wasPaused;
         State.Dispose(); State = new(); Runtime = null;
     }
 

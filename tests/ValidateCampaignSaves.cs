@@ -16,7 +16,7 @@ public partial class ValidateCampaignSaves : Node
         {
             string fixturePath = ""; foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--fixture=")) fixturePath = arg[10..];
             using var fixture = Json.ParseString(FileAccess.GetFileAsString(fixturePath)).AsGodotDictionary();
-            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false); loop.BackgroundEvents = fixture.GetValueOrDefault("background_events", true).AsBool(); loop.SaveRoot = fixture["save_root"].AsString();
+            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false); loop.SaveRoot = fixture["save_root"].AsString();
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.RootPath = fixture["assets_root"].AsString().TrimEnd('/') + "/"; assets.ReloadAssets();
             if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
             int fieldId = fixture["field"].AsInt32(), progress = fixture["progress"].AsInt32();
