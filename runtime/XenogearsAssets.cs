@@ -11,6 +11,7 @@ namespace Xeno;
 /// <summary>Installed disc formats and audiovisual overrides belong to the game.</summary>
 public partial class XenogearsAssets : Node
 {
+    private static readonly StringName NativeProgramRules = "NativeWorldRules", FreezeProgramMethod = "freeze_program";
     public string RootPath = "res://assets/local/xenogears/", Failure = "", PackRoot = "user://packs/";
     public GDictionary EventProgram = new(), MenuTextures = new(), MenuSizes = new(), ResolvedAssets = new(), AssetMetadata = new();
     public VideoStream? BootMovie, OpeningMovie, StarsMovie;
@@ -134,6 +135,12 @@ public partial class XenogearsAssets : Node
         if (program.GetValueOrDefault("catalog").VariantType != Variant.Type.Array) return new();
         if (program.ContainsKey("catalog_assets") && program["catalog_assets"].VariantType != Variant.Type.Array) return new();
         using var catalog = program["catalog"].AsGodotArray().Duplicate();
+        // One private intern pool spans file boundaries. Normalize each file
+        // immediately, so parsing can reuse retired duplicate storage.
+        using var symbols = new GDictionary(); using var symbolsValue = (Variant)symbols;
+        using var containers = new GDictionary(); using var containersValue = (Variant)containers;
+        using var interning = new GDictionary { ["symbols"] = symbolsValue, ["containers"] = containersValue }; using var interningValue = (Variant)interning;
+        using var emptyCatalog = new GArray(); using var emptyCatalogValue = (Variant)emptyCatalog;
         foreach (var reference in program.GetValueOrDefault("catalog_assets", new GArray()).AsGodotArray())
         {
             if (reference.VariantType != Variant.Type.String) return new();
@@ -141,12 +148,13 @@ public partial class XenogearsAssets : Node
             using var value = Json.ParseString(FileAccess.GetFileAsString(source)); if (value.VariantType != Variant.Type.Dictionary) return new();
             using var definition = value.AsGodotDictionary();
             if (definition.GetValueOrDefault("id").VariantType != Variant.Type.String || definition.GetValueOrDefault("nodes").VariantType != Variant.Type.Dictionary && definition.GetValueOrDefault("template").VariantType != Variant.Type.String) return new();
+            using var frozenDefinition = ClassDB.ClassCallStatic(NativeProgramRules, FreezeProgramMethod, emptyCatalogValue, value, interningValue);
             catalog.Add(value);
         }
         // This loader owns the decoded definitions. Freeze them before passing
         // them to the shared runtime so immutable bodies need no second graph.
         using var emptyActions = new GDictionary();
-        using var frozenCatalog = ClassDB.ClassCallStatic("NativeWorldRules", "freeze_program", catalog, emptyActions);
+        using var frozenCatalog = ClassDB.ClassCallStatic(NativeProgramRules, FreezeProgramMethod, catalog, emptyActions, interningValue);
         program["catalog"] = catalog;
         if (program.ContainsKey("template_assets"))
         {
@@ -161,10 +169,10 @@ public partial class XenogearsAssets : Node
                 using var value = Json.ParseString(FileAccess.GetFileAsString(source)); if (value.VariantType != Variant.Type.Dictionary) return new();
                 using var body = value.AsGodotDictionary();
                 if (body.GetValueOrDefault("nodes").VariantType != Variant.Type.Dictionary || body.GetValueOrDefault("entry").VariantType != Variant.Type.String) return new();
+                using var frozenBody = ClassDB.ClassCallStatic(NativeProgramRules, FreezeProgramMethod, emptyCatalogValue, value, interningValue);
                 templates[reference] = value;
             }
-            using var emptyCatalog = new GArray();
-            using var frozenTemplates = ClassDB.ClassCallStatic("NativeWorldRules", "freeze_program", emptyCatalog, templates);
+            using var frozenTemplates = ClassDB.ClassCallStatic(NativeProgramRules, FreezeProgramMethod, emptyCatalogValue, templates, interningValue);
             configuration["flow_templates"] = templates;
         }
         return program;

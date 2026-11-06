@@ -2466,9 +2466,11 @@ Formation descriptors list `catalog_assets` and `template_assets`. Both point
 to content-addressed files in the common installed battle library. Templates
 are stored once across formations, rather than embedded in each descriptor.
 `XenogearsAssets.EventContent` loads these references into the standard native
-WoL catalog and template registry. Its decoded catalogs and template registries
-are frozen before transfer, allowing WoL to share immutable bodies while owning
-each mutable header. Mutable caller inputs still receive independent copies;
+WoL catalog and template registry. It freezes each referenced definition on
+load with one private intern pool across files, then freezes the assembled
+catalog and registry. Equal immutable structures share storage; parser work can
+reuse retired duplicate allocations before the next file loads. WoL shares those
+bodies while owning each mutable header. Mutable caller inputs still receive independent copies;
 read-only headers with mutable children cannot bypass that ownership rule. The consumer executes no sprite bytecode. Presentation membership uses a managed
 set of issued command IDs; it adds no second event queue or save-state schema.
 Rebuild installed battle content when updating from the earlier expanded format.

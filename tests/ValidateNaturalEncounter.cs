@@ -33,7 +33,7 @@ public partial class ValidateNaturalEncounter : Node
             if (!ready) throw new InvalidOperationException("Original mountain entry did not become playable.");
             bool profileMemory = fixture.GetValueOrDefault("profile_memory", false).AsBool();
             long allocatedBefore = GC.GetTotalAllocatedBytes(false);
-            if (profileMemory) GD.Print($"XENO_ENCOUNTER_MEMORY stage=field managed={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()}");
+            if (profileMemory) GD.Print($"XENO_ENCOUNTER_MEMORY stage=field managed={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()} heap_committed={GC.GetGCMemoryInfo().TotalCommittedBytes} heap_fragmented={GC.GetGCMemoryInfo().FragmentedBytes} gen2={GC.CollectionCount(2)}");
             var retained = loop.FieldView!; var owner = loop.Runtime!; var start = retained.Field.Actors[retained.Field.PlayerId].Position;
             int countdown = loop.State["world"].AsGodotDictionary()["encounters"].AsGodotDictionary()["countdown"].AsInt32();
             for (int tick = 0; tick < 60; tick++)
@@ -71,7 +71,7 @@ public partial class ValidateNaturalEncounter : Node
                         if (profileMemory && retiredRuntime == null)
                         {
                             retiredRuntime = new(loop.Runtime!);
-                            GD.Print($"XENO_ENCOUNTER_MEMORY stage=battle managed={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()} allocated={GC.GetTotalAllocatedBytes(false) - allocatedBefore}");
+                            GD.Print($"XENO_ENCOUNTER_MEMORY stage=battle managed={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()} heap_committed={GC.GetGCMemoryInfo().TotalCommittedBytes} heap_fragmented={GC.GetGCMemoryInfo().FragmentedBytes} gen2={GC.CollectionCount(2)} allocated={GC.GetTotalAllocatedBytes(false) - allocatedBefore}");
                         }
                         int menu = battle["controls"].AsGodotDictionary()["menu"].AsInt32(), hp = WorldRules.At(world, new() { "battle_slots", "0", "hp" }).AsInt32();
                         if (menu != previousMenu || hp != previousHp) { GD.Print($"XENO_NATURAL_ENCOUNTER_STATE tick={tick} phase={battle["phase"]} menu={menu} hp={hp} escape={Json.Stringify(battle["escape"])}"); previousMenu = menu; previousHp = hp; }
@@ -97,13 +97,13 @@ public partial class ValidateNaturalEncounter : Node
             GD.Print($"XENO_NATURAL_ENCOUNTER_RETURN_PASS formation={selected} native_escape_menu=1 retained_field=1 original_receipt=1 frozen_timer=1 position=1 canonical_party=1 background={loop.BackgroundEvents}");
             if (profileMemory)
             {
-                GD.Print($"XENO_ENCOUNTER_MEMORY stage=returned managed={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()} allocated={GC.GetTotalAllocatedBytes(false) - allocatedBefore}");
+                GD.Print($"XENO_ENCOUNTER_MEMORY stage=returned managed={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()} heap_committed={GC.GetGCMemoryInfo().TotalCommittedBytes} heap_fragmented={GC.GetGCMemoryInfo().FragmentedBytes} gen2={GC.CollectionCount(2)} allocated={GC.GetTotalAllocatedBytes(false) - allocatedBefore}");
                 for (int frame = 0; frame < 3; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                 // Diagnostic only: production must release resources without
                 // hiding allocation pressure behind forced full collections.
                 for (int pass = 0; pass < 3; pass++) { GC.Collect(); GC.WaitForPendingFinalizers(); }
                 bool stillAlive = retiredRuntime != null && retiredRuntime.TryGetTarget(out _);
-                GD.Print($"XENO_ENCOUNTER_MEMORY stage=collected managed={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()} retired_runtime_alive={stillAlive}");
+                GD.Print($"XENO_ENCOUNTER_MEMORY stage=collected managed={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()} heap_committed={GC.GetGCMemoryInfo().TotalCommittedBytes} heap_fragmented={GC.GetGCMemoryInfo().FragmentedBytes} gen2={GC.CollectionCount(2)} retired_runtime_alive={stillAlive}");
                 if (stillAlive) throw new InvalidOperationException("The returned battle runtime is still strongly retained after collection.");
             }
             loop.Paused = true; await GetNode<SceneManager>("/root/SceneManager").RetireRenderedNode(GetTree().CurrentScene); GetTree().Quit();
