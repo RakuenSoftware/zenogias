@@ -107,6 +107,10 @@ internal static class EnemyDecisionContracts
             world.Roster.AddInactive(new CharacterState(slot));active[count++]=slot;
         }
         world.Roster.SetActive(active[..count]);var battle=world.BeginBattle();
+        if(input.TryGetProperty("battle_event_variables",out var scriptVariables))
+        {
+            battle.Script=new();foreach(var cell in scriptVariables.EnumerateObject())battle.Script.Variables[int.Parse(cell.Name)]=cell.Value.GetInt16();
+        }
         foreach (var entry in input.GetProperty("battle_slots").EnumerateObject())
         {
             int slot=int.Parse(entry.Name);if (slot>=11) { battle.SentinelRow=entry.Value.GetProperty("row").GetInt32();continue; }
@@ -150,12 +154,15 @@ internal static class EnemyDecisionContracts
     {
         string root=path[0].GetString()!;if (root=="random_seed") return world.RandomSeed;
         var battle=world.Battle!;var ai=battle.Decisions;
+        if(root=="battle_event_variables")return battle.Script!.Variables[int.Parse(path[1].GetString()!)];
+        if(root=="battle_script")return battle.Script!.CombatActive?1:0;
         if (root=="battle_slots")
         {
             var actor=battle[int.Parse(path[1].GetString()!)];return path[2].GetString() switch
             {
                 "primary_drop_class"=>actor.PrimaryDrop.Class,"primary_drop_item"=>actor.PrimaryDrop.Item,"primary_drop_chance"=>actor.PrimaryDrop.Chance,
                 "secondary_drop_class"=>actor.SecondaryDrop.Class,"secondary_drop_item"=>actor.SecondaryDrop.Item,"secondary_drop_chance"=>actor.SecondaryDrop.Chance,
+                "gear_hp"=>actor.Character.Gear.Hp,"gear_max_hp"=>actor.Character.Gear.MaxHp,
                 _=>throw new Exception("Unverified enemy reward assertion.")
             };
         }
@@ -164,7 +171,7 @@ internal static class EnemyDecisionContracts
             "turn_slot"=>ai.TurnSlot,"end_turn_slot"=>ai.EndTurnSlot,"ready_slot"=>ai.ReadySlot,"ready_program"=>ai.ReadyProgram switch { BattleProgram.Turn=>"turn",BattleProgram.EndTurn=>"end_turn",BattleProgram.Reaction=>"reaction",_=>"" },
             "plan_length"=>ai.Plan.Count,
             "contexts"=>ai.Contexts[int.Parse(path[2].GetString()!),int.Parse(path[3].GetString()!)],
-            "enemies"=>path[3].GetString()=="bytes"?ai.Enemies[int.Parse(path[2].GetString()!)-3].Bytes[int.Parse(path[4].GetString()!)]:ai.Enemies[int.Parse(path[2].GetString()!)-3].Words[int.Parse(path[4].GetString()!)],
+            "enemies"=>path[3].GetString() switch {"bytes"=>ai.Enemies[int.Parse(path[2].GetString()!)-3].Bytes[int.Parse(path[4].GetString()!)],"fixed"=>ai.Enemies[int.Parse(path[2].GetString()!)-3].Fixed[int.Parse(path[4].GetString()!)],_=>ai.Enemies[int.Parse(path[2].GetString()!)-3].Words[int.Parse(path[4].GetString()!)]},
             "plan"=>ReadAction(ai.Plan[int.Parse(path[2].GetString()!)],path[3].GetString()!),
             _=>throw new Exception("Unverified native decision assertion.")
         };

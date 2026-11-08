@@ -29,7 +29,7 @@ public partial class ValidateBlackmoonForest : Node
             if(worldPath==null)throw new ArgumentException("Supply the earned world from validate_mountain --forest-world-out.");
             using(var source=JsonDocument.Parse(System.IO.File.ReadAllText(worldPath)))loop.Campaign=XenoWorld.ReadSave(source.RootElement);
             var world=loop.Campaign;var fei=world.Roster.Get(0);
-            if((initialField is 22 or 25?world.Variables.Read(0,false)!=24:world.Variables.Read(0,false)<27) || world.Roster.Active.Count is <1 or >2 || world.Roster.Active[0]!=fei || world.Roster.Active.Count==2 && world.Roster.Active[1].Id!=1 || fei.Mounted)throw new InvalidOperationException("The forest check requires the earned post-exile campaign.");
+            if((initialField is 22 or 25?world.Variables.Read(0,false)!=24:world.Variables.Read(0,false)<27) || world.Roster.Active.Count is <1 or >2 || world.Roster.Active[0]!=fei || world.Roster.Active.Count==2 && world.Roster.Active[1].Id!=(world.Variables.Read(0,false)>=35?2:1) || fei.Mounted)throw new InvalidOperationException("The forest check requires the earned post-exile campaign.");
             loop.ChangeField(initialField,initialEntry);bool ready=false;
             for(int tick=0;tick<9000;tick++)
             {
@@ -58,8 +58,12 @@ public partial class ValidateBlackmoonForest : Node
                 bool middle=initialField is 23 or 24 or 26 or 27 or 28,story=Array.IndexOf(OS.GetCmdlineUserArgs(),"--story")>=0,sawPursuit=initialField==27,sawLanding=initialField==28,sawRankar=initialField==24;
                 if(middle){goals.Clear();goals.Enqueue(new(-12,0,-24));}
                 if(initialField==23 && world.Variables.Read(0,false)>=32){goals.Clear();goals.Enqueue(new(-28,2.25f,-38));}
+                if(initialField==24){goals.Clear();goals.Enqueue(new(-23,0,8));}
+                bool exitRouteQueued=initialField==23 && world.Variables.Read(0,false)>=32;
+                bool sawRankarBattle=false,rankarWon=false,rankarMounted=false,capturedRankarFoot=false,capturedRankarGear=false;
+                string? battleCapture=Array.Find(OS.GetCmdlineUserArgs(),argument=>argument.StartsWith("--battle-capture-prefix="))?["--battle-capture-prefix=".Length..];int rankarFootInputs=0,rankarGearInputs=0;
                 bool rescued=initialField is 23 or 25 or 27 or 28,camped=false,sawHobs=false,sawRescueBattle=initialField==25,sawMiddleBattle=false,inBattle=false;int battles=0,stationary=0,pausedFrames=0;var last=field.PlayerId!=""?field.Actors[field.PlayerId].Position:Vector3.Zero;
-                for(int tick=0;tick<24000;tick++)
+                for(int tick=0;tick<(middle && story?48000:24000);tick++)
                 {
                     foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right","field_jump"})Input.ActionRelease(action);
                     if(loop.FieldId==25 && sawRescueBattle && !rescued)
@@ -88,7 +92,15 @@ public partial class ValidateBlackmoonForest : Node
                         if(++pausedFrames%300==0)GD.Print($"BLACKMOON_AWAIT field={loop.FieldId} paused={loop.Paused} view={IsInstanceValid(loop.FieldView)} prepared={loop.PresentationPrepared} movie={loop.FieldMovie?.Active?.Asset} frame={loop.FieldMovie?.Frame}");
                         await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);tick--;continue;
                     }
-                    var view=loop.FieldView;var current=view.Field;current.SetPhysicsProcess(false);current.AdvanceDialogue();
+                    var view=loop.FieldView;var current=view.Field;
+                    if(!ReferenceEquals(loop.Campaign,world) || !ReferenceEquals(world.Roster.Get(0),fei))throw new InvalidOperationException("Forest continuation replaced the campaign or Fei record.");
+                    if(loop.FieldId==1024 && world.Variables.Read(0,false)>=37 && current.ControlEnabled)
+                    {
+                        if(!loop.PresentationPrepared || GetNode<SceneManager>("/root/SceneManager").IsTransitioning || view.ScriptState!.InitializedCount!=1)
+                        {await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);tick--;continue;}
+                        if(!sawRankarBattle || !rankarWon || !rankarMounted || rankarFootInputs==0 || rankarGearInputs==0 || world.Roster.Active.Count!=2 || world.Roster.Active[0]!=fei || world.Roster.Active[1].Id!=2 || loop.WorldMapConfiguration!=1)throw new InvalidOperationException("The original forest exit lost its battle, party or campaign proof.");
+                        camped=true;break;
+                    }current.SetPhysicsProcess(false);current.AdvanceDialogue();
                     if(loop.NativeBattle is { } battle)
                     {
                         if(!inBattle)
@@ -97,9 +109,24 @@ public partial class ValidateBlackmoonForest : Node
                         }
                         if(view.Encounter is { } encounter)
                         {
+                            if(battle.Formation==15)
+                            {
+                                sawRankarBattle=true;rankarWon|=encounter.State.Phase==Xeno.Combat.BattlePhase.Victory;
+                                if(fei.Mounted && !rankarMounted)GD.Print($"XENO_BLACKMOON_MOUNT_PASS canonical_fei=1 hp={fei.Hp} gear_hp={fei.Gear.Hp} source_event=4");
+                                rankarMounted|=fei.Mounted;
+                            }
+                            if(battle.Formation==15 && encounter.PlayerCanAct && battleCapture!=null && !(fei.Mounted?capturedRankarGear:capturedRankarFoot))
+                            {
+                                await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);
+                                using var drawing=GetViewport().GetTexture().GetImage();drawing.Convert(Image.Format.Rgba8);if(GetViewport().UseHdr2D)drawing.LinearToSrgb();drawing.SavePng(battleCapture+(fei.Mounted?"-gear.png":"-foot.png"));
+                                if(fei.Mounted)capturedRankarGear=true;else capturedRankarFoot=true;
+                            }
                             int buttons=0;
-                            if((tick&1)==0 && encounter.PlayerCanAct)buttons=encounter.State.Controls.Menu==5?(encounter.State.RemainingAp>=4?0x80:encounter.State.RemainingAp>=3?0x20:encounter.State.RemainingAp>=2?0x10:0x80):0x20;
+                            if(battle.Formation==15 && tick%1200==0)GD.Print($"BLACKMOON_RANKAR tick={tick} active={view.ScriptState!.Cinematic?.CombatActive} phase={encounter.State.Phase} mounted={fei.Mounted} hp={fei.Hp} gear_hp={fei.Gear.Hp} rankar_hp={encounter.State[3].Hp}");
+                            if((tick&1)==0 && encounter.PlayerCanAct && !fei.Mounted && encounter.State.Cycle.Slot==0 && battle.Formation==15)buttons=encounter.State.Controls.Menu==3?0x20:0x8000;
+                            else if((tick&1)==0 && encounter.PlayerCanAct)buttons=encounter.State.Controls.Menu==5?0x80:0x20;
                             else if(tick%10==0 && encounter.State.Phase==Xeno.Combat.BattlePhase.Victory)buttons=0x20;
+                            if(battle.Formation==15 && buttons!=0 && encounter.PlayerCanAct) {if(fei.Mounted)rankarGearInputs++;else rankarFootInputs++;}
                             view.SetSourceInput(buttons);
                         }
                     }
@@ -109,6 +136,12 @@ public partial class ValidateBlackmoonForest : Node
                         bool finished=middle?(story?Array.IndexOf(OS.GetCmdlineUserArgs(),"--flashback-only")>=0 && sawLanding && world.Variables.Read(0,false)>=32 && view.ScriptState!.Variables.Read(1024,false)==0:sawMiddleBattle):rescued && world.Variables.Read(0,false)>=27;
                         if(loop.FieldId==23 && finished && current.ControlEnabled && view.ScriptState!.InitializedCount==view.ScriptState.Entities.Length){camped=true;break;}
                         if(loop.FieldId is not (22 or 25 or 23 or 24 or 26 or 27 or 28))throw new InvalidOperationException("The forest story left its original fields unexpectedly.");
+                        if(middle && loop.FieldId==23 && story && world.Variables.Read(0,false)>=32 && !exitRouteQueued && current.ControlEnabled && view.ScriptState!.Variables.Read(1024,false)==0)
+                        {
+                            exitRouteQueued=true;field=current;points.Clear();goals.Clear();goals.Enqueue(new(-28,2.25f,-38));last=current.Actors[current.PlayerId].Position;
+                            foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--post-flashback-world-out="))
+                            {using var output=System.IO.File.Create(argument["--post-flashback-world-out=".Length..]);using var writer=new Utf8JsonWriter(output);world.WriteSave(writer);}
+                        }
                         if(middle && loop.FieldId is 23 or 24 && !ReferenceEquals(field,current))
                         {
                             field=current;points.Clear();goals.Clear();
@@ -184,7 +217,7 @@ public partial class ValidateBlackmoonForest : Node
                 {
                     using var output=System.IO.File.Create(argument[12..]);using var writer=new Utf8JsonWriter(output);world.WriteSave(writer);
                 }
-                GD.Print(middle && story?$"XENO_BLACKMOON_FLASHBACK_PASS original_pursuit=27 original_landing=28 original_vierge_scene=24 original_movie=10 return_field=23 source_progress={world.Variables.Read(0,false)} canonical_campaign=1":middle?$"XENO_BLACKMOON_MIDDLE_BATTLE_PASS original_physical_route=1 original_battle=14 encounters={battles} canonical_campaign=1":$"XENO_BLACKMOON_CAMP_PASS original_physical_route=1 original_battle=8 camp_scene=25 morning_handoff=23 encounters={battles} source_progress={world.Variables.Read(0,false)} canonical_campaign=1");
+                GD.Print(sawRankarBattle?$"XENO_BLACKMOON_EXIT_PASS original_rankar=15 live_transformation=1 foot_inputs={rankarFootInputs} gear_inputs={rankarGearInputs} original_post_battle_scene=26 worldmap_entry=5 source_progress={world.Variables.Read(0,false)} canonical_campaign=1":middle && story?$"XENO_BLACKMOON_FLASHBACK_PASS original_pursuit=27 original_landing=28 original_vierge_scene=24 original_movie=10 return_field=23 source_progress={world.Variables.Read(0,false)} canonical_campaign=1":middle?$"XENO_BLACKMOON_MIDDLE_BATTLE_PASS original_physical_route=1 original_battle=14 encounters={battles} canonical_campaign=1":$"XENO_BLACKMOON_CAMP_PASS original_physical_route=1 original_battle=8 camp_scene=25 morning_handoff=23 encounters={battles} source_progress={world.Variables.Read(0,false)} canonical_campaign=1");
             }
             foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--capture="))
             {

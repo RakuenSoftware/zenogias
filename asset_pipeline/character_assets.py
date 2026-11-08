@@ -302,6 +302,12 @@ class CharacterAssetImporter:
                         continue
                     if op == 0x84:continue  # Reserved, no effect in the released field VM.
                     if op==0x8a:continue  # Stop horizontal locomotion; poses have no implicit X/Z motion.
+                    if op==0xc3 and self.data[cursor]==0x0f and motion_hz==60:
+                        # Battle 800b4b44 clears the facing/frame mirror flags
+                        # and resets source direction through 80021fe0.
+                        mirror=False;cursor+=1
+                        markers.extend([dict(tick=len(motion),type='command',command=dict(type='sprite.style',args=dict(transform_mirror=False))),dict(tick=len(motion),type='command',command=dict(type='actor.face',args=dict(radians=0)))])
+                        continue
                     if op==0xc3 and self.data[cursor]==0x56 and animation_id==21 and isinstance(getattr(self,'battle_voice_character',None),int) and isinstance(getattr(self,'battle_attack_voice_enabled',None),bool):
                         from .battle_assets import BattleAssetImporter
                         character=self.battle_voice_character

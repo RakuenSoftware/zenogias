@@ -9,6 +9,7 @@ public sealed partial class BattleEncounter
     public CommandResult AdvanceTick()
     {
         if (!ReferenceEquals(World.Battle,State)) return new(false,"The encounter has retired.");
+        if(State.Script is {CombatActive:false})return CommandResult.Success;
         State.Displays.AdvanceTick();State.Items.AdvanceTick();
         bool clockAdvanced=false;
         for (int transitions=0;transitions<32;transitions++)

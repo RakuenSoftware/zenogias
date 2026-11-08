@@ -4,7 +4,7 @@ namespace Xeno.Combat;
 
 public sealed partial class BattleEncounter
 {
-    public bool PlayerCanAct=>ReferenceEquals(World.Battle,State) && State.Phase==BattlePhase.Player && State.Cycle.Stage==TurnStage.Active && State.Cycle.Slot is >=0 and <3 && State.Cycle.Requested!=State.Cycle.Completed && State.Queue.Requested==State.Queue.Completed;
+    public bool PlayerCanAct=>ReferenceEquals(World.Battle,State) && State.Script is not {CombatActive:false} && State.Phase==BattlePhase.Player && State.Cycle.Stage==TurnStage.Active && State.Cycle.Slot is >=0 and <3 && State.Cycle.Requested!=State.Cycle.Completed && State.Queue.Requested==State.Queue.Completed;
 
     /// <summary>Use the player target policy, distinct from enemy script target selection.</summary>
     public bool IsPlayerTarget(int target)

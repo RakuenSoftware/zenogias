@@ -101,6 +101,24 @@ class BattleEnemyCompiler:
                     effects.append(dict(op='combat',path=['battle_ai'],command='xenogears.ai.append_action',arguments=dict(cursor=cursor,kind=kind)))
             elif op == 4:
                 effects.append(set_(self.variable('bytes',a),b))
+            elif op==6:
+                # Retail 8007a968 stores an unsigned 16-bit literal in the
+                # separate four-entry 28.4 resource bank.
+                if a>=4:raise ValueError('Invalid enemy fixed-point variable.')
+                effects.append(set_(self.base+['fixed',str(a)],(b+c*256)<<4))
+            elif op==0x2f:
+                # Retail 8007b7b0 updates Gear resources immediately for an
+                # enemy. Party writes instead publish a separate context20.
+                # Verify the self-mask's reaching definition before lowering
+                # this enemy-only source form to its direct canonical field.
+                if a>=4 or b>1 or c>=8:raise ValueError('Unconverted enemy Gear resource operand.')
+                previous=pc-4
+                while previous>=self.entry and self.source[previous] in (6,0x2f):previous-=4
+                if previous<self.entry or tuple(self.source[previous:previous+4])!=(0x64,c,0,0):raise ValueError('Gear resource assignment requires its verified enemy self mask.')
+                effects.append(copy(['battle_slots',str(self.slot),'gear_hp' if b else 'gear_max_hp'],self.base+['fixed',str(a)]))
+            elif op==0x70:
+                # Retail 8007e7c0 writes the live event's halfword bank.
+                effects += [set_(['battle_event_variables',str(a)],b),set_(['battle_script','combat_active'],False)]
             elif op == 8:
                 # Retail 8007a9d0 adds in an integer and saturates before storing.
                 output=self.variable('bytes',a);temporary=self.scratch+['quotient']

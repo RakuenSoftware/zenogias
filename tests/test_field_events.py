@@ -60,6 +60,8 @@ class FieldEventsTests(unittest.TestCase):
         edge=FieldEventCompiler(bundle(bytes.fromhex('fe62 1c04 0380 00')),field=23).compile()['flow']['nodes']['pc.0000']['transitions'][0]
         self.assertEqual(edge['commands'][0]['args'],dict(channel=3))
         self.assertEqual(edge['effects'],[dict(op='copy',path=['entities','0','query_color','r'],value_path=['vars','1052'],scale=1/127)])
+        edge=FieldEventCompiler(bundle(bytes.fromhex('fe8c 7f80 0380 e883 00')),field=24).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='sound.volume',args=dict(volume=1,channel=3,ticks=1000),**{'await':False})])
 
     def test_field_bank_loading_lowers_to_typed_selection_and_resident_completion(self):
         flow=FieldEventCompiler(bundle(bytes.fromhex('feb0 00 0380 0480 feb0 01 74 2c81 00')),field=23).compile()['flow']

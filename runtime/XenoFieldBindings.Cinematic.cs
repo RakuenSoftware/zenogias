@@ -13,10 +13,18 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
         var source=program.GetProperty("world");
         if (!source.TryGetProperty("cadence",out var cadence)) return;
         var scene=Field.Cinematic=new BattleCinematicState();
+        Boolean("battle_script/combat_active",_=>scene.CombatActive,(_,value)=>scene.CombatActive=value);
+        Integer("battle_script/camera_mode",_=>scene.CameraMode,(_,value)=>scene.CameraMode=value is 1 or 2?(int)value:throw new InvalidOperationException("Unknown original battle camera mode."));
+        if(source.TryGetProperty("battle_script",out var script))
+        {
+            scene.CombatActive=script.GetProperty("combat_active").GetBoolean();scene.CameraMode=script.GetProperty("camera_mode").GetInt32();
+            ReadDependency("battle_script/combat_active","_event_clock");
+        }
         if(source.TryGetProperty("battle_event_variables",out var variables))foreach(var variable in variables.EnumerateObject())
         {
             int index=int.Parse(variable.Name,CultureInfo.InvariantCulture);if((uint)index>=512)throw new ArgumentException("Invalid battle variable address.");
             scene.Variables[index]=variable.Value.GetInt16();Integer("battle_event_variables/"+variable.Name,_=>scene.Variables[index],(_,value)=>scene.Variables[index]=unchecked((short)value));
+            if(source.TryGetProperty("battle_script",out _))ReadDependency("battle_event_variables/"+variable.Name,"_event_clock");
             Number("battle_event_volume/"+variable.Name,_=>scene.Variables[index]/128d,(_,value)=>scene.Variables[index]=checked((short)(value*128)));
         }
         var sourceActors=source.GetProperty("actors"); scene.Actors=new CinematicActorState[sourceActors.EnumerateObject().Count()];
@@ -103,6 +111,7 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
                 Boolean(prefix+"busy",_=>gear.Busy,(_,value)=>gear.Busy=value);
                 Boolean(prefix+"defer",_=>gear.Defer,(_,value)=>gear.Defer=value);
                 Boolean(prefix+"facing",_=>gear.Facing,(_,value)=>gear.Facing=value);
+                Number(prefix+"camera_height",_=>gear.CameraHeight,(_,value)=>gear.CameraHeight=value);
                 Number(prefix+"step",_=>gear.Step,(_,value)=>gear.Step=value);
                 Text(prefix+"target",_=>gear.Target,(_,value)=>gear.Target=value??"");
                 Record(prefix+"target_snapshot",_=>gear.TargetSnapshot,(_,value)=>gear.TargetSnapshot=value,static value=>new GearTargetSelection(value.GetString()));
@@ -167,6 +176,7 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
                         case "busy": gear.Busy=value.Value.GetBoolean(); break;
                         case "defer": gear.Defer=value.Value.GetBoolean(); break;
                         case "facing": gear.Facing=value.Value.GetBoolean(); break;
+                        case "camera_height": gear.CameraHeight=value.Value.GetDouble(); break;
                         case "step": gear.Step=value.Value.GetDouble(); break;
                         case "target": gear.Target=value.Value.GetString()??""; break;
                         case "target_snapshot": gear.TargetSnapshot=new(value.Value.GetString()); break;

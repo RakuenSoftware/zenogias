@@ -34,7 +34,7 @@ public sealed partial class XenoSceneBindings
         {
             bool valid = type switch
             {
-                "camera.frame" or "camera.restore" => false,
+                "camera.frame" or "camera.restore" or "camera.hold_channels" => false,
                 "camera.fit" => property.Name is "enabled" or "actors" or "reference_size" or "reference_distance" or "minimum_distance" or "radius" or "azimuth" or "elevation" or "projection_quantum" or "quantum" or "response" or "visible_only" or "allow_empty" or "snap",
                 "camera.bind" => property.Name is "component" or "actor" or "other_actor" or "position" or "height" or "ticks" or "mode",
                 "camera.channel" => property.Name is "channel" or "start" or "end" or "ticks" or "mode" or "quantum" or "relative_start" or "relative_end" or "shortest" or "basis_actor" or "basis_offset", _ => false
@@ -49,6 +49,7 @@ public sealed partial class XenoSceneBindings
         }
         XenoPresentationAction apply;
         if (type == "camera.frame") apply = (XenoWorld _, in PresentationReceipt _) => { scene.BeginCameraFrame(); return Error.Ok; };
+        else if(type=="camera.hold_channels") apply=(XenoWorld _,in PresentationReceipt _) => {scene.CameraFrame.HoldChannelsOnce=true;return Error.Ok;};
         else if (type == "camera.restore") apply = (XenoWorld _, in PresentationReceipt _) => { scene.RestoreCameraFrame(); return Error.Ok; };
         else if (type == "camera.fit")
         {

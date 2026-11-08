@@ -158,9 +158,9 @@ class GearEventCompiler:
                     selector=record['bank_selector']
                     if selector==0:asset,kind,resource=f'resident.{sound}','sound',sound
                     elif selector==1:
-                        model={'battle-weltall':0,'battle-enemy0':1,'battle-enemy2':2,'battle-enemy1':3}.get(rig.resource)
+                        model=getattr(rig,'base_sound_source',{'battle-weltall':0,'battle-enemy0':1,'battle-enemy2':2,'battle-enemy1':3}.get(rig.resource))
                         if model is None:raise ValueError('Unverified timed Gear base sound source.')
-                        asset,kind,resource=f'gear.base.{rig.resource}.{sound}','gear_base_sound',model*256+sound
+                        asset,kind,resource=f'gear.base.{getattr(rig,"base_sound_name",rig.resource)}.{sound}','gear_base_sound',model*256+sound
                     elif selector==2 and bank is not None:asset,kind,resource=f'gear.aux.{bank}.{sound}','gear_sound',bank*256+sound
                     else:raise ValueError('Unresolved timed Gear sound bank.')
                     requests.add((kind,resource,'sound/'+asset))
@@ -202,7 +202,7 @@ class GearEventCompiler:
 
     def compile(self):
         sample_ticks=60//getattr(self.rig,'ANIMATION_RATE',30)
-        nodes,contexts,spans,pending = {},{},{},[(0,self.initial_bank,False)]
+        nodes,contexts,spans,pending = {},{},{},[(0,self.initial_bank,False,self.actor)]
         extra_flows=[]
         loop_indices={}
         extra_world={}
@@ -229,17 +229,18 @@ class GearEventCompiler:
             if len(data)<24:raise ValueError('The Gear action references an absent pose.')
             return name,data
         while pending:
-            pc,bank,wait_looping=pending.pop()
+            pc,bank,wait_looping,controlled=pending.pop()
             if pc in contexts:
-                if contexts[pc][0]!=bank:raise ValueError('Incompatible Gear action branch state.')
+                if contexts[pc][0]!=bank or contexts[pc][2]!=controlled:raise ValueError('Incompatible Gear action branch state.')
                 continue
             if pc<0 or pc+2>len(self.code):raise ValueError('Invalid Gear action branch.')
             if any(start<pc<end for start,end in spans.items()):raise ValueError('Gear branch overlaps an instruction.')
-            contexts[pc]=(bank,wait_looping)
+            contexts[pc]=(bank,wait_looping,controlled)
             self.bank=bank
             self.extra=None if bank is None else self.rig.parts(self.rig.parts(self.rig.auxiliary_data[bank])[0])
             word = struct.unpack_from('<H',self.code,pc)[0]
             op,arg = word&255,word>>8
+            if controlled!=self.actor and op not in (0x1f,0x40):raise ValueError('Unconverted instruction on a selected foreign Gear.')
             commands,effects,length,blocking,terminal = [],[],2,False,False
             branches=None
             guard=None
@@ -327,11 +328,34 @@ class GearEventCompiler:
                 effects.append(dict(op='set',path=['rig_resources',self.actor,'wait_mode'],value='blend'))
                 if geometry:commands.append(dict(type='compiler.gear_timeline_stop',args=dict(actor=self.actor)))
             elif op==0x21:
-                if arg not in (0,0xfe):raise ValueError(f'Untranslated Gear animation wait group at {pc:#x}')
+                if arg not in (0,3,0xfe):raise ValueError(f'Untranslated Gear animation wait group at {pc:#x}')
                 if wait_looping and arg==0:raise ValueError('Untranslated completion wait on a looping Gear pose.')
-                blocking = True
-                commands.append(dict(type='actor.turn_wait' if arg==0xfe else 'rig.wait',args=dict(actor=self.actor),args_from={} if arg==0xfe else dict(mode=['rig_resources',self.actor,'wait_mode']),**{'await':True}))
+                if arg==3:
+                    # Every accepted OP11/13 track has group0. The original
+                    # bone updater reports group3 complete when it has no tracks.
+                    pass
+                else:
+                    blocking = True
+                    commands.append(dict(type='actor.turn_wait' if arg==0xfe else 'rig.wait',args=dict(actor=self.actor),args_from={} if arg==0xfe else dict(mode=['rig_resources',self.actor,'wait_mode']),**{'await':True}))
             elif op==0x24:commands.append(dict(type='actor.rig_visible',args=dict(actor=self.actor,visible=bool(arg&1))))
+            elif op==0x25:
+                length=10
+                packed=struct.unpack_from('<H',self.code,pc+2)[0];selector=packed&255;bone=packed>>8
+                if arg&~2:raise ValueError('Unconverted relative Gear attachment placement.')
+                child=self.target if selector==0xff else origin if selector==0xfe else self.actor if selector==0xfd else str(selector)
+                if child is None or child not in geometry:raise ValueError('Unresolved Gear attachment actor.')
+                x,y,z=struct.unpack_from('<3h',self.code,pc+4)
+                commands.append(dict(type='actor.attach',args=dict(actor=child,target=self.actor,node='Bone'+str(bone-1) if bone else 'Gear',offset=[x/64,-y/64,z/64],follow=True,inherit_heading=bool(arg&2))))
+            elif op==0x26:
+                child=self.target if arg==0xff else origin if arg==0xfe else self.actor if arg==0xfd else str(arg)
+                if child not in geometry:raise ValueError('Unresolved Gear detachment actor.')
+                commands.append(dict(type='actor.detach',args=dict(actor=child)))
+            elif op==0x49:
+                length=8;x,y,z=struct.unpack_from('<3h',self.code,pc+2)
+                commands.append(dict(type='actor.position',args=dict(actor=self.actor,position=dict(x=x/64,y=-y/64,z=z/64))))
+            elif op==0x50:
+                length=8;x,y,z=struct.unpack_from('<3h',self.code,pc+2)
+                effects.extend([dict(op='set',path=resource+['anchor_actor'],value=''),dict(op='set',path=resource+['anchor'],value=dict(x=x/64,y=-y/64,z=z/64))])
             elif op==0x23:
                 length=4
                 if pc+length>len(self.code):raise ValueError('Truncated Gear part visibility instruction.')
@@ -359,17 +383,25 @@ class GearEventCompiler:
                 length=4
                 if pc+length>len(self.code):raise ValueError('Truncated Gear heading track.')
                 if not geometry:raise ValueError('A Gear heading track requires its battle geometry.')
-                if struct.unpack_from('<H',self.code,pc+2)[0]!=0x2040:raise ValueError('Untranslated Gear heading-track options.')
                 # Original OP39 builds a persistent distance-dependent angular-rate
                 # track (US 0x800ae098, update 0x800a0d9c), not a timed lerp.
+                # 800ac94c..800ac970 captures the authored m88 destination;
+                # the invocation target may instead be a carried actor.
                 options=struct.unpack_from('<H',self.code,pc+2)[0]
                 rate=math.tau/4096*self.rig.ANIMATION_RATE
-                commands.append(dict(type='actor.face_actor',args=dict(actor=self.actor,target=self.target,rate=arg*rate,distance_rate=(options&255)*rate,distance_growth=(options>>8)*self.rig.ANIMATION_RATE/64,distance_bias=1/64)))
+                commands.append(dict(type='actor.face_point',args=dict(actor=self.actor,rate=arg*rate,distance_rate=(options&255)*rate,distance_growth=(options>>8)*self.rig.ANIMATION_RATE/64,distance_bias=1/64),args_from=dict(position=resource+['anchor'])))
             elif op==0x41:
                 length=8
                 angles=struct.unpack_from('<3h',self.code,pc+2)
                 if angles[0] or angles[2]:raise ValueError('Untranslated pitched Gear root placement.')
                 commands.append(dict(type='actor.turn',args=dict(actor=self.actor,radians=angles[1]*math.tau/4096)))
+            elif op==0x1f:
+                controlled=self.target if arg==0xff else origin if arg==0xfe else self.actor if arg==0xfd else str(arg)
+                if controlled not in geometry or not geometry[controlled].get('rig'):raise ValueError('A selected Gear has no installed model.')
+            elif op==0x40:
+                length=8;angles=struct.unpack_from('<3h',self.code,pc+2)
+                if arg>=2 or angles[0] or angles[2]:raise ValueError('Unconverted absolute Gear root rotation.')
+                commands.append(dict(type='actor.face',args=dict(actor=controlled,radians=angles[1]*math.tau/4096-getattr(self.rig,'model_yaw',math.pi))))
             elif op==0x48:
                 # mecha.m36=0 overwrites root altitude from the terrain after
                 # animation/motion; nonzero preserves its animated jump height.
@@ -423,8 +455,8 @@ class GearEventCompiler:
                 # Conditional dispatch is resolved by native flow after receipt.
                 after=f'pc.{pc:04x}.facing'
                 nodes[after]=dict(transitions=[dict(automatic=True,when=dict(path=resource+['facing'],value=True),to=f'pc.{pc+offset:04x}'),dict(automatic=True,to=f'pc.{pc+length:04x}')])
-                pending.append((pc+offset,self.bank,False))
-            elif op in (0x4b,0x4c,0x4d):
+                pending.append((pc+offset,self.bank,False,controlled))
+            elif op in (0x4b,0x4c,0x4d,0x4e):
                 length=8
                 if pc+length>len(self.code):raise ValueError('Truncated Gear translation vector.')
                 if arg:raise ValueError('Untranslated Gear translation vector options.')
@@ -435,7 +467,7 @@ class GearEventCompiler:
                 # its 180-degree basis conversion, so local motion needs the
                 # same basis while actor headings face their native target.
                 value=[vector[0]*factor,-vector[1]*factor,vector[2]*factor]
-                commands.append(dict(type='actor.motion',args=dict(actor=self.actor,local=True,heading_offset=getattr(self.rig,"model_yaw",math.pi),**{'velocity' if op==0x4b else 'velocity_delta' if op==0x4c else 'acceleration':value})))
+                commands.append(dict(type='actor.motion',args=dict(actor=self.actor,local=True,heading_offset=getattr(self.rig,"model_yaw",math.pi),**{'velocity' if op==0x4b else 'velocity_delta' if op==0x4c else 'acceleration_delta' if op==0x4e else 'acceleration':value})))
             elif op==0x14:
                 length=4
                 packed=struct.unpack_from('<H',self.code,pc+2)[0]
@@ -452,7 +484,7 @@ class GearEventCompiler:
                 if arg:
                     destination=pc+offset
                     callback_targets[kind].add(destination)
-                    pending.append((destination,self.bank,False))
+                    pending.append((destination,self.bank,False,controlled))
                     effects.append(dict(op='set',path=path+['destination'],value=destination))
                     if kind=='distance':effects.append(dict(op='copy',path=path+['radius'],value_path=resource+['step']))
                     elif kind=='timer':effects.append(dict(op='set',path=path+['ticks'],value=max(1,struct.unpack_from('<H',self.code,pc+2)[0]*sample_ticks)))
@@ -483,9 +515,9 @@ class GearEventCompiler:
                 length=4
                 sound,ticks=struct.unpack_from('<2B',self.code,pc+2)
                 if arg!=1:raise ValueError('Untranslated Gear sound fade bank.')
-                model={'battle-weltall':0,'battle-enemy0':1,'battle-enemy2':2,'battle-enemy1':3}.get(self.rig.resource)
+                model=getattr(self.rig,'base_sound_source',{'battle-weltall':0,'battle-enemy0':1,'battle-enemy2':2,'battle-enemy1':3}.get(self.rig.resource))
                 if model is None:raise ValueError('Unverified Gear sound fade owner.')
-                asset=f'gear.base.{self.rig.resource}.{sound}';audio_requests.add(('gear_base_sound',model*256+sound,'sound/'+asset))
+                asset=f'gear.base.{getattr(self.rig,"base_sound_name",self.rig.resource)}.{sound}';audio_requests.add(('gear_base_sound',model*256+sound,'sound/'+asset))
                 commands.append(dict(type='sound.volume',args=dict(asset=asset,volume=0,ticks=ticks)))
             elif op==0x3d:
                 commands.append(dict(type='compiler.gear_flush_if',args=dict(actor=self.actor,action=arg)))
@@ -536,18 +568,27 @@ class GearEventCompiler:
                 branches=[(pc+offset,condition,False),(pc+length,{'not':condition},False)]
             elif op==0x38:
                 raise ValueError('Untranslated Gear formation branch.')
+            elif op==0x6a:
+                commands.append(dict(type='camera.hold_channels',args={}))
             elif op in (0x68,0x3a):
                 commands.append(dict(type='camera.frame' if op==0x68 else 'camera.restore',args={}))
             elif op in (0x65,0x66):
                 length=8
                 mode,selector,flags,duration,height=struct.unpack_from('<4Bh',self.code,pc+2)
-                if mode or selector!=0xf9 or flags:raise ValueError('Untranslated Gear camera anchor mode.')
+                if selector not in (0xf9,0xff,0xfd,0xfe) or flags:raise ValueError('Untranslated Gear camera anchor mode.')
                 if self.target not in geometry or self.actor not in geometry:raise ValueError('A Gear camera anchor requires battle geometry.')
-                commands.append(dict(type='camera.bind',args=dict(component='target' if op==0x65 else 'eye',actor=self.actor,other_actor=self.target,height=geometry[self.actor]['height']*height/4096,ticks=max(1,duration),mode='approach' if arg&1 else 'linear')))
+                selected=self.target if selector==0xff else origin if selector==0xfe else self.actor
+                args=dict(component='target' if op==0x65 else 'eye',actor=selected,height=geometry[selected]['height']*height/4096,ticks=max(1,duration),mode='approach' if arg&1 else 'linear')
+                if selector==0xf9:args['other_actor']=self.target
+                if geometry[selected].get('mixed'):
+                    output=['rig_resources',self.actor,'camera_height']
+                    effects.append(dict(op='copy',path=output,value_path=['battle_frames',selected,'camera_height'],scale=height/(4096*64)))
+                    commands.append(dict(type='camera.bind',args=args,args_from=dict(height=output)))
+                else:commands.append(dict(type='camera.bind',args=args))
             elif op==0x67:
                 length=10
                 mode,channel,flags,duration,start,finish=struct.unpack_from('<4B2h',self.code,pc+2)
-                if mode or channel>6 or flags&~0x60 or arg&~0x21:raise ValueError('Untranslated Gear camera channel mode.')
+                if channel>6 or flags&~0x60 or arg&~0x21:raise ValueError('Untranslated Gear camera channel mode.')
                 angular=channel<3
                 factor=math.tau/4096 if angular else context.get('camera_scale',1)/64
                 args=dict(channel=('heading','target_heading','pitch','distance','target_distance','target_height','eye_height')[channel],start=start*factor,end=finish*factor,ticks=max(1,duration),relative_start=bool(flags&0x20),relative_end=bool(flags&0x40),shortest=angular,mode='approach' if arg&1 else 'linear',quantum=factor)
@@ -613,7 +654,7 @@ class GearEventCompiler:
                         branch['commands']=[dict(type='wait',args=dict(ticks=sample_ticks),**{'await':True})]
                         nodes[waiting]=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',self.id]),to=f'pc.{destination:04x}')])
                     transitions.append(branch)
-                    pending.append((destination,self.bank,wait_looping))
+                    pending.append((destination,self.bank,wait_looping,controlled))
                 nodes[key]=dict(transitions=transitions)
                 continue
             if terminal:edge['end']='complete'
@@ -622,7 +663,7 @@ class GearEventCompiler:
                 nodes[edge['to']] = dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',self.id]),effects=completion_effects,to=after if op==0x75 else next_key)])
             else:edge['to']=next_key
             nodes[key]=dict(transitions=[edge])
-            if not terminal:pending.append((pc+length,self.bank,wait_looping))
+            if not terminal:pending.append((pc+length,self.bank,wait_looping,controlled))
         if not nodes or not any(any("end" in edge for edge in node["transitions"]) for node in nodes.values()):raise ValueError('A Gear action has no verified termination.')
         # The shared runtime owns interruption and cancels its exact native receipts.
         # Bind each source callback once, rather than duplicating receipt guards at every node.
@@ -649,7 +690,7 @@ class GearEventCompiler:
         initial_callbacks={kind:dict(serial=0,active=False,ready=0,consumed=0,destination=0,radius=0.0,ticks=1) for kind in ('distance','timer','ground')}
         position=geometry.get(self.actor,{}).get('position',dict(x=0,y=0,z=0))
         target_position=geometry.get(self.target,{}).get('position',position)
-        state=dict(bank=self.initial_bank,ready=self.initial_bank is not None,target=self.target,target_snapshot=None,busy=False,wait_mode='clip',owner=self.id,anchor_actor=self.target or '',anchor=target_position,step=1/64,defer=False,random_value=0,facing=False,callbacks=initial_callbacks)
+        state=dict(bank=self.initial_bank,ready=self.initial_bank is not None,target=self.target,target_snapshot=None,busy=False,wait_mode='clip',owner=self.id,anchor_actor=self.target or '',anchor=target_position,step=1/64,camera_height=0,defer=False,random_value=0,facing=False,callbacks=initial_callbacks)
         enter=[dict(op='set',path=resource+['owner'],value=self.id)]
         for kind in initial_callbacks:
             enter.extend([dict(op='add',path=resource+['callbacks',kind,'serial'],value=1),dict(op='set',path=resource+['callbacks',kind,'active'],value=False),dict(op='set',path=resource+['callbacks',kind,'ready'],value=0)])

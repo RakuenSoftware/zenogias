@@ -13,6 +13,12 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
     {
         _commands=commands;
         Integer("random_seed",static world=>world.RandomSeed,static(world,value)=>world.RandomSeed=unchecked((uint)value));
+        for(int variable=0;variable<512;variable++)
+        {
+            int index=variable;
+            Integer("battle_event_variables/"+index,world=>world.Battle!.Script!.Variables[index],(world,value)=>world.Battle!.Script!.Variables[index]=unchecked((short)value));
+        }
+        Boolean("battle_script/combat_active",world=>world.Battle!.Script!.CombatActive,(world,value)=>world.Battle!.Script!.CombatActive=value);
         Integer("battle_ai/turn_slot",static world=>world.Battle!.Decisions.TurnSlot,static(world,value)=>world.Battle!.Decisions.TurnSlot=checked((int)value));
         Integer("battle_ai/reaction_slot",static world=>world.Battle!.Decisions.ReactionSlot,static(world,value)=>world.Battle!.Decisions.ReactionSlot=checked((int)value));
         Integer("battle_ai/end_turn_slot",static world=>world.Battle!.Decisions.EndTurnSlot,static(world,value)=>world.Battle!.Decisions.EndTurnSlot=checked((int)value));
@@ -41,6 +47,12 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
                 int cell=variable;Integer(prefix+"words/"+cell,world=>world.Battle!.Decisions.Enemies[index].Words[cell],(world,value)=>world.Battle!.Decisions.Enemies[index].Words[cell]=unchecked((ushort)value));
             }
             string actor="battle_slots/"+slot+"/";
+            for(int variable=0;variable<4;variable++)
+            {
+                int cell=variable;Integer(prefix+"fixed/"+cell,world=>world.Battle!.Decisions.Enemies[index].Fixed[cell],(world,value)=>world.Battle!.Decisions.Enemies[index].Fixed[cell]=unchecked((int)value));
+            }
+            Integer(actor+"gear_hp",world=>world.Battle![selected].Character.Gear.Hp,(world,value)=>world.Battle![selected].Character.Gear.Hp=value);
+            Integer(actor+"gear_max_hp",world=>world.Battle![selected].Character.Gear.MaxHp,(world,value)=>world.Battle![selected].Character.Gear.MaxHp=value);
             Integer(actor+"exp_reward",world=>world.Battle![selected].ExpReward,(world,value)=>world.Battle![selected].ExpReward=unchecked((uint)value));
             Integer(actor+"gold_reward",world=>world.Battle![selected].GoldReward,(world,value)=>world.Battle![selected].GoldReward=unchecked((uint)value));
             Integer(actor+"primary_drop_class",world=>world.Battle![selected].PrimaryDrop.Class,(world,value)=>world.Battle![selected].PrimaryDrop=world.Battle[selected].PrimaryDrop with { Class=checked((int)value) });

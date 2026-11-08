@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
-from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_A3,UC_MIPS_REG_S0,UC_MIPS_REG_S1,UC_MIPS_REG_S4,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0
+from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_A3,UC_MIPS_REG_S0,UC_MIPS_REG_S1,UC_MIPS_REG_S4,UC_MIPS_REG_S3,UC_MIPS_REG_S6,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.field_events import FieldEventCompiler
@@ -149,6 +149,30 @@ def main():
             assert data[:2]==b'\xff\xff' and data[2]==0 and data[3]==255
         compiled=FieldEventCompiler(bytes(header)+bytes([0x92]),field=22).compile()
         cases.append(dict(name=f'clear_slots_{flags}',catalog=[compiled['flow']],flags0=flags,expected=[dict(path=['entities','0','flags0'],value=flags),dict(path=['entities','0','script_generation'],value=1)]))
+    sound_fades=[]
+    cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(sound_fades.append(tuple(machine.reg_read(register) for register in (UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2))),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x8003a450,end=0x8003a450)
+    for volume,channel,ticks in ((0,0,0),(127,3,1000),(64,7,19)):
+        code=bytes.fromhex('fe8c')+struct.pack('<3H',volume|0x8000,channel|0x8000,ticks|0x8000)
+        cpu.mem_write(0x140000,code);cpu.mem_write(0x1500cc,struct.pack('<H',1))
+        cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(0x8008f3d0,0x801ff000,count=10000)
+        assert sound_fades[-1]==(channel*2,volume,ticks)
+        compiled=FieldEventCompiler(bytes(header)+code+bytes(1),field=24).compile()
+        assert compiled['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]['args']==dict(channel=channel,volume=volume/127,ticks=ticks)
+    # Battle OP39 captures m88's authored destination even when its invocation
+    # target is a carried Gear. Execute the original leaf and track constructor.
+    battle=unpack(disc.file(disc.dirs[1]+14));cpu.mem_write(0x6faf0,battle)
+    cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(machine.reg_write(UC_MIPS_REG_V0,0x80150000),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x800a2330,end=0x800a2330)
+    for anchor in ((4634,-1022,4049),(0,0,0),(-400,200,800)):
+        for options in (0x0101,0x2040):
+            cpu.mem_write(0x110000,bytes(0xb0));cpu.mem_write(0x110004,struct.pack('<I',0x80120000));cpu.mem_write(0x110088,struct.pack('<3h',*anchor))
+            cpu.mem_write(0x120000,bytes(0x78));cpu.mem_write(0x12005c,struct.pack('<3i',1250,-2392,1230));cpu.mem_write(0x150000,bytes(24))
+            cpu.mem_write(0x130000,struct.pack('<H',options));cpu.mem_write(0x1fd130,bytes(4))
+            for register,value in ((UC_MIPS_REG_S3,0x80130000),(UC_MIPS_REG_S4,0x80110000),(UC_MIPS_REG_S6,6),(UC_MIPS_REG_SP,0x801fd000),(UC_MIPS_REG_RA,0x801ff000)):cpu.reg_write(register,value)
+            cpu.emu_start(0x800ac930,0x800adebc,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x800adebc
+            assert struct.unpack('<I',cpu.mem_read(0x120070,4))[0]==0x80150000
+            assert struct.unpack('<3h',cpu.mem_read(0x15000a,6))==anchor
+            assert struct.unpack('<2H',cpu.mem_read(0x150006,4))==(6,options&255)
+            assert struct.unpack('<H',cpu.mem_read(0x150012,2))[0]==options>>8
     for case in cases:
         positions=case.pop('positions',[dict(x=0,y=0,z=0)])
         entities={str(actor):dict(initialized=False,enabled=True,update_tick=0,flags0=0,flags4=0,position=position,destination=dict(x=0,y=0,z=0),dialogue_style=dict(x=0,y=0,width=0,height=0,flags=0)) for actor,position in enumerate(positions)}
@@ -160,7 +184,7 @@ def main():
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(Path(__file__).resolve().parents[1]),'res://tests/native_field_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=60)
         assert result.returncode==0 and 'XENO_NATIVE_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
         print(result.stdout.strip())
-    print(f'XENO_FOREST_SOURCE_VALUES_PASS sqrt_cases={len(values)} distance_cases=10 jump_cases=14 original_sdk_table=1 original_operand_readers=1 clear_slots_cases=4 bound_3d_destinations=2 heading_modes=3 procedural_tracks=2 root_motion_samples=36 native_typed_flows=1')
+    print(f'XENO_FOREST_SOURCE_VALUES_PASS sqrt_cases={len(values)} distance_cases=10 jump_cases=14 original_sdk_table=1 original_operand_readers=1 clear_slots_cases=4 bound_3d_destinations=2 heading_modes=3 procedural_tracks=2 root_motion_samples=36 gear_anchor_tracks=6 sound_fades={len(sound_fades)} native_typed_flows=1')
 
 
 if __name__=='__main__':main()

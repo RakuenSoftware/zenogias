@@ -1371,6 +1371,10 @@ class BattleRulesCompiler:
             if chance_mode not in (0,1) or mode not in (0,1,2,3,5):
                 raise ValueError('Unverified drain accuracy/stat selector.')
             return dict(operation='drain',power=attack[0x11],accuracy=attack[0x1c],accuracy_mode=chance_mode,stat_selector=mode)
+        if attack[0x16]==1:
+            return dict(operation='healing',power=attack[0x11])
+        if attack[0x16]==4 and attack[0x1a]==6 and attack[0x18] in (0,1):
+            return dict(operation='maximum_hp_damage',power=0,accuracy=attack[0x1c],accuracy_mode=attack[0x18])
         raise ValueError(f'Unconverted attack result kind {attack[0x16]}.')
 
     @staticmethod

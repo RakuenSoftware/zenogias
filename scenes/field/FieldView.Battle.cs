@@ -40,6 +40,8 @@ public partial class FieldView
                 participant.ReadPosition=()=>new(body.Position.X,body.Position.Y,body.Position.Z);
                 participant.WritePosition=value=>Field.SetActorPosition(participant.ActorId,new(value.X,value.Y,value.Z));
                 participant.Position=participant.Home;
+                if(Field.Rigs.TryGetValue(participant.ActorId,out var rig))rig.Visible=participant.Mounted && !participant.Hidden;
+                if(Field.SpriteStates.ContainsKey(participant.ActorId) && Field.SetCharacterVisibility(participant.ActorId,!participant.Mounted && !participant.Hidden)!=Error.Ok)throw new InvalidOperationException("Cannot select the combatant's current body.");
                 if (Field.GroundActor(participant.ActorId)!=Error.Ok || participant.CurrentTarget>=0 && Field.AimActor(participant.ActorId,new(ActorAimKind.Actor,Target:Encounter.State[participant.CurrentTarget].ActorId))!=Error.Ok) throw new InvalidOperationException("Cannot place the original combatant.");
             }
             using (var source=JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[Definition.BattleInterface]))) _battleInterface=new(Field,source.RootElement,_assets.ResolvedAssets);
@@ -242,6 +244,7 @@ public partial class FieldView
                 case BattleActionKind.HideName:_battleInterface!.DrawAttackName(actor.Slot-2,0,false);break;
                 case BattleActionKind.Relocate:break; // Calculation has already moved the source formation membership.
                 case BattleActionKind.Camera:
+                    if(state.Script is {CameraMode:2})break;
                     if (_battleCameraCommand is not { } camera || camera.Execute(encounter.World,default)!=Error.Ok) throw new InvalidOperationException("Cannot apply the original queued camera selection.");break;
                 default:throw new InvalidOperationException("Unconverted native presentation operation: "+action.Kind);
             }

@@ -60,6 +60,7 @@ public sealed class TurnCycle
 /// <summary>The source enemy program has sixteen byte and eight word variables.</summary>
 public sealed class EnemyMemory
 {
+    public int[] Fixed { get; } = new int[4];
     public byte[] Bytes { get; } = new byte[16];
     public ushort[] Words { get; } = new ushort[8];
 }

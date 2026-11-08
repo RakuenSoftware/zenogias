@@ -8,6 +8,8 @@ namespace Xeno;
 public sealed class BattleCinematicState
 {
     public readonly short[] Variables=new short[512];
+    public bool CombatActive=true;
+    public int CameraMode=1;
     public FieldDestination? ReturnDestination;
     public CinematicActorState[] Actors = [];
     public long Tick, Phase = -1, Quotient, GearTicket;
@@ -54,7 +56,7 @@ public sealed class GearControllerState
     public string Target = "", WaitMode = "clip", Owner = "", AnchorActor = "";
     public GearTargetSelection TargetSnapshot;
     public Vector3 Anchor;
-    public double Step = 1d / 64;
+    public double Step = 1d / 64, CameraHeight;
     public long RandomValue, Generation, Initialized, Done, Ticket, CompletedTicket;
     public readonly GearQueueEntry[] Queue = new GearQueueEntry[4];
     public readonly GearCallbackState Distance = new(), Timer = new(), Ground = new();

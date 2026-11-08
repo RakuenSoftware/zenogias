@@ -105,6 +105,7 @@ public sealed partial class BattleEncounter
             {
                 if(State[slot].Mounted && !source.TryGetProperty("gear_positions",out _))throw new ArgumentException("Mounted party has no original Gear formation positions.");
                 State[slot].Row=State[slot].Mounted?slot:partyRows[slot].GetInt32();
+                State[slot].FootRow=partyRows[slot].GetInt32();
                 State[slot].Character.CommandsDefault=State[slot].Character.CommandsEnabled;
             }
             foreach (var enemy in source.GetProperty("enemies").EnumerateArray())
@@ -162,6 +163,8 @@ public sealed partial class BattleEncounter
                         supported|=character==actor.Character.Id && gear==(actor.Mounted?actor.Character.Gear.Id:-1);
                         if(character==actor.Character.Id && (gear<0 || gear==actor.Character.Gear.Id))
                         {
+                            if(State.PlayerForms[slot,gear<0?0:1])throw new ArgumentException("Duplicate party attack profile for one body.");
+                            State.PlayerForms[slot,gear<0?0:1]=true;
                             var inputs=profile.GetProperty("inputs");if(inputs.GetArrayLength()!=8)throw new ArgumentException("Missing original attack input choices.");
                             for(int step=0;step<8;step++)
                             {

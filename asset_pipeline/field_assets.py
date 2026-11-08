@@ -103,10 +103,11 @@ class FieldAssetImporter:
             assets.update(BattleAssetImporter(disc,2,3).install(destination,audio_cache=audio_cache))
             mountain_battles=BattleAssetImporter(disc,15,0)
             assets.update(mountain_battles.install(destination,audio_cache=audio_cache,encounters=tuple(index for index,weight in enumerate(mountain_battles.encounter_weights) if weight)))
-            for field,scripted in ((22,(8,9)),(23,(14,))):
+            for field,scripted in ((22,(8,9)),(23,(14,)),(24,())):
                 forest_battles=BattleAssetImporter(disc,field,0)
                 encounters=tuple(sorted(set(scripted)|{index for index,weight in enumerate(forest_battles.encounter_weights) if weight}))
                 assets.update(forest_battles.install(destination,audio_cache=audio_cache,encounters=encounters))
+            assets.update(BattleAssetImporter(disc,24,15).install(destination,audio_cache=audio_cache))
             cinematic=json.loads((destination/assets['battle.2.1.cinematic']['file']).read_text())
             requests.update(tuple(request) for request in cinematic['audio_requests'])
             assets.update(AudioAssetImporter.install(disc,destination,requests,cache=audio_cache))

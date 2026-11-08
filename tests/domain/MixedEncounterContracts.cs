@@ -80,9 +80,12 @@ internal static class MixedEncounterContracts
         state.Phase=BattlePhase.Player;state.Cycle.Stage=TurnStage.Active;state.Cycle.Slot=0;state.Cycle.Requested=state.Cycle.Completed+1;state[4].Character.Gear.Hp=100;
         foreach(bool mounted in new[]{false,true})
         {
-            fei.Mounted=mounted;state.PlayerPlan.Clear();state.Queue.Completed=state.Queue.Requested;state.RemainingAp=4;state.Chain=0;state.FormationCommitted=false;
+            state.PlayerPlan.Clear();state.Queue.Completed=state.Queue.Requested;state.RemainingAp=4;state.Chain=0;state.FormationCommitted=false;
+            long hp=fei.Hp,gearHp=fei.Gear.Hp;var changed=state.SetMounted(0,mounted);
+            if(!changed.Succeeded || !ReferenceEquals(state[0].Character,fei) || fei.Hp!=hp || fei.Gear.Hp!=gearHp || state[0].Home!=(mounted?state.GearPositions[state[0].Row,0]:state.RowPositions[state[0].Row][state[0].Member]))throw new Exception("A body change detached resources or lost its formation: "+changed.Error);
             long fuel=fei.Gear.Fuel;
             if(!encounter.Attack(1,4) || state.PlayerPlan[^1].Animation!=(mounted?32:0) || state.RemainingAp!=4-(mounted?fei.ApPerTurn:1) || fei.Gear.Fuel!=fuel-(mounted?10:0))throw new Exception("A live form change retained the entry-time attack inputs or costs.");
+            if(state.SetMounted(0,!mounted).Succeeded || fei.Mounted!=mounted)throw new Exception("An unfinished action admitted a body change.");
         }
         world.EndBattle();if(fei.InEncounter || citan.InEncounter)throw new Exception("Mixed retirement left a participant live.");
         Console.WriteLine("XENO_MIXED_ENCOUNTER_PASS shared_input=1 shared_turns=1 shared_queue=1 shared_return=1 cross_form_targets=2 mounted_defend=1 rejected_costs_unchanged=1 canonical_records=2 drawing_selector=1 live_form_inputs=2 live_form_drawings=2");

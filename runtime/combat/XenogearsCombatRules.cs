@@ -710,6 +710,38 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             battle.StatusExpiration.ExpiredMask = expired; battle.StatusExpiration.Completed = battle.StatusExpiration.Requested;
             return CommandResult.Success;
         }
+        if(arguments.Operation is CombatOperation.Healing or CombatOperation.MaximumHpDamage)
+        {
+            var attacker=arguments.Attacker;var target=arguments.Target;
+            if(attacker==null || target==null || !ReferenceEquals(battle[attacker.Slot],attacker) || !ReferenceEquals(battle[target.Slot],target) || !attacker.Filled || !target.Filled)return new(false,"Invalid combat participant.");
+            foreach(ref var damage in battle.Damage.AsSpan()) {damage.Type=-1;damage.Amount=0;}
+            ref var packet=ref battle.Damage[target.Slot];var a=attacker.Character;var t=target.Character;
+            if(arguments.Operation==CombatOperation.Healing)
+            {
+                // Retail 80095690: every intermediate is a signed halfword;
+                // mounted targets receive the same healing result with zero amount.
+                int amount=unchecked((short)(a.Ether*arguments.Power));
+                if((a.Status8a&0x2000)!=0)amount=unchecked((short)(amount*2));
+                int traits=t.Status8c|t.Status8e;
+                if((traits&0x100)!=0)amount=unchecked((short)(amount*7/10));
+                if((traits&0x200)!=0)amount=unchecked((short)(amount*13/10));
+                packet.Type=2;packet.Amount=unchecked((uint)(target.Mounted?0:amount));
+            }
+            else
+            {
+                // Retail 80096018, selector6: publish the old maximum before
+                // capping the authoritative maximum resource to 9999.
+                int accuracy=arguments.AccuracyMode==0?a.SpecialAccuracy:arguments.Accuracy;
+                uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;
+                if((int)((seed>>16)&32767)%100>accuracy)packet.Type=6;
+                else
+                {
+                    packet.Type=0;packet.Amount=unchecked((int)target.MaxHp);
+                    if(target.Mounted)t.Gear.MaxHp=Math.Min(t.Gear.MaxHp,9999);else t.MaxHp=Math.Min(t.MaxHp,9999);
+                }
+            }
+            return CommandResult.Success;
+        }
         if (arguments.Operation == CombatOperation.Physical)
         {
             var attacker = arguments.Attacker; var target = arguments.Target;

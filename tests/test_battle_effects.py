@@ -247,6 +247,29 @@ class BattleEffectsTests(unittest.TestCase):
         self.assertEqual(request,['battle_effects','gear.effect','requested'])
         self.assertEqual(compiler.catalog[0]['enter_commands'][0]['args']['node'],'Gear')
 
+    def test_gear_effect_uses_live_target_form_for_its_original_basis(self):
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=struct.pack('<2H',1,4)+struct.pack('<3H',0x500,4,0)+bytes.fromhex('8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        record=dict(animation=0,auxiliary_bundle=False,scale=256,bone=0,offset=[0,-64,0],flags=0,placement=128,absolute_yaw=False)
+        compiler.compile('gear.effect',dict(record=record,actor='3',context=dict(target='0')),SimpleNamespace(scale=1))
+        transitions=compiler.catalog[0]['nodes']['placement']['transitions']
+        self.assertEqual(transitions[0]['when'],dict(path=['battle_slots','0','mounted'],value=True))
+        self.assertEqual(transitions[0]['commands'][0]['args']['target'],'0')
+        self.assertEqual(transitions[1]['commands'][0]['args']['target'],'3')
+        self.assertEqual(transitions[1]['commands'][0]['args']['position_actor'],'0')
+
+    def test_nested_reaction_compilation_preserves_parent_pool_ordinals(self):
+        compiler=BattleEffectCompiler(None,{'0':{},'3':{}},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        data=bytearray(struct.pack('<3H',0x500,4,0)+bytes.fromhex('e30a00 bd00 8e')+bytes(4)+struct.pack('<3H',0,4,0)+bytes.fromhex('8e'))
+        compiler.sources['enemy.11.0']=bytes(data)
+        compiler.sources['party.base.0']=bytes(data)
+        compiler.sources[None]=struct.pack('<2H',1,4)+struct.pack('<3H',0x500,4,0)+bytes.fromhex('8e')
+        for bank in compiler.sources:compiler.sprites[bank]=SimpleNamespace(frame=lambda number:None,frame_count=1)
+        root=compiler.controller('attack','enemy.11.0',0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(pool_group='attack',camera_mode='fit',context=dict(origin='3',target='0'),target_path=['battle','attack_target_actor']))
+        child=next(flow for flow in compiler.catalog if flow['id'].startswith('attack.child.'))
+        self.assertNotEqual(child['enter_commands'][0]['args']['actor'],root['actor'])
+
     def test_directional_frame_tables_keep_every_view_and_table_cursor(self):
         compiler=BattleEffectCompiler(None)
         data=bytearray(56);struct.pack_into('<7H',data,0,2,54,12,18,24,30,36)

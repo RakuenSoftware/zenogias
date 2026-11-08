@@ -897,7 +897,9 @@ class FieldEventCompiler:
                 command('sound.play',dict(asset=immediate(2),pan=(immediate(4)-64)/64,volume=immediate(6)/127,channel=3))
             elif op == 0xfe and ex==0x8c:
                 length = 8
-                command('sound.volume',dict(channel=immediate(2),volume=immediate(4)/127,ticks=immediate(6)))
+                # US8008f3d0 passes operand3's channel pair, operand1's
+                # volume and operand5's duration to 8003a450.
+                command('sound.volume',dict(channel=immediate(4),volume=immediate(2)/127,ticks=immediate(6)))
             elif op == 0xfe and ex==0x5c:
                 mode = self.code[pc+2]
                 if mode==0:

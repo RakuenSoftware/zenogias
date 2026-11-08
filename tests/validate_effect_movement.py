@@ -15,7 +15,7 @@ from asset_pipeline.battle_effects import BattleEffectCompiler
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 
 
-def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None,attachment_result=None,stack_result=None,child_result=None,mirrored=False,parent_fields=None,transform_result=None,frame_result=None,motion_result=None,wait_result=None,jump_result=None,color_result=None,voice_state=None,gravity_result=None):
+def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None,attachment_result=None,stack_result=None,child_result=None,mirrored=False,parent_fields=None,transform_result=None,frame_result=None,motion_result=None,wait_result=None,jump_result=None,color_result=None,voice_state=None,gravity_result=None,facing_result=None):
     from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
     from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_GP
     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
@@ -63,6 +63,9 @@ def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_res
         slot=voice_state['slot'];cpu.mem_write(0xc3622,bytes([int(voice_state['enabled'])]));cpu.mem_write(0xc3626,struct.pack('<H',voice_state['seen']))
         cpu.mem_write(0xc3eb6+slot*28,bytes([voice_state['character']]))
         cpu.mem_write(0x1200a8,struct.pack('<I',(slot&3)<<30));cpu.mem_write(0x1200ac,struct.pack('<I',slot>>2))
+    if facing_result is not None:
+        cpu.mem_write(0x1200ac,struct.pack('<I',struct.unpack('<I',cpu.mem_read(0x1200ac,4))[0]|12))
+        cpu.mem_write(0x12003c,struct.pack('<I',0x18));cpu.mem_write(0x120032,struct.pack('<H',1024))
     allocations=[]
     if child_result is not None:
         cursor=0x80180000
@@ -75,6 +78,7 @@ def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_res
     for register,value in ((UC_MIPS_REG_A0,actor),(UC_MIPS_REG_RA,0x801ff000),(UC_MIPS_REG_SP,0x801fe000)):cpu.reg_write(register,value)
     cpu.emu_start(0x800c11cc,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
     if voice_state is not None:voice_state['result_seen']=struct.unpack('<H',cpu.mem_read(0xc3626,2))[0]
+    if facing_result is not None:facing_result.extend((struct.unpack('<H',cpu.mem_read(0x120032,2))[0],struct.unpack('<I',cpu.mem_read(0x1200ac,4))[0]&12,struct.unpack('<I',cpu.mem_read(0x12003c,4))[0]&24))
     if color_result is not None:color_result.extend(cpu.mem_read(0x120028,3))
     if attachment_result is not None:attachment_result.extend(struct.unpack('<3i',cpu.mem_read(0x120000,12)))
     if stack_result is not None:stack_result.extend(cpu.mem_read(0x12008c,18))
@@ -102,6 +106,9 @@ def main():
     if executable_path is not None:
         executable=executable_path.read_bytes();assert hashlib.sha256(executable).hexdigest()=='dc0b2dd786203d4cce5927c5a3fc85a18f39a3f7406078860076ebb0bbae7119'
         with XenogearsDisc(next((Path(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--disc=')),root/'disc1.bin')) as disc:overlay=unpack(disc.file(disc.dirs[1]+14))
+    if executable is not None:
+        facing=[];retail_movement(executable,overlay,0,0,False,bytes.fromhex('c30f8e'),facing_result=facing)
+        assert facing==[0,0,0],facing
     for extent in (0,1,2,3,22,44,255,510):
         attached=[]
         if executable is not None:
@@ -263,7 +270,7 @@ def main():
             frames=[]
             retail_movement(executable,overlay,0,0,False,bytes([opcode,0x8e]),frame_result=frames,parent_fields={0x34:struct.pack('<h',7),0x3c:struct.pack('<I',1),0x20:struct.pack('<I',0x80120300)})
             assert frames==[expected],(opcode,frames)
-    print(f'XENO_EFFECT_MOVEMENT_PASS cases={len(cases)} indexed_operations=1 signed_speed=1 low_byte_rng=1 source_calls=1 color_cases=42 voice_cases=72 target_extents=8 retail_handlers={int(executable_path is not None)}')
+    print(f'XENO_EFFECT_MOVEMENT_PASS cases={len(cases)} indexed_operations=1 signed_speed=1 low_byte_rng=1 source_calls=1 color_cases=42 voice_cases=72 target_extents=8 absolute_heading_reset=1 retail_handlers={int(executable_path is not None)}')
 
 
 if __name__=='__main__':main()

@@ -14,7 +14,7 @@ public sealed partial class XenoSceneBindings
         string actor = args.GetProperty("actor").GetString()!;
         if (scene.PrepareActorPresentation(actor) != Error.Ok) throw new ArgumentException("Missing installed attachment actor: " + actor);
         foreach (var property in args.EnumerateObject())
-            if (!(property.Name == "actor" || type == "actor.attach" && property.Name is "target" or "node" or "offset" or "offset_x" or "offset_y" or "offset_z" or "axes" or "follow" or "inherit_heading" or "position_quantum" or "position_rounding" or "target_drawing_anchor" or "subject_drawing_anchor")) throw new ArgumentException("Unbound attachment argument: " + property.Name);
+            if (!(property.Name == "actor" || type == "actor.attach" && property.Name is "target" or "position_actor" or "node" or "offset" or "offset_x" or "offset_y" or "offset_z" or "axes" or "follow" or "inherit_heading" or "position_quantum" or "position_rounding" or "target_drawing_anchor" or "subject_drawing_anchor")) throw new ArgumentException("Unbound attachment argument: " + property.Name);
         bool bound = command.TryGetProperty("args_from", out var operands);
         if (bound) foreach (var property in operands.EnumerateObject())
             if (type != "actor.attach" || property.Name is not ("target" or "offset" or "offset_x" or "offset_y" or "offset_z")) throw new ArgumentException("Unbound attachment operand: " + property.Name);
@@ -28,6 +28,7 @@ public sealed partial class XenoSceneBindings
             if (literalTarget != null) target = _ => literalTarget;
             if (bound && operands.TryGetProperty("target", out var path)) { target = TextPath(path); literalTarget = null; }
             if (target == null) throw new ArgumentException("An attachment needs a bound target.");
+            string positionActor=args.TryGetProperty("position_actor",out var positionSource)?positionSource.GetString()!:"";
             string node = args.TryGetProperty("node", out source) ? source.GetString()! : ""; Node3D? anchor = null;
             if (node != "" && (literalTarget == null || scene.BindAttachmentAnchor(literalTarget, node, out anchor) != Error.Ok)) throw new ArgumentException("Missing installed attachment anchor: " + node);
             bool follow = !args.TryGetProperty("follow", out source) || source.GetBoolean(), inherit = args.TryGetProperty("inherit_heading", out source) && source.GetBoolean();
@@ -60,7 +61,7 @@ public sealed partial class XenoSceneBindings
             if (bound && operands.TryGetProperty("offset_x", out path)) x = NumberPath(path);
             if (bound && operands.TryGetProperty("offset_y", out path)) y = NumberPath(path);
             if (bound && operands.TryGetProperty("offset_z", out path)) z = NumberPath(path);
-            apply = (XenoWorld world, in PresentationReceipt _) => scene.AttachActor(actor, target(world), new((float)x(world), (float)y(world), (float)z(world)), axes, follow, inherit, quantum, rounding, anchor, node,targetDrawingAnchor,subjectDrawingAnchor);
+            apply = (XenoWorld world, in PresentationReceipt _) => scene.AttachActor(actor, target(world), new((float)x(world), (float)y(world), (float)z(world)), axes, follow, inherit, quantum, rounding, anchor, node,targetDrawingAnchor,subjectDrawingAnchor,positionActor);
         }
         var prepared = new XenoPresentation(apply); return _ => prepared;
     }

@@ -13,7 +13,7 @@ from .gear_events import GearEventCompiler
 
 
 class BattleCinematicCompiler:
-    def __init__(self,disc,field=2,battle=1,*,compact_identifiers=True,native_encounter=False,transition=0,actors=None):
+    def __init__(self,disc,field=2,battle=1,*,compact_identifiers=True,native_encounter=False,transition=0,actors=None,combat_events=False):
         self.disc=disc
         self.compact_identifiers=compact_identifiers
         self.arena=BattleAssetImporter(disc,field,battle)
@@ -22,7 +22,7 @@ class BattleCinematicCompiler:
         if actors is not None:self.context['actors']=deepcopy(actors)
         self.context['cinematic_without_damage_display']=not native_encounter
         self.context['transition']=transition
-        self.program=BattleEventCompiler.from_disc(disc,field,battle,compact_invocations=True,native_encounter=native_encounter)
+        self.program=BattleEventCompiler.from_disc(disc,field,battle,compact_invocations=True,native_encounter=native_encounter,combat_events=combat_events)
         bundles={command['args']['asset'] for flow in self.program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='battle.choreography_bind'}
         if len(bundles)>1:raise ValueError('Unconverted choreography bank replacement.')
         self.choreography_bundle=next(iter(bundles),0)
@@ -43,7 +43,7 @@ class BattleCinematicCompiler:
     def variant(self,actor,origin,target,action,damage_type=None,bank=None):
         actor,origin,target=str(actor),str(origin),str(target)
         selected_bank=bank
-        bank=bank if bank is not None else 226 if action==85 else self.rigs[self.context['actors'][actor]['rig']].basic_attack_bank if action in (32,33,34) else None
+        bank=bank if bank is not None else 226 if action==85 else self.rigs[self.context['actors'][actor]['rig']].basic_attack_bank if action in (32,33,34,35,36) else None
         if bank is None and action>=80:
             rig=self.rigs[self.context['actors'][actor]['rig']]
             candidates=[]
@@ -85,6 +85,8 @@ class BattleCinematicCompiler:
         if tail:ticket=[] # Original awaited owner follows the recovery tail.
         activation=[dict(op='set',path=path+['owner'],value=identity),dict(op='add',path=path+['generation'],value=1)]+ticket
         choices=[dict(automatic=True,when={} if tail else dict(path=path+['defer'],value=False),effects=activation,to=prefix+'.initialized')]
+        if self.context['actors'][actor].get('mixed'):
+            choices.insert(0,dict(automatic=True,when=dict(path=['battle_slots',actor,'mounted'],value=False),effects=[dict(op='copy',path=path+['completed_ticket'],value_path=local)] if awaited else [],to=suffix))
         if not tail:
             for slot in range(4):
                 queue=path+['queue',str(slot)]
@@ -420,6 +422,10 @@ class BattleCinematicCompiler:
                     elif kind=='battle.choreography':
                         edge.setdefault('effects',[]).append(dict(op='add',path=['choreography','requests',str(args['clip'])],value=1))
                         edge['commands'].remove(command)
+                    elif kind=='battle.mount':
+                        actor=str(args['slot']);bank=self.context['actors'][actor].get('rig')
+                        if not bank:raise ValueError('The mounted party member has no installed Gear.')
+                        args['bank']=bank
                     elif kind=='battle.choreography_bind':
                         if args['asset']!=self.choreography_bundle:raise ValueError('Unconverted battle choreography bundle.')
                         edge['commands'].remove(command)
@@ -429,7 +435,7 @@ class BattleCinematicCompiler:
                     elif kind in ('battle.combat_result','battle.result_presentation'):
                         edge.setdefault('effects',[]).append(dict(op='set',path=['battle_result' if kind=='battle.combat_result' else 'battle_result_presentation'],value=args))
                         edge['commands'].remove(command)
-                    elif kind=='sound.play' and args.get('bank') in ('battle','battle_event'):
+                    elif kind in ('sound.play','sound.volume') and args.get('bank') in ('battle','battle_event'):
                         sound=int(args['asset'])
                         family='battle_sound' if args.pop('bank')=='battle_event' else 'sound'
                         asset=('battle.event.' if family=='battle_sound' else 'resident.')+str(sound)

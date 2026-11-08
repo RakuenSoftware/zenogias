@@ -89,9 +89,16 @@ class BattleEffectCompiler:
         header=struct.unpack_from('<H',data,2+animation*2)[0]
         scale=int(record['scale']*int(rig.scale*4096))>>8
         root=self.controller(identifier,bank,header,None,dict(color=[128,128,128],scale=2.0,velocity=[0,0,0],gravity=0.0),args,root_scale=scale/4096,task_owner='actor.'+str(args['actor']))
-        root['enter_commands'].insert(0,dict(type='actor.attach',args=dict(actor=root['actor'],target=args['actor'],node='Bone'+str(record['bone']-1) if record['bone'] else 'Gear',offset=[record['offset'][0]/64,-record['offset'][1]/64,record['offset'][2]/64],follow=bool(record['flags']&1))))
-        if record['placement']==1:root['enter_commands'].insert(1,dict(type='actor.ground',args=dict(actor=root['actor'])))
-        elif record['placement']!=0:raise ValueError('Untranslated battle effect placement mode.')
+        attachment=dict(actor=root['actor'],target=args['actor'],node='Bone'+str(record['bone']-1) if record['bone'] else 'Gear',offset=[record['offset'][0]/64,-record['offset'][1]/64,record['offset'][2]/64],follow=bool(record['flags']&1))
+        if record['placement']&128:
+            recipient=str(args['context']['target']);flow=root['flow'];entry=flow['entry'];flow['entry']='placement'
+            mounted=dict(attachment,target=recipient)
+            fallback=dict(attachment,position_actor=recipient)
+            flow['nodes']['placement']=dict(transitions=[dict(automatic=True,when=dict(path=['battle_slots',recipient,'mounted'],value=True),commands=[dict(type='actor.attach',args=mounted)],to=entry),dict(automatic=True,commands=[dict(type='actor.attach',args=fallback)],to=entry)])
+            self.dynamic_controllers.add(identifier)
+        else:root['enter_commands'].insert(0,dict(type='actor.attach',args=attachment))
+        if record['placement']&127==1:root['enter_commands'].insert(1,dict(type='actor.ground',args=dict(actor=root['actor'])))
+        elif record['placement']&127!=0:raise ValueError('Untranslated battle effect placement mode.')
         if record['absolute_yaw']:raise ValueError('Untranslated absolute battle effect heading.')
         flow=root['flow']
         flow['enter_commands']=root['enter_commands']
@@ -210,6 +217,7 @@ class BattleEffectCompiler:
         if mode not in (0,4,5,9,10,11,15):raise ValueError(f'Untranslated battle effect render mode {mode}.')
         sprite_bank='solid' if mode==9 else None if mode==5 else context.get('drawing_bank',bank)
         if mode!=15:self.source(sprite_bank)
+        prior_ordinals=self.pool_ordinals
         if self.actor_pool is not None:
             if parent is None:self.pool_ordinals={}
             ordinal=self.pool_ordinals.get(sprite_bank,0);self.pool_ordinals[sprite_bank]=ordinal+1
@@ -1053,6 +1061,7 @@ class BattleEffectCompiler:
                     if args.get(key)==parent:
                         command.setdefault('args_from',{})[key]=own+['parent_actor'];args.pop(key)
         flow['enter_commands']=enter_commands
+        if self.actor_pool is not None and parent is None:self.pool_ordinals=prior_ordinals
         return dict(actor=actor,flow=flow,enter_commands=enter_commands,request=own+['requested'])
 
     def link_timelines(self):

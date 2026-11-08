@@ -139,6 +139,8 @@ public sealed partial class XenoSceneBindings
             {
                 "camera.point" => property.Name is "component" or "role" or "position",
                 "camera.capture" => property.Name is "target" or "position", "camera.script" => property.Name == "enabled",
+                "camera.frustum_offset"=>property.Name=="offset",
+                "camera.hold"=>property.Name=="component",
                 "camera.follow" => property.Name is "actor" or "ticks",
                 "camera.geometry" => property.Name is "distance" or "vertical_fov" or "azimuth" or "pitch" or "sprite_near", _ => false
             };
@@ -154,7 +156,17 @@ public sealed partial class XenoSceneBindings
             if (!accepted) throw new ArgumentException("Unbound " + type + " operand: " + property.Name);
         }
         XenoPresentationAction apply;
-        if (type == "camera.capture")
+        if(type=="camera.hold")
+        {
+            CameraPart component=args.GetProperty("component").GetString() switch {"eye"=>CameraPart.Eye,"target"=>CameraPart.Target,_=>throw new ArgumentException("Invalid camera hold component.")};
+            apply=(XenoWorld _,in PresentationReceipt _)=>scene.SnapCamera(component,component==CameraPart.Eye?scene.CameraEye:scene.CameraTarget);
+        }
+        else if(type=="camera.frustum_offset")
+        {
+            var source=args.GetProperty("offset");if(source.GetArrayLength()!=2)throw new ArgumentException("A projection offset needs two components.");
+            var offset=new Vector2(source[0].GetSingle(),source[1].GetSingle());apply=(XenoWorld _,in PresentationReceipt _)=>scene.SetCameraFrustumOffset(offset);
+        }
+        else if (type == "camera.capture")
         {
             bool target = args.TryGetProperty("target", out var flag) && flag.GetBoolean(), position = args.TryGetProperty("position", out flag) && flag.GetBoolean();
             var writeEye = _writeCameraEyeStart; var writeTarget = _writeCameraTargetStart;

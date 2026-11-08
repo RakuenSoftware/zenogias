@@ -15,13 +15,15 @@ public sealed partial class AttackProfile
             var record=records[index];if (record.ValueKind==JsonValueKind.Null) continue;
             string operation=record.GetProperty("operation").GetString()!;
             foreach (var field in record.EnumerateObject())
-                if (field.Name is not ("operation" or "power") && !(operation=="physical" && field.Name is "hit_modifier" or "attack_flags" or "power_components" or "power_mode") && !(operation=="drain" && field.Name is "accuracy" or "accuracy_mode" or "stat_selector")) throw new ArgumentException("Unbound native attack field: "+field.Name);
+                if (field.Name is not ("operation" or "power") && !(operation=="physical" && field.Name is "hit_modifier" or "attack_flags" or "power_components" or "power_mode") && !(operation is "drain" or "maximum_hp_damage" && field.Name is "accuracy" or "accuracy_mode" or "stat_selector")) throw new ArgumentException("Unbound native attack field: "+field.Name);
             attacks[index]=new CommandStep<XenoWorld,CombatCommand>[BattleState.SlotCount][];
             foreach (var target in targets)
             {
                 var command=operation switch
                 {
                     "physical"=>new CombatCommand(CombatOperation.Physical,actor,target,Power:record.GetProperty("power").GetInt32(),HitModifier:record.GetProperty("hit_modifier").GetInt32(),Party:actor.Slot<3,AttackFlags:record.TryGetProperty("attack_flags",out var flags)?flags.GetInt32():0,PowerComponents:record.TryGetProperty("power_components",out var components)?components.GetInt32():0,PowerMode:record.TryGetProperty("power_mode",out var powerMode)?powerMode.GetInt32():0),
+                    "healing"=>new CombatCommand(CombatOperation.Healing,actor,target,Power:record.GetProperty("power").GetInt32()),
+                    "maximum_hp_damage"=>new CombatCommand(CombatOperation.MaximumHpDamage,actor,target,Accuracy:record.GetProperty("accuracy").GetInt32(),AccuracyMode:record.GetProperty("accuracy_mode").GetInt32()),
                     "drain"=>new CombatCommand(CombatOperation.Drain,actor,target,Power:record.GetProperty("power").GetInt32(),Accuracy:record.GetProperty("accuracy").GetInt32(),AccuracyMode:record.GetProperty("accuracy_mode").GetInt32(),StatSelector:record.GetProperty("stat_selector").GetInt32()),
                     _=>throw new ArgumentException("Unconverted native attack operation.")
                 };

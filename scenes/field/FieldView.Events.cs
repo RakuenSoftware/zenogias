@@ -10,6 +10,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
 {
     public FlowRuntime<XenoWorld, XenoPresentation>? ScriptEvents { get; private set; }
     public XenoFieldState? ScriptState { get; private set; }
+    private string[] _scriptProgramNames=[];
     private Wol.Engine.SceneManager _sceneManager=null!;
     private Action<XenoWorld,int>? _inputButtons;
     private Action<XenoWorld>? _clearInputEdges;
@@ -24,9 +25,11 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         PrepareRigAssets(program);
         var bindings = new XenoSceneBindings(program, Field, _loop.Audio, _assets.AudioAsset, _assets.PortraitAsset, BindCharacter, BindRig,checkpoint,PartyActors,campaign);
         var catalog = program.GetProperty("catalog"); var programs = new FlowProgram<XenoWorld, XenoPresentation>[programSlots.IsEmpty?catalog.GetArrayLength():programSlots.Length]; int slot = 0;
+        _scriptProgramNames=new string[programs.Length];
         while(slot<programs.Length)
         {
             var authored=catalog[programSlots.IsEmpty?slot:programSlots[slot]];
+            _scriptProgramNames[slot]=authored.GetProperty("id").GetString()!;
             try { programs[slot] = FlowProgram<XenoWorld, XenoPresentation>.Compile(authored, bindings, waitSignal: slot, observerSlot: slot); }
             catch (Exception error) { throw new ArgumentException("Cannot bind installed field controller " + authored.GetProperty("id").GetString(), error); }
             slot++;
@@ -52,6 +55,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         if (campaign==null) campaign=bindings.CreateCampaign(program);
         bindings.ReleaseAuthoring();
         ScriptEvents = new(campaign, programs, this, bindings.ClockObservers); ScriptState = bindings.Field; ScriptState.Events = ScriptEvents;
+        if(Encounter!=null)Encounter.State.Script=ScriptState.Cinematic;
         if (ScriptState.Shop!=null) _loop.Shop.Prepare(Field);
         Field.InteractionTargets.Clear();
         if (interactions.ValueKind==JsonValueKind.Object) foreach (var interaction in interactions.EnumerateObject())
@@ -79,7 +83,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
             Field.InteractionRequested -= RequestScriptInteraction; _interactionPrograms.Clear();
             Field.InteractionTargets.Clear();
             RetireBattle();
-            ScriptState!.Events = null; ScriptEvents = null; ScriptState = null; _inputButtons=null; _clearInputEdges=null; _writeMenuOpen=null;
+            _scriptProgramNames=[];ScriptState!.Events = null; ScriptEvents = null; ScriptState = null; _inputButtons=null; _clearInputEdges=null; _writeMenuOpen=null;
         }
         if (failure != null) throw new InvalidOperationException("Field retirement completed with a presentation cancellation failure.", failure);
     }
@@ -104,7 +108,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
     {
         var events = ScriptEvents ?? throw new InvalidOperationException("The field no longer owns an event program.");
         Error error = command.Execute(events.World, receipt);
-        if (error != Error.Ok) throw new InvalidOperationException("Installed field presentation failed: " + error + $" (program {receipt.Slot}, instruction {ScriptEvents?.Instruction(receipt.Slot)}, command {receipt.Command})");
+        if (error != Error.Ok) throw new InvalidOperationException("Installed field presentation failed: " + error + $" (program {receipt.Slot} {_scriptProgramNames[receipt.Slot]}, instruction {ScriptEvents?.Instruction(receipt.Slot)}, command {receipt.Command})");
         if (receipt.Awaited && !command.OwnsCompletion) events.Complete(receipt);
     }
     public virtual void Cancel(in PresentationReceipt receipt)

@@ -78,8 +78,8 @@ class GearEventsTests(unittest.TestCase):
         compiler.context={'actors':{'4':{'position':{'x':0,'y':0,'z':0}},'5':{'position':{'x':1,'y':0,'z':0}}}}
         compiler.target='5'
         command=compiler.compile()['catalog'][0]['nodes']['pc.0000']['transitions'][0]['commands'][0]
-        self.assertEqual(command['type'],'actor.face_actor')
-        self.assertEqual(command['args']['target'],'5')
+        self.assertEqual(command['type'],'actor.face_point')
+        self.assertEqual(command['args_from']['position'],['rig_resources','4','anchor'])
         self.assertNotIn('ticks',command['args'])
         self.assertAlmostEqual(command['args']['rate'],16*30*6.283185307179586/4096)
         self.assertAlmostEqual(command['args']['distance_growth'],15)

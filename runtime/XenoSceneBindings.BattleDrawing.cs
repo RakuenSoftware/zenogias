@@ -44,6 +44,12 @@ public sealed partial class XenoSceneBindings
         Integer("battle/display/requested",static world=>world.Battle!.Displays.Requested,static (world,value)=>world.Battle!.Displays.Requested=value);
         ReadOnlyInteger("battle/action_defeated_mask",static world=>world.Battle!.Queue.Playback.Current.DefeatedMask);
         ReadOnlyInteger("battle/action_camera_mask",static world=>world.Battle!.Queue.Playback.Current.TargetMask);
+        ReadOnlyInteger("battle/living_camera_mask",static world=>
+        {
+            int mask=0;for(int slot=0;slot<Combat.BattleState.SlotCount;slot++)
+            {var actor=world.Battle![slot];if(actor.Filled && !actor.Hidden && actor.Hp>0)mask|=1<<slot;}
+            return mask;
+        });
         ReadOnlyInteger("battle/attack_camera_actors",static world=>1<<world.Battle!.Queue.Playback.Current.Target);
         ReadOnlyInteger("battle/attack_origin_camera_actors",static world=>1<<world.Battle!.Queue.Actor!.Slot);
         ReadOnlyText("battle/attack_origin_actor",static world=>world.Battle!.Queue.Actor!.ActorId);
@@ -55,6 +61,12 @@ public sealed partial class XenoSceneBindings
             if (!scene.Actors.ContainsKey(actorId)) throw new ArgumentException("The battle drawing has no installed actor.");
             Integer(prefix+"source_scale",world=>world.Battle![slot].SourceScale,(world,value)=>world.Battle![slot].SourceScale=checked((int)value));
             ReadOnlyInteger(prefix+"character_id",world=>world.Battle![slot].Filled?world.Battle[slot].Character.Id:255);
+            ReadOnlyBoolean(prefix+"mounted",world=>world.Battle![slot].Mounted);
+            ReadDependency(prefix+"mounted","_event_clock");
+            int gearHeight=0;
+            if(program.TryGetProperty("battle_heights",out var heights))foreach(var height in heights.EnumerateArray())if(height[0].GetInt32()==slot)gearHeight=height[1].GetInt32();
+            ReadOnlyInteger("battle_frames/"+actorId+"/camera_height",world=>world.Battle![slot].Mounted?gearHeight:64);
+            ReadDependency("battle_frames/"+actorId+"/camera_height","_event_clock");
             Boolean(prefix+"source_mirror",world=>world.Battle![slot].SourceMirror,(world,value)=>world.Battle![slot].SourceMirror=value);
             ReadOnlyInteger("battle_frames/"+actorId+"/frame_extent",world=>scene.GetPresentedActorDrawing(actorId) is { } drawing?world.Battle![slot].ScaleFrameBound(drawing.SourceExtent??0):0);
             ReadOnlyInteger("battle_frames/"+actorId+"/frame_height",world=>scene.GetPresentedActorDrawing(actorId) is { } drawing?world.Battle![slot].ScaleFrameBound(drawing.SourceHeight??0):0);

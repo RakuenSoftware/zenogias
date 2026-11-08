@@ -127,6 +127,11 @@ class AudioAssetImporter:
                         index={1:0,2:2,3:1}[model]
                         offset=struct.unpack_from('<I',enemies,8+index*12)[0]
                         control=enemies[offset:]
+                    elif model>=4:
+                        enemy_set,index=divmod(model-4,8)
+                        enemies=self.disc.file(self.disc.dirs[13]+enemy_set*2+1)
+                        if index>=enemies[0] or not enemies[8+index*12+8]:raise ValueError('Base Gear sound has no mounted source model.')
+                        offset=struct.unpack_from('<I',enemies,8+index*12)[0];control=enemies[offset:]
                     else:raise ValueError('Unverified base Gear sound resource.')
                     container=RigAssetImporter.parts(control)
                     sequence=RigAssetImporter.parts(container[-1])[1]
@@ -137,7 +142,7 @@ class AudioAssetImporter:
                 elif kind=='gear_sound':
                     from .rig_assets import RigAssetImporter
                     auxiliary,sound_id=divmod(identifier,256)
-                    if auxiliary not in (2,220):raise ValueError('Unverified Gear sound resource.')
+                    if auxiliary not in (2,166,220):raise ValueError('Unverified Gear sound resource.')
                     resource=RigAssetImporter.parts(self.disc.file(self.disc.dirs[42]+auxiliary-2))
                     sequence=RigAssetImporter.parts(resource[1])[1]
                     bank=self.disc.file(24)

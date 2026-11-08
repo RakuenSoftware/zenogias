@@ -10,6 +10,25 @@ class BattleEventsTests(unittest.TestCase):
         struct.pack_into('<I',header,0x40,1)
         return bytes(header)+code
 
+    def test_combat_event_boundary_pauses_only_the_original_script_slices(self):
+        program=BattleEventCompiler.from_source(self.source(bytes.fromhex('1d22 0000')),[],field=24,battle=15,combat_events=True)
+        self.assertEqual(program['world']['battle_script'],dict(combat_active=False,camera_mode=2))
+        flow=next(flow for flow in program['catalog'] if flow['id']=='battle.24.15.actor.0.routine.0.call.0')
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['effects'][-1],dict(op='set',path=['battle_script','camera_mode'],value=1))
+        camera=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(camera['type'],'camera.fit')
+        self.assertTrue(camera['args']['snap'])
+        self.assertEqual(camera['args_from'],dict(actors=['battle','living_camera_mask']))
+        self.assertEqual(flow['nodes']['pc.0001']['transitions'][0]['commands'],[])
+        self.assertEqual(flow['nodes']['pc.0001']['transitions'][0]['effects'][-1],dict(op='set',path=['battle_script','combat_active'],value=True))
+        self.assertTrue(all('pause_when' in item for item in program['catalog']))
+
+    def test_scripted_sound_gain_names_its_original_voice(self):
+        flow=BattleEventCompiler(self.source(bytes.fromhex('41258018800080 00')),24,15).compile()
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args'],dict(asset=37,bank='battle_event',volume=24/128,ticks=0))
+        flow=BattleEventCompiler(self.source(bytes.fromhex('3125807f8040800080 00')),24,15).compile()
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args'],dict(asset=37,bank='battle_event',volume=1,pan=0,channel=-1))
+
     def test_native_encounter_preserves_immediate_global_event_stop(self):
         # The unused routine1 is deliberately unsupported: OP20 halts before it.
         source=bytearray(self.source(bytes.fromhex('20 7e')));struct.pack_into('<H',source,0x46,1)

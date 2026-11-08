@@ -56,14 +56,20 @@ class BattleChoreographyCompiler:
                 moving=True
                 timeout=0
                 pc+=2
+            elif op==0xc3 and self.animation[pc+1] in (0x31,0x32):
+                # Retail callbacks select GTE origin (160,112) or (160,164).
+                commands.append(dict(type='camera.frustum_offset',args=dict(offset=[0,0 if self.animation[pc+1]==0x31 else 52/224])))
+                pc+=2
             elif op==0xfb:
                 if not moving:raise ValueError('A camera distance callback has no motion.')
                 branch = pc+struct.unpack_from('<h',self.animation,pc+1)[0]
                 radius = self.animation[pc+3]*2/64
                 pc+=4
             elif op==0x8a:
-                if not moving or branch!=pc or timeout<1:raise ValueError('Untranslated camera motion termination.')
-                commands.append(dict(type='camera.motion',args=dict(component=component,destination=goal,speed=speed,stop_distance=radius,max_ticks=timeout),**{'await':True}))
+                if moving:
+                    if branch!=pc or timeout<1:raise ValueError('Untranslated camera motion termination.')
+                    commands.append(dict(type='camera.motion',args=dict(component=component,destination=goal,speed=speed,stop_distance=radius,max_ticks=timeout),**{'await':True}))
+                else:commands.append(dict(type='camera.hold',args=dict(component=component)))
                 moving=False
                 pc+=1
             elif op==0xa1 and self.animation[pc+1]==0:pc+=2

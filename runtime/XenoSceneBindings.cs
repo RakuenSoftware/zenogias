@@ -279,6 +279,29 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt receipt)=>cinematic.RequestReturn(receipt,result==0x81)?Error.Ok:Error.Busy,OwnsCompletion:true);
             return _=>prepared;
         }
+        if(type=="battle.mount")
+        {
+            foreach(var property in args.EnumerateObject())if(property.Name is not ("slot" or "bank"))throw new ArgumentException("Unbound mounted presentation argument.");
+            int slot=args.GetProperty("slot").GetInt32();string actor=slot.ToString(CultureInfo.InvariantCulture),bank=args.GetProperty("bank").GetString()!;var scene=_scene;
+            if((uint)slot>=3 || !scene.RigBanks.TryGetValue((actor,bank),out var rig) || !scene.SpriteStates.ContainsKey(actor))throw new ArgumentException("The mounted body and on-foot drawing must be installed together.");
+            var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt _) =>
+            {
+                var state=world.Battle??throw new InvalidOperationException("A body change needs its current encounter.");
+                var changed=state.SetMounted(slot,true);if(!changed.Succeeded)throw new InvalidOperationException(changed.Error);
+                var selected=scene.ActivateRig(rig);if(selected!=Error.Ok)return selected;
+                return scene.SetCharacterVisibility(actor,false);
+            });return _=>prepared;
+        }
+        if(type=="battle.clear_drawings")
+        {
+            if(args.EnumerateObject().MoveNext())throw new ArgumentException("Clearing battle drawings has no operands.");
+            var scene=_scene;var actors=new string[11];for(int slot=0;slot<actors.Length;slot++)actors[slot]=slot.ToString(CultureInfo.InvariantCulture);
+            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt _) =>
+            {
+                foreach(string actor in actors)if(scene.SpriteStates.ContainsKey(actor))scene.SetCharacterVisibility(actor,false);
+                return Error.Ok;
+            });return _=>prepared;
+        }
         if (type is "actor.motion_wait" or "actor.distance_wait" or "actor.turn_wait") return BindActorCondition(command, default);
         if(type=="surface.material")
         {
@@ -305,7 +328,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         if (type is "camera.orbit_control" or "camera.orbit_stops") return BindCameraOrbitControl(command);
         if (type == "camera.response") return BindCameraResponse(command);
         if (type == "camera.wait") return BindCameraWait(command);
-        if (type is "camera.fit" or "camera.frame" or "camera.restore" or "camera.bind" or "camera.channel") return BindCameraFraming(command);
+        if (type is "camera.fit" or "camera.frame" or "camera.restore" or "camera.bind" or "camera.channel" or "camera.hold_channels") return BindCameraFraming(command);
         if (type is "camera.scale" or "camera.projection" or "camera.orbit" or "camera.orbit_by" or "camera.pitch" or "camera.interpolate" or "camera.snap" or "camera.motion") return BindCameraTrack(command);
         if (type == "actor.shadow")
         {
@@ -404,7 +427,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             var instruction = new XenoPresentation((XenoWorld _, in PresentationReceipt receipt) => scene.WaitForActorAnimation(actor, receipt, completed), OwnsCompletion: true);
             return _ => instruction;
         }
-        if (type is "camera.point" or "camera.capture" or "camera.script" or "camera.follow" or "camera.geometry") return BindCamera(command);
+        if (type is "camera.point" or "camera.capture" or "camera.script" or "camera.frustum_offset" or "camera.hold" or "camera.follow" or "camera.geometry") return BindCamera(command);
         if (type is "actor.motion" or "actor.motion_reset") return BindActorMotion(command);
         if (type is "actor.move" or "actor.jump" or "actor.follow" or "actor.walk_heading" or "actor.stop") return BindActorTravel(command);
         if (type is "party.move" or "party.face") return BindPartyTravel(command);

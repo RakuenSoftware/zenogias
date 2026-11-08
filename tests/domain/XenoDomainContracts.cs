@@ -258,7 +258,7 @@ internal static class XenoDomainContracts
                     if (id != identity && id != identity + ".character." + character) continue;
                     if (encounter[attacker].Character.CommandLoadout is 4 or 7) break;
                     var parameters = flow.GetProperty("parameters");
-                    var command = new CombatCommand(CombatOperation.Physical, encounter[attacker], encounter[targetSlot], Power: parameters.GetProperty("power").GetInt32(), HitModifier: parameters.GetProperty("hit_modifier").GetInt32(), Party: parameters.GetProperty("party").GetBoolean(),AttackFlags:parameters.TryGetProperty("attack_flags",out var flags)?flags.GetInt32():0,PowerComponents:parameters.TryGetProperty("power_components",out var components)?components.GetInt32():0,PowerMode:parameters.TryGetProperty("power_mode",out var powerMode)?powerMode.GetInt32():0);
+                    var command = new CombatCommand(parameters.TryGetProperty("operation",out var operation)?Enum.Parse<CombatOperation>(operation.GetString()!):CombatOperation.Physical, encounter[attacker], encounter[targetSlot], Accuracy:parameters.TryGetProperty("accuracy",out var accuracy)?accuracy.GetInt32():0, AccuracyMode:parameters.TryGetProperty("accuracy_mode",out var accuracyMode)?accuracyMode.GetInt32():0, Power: parameters.GetProperty("power").GetInt32(), HitModifier: parameters.GetProperty("hit_modifier").GetInt32(), Party: parameters.GetProperty("party").GetBoolean(),AttackFlags:parameters.TryGetProperty("attack_flags",out var flags)?flags.GetInt32():0,PowerComponents:parameters.TryGetProperty("power_components",out var components)?components.GetInt32():0,PowerMode:parameters.TryGetProperty("power_mode",out var powerMode)?powerMode.GetInt32():0);
                     long beforePhysical=GC.GetAllocatedBytesForCurrentThread();
                     var result = executor.ExecuteImmediate(state, command);physicalBytes+=GC.GetAllocatedBytesForCurrentThread()-beforePhysical; if (!result.Succeeded) throw new Exception(result.Error);
                     physical = true; break;
@@ -286,7 +286,7 @@ internal static class XenoDomainContracts
                         else
                         {
                             var actor = participant.Character;
-                            actual = path[2].GetString() switch { "gear_hp"=>actor.Gear.Hp, "hp" => actor.Hp, "status7c" => actor.Status7c, "status80" => actor.Status80, "commands_enabled" => actor.CommandsEnabled, "kill_tracker" => actor.KillTracker, _ => throw new Exception("Unhandled arithmetic assertion.") };
+                            actual = path[2].GetString() switch { "max_hp"=>actor.MaxHp,"gear_max_hp"=>actor.Gear.MaxHp,"gear_hp"=>actor.Gear.Hp, "hp" => actor.Hp, "status7c" => actor.Status7c, "status80" => actor.Status80, "commands_enabled" => actor.CommandsEnabled, "kill_tracker" => actor.KillTracker, _ => throw new Exception("Unhandled arithmetic assertion.") };
                         }
                     }
                     else if (section == "battle" && path[1].GetString() == "damage")

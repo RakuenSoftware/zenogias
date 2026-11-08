@@ -49,9 +49,10 @@ combat HUD and the main menu still require implementation. The old Xeno campaign
 adapter, completion-facts transport, event-template loader, shared property-bag
 executors, native world-path bridge and dictionary presentation adapter are removed. Existing
 installations need catalogs and matching assets regenerated with the current
-converter. Focused route checks use private generated assets and do not establish
-that Lahan through Blackmoon Forest is complete. Do not reconstruct property bags
-or keep a synchronized legacy world beside typed records.
+converter. Route checks preserve earned campaign records through the original
+Blackmoon Forest exit; isolated initialization checks do not qualify an area.
+Do not reconstruct property bags or keep a synchronized legacy world beside
+typed records.
 
 Focused contracts run without launching a game window:
 
@@ -387,8 +388,14 @@ Add `--story --flashback-only` from the morning entry to continue through the
 original pursuit (27), landing (28), Vierge scene (24), movie and return to
 forest control at progress 32. `--flashback-world-out=<path>` and
 `--rankar-world-out=<path>` retain earned field handoffs for focused checks.
-The flashback qualifier does not establish completion of the subsequent
-Rankar battle or the forest exit.
+Omit `--flashback-only` to continue through Rankar, the live on-foot → Gear
+transformation, the original post-battle scene (26), Citan’s reunion and the
+physical exit to world-map entry 5 at progress 37. This requires field24’s
+normal encounter packages as well as battle24/15: random encounters remain
+active during the walk out. `--battle-capture-prefix=<path>` captures both
+command menus. The exit qualifier requires a won Rankar battle, actual command
+input in both forms and the original Fei/Citan roster records. The flashback
+qualifier alone does not establish completion of Rankar or the exit.
 
 Native scene checks accept `--event=<logical asset>=<local catalog>` and most also
 accept repeated `--assets=<manifest>` supplements. Existing installations may
@@ -480,13 +487,14 @@ results and return to the retained field. The player defends while both enemies
 exercise their targets, then wins using actual attack inputs. No damage, victory
 or playback completion is injected by the scene check.
 
-The remaining work includes ordinary Item audiovisual playback, Chi/Ether and the
-complete combat HUD and main menu, the following scripted battle in burning Lahan, the post-battle field and Blackmoon Forest, field Gear
-timed audio/effect cues, and further cold-loading memory and installation-time
-work. The continuous mountain check reaches the original burning-village entrance;
-`--burning-story` additionally attempts its complete story. The focused native
-Gear encounter check does not qualify the following scripted battle or the rest
-of the area. No partial
+The remaining work includes ordinary Item audiovisual playback, Chi/Ether,
+the complete combat HUD and main menu, and the campaign beyond Blackmoon Forest.
+The continuous mountain check reaches the burning-village entrance;
+`--burning-story` continues through its original battles, aftermath and exile.
+The earned forest campaign then supplies the entrance/camp and morning/exit
+qualifiers described above. Rankar’s script pauses the shared combat loop,
+changes the same Fei record from on-foot to mounted and resumes command input;
+its original AI and event variables drive the transformation. No partial
 initializer, combat-only test or save-point test qualifies a complete area.
 
 ## Display and graphics
