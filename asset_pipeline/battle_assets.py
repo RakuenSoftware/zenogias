@@ -760,8 +760,12 @@ class BattleAssetImporter(RigAssetImporter):
                 for index in range(3 if side=='party' else 8):
                     value=self.configuration[4+index] if side=='party' else self.configuration[8+index]
                     if value&127==127:continue
-                    if value&128:raise ValueError('Gear placement requires its formation table.')
                     layout=value&127 if side=='party' else self.configuration[24+index]&127
+                    if value&128:
+                        if layout>=8:raise ValueError('Invalid Gear formation row.')
+                        x,z=struct.unpack_from('<2h',self.config,0x100+layout*8+(0 if side=='party' else 4))
+                        document.setdefault('combatants',[]).append(dict(id=index if side=='party' else 3+index,rig='battle-weltall' if side=='party' else f'battle-enemy{value&127}',position=[x/64,0,z/64]))
+                        continue
                     member=counts.get(layout,0);counts[layout]=member+1
                     if layout>=4 or member>=(3 if side=='party' else 5):raise ValueError('Unsupported on-foot formation.')
                     x,z=struct.unpack_from('<2h',self.config,4+layout*32+(member+(0 if side=='party' else 3))*4)

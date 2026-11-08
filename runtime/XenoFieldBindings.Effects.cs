@@ -83,6 +83,14 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
                             int axis=index;Number(prefix+"position/"+"xyz"[axis],_=>registers.Position[axis],(_,value)=>{ var point=registers.Position;point[axis]=(float)value;registers.Position=point; });
                         }
                         Record(prefix+"position",_=>registers.Position,(_,value)=>registers.Position=value,static value=>new Vector3(value.GetProperty("x").GetSingle(),value.GetProperty("y").GetSingle(),value.GetProperty("z").GetSingle()),prefix+"position/x",prefix+"position/y",prefix+"position/z");break;
+                    case "locals":
+                        var locals=registers.Locals=new long[16];
+                        foreach(var entry in field.Value.EnumerateObject())
+                        {
+                            int index=int.Parse(entry.Name,CultureInfo.InvariantCulture);if((uint)index>=locals.Length)throw new ArgumentException("Invalid effect local register.");
+                            locals[index]=entry.Value.GetInt64();Integer(prefix+"locals/"+entry.Name,_=>locals[index],(_,value)=>locals[index]=value);
+                        }
+                        break;
                     case "rotation":
                         registers.Rotation=new(field.Value.GetProperty("x").GetSingle(),field.Value.GetProperty("y").GetSingle(),field.Value.GetProperty("z").GetSingle());
                         for (int index=0;index<3;index++)
@@ -120,8 +128,8 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
                                     }
                                 }
                                 break;
-                            case "locals":case "color_bytes":
-                                var integers=field.Name=="locals"?(effect.Locals=new long[16]):(effect.ColorBytes=new long[3]);
+                            case "color_bytes":
+                                var integers=effect.ColorBytes=new long[3];
                                 foreach (var entry in field.Value.EnumerateObject())
                                 {
                                     int index=int.Parse(entry.Name,CultureInfo.InvariantCulture);if ((uint)index>=integers.Length) throw new ArgumentException("Invalid effect local register.");

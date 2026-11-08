@@ -27,6 +27,23 @@ public partial class ValidateNativeEncounter:Node
                 }
                 else if (argument.StartsWith("--event=")) { int split=argument.IndexOf('=',8);assets.ResolvedAssets[argument[8..split]]=argument[(split+1)..]; }
             }
+            foreach (string argument in OS.GetCmdlineUserArgs()) if (argument.StartsWith("--interface-root=",StringComparison.Ordinal))
+            {
+                string root=argument[17..].TrimEnd('/');
+                if (!(root.StartsWith("res://",StringComparison.Ordinal) || root.StartsWith("user://",StringComparison.Ordinal))) throw new ArgumentException("Use a Godot resource or user directory for interface qualification.");
+                if (DirAccess.MakeDirRecursiveAbsolute(root)!=Error.Ok) throw new InvalidOperationException("Cannot prepare the interface fixture directory.");
+                var keys=new System.Collections.Generic.List<string>();
+                foreach (string key in assets.ResolvedAssets.Keys) if (key.StartsWith("battle.",StringComparison.Ordinal) && (key.Contains(".interface",StringComparison.Ordinal) || key.EndsWith(".result_interface",StringComparison.Ordinal))) keys.Add(key);
+                foreach (string key in keys)
+                {
+                    byte[] bytes=FileAccess.GetFileAsBytes(assets.ResolvedAssets[key]);string path=root+"/"+key+".json";
+                    using var output=FileAccess.Open(path,FileAccess.ModeFlags.Write);
+                    if(output==null)throw new InvalidOperationException("Cannot write the interface fixture.");
+                    output.StoreBuffer(bytes);assets.ResolvedAssets[key]=path;
+                }
+                if(keys.Count<2)throw new InvalidOperationException("Missing the command and Result interface definitions.");
+                GD.Print("XENO_NATIVE_INTERFACE_PATHS scheme=",root.StartsWith("res://",StringComparison.Ordinal)?"res":"user"," definitions=",keys.Count);
+            }
             bool escape=Array.IndexOf(OS.GetCmdlineUserArgs(),"--escape")>=0,defeat=Array.IndexOf(OS.GetCmdlineUserArgs(),"--defeat")>=0;
             bool batchDeath=Array.IndexOf(OS.GetCmdlineUserArgs(),"--batch-death")>=0,batchPrepared=false,batchStarted=false,batchFinished=false;
             BattleEffectInvocation? firstDeath=null,secondDeath=null;long batchReceipt=0;

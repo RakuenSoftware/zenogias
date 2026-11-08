@@ -107,6 +107,7 @@ public partial class FieldView : Node3D, IScenePresentation
             foreach (var value in Document.GetValueOrDefault("effect_actors", new GArray()).AsGodotArray())
             {
                 using var particle = value.AsGodotDictionary();
+                Field.Actors[particle["id"].AsInt32().ToString()].Hide();
                 if (!particle.ContainsKey("effect_asset")) continue;
                 string key = particle["effect_asset"].AsString(), actor = particle["id"].AsInt32().ToString();
                 if (!_characterAssets.TryGetValue(key, out var compiled))

@@ -52,8 +52,8 @@ public partial class FieldView
                 participant.Position=participant.Home;
                 if (Field.GroundActor(participant.ActorId)!=Error.Ok || participant.CurrentTarget>=0 && Field.AimActor(participant.ActorId,new(ActorAimKind.Actor,Target:Encounter.State[participant.CurrentTarget].ActorId))!=Error.Ok) throw new InvalidOperationException("Cannot place the original combatant.");
             }
-            using (var source=JsonDocument.Parse(System.IO.File.ReadAllText(_assets.ResolvedAssets[Definition.BattleInterface]))) _battleInterface=new(Field,source.RootElement,_assets.ResolvedAssets);
-            using (var source=JsonDocument.Parse(System.IO.File.ReadAllText(_assets.ResolvedAssets[Definition.ResultInterface]))) _resultInterface=new(Field,source.RootElement,_assets.ResolvedAssets);
+            using (var source=JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[Definition.BattleInterface]))) _battleInterface=new(Field,source.RootElement,_assets.ResolvedAssets);
+            using (var source=JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[Definition.ResultInterface]))) _resultInterface=new(Field,source.RootElement,_assets.ResolvedAssets);
             if (Field.PrepareScreenQuads("battle.menu",_battleInterface.MenuQuadCapacity)!=Error.Ok) throw new InvalidOperationException("Cannot prepare the command ring.");
             for (int slot=0;slot<11;slot++) if (Field.PrepareScreenQuads(_damageKeys[slot],_battleInterface.DamageQuadCapacity)!=Error.Ok) throw new InvalidOperationException("Cannot prepare native hit-number drawings.");
             for (int slot=1;slot<=8;slot++) if (Field.PrepareScreenQuads("battle.attack_name."+slot,1)!=Error.Ok) throw new InvalidOperationException("Cannot prepare the original attack label.");

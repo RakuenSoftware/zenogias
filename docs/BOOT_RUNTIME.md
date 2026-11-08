@@ -112,6 +112,12 @@ party placements without character stats, encounter-local enemies, source
 approach waypoints and their animation selectors, original numeric attack
 records, and the original basic-attack chain table.
 
+The encounter qualifier also accepts `--interface-root=res://.cache/interface-check`
+or `--interface-root=user://interface-check`. It copies the original command and
+Result definitions into that Godot directory, then exercises the same encounter
+and return receipt. These definitions use Godot file access in production;
+resource and user paths must not be passed directly to .NET filesystem APIs.
+
 The native Result owner counts experience against the canonical character's
 current total. Only remaining display gains are stored; character stats are never
 copied for UI. Sixty-four retail counter cases qualify normal, confirmed and
@@ -418,10 +424,19 @@ first four-triangle effect with four nonblank original texture regions. The
 visible textured geometry through WOL's ordinary field renderer. The fixture's
 model-unit scale and camera are test inputs, not recovered attack placement.
 
-These checks do not qualify pixel-identical PlayStation blending or the complete
-Gear attack. The medium attack still encounters an unsupported mode-15 3D effect
-controller; conversion rejects it rather than discarding that effect. New Gear
-playback is not published into the default installed campaign yet.
+`tests/validate_gear_playback.py disc1.bin --export=.cache/gear-playback`
+exports the original burning-Lahan arena, six Gear models and Weltall's three
+basic attacks. Run `res://tests/validate_gear_playback.tscn` on an isolated display
+with `-- --fixture=.cache/gear-playback`. The check binds and releases the source
+JSON, executes each original attack and waits for its exact completion and effect
+retirement. The medium attack must visibly activate its original mode-15 model;
+unused model effects start hidden. Motion controllers retain their actual fixed
+sixteen local registers, including after an invocation is lowered to motion data.
+
+This focused check supplies a successful-hit presentation context and suppresses
+combat damage-display dispatch. It does not qualify player controls, fuel use,
+calculated damage, complete encounters or pixel-identical PlayStation blending.
+New Gear playback is not published into the default installed campaign yet.
 
 The remaining work includes ordinary Item audiovisual playback, Chi/Ether and the
 complete combat HUD and main menu, the playable Gear battle and following scripted

@@ -47,7 +47,7 @@ public partial class TitleLoop
         if (state.BattleHandoff.Active is { } request)
         {
             if (NativeBattle!=null || _nativeSuspendedField!=null) throw new InvalidOperationException("A native battle invocation is already active.");
-            if (!_assets.ResolvedAssets.ContainsKey($"battle.{request.Field}.{request.Formation}")) throw new InvalidOperationException("Missing installed battle geometry.");
+            if (!_assets.ResolvedAssets.ContainsKey($"battle.{request.Field}.{request.Formation}")) throw new InvalidOperationException($"Missing installed battle geometry: field={request.Field}, formation={request.Formation}.");
             if (request.Resume) _nativeSuspendedField=(view,FieldId,FieldEntry,SceneTickHz,SceneTickAccumulator);
             else view.RetireTypedEvents();
             NativeBattle=request; FieldView=null; PresentationPrepared=false; SceneTickAccumulator=0; Paused=true;
