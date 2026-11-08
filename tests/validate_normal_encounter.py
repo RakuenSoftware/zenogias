@@ -26,6 +26,7 @@ def main():
     parser.add_argument('--party',default='all',help='Comma-separated live membership/order, or all four Fei/Citan orders.')
     parser.add_argument('--output',type=Path,default=root/'.cache/native-normal-encounter')
     parser.add_argument('--reuse',action='store_true')
+    parser.add_argument('--interface-root',help='Qualify installed UI definitions through a res:// or user:// directory.')
     parser.add_argument('--install-family',action='store_true')
     parser.add_argument('--install-only',action='store_true')
     parser.add_argument('--escape',action='store_true')
@@ -80,6 +81,7 @@ def main():
                 field_path=folder/f'qualification-field-{formation}-{"-".join(map(str,party))}.json';field_path.write_text(json.dumps(field))
                 godot=os.environ.get('GODOT_BIN',str(root/'addons/wol_engine/.dependencies/godot-api/editor/Godot_v4.7.2-stable_mono_linux.x86_64'))
                 command=['gamescope','--backend','headless','-w','960','-h','672','-W','960','-H','672','--',godot,'--display-driver','x11','--audio-driver','Dummy','--rendering-method','gl_compatibility','--path',str(root),'res://tests/native_encounter.tscn','--','--assets='+str(manifest),'--event=field.15.events='+str(field_path),'--event=title_events='+str(title)]
+                if args.interface_root:command.append('--interface-root='+args.interface_root)
                 if args.silent:
                     combat=json.loads((folder/assets[f'battle.15.{formation}.combat']['file']).read_text());combat['results']['silent_result']=True
                     silent=folder/f'qualification-silent-{formation}.json';silent.write_text(json.dumps(combat))

@@ -82,9 +82,9 @@ public partial class FieldView : Node3D, IScenePresentation
                 var character = value.AsGodotDictionary(); string actor = character["id"].AsInt32().ToString(); string asset;
                 if (character.ContainsKey("roster_slot"))
                 {
-                    var members = _loop.Campaign?.Roster.Active??throw new InvalidOperationException("Battle characters require the live campaign roster."); int slot = character["roster_slot"].AsInt32();
-                    if (slot >= members.Count) { Field.ApplyCharacterCue(new CharacterCue { Kind = CharacterCueKind.Visible, Actor = actor, Flag = false }); continue; }
-                    string member = members[slot].Id.ToString(CultureInfo.InvariantCulture);
+                    var campaign=_loop.Campaign??throw new InvalidOperationException("Battle characters require the live campaign roster.");
+                    if(campaign.BattlePartyMember(character["roster_slot"].AsInt32()) is not { } participant) {Field.ApplyCharacterCue(new CharacterCue {Kind=CharacterCueKind.Visible,Actor=actor,Flag=false});continue;}
+                    string member=participant.Id.ToString(CultureInfo.InvariantCulture);
                     using var library = character["assets"].AsGodotDictionary();
                     if (!library.ContainsKey(member)) { _loop.FieldFailed("Missing installed character definition: " + member); return; }
                     asset = library[member].AsString();
@@ -107,6 +107,7 @@ public partial class FieldView : Node3D, IScenePresentation
             foreach (var value in Document.GetValueOrDefault("effect_actors", new GArray()).AsGodotArray())
             {
                 using var particle = value.AsGodotDictionary();
+                Field.Actors[particle["id"].AsInt32().ToString()].Hide();
                 if (!particle.ContainsKey("effect_asset")) continue;
                 string key = particle["effect_asset"].AsString(), actor = particle["id"].AsInt32().ToString();
                 if (!_characterAssets.TryGetValue(key, out var compiled))
@@ -161,7 +162,7 @@ public partial class FieldView : Node3D, IScenePresentation
     public async Task PrepareForPresentation()
     {
         if (Field == null || _loop.Failure != "" || _loop.FieldView != this) return; bool paused = _loop.Paused, processing = Field.IsPhysicsProcessing(); _loop.Paused = true; Field.SetPhysicsProcess(false); Field.CommitPresentationFrame(); _loop.PresentationPrepared = true; Visible = true;
-        var prepared = await Field.PrepareSpriteMaterials(Definition.EffectActors);
+        var prepared = await Field.PrepareSpriteMaterials(Definition.EffectSpriteActors);
         if (!IsInstanceValid(this) || !IsInstanceValid(Field) || _loop.FieldView != this) return;
         if (prepared != Error.Ok) { _loop.FieldFailed("Sprite material preparation: " + prepared); return; }
         if (DisplayServer.GetName() == "headless") await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);

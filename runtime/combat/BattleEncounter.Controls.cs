@@ -21,7 +21,7 @@ public sealed partial class BattleEncounter
         var priority=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.PrioritizeTargets,actor,Targets:_calculate[cycle.Slot].Targets));if (!priority.Succeeded) return priority;
         State.Items.Stage=BattleItemStage.Idle;State.Navigation.Order=State.Priority.Entries;
         controls.TurnSeen=cycle.Requested;controls.Ready=true;controls.NavigationArmed=0;
-        controls.Menu=(actor.Character.Status7c&2)!=0?2:(actor.Character.CommandsEnabled&0x40)!=0?4:1;
+        controls.Menu=(actor.Status7c&2)!=0?2:(actor.Character.CommandsEnabled&0x40)!=0?4:1;
         State.SelectedTarget=IsPlayerTarget(actor.CurrentTarget)?actor.CurrentTarget:State.Priority.Default;
         controls.CameraActor=cycle.Slot;controls.CameraTarget=State.SelectedTarget;
         controls.TargetMask=State.SelectedTarget<0?0:1<<State.SelectedTarget;return CommandResult.Success;

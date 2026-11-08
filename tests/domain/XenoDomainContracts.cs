@@ -28,6 +28,23 @@ internal static class XenoDomainContracts
         SaveContracts.Run();
         ShopContracts.Run();
         foreach (string argument in args.Where(static item => item.StartsWith("--title-program=", StringComparison.Ordinal))) Xeno.Tests.TitleSequenceContracts.Run(argument[16..]);
+        {
+            Action<XenoWorld> increment; BattleEffectMotion motion;
+            using(var source=JsonDocument.Parse("""{"world":{"vars":{},"character_stats":{},"battle_effects":{"motion":{"locals":{"0":7,"15":11}}}},"source":{"variable_signed":{}}}"""))
+            using(var operation=JsonDocument.Parse("""{"op":"add","path":["battle_effects","motion","locals","0"],"value":1}"""))
+            {
+                var bindings=new XenoFieldBindings<int>(source.RootElement);motion=bindings.Field.Effects.Motions[0];increment=bindings.BindEffect(operation.RootElement);bindings.Seal();
+            }
+            var effectWorld=new XenoWorld();for(int warm=0;warm<64;warm++)increment(effectWorld);
+            long motionBytes=0;
+            for(int stage=0;stage<2;stage++)
+            {
+                long before=GC.GetAllocatedBytesForCurrentThread();for(int tick=0;tick<10000;tick++)increment(effectWorld);
+                motionBytes=GC.GetAllocatedBytesForCurrentThread()-before;
+            }
+            if(motionBytes!=0 || motion.Locals.Length!=16 || motion.Locals[0]!=20071 || motion.Locals[15]!=11)throw new Exception("Effect motion locals lost their typed owner or allocate: "+motionBytes);
+            Console.WriteLine("XENO_TYPED_EFFECT_MOTION_LOCALS_PASS source_slots=16 actual_owner=1 released_json=1 runtime_bytes=0");
+        }
         var variables = new ScriptVariables(); variables.Write(0, 65535); variables.Write(2046, 0x8000);
         if (variables.Read(0, false) != 65535 || variables.Read(0, true) != -1 || variables.Read(2046, true) != -32768) throw new Exception("Script word reads lost their original signedness.");
         bool unalignedRejected = false; try { variables.Write(1, 7); } catch (ArgumentOutOfRangeException) { unalignedRejected = true; }

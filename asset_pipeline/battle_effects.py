@@ -199,7 +199,7 @@ class BattleEffectCompiler:
         if self.actor_pool is not None:
             if parent is None:self.pool_ordinals={}
             ordinal=self.pool_ordinals.get(sprite_bank,0);self.pool_ordinals[sprite_bank]=ordinal+1
-            key=(context.get('pool_group','main'),sprite_bank,ordinal)
+            key=(context.get('pool_group','main'),sprite_bank,mode==15,ordinal)
             actor=self.actor_pool.setdefault(key,str(1000+len(self.actor_pool)))
         else:actor=str(self.next_actor)
         self.next_actor+=1
@@ -595,6 +595,10 @@ class BattleEffectCompiler:
                     emit([dict(type='actor.attach',args=dict(actor=actor,target=parent,offset=[0,0,0],follow=False))],
                          [dict(op='copy',path=own+['generation'],value_path=generation),dict(op='set',path=own+['protected'],value=kind==0xa4)])
                     continue
+                if kind<128 and parent is None:
+                    # Retail 80020638..80020644 returns without changing the
+                    # position when this root has no parent sprite core.
+                    continue
                 if kind<128 and parent is not None:
                     # The source reads the parent's subgroup translation, or
                     # zero when its optional transform table is absent. CF and
@@ -610,7 +614,7 @@ class BattleEffectCompiler:
                         del command['args'][argument];command['args_from']={argument:list(context['target_path'])}
                     emit([command])
                     continue
-                if kind!=0x94:raise ValueError(f'Untranslated battle effect target attachment {kind:#x} at {start:#x}.')
+                if kind!=0x94:raise ValueError(f'Untranslated battle effect target attachment {kind:#x} at {start:#x}: owner={identifier} parent={parent} mode={mode}.')
                 target=context['context']['target']
                 if target not in self.geometry:raise ValueError('Battle effect target dimensions were not supplied.')
                 attachment=dict(type='actor.attach',args=dict(actor=actor,target=target,offset=[0,0,0],follow=False,position_quantum=1/64,position_rounding=['floor','ceil','floor']))

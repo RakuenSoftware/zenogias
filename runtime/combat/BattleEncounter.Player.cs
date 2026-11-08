@@ -6,12 +6,12 @@ public sealed partial class BattleEncounter
 {
     public bool PlayerCanAct=>ReferenceEquals(World.Battle,State) && State.Phase==BattlePhase.Player && State.Cycle.Stage==TurnStage.Active && State.Cycle.Slot is >=0 and <3 && State.Cycle.Requested!=State.Cycle.Completed && State.Queue.Requested==State.Queue.Completed;
 
-    /// <summary>Use the original on-foot player target policy, distinct from enemy script target selection.</summary>
+    /// <summary>Use the player target policy, distinct from enemy script target selection.</summary>
     public bool IsPlayerTarget(int target)
     {
         if (!PlayerCanAct || target is <3 or >10) return false;
         var actor=State[State.Cycle.Slot];var enemy=State[target];
-        return actor.Filled && actor.Hp>0 && (actor.Character.Status7c&0xc002)==0 && enemy.Filled && !enemy.Hidden && enemy.Hp>0 && ((enemy.Mounted?enemy.Character.Gear.Status7c:enemy.Character.Status7c)&0xc001)==0 && (enemy.Mounted || (uint)actor.Row<4 && (uint)enemy.Row<4 && State.AccessibleRows[actor.Row,enemy.Row]);
+        return actor.Filled && actor.Hp>0 && (actor.Status7c&0xc002)==0 && enemy.Filled && !enemy.Hidden && enemy.Hp>0 && (enemy.Status7c&0xc001)==0 && (actor.Mounted || enemy.Mounted || (uint)actor.Row<4 && (uint)enemy.Row<4 && State.AccessibleRows[actor.Row,enemy.Row]);
     }
     public bool Approach(int target)
     {
@@ -21,23 +21,26 @@ public sealed partial class BattleEncounter
     }
     public bool Attack(int cost,int target)
     {
-        if (cost is <1 or >3 || !PlayerCanAct || State[State.Cycle.Slot].Mounted || !IsPlayerTarget(target) || State.RemainingAp<cost || (uint)State.Chain>=8 || State.FormationCommitted && State.SelectedTarget!=target || (State[State.Cycle.Slot].Character.CommandsEnabled&(0x8000>>(cost-1)))!=0) return false;
-        int chain=_attackChain[State.Chain*3+cost-1],record=chain-1;
-        State.Chain=chain;State.RemainingAp=(State.RemainingAp-cost)&255;State.SelectedTarget=target;State[State.Cycle.Slot].CurrentTarget=target;State.PlayerHitMask=1<<target;State.Controls.TargetMask=0;
-        if (!State.FormationCommitted) { State.PlayerPlan.Add(new(BattleActionKind.Relocate,TargetMask:1<<target));State.FormationCommitted=true; }
-        State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:record,Animation:record,TargetMask:1<<target));
+        if(cost is <1 or >3 || !PlayerCanAct || !IsPlayerTarget(target) || (uint)State.Chain>=8 || State.FormationCommitted && State.SelectedTarget!=target) return false;
+        var actor=State[State.Cycle.Slot];ref readonly var input=ref _playerAttacks[actor.Slot,State.Chain,cost-1];
+        int points=input.ActionPoints<0?actor.Character.ApPerTurn:input.ActionPoints;
+        if(points<=0 || State.RemainingAp<points || actor.Character.Gear.Fuel<input.Fuel || (actor.Character.CommandsEnabled&(0x8000>>(cost-1)))!=0)return false;
+        actor.Character.Gear.Fuel-=input.Fuel;State.Chain=input.NextChain;State.RemainingAp=(State.RemainingAp-points)&255;
+        State.SelectedTarget=target;actor.CurrentTarget=target;State.PlayerHitMask=1<<target;State.Controls.TargetMask=0;
+        if(input.Relocate && !State.FormationCommitted) {State.PlayerPlan.Add(new(BattleActionKind.Relocate,TargetMask:1<<target));State.FormationCommitted=true;}
+        State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:input.DamageRecord,Animation:input.Animation,TargetMask:1<<target));
         var queue=State.Queue;queue.ExpectedActor=State[State.Cycle.Slot];queue.ExpectedProgram=BattleProgram.PlayerAttack;queue.Requested=checked(queue.Requested+1);return true;
     }
     public bool Defend()
     {
         if (!PlayerCanAct || State.FormationCommitted) return false;
-        var actor=State[State.Cycle.Slot];if (!actor.Filled || actor.Mounted || actor.Character.Hp<=0 || (actor.Character.Status7c&0x8000)!=0) return false;
+        var actor=State[State.Cycle.Slot];if (!actor.Filled || actor.Hp<=0 || (actor.Status7c&0x8000)!=0) return false;
         actor.Character.EntityFlags=(actor.Character.EntityFlags|1)&255;State.Cycle.Completed=State.Cycle.Requested;return true;
     }
     public bool EndAttack()
     {
         if (!PlayerCanAct || !State.FormationCommitted || State.RemainingAp<=0) return false;
-        var actor=State[State.Cycle.Slot];if (!actor.Filled || actor.Mounted || actor.Character.Hp<=0) return false;
+        var actor=State[State.Cycle.Slot];if (!actor.Filled || actor.Hp<=0) return false;
         State.PlayerPlan.Add(new BattleAction(BattleActionKind.Return) { Home=actor.Home });
         var queue=State.Queue;queue.ExpectedActor=actor;queue.ExpectedProgram=BattleProgram.PlayerReturn;queue.Requested=checked(queue.Requested+1);return true;
     }

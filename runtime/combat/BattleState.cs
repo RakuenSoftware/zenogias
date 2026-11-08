@@ -17,6 +17,7 @@ public sealed class BattleParticipant
     public bool Mounted => Filled && Character.Mounted;
     public long Hp => Mounted ? Character.Gear.Hp : Character.Hp;
     public long MaxHp => Mounted ? Character.Gear.MaxHp : Character.MaxHp;
+    public int Status7c => Mounted ? Character.Gear.Status7c : Character.Status7c;
     public int Row, Member,CurrentTarget = -1;
     public int SourceScale=8192;
     public string ActorId { get; }
@@ -36,10 +37,10 @@ public sealed class BattleParticipant
     public uint ExpReward, GoldReward, PhysicalExpWeight, EtherExpWeight;
     public EnemyDrop PrimaryDrop, SecondaryDrop;
 
-    internal BattleParticipant(Roster<int, CharacterState> roster, int slot)
+    internal BattleParticipant(Roster<int, CharacterState> roster, int slot,CharacterState? character)
     {
         _roster = roster; _slot = slot;ActorId=slot.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        if (slot < roster.Active.Count) { _character = roster.Active[slot]; _character.BeginEncounter(); }
+        _character=character;if(character!=null)character.BeginEncounter();
     }
     internal BattleParticipant(int slot) { _slot = slot;ActorId=slot.ToString(System.Globalization.CultureInfo.InvariantCulture); }
     public void BindParty(int character)
@@ -125,11 +126,11 @@ public sealed class BattleState
     public int DamageResultMask;
     public BattleParticipant this[int slot] => _participants[slot];
 
-    internal BattleState(Roster<int, CharacterState> roster)
+    internal BattleState(XenoWorld world)
     {
         for (int slot = 0; slot < SlotCount; slot++)
         {
-            _participants[slot] = slot < 3 ? new(roster, slot) : new(slot);
+            _participants[slot] = slot < 3 ? new(world.Roster,slot,world.BattlePartyMember(slot)) : new(slot);
             Damage[slot].Type = -1;
         }
     }

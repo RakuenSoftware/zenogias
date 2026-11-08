@@ -10,6 +10,7 @@ public sealed partial class XenoWorld
     public static XenoWorld ReadLegacySave(JsonElement source,JsonElement fieldProgram,bool equipmentVersion)
     {
         var bindings=new XenoFieldBindings<int>(fieldProgram); var world=new XenoWorld();
+        if(source.TryGetProperty("party_frame_mask",out var frameMask))world.PartyFrameMask=checked((uint)frameMask.GetDouble());
         var party=source.GetProperty("party"); if (party.GetArrayLength() is <1 or >3) throw new ArgumentException("The legacy save has an invalid party size.");
         Span<int> membership=stackalloc int[3]; int count=0;
         foreach (var member in party.EnumerateArray())

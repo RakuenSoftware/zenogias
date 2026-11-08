@@ -104,7 +104,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
     {
         var events = ScriptEvents ?? throw new InvalidOperationException("The field no longer owns an event program.");
         Error error = command.Execute(events.World, receipt);
-        if (error != Error.Ok) throw new InvalidOperationException("Installed field presentation failed: " + error);
+        if (error != Error.Ok) throw new InvalidOperationException("Installed field presentation failed: " + error + $" (program {receipt.Slot}, instruction {ScriptEvents?.Instruction(receipt.Slot)}, command {receipt.Command})");
         if (receipt.Awaited && !command.OwnsCompletion) events.Complete(receipt);
     }
     public virtual void Cancel(in PresentationReceipt receipt)

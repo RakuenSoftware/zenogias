@@ -57,6 +57,7 @@ public partial class TitleLoop : Node
     {
         RetireTitle();
         if (IsInstanceValid(FieldView)) FieldView!.RetireTypedEvents();
+        if(_nativeSuspendedField is { } retained) {retained.View.RetireTypedEvents();_nativeSuspendedField=null;}
         _worldMapArrival=worldMap; NativeBattle=null; FieldId=id; FieldEntry=entry; FieldView=null; PresentationPrepared=false;
         SceneTickAccumulator=0; Paused=true;
         _ = _scenes.ChangeScene("res://scenes/field/field.tscn",0);

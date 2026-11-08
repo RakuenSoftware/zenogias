@@ -18,6 +18,7 @@ public sealed class BattleEffectPool { public string Owner="";public long Active
 public class BattleEffectMotion
 {
     public string ParentActor="";
+    public long[] Locals=[];
     public Vector3 Position,Rotation;
     public double Heading,Pitch,Radius,MotionSpeed,AttachmentY;
     public long Random,Scratch,MoveSpeed,MoveOperand,AttachmentExtent;
@@ -26,7 +27,7 @@ public sealed class BattleEffectInvocation : BattleEffectMotion
 {
     public long Requested,Running,Completed,Generation,ReactionGeneration,ClockStart,Deadline,VoiceAt,WaitDuration,ApproachWatch,ApproachInterrupt,ApproachTick;
     public bool Protected;
-    public long[] Locals=[],ColorBytes=[];
+    public long[] ColorBytes=[];
     public double[] DisplayColor=[];
     public BattleEffectOperands[] Bound=[];
 }

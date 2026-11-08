@@ -46,9 +46,12 @@ public sealed partial class BattleEncounter
                         }
                         result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.BeginSequence,actor));if (!result.Succeeded) return result;
                         result=Calculate(actor.Slot);if (!result.Succeeded) return result;
+                        bool returnsHome=false;
+                        foreach(ref var action in queue.Playback.Preparation)
+                            returnsHome|=action.Kind is BattleActionKind.Attack or BattleActionKind.Approach or BattleActionKind.Relocate;
                         bool continues=queue.ExpectedProgram==BattleProgram.PlayerAttack && State.RemainingAp>0 && actor.Hp>0 && (uint)State.SelectedTarget<11 && State[State.SelectedTarget].Hp>0;
-                        if (queue.ExpectedProgram!=BattleProgram.PlayerApproach && queue.ExpectedProgram!=BattleProgram.PlayerReturn && !continues)
-                            queue.Playback.AppendPrepared(new BattleAction(BattleActionKind.Return) { Home=actor.Home });
+                        if (returnsHome && queue.ExpectedProgram!=BattleProgram.PlayerApproach && queue.ExpectedProgram!=BattleProgram.PlayerReturn && !continues)
+                            queue.Playback.AppendPrepared(new BattleAction(BattleActionKind.Return) { Home=actor.Home,Target=actor.CurrentTarget });
                     }
                     if (queue.Playback.AwaitingPlayback) return CommandResult.Success;
                     result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.AdvanceSequence));if (!result.Succeeded) return result;

@@ -23,6 +23,9 @@ public record struct BattleAction(BattleActionKind Kind, int DamageRecord = 0, i
 
 public readonly record struct BattleWaypoint(Vector3 Position,int Animation);
 
+/// <summary>One installed button choice for one participant. Costs and drawings do not select another battle loop.</summary>
+public readonly record struct BattlePlayerAttack(int DamageRecord,int Animation,int ActionPoints,int Fuel,int NextChain,bool Relocate);
+
 public sealed partial class AttackProfile
 {
     public int Character = -1, Gear = -1;

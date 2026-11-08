@@ -10,7 +10,13 @@ internal static class SaveContracts
 {
     public static void Run()
     {
-        var original=new XenoWorld { Gold=12345,RandomSeed=0xfedcba98,GeometryRegisters=new(-1,2,-3,4,-5,6) };
+        var original=new XenoWorld { Gold=12345,RandomSeed=0xfedcba98,PartyFrameMask=0xfffd,GeometryRegisters=new(-1,2,-3,4,-5,6) };
+        var masked=new XenoWorld { PartyFrameMask=1 };
+        var member0=new CharacterState(0);var member2=new CharacterState(2);
+        masked.Roster.AddInactive(member0);masked.Roster.AddInactive(member2);masked.Roster.SetActive(new[]{0,2});
+        var maskedBattle=masked.BeginBattle();
+        if(!ReferenceEquals(maskedBattle[0].Character,member0) || maskedBattle[1].Filled || masked.Roster.Active.Count!=2 || member2.InEncounter)throw new Exception("Battle frame mask detached or entered the excluded roster member.");
+        masked.EndBattle();
         for (int address=0;address<0x400;address+=2) original.Variables.Write(address,address*73+0x8000);
         int[] capacities=[150,100,200,100,150]; original.Inventory.Categories=new ItemStack[5][];
         for (int category=0;category<5;category++) original.Inventory.Categories[category]=new ItemStack[capacities[category]];
@@ -45,7 +51,7 @@ internal static class SaveContracts
         using var json=JsonDocument.Parse(bytes.GetBuffer().AsMemory(0,(int)bytes.Length));
         var restored=XenoWorld.ReadSave(json.RootElement);
         if (restored.Roster.Active.Count!=3 || restored.Roster.Active[0].Id!=2 || restored.Roster.Active[1].Id!=0 || restored.Roster.Active[2].Id!=10 || restored.Roster.Inactive.Count!=8 || restored.Battle!=null) throw new Exception("Save restoration lost roster order or revived an encounter.");
-        if (restored.Gold!=original.Gold || restored.RandomSeed!=original.RandomSeed || restored.GeometryRegisters!=original.GeometryRegisters || !restored.Variables.Words.SequenceEqual(original.Variables.Words)) throw new Exception("Save restoration lost campaign scalars or source words.");
+        if (restored.PartyFrameMask!=original.PartyFrameMask || restored.Gold!=original.Gold || restored.RandomSeed!=original.RandomSeed || restored.GeometryRegisters!=original.GeometryRegisters || !restored.Variables.Words.SequenceEqual(original.Variables.Words)) throw new Exception("Save restoration lost campaign scalars or source words.");
         foreach (var member in restored.Roster.Active)
         {
             if (!ReferenceEquals(member,restored.Roster.Get(member.Id))) throw new Exception("The restored active roster has a shadow record.");

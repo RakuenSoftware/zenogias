@@ -17,19 +17,16 @@ public sealed partial class XenoSceneBindings
         if (program.TryGetProperty("battle_reactions",out var reactions)) foreach (var reaction in reactions.EnumerateArray())
         {
             int actor=reaction.GetProperty("actor").GetInt32(),animation=reaction.GetProperty("animation").GetInt32(),origin=reaction.TryGetProperty("origin",out var sourceOrigin)?sourceOrigin.GetInt32():0;
-            if (reaction.TryGetProperty("character",out var profile) && profile.GetInt32()>=0)
-            {
-                // A slot is an address into the active roster, never a second character record.
-                int character=profile.GetInt32();
-                if (actor>=3) throw new ArgumentException("An enemy reaction cannot select a party profile.");
-                if (campaign==null || actor>=campaign.Roster.Active.Count || campaign.Roster.Active[actor].Id!=character) continue;
-            }
+            if(campaign?.Battle is not { } battle || !Combat.BattleDrawings.MatchesProfile(reaction,battle))continue;
             if ((uint)actor>=11 || (uint)animation>=32 || origin is <-1 or >10) throw new ArgumentException("Invalid native battle reaction binding.");
             using var instruction=JsonDocument.Parse("{\"op\":\"add\",\"path\":"+reaction.GetProperty("request").GetRawText()+",\"value\":1}");
             var request=BindEffect(instruction.RootElement);
-            using var replacement=JsonDocument.Parse("{\"op\":\"add\",\"path\":[\"battle_effects\",\"_pool\",\"reaction."+actor.ToString(CultureInfo.InvariantCulture)+"\",\"generation\"],\"value\":1}");
-            var replace=BindEffect(replacement.RootElement);
-            Action<XenoWorld> invoke=world=> { replace(world);request(world); };
+            Action<XenoWorld> invoke=request;
+            if(reaction.TryGetProperty("generation",out var generation))
+            {
+                using var replacement=JsonDocument.Parse("{\"op\":\"add\",\"path\":"+generation.GetRawText()+",\"value\":1}");
+                var replace=BindEffect(replacement.RootElement);invoke=world=> {replace(world);request(world);};
+            }
             for (int selected=origin<0?0:origin;selected<(origin<0?11:origin+1);selected++)
             {
                 if (_battleReactions[actor,animation,selected]!=null) throw new ArgumentException("Duplicate native battle reaction.");

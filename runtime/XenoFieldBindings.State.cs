@@ -13,7 +13,7 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
         Integer("initialized_count", _ => field.InitializedCount, (_, value) => field.InitializedCount = checked((int)value));
         Integer("request_order", _ => field.RequestOrder, (_, value) => field.RequestOrder = checked((int)value));
         Integer("menu_mode", _ => field.MenuMode, (_, value) => field.MenuMode = checked((int)value));
-        Integer("party_frame_mask", _ => field.PartyFrameMask, (_, value) => field.PartyFrameMask = unchecked((uint)value));
+        Integer("party_frame_mask", world => world.PartyFrameMask, (world, value) => world.PartyFrameMask = unchecked((uint)value));
         Boolean("first_tick", _ => field.FirstTick, (_, value) => field.FirstTick = value);
         WriteMenuOpen=Boolean("menu_open", _ => field.MenuOpen, (_, value) => field.MenuOpen = value);
         Boolean("pause_disabled",_=>field.PauseDisabled,(_,value)=>field.PauseDisabled=value);

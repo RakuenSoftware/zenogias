@@ -40,14 +40,15 @@ public partial class TitleLoop
         {
             if (state.Cinematic.ReturnToTitle) { _startupAction="title.return"; ReturnToTitle(); return; }
             if (NativeBattle is not { } battle) throw new InvalidOperationException("A native battle return has no owning field invocation.");
-            if (battle.Resume) { Paused=true; _=ResumeCampaignField(); return; }
-            var destination=battle.Return??throw new InvalidOperationException("The battle has no terminal destination.");
+            var explicitDestination=state.Cinematic.ReturnDestination;
+            if (!explicitDestination.HasValue && battle.Resume) { Paused=true; _=ResumeCampaignField(); return; }
+            var destination=explicitDestination??battle.Return??throw new InvalidOperationException("The battle has no terminal destination.");
             ChangeField(destination.WorldMap.HasValue?destination.Field&0x3fff:destination.Field,destination.Entry,destination.WorldMap); return;
         }
         if (state.BattleHandoff.Active is { } request)
         {
             if (NativeBattle!=null || _nativeSuspendedField!=null) throw new InvalidOperationException("A native battle invocation is already active.");
-            if (!_assets.ResolvedAssets.ContainsKey($"battle.{request.Field}.{request.Formation}")) throw new InvalidOperationException("Missing installed battle geometry.");
+            if (!_assets.ResolvedAssets.ContainsKey($"battle.{request.Field}.{request.Formation}")) throw new InvalidOperationException($"Missing installed battle geometry: field={request.Field}, formation={request.Formation}.");
             if (request.Resume) _nativeSuspendedField=(view,FieldId,FieldEntry,SceneTickHz,SceneTickAccumulator);
             else view.RetireTypedEvents();
             NativeBattle=request; FieldView=null; PresentationPrepared=false; SceneTickAccumulator=0; Paused=true;

@@ -59,6 +59,34 @@ class BattleEventCompiler:
                 request=(recipient,entry,packed>>5)
                 if op==4:joined=dict(path=['actors',str(recipient),'last_entry'],value=entry)
                 elif op==5:joined={'all':[dict(path=['actors',str(recipient),'slots',str(index),'routine'],op='ne',value=entry) for index in range(1,8)]+[dict(path=['actors',str(recipient),'last_entry'],op='ne',value=entry)]}
+            elif op==2:
+                length=8;flags=self.code[pc+5];comparison=flags&15
+                if flags&0x80:raise ValueError('Untranslated literal-left battle comparison.')
+                left=(self.word(pc+1)&0xfffe)//2;self.variables[left]=0
+                condition=dict(path=['battle_event_variables',str(left)],op={0:'eq',1:'ne',2:'gt',3:'lt',4:'gte',5:'lte',6:'mask',7:'ne'}.get(comparison,''))
+                if not condition['op']:raise ValueError('Untranslated battle comparison.')
+                if flags&0x40:condition['value']=struct.unpack_from('<h',self.code,pc+3)[0]
+                else:
+                    right=(self.word(pc+3)&0xfffe)//2;self.variables[right]=0;condition['value_path']=['battle_event_variables',str(right)]
+                destination=self.word(pc+6)
+                cost=[dict(op='add',path=['cadence','steps',str(self.actor)],value=-1)]
+                self.nodes[key]=dict(transitions=[dict(automatic=True,when=condition,effects=cost,to=self.node_name(pc+length)),dict(automatic=True,effects=cost,to=self.node_name(destination))])
+                pending.extend((pc+length,destination));continue
+            elif op in (13,14):
+                length=3;address=(self.word(pc+1)&0xfffe)//2
+                if address>=512:raise ValueError('Battle variable exceeds the original bank.')
+                self.variables[address]=0
+                effects.append(dict(op='math',path=['battle_event_variables',str(address)],operator='add' if op==13 else 'sub',value=1,bits=16,signed=True))
+            elif op in (6,7,8):
+                length=6 if op==6 else 3
+                address=(self.word(pc+1)&0xfffe)//2
+                if address>=512:raise ValueError('Battle variable exceeds the original bank.')
+                self.variables[address]=0
+                value=1 if op==7 else 0
+                if op==6:
+                    if not self.code[pc+5]&0x40:raise ValueError('Untranslated variable-valued battle assignment.')
+                    value=struct.unpack_from('<h',self.code,pc+3)[0]
+                effects.append(dict(op='set',path=['battle_event_variables',str(address)],value=value))
             elif op in (0x18,0x19):
                 length = 4 if op==0x18 else 5
                 index = self.word(pc+(1 if op==0x18 else 2))
@@ -93,6 +121,21 @@ class BattleEventCompiler:
             elif op==0x23:
                 length = 7
                 command('battle.rig_action',dict(actor=str(immediate(1)-0xf3),target=str(immediate(3)-0xf3),action=immediate(5)),True)
+            elif op==0x26:
+                length=9
+                destination,yaw,entry,mode=[immediate(offset) for offset in (1,3,5,7)]
+                command('battle.return_destination',dict(field=destination,camera_yaw=yaw,entry=entry,mode=mode))
+            elif op==0x27:
+                length=9
+                mode,resource,fade,frames=[immediate(offset) for offset in (1,3,5,7)]
+                if mode!=1 or fade!=1:raise ValueError('Unverified scripted battle movie mode.')
+                command('movie.play',dict(asset=f'fmv/{resource+2}.1-{frames}',file_number=resource+2,first_frame=1,frames=frames,mode=mode|128,skippable=False),True)
+            elif op==0x28:
+                length=6
+                if pc+length>len(self.code):raise ValueError('Truncated battle screen fader.')
+                blend,red,green,blue,ticks=self.code[pc+1:pc+6]
+                if blend>3:raise ValueError('Invalid original battle screen blend.')
+                command('screen.color_effect',dict(color=[channel/255/(4 if blend==3 else 1) for channel in (red,green,blue)],opacity=.5 if blend==0 else 1,blend=('mix','add','subtract','add')[blend],ticks=ticks*2,clock='actors'))
             elif op==0x29:
                 length = 9
                 point = [immediate(offset) for offset in (1,3,5)]
@@ -108,6 +151,16 @@ class BattleEventCompiler:
             elif op==0x2f:
                 length = 5
                 command('music.fade',dict(volume=immediate(1)/127,ticks=immediate(3)))
+            elif op==0x41:
+                length=7
+                # Retail 801e7ff4 -> 8003a2e4 changes the existing sound's
+                # external volume; it does not start another voice.
+                if (self.field,self.battle,immediate(1),immediate(5))!=(2,3,8,0):raise ValueError('Unverified scripted battle sound-volume owner.')
+                value=self.word(pc+3)
+                if value&0x8000:command('sound.volume',dict(channel=3,volume=(value&0x7fff)/128,ticks=0))
+                else:
+                    index=(value&0xfffe)//2;self.variables[index]=0
+                    command('sound.volume',dict(channel=3,ticks=0));commands[-1]['args_from']=dict(volume=['battle_event_volume',str(index)])
             elif op==0x31:
                 length = 9
                 # Verified retail overlay 801e7f98..801e7fb8: zero selects
@@ -172,13 +225,13 @@ class BattleEventCompiler:
             entry=struct.unpack_from('<H',source,0x44)[0];code=0x44+count*16
             if code+entry>=len(source) or source[code+entry]!=0x20:raise ValueError('Native encounter requires its original cinematic prelude.')
         pending,visited,requested = ([] if native_encounter else [(actor,slot) for actor in range(count) for slot in (0,1)]),set(),set()
-        routines={}
+        routines={};variables={}
         while pending:
             actor,slot = pending.pop(0)
             if (actor,slot) in visited:continue
             visited.add((actor,slot))
             compiler = cls(source,field,battle,actor,slot,dialogs)
-            routines[(actor,slot)]=compiler.compile()
+            routines[(actor,slot)]=compiler.compile();variables.update(compiler.variables)
             requested.update(compiler.requests)
             pending.extend(compiler.requests)
         slot_limits={actor:7 for actor in range(count)}
@@ -249,7 +302,7 @@ class BattleEventCompiler:
         cadence=dict(id='battle.cadence',auto_start=True,repeatable=True,journal_transitions=False,when=dict(path=['_event_clock'],op='gt',value_path=clock),entry='schedule',enter=enter,nodes={'schedule':dict(transitions=phases)})
         selection=dict(id='battle.invocations',auto_start=True,journal_transitions=False,entry='select',nodes={'select':dict(transitions=selectors)})
         actors={str(actor):dict(last_entry=0,selected_slot=0,selected_steps=-1,slots={str(index):dict(routine=0 if index==0 and not native_encounter else -1,priority=7) for index in range(8)}) for actor in range(count)}
-        return dict(schema=1,catalog=[] if native_encounter else [cadence,selection]+catalog,actions={'battle.enter':{},'battle.tick':{}},configuration=dict(journal_lifecycle=False,transition_budget=16384),world=dict(actors=actors,cadence=dict(tick=0,phase=-1,quotient=0,steps={str(actor):0 for actor in range(count)}),presentation=dict(dialogue_style=dict(x=32767,y=32767,width=16,height=8,flags=496))),source=dict(field=field,battle=battle,event=event,script_sha256=hashlib.sha256(source).hexdigest(),actor_count=count,routines=len(visited),invocation_slot_limits=slot_limits,initial_event_halted=native_encounter))
+        return dict(schema=1,catalog=[] if native_encounter else [cadence,selection]+catalog,actions={'battle.enter':{},'battle.tick':{}},configuration=dict(journal_lifecycle=False,transition_budget=16384),world=dict(battle_event_variables={str(index):0 for index in sorted(variables)},actors=actors,cadence=dict(tick=0,phase=-1,quotient=0,steps={str(actor):0 for actor in range(count)}),presentation=dict(dialogue_style=dict(x=32767,y=32767,width=16,height=8,flags=496))),source=dict(field=field,battle=battle,event=event,script_sha256=hashlib.sha256(source).hexdigest(),actor_count=count,routines=len(visited),invocation_slot_limits=slot_limits,initial_event_halted=native_encounter))
 
     @classmethod
     def from_disc(cls,disc,field=2,battle=1,*,compact_invocations=False,native_encounter=False):

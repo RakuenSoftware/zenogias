@@ -10,6 +10,7 @@ public sealed partial class XenoWorld
     public Roster<int, CharacterState> Roster { get; } = new(3, static character => character.Id);
     public ScriptVariables Variables { get; } = new(0,0x400);
     public uint RandomSeed;
+    public uint PartyFrameMask=65535;
     public FieldGeometryRegisters GeometryRegisters;
     public uint Gold;
     public InventoryState Inventory { get; } = new();
@@ -18,7 +19,16 @@ public sealed partial class XenoWorld
     public BattleState BeginBattle()
     {
         if (Battle != null) throw new InvalidOperationException("An encounter is already active.");
-        Battle = new(Roster); return Battle;
+        Battle = new(this); return Battle;
+    }
+
+    public CharacterState? BattlePartyMember(int slot)
+    {
+        if((uint)slot>=3)throw new ArgumentOutOfRangeException(nameof(slot));
+        int member=0;
+        foreach(var character in Roster.Active)
+            if((PartyFrameMask&(1u<<character.Id))!=0 && member++==slot)return character;
+        return null;
     }
 
     public void EndBattle()

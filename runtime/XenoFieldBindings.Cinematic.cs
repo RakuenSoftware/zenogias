@@ -13,6 +13,12 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
         var source=program.GetProperty("world");
         if (!source.TryGetProperty("cadence",out var cadence)) return;
         var scene=Field.Cinematic=new BattleCinematicState();
+        if(source.TryGetProperty("battle_event_variables",out var variables))foreach(var variable in variables.EnumerateObject())
+        {
+            int index=int.Parse(variable.Name,CultureInfo.InvariantCulture);if((uint)index>=512)throw new ArgumentException("Invalid battle variable address.");
+            scene.Variables[index]=variable.Value.GetInt16();Integer("battle_event_variables/"+variable.Name,_=>scene.Variables[index],(_,value)=>scene.Variables[index]=unchecked((short)value));
+            Number("battle_event_volume/"+variable.Name,_=>scene.Variables[index]/128d,(_,value)=>scene.Variables[index]=checked((short)(value*128)));
+        }
         var sourceActors=source.GetProperty("actors"); scene.Actors=new CinematicActorState[sourceActors.EnumerateObject().Count()];
         foreach (var entry in sourceActors.EnumerateObject())
         {

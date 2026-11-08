@@ -67,7 +67,7 @@ public partial class ValidateNativeFieldValues:FieldView
                         case "encounters":actual=address[1].GetString() switch {"period"=>ScriptState!.Encounters.Period,"countdown"=>ScriptState!.Encounters.Countdown,"completed"=>ScriptState!.Encounters.Completed,_=>throw new InvalidOperationException("Unbound native encounter assertion.")};break;
                         case "inventory":actual=world.Inventory.Quantity(int.Parse(address[1].GetString()!));break;
                         case "inventory_slots":actual=world.Inventory.Slot(int.Parse(address[1].GetString()!),int.Parse(address[2].GetString()!));break;
-                        case "party_frame_mask":actual=ScriptState!.PartyFrameMask;break;
+                        case "party_frame_mask":actual=world.PartyFrameMask;break;
                         case "party":int selected=int.Parse(address[1].GetString()!);actual=selected<world.Roster.Active.Count?world.Roster.Active[selected].Id:255;break;
                         case "available_party":
                             int index=int.Parse(address[1].GetString()!),seen=0;actual=-1;
