@@ -17,6 +17,12 @@ from asset_pipeline.xenogears_disc import XenogearsDisc
 
 def main():
     cases=[]
+    for party in ([0],[2,0]):
+        header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1)
+        compiled=FieldEventCompiler(bytes(header)+bytes.fromhex('fea4 00'),field=3,gear_owners=(0,2)).compile()
+        stats={str(character):dict(gear_hp=1,gear_max_hp=0x123456+character,gear_fuel=2,gear_max_fuel=65000+character,hp=10,max_hp=30,ep=3,max_ep=7) for character in (0,2)}
+        expected=[dict(path=['character_stats',person,key],value=values[maximum]) for person,values in stats.items() for key,maximum in (('gear_hp','gear_max_hp'),('gear_fuel','gear_max_fuel'),('hp','hp'),('ep','ep'))]
+        cases.append(dict(name='aftermath_gears_'+str(party),catalog=[compiled['flow']],world=dict(character_stats=stats,party=party,vars=compiled['variables'],entities={'0':dict(initialized=False)},initialized_count=0),expected=expected))
     for name,code,party,fei,citan,expected in (
         ('first_slot','7b07008100',[2,0],10,5,{'0':10,'2':1}),
         ('second_slot','7b07008200',[2,0],10,5,{'0':3,'2':5}),

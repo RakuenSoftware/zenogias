@@ -113,7 +113,7 @@ public partial class FieldView
             }
             if (!spawn.HasValue) return Error.Ok;
             assigned = field.SetActorPosition(actor, spawn.Value);
-            return assigned == Error.Ok ? field.AttachPlayer(actor, field.WalkmeshLayers[layerIndex], layerIndex) : assigned;
+            return assigned == Error.Ok ? field.AttachPlayer(actor, field.WalkmeshLayers[layerIndex], layerIndex,requireSurface:false) : assigned;
         });
     }
 }

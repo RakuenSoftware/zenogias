@@ -8,6 +8,21 @@ from asset_pipeline.battle_cinematic import BattleCinematicCompiler
 
 
 class BattleEffectsTests(unittest.TestCase):
+    def test_encounter_effect_assets_cannot_replace_another_encounters_drawings(self):
+        import tempfile
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as folder:
+            manifests=[]
+            for namespace in ('2.2','2.3'):
+                compiler=BattleEffectCompiler(None,asset_namespace=namespace)
+                compiler.sources[None]=struct.pack('<2H',0,2)+b'\x8e'
+                compiler.sprites[None]=SimpleNamespace(frame=lambda number:None,images={0:(Image.new('RGBA',(1,1)),dict(size=[1,1],offset=[0,0]))})
+                compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(origin='0')))
+                assets=compiler.install(folder);manifests.append(assets)
+                self.assertIn('character.'+compiler.actors[0]['effect_asset'],assets)
+            self.assertFalse(set(manifests[0])&set(manifests[1]))
+            self.assertFalse({v['file'] for v in manifests[0].values()}&{v['file'] for v in manifests[1].values()})
+
     def test_serial_pool_keeps_sprite_and_model_bodies_distinct(self):
         compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'],serial_actor_pool=True)
         compiler.sources[None]=struct.pack('<2H',0,6)+struct.pack('<2H',0x4700,2)+b'\x8e'

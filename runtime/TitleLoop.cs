@@ -16,6 +16,8 @@ public partial class TitleLoop : Node
     private static readonly StringName AcceptAction = "ui_accept", CancelAction = "ui_cancel", JumpAction = "field_jump", MediumAction = "battle_medium", UpAction = "ui_up", RightAction = "ui_right", DownAction = "ui_down", LeftAction = "ui_left";
     public bool Paused, TitleConfirmConsumed, PresentationPrepared;
     public int SoundMode, FieldId = -1, FieldEntry, SceneTickHz = 60;
+    // Retail world-map configuration changes when the exile scene sets progress24.
+    public int WorldMapConfiguration => (Campaign?.Variables.Read(0,false)??0)>=24 ? 1 : 0;
     public float Volume = 1;
     public bool Stereo => SoundMode != 2;
     public readonly AudioEffectStereoEnhance SoundWidth = new();
@@ -69,6 +71,7 @@ public partial class TitleLoop : Node
         {
             int progress=Campaign?.Variables.Read(0,false)??0;
             string key=NativeBattle is { } battle?$"battle.{battle.Field}.{battle.Formation}.cinematic":$"field.{FieldId}.events";
+            if(NativeBattle==null && FieldId==1024 && WorldMapConfiguration!=0)key+="."+WorldMapConfiguration;
             string selected=_assets.ResolvedAssets.ContainsKey(key+"."+progress)?key+"."+progress:key;
             if (!_assets.ResolvedAssets.TryGetValue(selected,out string? path)) throw new InvalidOperationException("Missing installed native event catalog: "+selected);
             using var program=System.Text.Json.JsonDocument.Parse(FileAccess.GetFileAsBytes(path));

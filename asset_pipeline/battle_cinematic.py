@@ -169,7 +169,7 @@ class BattleCinematicCompiler:
                 choices.append(dict(automatic=True,when={'all':[dict(path=resource+['anchor_actor'],value=target),dict(path=resource+['anchor'],op='ne',value_path=['gear_positions',target])]},effects=[dict(op='copy',path=resource+['anchor'],value_path=['gear_positions',target])],to='sample'))
             self.program['catalog'].insert(0,dict(id='gear.anchor.'+actor,auto_start=True,journal_transitions=False,entry='sample',nodes={'sample':dict(transitions=choices)}))
         from .battle_effects import BattleEffectCompiler
-        self.effects=effects if effects is not None else BattleEffectCompiler(self.disc,self.context['actors'])
+        self.effects=effects if effects is not None else BattleEffectCompiler(self.disc,self.context['actors'],asset_namespace=f'{self.arena.field}.{self.arena.battle}')
         effect_paths={identifier:self.effects.compile(identifier,args,self.rigs[self.context['actors'][args['actor']]['rig']]) for identifier,args in self.effect_requests.items()}
         self.effects.link_timelines()
         for flow in self.program['catalog']:

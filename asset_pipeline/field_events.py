@@ -49,7 +49,7 @@ class FieldEventCompiler:
             dict(id='field.encounters.check',auto_start=True,repeatable=True,journal_transitions=False,when=dict(path=own+['requested'],op='gt',value_path=own+['completed']),entry='gate',enter=[dict(op='copy',path=own+['running'],value_path=own+['requested'])],on_end=[dict(op='copy',path=own+['completed'],value_path=own+['running'])],nodes=check),
         ],actions={'field.encounter_input':dict(effects=[dict(op='copy',path=own+[name],scope='facts',value_path=[name]) for name in ('buttons','controlled_actor','dialogues')])},world=dict(period=0,count=0,reset_requested=False,countdown=0,timers=[65535]*32,index=0,candidate=0,span=0,found=-1,roll=0,selected=-1,requested=0,running=0,completed=0,buttons=0,controlled_actor='',dialogues={}))
 
-    def __init__(self, script, field=490, actor=0, slot=0, dialogs=None, initial_progress=None, party=None, triggers=None, sprite_bank_count=None):
+    def __init__(self, script, field=490, actor=0, slot=0, dialogs=None, initial_progress=None, party=None, triggers=None, sprite_bank_count=None, gear_owners=None):
         self.source = script
         self.field = field
         if len(script) < 0x84:
@@ -64,6 +64,7 @@ class FieldEventCompiler:
         self.initial_progress = initial_progress
         self.constant_progress = field==2 and initial_progress==3
         self.party = party
+        self.gear_owners=None if gear_owners is None else tuple(gear_owners)
         if sprite_bank_count is not None and (not isinstance(sprite_bank_count,int) or not 0<=sprite_bank_count<=256):raise ValueError("Invalid installed sprite bank count.")
         self.sprite_bank_count=sprite_bank_count
         self.triggers = triggers or []
@@ -157,6 +158,17 @@ class FieldEventCompiler:
                 else:
                     condition['value_path'] = variable(right)
                 branches = [(pc + length, condition), (self.word(pc + 6), {})]
+            elif op==0xfb:
+                length=5
+                packed=self.word(pc+1)
+                # Retail getVariable divides its byte address by two; packed
+                # selectors retain the low nibble as the bit within that word.
+                condition=dict(path=variable((packed>>4)&~1),op='mask',value=1<<(packed&15))
+                branches=[(pc+length,condition),(self.word(pc+3),{})]
+            elif op==0xfe and ex in (0x0a,0x0b):
+                length=4
+                packed=self.word(pc+2)
+                effects.append(dict(op='math',path=variable((packed>>4)&~1),operator='set_bit' if ex==0x0a else 'clear_bit',value=packed&15,bits=16,signed=False))
             elif op in (0x07, 0x08, 0x09):
                 length = 3
                 actor = self.code[pc + 1]
@@ -379,7 +391,7 @@ class FieldEventCompiler:
                     self.nodes[key]['transitions'][0].pop('commands')
                     self.nodes[key]['transitions'][0]['to']=selection
                     self.nodes[selection]=dict(transitions=[dict(automatic=True,when=dict(path=selected,value=identity),commands=[dict(type='actor.character',args=dict(actor=str(self.actor),asset=identity))],to=self.node_name(pc+length,stack),source=source) for identity in range(11)])
-                if self.field not in (15,16,17,18,19,20,21) and character is not None and self.party is not None and character not in self.party:
+                if self.field not in (3,15,16,17,18,19,20,21) and character is not None and self.party is not None and character not in self.party:
                     self.nodes[key]['transitions'] = [self.nodes[key]['transitions'][1]]
                 else:queue.append((pc + length, stack))
                 continue
@@ -763,6 +775,15 @@ class FieldEventCompiler:
                     slot=selected-0xfd;selected=self.party[slot] if self.party is not None and slot<len(self.party) else 255
                 if selected not in (*range(11),255):raise ValueError('Invalid party-frame character selector.')
                 if selected!=255:effects.append(dict(op='math',path=['party_frame_mask'],operator='set_bit' if ex==0x3a else 'clear_bit',value=selected,bits=16,signed=False))
+            elif op==0xfe and ex==0xa4:
+                length=2
+                if self.gear_owners is None:raise ValueError('Gear restoration needs the installed roster assignments.')
+                # US80088198 restores u32 HP(+60 from+64) and u16 fuel(+38
+                # from+3a). Noah's partial structure labels these writes wrong.
+                # Compile only represented Gear owners to their canonical roster.
+                for character in self.gear_owners:
+                    for current,maximum in (('gear_hp','gear_max_hp'),('gear_fuel','gear_max_fuel')):
+                        effects.append(dict(op='copy',path=['character_stats',str(character),current],value_path=['character_stats',str(character),maximum]))
             elif op==0xfe and ex==0x1a:
                 length=2
                 if self.actor!=0 or self.slot!=0:raise ValueError('Post-initialization party loading needs actor reinitialization.')
@@ -1460,7 +1481,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                 continue
             requests[f'{actor}.{slot}'] = dict(requested=0,running=0,completed=0,priority=7,order=0)
             try:
-                compiled = FieldEventCompiler(script, field, actor, slot, dialogs, initial_progress, party, triggers,sprite_bank_count).compile()
+                compiled = FieldEventCompiler(script, field, actor, slot, dialogs, initial_progress, party, triggers,sprite_bank_count,gear_owners=tuple(map(int,initial['assigned_gears']))).compile()
                 catalog.append(compiled['flow'])
                 variables.update(compiled['variables'])
                 if reachable_only:

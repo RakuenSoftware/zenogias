@@ -139,6 +139,12 @@ class AudioAssetImporter:
                             bank = candidate
                             break
                     if bank is None:raise ValueError(f'Missing sample bank {bank_id} for music {identifier}.')
+                    # Field music can switch from its own instruments to the
+                    # resident effects bank (for example music16 uses FC/7C 0).
+                    # The retail loader keeps bank0 resident while loading music.
+                    resident=self.disc.file(24)
+                    if resident[:4]!=b'wds ' or struct.unpack_from('<H',resident,32)[0]!=0:raise ValueError('Missing resident music sample bank.')
+                    if bank_id!=0:additional_banks=[resident]
                 if kind in ('gear_sound','gear_base_sound','battle_sound','sprite_sound','character_sound'):
                     # Sequences can select another bank with FC/7C while playing;
                     # the header's initial bank0 does not describe all instruments.

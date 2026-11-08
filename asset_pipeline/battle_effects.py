@@ -18,8 +18,9 @@ from .character_assets import CharacterAssetImporter
 
 
 class BattleEffectCompiler:
-    def __init__(self,disc,geometry=None,*,clock_path=None,serial_actor_pool=False):
+    def __init__(self,disc,geometry=None,*,clock_path=None,serial_actor_pool=False,asset_namespace=""):
         self.disc=disc
+        self.asset_namespace=asset_namespace+"." if asset_namespace else ""
         self.geometry=geometry or {}
         self.clock_path=list(clock_path) if clock_path is not None else None
         self.sources={}
@@ -209,7 +210,7 @@ class BattleEffectCompiler:
         self.world.setdefault('_owners',{}).setdefault(owner,dict(generation=0))
         generation=['battle_effects','_owners',owner,'generation']
         if not any(item['id']==int(actor) for item in self.actors):
-            self.actors.append(dict(id=int(actor),model=-1,sprite=mode!=15,position=[0,0,0],**({} if mode==15 else dict(effect_asset='battle-effect.'+str(sprite_bank)))))
+            self.actors.append(dict(id=int(actor),model=-1,sprite=mode!=15,position=[0,0,0],**({} if mode==15 else dict(effect_asset='battle-effect.'+self.asset_namespace+str(sprite_bank)))))
         own=['battle_effects',identifier]
         self.world[identifier]=dict(requested=0,running=0,completed=0,position=dict(x=0,y=0,z=0),heading=0.0,pitch=0.0,radius=0.0,random=0,rotation=dict(x=0,y=0,z=0),scratch=0,move_speed=0,move_operand=0,motion_speed=0.0)
         flow=dict(id=identifier,auto_start=True,repeatable=True,journal_transitions=False,cancel_wait_on_end=True,entry='0',when=dict(path=own+['requested'],op='gt',value_path=own+['completed']),enter=[dict(op='copy',path=own+['running'],value_path=own+['requested']),dict(op='add',path=['presentation','effects_active'],value=1)],on_end=[dict(op='copy',path=own+['completed'],value_path=own+['running']),dict(op='add',path=['presentation','effects_active'],value=-1)],end_commands=[dict(type='actor.retire',args=dict(actor=actor)),dict(type='actor.detach',args=dict(actor=actor))],nodes={})
@@ -1276,7 +1277,7 @@ class BattleEffectCompiler:
                 key='graphics/'+name;assets[key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
                 document['textures'][name]=key
         for bank,sprite in self.sprites.items():
-            name='battle-effect.'+str(bank)
+            name='battle-effect.'+self.asset_namespace+str(bank)
             if bank!='solid':sprite.frame(0)
             definition=dict(schema=1,pixel_size=1/64,frames={},animations={},loops={},motions={},events={},view_counts=self.frame_view_counts.get(bank,{}),**(dict(view_axis='world',mirror_positive=False) if bank in self.directional_banks else {}))
             for number,(image,metadata) in sprite.images.items():

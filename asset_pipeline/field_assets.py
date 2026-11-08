@@ -39,20 +39,22 @@ class FieldAssetImporter:
             assets[key] = dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
         with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:
             temporary = Path(temporary)
-            assets.update(cls.install_fields(disc,destination,(4,2,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21)))
+            assets.update(cls.install_fields(disc,destination,(4,2,3,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21)))
             # Retail playable-character batches address directory 4 at character+5 (one-based files).
             for character in range(11):
                 identifier='fei' if character==0 else 'citan' if character==2 else f'party-{character}'
                 assets.update(CharacterAssetImporter(unpack(disc.file(disc.dirs[4]+character+3))).install(destination,identifier))
-            for resource in (60,61):
+            for resource in (60,61,73):
                 assets.update(CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+resource-2)).install(destination,f'special-{resource}'))
             assets.update(BattleAssetImporter(disc,2,1).install(destination))
             from .worldmap_assets import WorldMapAssetImporter
             assets.update(WorldMapAssetImporter(disc).install(destination))
+            assets.update(WorldMapAssetImporter(disc).install(destination,configuration=1))
             programs = [compile_disc_field(disc,4)]+[compile_disc_field(disc,field,initial_progress=progress,party=disc.initial_campaign_state()['party'] if field in (2,14) else [0],reachable_only=True) for field,progress in [(2,3),(14,3),(14,7),(13,6),(13,7),(1,6),(1,7),(5,None),(6,None),(7,None),(8,None),(10,7),(11,7),(17,7)]]
             # Keep the opening's specialized profiles, and install complete
             # native room scripts for persistent story progress on this route.
-            programs += [compile_disc_field(disc,field,party=[0],reachable_only=True) for field in (1,2,9,10,11,12,15,16,17,18,19,20,21)]
+            initial_party=disc.initial_campaign_state()['party']
+            programs += [compile_disc_field(disc,field,party=initial_party if field==3 else [0],reachable_only=True) for field in (1,2,3,9,10,11,12,15,16,17,18,19,20,21)]
             field_rigs={}
             for program in programs:
                 bindings={};animations=[]

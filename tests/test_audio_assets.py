@@ -1,5 +1,7 @@
 """Installation-scoped audio reuse preserves aliases and disc ownership."""
 from pathlib import Path
+import json
+import struct
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -8,6 +10,29 @@ from asset_pipeline.audio_assets import AudioAssetImporter
 
 
 class AudioInstallationReuse(unittest.TestCase):
+    def test_music_keeps_resident_bank_available_for_sequence_bank_changes(self):
+        def bank(identifier):
+            result=bytearray(48);result[:4]=b'wds ';struct.pack_into('<H',result,32,identifier);return bytes(result)
+        class Disc:
+            path=Path('/owned/disc.bin')
+            dirs={28:1000}
+            def file(self,index):
+                if index==24:return bank(0)
+                if index==1050:
+                    sequence=bytearray(32);sequence[:4]=b'smds';struct.pack_into('<H',sequence,22,4);return bytes(sequence)
+                if index==1017:return bank(4)
+                raise AssertionError(index)
+        def render(arguments,**_):
+            job=json.loads(Path(arguments[-1].removeprefix('--audio-job=')).read_text())
+            request=job['requests'][0]
+            self.assertEqual(Path(request['bank']).read_bytes(),bank(4))
+            self.assertEqual([Path(path).read_bytes() for path in request['additional_banks']],[bank(0)])
+            Path(job['result']).write_text(json.dumps([dict(source=dict(sample_banks=[0,4]))]))
+            return type('Result',(),dict(returncode=0,stdout='',stderr=''))()
+        with tempfile.TemporaryDirectory() as temporary,patch.dict('os.environ',{'GODOT_BIN':'owned-godot'}),patch('asset_pipeline.audio_assets.subprocess.run',side_effect=render):
+            records=AudioAssetImporter(Disc()).render([('music',16,Path(temporary)/'music.wav')])
+        self.assertEqual(records[0]['source']['sample_banks'],[0,4])
+
     def test_aliases_and_folders_share_one_render_per_disc_source(self):
         disc=object();other_disc=object();cache={};rendered=[]
         def render(owner,jobs):

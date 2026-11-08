@@ -80,6 +80,7 @@ public partial class ValidateNativeFieldValues:FieldView
                             var actor=world.Roster.Get(int.Parse(address[1].GetString()!));actual=address[2].GetString() switch
                             {
                                 "hp"=>actor.Hp,"max_hp"=>actor.MaxHp,"ep"=>actor.Ep,"max_ep"=>actor.MaxEp,"weight_base"=>actor.WeightBase,"weight_extra"=>actor.WeightExtra,
+                                "gear_hp"=>actor.Gear.Hp,"gear_max_hp"=>actor.Gear.MaxHp,"gear_fuel"=>actor.Gear.Fuel,"gear_max_fuel"=>actor.Gear.MaxFuel,
                                 _=>throw new InvalidOperationException("Unbound canonical character assertion.")
                             };break;
                         default:throw new InvalidOperationException("Unbound original numeric field assertion.");

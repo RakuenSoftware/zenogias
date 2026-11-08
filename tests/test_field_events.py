@@ -12,6 +12,20 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_aftermath_character_membership_uses_the_live_party(self):
+        source=bundle(bytes.fromhex('160280 00'))
+        edge=FieldEventCompiler(source,field=3,actor=0,party=[0]).compile()['flow']['nodes']['pc.0000']['transitions']
+        self.assertEqual(len(edge),2)
+        self.assertEqual(edge[0]['when'],dict(path=['party'],op='contains',value=2))
+        self.assertEqual(edge[0]['commands'],[dict(type='actor.character',args=dict(actor='0',asset=2))])
+
+    def test_restore_gears_writes_only_canonical_hp_and_fuel(self):
+        with self.assertRaisesRegex(ValueError,'installed roster assignments'):
+            FieldEventCompiler(bundle(bytes.fromhex('fea4 00')),field=3).compile()
+        edge=FieldEventCompiler(bundle(bytes.fromhex('fea4 00')),field=3,gear_owners=(0,2)).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['to'],'pc.0002');self.assertEqual(edge['commands'],[])
+        self.assertEqual(edge['effects'],[dict(op='copy',path=['character_stats',str(character),current],value_path=['character_stats',str(character),maximum]) for character in (0,2) for current,maximum in (('gear_hp','gear_max_hp'),('gear_fuel','gear_max_fuel'))])
+
     def test_encounter_configuration_finishes_timer_rng_before_next_instruction(self):
         compiled=FieldEventCompiler(bundle(bytes.fromhex('f7f0800280 430004 00')),field=15).compile()
         nodes=compiled['flow']['nodes'];edge=nodes['pc.0000']['transitions'][0]
