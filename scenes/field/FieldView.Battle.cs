@@ -224,6 +224,11 @@ public partial class FieldView
                     }
                     break;
                 case BattleActionKind.Delay:if (Field.ActorPresentationTick<_battleDeadline) return;break;
+                case BattleActionKind.DefaultAnimation:
+                    if((action.Argument&~255)!=0)throw new InvalidOperationException("Unconverted default-animation flags.");
+                    int idle=unchecked((sbyte)action.Argument);
+                    if(Field.SetActorAnimation(actor.ActorId,idle<0?"":"animation."+idle,defaultForIdle:true)!=Error.Ok)throw new InvalidOperationException("Missing original default animation.");
+                    break;
                 case BattleActionKind.Animation:
                     if (!_battleDrawingStarted)
                     {

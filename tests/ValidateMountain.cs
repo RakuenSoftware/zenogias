@@ -377,6 +377,10 @@ public partial class ValidateMountain : Node
                 }
                 if(!forestEntrance)throw new InvalidOperationException("Fei could not walk from exile arrival to the original Blackmoon Forest entrance.");
                 GD.Print("XENO_BLACKMOON_APPROACH_PASS original_worldmap_configuration=1 physical_traversal=1 source_entrance_prompt=1");
+                foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--forest-world-out="))
+                {
+                    using var output=System.IO.File.Create(argument[19..]);using var writer=new System.Text.Json.Utf8JsonWriter(output);loop.Campaign.WriteSave(writer);
+                }
             }
             foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--capture=") && DisplayServer.GetName() != "headless")
             { for (int tick = 0; tick < 30; tick++) { loop.FieldView!.Field._PhysicsProcess(1d / 30); loop.FieldView.Field.AdvancePresentation(); } await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(arg[10..]); }

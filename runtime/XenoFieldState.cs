@@ -7,7 +7,7 @@ using Wol.Engine.World;
 
 namespace Xeno;
 
-public struct ScriptRequestState { public int Requested, Running, Completed, Priority, Order; }
+public struct ScriptRequestState { public int Requested, Running, Completed, Priority, Order, Generation; }
 public record struct FieldDialogueStyle
 {
     public double X, Y, Width, Height; public uint Flags;
@@ -47,7 +47,11 @@ public sealed class ScriptEntityState : ActorPhysicsState
         set => Flags0=value?Flags0&~1u:Flags0|1u;
     }
     public long UpdateTick;
+    public int ScriptGeneration;
     public int InventorySlot, InventoryFree, ItemQuery, ItemCount, GoldOperand, PartySlotIndex;
+    public Vector3 QueryColor;
+    public int QueryMaterial;
+    public int QueryCoordinate, QueryTargetCoordinate, QueryValue;
     private uint _flags0;
     public uint Flags0
     {
@@ -121,6 +125,15 @@ public sealed class FieldEncounterState
 /// <summary>One scene owns its actual script requests and flags. Campaign stats and source words stay on XenoWorld.</summary>
 public sealed class XenoFieldState
 {
+    public int AudioBank=-1;
+    private readonly short[] _squareRoots=[];
+    public int SquareRoot(int value)
+    {
+        if(value==0)return 0;
+        int leading=System.Numerics.BitOperations.LeadingZeroCount(value<0?~(uint)value:(uint)value)&~1;
+        int normalized=leading<24?value>>(24-leading):value<<(leading-24);
+        return (int)((uint)(_squareRoots[normalized-64]<<((31-leading)/2))>>12);
+    }
     public readonly ScriptVariables Variables = new(0x400,0x400);
     public readonly ScriptEntityState[] Entities;
     public readonly ScriptRequestState[] Requests;
@@ -145,6 +158,11 @@ public sealed class XenoFieldState
 
     public XenoFieldState(JsonElement program,FieldCheckpointState? checkpoint=null)
     {
+        if(program.TryGetProperty("field_rules",out var rules) && rules.TryGetProperty("square_roots",out var roots))
+        {
+            if(roots.GetArrayLength()!=192)throw new ArgumentException("The field square-root table requires 192 entries.");
+            _squareRoots=new short[192];int index=0;foreach(var root in roots.EnumerateArray())_squareRoots[index++]=root.GetInt16();
+        }
         Checkpoint=checkpoint??new();
         FieldId = program.GetProperty("source").TryGetProperty("field", out var sourceField) ? sourceField.GetInt32() : -1;
         if (program.GetProperty("world").TryGetProperty("vars",out var variables)) foreach (var variable in variables.EnumerateObject())

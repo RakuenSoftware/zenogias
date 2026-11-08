@@ -1,0 +1,176 @@
+using Godot;
+using System;
+using System.Text.Json;
+using Wol.Engine;
+
+namespace Xeno.Tests;
+
+/// <summary>Continue the earned Lahan campaign through original forest fields.</summary>
+public partial class ValidateBlackmoonForest : Node
+{
+    public override async void _Ready()
+    {
+        await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);GetTree().CurrentScene=null;
+        var loop=GetNode<TitleLoop>("/root/TitleLoop");loop.SetPhysicsProcess(false);loop.Paused=true;
+        try
+        {
+            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");
+            string? worldPath=null;int initialField=22,initialEntry=0;
+            foreach(string argument in OS.GetCmdlineUserArgs())
+                if(argument.StartsWith("--world="))worldPath=argument[8..];
+                else if(argument.StartsWith("--field="))initialField=int.Parse(argument[8..]);
+                else if(argument.StartsWith("--entry="))initialEntry=int.Parse(argument[8..]);
+                else if(argument.StartsWith("--assets="))
+                {
+                    string file=argument[9..],folder=System.IO.Path.GetDirectoryName(file)!;
+                    using var manifest=JsonDocument.Parse(System.IO.File.ReadAllText(file));
+                    foreach(var asset in manifest.RootElement.EnumerateObject())assets.ResolvedAssets[asset.Name]=System.IO.Path.Combine(folder,asset.Value.GetProperty("file").GetString()!);
+                }
+            if(worldPath==null)throw new ArgumentException("Supply the earned world from validate_mountain --forest-world-out.");
+            using(var source=JsonDocument.Parse(System.IO.File.ReadAllText(worldPath)))loop.Campaign=XenoWorld.ReadSave(source.RootElement);
+            var world=loop.Campaign;var fei=world.Roster.Get(0);
+            if((initialField is 22 or 25?world.Variables.Read(0,false)!=24:world.Variables.Read(0,false)<27) || world.Roster.Active.Count is <1 or >2 || world.Roster.Active[0]!=fei || world.Roster.Active.Count==2 && world.Roster.Active[1].Id!=1 || fei.Mounted)throw new InvalidOperationException("The forest check requires the earned post-exile campaign.");
+            loop.ChangeField(initialField,initialEntry);bool ready=false;
+            for(int tick=0;tick<9000;tick++)
+            {
+                if(loop.Failure!="")throw new InvalidOperationException(loop.Failure);
+                if(loop.Paused) {await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);tick--;continue;}
+                if(IsInstanceValid(loop.FieldView))
+                {
+                    var field=loop.FieldView!.Field;field.SetPhysicsProcess(false);field.AdvanceDialogue();
+                    if(!ReferenceEquals(loop.Campaign,world) || !ReferenceEquals(world.Roster.Get(0),fei))throw new InvalidOperationException("Forest entry replaced the campaign or Fei record.");
+                    if(tick>120 && loop.FieldId==initialField && (initialField==25 || field.ControlEnabled) && loop.FieldView.ScriptState!.InitializedCount==loop.FieldView.ScriptState.Entities.Length)
+                    {
+                        if(initialField!=25 && field.Actors[field.PlayerId].GetNodeOrNull<AnimatedSprite3D>("Sprite") is not {Visible:true})throw new InvalidOperationException("Forest entry hides Fei.");
+                        GD.Print($"XENO_BLACKMOON_ENTRY_PASS original_events=1 campaign_preserved=1 source_progress={world.Variables.Read(0,false)} position={field.Actors[field.PlayerId].Position}");ready=true;break;
+                    }
+                }
+                loop._PhysicsProcess(1d/loop.SceneTickHz);
+                if(tick%32==0)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
+            }
+            if(!ready)throw new InvalidOperationException("Blackmoon Forest did not finish its entrance scene.");
+            if(Array.IndexOf(OS.GetCmdlineUserArgs(),"--traverse")>=0)
+            {
+                var field=loop.FieldView!.Field;
+                var points=new System.Collections.Generic.List<Vector3>();
+                var goals=new System.Collections.Generic.Queue<Vector3>(new[]{new Vector3(28,0,16.75f),new Vector3(-17.5f,0,15.7f),new Vector3(-16,0,18.5f),new Vector3(-27,3.3f,16)});
+                if((world.Variables.Read(128,false)&2)!=0){goals.Clear();goals.Enqueue(new(-27,3.3f,16));}
+                bool middle=initialField==23;
+                if(middle){goals.Clear();goals.Enqueue(new(-12,0,-24));}
+                bool rescued=initialField is 23 or 25,camped=false,sawHobs=false,sawRescueBattle=initialField==25,sawMiddleBattle=false,inBattle=false;int battles=0,stationary=0,pausedFrames=0;var last=field.Actors[field.PlayerId].Position;
+                for(int tick=0;tick<24000;tick++)
+                {
+                    foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right","field_jump"})Input.ActionRelease(action);
+                    if(loop.FieldId==25 && sawRescueBattle && !rescued)
+                    {
+                        rescued=true;GD.Print("XENO_BLACKMOON_RESCUE_PASS original_battle=8 original_handoff=25");
+                        foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--camp-world-out="))
+                        {using var output=System.IO.File.Create(argument[17..]);using var writer=new Utf8JsonWriter(output);world.WriteSave(writer);}
+                    }
+                    if(loop.Failure!="")throw new InvalidOperationException(loop.Failure);
+                    if(loop.FieldId<0)throw new InvalidOperationException("The original forest encounter defeated the party.");
+                    if(loop.Paused || !IsInstanceValid(loop.FieldView) || !loop.FieldView!.IsInsideTree())
+                    {
+                        if(++pausedFrames%300==0)GD.Print($"BLACKMOON_AWAIT field={loop.FieldId} paused={loop.Paused} view={IsInstanceValid(loop.FieldView)} prepared={loop.PresentationPrepared} movie={loop.FieldMovie?.Active?.Asset} frame={loop.FieldMovie?.Frame}");
+                        await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);tick--;continue;
+                    }
+                    var view=loop.FieldView;var current=view.Field;current.SetPhysicsProcess(false);current.AdvanceDialogue();
+                    if(loop.NativeBattle is { } battle)
+                    {
+                        if(!inBattle)
+                        {
+                            inBattle=true;battles++;sawHobs|=battle.Formation==9;sawRescueBattle|=battle.Formation==8;sawMiddleBattle|=battle.Field==23 && battle.Formation==14;GD.Print($"BLACKMOON_BATTLE formation={battle.Formation} hp={fei.Hp} battles={battles}");
+                        }
+                        if(view.Encounter is { } encounter)
+                        {
+                            int buttons=0;
+                            if((tick&1)==0 && encounter.PlayerCanAct)buttons=encounter.State.Controls.Menu==5?(encounter.State.RemainingAp>=4?0x80:encounter.State.RemainingAp>=3?0x20:encounter.State.RemainingAp>=2?0x10:0x80):0x20;
+                            else if(tick%10==0 && encounter.State.Phase==Xeno.Combat.BattlePhase.Victory)buttons=0x20;
+                            view.SetSourceInput(buttons);
+                        }
+                    }
+                    else
+                    {
+                        inBattle=false;
+                        if(loop.FieldId==23 && rescued && (!middle || sawMiddleBattle) && world.Variables.Read(0,false)>=27 && current.ControlEnabled && view.ScriptState!.InitializedCount==view.ScriptState.Entities.Length){camped=true;break;}
+                        if(loop.FieldId is not (22 or 25 or 23))throw new InvalidOperationException("The rescue route left its original forest fields unexpectedly.");
+                        if((loop.FieldId==22 || middle && loop.FieldId==23) && current.ControlEnabled && current.Dialogues.Count==0 && (middle || view.ScriptState!.Variables.Read(1042,false)==0))
+                        {
+                            var player=current.Actors[current.PlayerId];float arrival=Math.Max(.05f,current.MovementSpeed/(float)current.PresentationHz);
+                            while(points.Count>0 && new Vector2(points[0].X-player.Position.X,points[0].Z-player.Position.Z).Length()<arrival)points.RemoveAt(0);
+                            if(points.Count==0 && goals.Count>0 && (middle || (goals.Count!=2 || sawHobs) && (goals.Count!=1 || (world.Variables.Read(128,false)&2)!=0)))
+                            {
+                var layer=field.WalkmeshLayers[field.ActorWalkmeshes.GetValueOrDefault(field.PlayerId)];
+                var start=field.SurfacePosition(field.Actors[field.PlayerId].Position,layer:layer);
+                var goal=goals.Dequeue();
+                var destination=field.SurfacePosition(goal,layer:layer);
+                if(!start.Ok || !destination.Ok)throw new InvalidOperationException("The original forest route has no walkmesh endpoints.");
+                var previous=new int[layer.Triangles.Length];Array.Fill(previous,-2);previous[start.Triangle]=-1;
+                var search=new System.Collections.Generic.Queue<int>();search.Enqueue(start.Triangle);
+                while(search.Count>0 && previous[destination.Triangle]==-2)
+                {
+                    int currentTriangle=search.Dequeue();
+                    foreach(int next in layer.Triangles[currentTriangle].Neighbours)
+                    {
+                        if(next<0 || previous[next]!=-2)continue;
+                        var triangle=layer.Triangles[next];if(!triangle.Walkable || (triangle.BlockedClasses&field.MovementClasses.Player)!=0)continue;
+                        previous[next]=currentTriangle;search.Enqueue(next);
+                    }
+                }
+                if(previous[destination.Triangle]==-2)throw new InvalidOperationException("The original rescue trigger is not connected to the entrance.");
+                var triangles=new System.Collections.Generic.List<int>();for(int triangle=destination.Triangle;triangle>=0;triangle=previous[triangle])triangles.Add(triangle);triangles.Reverse();
+                for(int index=1;index<triangles.Count;index++)
+                {
+                    var first=layer.Triangles[triangles[index-1]];var next=layer.Triangles[triangles[index]];Vector3 portal=default;int shared=0;
+                    foreach(int vertex in first.Vertices)if(Array.IndexOf(next.Vertices,vertex)>=0){portal+=layer.Vertices[vertex];shared++;}
+                    if(shared!=2)throw new InvalidOperationException("The source route has an invalid shared triangle edge.");points.Add(portal/2);
+                }
+                points.Add(destination.Position);GD.Print($"BLACKMOON_RESCUE_ROUTE triangles={triangles.Count} start={field.Actors[field.PlayerId].Position} target={destination.Position}");
+
+                            }
+                            if(points.Count==0 && goals.Count==2 && !sawHobs && tick%30==0)current.RequestInteraction();
+                            if(points.Count>0)
+                            {
+                                var delta=points[0]-player.Position;var right=current.Camera.Basis.X;var back=current.Camera.Basis.Z;
+                                var axis=Vector2.Zero;float score=float.NegativeInfinity;
+                                for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)
+                                {
+                                    if(x==0 && y==0)continue;
+                                    var travel=right*x+back*y;travel.Y=0;travel=travel.Normalized();
+                                    var candidate=current.SurfacePosition(player.Position+travel*(current.MovementSpeed/(float)current.PresentationHz),current.PlayerTriangle,current.WalkLayer,new(Class:current.MovementClasses.Player,AllowUphill:current.WalkLayer!.Triangles[current.PlayerTriangle].JumpUpHill));
+                                    if(!candidate.Ok)continue;
+                                    float progress=travel.Dot(new Vector3(delta.X,0,delta.Z).Normalized());
+                                    if(progress>score){score=progress;axis=new(x,y);}
+                                }
+                                if(axis.X!=0)Input.ActionPress(axis.X>0?"ui_right":"ui_left");if(axis.Y!=0)Input.ActionPress(axis.Y>0?"ui_down":"ui_up");
+                                if((points[0].Y-player.Position.Y>.2f && new Vector2(delta.X,delta.Z).Length()<.8f) && !current.PlayerJump.Active)Input.ActionPress("field_jump");
+                                current._PhysicsProcess(0);
+                                stationary=new Vector2(player.Position.X-last.X,player.Position.Z-last.Z).Length()<.0001f?stationary+1:0;last=player.Position;
+                                if(stationary>240)throw new InvalidOperationException($"Forest traversal stuck at {player.Position}, triangle={current.PlayerTriangle}, next={points[0]}.");
+                            }
+
+                        }
+                    }
+                    loop._PhysicsProcess(1d/loop.SceneTickHz);
+                    if(tick%32==0)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
+                    if(tick%600==0 && loop.FieldId!=22)GD.Print($"BLACKMOON_STORY tick={tick} field={loop.FieldId} story={world.Variables.Read(0,false)} control={loop.FieldView?.Field.ControlEnabled} initialized={loop.FieldView?.ScriptState?.InitializedCount} dialogues={loop.FieldView?.Field.Dialogues.Count}");
+                    if(tick%600==0 && loop.FieldId==22)GD.Print($"BLACKMOON_PROGRESS tick={tick} hp={fei.Hp} story={world.Variables.Read(0,false)} battle={loop.NativeBattle?.Formation} control={loop.FieldView?.Field.ControlEnabled} route_remaining={points.Count} phase={loop.FieldView?.Encounter?.State.Phase} menu={loop.FieldView?.Encounter?.State.Controls.Menu} ap={loop.FieldView?.Encounter?.State.RemainingAp} effects={loop.FieldView?.ScriptState?.Effects.Active} source_position={field.Actors[field.PlayerId].Position} next={(points.Count>0?points[0]:Vector3.Zero)} flags128={world.Variables.Read(128,false)} local1024={loop.FieldView?.ScriptState?.Variables.Read(1024,false)} scene_lock={loop.FieldView?.ScriptState?.Variables.Read(1042,false)}");
+                }
+                foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right","field_jump"})Input.ActionRelease(action);
+                if(!camped)throw new InvalidOperationException("The selected original forest section did not complete.");
+                foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--world-out="))
+                {
+                    using var output=System.IO.File.Create(argument[12..]);using var writer=new Utf8JsonWriter(output);world.WriteSave(writer);
+                }
+                GD.Print(middle?$"XENO_BLACKMOON_MIDDLE_BATTLE_PASS original_physical_route=1 original_battle=14 encounters={battles} canonical_campaign=1":$"XENO_BLACKMOON_CAMP_PASS original_physical_route=1 original_battle=8 camp_scene=25 morning_handoff=23 encounters={battles} source_progress={world.Variables.Read(0,false)} canonical_campaign=1");
+            }
+            foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--capture="))
+            {
+                await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);
+                using var image=GetViewport().GetTexture().GetImage();image.Convert(Image.Format.Rgba8);if(GetViewport().UseHdr2D)image.LinearToSrgb();image.SavePng(argument[10..]);
+            }
+            loop.Paused=true;GetNode<SceneManager>("/root/SceneManager")._Notification((int)NotificationWMCloseRequest);
+        }
+        catch(Exception error) {GD.PushError(error.ToString());GetTree().Quit(1);}
+    }
+}

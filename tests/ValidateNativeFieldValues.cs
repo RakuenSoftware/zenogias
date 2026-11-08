@@ -74,8 +74,10 @@ public partial class ValidateNativeFieldValues:FieldView
                             foreach(var member in world.Roster.Active)if(member.Available && seen++==index)actual=member.Id;
                             foreach(var member in world.Roster.Inactive)if(member.Available && seen++==index)actual=member.Id;
                             break;
+                        case "actor_position":
+                            var position=Field.Actors[address[1].GetString()!].Position;int axis=address[2].GetString() switch {"x"=>0,"y"=>1,"z"=>2,_=>throw new InvalidOperationException("Unbound actor coordinate assertion.")};actual=(long)Math.Round(position[axis]*64);break;
                         case "entities":
-                            var entity=ScriptState!.Entities[int.Parse(address[1].GetString()!)];actual=address[2].GetString() switch {"flags0"=>entity.Flags0,"flags4"=>entity.Flags4,_=>throw new InvalidOperationException("Unbound field entity assertion.")};break;
+                            var entity=ScriptState!.Entities[int.Parse(address[1].GetString()!)];actual=address[2].GetString() switch {"flags0"=>entity.Flags0,"flags4"=>entity.Flags4,"script_generation"=>entity.ScriptGeneration,"query_root"=>ScriptState.SquareRoot(entity.QueryValue),"destination_ticks"=>entity.DestinationTicks,_=>throw new InvalidOperationException("Unbound field entity assertion.")};break;
                         case "character_stats":
                             var actor=world.Roster.Get(int.Parse(address[1].GetString()!));actual=address[2].GetString() switch
                             {

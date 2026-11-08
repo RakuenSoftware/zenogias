@@ -15,7 +15,7 @@ from asset_pipeline.battle_effects import BattleEffectCompiler
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 
 
-def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None,attachment_result=None,stack_result=None,child_result=None,mirrored=False,parent_fields=None,transform_result=None,frame_result=None,motion_result=None,wait_result=None,jump_result=None,color_result=None,voice_state=None):
+def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None,attachment_result=None,stack_result=None,child_result=None,mirrored=False,parent_fields=None,transform_result=None,frame_result=None,motion_result=None,wait_result=None,jump_result=None,color_result=None,voice_state=None,gravity_result=None):
     from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
     from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_GP
     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
@@ -79,6 +79,7 @@ def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_res
     if attachment_result is not None:attachment_result.extend(struct.unpack('<3i',cpu.mem_read(0x120000,12)))
     if stack_result is not None:stack_result.extend(cpu.mem_read(0x12008c,18))
     if wait_result is not None:wait_result.append(cpu.mem_read(0x12009e,1)[0])
+    if gravity_result is not None:gravity_result.append(struct.unpack('<i',cpu.mem_read(0x12001c,4))[0])
     if motion_result is not None:motion_result.extend(struct.unpack('<3i',cpu.mem_read(0x12000c,12)))
     if frame_result is not None:frame_result.append(struct.unpack('<h',cpu.mem_read(0x120034,2))[0])
     if transform_result is not None:
@@ -100,7 +101,7 @@ def main():
     executable=overlay=None
     if executable_path is not None:
         executable=executable_path.read_bytes();assert hashlib.sha256(executable).hexdigest()=='dc0b2dd786203d4cce5927c5a3fc85a18f39a3f7406078860076ebb0bbae7119'
-        with XenogearsDisc(root/'disc1.bin') as disc:overlay=unpack(disc.file(disc.dirs[1]+14))
+        with XenogearsDisc(next((Path(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--disc=')),root/'disc1.bin')) as disc:overlay=unpack(disc.file(disc.dirs[1]+14))
     for extent in (0,1,2,3,22,44,255,510):
         attached=[]
         if executable is not None:
@@ -235,6 +236,19 @@ def main():
             compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
             commands=[command for flow in compiler.catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.motion']
             assert commands==[dict(type='actor.motion',args=dict(actor='1000',velocity_y=-motion[1]*60/(65536*64),integration='explicit'))]
+        for opcode,multiplier in ((bytes([0xa3]),4096),(bytes([0xec,0x34]),128)):
+            for value in (0,1,8,127,128,255):
+                gravity=[];retail_movement(executable,overlay,0,0,False,opcode+bytes([value,0x8e]),gravity_result=gravity)
+                signed=value-256 if value&128 else value
+                assert gravity==[signed*multiplier],(opcode,value,gravity)
+                compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+opcode+bytes([value,0x8e]);compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+                compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+                commands=[c for f in compiler.catalog for n in f['nodes'].values() for e in n['transitions'] for c in e.get('commands',[]) if c['type']=='actor.motion']
+                assert commands==[dict(type='actor.motion',args=dict(actor='1000',acceleration=[0,-gravity[0]*3600/(65536*64),0],integration='explicit'))]
+        for value in (0,1,127,128,255):
+            motion=[];retail_movement(executable,overlay,0,0,False,bytes([0xa6,value,0x8e]),motion_result=motion,parent_fields={0x10:struct.pack('<i',16384)})
+            signed=value-256 if value&128 else value
+            assert motion==[0,16384+signed*8192,0],(value,motion)
         for velocity in (-8192,0,8192):
             waited=[];retail_movement(executable,overlay,0,0,False,bytes.fromhex('868e'),wait_result=waited,parent_fields={0x10:struct.pack('<i',velocity)})
             assert waited==[int(velocity<0)],(velocity,waited)

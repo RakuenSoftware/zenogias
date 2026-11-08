@@ -664,7 +664,7 @@ class BattleRulesCompiler:
         ap={str(character):[resource[character*0x110+offset] for offset in (0xcc,0xcd,0xce)]+[50] for character in range(11)}
         unlocks={}
         for character in character_library:
-            if character not in (0,2):raise ValueError('This Result linker verifies Fei and Citan unlocks.')
+            if character not in (0,1,2):raise ValueError('This Result linker verifies Fei, Elly and Citan unlocks.')
             base=character*0x110
             unlocks[str(character)]=dict(primary=[[struct.unpack_from('<H',resource,base+candidate*14+i*2)[0] for i in range(7)] for candidate in range(13)],
                 levels=list(resource[base+0x100:base+0x10d]),secondary=list(resource[base+0xf0:base+0xfc]),derived_physical=list(resource[base+0xd0:base+0xd9]),derived_ether=list(resource[base+0xe0:base+0xed]))
@@ -1361,7 +1361,7 @@ class BattleRulesCompiler:
         if flags&0x100:
             raise ValueError('Unverified post-attack result handler.')
         if attack[0x16]==0:
-            if flags&~0xc00 or attack[0x10]&~0xe0 or attack[0x1a] not in (0,2) or any(attack[i] for i in (0x1b,0x22)):
+            if flags&~0xc00 or attack[0x10]&~0xf0 or attack[0x1a] not in (0,2) or any(attack[i] for i in (0x1b,0x22)):
                 raise ValueError('Physical record requires another weapon, element or damage handler.')
             return dict(operation='physical',power=attack[0x11],hit_modifier=struct.unpack_from('<b',attack,0x15)[0],
                         **(dict(attack_flags=flags) if flags else {}),**(dict(power_components=attack[0x10]) if attack[0x10] else {}),
@@ -1396,12 +1396,12 @@ class BattleRulesCompiler:
 
     @staticmethod
     def physical(attack,attacker,target,attack_id):
-        """Compile ordinary on-foot physical damage (US 80094ee4).
+        """Compile physical damage (US 80094ee4 and its shared power routine).
 
-        Basic records use physical offence/defence, no weapon-component selector
-        or explicit element/break payload. Live stat/status modifiers and weapon
-        elements are retained. Alternate class/weapon/ether handlers are separate
-        conversions; this is the calculation stage before post-hit reactions.
+        Component selectors read the actual pilot or Gear owner. Live stats,
+        status modifiers and weapon elements are retained. Alternate class and
+        ether handlers remain separate conversions; this is the calculation
+        stage before post-hit reactions.
         """
         import struct
         if len(attack)!=40 or attack[0x16]!=0 or not 0<=attacker<11 or not 0<=target<11:

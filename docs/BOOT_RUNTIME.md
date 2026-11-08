@@ -374,6 +374,16 @@ the mountain lookout and the physical return toward burning Lahan. These checks
 must pass against a matching production installation; isolated initialization
 checks do not establish a complete route.
 
+`validate_blackmoon_forest.tscn -- --world=<earned forest arrival> --assets=<manifest>
+--traverse --world-out=<morning campaign>` follows the entrance, the Hobs encounter,
+rolling tree, Elly rescue battle, camp and morning handoff. Supply the campaign
+written by the mountain qualifier's `--forest-world-out` option and matching
+installed assets. The driver uses normal movement and battle input. It steps aside
+for the rolling tree and preserves earned resources and canonical roster records.
+`--camp-world-out=<path>` retains the earned camp entry for focused checks;
+`--field=25` resumes that entry. The morning campaign can be checked with
+`--field=23 --entry=1`. Run these rendered checks on an isolated display.
+
 Native scene checks accept `--event=<logical asset>=<local catalog>` and most also
 accept repeated `--assets=<manifest>` supplements. Existing installations may
 contain older converters' catalogs. Export matching private catalogs and assets

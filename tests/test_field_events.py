@@ -12,6 +12,80 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_camp_distance_checks_install_the_source_square_root_table(self):
+        from unittest.mock import patch
+        from asset_pipeline.field_events import compile_disc_field
+        script=bundle(bytes.fromhex('89000180060000'))
+        raw=bytearray(0x160)
+        for offset,value in ((0x144,len(raw)),(0x14c,len(raw)+len(script)),(0x150,len(raw)+len(script))):struct.pack_into('<I',raw,offset,value)
+        raw.extend(script)
+        executable=bytearray(2048);struct.pack_into('<I',executable,24,0x80056a00);executable.extend(struct.pack('<192h',*range(192)))
+        class Disc:
+            def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0,inventory={},inventory_slots={})
+            def field(self,number):return bytes(raw)
+            def executable(self):return bytes(executable)
+        with patch('asset_pipeline.field_events.unpack',side_effect=lambda data:data),patch('asset_pipeline.text.messages',return_value=[]):program=compile_disc_field(Disc(),25,party=[0],reachable_only=True)
+        self.assertEqual(program['field_rules']['square_roots'],list(range(192)))
+
+    def test_clearing_script_slots_preserves_actor_updates_and_collision_flags(self):
+        edge=FieldEventCompiler(bundle(bytes([0x92])),field=22).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['effects'],[dict(op='add',path=['entities','0','script_generation'],value=1)])
+        self.assertEqual(edge['end'],'stopped')
+
+    def test_sound_volume_uses_the_source_volume_then_channel_order(self):
+        edge=FieldEventCompiler(bundle(bytes.fromhex('fe62 0a80 0380 00')),field=23).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='sound.volume',args=dict(volume=10/127,channel=3),**{'await':False})])
+        edge=FieldEventCompiler(bundle(bytes.fromhex('fe62 1c04 0380 00')),field=23).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'][0]['args'],dict(channel=3))
+        self.assertEqual(edge['effects'],[dict(op='copy',path=['entities','0','query_color','r'],value_path=['vars','1052'],scale=1/127)])
+
+    def test_field_bank_loading_lowers_to_typed_selection_and_resident_completion(self):
+        flow=FieldEventCompiler(bundle(bytes.fromhex('feb0 00 0380 0480 feb0 01 74 2c81 00')),field=23).compile()['flow']
+        first=flow['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(first['effects'],[dict(op='set',path=['audio_bank'],value=4)])
+        self.assertEqual(first['to'],'pc.0007')
+        self.assertEqual(flow['nodes']['pc.0007']['transitions'][0]['to'],'pc.000a')
+        self.assertEqual(flow['nodes']['pc.000a']['transitions'][0]['commands'][0]['args']['asset'],300)
+
+    def test_local_bank_load_excludes_unreachable_sound_installations(self):
+        from unittest.mock import patch
+        from asset_pipeline.field_events import compile_disc_field
+        script=bundle(bytes.fromhex('feb0 00 0380 0480 feb0 01 74 2c81 feb0 00 0380 0380 00'))
+        raw=bytearray(0x160)
+        for offset,value in ((0x144,len(raw)),(0x14c,len(raw)+len(script)),(0x150,len(raw)+len(script))):struct.pack_into('<I',raw,offset,value)
+        raw.extend(script)
+        class Disc:
+            def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0,inventory={},inventory_slots={})
+            def field(self,number):return bytes(raw)
+        with patch('asset_pipeline.field_events.unpack',side_effect=lambda data:data),patch('asset_pipeline.text.messages',return_value=[]):program=compile_disc_field(Disc(),23,party=[0],reachable_only=True)
+        self.assertEqual(program['audio_requests'],[('field_sound',(4<<16)|300,'sound/field-bank-4.300')])
+        sounds=[c['args']['asset'] for f in program['catalog'] for n in f['nodes'].values() for e in n['transitions'] for c in e.get('commands',[]) if c['type']=='sound.play']
+        self.assertEqual(set(sounds),{'field-bank-4.300'})
+
+    def test_field_colour_bytes_narrow_before_normalized_tint_conversion(self):
+        edge=FieldEventCompiler(bundle(bytes.fromhex('fe9a 03 00 0404 2880 2880 00')),field=25).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['effects'][0],dict(op='copy',path=['entities','0','query_coordinate'],value_path=['vars','1028'],bits=8,signed=False))
+        self.assertEqual(edge['effects'][1],dict(op='copy',path=['entities','0','query_color','r'],value_path=['entities','0','query_coordinate'],scale=1/128))
+        self.assertEqual(edge['commands'][0]['args'],dict(actor='0',green=40/128,blue=40/128))
+
+    def test_the_authored_leader_actor_can_follow_three_scene_controllers(self):
+        from unittest.mock import patch
+        from asset_pipeline.field_events import compile_disc_field
+        header=bytearray(0x84+5*64);struct.pack_into('<I',header,0x80,5);struct.pack_into('<2H',header,0x84+4*64,1,5)
+        script=bytes(header)+bytes.fromhex('00 16008000 9a018000')
+        raw=bytearray(0x160);struct.pack_into('<I',raw,0x144,len(raw));struct.pack_into('<I',raw,0x14c,len(raw)+len(script));struct.pack_into('<I',raw,0x150,len(raw)+len(script));raw.extend(script)
+        class Disc:
+            def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0,inventory={},inventory_slots={})
+            def field(self,number):return bytes(raw)
+        with patch('asset_pipeline.field_events.unpack',side_effect=lambda data:data),patch('asset_pipeline.text.messages',return_value=[]):program=compile_disc_field(Disc(),15,party=[0],reachable_only=True)
+        self.assertEqual(program['source']['player_actor'],4)
+        commands=[c for f in program['catalog'] for n in f['nodes'].values() for e in n['transitions'] for c in e.get('commands',[])]
+        self.assertEqual([c['args']['actor'] for c in commands if c['type']=='camera.follow'],['4'])
+        checkpoint=next(f for f in program['catalog'] if f['id']=='field.checkpoint')
+        self.assertEqual(checkpoint['nodes']['restore']['transitions'][0]['effects'][0]['path'],['entities','4','position'])
+        source=next(f for f in program['catalog'] if f['id']=='field.source_tick')
+        self.assertEqual([e['value_path'] for e in source['nodes']['publish']['transitions'][0]['effects'][:3]],[['player','position',axis] for axis in ('x','z','y')])
+
     def test_aftermath_character_membership_uses_the_live_party(self):
         source=bundle(bytes.fromhex('160280 00'))
         edge=FieldEventCompiler(source,field=3,actor=0,party=[0]).compile()['flow']['nodes']['pc.0000']['transitions']
@@ -261,6 +335,15 @@ class FieldEventsTests(unittest.TestCase):
         nodes = field['flow']['nodes']
         self.assertEqual(nodes['pc.0002.joining']['transitions'][0]['when'], dict(path=['menu_open'], value=False))
 
+    def test_explicit_battle_sentinel_resumes_its_script_after_combat(self):
+        source=bytes.fromhex('fe84 0880 0080 ffff 0080 870180 00')
+        nodes=FieldEventCompiler(bundle(source),field=22).compile()['flow']['nodes']
+        edge=nodes['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='battle.play',args=dict(asset=8,resume=True),**{'await':True})])
+        self.assertNotIn('end',edge)
+        self.assertEqual(nodes[edge['to']]['transitions'][0]['to'],'pc.000a')
+        self.assertEqual(nodes['pc.000a']['transitions'][0]['effects'][0],dict(op='set',path=['vars','0'],value=1))
+
     def test_battle_return_waits_keep_distinct_branch_continuations(self):
         compiled=FieldEventCompiler(bundle(bytes.fromhex('710280 fe7f 3500044d0040 00')),field=2).compile()
         nodes=compiled['flow']['nodes'];handoff=nodes['pc.0000']['transitions'][0]
@@ -376,6 +459,7 @@ class FieldEventsTests(unittest.TestCase):
         edge=FieldEventCompiler(bundle(bytes.fromhex('4c c0ff 8000 e0 4000 00')),field=21).compile()['flow']['nodes']['pc.0000']['transitions'][0]
         self.assertEqual([e['value'] for e in edge['effects']],[-1,2,-1])
         self.assertFalse(edge['commands'][0]['args']['follow_surface'])
+        self.assertTrue(edge['commands'][0]['args']['has_height'])
         self.assertNotIn('max_ticks',edge['commands'][0]['args'])
 
     def test_field_word_operands_cannot_escape_the_original_two_kibibyte_bank(self):
@@ -455,7 +539,7 @@ class FieldEventsTests(unittest.TestCase):
         edge=FieldEventCompiler(bundle(bytes.fromhex('4d 7efd c405 e0 30fd 1e80 00')),field=17).compile()['flow']['nodes']['pc.0000']['transitions'][0]
         position={effect['path'][-1]:effect['value'] for effect in edge['effects']}
         self.assertEqual(position,dict(x=-642/64,z=1476/64,y=720/64))
-        self.assertEqual(edge['commands'][0],dict(type='actor.move',args=dict(actor='0',follow_surface=False,max_ticks=30),args_from=dict(destination=['entities','0','destination']),**{'await':True}))
+        self.assertEqual(edge['commands'][0],dict(type='actor.move',args=dict(actor='0',follow_surface=False,has_height=True,max_ticks=30),args_from=dict(destination=['entities','0','destination']),**{'await':True}))
         dynamic=FieldEventCompiler(bundle(bytes.fromhex('4d 0004 0204 00 0404 1e80 00')),field=17).compile()['flow']['nodes']['pc.0000']['transitions'][0]['effects']
         self.assertEqual([effect['scale'] for effect in dynamic],[1/64,1/64,-1/64])
         self.assertEqual([effect['value_path'] for effect in dynamic],[['vars','1024'],['vars','1026'],['vars','1028']])
@@ -618,7 +702,7 @@ class FieldEventsTests(unittest.TestCase):
 
     def test_rejects_unverified_field_or_multi_actor_execution(self):
         with self.assertRaisesRegex(ValueError, 'verified'):
-            FieldEventCompiler(bundle(b'\0'), field=22)
+            FieldEventCompiler(bundle(b'\0'), field=489)
 
     def test_script_requests_distinguish_start_from_completion(self):
         for opcode, joined in [(8, 'running'), (9, 'completed')]:

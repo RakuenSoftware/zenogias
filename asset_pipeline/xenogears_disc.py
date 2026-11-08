@@ -33,6 +33,7 @@ class XenogearsDisc:
         'hp':(0x4c,'H'),'max_hp':(0x4e,'H'),'ep':(0x50,'H'),'max_ep':(0x52,'H'),
         'armour':(0x2d,'B'),'command_loadout':(0x56,'B'),
         'weapon_id':(0x6a,'B'),**{f'accessory_{slot}':(0x74+slot,'B') for slot in range(3)},
+        **{f'power_trait{slot}':(4+slot*8,'B') for slot in range(4)},
         'attack':(0x58,'B'),'defence':(0x59,'B'),'agility':(0x5a,'B'),
         'ether':(0x5b,'B'),'ether_defence':(0x5c,'B'),'hit':(0x5e,'B'),'evade':(0x5f,'B'),'special_accuracy':(0x60,'B'),
         'learning_rate':(0x55,'B'),'learning_modifier':(0xa1,'B'),

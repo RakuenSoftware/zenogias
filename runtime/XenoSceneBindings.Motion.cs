@@ -21,17 +21,17 @@ public sealed partial class XenoSceneBindings
             var reset = new XenoPresentation((XenoWorld _, in PresentationReceipt _) => scene.ResetActorMotion(actor)); return _ => reset;
         }
         foreach (var property in args.EnumerateObject())
-            if (property.Name is not ("actor" or "velocity_delta" or "velocity" or "acceleration" or "angular_velocity" or "angular_acceleration" or
+            if (property.Name is not ("actor" or "velocity_scale" or "velocity_delta" or "velocity" or "acceleration" or "angular_velocity" or "angular_acceleration" or
                 "velocity_x" or "velocity_y" or "velocity_z" or "acceleration_x" or "acceleration_y" or "acceleration_z" or
                 "angular_velocity_x" or "angular_velocity_y" or "angular_velocity_z" or "angular_acceleration_x" or "angular_acceleration_y" or "angular_acceleration_z" or
                 "velocity_from_actor" or "velocity_rotation" or "local" or "integration" or "heading_offset" or "destination" or "destination_from_actor" or
-                "destination_y" or "destination_offset" or "mirror_destination_x" or "capture_destination" or "ticks" or "ballistic" or "position_quantum" or "ground_destination" or "initial_vertical_step"))
+                "destination_y" or "destination_offset_y" or "destination_offset" or "mirror_destination_x" or "capture_destination" or "speed_toward_destination" or "ticks" or "ballistic" or "position_quantum" or "ground_destination" or "initial_vertical_step"))
                 throw new ArgumentException("Unbound actor motion argument: " + property.Name);
         if (bound) foreach (var property in operands.EnumerateObject())
-            if (property.Name is not ("velocity_delta" or "velocity" or "acceleration" or "angular_velocity" or "angular_acceleration" or
+            if (property.Name is not ("velocity_scale" or "velocity_delta" or "velocity" or "acceleration" or "angular_velocity" or "angular_acceleration" or
                 "velocity_x" or "velocity_y" or "velocity_z" or "acceleration_x" or "acceleration_y" or "acceleration_z" or
                 "angular_velocity_x" or "angular_velocity_y" or "angular_velocity_z" or "angular_acceleration_x" or "angular_acceleration_y" or "angular_acceleration_z" or
-                "velocity_rotation" or "velocity_from_actor" or "destination_from_actor" or "heading_offset" or "destination" or "destination_y" or "destination_offset" or "ticks" or "position_quantum"))
+                "velocity_rotation" or "velocity_from_actor" or "destination_from_actor" or "heading_offset" or "destination" or "destination_y" or "destination_offset_y" or "destination_offset" or "speed_toward_destination" or "ticks" or "position_quantum"))
                 throw new ArgumentException("Unbound actor motion operand: " + property.Name);
         var vectors = new Func<XenoWorld, MotionComponents>[8]; int vectorSlot = 0;
         foreach (string name in new[] { "velocity", "acceleration", "angular_velocity", "angular_acceleration", "velocity_rotation", "destination", "destination_offset", "velocity_delta" })
@@ -60,6 +60,11 @@ public sealed partial class XenoSceneBindings
                 if (bound && operands.TryGetProperty(name + "_y", out scalar)) y = NumberPath(scalar);
                 if (bound && operands.TryGetProperty(name + "_z", out scalar)) z = NumberPath(scalar);
             }
+            if (name=="destination_offset")
+            {
+                if(args.TryGetProperty("destination_offset_y",out var offsetY))y=NumberLiteral(offsetY);
+                if(bound && operands.TryGetProperty("destination_offset_y",out var offsetPath))y=NumberPath(offsetPath);
+            }
             if (vectorSlot >= 4 && (x != null || y != null || z != null) && (x == null || y == null || z == null)) throw new ArgumentException("An authored motion point needs all components.");
             vectors[vectorSlot++] = world => new(x == null ? null : (float)x(world), y == null ? null : (float)y(world), z == null ? null : (float)z(world));
         }
@@ -77,6 +82,10 @@ public sealed partial class XenoSceneBindings
             if (operands.TryGetProperty("position_quantum", out path)) quantum = NumberPath(path);
             if (operands.TryGetProperty("ticks", out path)) ticks = IntegerPath(path);
         }
+        Func<XenoWorld,double>? velocityScale=args.TryGetProperty("velocity_scale",out var scaleValue)?NumberLiteral(scaleValue):null;
+        if(bound && operands.TryGetProperty("velocity_scale",out var scalePath))velocityScale=NumberPath(scalePath);
+        Func<XenoWorld,double>? towardSpeed=args.TryGetProperty("speed_toward_destination",out var speedValue)?NumberLiteral(speedValue):null;
+        if(bound && operands.TryGetProperty("speed_toward_destination",out var speedPath))towardSpeed=NumberPath(speedPath);
         string? sourceActor = args.TryGetProperty("velocity_from_actor", out var source) ? source.GetString() : null;
         string? targetActor = args.TryGetProperty("destination_from_actor", out var target) ? target.GetString() : null;
         Func<XenoWorld,string>? dynamicSource=bound && operands.TryGetProperty("velocity_from_actor",out var sourcePath)?TextPath(sourcePath):null;
@@ -98,7 +107,7 @@ public sealed partial class XenoSceneBindings
                 local, integration, headingOffset == null ? null : (float)headingOffset(world),
                 point.X.HasValue ? new Vector3(point.X.Value, point.Y!.Value, point.Z!.Value) : null, dynamicTarget==null?targetActor:dynamicTarget(world),
                 destinationY == null ? null : (float)destinationY(world), delta.X.HasValue ? new Vector3(delta.X.Value, delta.Y!.Value, delta.Z!.Value) : null,
-                mirror, capture, checked((int)ticks(world)), ballistic, (float)quantum(world), ground, initialStep,VelocityDelta:velocityDelta(world));
+                mirror, capture, checked((int)ticks(world)), ballistic, (float)quantum(world), ground, initialStep,VelocityDelta:velocityDelta(world),SpeedTowardDestination:towardSpeed==null?null:(float)towardSpeed(world),VelocityScale:velocityScale==null?null:(float)velocityScale(world));
             return scene.SetActorMotion(actor, update);
         });
         return _ => prepared;

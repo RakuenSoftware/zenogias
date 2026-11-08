@@ -16,7 +16,7 @@ public sealed partial class XenoSceneBindings
         if (command.TryGetProperty("args_from", out var operands) && operands.EnumerateObject().MoveNext()) throw new ArgumentException("A camera wait requires a prepared subscription.");
         if (!command.TryGetProperty("await", out var awaited) || !awaited.GetBoolean()) throw new ArgumentException("A camera wait needs an owned receipt.");
         var source = args.GetProperty("components"); var components = new CameraPart[source.GetArrayLength()]; int index = 0;
-        foreach (var component in source.EnumerateArray()) components[index++] = component.GetString() switch { "eye" => CameraPart.Eye, "target" => CameraPart.Target, "scale" => CameraPart.Scale, "orbit" => CameraPart.Orbit, "pitch" => CameraPart.Pitch, "focal" => CameraPart.Focal, _ => throw new ArgumentException("Invalid camera wait component.") };
+        foreach (var component in source.EnumerateArray()) components[index++] = component.GetString() switch { "eye" => CameraPart.Eye, "target" => CameraPart.Target, "scale" => CameraPart.Scale, "orbit" => CameraPart.Orbit, "pitch" => CameraPart.Pitch, "focal" => CameraPart.Projection, _ => throw new ArgumentException("Invalid camera wait component.") };
         double tolerance = -1;
         if (args.TryGetProperty("fit_tolerance", out var threshold)) { tolerance = threshold.GetDouble(); if (!double.IsFinite(tolerance) || tolerance <= 0 || tolerance > float.MaxValue) throw new ArgumentException("Invalid camera convergence tolerance."); }
         bool actorClock = args.TryGetProperty("clock", out var clock) && clock.GetString() switch { "actors" => true, "presentation" => false, _ => throw new ArgumentException("Invalid camera wait clock.") };

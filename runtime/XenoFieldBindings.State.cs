@@ -9,6 +9,7 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
     private void RegisterFieldState(JsonElement program)
     {
         var field = Field;
+        Integer("audio_bank",_=>field.AudioBank,(_,value)=>field.AudioBank=checked((int)value));
         ReadOnlyInteger("_event_clock", _ => field.Events?.Tick ?? 0, advancesWithEventClock: true);
         Integer("initialized_count", _ => field.InitializedCount, (_, value) => field.InitializedCount = checked((int)value));
         Integer("request_order", _ => field.RequestOrder, (_, value) => field.RequestOrder = checked((int)value));
@@ -66,6 +67,13 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
                 Boolean(prefix + "initialized", _ => field.Entities[id].Initialized, (_, value) => field.Entities[id].Initialized = value);
                 Boolean(prefix + "query_visible", _ => field.Entities[id].QueryVisible, (_, value) => field.Entities[id].QueryVisible = value);
                 Boolean(prefix + "surface_contact", _ => field.Entities[id].SurfaceContact, (_, value) => field.Entities[id].SurfaceContact = value);
+                for(int axis=0;axis<3;axis++) {int component=axis;Number(prefix+"query_color/"+"rgb"[axis],_=>field.Entities[id].QueryColor[component],(_,value)=>{var color=field.Entities[id].QueryColor;color[component]=(float)value;field.Entities[id].QueryColor=color;});}
+                Integer(prefix+"query_material",_=>field.Entities[id].QueryMaterial,(_,value)=>field.Entities[id].QueryMaterial=checked((int)value));
+                Integer(prefix+"query_coordinate",_=>field.Entities[id].QueryCoordinate,(_,value)=>field.Entities[id].QueryCoordinate=checked((int)value));
+                Integer(prefix+"query_target_coordinate",_=>field.Entities[id].QueryTargetCoordinate,(_,value)=>field.Entities[id].QueryTargetCoordinate=checked((int)value));
+                Integer(prefix+"query_value",_=>field.Entities[id].QueryValue,(_,value)=>field.Entities[id].QueryValue=checked((int)value));
+                ReadOnlyInteger(prefix+"query_root",_=>field.SquareRoot(field.Entities[id].QueryValue));
+                ReadDependency(prefix+"query_root",prefix+"query_value");
                 Boolean(prefix + "enabled", _ => field.Entities[id].Enabled, (_, value) => field.Entities[id].Enabled = value);
                 Integer(prefix + "inventory_slot", _ => field.Entities[id].InventorySlot, (_, value) => field.Entities[id].InventorySlot = checked((int)value));
                 Integer(prefix + "inventory_free", _ => field.Entities[id].InventoryFree, (_, value) => field.Entities[id].InventoryFree = checked((int)value));
@@ -74,6 +82,7 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
                 Integer(prefix + "gold_operand", _ => field.Entities[id].GoldOperand, (_, value) => field.Entities[id].GoldOperand = checked((int)value));
                 Integer(prefix + "party_slot_index", _ => field.Entities[id].PartySlotIndex, (_, value) => field.Entities[id].PartySlotIndex = checked((int)value));
                 Integer(prefix + "update_tick", _ => field.Entities[id].UpdateTick, (_, value) => field.Entities[id].UpdateTick = value);
+                Integer(prefix + "script_generation", _ => field.Entities[id].ScriptGeneration, (_, value) => field.Entities[id].ScriptGeneration = checked((int)value));
                 Integer(prefix + "flags0", _ => field.Entities[id].Flags0, (_, value) => field.Entities[id].Flags0 = unchecked((uint)value));
                 Number(prefix + "forced_elevation", _ => field.Entities[id].ForcedElevation, (_, value) => field.Entities[id].ForcedElevation = value);
                 Number(prefix + "base_height", _ => field.Entities[id].BaseHeight, (_, value) => field.Entities[id].BaseHeight = value);
@@ -95,6 +104,7 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
             foreach (var request in requests.EnumerateObject())
             {
                 int id = field.RequestAddress(request.Name); string prefix = "requests/" + request.Name + "/";
+                Integer(prefix + "generation", _ => field.Requests[id].Generation, (_, value) => field.Requests[id].Generation = checked((int)value));
                 Integer(prefix + "requested", _ => field.Requests[id].Requested, (_, value) => field.Requests[id].Requested = checked((int)value));
                 Integer(prefix + "running", _ => field.Requests[id].Running, (_, value) => field.Requests[id].Running = checked((int)value));
                 Integer(prefix + "completed", _ => field.Requests[id].Completed, (_, value) => field.Requests[id].Completed = checked((int)value));

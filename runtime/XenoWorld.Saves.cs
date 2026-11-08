@@ -55,6 +55,7 @@ public sealed partial class CharacterState
         writer.WriteNumber(nameof(Ether),Ether);
         writer.WriteNumber(nameof(EtherDefence),EtherDefence);
         writer.WriteNumber(nameof(WeaponId),WeaponId);
+        writer.WriteNumber(nameof(PowerTrait0),PowerTrait0);writer.WriteNumber(nameof(PowerTrait1),PowerTrait1);writer.WriteNumber(nameof(PowerTrait2),PowerTrait2);writer.WriteNumber(nameof(PowerTrait3),PowerTrait3);
         writer.WriteNumber(nameof(WeightBase),WeightBase);
         writer.WriteNumber(nameof(WeightExtra),WeightExtra);
         writer.WriteNumber(nameof(Level),Level);
@@ -117,6 +118,7 @@ public sealed partial class CharacterState
             Ether=source.GetProperty(nameof(Ether)).GetInt32(),
             EtherDefence=source.GetProperty(nameof(EtherDefence)).GetInt32(),
             WeaponId=source.GetProperty(nameof(WeaponId)).GetInt32(),
+            PowerTrait0=source.GetProperty(nameof(PowerTrait0)).GetInt32(),PowerTrait1=source.GetProperty(nameof(PowerTrait1)).GetInt32(),PowerTrait2=source.GetProperty(nameof(PowerTrait2)).GetInt32(),PowerTrait3=source.GetProperty(nameof(PowerTrait3)).GetInt32(),
             WeightBase=source.GetProperty(nameof(WeightBase)).GetInt32(),
             WeightExtra=source.GetProperty(nameof(WeightExtra)).GetInt32(),
             Level=source.GetProperty(nameof(Level)).GetInt32(),

@@ -16,7 +16,7 @@ public sealed partial class XenoSceneBindings
         {
             bool accepted = type switch
             {
-                "camera.scale" => property.Name is "value" or "ticks", "camera.orbit" => property.Name is "sector" or "ticks",
+                "camera.scale" => property.Name is "value" or "ticks", "camera.projection" => property.Name is "value" or "ticks", "camera.orbit" => property.Name is "sector" or "ticks",
                 "camera.orbit_by" => property.Name is "radians" or "ticks", "camera.pitch" => property.Name is "degrees" or "ticks",
                 "camera.interpolate" => property.Name is "component" or "ticks" or "snap_start",
                 "camera.snap" => property.Name is "component" or "destination",
@@ -28,7 +28,7 @@ public sealed partial class XenoSceneBindings
         {
             bool accepted = type switch
             {
-                "camera.scale" => property.Name is "value" or "ticks", "camera.orbit" => property.Name is "sector" or "ticks",
+                "camera.scale" => property.Name is "value" or "ticks", "camera.projection" => property.Name is "value" or "ticks", "camera.orbit" => property.Name is "sector" or "ticks",
                 "camera.orbit_by" => property.Name is "radians" or "ticks", "camera.pitch" => property.Name is "degrees" or "ticks",
                 "camera.interpolate" => property.Name == "ticks", "camera.snap" => property.Name == "destination",
                 "camera.motion" => property.Name is "destination" or "speed" or "max_ticks" or "stop_distance", _ => false
@@ -70,13 +70,13 @@ public sealed partial class XenoSceneBindings
         }
         else
         {
-            string name = type switch { "camera.scale" => "value", "camera.orbit" => "sector", "camera.orbit_by" => "radians", _ => "degrees" };
+            string name = type switch { "camera.scale" or "camera.projection" => "value", "camera.orbit" => "sector", "camera.orbit_by" => "radians", _ => "degrees" };
             Func<XenoWorld, double>? value = args.TryGetProperty(name, out var literal) ? NumberLiteral(literal) : null;
             Func<XenoWorld, long> ticks = args.TryGetProperty("ticks", out var duration) ? IntegerLiteral(duration) : static _ => 1;
             if (bound && operands.TryGetProperty(name, out var path)) value = NumberPath(path);
             if (bound && operands.TryGetProperty("ticks", out path)) ticks = IntegerPath(path);
             if (value == null) throw new ArgumentException("A camera transition needs a bound value.");
-            CameraPart component = type switch { "camera.scale" => CameraPart.Scale, "camera.pitch" => CameraPart.Pitch, _ => CameraPart.Orbit };
+            CameraPart component = type switch { "camera.scale" => CameraPart.Scale, "camera.pitch" => CameraPart.Pitch, "camera.projection" => CameraPart.Projection, _ => CameraPart.Orbit };
             double scale = type == "camera.orbit" ? Math.PI / 4 : type == "camera.pitch" ? Math.PI / 180 : 1; bool relative = type == "camera.orbit_by";
             apply = (XenoWorld world, in PresentationReceipt receipt) => scene.SetCameraScalar(component, (float)(value(world) * scale), checked((int)ticks(world)), relative, receipt, completed);
         }

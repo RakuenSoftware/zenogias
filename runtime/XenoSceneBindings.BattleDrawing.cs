@@ -52,6 +52,7 @@ public sealed partial class XenoSceneBindings
             string actorId=slot.ToString(CultureInfo.InvariantCulture),prefix="battle_slots/"+actorId+"/";
             if (!scene.Actors.ContainsKey(actorId)) throw new ArgumentException("The battle drawing has no installed actor.");
             Integer(prefix+"source_scale",world=>world.Battle![slot].SourceScale,(world,value)=>world.Battle![slot].SourceScale=checked((int)value));
+            ReadOnlyInteger(prefix+"character_id",world=>world.Battle![slot].Filled?world.Battle[slot].Character.Id:255);
             Boolean(prefix+"source_mirror",world=>world.Battle![slot].SourceMirror,(world,value)=>world.Battle![slot].SourceMirror=value);
             ReadOnlyInteger("battle_frames/"+actorId+"/frame_extent",world=>scene.GetPresentedActorDrawing(actorId) is { } drawing?world.Battle![slot].ScaleFrameBound(drawing.SourceExtent??0):0);
             ReadOnlyInteger("battle_frames/"+actorId+"/frame_height",world=>scene.GetPresentedActorDrawing(actorId) is { } drawing?world.Battle![slot].ScaleFrameBound(drawing.SourceHeight??0):0);

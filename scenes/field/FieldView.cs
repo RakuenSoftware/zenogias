@@ -103,7 +103,8 @@ public partial class FieldView : Node3D, IScenePresentation
                 }
                 var binding = Field.SetCharacter(actor, compiled);
                 if (binding != Error.Ok) { _loop.FieldFailed($"Cannot bind battle character {asset} to actor {actor}: {binding}"); return; }
-                Field.SetActorFacing(actor, 0); Field.SetActorAnimation(actor, "animation.1");
+                Field.SetActorFacing(actor, 0);
+                if(Field.SetActorAnimation(actor,"animation.1",defaultForIdle:true)!=Error.Ok || Field.SetActorAnimation(actor,"animation.1")!=Error.Ok)throw new InvalidOperationException("Missing original battle idle animation.");
             }
             foreach (var value in Document.GetValueOrDefault("effect_actors", new GArray()).AsGodotArray())
             {

@@ -69,7 +69,7 @@ public partial class TitleLoop
         if (slot is <0 or >=15) return "Invalid save slot.";
         if (_saveReceipt is not { } receipt || _saveOwner!=FieldView || FieldView?.ScriptState?.Menu.Receipt!=receipt || NativeBattle!=null || Campaign==null || Campaign.Battle!=null) return "Save at a save point.";
         var field=FieldView.Field;
-        if (field.PlayerId!="1" || !field.Actors.TryGetValue("1",out var actor) || field.PlayerJump.Active) return "The party cannot save here yet.";
+        if (field.PlayerId=="" || !field.Actors.TryGetValue(field.PlayerId,out var actor) || field.PlayerJump.Active) return "The party cannot save here yet.";
         try
         {
             _scenes.RestorePresentationPoses();
@@ -80,7 +80,7 @@ public partial class TitleLoop
                 writer.WritePropertyName("world"); Campaign.WriteSave(writer);
                 writer.WriteStartObject("checkpoint"); writer.WriteStartArray("position"); var point=actor.Position;
                 writer.WriteNumberValue(point.X); writer.WriteNumberValue(point.Y); writer.WriteNumberValue(point.Z); writer.WriteEndArray();
-                writer.WriteNumber("layer",field.ActorWalkmeshes.GetValueOrDefault("1")); writer.WriteNumber("heading",field.ActorHeadings.GetValueOrDefault("1"));
+                writer.WriteNumber("layer",field.ActorWalkmeshes.GetValueOrDefault(field.PlayerId)); writer.WriteNumber("heading",field.ActorHeadings.GetValueOrDefault(field.PlayerId));
                 writer.WriteNumber("camera_sector",field.OrbitHeading*4/Math.PI); writer.WriteEndObject(); writer.WriteEndObject();
             }
             var encoded=payload.GetBuffer().AsSpan(0,checked((int)payload.Length));
@@ -125,7 +125,7 @@ public partial class TitleLoop
                 if (payload.GetProperty("schema").GetInt32()!=1 || payload.GetProperty("game").GetString()!="xeno") return "Unsupported legacy save format.";
                 field=payload.GetProperty("field").GetInt32(); entry=payload.GetProperty("entry").GetInt32();
                 int story=(int)payload.GetProperty("world").GetProperty("vars").GetProperty("0").GetDouble();
-                string legacyCatalog=$"field.{field}.events"; if (_assets.ResolvedAssets.ContainsKey(legacyCatalog+"."+story)) legacyCatalog+="."+story;
+                string legacyCatalog=$"field.{field}.events"; if (field==1024 && story>=24) legacyCatalog+=".1"; if (_assets.ResolvedAssets.ContainsKey(legacyCatalog+"."+story)) legacyCatalog+="."+story;
                 if (!_assets.ResolvedAssets.TryGetValue(legacyCatalog,out var programPath)) return "The legacy saved field is not installed.";
                 using var program=JsonDocument.Parse(Godot.FileAccess.GetFileAsBytes(programPath));
                 bool equipment=payload.TryGetProperty("equipment_schema",out var version);
@@ -138,12 +138,13 @@ public partial class TitleLoop
             else return "Unsupported save encoding.";
             if ((uint)field>0x3fff || (uint)entry>ushort.MaxValue) return "Save has an invalid field entry.";
             int progress=restored.Variables.Read(0,false); string key=$"field.{field}.events";
+            if (field==1024 && progress>=24) key+=".1";
             if (_assets.ResolvedAssets.ContainsKey(key+"."+progress)) key+="."+progress;
             if (!_assets.ResolvedAssets.TryGetValue(key,out var catalogPath)) return "The saved field is not installed.";
             using var catalog=JsonDocument.Parse(Godot.FileAccess.GetFileAsBytes(catalogPath)); var catalogProgram=catalog.RootElement;
             if (catalogProgram.GetProperty("schema").GetInt32()!=1 || catalogProgram.GetProperty("catalog").ValueKind!=JsonValueKind.Array || catalogProgram.TryGetProperty("errors",out var catalogErrors) && catalogErrors.GetArrayLength()!=0) return "The saved field catalog is incomplete.";
             if (catalogProgram.GetProperty("source").TryGetProperty("initial_progress",out var expected) && expected.ValueKind==JsonValueKind.Number && expected.GetInt32()!=progress) return "The saved story progress has no matching installed field catalog.";
-            using var content=_assets.FieldContent(field); if (content.Count==0) return "Could not load the saved field.";
+            using var content=_assets.FieldContent(field==1024 && progress>=24?Variant.From("field.1024.1"):Variant.From(field)); if (content.Count==0) return "Could not load the saved field.";
             using var document=content["document"].AsGodotDictionary(); using var entries=document["entries"].AsGodotArray(); using var layers=document["walkmeshes"].AsGodotArray();
             if (entry>=entries.Count || checkpoint.Layer>=layers.Count) return "Save has an invalid field entry.";
             using var layer=layers[checkpoint.Layer].AsGodotDictionary(); var surface=WalkSurface.Load(layer).Project(new(checkpoint.Position.X,checkpoint.Position.Y,checkpoint.Position.Z));

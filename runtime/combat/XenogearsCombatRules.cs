@@ -460,7 +460,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             battle.Decisions.Plan.Add(new(arguments.ActionKind, row[cursor,1], unchecked((sbyte)row[cursor,2]), row[cursor,3], unchecked((short)(row[cursor,4] | row[cursor,5] << 8)), row[cursor,6] | row[cursor,7] << 8, row[cursor,4]));
             return CommandResult.Success;
         }
-        if (arguments.Operation is CombatOperation.ChooseTarget or CombatOperation.CountRow)
+        if (arguments.Operation is CombatOperation.ChooseTarget or CombatOperation.ChooseHiddenEnemy or CombatOperation.ChooseMatchingLoadout or CombatOperation.CountRow)
         {
             var participant = arguments.Attacker;
             if (participant == null || participant.Slot < 3 || !ReferenceEquals(battle[participant.Slot], participant) || !participant.Filled) return new(false, "Invalid enemy participant.");
@@ -485,6 +485,29 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     tested |= bit; if (tested == 7) break;
                 }
                 memory.Words[arguments.Variable] = unchecked((ushort)selected); return CommandResult.Success;
+            }
+            if (arguments.Operation is CombatOperation.ChooseHiddenEnemy or CombatOperation.ChooseMatchingLoadout)
+            {
+                if ((uint)arguments.Variable >= memory.Words.Length) return new(false, "Invalid enemy word variable.");
+                bool matching=arguments.Operation==CombatOperation.ChooseMatchingLoadout;
+                Span<int> candidates = stackalloc int[11]; int candidateCount = 0;
+                for (int slot = matching?0:3; slot < BattleState.SlotCount; slot++)
+                {
+                    var target = battle[slot]; if (!target.Filled || target.Hidden==matching) continue;
+                    var actor = target.Character;
+                    if(matching) {if((actor.Status7c&0xc000)!=0 || actor.CommandLoadout!=arguments.Group)continue;}
+                    else if ((actor.Status7c & 0xc002) != 0 || !arguments.AllowProtected && (actor.Status84 & 0x20) != 0) continue;
+                    candidates[candidateCount++] = slot;
+                }
+                // The source range RNG returns zero without drawing for a singleton.
+                int pick = 0;
+                if (candidateCount > 1)
+                {
+                    world.RandomSeed = unchecked(world.RandomSeed * 1103515245u + 12345u);
+                    pick = (int)((world.RandomSeed >> 16) & 255) % candidateCount;
+                }
+                memory.Words[arguments.Variable] = candidateCount == 0 ? (ushort)0 : (ushort)(1 << candidates[pick]);
+                return CommandResult.Success;
             }
             // CountRow reads a word mask and writes a byte. Their source addresses are distinct.
             if ((uint)arguments.WordVariable >= memory.Words.Length || (uint)arguments.Variable >= memory.Bytes.Length) return new(false, "Invalid enemy variable.");
@@ -742,10 +765,11 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             int components = arguments.PowerComponents, componentPower = 0;
             if (components != 0)
             {
-                if (!attacker.Mounted) return new(false, "Unconverted on-foot weapon component power.");
-                if ((components & 0x80) != 0) componentPower += gear.PowerTrait0;
-                if ((components & 0x40) != 0) componentPower += gear.PowerTrait1;
-                if ((components & 0x20) != 0) componentPower += gear.PowerTrait2;
+                if ((components & (attacker.Mounted?0x18:0x08))!=0)return new(false,"Unsupported physical power component selector.");
+                if ((components & 0x80) != 0) componentPower += attacker.Mounted?gear.PowerTrait0:a.PowerTrait0;
+                if ((components & 0x40) != 0) componentPower += attacker.Mounted?gear.PowerTrait1:a.PowerTrait1;
+                if ((components & 0x20) != 0) componentPower += attacker.Mounted?gear.PowerTrait2:a.PowerTrait2;
+                if ((components & 0x10) != 0) componentPower += a.PowerTrait3;
                 if ((aElement & 1) != 0) componentPower += componentPower / 2;
             }
             offence = unchecked((ushort)(arguments.PowerMode == 2 ? (offence + componentPower) * arguments.Power / 20 : offence + componentPower));

@@ -61,11 +61,22 @@ class AudioAssetImporter:
             folder = Path(temporary)
             jobs,provenance = [],[]
             for request_index,(kind,identifier,destination) in enumerate(requests):
-                if kind not in ('music','sound','gear_sound','gear_base_sound','battle_sound','character_sound','sprite_sound'):raise ValueError('Unknown audio asset family.')
+                if kind not in ('music','sound','field_sound','gear_sound','gear_base_sound','battle_sound','character_sound','sprite_sound'):raise ValueError('Unknown audio asset family.')
                 sound_id=identifier;additional_banks=[]
-                if kind=='sound':
+                if kind in ('sound','field_sound'):
                     bank = self.disc.file(24)
                     sequence = self.disc.file(self.disc.dirs[4]+0xa8-2)
+                    # The field's common sequences also select resident bank1
+                    # (night insects, sound273); file26 is the same bank1 used
+                    # by the original battle loader's directory2C/file6.
+                    common=self.disc.file(26)
+                    if common[:4]!=b'wds ' or struct.unpack_from('<H',common,32)[0]!=1:raise ValueError('Missing original common field sample bank1.')
+                    additional_banks=[common]
+                    if kind=='field_sound':
+                        resource,sound_id=divmod(identifier,65536)
+                        selected=self.disc.file(self.disc.dirs[28]+resource)
+                        if resource>=128 or selected[:4]!=b'wds ':raise ValueError('Invalid original field sample bank.')
+                        additional_banks.append(selected)
                 elif kind=='battle_sound':
                     # Battle-event loader reads file4 in directory20. The disc FAT
                     # directory entry addresses file2, hence the two-file offset.
@@ -79,7 +90,7 @@ class AudioAssetImporter:
                         from .battle_assets import BattleAssetImporter
                         from .rig_assets import RigAssetImporter
                         character,sound_id=divmod(identifier,256)
-                        if character not in (0,2):raise ValueError('Unverified character attack sound resource.')
+                        if character not in (0,1,2):raise ValueError('Unverified character attack sound resource.')
                         # Basic attack fragments use the character sprite's file
                         # number +17, in directory2D (battleSpriteLoader.cpp).
                         bundle=self.disc.file(self.disc.dirs[45]+BattleAssetImporter.PARTY_SPRITE_FILES[character]+15)
@@ -145,6 +156,13 @@ class AudioAssetImporter:
                     resident=self.disc.file(24)
                     if resident[:4]!=b'wds ' or struct.unpack_from('<H',resident,32)[0]!=0:raise ValueError('Missing resident music sample bank.')
                     if bank_id!=0:additional_banks=[resident]
+                    if identifier==35:
+                        # The forest cue starts on bank47 and its original
+                        # sequence also selects bank38, retained by the retail
+                        # music loader. Both occupy distinct SPU regions.
+                        retained=self.disc.file(self.disc.dirs[28]+17+11*2)
+                        if retained[:4]!=b'wds ' or struct.unpack_from('<H',retained,32)[0]!=38:raise ValueError('Missing retained forest music sample bank38.')
+                        additional_banks.append(retained)
                 if kind in ('gear_sound','gear_base_sound','battle_sound','sprite_sound','character_sound'):
                     # Sequences can select another bank with FC/7C while playing;
                     # the header's initial bank0 does not describe all instruments.

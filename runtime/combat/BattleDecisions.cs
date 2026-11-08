@@ -5,7 +5,7 @@ using Wol.Engine.Combat;
 
 namespace Xeno.Combat;
 
-public enum BattleActionKind : byte { End, Attack, Approach, Animation, CopyEnemy, ShowName, Delay, Camera, HideName, Relocate, Return, Item }
+public enum BattleActionKind : byte { End, Attack, Approach, Animation, CopyEnemy, ShowName, Delay, Camera, HideName, Relocate, Return, Item, DefaultAnimation }
 public enum TargetRow : byte { Any, Same, Other }
 
 [InlineArray(BattleState.SlotCount)]

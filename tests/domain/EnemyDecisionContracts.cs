@@ -120,6 +120,7 @@ internal static class EnemyDecisionContracts
             }
             foreach (var property in data.EnumerateObject()) switch(property.Name)
             {
+                case "command_loadout":if(actor.Filled)actor.Character.CommandLoadout=property.Value.GetInt32();break;
                 case "primary_drop_class":actor.PrimaryDrop=actor.PrimaryDrop with { Class=property.Value.GetInt32() };break;
                 case "primary_drop_item":actor.PrimaryDrop=actor.PrimaryDrop with { Item=property.Value.GetInt32() };break;
                 case "primary_drop_chance":actor.PrimaryDrop=actor.PrimaryDrop with { Chance=property.Value.GetInt32() };break;

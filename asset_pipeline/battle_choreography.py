@@ -12,9 +12,9 @@ from .xenogears_disc import unpack
 
 
 class BattleChoreographyCompiler:
-    def __init__(self,data):
+    def __init__(self,data,*,animation=None):
         self.data = data
-        self.animation = RigAssetImporter.parts(data)[0]
+        self.animation = RigAssetImporter.parts(data)[0] if animation is None else animation
 
     def header(self,offset):
         if not 0<=offset<=len(self.animation)-6:raise ValueError('Invalid choreography animation header.')
@@ -67,6 +67,12 @@ class BattleChoreographyCompiler:
                 moving=False
                 pc+=1
             elif op==0xa1 and self.animation[pc+1]==0:pc+=2
+            elif op==0xcb:
+                # US800c13e4 ->800b3658 ramps alternating camera amplitude.
+                offset=pc+1+struct.unpack_from('<h',self.animation,pc+1)[0]
+                x,y,z,duration=self.animation[offset:offset+4]
+                commands.append(dict(type='camera.shake',args=dict(amplitude=[x/64,-y/64,z/64],ticks=duration*2,pattern='alternate',period=2,space='world')))
+                pc+=3
             elif op==0xca:
                 if mode!=4:raise ValueError('A camera controller contains a non-camera fader.')
                 offset = pc+1+struct.unpack_from('<h',self.animation,pc+1)[0]

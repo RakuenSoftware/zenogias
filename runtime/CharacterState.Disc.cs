@@ -45,6 +45,10 @@ public sealed partial class CharacterState
                         case "ether": schema.Integer(prefix + stat.Name, world => resolve(world).Ether, (world, value) => resolve(world).Ether = checked((int)value)); break;
                         case "ether_defence": schema.Integer(prefix + stat.Name, world => resolve(world).EtherDefence, (world, value) => resolve(world).EtherDefence = checked((int)value)); break;
                         case "weapon_id": schema.Integer(prefix + stat.Name, world => resolve(world).WeaponId, (world, value) => resolve(world).WeaponId = checked((int)value)); break;
+                        case "power_trait0": schema.Integer(prefix+stat.Name,world=>resolve(world).PowerTrait0,(world,value)=>resolve(world).PowerTrait0=checked((int)value));break;
+                        case "power_trait1": schema.Integer(prefix+stat.Name,world=>resolve(world).PowerTrait1,(world,value)=>resolve(world).PowerTrait1=checked((int)value));break;
+                        case "power_trait2": schema.Integer(prefix+stat.Name,world=>resolve(world).PowerTrait2,(world,value)=>resolve(world).PowerTrait2=checked((int)value));break;
+                        case "power_trait3": schema.Integer(prefix+stat.Name,world=>resolve(world).PowerTrait3,(world,value)=>resolve(world).PowerTrait3=checked((int)value));break;
                         case "level": schema.Integer(prefix + stat.Name, world => resolve(world).Level, (world, value) => resolve(world).Level = checked((int)value)); break;
                         case "ether_level": schema.Integer(prefix + stat.Name, world => resolve(world).EtherLevel, (world, value) => resolve(world).EtherLevel = checked((int)value)); break;
                         case "physical_exp": schema.Integer(prefix + stat.Name, world => resolve(world).PhysicalExp, (world, value) => resolve(world).PhysicalExp = checked((uint)value)); break;

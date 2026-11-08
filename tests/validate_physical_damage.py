@@ -21,6 +21,7 @@ def battle_world():
     state=world()
     for actor in state['battle_slots'].values():
         actor.update(attack=21,defence=11,armour=3,hit=85,evade=10,command_loadout=0,entity_flags=0,status32=0,status34=0,status38=0,status80=0,status84=0,status86=0,status8c=0,status8e=0)
+        actor.update({f'power_trait{i}':0 for i in range(4)})
     return state
 
 
@@ -34,6 +35,7 @@ def retail_physical(overlay,record,state,attacker,target,*,post=False):
     write(0x8006faf0,overlay);number(0x800c3dfc,0x80100000);write(0x80100000,record)
     fields=[(int(key[6:],16),key,'H') for key in ('status32','status34','status38','status7c','status80','status84','status86','status88','status8a','status8c','status8e')]
     fields += [(offset,key,fmt) for offset,key,fmt in ((0x4c,'hp','H'),(0x4e,'max_hp','H'),(0x56,'command_loadout','B'),(0x58,'attack','B'),(0x59,'defence','B'),(0x2d,'armour','B'),(0x5e,'hit','B'),(0x5f,'evade','B'),(0x15a,'entity_flags','B'),(0x36,'status36','H'),(0x3a,'kill_tracker','H'),(0x7a,'commands_enabled','H'))]
+    fields += [(4+i*8,f'power_trait{i}','B') for i in range(4)]
     for i in range(11):
         for offset,key,fmt in fields:
             number(0x800ccce8+i*0x170+offset,state['battle_slots'][str(i)][key],fmt)
@@ -101,7 +103,7 @@ def main():
     expected=copy.deepcopy(state);expected['random_seed']=2802067423;expected['battle']['damage']['3']=dict(type=0,amount=11);expected['battle_slots']['0']['kill_tracker']=1
     add('synthetic_post_exact',bytes(record),state,expected,actor=0,target=3,index=0,post=True)
     if '--owned-disc' in sys.argv:
-        with XenogearsDisc(Path(__file__).resolve().parents[1]/'disc1.bin') as disc:
+        with XenogearsDisc(next((Path(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--disc=')),Path(__file__).resolve().parents[1]/'disc1.bin')) as disc:
             overlay=unpack(disc.file(disc.dirs[1]+14));assert hashlib.sha256(overlay).hexdigest()=='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291'
             banks=RigAssetImporter.parts(disc.file(disc.dirs[12]+1));records=unpack(banks[3]);fei_records=unpack(banks[4]);citan_records=unpack(banks[6])
             gear_records=unpack(banks[16]);kernel=disc.file(disc.dirs[16]+1)
@@ -123,6 +125,13 @@ def main():
                             expected=retail_physical(overlay,record,state,actor,target)
                             add(f'gear_{index}_{actor}_{int(mounted_a)}{int(mounted_t)}_{seed}_{variant}',record,state,expected,actor=actor,target=target,index=index)
         # Source-address oracle also checks component selection and post-hit handling.
+        for mask in (0x80,0x40,0x20,0x10,0xf0):
+            for enhanced in (False,True):
+                for mounted_target in (False,True):
+                    record=bytearray(gear_records[:40]);record[0x10]=mask;record=bytes(record)
+                    state=battle_world();actor=state['battle_slots']['0'];actor.update(power_trait0=3,power_trait1=7,power_trait2=11,power_trait3=13,status8c=int(enhanced))
+                    state['battle_slots']['3'].update(mounted=mounted_target,gear_armour=30)
+                    add(f'foot_components_{mask}_{int(enhanced)}_{int(mounted_target)}',record,state,retail_physical(overlay,record,state,0,3),actor=0,target=3,index=0)
         for mask in (0x80,0x40,0x20,0xe0):
             for enhanced in (False,True):
                 record=bytearray(gear_records[:40]);record[0x10]=mask;record=bytes(record)

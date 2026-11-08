@@ -103,8 +103,8 @@ class BattleAssetImporter(RigAssetImporter):
         """
         from .battle_rules import BattleRulesCompiler
         from .xenogears_disc import unpack
-        if not character_library or len(set(character_library))!=len(character_library) or any(character not in (0,2) for character in character_library):
-            raise ValueError('Only verified on-foot Fei/Citan attack records are available.')
+        if not character_library or len(set(character_library))!=len(character_library) or any(character not in (0,1,2) for character in character_library):
+            raise ValueError('Only verified on-foot Fei/Elly/Citan attack records are available.')
         event_source={}
         if self.configuration[1]&0x20:
             from .battle_events import BattleEventCompiler
@@ -242,7 +242,7 @@ class BattleAssetImporter(RigAssetImporter):
 
         return assets
 
-    def install_enemy_sprites(self,destination,animation_ids=None,*,effects=None):
+    def install_enemy_sprites(self,destination,animation_ids=None,*,effects=None,idle_animation_ids=None):
         """Convert the selected on-foot encounter roster from its original atlases.
 
         This prepares character assets only. Normal battle rules and arena
@@ -290,8 +290,9 @@ class BattleAssetImporter(RigAssetImporter):
             identifier=f'enemy-{enemy_set}-{selected}'
             if effects is not None:
                 bank=f'enemy.{enemy_set}.{selected}';effects.sources[bank]=self.parts(data[control:])[0];effects.sprites[bank]=character
-            assets.update(character.install(destination,identifier,animation_ids))
-            assets['character.'+identifier]['source']=dict(enemy_set=enemy_set,enemy=selected,roster_sha256=hashlib.sha256(data).hexdigest(),default_animation=data[8+selected*12+11],animation_ids=None if animation_ids is None else list(animation_ids))
+            selected_animations=animation_ids if animation_ids is None else tuple(sorted(set(animation_ids)|set((idle_animation_ids or {}).get(selected,()))))
+            assets.update(character.install(destination,identifier,selected_animations))
+            assets['character.'+identifier]['source']=dict(enemy_set=enemy_set,enemy=selected,roster_sha256=hashlib.sha256(data).hexdigest(),default_animation=data[8+selected*12+11],animation_ids=None if selected_animations is None else list(selected_animations))
         return assets
 
     def install_interface(self,destination,*,include_names=False,result_screen=False):
@@ -398,7 +399,7 @@ class BattleAssetImporter(RigAssetImporter):
                 for category,member in ((0,22),(1,23),(2,17),(3,50),(4,51)):
                     count=struct.unpack_from('<I',name_banks[member])[0]+1
                     references.update({str(category*256+identifier):(member,identifier) for identifier in range(1,min(count,256))})
-                for character in (0,2):
+                for character in (0,1,2):
                     count=struct.unpack_from('<I',name_banks[character])[0]+1
                     references.update({f'ability.0.{character}.{bit}':(character,bit) for bit in range(min(count,16))})
                     references.update({f'ability.1.{character}.{bit}':(20,character*16+bit) for bit in range(16)})
@@ -501,17 +502,17 @@ class BattleAssetImporter(RigAssetImporter):
         Identical native flows and original audiovisual assets are stored once;
         formation documents contain references to those installed definitions.
         """
-        if self.field==15:
+        if self.field in (15,22,23,24) and not self.configuration[1]&0x20:
             import shutil
             import tempfile
             from copy import deepcopy
             from .battle_effects import BattleEffectCompiler
             from .battle_rules import BattleRulesCompiler
             from .audio_assets import AudioAssetImporter
-            library=(0,2)
+            library=(0,1,2) if self.field in (22,23,24) else (0,2)
             selected=(self.battle,) if encounters is None else tuple(encounters)
-            if len(self.encounter_weights)!=16 or not selected or len(set(selected))!=len(selected) or any(isinstance(battle,bool) or not isinstance(battle,int) or battle not in range(16) or not self.encounter_weights[battle] for battle in selected):
-                raise ValueError('Only active original mountain formations can be installed.')
+            if len(self.encounter_weights)!=16 or not selected or len(set(selected))!=len(selected) or any(isinstance(battle,bool) or not isinstance(battle,int) or battle not in range(16) for battle in selected):
+                raise ValueError('Only original normal formations can be installed.')
             destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
             namespace=f'normal-{self.field}';installed={};shared_definitions={};shared_records={}
             if audio_cache is None:audio_cache={}
@@ -520,10 +521,11 @@ class BattleAssetImporter(RigAssetImporter):
                     importer=type(self)(self.disc,self.field,battle)
                     folder=Path(temporary)/str(battle);folder.mkdir()
                     document=importer.export(folder)
-                    combat=importer.native_combat()
+                    combat=importer.native_combat(library)
                     enemies=tuple(enemy['slot'] for enemy in combat['enemies']);party_slots=tuple(range(3));actors=party_slots+enemies
                     effects=BattleEffectCompiler(importer.disc,{str(slot):dict(extent_path=['battle_frames',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) for slot in actors},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
-                    assets=importer.install_enemy_sprites(folder,(0,1),effects=effects)
+                    idle_animations={enemy['type']:{animation for decision in combat['decisions'] if decision['source']['slot']==enemy['slot'] for animation in decision['source']['default_animation_ids']} for enemy in combat['enemies']}
+                    assets=importer.install_enemy_sprites(folder,(0,1),effects=effects,idle_animation_ids=idle_animations)
                     assets.update(importer.install_party_sprites(folder,library,(0,1,21),effects=effects,battle_attack_voice_enabled=True))
                     assets.update(importer.install_interface(folder,include_names=True))
                     assets.update(importer.install_interface(folder,result_screen=True))
@@ -540,11 +542,11 @@ class BattleAssetImporter(RigAssetImporter):
                             for animation in (2,3,4):
                                 clip=effects.on_foot_action(bank,actor,target,animation,0,movement=True,destination_path=['battle','movement_goal'],profile=profile if actor<3 else None)
                                 clips.append(dict(actor=actor,character=profile,animation=animation,damage=0,kind='movement',request=clip['request']))
-                            for animation in (8,9,10,12,15) if actor<3 else (8,9,10,12):
+                            for animation in (8,9,10,12,14,15) if actor<3 else (8,9,10,12):
                                 clip=effects.on_foot_action(bank,actor,target,animation,0,reaction=True,profile=profile if actor<3 else None,dynamic_target=True)
                                 reactions.append(dict(actor=actor,character=profile,animation=animation,origin=-1,request=clip['request'],generation=['battle_effects','_pool','reaction.'+str(actor),'generation']))
                             if actor<3:
-                                descriptor=assets['character.'+({0:'battle-fei',2:'battle-citan'}[profile])]['source']['death']
+                                descriptor=assets['character.'+({0:'battle-fei',2:'battle-citan'}.get(profile,f'battle-character-{profile}'))]['source']['death']
                                 clip=effects.party_death(profile,actor,descriptor)
                             else:clip=effects.on_foot_action(bank,actor,target,21,0,reaction=True,dynamic_target=True)
                             clips.append(dict(actor=actor,character=profile,animation=21,damage=0,kind='death',request=clip['request']))
@@ -570,7 +572,7 @@ class BattleAssetImporter(RigAssetImporter):
                     program['source'].pop('symbols',None)
                     assets.update(AudioAssetImporter.install(importer.disc,folder,sorted(effects.audio_requests),cache=audio_cache))
                     document.update(presentation_hz=60,combatants=[],interface='battle.interface.'+str(importer.configuration[0]),result_interface='battle.result_interface',effect_actors=effects.actors)
-                    document['characters']=[dict(id=slot,roster_slot=slot,assets={'0':'battle-fei','2':'battle-citan'},position=document['party_slots'][slot]['position']) for slot in party_slots]+document['enemy_characters']
+                    document['characters']=[dict(id=slot,roster_slot=slot,assets={str(character):{0:'battle-fei',2:'battle-citan'}.get(character,f'battle-character-{character}') for character in library},position=document['party_slots'][slot]['position']) for slot in party_slots]+document['enemy_characters']
                     document['objects'].extend(dict(id=item['id'],model=-1,sprite=True,position=item['position']) for item in document['characters']);document['objects'].extend(effects.actors)
                     for name,filename in list(document['textures'].items()):
                         if filename in assets:continue
@@ -816,7 +818,7 @@ class BattleAssetImporter(RigAssetImporter):
             if model==-2:break
             if parent!=-1 or not 0<=model<len(geometry['blocks']):raise ValueError('Unsupported battle environment bone hierarchy.')
             x,y,z,mode = struct.unpack_from('<3hH',self.data1[4],offset*2)
-            if mode not in (0,1,2,4,5,6,7):raise ValueError('Unknown battle environment presentation mode.')
+            if mode not in range(8):raise ValueError('Unknown battle environment presentation mode.')
             variant = (model,mode)
             if variant not in variants:
                 variants[variant] = len(models)

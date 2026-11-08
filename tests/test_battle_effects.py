@@ -85,6 +85,7 @@ class BattleEffectsTests(unittest.TestCase):
 
     def test_serial_attack_binds_live_target_without_recompiling_sprite_program(self):
         source=bytearray(68)
+        struct.pack_into('<H',source,0,30)
         struct.pack_into('<H',source,60,64)
         struct.pack_into('<2H',source,64,0,2)
         source.extend(bytes.fromhex('bc80 bcc0 bc94 c201 a40c c307 8e'))
@@ -231,6 +232,7 @@ class BattleEffectsTests(unittest.TestCase):
         self.assertEqual([command['args']['visible'] for command in commands if command['type']=='actor.visible' and command['args']['actor']=='3'],[False])
         self.assertFalse(any(command['type']=='actor.animation' and command['args']['actor']=='3' for command in commands))
         hit=compiler.on_foot_action('enemy.1.0',3,0,12,0,reaction=True)
+        self.assertIn(dict(type='actor.animation',args=dict(actor='3',name='idle')),hit['flow']['end_commands'])
         self.assertEqual([command['args']['visible'] for command in hit['flow']['end_commands'] if command['type']=='actor.visible' and command['args']['actor']=='3'],[True])
         compiler.sources['party.base.0']=bytes(data)
         with self.assertRaisesRegex(ValueError,'Unverified on-foot'):

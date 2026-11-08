@@ -32,7 +32,7 @@ public partial class FieldView
         else if (type == "actor.special_animation") identifier = "special-" + asset;
         else throw new ArgumentException("Unbound character resource instruction: " + type);
         Vector3? spawn = null; int layerIndex = -1;
-        if (type=="actor.character" && actor=="1" && Definition.Entries.Length>0)
+        if (type=="actor.character" && Definition.Entries.Length>0)
         {
             if ((uint)_loop.FieldEntry>=Definition.Entries.Length) throw new ArgumentException("Invalid installed field entry.");
             var entry=Definition.Entries[_loop.FieldEntry];spawn=entry.Position;layerIndex=entry.Layer;
@@ -101,6 +101,7 @@ public partial class FieldView
         if (party) partyActors.EnsureCapacity(11);
         return new((XenoWorld world, in PresentationReceipt _) =>
         {
+            bool controlled=party && world.Roster.Active.Count>0 && world.Roster.Active[0].Id==asset;
             var assigned = field.SetCharacter(actor, compiled); if (assigned != Error.Ok) return assigned;
             if (party)
             {
@@ -108,10 +109,14 @@ public partial class FieldView
                 if (field.ActorPhysics.TryGetValue(actor,out var body) && body is ScriptEntityState entity)
                 {
                     entity.Character=world.Roster.Get(asset);
-                    entity.Flags0=spawn.HasValue?entity.Flags0|0x4000:entity.Flags0&~0x4000u;
+                    // OP16 preserves authored flags, assigns the on-foot movement
+                    // class and enables collision for the party leader.
+                    entity.Flags0=(entity.Flags0&~0x300u)|0x20400u;
+                    if(controlled)entity.Flags0=(entity.Flags0&~0x80u)|0x4000u;
+                    entity.Flags4=(entity.Flags4&~0x800u)|0x400u;
                 }
             }
-            if (!spawn.HasValue) return Error.Ok;
+            if (!controlled || !spawn.HasValue) return Error.Ok;
             assigned = field.SetActorPosition(actor, spawn.Value);
             return assigned == Error.Ok ? field.AttachPlayer(actor, field.WalkmeshLayers[layerIndex], layerIndex,requireSurface:false) : assigned;
         });

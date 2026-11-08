@@ -7,7 +7,7 @@ namespace Xeno;
 
 public partial class TitleLoop
 {
-    public XenoWorld? Campaign { get; private set; }
+    public XenoWorld? Campaign { get; internal set; }
     public BattleHandoff? NativeBattle { get; private set; }
     private (FieldView View,int Field,int Entry,int Hz,double Accumulator)? _nativeSuspendedField;
     private FieldView? _nativeMovieOwner;

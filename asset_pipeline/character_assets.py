@@ -53,6 +53,9 @@ class CharacterAssetImporter:
         if self.count < 3:
             raise ValueError('Invalid sprite bundle.')
         self.anim, self.frames, self.palette = struct.unpack_from('<3I', data, 4)
+        animation_count=struct.unpack_from('<H',data,self.anim)[0]&63
+        first_header=min(struct.unpack_from('<'+str(animation_count)+'H',data,self.anim+2),default=(animation_count+1)*2)
+        self.frame_aliases=tuple(data[self.anim+(animation_count+1)*2:self.anim+first_header])
         self.frame_count = struct.unpack_from('<H', data, self.frames)[0] & 0x1ff
         self.prebacked = bool(struct.unpack_from('<H',data,self.frames)[0]&0x8000)
         self.vram, self.origin = vram, origin
@@ -162,7 +165,7 @@ class CharacterAssetImporter:
         bottom = max(y + im.height for x, y, im in pieces)
         result = Image.new('RGBA', (right - left, bottom - top))
         for x, y, image in pieces:result.alpha_composite(image, (x - left, y - top))
-        metadata = dict(file=f'frame-{number:03d}.png', size=list(result.size), offset=[left + result.width / 2, -top - result.height / 2],source_extent=self.data[base+1],source_height=self.data[base+3])
+        metadata = dict(file=f'frame-{number:03d}.png', size=list(result.size), offset=[left + result.width / 2, -top - result.height / 2],source_extent=self.data[base+1],source_height=self.data[base+3],anchors=[[x/64,-y/64] for x,y,_ in groups.values()],anchor_quantum=1/64)
         self.images[number] = result, metadata
         return result, metadata
 
@@ -330,14 +333,20 @@ class CharacterAssetImporter:
                         continue
                     if op==0xbe:
                         packed=struct.unpack_from('<H',self.data,cursor)[0];cursor+=2
-                        if packed&0x8000:raise ValueError('Packed sprite frame lookup requires its original external table.')
                         frame=packed&0x1ff
+                        if packed&0x8000 and frame:
+                            if frame>len(self.frame_aliases):raise ValueError('Mapped sprite frame exceeds its original external table.')
+                            frame=self.frame_aliases[frame-1]
                         mirror,flip_y=bool(packed&0x200),bool(packed&0x400)
                         ticks=((packed>>11)&15)+1
                         sequence.append(dict(frame=frame,ticks=ticks,flip_x=mirror,flip_y=flip_y))
                         if drawing_scale is not None:sequence[-1]['scale']=drawing_scale
                         advance_motion(ticks)
                         self.frame(frame)
+                        continue
+                    if op==0xee:
+                        value=struct.unpack_from('<h',self.data,cursor)[0];cursor+=2
+                        y=math.trunc(value*(2 if drawing_scale is None else drawing_scale))*65536
                         continue
                     if op in (0x86,0x87):
                         count=0

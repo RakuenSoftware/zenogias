@@ -58,7 +58,7 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
         if (effect.GetProperty("op").GetString()!="combat") return base.BindEffect(effect);
         foreach (var property in effect.EnumerateObject()) if (property.Name is not ("op" or "path" or "command" or "arguments")) throw new ArgumentException("Unbound enemy command property: "+property.Name);
         var arguments=effect.GetProperty("arguments");string name=effect.GetProperty("command").GetString()!;
-        int slot=-1,cursor=0,variable=0,word=0;bool mounted=false,protectedTargets=false;TargetRow row=TargetRow.Any;BattleActionKind kind=BattleActionKind.End;
+        int slot=-1,cursor=0,variable=0,word=0,loadout=0;bool mounted=false,protectedTargets=false;TargetRow row=TargetRow.Any;BattleActionKind kind=BattleActionKind.End;
         foreach (var property in arguments.EnumerateObject())
         {
             bool valid=name switch
@@ -66,6 +66,8 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
                 "xenogears.ai.begin"=>false,
                 "xenogears.ai.append_action"=>property.Name is "cursor" or "kind",
                 "xenogears.ai.choose_target"=>property.Name is "slot" or "word" or "mounted" or "row_mode" or "allow_protected",
+                "xenogears.ai.choose_loadout"=>property.Name is "slot" or "word" or "loadout",
+                "xenogears.ai.choose_hidden_enemy"=>property.Name is "slot" or "word" or "allow_protected",
                 "xenogears.ai.count_row"=>property.Name is "slot" or "byte" or "word",_=>false
             };
             if (!valid) throw new ArgumentException("Unbound enemy command argument: "+property.Name);
@@ -78,7 +80,7 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
                 operation=CombatOperation.AppendAction;cursor=arguments.GetProperty("cursor").GetInt32();
                 kind=arguments.GetProperty("kind").GetString() switch
                 {
-                    "end"=>BattleActionKind.End,"attack"=>BattleActionKind.Attack,"approach"=>BattleActionKind.Approach,"animation"=>BattleActionKind.Animation,"copy_enemy"=>BattleActionKind.CopyEnemy,"show_name"=>BattleActionKind.ShowName,"delay"=>BattleActionKind.Delay,"camera"=>BattleActionKind.Camera,"hide_name"=>BattleActionKind.HideName,_=>throw new ArgumentException("Unknown original enemy action context.")
+                    "end"=>BattleActionKind.End,"attack"=>BattleActionKind.Attack,"approach"=>BattleActionKind.Approach,"animation"=>BattleActionKind.Animation,"copy_enemy"=>BattleActionKind.CopyEnemy,"show_name"=>BattleActionKind.ShowName,"delay"=>BattleActionKind.Delay,"camera"=>BattleActionKind.Camera,"hide_name"=>BattleActionKind.HideName,"default_animation"=>BattleActionKind.DefaultAnimation,_=>throw new ArgumentException("Unknown original enemy action context.")
                 };
                 if ((uint)cursor>=32) throw new ArgumentException("Enemy action context exceeds the original capacity.");break;
             case "xenogears.ai.choose_target":
@@ -86,6 +88,13 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
                 if ((uint)variable>=8) throw new ArgumentException("Invalid enemy target word.");
                 mounted=arguments.GetProperty("mounted").GetBoolean();protectedTargets=arguments.GetProperty("allow_protected").GetBoolean();
                 row=arguments.GetProperty("row_mode").GetString() switch { "same"=>TargetRow.Same,"other"=>TargetRow.Other,"any"=>TargetRow.Any,_=>throw new ArgumentException("Unknown original target-row policy.") };break;
+            case "xenogears.ai.choose_loadout":
+                operation=CombatOperation.ChooseMatchingLoadout;slot=arguments.GetProperty("slot").GetInt32();variable=arguments.GetProperty("word").GetInt32();loadout=arguments.GetProperty("loadout").GetByte();
+                if ((uint)variable>=8) throw new ArgumentException("Invalid enemy target word.");break;
+            case "xenogears.ai.choose_hidden_enemy":
+                operation=CombatOperation.ChooseHiddenEnemy;slot=arguments.GetProperty("slot").GetInt32();variable=arguments.GetProperty("word").GetInt32();
+                if ((uint)variable>=8) throw new ArgumentException("Invalid enemy target word.");
+                protectedTargets=arguments.GetProperty("allow_protected").GetBoolean();break;
             case "xenogears.ai.count_row":
                 operation=CombatOperation.CountRow;slot=arguments.GetProperty("slot").GetInt32();variable=arguments.GetProperty("byte").GetInt32();word=arguments.GetProperty("word").GetInt32();
                 if ((uint)variable>=16 || (uint)word>=8) throw new ArgumentException("Invalid original enemy row-count operands.");break;
@@ -97,7 +106,7 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
         var commands=_commands;
         return world=>
         {
-            var command=new CombatCommand(operation,Attacker:slot<0?null:world.Battle![slot],Mounted:mounted,AllowProtected:protectedTargets,TargetRow:row,Variable:variable,WordVariable:word,Cursor:cursor,ActionKind:kind);
+            var command=new CombatCommand(operation,Attacker:slot<0?null:world.Battle![slot],Mounted:mounted,AllowProtected:protectedTargets,TargetRow:row,Variable:variable,WordVariable:word,Group:loadout,Cursor:cursor,ActionKind:kind);
             var result=commands.ExecuteChild(world,command);if (!result.Succeeded) throw new InvalidOperationException(result.Error);
         };
     }
