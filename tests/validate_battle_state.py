@@ -77,6 +77,7 @@ def main():
         party=state['battle_slots']
         assert (party['0']['hp'],party['0']['max_hp'],party['0']['attack'],party['0']['agility'])==(50,50,15,11)
         assert (party['1']['hp'],party['1']['max_hp'],party['1']['attack'],party['1']['agility'])==(200,200,18,13)
+        native_encounter=BattleAssetImporter(disc,15,5).native_combat()
         program=BattleRulesCompiler.from_disc(disc,15,5,party=[0,2]);world=copy.deepcopy(program['initial_world'])
         world['random_seed']=0;world['actors']['0'].update(hp=7,ep=3,attack=22,status7c=0x1000,abilities_0=0x15,abilities_1=0x42,abilities_2=0x123,abilities_3=0x456)
         world['actors']['2'].update(hp=123,ep=17,defence=19,commands_enabled=0x1234,abilities_0=0x24,abilities_1=0x81,abilities_2=0x321,abilities_3=0x654)
@@ -132,9 +133,9 @@ def main():
             fixture.append(dict(name=f'rejected_frame_height_{bad}',catalog=program['catalog'],actions=program['actions'],action='battle.frames',facts=dict(frame_extents={str(slot):37 for slot in (0,1,3,4,5)},frame_heights={str(slot):bad for slot in (0,1,3,4,5)}),world=copy.deepcopy(program['initial_world']),configuration=program['configuration'],rejected=True))
         with tempfile.TemporaryDirectory(prefix='xeno-battle-entry-') as temporary:
             for case in fixture:case.pop('catalog');case['catalog_id']='mountain'
-            path=Path(temporary)/'case.json';path.write_text(json.dumps(dict(catalogs={'mountain':program['catalog']},cases=fixture)))
-            result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=45)
-            assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
+            path=Path(temporary)/'case.json';path.write_text(json.dumps(dict(encounter=native_encounter,cases=fixture)))
+            result=subprocess.run(['dotnet','run','--project',str(root/'tests/domain/XenoDomainContracts.csproj'),'--','--entry-cases='+str(path)],capture_output=True,text=True,timeout=120)
+            assert result.returncode==0 and 'XENO_NATIVE_BATTLE_ENTRY_PASS' in result.stdout,result.stdout+result.stderr
     print(f'XENO_RETAIL_BATTLE_STATE_PASS encounters={cases} field_assertions={checked} original_enemy_loader=1 raw_current_hp=1 party_kernel_stats=1')
     print(f'XENO_BATTLE_ROUTES_PASS cases={route_cases} retail_initializer=1 intermediate_waypoints=1 landing_pose=1')
     print('XENO_BATTLE_ENTRY_PASS native_events=1 live_campaign_stats=1 enemy_records_preserved=1 source_vm=0')

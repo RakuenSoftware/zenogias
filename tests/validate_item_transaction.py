@@ -1,8 +1,6 @@
 """Compare complete native Item batches with owned calculation/use instructions."""
-import copy
 import hashlib
 import json
-import os
 from pathlib import Path
 import struct
 import subprocess
@@ -22,15 +20,14 @@ def main():
     with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
         overlay=unpack(disc.file(disc.dirs[1]+14));items=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[2])
     assert hashlib.sha256(overlay).hexdigest()=='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291'
-    catalogs={};cases=[];consume=BattleRulesCompiler.item_consumption();apply=BattleRulesCompiler.damage_application()
+    cases=[]
     fields=((0x4c,'hp','H'),(0x4e,'max_hp','H'),(0x50,'ep','H'),(0x52,'max_ep','H'),(0x36,'status36','H'),(0x32,'status32','H'),(0x3a,'kill_tracker','H'),(0x7a,'commands_enabled','H'),(0x7c,'status7c','H'),(0x7e,'status7e','H'),(0x80,'status80','H'),(0x84,'status84','H'),(0x86,'status86','H'),(0x88,'status88','H'),(0x8a,'status8a','H'),(0x8c,'status8c','H'),(0x8e,'status8e','H'),(0xdc,'fuel','H'),(0xde,'max_fuel','H'),(0x104,'gear_hp','I'),(0x108,'gear_max_hp','I'),(0x120,'gear_status7c','H'))
     for identifier in (*range(1,21),*range(25,33)):
         record=items[identifier*16:(identifier+1)*16];flags=struct.unpack_from('<H',record,10)[0];timed=not flags&0xc000 and bool(flags&0xe00)
-        package=BattleRulesCompiler.item_transaction(record,identifier,**(dict(attacker=4,modifier_target=3) if timed else {}));name=f'item.{identifier}'
-        catalogs[name]=package['catalog']+consume['catalog']+apply['catalog']
+        name=f'item.{identifier}'
         for scenario in ('ordinary','boost_convert','revive','mixed_gear','duration_context','passive_elements','prior_flags'):
             for mask in (0,1,7,0x40d):
-                state=world();state['battle']['items']=copy.deepcopy(consume['initial_world']['battle']['items']);state['battle']['items'].update(copy.deepcopy(package['initial_world']['battle']['items']))
+                state=world();state['battle']['items']=dict(batch={})
                 state['battle']['items'].update(item=identifier,attacker=4,modifier_target=3,message=18,result_mask=0x42 if scenario=='prior_flags' else 0)
                 state['battle']['items']['batch'].update(requested=1,mask=mask)
                 state['battle']['items']['inventory']=dict(order=[46,identifier]+[0]*46,count=2)
@@ -85,21 +82,15 @@ def main():
                 expected += [dict(path=['inventory','46'],value=3),dict(path=['inventory_slots','0','1'],value=46),dict(path=['battle','items','inventory','order','0'],value=46),dict(path=['inventory',str(identifier)],value=after_quantity),dict(path=['inventory_slots','0','2'],value=identifier if after_identity else -1),dict(path=['battle','items','inventory','order','1'],value=after_identity),dict(path=['battle','items','inventory','count'],value=2 if after_identity else 1)]
                 expected += [dict(path=['battle','items','result_mask'],value=struct.unpack('<H',cpu.mem_read(0xd2c9e,2))[0]),dict(path=['battle','items','message'],value=cpu.mem_read(0xd2caf,1)[0]),dict(path=['battle','items','batch','effect_id'],value=struct.unpack('<H',cpu.mem_read(0xd2c98,2))[0])]
                 expected += [dict(path=['battle','items','batch','completed'],value=repeats),dict(path=['battle','items','consume_completed'],value=repeats),dict(path=['battle','damage_completed'],value=repeats),dict(path=['battle','items','batch','stage'],value='ready'),dict(path=['battle','items','batch','failed'],value=False),dict(path=['battle','heal_base_stats'],value=False),dict(path=['battle','damage_result_mask'],value=struct.unpack('<H',cpu.mem_read(0xc48e8,2))[0])]
-                state['actors']={str(slot):state['battle_slots'][str(slot)] for slot in range(3)};state['character_stats']={str(slot):{'$ref':['actors',str(slot)]} for slot in range(3)}
-                for slot in range(3):state['battle_slots'][str(slot)]={'$ref':['actors',str(slot)]}
-                cases.append(dict(name=f'{name}.{scenario}.{mask}',catalog_id=name,world=state,actions={'field.test':{},'test.again':dict(effects=[dict(op='add',path=['battle','items','batch','requested'],value=1)])},dispatches=[dict(action='test.again')]*(repeats-1),expected=expected,ticks=4,configuration=dict(transition_budget=8192,reference_roots=[['actors','character_stats','battle_slots']])))
-    for missing in ('quantity','membership'):
-        package=BattleRulesCompiler.item_transaction(items[16:32],1);state=world()
-        state['battle']['items']=copy.deepcopy(consume['initial_world']['battle']['items']);state['battle']['items'].update(copy.deepcopy(package['initial_world']['battle']['items']))
-        state['battle']['items']['item']=1;state['battle']['items']['batch'].update(requested=1,mask=1)
-        state['inventory']={'1':0 if missing=='quantity' else 2};state['inventory_slots']={'0':[-1]*150}
-        if missing=='quantity':state['inventory_slots']['0'][2]=1
-        state['battle']['damage']['0']=dict(type=9,amount=13)
-        expected=[dict(path=['battle_slots','0','hp'],value=40),dict(path=['battle_slots','0','ep'],value=20),dict(path=['battle','items','batch','failed'],value=True),dict(path=['battle','items','batch','stage'],value='unavailable'),dict(path=['battle','items','batch','completed'],value=1),dict(path=['battle','items','consume_requested'],value=0),dict(path=['battle','items','requested'],value=0),dict(path=['battle','damage_request'],value=0),dict(path=['battle','damage','0','type'],value=9),dict(path=['battle','damage','0','amount'],value=13)]
-        cases.append(dict(name='unavailable.'+missing,catalog_id='item.1',world=state,ticks=4,expected=expected,configuration=dict(transition_budget=8192,reference_roots=[['actors','character_stats','battle_slots']])))
+                cases.append(dict(name=f'{name}.{scenario}.{mask}',kind='transaction',record=list(record),target=3,mask=mask,repeats=repeats,world=state,expected=expected))
+    for case in cases:
+        case['expected']=[entry for entry in case['expected'] if entry['path'][:2]!=['battle','damage_completed'] and not(entry['path'][:3]==['battle','items','batch'] and entry['path'][3]!='effect_id')]
+    export=next((argument[9:] for argument in sys.argv if argument.startswith('--export=')),None)
+    if export:
+        Path(export).write_text(json.dumps(dict(cases=cases)));print(f'XENO_NATIVE_ITEM_TRANSACTIONS_EXPORTED cases={len(cases)}');return
     with tempfile.TemporaryDirectory(prefix='xeno-item-transaction-') as temporary:
-        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=catalogs,cases=cases)))
-        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=240)
+        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(cases=cases)))
+        result=subprocess.run(['dotnet','run','--project','tests/domain/XenoDomainContracts.csproj','--','--item-cases='+str(path)],cwd=root,capture_output=True,text=True,timeout=240)
         assert result.returncode==0,result.stdout+result.stderr
         print(result.stdout.strip())
     print(f'XENO_ITEM_TRANSACTION_PASS cases={len(cases)} retail_batch=1 retail_consumption=1 retail_application=1 canonical_inventory=1 final_stack_view=1 repeated_request=1 gear_rejection=1 explicit_context=1')

@@ -15,7 +15,7 @@ public partial class ValidateRigTransitions : Node
             GetNode<TitleLoop>("/root/TitleLoop").Paused = true; var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); int compared = 0, failed = 0;
             foreach (var test in new[] { ("battle-weltall", "bank2_pose65", "pose_2_loop"), ("battle-weltall", "bank2_pose67", "pose_1_loop"), ("battle-enemy0", "pose_19", "pose_1_loop"), ("battle-enemy2", "pose_19", "pose_1_loop") })
             {
-                var actual = (Node3D)assets.RigContent(test.Item1)["scene"].AsGodotObject(); var reference = (Node3D)assets.RigContent(test.Item1)["scene"].AsGodotObject(); AddChild(actual); AddChild(reference); actual.Visible = false; reference.Visible = false;
+                var actual = (assets.RigContent(test.Item1) ?? throw new InvalidOperationException("Missing installed rig: " + test.Item1)).Scene; var reference = (assets.RigContent(test.Item1) ?? throw new InvalidOperationException("Missing installed rig: " + test.Item1)).Scene; AddChild(actual); AddChild(reference); actual.Visible = false; reference.Visible = false;
                 var a = (AnimationPlayer)actual.FindChildren("*", "AnimationPlayer", true, false)[0]; var r = (AnimationPlayer)reference.FindChildren("*", "AnimationPlayer", true, false)[0]; a.CallbackModeProcess = AnimationMixer.AnimationCallbackModeProcess.Manual; r.CallbackModeProcess = AnimationMixer.AnimationCallbackModeProcess.Manual;
                 a.Play(test.Item2); a.Advance(0); a.Seek(a.GetAnimation(test.Item2).Length, true); a.Play(test.Item3); a.Advance(0); r.Play(test.Item3); r.Advance(0);
                 foreach (var value in reference.FindChildren("Bone*", "Node3D", true, false))

@@ -110,17 +110,18 @@ def main():
     group=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
     group.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('c365 8e')
     group.sprites[None]=SimpleNamespace(frame=lambda number:None)
-    effect=group.controller('group.camera',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(camera_mode='fit',camera_actors_path=['recipients']))
+    effect=group.controller('group.camera',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(camera_mode='fit',camera_actors_path=['battle','action_camera_mask']))
     group.roots=['group.camera'];group.link_timelines()
-    actions={'test.start':dict(effects=[dict(op='add',path=effect['request'],value=1)]),'test.emit':dict(effects=[dict(op='copy',path=['recipients'],scope='facts',value_path=['actors']),dict(op='set',path=['presentation','actor_tick'],value=1)])}
     cases=[]
     for mask in group_masks:
         actors={str(slot):slot for slot in range(11) if mask&(1<<slot)}
-        cases.append(dict(name=f'live_group_{mask}',catalog_id='group',world=dict(battle_effects=copy.deepcopy(group.world),presentation=dict(actor_tick=0,effects_active=0),recipients={'10':10}),actions=actions,action='test.start',dispatches=[dict(action='test.emit',facts=dict(actors=actors))],expected=[dict(path=['presentation','effects_active'],value=0)],expected_command_counts={'camera.fit':1},expected_command_args={'camera.fit':dict(actors=actors,allow_empty=True)}))
+        state=dict(battle_effects=copy.deepcopy(group.world),presentation=dict(actor_tick=0,effects_active=0),vars={},random_seed=0,battle_drawing=[])
+        state['battle_effects']['group.camera']['requested']=1
+        cases.append(dict(name=f'live_group_{mask}',catalog=group.catalog,world=state,source=dict(native_combat=True,variable_signed={}),camera_mask=mask&0x7ff,ticks=8,actors=[dict(id=slot,position=[slot*2,0,slot],sprite=True) for slot in (*range(11),1000)],expected=[dict(path=['presentation','effects_active'],value=0)],expected_command_counts={'camera.fit':1},expected_command_args={'camera.fit':dict(actors=actors,allow_empty=True)}))
     with tempfile.TemporaryDirectory(prefix='xeno-item-camera-') as temporary:
-        fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(dict(catalogs={'group':group.catalog},cases=cases)))
-        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=60)
-        assert result.returncode==0,result.stdout+result.stderr
+        fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(cases))
+        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/native_effect_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=60)
+        assert result.returncode==0 and 'XENO_NATIVE_EFFECT_VALUES_PASS' in result.stdout,result.stdout+result.stderr
         print(result.stdout.strip())
     print(f'XENO_ITEM_EFFECT_ASSETS_PASS banks={len(banks)} frames={frames} owned_images=1 authored_vram=1 shared_decoder=1 native_frames=1 playback_unverified=1')
     print(f'XENO_ITEM_CAMERA_WAIT_SOURCE_PASS cases={wait_cases} original_callback=1 original_sqrt=1 strict_distance=4 eye_and_target=1 rewind=1 wait_wrap=1')

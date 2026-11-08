@@ -43,6 +43,15 @@ class XenogearsDisc:
         'weight_base':(0x77,'B'),'weight_extra':(0x78,'B'),
         **{f'status{offset:x}':(offset,'H') for offset in (0x32,0x34,0x36,0x38,0x7c,0x7e,0x80,0x82,0x84,0x86,0x88,0x8a,0x8c,0x8e)},
     }
+    # Original Gear records begin at kernel offset 0x978. The retail
+    # damage/item routines access fuel as adjacent u16 words at 0x38/0x3a;
+    # Noah's partial C++ header currently labels these as s32 fields.
+    GEAR_STATS={'gear_hp':(0x60,'I'),'gear_max_hp':(0x64,'I'),
+                'gear_fuel':(0x38,'H'),'gear_max_fuel':(0x3a,'H'),
+                'gear_status7c':(0x7c,'H'),'gear_agility':(0x98,'B'),
+                'gear_engine_output':(0x3c,'B'),'gear_power_scale':(0x3f,'B'),'gear_armour':(0x70,'H'),
+                'gear_power_trait0':(0x12,'B'),'gear_power_trait1':(0x1a,'B'),'gear_power_trait2':(0x22,'B'),
+                'gear_status80':(0x80,'H'),'gear_status82':(0x82,'H'),'gear_status84':(0x84,'H'),'gear_status86':(0x86,'H')}
     def __init__(self, path):
         self.path = Path(path)
         if self.path.suffix.lower() == '.cue':
@@ -138,12 +147,17 @@ class XenogearsDisc:
         party = [member for member in data[0x1d34:0x1d37] if member!=255]
         if not party or any(member>10 for member in party):raise ValueError('Invalid initial party.')
         available = struct.unpack_from('<H',data,0x1d30)[0]
+        gears={str(i):struct.unpack_from('<b',data,0x26c+i*0xa4+0xa0)[0] for i in range(11)}
+        characters={str(i):dict({name:struct.unpack_from('<'+encoding,data,0x26c+i*0xa4+offset)[0] for name,(offset,encoding) in self.CHARACTER_STATS.items()},ap_per_turn=data[0x16c0+i*0x20+0x17],**{f'abilities_{word}':struct.unpack_from('<H',data,0x16c0+i*0x20+word*2)[0] for word in range(4)}) for i in range(11)}
+        for character,gear in gears.items():
+            if gear not in range(-1,20):raise ValueError('Invalid initial Gear assignment.')
+            if gear>=0:characters[character].update({name:struct.unpack_from('<'+encoding,data,0x978+gear*0xa4+offset)[0] for name,(offset,encoding) in self.GEAR_STATS.items()})
         return dict(party=party,party_frame_mask=struct.unpack_from('<H',data,0x1d32)[0],available_party=[i for i in range(11) if available&(1<<i)],
-                    assigned_gears={str(i):struct.unpack_from('<b',data,0x26c+i*0xa4+0xa0)[0] for i in range(11)},
+                    assigned_gears=gears,
                     inventory={str(category*256+data[ids+slot]):min(99,data[quantity+slot]) for category,ids,quantity,count in self.INVENTORY_BANKS for slot in range(count) if data[ids+slot]!=255 and data[quantity+slot]>0},
                     inventory_slots={str(category):[category*256+data[ids+slot] if data[ids+slot]!=255 and data[quantity+slot]>0 else -1 for slot in range(count)] for category,ids,quantity,count in self.INVENTORY_BANKS},
                     gold=struct.unpack_from('<I',data,0x1924)[0],
-                    character_stats={str(i):dict({name:struct.unpack_from('<'+encoding,data,0x26c+i*0xa4+offset)[0] for name,(offset,encoding) in self.CHARACTER_STATS.items()},ap_per_turn=data[0x16c0+i*0x20+0x17],**{f'abilities_{word}':struct.unpack_from('<H',data,0x16c0+i*0x20+word*2)[0] for word in range(4)}) for i in range(11)})
+                    character_stats=characters)
 
     def movie(self, file_number):
         index = self.dirs[25] + file_number - 2

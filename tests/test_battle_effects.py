@@ -8,74 +8,31 @@ from asset_pipeline.battle_cinematic import BattleCinematicCompiler
 
 
 class BattleEffectsTests(unittest.TestCase):
-    def test_native_program_instances_share_code_without_copying_state(self):
-        flows=[]
-        for actor,identifier in enumerate(('first','second')):
-            own=['battle_effects',identifier]
-            flows.append(dict(id=identifier,entry='draw',when=dict(path=own+['requested'],op='gt',value_path=own+['completed']),nodes={'draw':dict(transitions=[dict(automatic=True,effects=[dict(op='add',path=own+['value'],value=1)],commands=[dict(type='sprite.style',args=dict(actor=str(actor),scale=2))],end='complete')])}))
-        program=dict(catalog=flows,world=dict(battle_effects={identifier:dict(value=index,requested=0,completed=0) for index,identifier in enumerate(('first','second'))}),source=dict(symbols={identifier:'battle.playback.'+identifier for identifier in ('first','second')}))
-        original=deepcopy(program)
-        BattleEffectCompiler.share_programs(program)
-        self.assertEqual(program['world'],original['world'])
-        self.assertEqual(len(program['configuration']['flow_templates']),1)
-        self.assertEqual(flows[0]['template'],flows[1]['template'])
-        for actor,flow in enumerate(flows):
-            self.assertNotIn('nodes',flow)
-            self.assertEqual(flow['context_path'],['battle_effects',flow['id']])
-            self.assertEqual(flow['when'],original['catalog'][actor]['when'])
-            self.assertEqual(flow['parameters'],{'0':str(actor),'1':2})
-        body=program['configuration']['flow_templates'][flows[0]['template']]
-        edge=body['nodes']['draw']['transitions'][0]
-        self.assertEqual(edge['effects'][0]['path'],['_event_context','state','value'])
-        self.assertEqual(edge['commands'][0]['args_from']['actor'],['_event_context','parameters','0'])
-        self.assertEqual(program['source']['shared_programs']['stored_nodes'],1)
-        with self.assertRaisesRegex(ValueError,'already lowered'):BattleEffectCompiler.share_programs(program)
+    def test_model_controller_keeps_signed_scale_and_indexed_rotation_without_sprite_drawings(self):
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=struct.pack('<2H',0x4700,2)+bytes.fromhex('b8 01 e5 00 0a c8 ae 00 b5 00 e7 feff 30 8e')
+        result=compiler.controller('modeled',None,0,None,dict(color=[128,128,128],scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='0',target='4')))
+        actor=compiler.actors[0]
+        self.assertFalse(actor['sprite']);self.assertNotIn('effect_asset',actor)
+        self.assertEqual(actor['model'],-1)
+        commands=[command for node in result['flow']['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]+result['enter_commands']
+        self.assertFalse(any(command['type'] in ('sprite.style','actor.animation') for command in commands))
+        self.assertEqual([command['args']['scale'] for command in commands if command['type']=='model.style' and 'scale' in command['args']][:2],[0,-4/4096])
+        rotation=next(command for command in commands if 'angle_delta' in command.get('args_from',{}))
+        self.assertEqual(rotation['type'],'model.style');self.assertTrue(rotation['args']['mirror_angle'])
 
-    def test_effect_instances_share_body_with_distinct_child_and_entity_records(self):
-        program=dict(catalog=[],world=dict(battle_effects={name:{} for name in ('first','second')}),source=dict(symbols={name:'battle.playback.'+name for name in ('first','second')}))
-        for name,child,slot in (('first','child.a','0'),('second','child.b','3')):
-            program['catalog'].append(dict(id=name,entry='request',nodes={'request':dict(transitions=[dict(automatic=True,
-                effects=[dict(op='copy',path=['battle_effects',child,'requested'],value_path=['battle_slots',slot,'hp'])],
-                commands=[dict(type='actor.position',args_from=dict(position=['battle_slots',slot,'home']))],end='complete')])}))
-        BattleEffectCompiler.share_programs(program)
-        self.assertEqual(len(program['configuration']['flow_templates']),1)
-        first,second=program['catalog']
-        self.assertEqual(first['template'],second['template'])
-        self.assertEqual(first['bindings'],{'0':['battle_effects','child.a'],'1':['battle_slots','0']})
-        self.assertEqual(second['bindings'],{'0':['battle_effects','child.b'],'1':['battle_slots','3']})
-        self.assertEqual(program['world']['battle_effects'],{'first':{},'second':{}})
-
-    def test_scoped_non_effect_programs_share_their_canonical_state_views(self):
-        program=dict(catalog=[],world={},source={})
-        for name in ('first','second'):
-            own=['battle','popups',name]
-            program['catalog'].append(dict(id=name,context_path=own,entry='fade',nodes={'fade':dict(transitions=[dict(automatic=True,
-                effects=[dict(op='math',path=own+['opacity'],operator='sub',value=1,bits=8,signed=False)],
-                commands=[dict(type='screen.quads.style',args=dict(key=name),args_from=dict(opacity=own+['opacity']))],end='complete')])}))
-        BattleEffectCompiler.share_programs(program)
-        self.assertEqual(len(program['configuration']['flow_templates']),1)
-        for name,flow in zip(('first','second'),program['catalog']):
-            self.assertEqual(flow['context_path'],['battle','popups',name])
-        body=next(iter(program['configuration']['flow_templates'].values()))
-        self.assertEqual(body['nodes']['fade']['transitions'][0]['effects'][0]['path'],['_event_context','state','opacity'])
-
-    def test_native_program_binding_preserves_facts_literals_and_existing_argument_sources(self):
-        program=dict(catalog=[],world=dict(battle_effects={'first':{},'second':{}}),source=dict(symbols={identifier:'battle.playback.'+identifier for identifier in ('first','second')}))
-        for identifier in ('first','second'):
-            own=['battle_effects',identifier]
-            program['catalog'].append(dict(id=identifier,entry='draw',nodes={'draw':dict(transitions=[dict(automatic=True,
-                when=dict(scope='facts',path=['battle_effects','first','flag'],value_path=own+['flag']),
-                effects=[dict(op='copy',path=own+['value'],scope='facts',value_path=['battle_effects','first','value']),dict(op='set',path=own+['literal'],value={'$ref':['battle_effects','first']})],
-                commands=[dict(type='sprite.style',args=dict(actor=identifier),args_from=dict(actor=['selected_actor']))],end='complete')])}))
-        BattleEffectCompiler.share_programs(program)
-        self.assertEqual(len(program['configuration']['flow_templates']),1)
-        edge=next(iter(program['configuration']['flow_templates'].values()))['nodes']['draw']['transitions'][0]
-        self.assertEqual(edge['when']['path'],['battle_effects','first','flag'])
-        self.assertEqual(edge['when']['value_path'],['_event_context','state','flag'])
-        self.assertEqual(edge['effects'][0]['value_path'],['battle_effects','first','value'])
-        self.assertEqual(edge['effects'][1]['value'],{'$ref':['battle_effects','first']})
-        self.assertEqual(edge['commands'][0]['args_from'],dict(actor=['selected_actor']))
-        self.assertEqual(edge['commands'][0]['args'],{})
+    def test_native_drawing_dependencies_keep_children_and_companion_observers(self):
+        compiler=BattleEffectCompiler(None)
+        names=('root','root.pool_release','root.approach','child','inactive')
+        compiler.world={name:dict(requested=0,completed=0) for name in names}
+        compiler.catalog=[dict(id=name,entry='end',when=dict(path=['battle_effects',name,'requested'],op='gt',value_path=['battle_effects',name,'completed']),nodes={'end':dict(transitions=[dict(automatic=True,end='complete')])}) for name in names]
+        compiler.catalog[0]['nodes']['end']['transitions'][0]['effects']=[dict(op='add',path=['battle_effects','child','requested'],value=1)]
+        compiler.catalog[2]['when']=dict(path=['battle_effects','root','requested'],value=1)
+        program=dict(catalog=compiler.catalog,world={},source=dict(native_combat=True))
+        compiler.finalize(program,stable_identifiers=True)
+        self.assertEqual(program['battle_dependencies'],[[1,2,3],[],[0],[],[]])
+        self.assertEqual(len(program['catalog']),5)
+        self.assertNotIn('root',str(program['catalog']))
 
     def test_shared_library_identifiers_do_not_depend_on_formation_catalog_order(self):
         published=[]
@@ -206,6 +163,7 @@ class BattleEffectsTests(unittest.TestCase):
         wait=next(command for command in commands if command['type']=='camera.wait')
         self.assertTrue(wait['await'])
         self.assertEqual(wait['args'],dict(components=['eye','target'],fit_tolerance=4/64,clock='actors'))
+        self.assertFalse(any(effect.get('path')==['presentation','actor_tick'] for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[])), 'Completion must observe the renderer clock rather than assign a transport timestamp.')
         self.assertTrue(any(edge.get('action')=='event.complete' for node in flow['nodes'].values() for edge in node['transitions']))
         with self.assertRaisesRegex(ValueError,'explicit source slot'):
             compiler.controller('unbound',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
@@ -274,10 +232,9 @@ class BattleEffectsTests(unittest.TestCase):
         root=next(flow for flow in compiler.catalog if flow['id']=='effect')
         callback=compiler.interruptions['effect']['entry']
         self.assertTrue(root['cancel_wait_on_end'])
-        for key in compiler.interruptions['effect']['watched']:
-            edge=root['nodes'][key]['transitions'][0]
-            self.assertTrue(edge['cancel_wait'])
-            self.assertEqual(edge['to'],callback)
+        self.assertEqual(len(root['interrupts']),1)
+        self.assertEqual(root['interrupts'][0]['to'],callback)
+        self.assertFalse(any('cancel_wait' in edge for node in root['nodes'].values() for edge in node['transitions']))
         monitor=next(flow for flow in compiler.catalog if flow['id']=='effect.approach')
         self.assertEqual(monitor['nodes']['wait']['transitions'][0]['commands'][0]['args']['radius'],.25)
 
@@ -295,7 +252,7 @@ class BattleEffectsTests(unittest.TestCase):
         interruption=compiler.interruptions['travel']
         self.assertEqual(flow['nodes'][interruption['entry']]['transitions'][0]['end'],'complete')
         self.assertTrue(any(edge.get('to')=='1' for node in flow['nodes'].values() for edge in node['transitions']))
-        self.assertTrue(all(flow['nodes'][key]['transitions'][0].get('cancel_wait') for key in interruption['watched']))
+        self.assertEqual(flow['interrupts'][0]['to'],interruption['entry'])
 
     def test_common_child_uses_the_common_bundle(self):
         compiler=BattleEffectCompiler(None)

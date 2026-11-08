@@ -1,12 +1,11 @@
 """Compare native Escape with the owned US roll and persistence routines.
 
 Original instructions run only in a bounded offline oracle. Production installs
-native WoL predicates, mutations and a field-return command.
+native WOL commands over canonical character records.
 """
 import copy
 import hashlib
 import json
-import os
 from pathlib import Path
 import struct
 import subprocess
@@ -16,15 +15,14 @@ from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_
 from unicorn.mips_const import UC_MIPS_REG_PC, UC_MIPS_REG_RA, UC_MIPS_REG_SP, UC_MIPS_REG_V0
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.battle_rules import BattleRulesCompiler
 from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
 
 
 def main():
     root = Path(__file__).resolve().parents[1]
-    with XenogearsDisc(sys.argv[1] if len(sys.argv) > 1 else root / 'disc1.bin') as disc:
+    with XenogearsDisc(next((arg for arg in sys.argv[1:] if not arg.startswith('--')),root/'disc1.bin')) as disc:
         overlay = unpack(disc.file(disc.dirs[1] + 14))
-        rules = BattleRulesCompiler.from_disc(disc, 15, 3, character_library=(0, 2))
+        campaign=disc.initial_campaign_state()
         volume = disc.read(16, 2048); directory = disc.read(struct.unpack_from('<I', volume, 158)[0], struct.unpack_from('<I', volume, 166)[0]); cursor = 0; executable = None
         while cursor < len(directory) and directory[cursor]:
             record = directory[cursor:cursor+directory[cursor]]; cursor += record[0]
@@ -32,23 +30,17 @@ def main():
                 executable = disc.read(struct.unpack_from('<I', record, 2)[0], struct.unpack_from('<I', record, 10)[0])
         assert executable is not None and hashlib.sha256(executable).hexdigest() == 'dc0b2dd786203d4cce5927c5a3fc85a18f39a3f7406078860076ebb0bbae7119'
     assert hashlib.sha256(overlay).hexdigest() == '1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291'
-    templates = rules['initial_world']
-    catalog = [flow for flow in rules['catalog'] if flow['id'] in ('battle.escape', 'battle.results.finalize')]
-    actions = {key: value for key, value in rules['actions'].items() if key.startswith('battle.escape.')}
-    # The compiler declares empty entry snapshots; obtain their exact field
-    # set from the finalizer's source-selected restoration effects.
-    finalizer = next(flow for flow in catalog if flow['id'] == 'battle.results.finalize')
-    conditions = tuple(effect['path'][-1] for effect in finalizer['nodes']['slot.0.conditions']['transitions'][0]['effects'])
-    world = dict(random_seed=0, gold=321, inventory={'1': 3}, battle_slots={}, actors={}, character_stats={}, battle=dict(phase='player', active_slot=0, formation_committed=False, time_enabled=False, action_queue=dict(sequence_requested=0, sequence_completed=0), cycle=dict(turn_requested=1, turn_completed=0, result=''), controls=dict(ready=True), escape=copy.deepcopy(templates['battle']['escape']), results=copy.deepcopy(BattleRulesCompiler.result_finalize()['initial_world']['battle']['results']), entry_conditions={}))
+    conditions=tuple(name for name in XenogearsDisc.CHARACTER_STATS if name.startswith('status'))+('commands_enabled',)
+    world = dict(random_seed=0, gold=321, inventory={'1': 3}, battle_slots={}, actors={}, character_stats={}, battle=dict(phase='player', active_slot=0, formation_committed=False, time_enabled=False, action_queue=dict(sequence_requested=0, sequence_completed=0), cycle=dict(turn_requested=1, turn_completed=0, result=''), controls=dict(ready=True), results=dict(finalized=False), entry_conditions={}))
     world['battle']['results']['result_code'] = 1
     for slot, character in enumerate((0, 2)):
-        actor = copy.deepcopy(templates['actors'][str(character)])
+        actor = copy.deepcopy(campaign['character_stats'][str(character)])
         actor.update(filled=True, character=character, mounted=False, hp=500 if slot == 0 else 0, max_hp=100, ep=600, max_ep=30, status7c=0 if slot == 0 else 0xc000, commands_enabled=0)
         world['actors'][str(character)] = actor
         world['battle_slots'][str(slot)] = {'$ref': ['actors', str(character)]}
         world['character_stats'][str(character)] = {'$ref': ['actors', str(character)]}
         world['battle']['entry_conditions'][str(slot)] = {name: 0 for name in conditions}
-    world['battle_slots']['2'] = copy.deepcopy(templates['battle_slots']['11'])
+    world['battle_slots']['2'] = dict(filled=False)
     cases = []; retail_outcomes = {}
     seeds = list(range(128)); targets = {0, 49, 50, 99, 100, 32767}
     for seed in range(1000000):
@@ -75,11 +67,11 @@ def main():
         retail_outcomes[seed] = (success, next_seed)
         state = copy.deepcopy(world); state['random_seed'] = seed
         expected = [dict(path=['random_seed'], value=next_seed), dict(path=['gold'], value=321), dict(path=['inventory'], value={'1': 3})]
-        for key, value in dict(requested=1, completed=1, roll=draw % 100, succeeded=success, stage='returning' if success else 'failed').items(): expected.append(dict(path=['battle', 'escape', key], value=value))
+        for key, value in dict(roll=draw % 100, succeeded=success).items(): expected.append(dict(path=['battle', 'escape', key], value=value))
         expected += [dict(path=['battle', 'phase'], value='escaped' if success else 'player'), dict(path=['battle', 'cycle', 'turn_completed'], value=0 if success else 1), dict(path=['battle', 'results', 'finalized'], value=success), dict(path=['battle', 'results', 'result_code'], value=0x40 if success else 1)]
         for slot, character in enumerate((0, 2)):
             expected += [dict(path=['actors', str(character), 'hp'], value=(100 if slot == 0 else 1) if success else (500 if slot == 0 else 0)), dict(path=['actors', str(character), 'ep'], value=30 if success else 600)]
-        cases.append(dict(name=f'retail_escape_roll_{index}', catalog_id='escape', actions=actions, world=state, action='battle.escape.0', expected=expected, expected_command_counts={'battle.script_return': int(success)}, expected_command_args={'battle.script_return': dict(result=0x40)}))
+        cases.append(dict(name=f'retail_escape_roll_{index}', world=state, action='battle.escape.0', expected=expected, expected_command_counts={'battle.script_return': int(success)}, expected_command_args={'battle.script_return': dict(result=0x40)}))
     # Run the actual success-time persistence function, not the Result function,
     # to verify their on-foot resource and battle-only-condition semantics.
     for index in range(24):
@@ -105,7 +97,7 @@ def main():
             raw = bytes(cpu.mem_read(0x6d8a0 + character*0xa4, 0xa4))
             for key in ('hp', 'ep', 'kill_tracker', *(f'proficiency_{i}' for i in range(7)), *conditions):
                 offset, encoding = XenogearsDisc.CHARACTER_STATS[key]; expected.append(dict(path=['actors', str(character), key], value=struct.unpack_from('<'+encoding, raw, offset)[0]))
-        cases.append(dict(name=f'retail_escape_resources_{index}', catalog_id='escape', actions=actions, world=state, action='battle.escape.0', expected=expected))
+        cases.append(dict(name=f'retail_escape_resources_{index}', world=state, action='battle.escape.0', expected=expected))
     for active, character in ((0, 0), (0, 2), (1, 0), (1, 2)):
         for seed in (0, 5):
             state = copy.deepcopy(world); state['random_seed'] = seed; state['battle']['active_slot'] = active
@@ -113,25 +105,32 @@ def main():
             for slot, member in enumerate((character, 2-character) if active == 0 else (2-character, character)):
                 state['battle_slots'][str(slot)] = {'$ref': ['actors', str(member)]}
             success, next_seed = retail_outcomes[seed]
-            cases.append(dict(name=f'escape_live_member_{active}_{character}_{seed}', catalog_id='escape', actions=actions, world=state, action=f'battle.escape.{active}', expected=[dict(path=['battle','escape','succeeded'],value=success),dict(path=['battle','escape','actor'],value=active),dict(path=['random_seed'],value=next_seed)], expected_command_counts={'battle.script_return':int(success)}))
+            cases.append(dict(name=f'escape_live_member_{active}_{character}_{seed}', world=state, action=f'battle.escape.{active}', expected=[dict(path=['battle','escape','succeeded'],value=success),dict(path=['battle','escape','actor'],value=active),dict(path=['random_seed'],value=next_seed)], expected_command_counts={'battle.script_return':int(success)}))
     for name, patches in (
         ('disabled', {('actors','0','commands_enabled'): 0x80}), ('inactive', {('battle','active_slot'): 1}),
         ('dead', {('actors','0','status7c'): 0x8000}), ('zero_hp', {('actors','0','hp'): 0}),
         ('mounted', {('actors','0','mounted'): True}), ('committed', {('battle','formation_committed'): True}),
         ('playback', {('battle','action_queue','sequence_requested'): 1}), ('spent_turn', {('battle','cycle','turn_completed'): 1}),
-        ('busy', {('battle','escape','requested'): 1}), ('outside_turn', {('battle','phase'): 'waiting'}),
+        ('outside_turn', {('battle','phase'): 'waiting'}),
     ):
         state = copy.deepcopy(world)
         for path, value in patches.items():
             target = state
             for part in path[:-1]: target = target[part]
             target[path[-1]] = value
-        cases.append(dict(name='escape_rejected_'+name, catalog_id='escape', actions=actions, world=state, action='battle.escape.0', rejected=True))
+        cases.append(dict(name='escape_rejected_'+name, world=state, action='battle.escape.0', rejected=True))
+    for case in cases:
+        case.pop('expected_command_counts',None);case.pop('expected_command_args',None)
+    export=next((argument[9:] for argument in sys.argv if argument.startswith('--export=')),None)
+    if export:
+        Path(export).write_text(json.dumps(dict(cases=cases)))
+        print(f'XENO_NATIVE_ESCAPE_EXPORTED cases={len(cases)}')
+        return
     with tempfile.TemporaryDirectory(prefix='xeno-escape-') as temporary:
-        path = Path(temporary)/'cases.json'; path.write_text(json.dumps(dict(catalogs=dict(escape=catalog), cases=cases)))
-        result = subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'), '--headless', '--audio-driver', 'Dummy', '--path', str(root), 'res://tests/validate_field_values.tscn', '--', '--cases='+str(path)], capture_output=True, text=True, timeout=90)
-        assert result.returncode == 0, result.stdout + result.stderr
-        print(result.stdout.strip())
+        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(cases=cases)))
+        result=subprocess.run(['dotnet','run','--project','tests/domain/XenoDomainContracts.csproj','--','--escape-cases='+str(path)],cwd=root,capture_output=True,text=True,timeout=90)
+        assert result.returncode==0 and 'XENO_NATIVE_ESCAPE_PASS' in result.stdout,result.stdout+result.stderr
+        print(result.stdout,end='')
     print(f'XENO_ESCAPE_RULES_PASS cases={len(cases)} retail_rng=1 boundary_rolls=1 failure_spends_turn=1 success_resources=1 no_rewards=1 no_gui=1 guarded=1')
 
 

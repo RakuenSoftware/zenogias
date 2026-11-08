@@ -13,6 +13,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.battle_rules import BattleRulesCompiler
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 from asset_pipeline.rig_assets import RigAssetImporter
+from asset_pipeline.battle_assets import BattleAssetImporter
 from tests.validate_battle_rules import world,apply_reference
 
 
@@ -36,8 +37,12 @@ def retail_physical(overlay,record,state,attacker,target,*,post=False):
     for i in range(11):
         for offset,key,fmt in fields:
             number(0x800ccce8+i*0x170+offset,state['battle_slots'][str(i)][key],fmt)
+        number(0x800ccce8+i*0x170+0x15a,state['battle_slots'][str(i)]['entity_flags'] | (0x80 if state['battle_slots'][str(i)]['mounted'] else 0),'B')
+        for key,(offset,encoding) in XenogearsDisc.GEAR_STATS.items():
+            number(0x800ccce8+i*0x170+0xa4+offset,state['battle_slots'][str(i)].get(key,0),encoding)
         number(0x800c3aa4+i*2,state['battle_slots'][str(i)]['commands_default'],'H')
     number(0x800c3e00,0x800ccce8+attacker*0x170);number(0x800c3e34,0x800ccce8+target*0x170)
+    number(0x800d2d6c,0x800ccce8+attacker*0x170+0xa4);number(0x800d2dc8,0x800ccce8+target*0x170+0xa4)
     number(0x800c3e04,attacker,'B');number(0x800c3e50,target,'B');number(0x800c34b0,0x800ccce8)
     write(0x800d2c88,b'\xff'*11);write(0x800d2c54,bytes(44));number(0x800d2dc4,0,'B')
     seed=state['random_seed']
@@ -76,7 +81,7 @@ def main():
         assertions=[dict(path=['random_seed'],value=result['random_seed'])]
         for i in range(11):
             for field in ('type','amount'):assertions.append(dict(path=['battle','damage',str(i),field],value=result['battle']['damage'][str(i)][field]))
-            for field in ('hp','status7c','status80','commands_enabled','kill_tracker'):assertions.append(dict(path=['battle_slots',str(i),field],value=result['battle_slots'][str(i)][field]))
+            for field in ('hp','gear_hp','status7c','status80','commands_enabled','kill_tracker'):assertions.append(dict(path=['battle_slots',str(i),field],value=result['battle_slots'][str(i)][field]))
         assertions += [dict(path=['battle',key],value=int(completed)) for key in ('attack_completed','damage_completed')]
         cases.append(dict(name=name,world=copy.deepcopy(state),catalog=catalog or [BattleRulesCompiler.physical(record,actor,target,index)]+application,configuration=dict(transition_budget=1024),expected=assertions))
     # Minimal synthetic case has two hit rolls and one variance roll. Seed0
@@ -86,7 +91,7 @@ def main():
     for _ in range(3):seed=(seed*1103515245+12345)&0xffffffff
     expected['random_seed']=seed;expected['battle']['damage']['0']=dict(type=0,amount=11)
     add('synthetic_basic',bytes(record),state,expected)
-    for name,slot,field,value in (('actor_gear','3','mounted',True),('target_gear','0','mounted',True),('special_class4','3','command_loadout',4),('special_class7','3','command_loadout',7)):
+    for name,slot,field,value in (('special_class4','3','command_loadout',4),('special_class7','3','command_loadout',7)):
         state=battle_world();state['battle_slots'][slot][field]=value
         add(name,bytes(record),state,copy.deepcopy(state),completed=False)
     record=bytearray(40);record[0x11]=20;state=battle_world();state['battle_slots']['0']['status80']=0x1000
@@ -99,7 +104,43 @@ def main():
         with XenogearsDisc(Path(__file__).resolve().parents[1]/'disc1.bin') as disc:
             overlay=unpack(disc.file(disc.dirs[1]+14));assert hashlib.sha256(overlay).hexdigest()=='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291'
             banks=RigAssetImporter.parts(disc.file(disc.dirs[12]+1));records=unpack(banks[3]);fei_records=unpack(banks[4]);citan_records=unpack(banks[6])
+            gear_records=unpack(banks[16]);kernel=disc.file(disc.dirs[16]+1)
+            burning=BattleAssetImporter(disc,2,2).battle_state([0],mounted_party=(0,))['battle_slots']
             installed=BattleRulesCompiler.from_disc(disc,15,5,party=[0]);paired=BattleRulesCompiler.from_disc(disc,15,5,party=[0,2])
+        for index in range(7):
+            record=gear_records[index*40:(index+1)*40]
+            for actor,target in ((0,3),(3,0)):
+                for mounted_a,mounted_t in ((True,True),(True,False),(False,True)):
+                    for seed in (0,1,7,31):
+                        for variant,changes in (('plain',{}),('boost',{'a.gear_status80':0x1000}),('pilot_desperation',{'a.status84':0x2400,'a.hp':1}),('dead_traits',{'t.status32':7}),('element',{'a.gear_status84':0x1000,'t.status38':0x41}),('gear_resist',{'a.gear_status84':0x1000,'t.gear_status86':0x106})):
+                            state=battle_world();state['random_seed']=seed
+                            for slot,gear_id,mounted in ((actor,0,mounted_a),(target,2,mounted_t)):
+                                entity=state['battle_slots'][str(slot)];entity['mounted']=mounted
+                                entity.update({key:struct.unpack_from('<'+encoding,kernel,0x978+gear_id*0xa4+offset)[0] for key,(offset,encoding) in XenogearsDisc.GEAR_STATS.items()})
+                            state['battle_slots']['2']['status7c']=0x8000
+                            for path,value in changes.items():
+                                who,field=path.split('.');state['battle_slots'][str(actor if who=='a' else target)][field]=value
+                            expected=retail_physical(overlay,record,state,actor,target)
+                            add(f'gear_{index}_{actor}_{int(mounted_a)}{int(mounted_t)}_{seed}_{variant}',record,state,expected,actor=actor,target=target,index=index)
+        # Source-address oracle also checks component selection and post-hit handling.
+        for mask in (0x80,0x40,0x20,0xe0):
+            for enhanced in (False,True):
+                record=bytearray(gear_records[:40]);record[0x10]=mask;record=bytes(record)
+                state=battle_world();actor=state['battle_slots']['0'];actor.update(mounted=True,gear_engine_output=4,gear_power_scale=10,gear_power_trait0=3,gear_power_trait1=7,gear_power_trait2=11,status8c=int(enhanced))
+                add(f'gear_components_{mask}_{int(enhanced)}',record,state,retail_physical(overlay,record,state,0,3),actor=0,target=3,index=0)
+        for index in range(7):
+            record=gear_records[index*40:(index+1)*40]
+            for actor,target in ((0,3),(3,0)):
+                state=battle_world()
+                for slot in (actor,target):
+                    state['battle_slots'][str(slot)].update(mounted=True,gear_engine_output=4,gear_power_scale=10,gear_armour=30,gear_status84=0,gear_status86=0)
+                add(f'gear_post_{index}_{actor}',record,state,retail_physical(overlay,record,state,actor,target,post=True),actor=actor,target=target,index=index,post=True)
+        for index in (51,52):
+            record=records[index*40:(index+1)*40]
+            for seed in range(16):
+                state=battle_world();state['random_seed']=seed
+                for slot in (0,4):state['battle_slots'][str(slot)].update(burning[str(slot)])
+                add(f'burning_enemy_{index}_{seed}',record,state,retail_physical(overlay,record,state,4,0,post=True),actor=4,target=0,index=index,post=True)
         variants=[('plain',{}),('blind',{'a.status7c':0x400}),('hit_boost',{'a.status84':0x1000}),('avoid',{'t.status86':0x800}),('guard',{'t.entity_flags':1}),('immune',{'t.status34':0x8000}),('barrier',{'t.status84':0x100}),('paralysis',{'t.status7c':0x2000}),('guaranteed',{'t.status80':0x1000}),('evade',{'t.status84':0x20}),('guard_status',{'t.status86':0x40}),('attack_up',{'a.status84':0x2000}),('attack_down',{'a.status7c':0x200}),('desperation',{'a.status86':0x400}),('power_buffs',{'a.status88':15,'t.status8a':15}),('breaks',{'a.status80':0x80,'t.status80':0x40}),('trait_power',{'a.status32':16,'t.status32':16}),('element_weak',{'a.status8c':0x1000,'t.status38':1}),('element_strong_weak',{'a.status8c':0x1000,'t.status38':0x41}),('element_resist',{'a.status8c':0x1000,'t.status8e':0x102}),('element_absorb',{'a.status8c':0x1000,'t.status8e':0x10e}),('element_opposite',{'a.status8c':0x1000,'t.status8e':0x200}),('class_bonus',{'a.command_loadout':10}),('dead_traits',{'t.status32':7,'party_dead':1})]
         for index in (1,2,3):
             record=records[index*40:(index+1)*40]
@@ -155,12 +196,17 @@ def main():
         if digest not in identifiers:
             identifiers[digest]=str(len(catalogs));catalogs[identifiers[digest]]=catalog
         case['catalog_id']=identifiers[digest]
+    export=next((arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--export-cases=')),None)
+    if export:
+        Path(export).write_text(json.dumps(dict(catalogs=catalogs,cases=cases)))
+        print(f'XENO_PHYSICAL_CASES_EXPORTED cases={len(cases)} retail_handler={int("--owned-disc" in sys.argv)}')
+        return
     with tempfile.TemporaryDirectory(prefix='xeno-physical-damage-') as temporary:
-        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=catalogs,cases=cases)))
-        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(Path(__file__).resolve().parents[1]),'res://tests/validate_field_values.tscn','--','--cases='+str(path)]+(['--profile'] if os.environ.get('XENO_RULES_PROFILE')=='1' else []),capture_output=True,text=True,timeout=300)
-        assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
+        path=Path(temporary)/'physical-cases.json';path.write_text(json.dumps(dict(catalogs=catalogs,cases=cases)))
+        result=subprocess.run(['dotnet','run','--project',str(Path(__file__).resolve().parents[1]/'tests/domain/XenoDomainContracts.csproj'),'--',str(path)],capture_output=True,text=True,timeout=120)
+        assert result.returncode==0 and 'XENO_TYPED_PHYSICAL_PASS' in result.stdout,result.stdout+result.stderr
         for line in result.stdout.splitlines():
-            if line.startswith('XENO_RULES_TIMING'):print(line)
+            if line.startswith('XENO_TYPED_PHYSICAL_PASS'):print(line)
         print(f'XENO_PHYSICAL_DAMAGE_PASS cases={len(cases)} retail_handler={int("--owned-disc" in sys.argv)}')
 
 

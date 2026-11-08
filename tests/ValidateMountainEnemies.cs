@@ -28,11 +28,11 @@ public partial class ValidateMountainEnemies : Node
                 foreach(var texture in document["textures"].AsGodotDictionary()){using var image=Image.LoadFromFile(Path.Combine(folder,texture.Value.AsString()));textures[texture.Key]=ImageTexture.CreateFromImage(image);}
             }
             if(field.LoadField(document,textures)!=Error.Ok)throw new InvalidOperationException("Enemy display fixture failed.");
-            field.PresentCommand(new(){["type"]="camera.script",["args"]=new GDictionary{["enabled"]=true}});
-            field.PresentCommand(new(){["type"]="environment.ambient",["args"]=new GDictionary{["color"]=new GArray{1,1,1}}});
+            field.SetCameraScriptMode(true);
+            field.SetAmbientLight(Colors.White);
             foreach(string component in new[]{"eye","target"})
             {
-                var point=document["camera"].AsGodotDictionary()[component].AsGodotArray();field.PresentCommand(new(){["type"]="camera.snap",["args"]=new GDictionary{["component"]=component,["destination"]=new GDictionary{["x"]=point[0],["y"]=point[1],["z"]=point[2]}}});
+                var point=document["camera"].AsGodotDictionary()[component].AsGodotArray();field.SnapCamera(component=="eye"?CameraPart.Eye:CameraPart.Target,new(point[0].AsSingle(),point[1].AsSingle(),point[2].AsSingle()));
             }
             var characters=document.GetValueOrDefault("characters",new GArray { new GDictionary{["id"]=0,["asset"]="enemy-1-0"},new GDictionary{["id"]=1,["asset"]="enemy-1-1"} }).AsGodotArray();
             foreach(var entry in characters)
@@ -44,7 +44,7 @@ public partial class ValidateMountainEnemies : Node
                     if(image==null||image.GetWidth()!=frame["size"].AsGodotArray()[0].AsInt32())throw new InvalidOperationException("Original enemy frame dimensions changed.");
                     images[item.Key]=ImageTexture.CreateFromImage(image);
                 }
-                if(field.SetCharacter(actor,definition,images)!=Error.Ok||field.PresentCommand(new(){["type"]="actor.animation",["args"]=new GDictionary{["actor"]=actor,["name"]=assets.ContainsKey("arena")?"animation."+character.GetValueOrDefault("animation",1).AsInt32():"walk"}})!=Error.Ok)throw new InvalidOperationException("Native enemy animation failed.");
+                if(field.SetCharacter(actor,definition,images)!=Error.Ok||field.SetActorAnimation(actor, assets.ContainsKey("arena")?"animation."+character.GetValueOrDefault("animation",1).AsInt32():"walk")!=Error.Ok)throw new InvalidOperationException("Native enemy animation failed.");
             }
             var interfaceDocument=Json.ParseString(Godot.FileAccess.GetFileAsString(Path.Combine(folder,assets["battle.interface"].AsGodotDictionary()["file"].AsString()))).AsGodotDictionary();
             var glyphs=interfaceDocument["glyphs"].AsGodotDictionary(); if(glyphs.Count!=234)throw new InvalidOperationException("The original battle interface glyph table is incomplete.");
@@ -70,8 +70,8 @@ public partial class ValidateMountainEnemies : Node
                 foreach(var entry in characters)
                 {
                     string actor=entry.AsGodotDictionary()["id"].AsInt32().ToString();
-                    if(field.PresentCommand(new(){["type"]="actor.ground",["args"]=new GDictionary{["actor"]=actor}})!=Error.Ok)throw new InvalidOperationException("Battle formation is not on its original terrain.");
-                    field.PresentCommand(new(){["type"]="actor.face_actor",["args"]=new GDictionary{["actor"]=actor,["target"]=actor=="0"?"3":"0"}});
+                    if(field.GroundActor(actor)!=Error.Ok)throw new InvalidOperationException("Battle formation is not on its original terrain.");
+                    field.AimActor(actor, new(ActorAimKind.Actor, Target: actor=="0"?"3":"0"));
                     string target=actor=="0"?"3":"0";var sprite=field.Actors[actor].GetNode<AnimatedSprite3D>("Sprite");
                     bool left=field.Actors[target].Position.X<field.Actors[actor].Position.X;bool inverseBasis=entry.AsGodotDictionary().GetValueOrDefault("enemy",-1).AsInt32()==0;
                     if(sprite.FlipH!=(inverseBasis?!left:left)||!sprite.Animation.ToString().EndsWith(".2"))throw new InvalidOperationException("Battle profile facing differs from the source X comparison: "+actor);

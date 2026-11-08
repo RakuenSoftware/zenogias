@@ -1,0 +1,63 @@
+using Godot;
+using System;
+using System.Text.Json;
+using Wol.Engine.Flow;
+
+namespace Xeno;
+
+public sealed partial class XenoSceneBindings
+{
+    private Func<XenoWorld, XenoPresentation> BindScreen(JsonElement command)
+    {
+        string type = command.GetProperty("type").GetString()!; var args = command.GetProperty("args"); var scene = _scene;
+        if (command.TryGetProperty("await", out var awaited) && awaited.GetBoolean()) throw new ArgumentException("A screen change uses its authored source-clock wait.");
+        bool bound = command.TryGetProperty("args_from", out var operands);
+        foreach (var property in args.EnumerateObject())
+        {
+            bool accepted = type switch
+            {
+                "screen.fade" => property.Name is "direction" or "ticks", "screen.background" => property.Name == "color",
+                "screen.color_effect" => property.Name is "color" or "opacity" or "ticks" or "blend" or "clock",
+                "screen.prompt" => property.Name is "text" or "visible", _ => false
+            };
+            if (!accepted) throw new ArgumentException("Unbound " + type + " argument: " + property.Name);
+        }
+        if (bound) foreach (var property in operands.EnumerateObject())
+            if (!(type == "screen.fade" && property.Name == "ticks" || type == "screen.color_effect" && property.Name is "ticks" or "opacity")) throw new ArgumentException("Unbound " + type + " operand: " + property.Name);
+        XenoPresentationAction apply;
+        if (type == "screen.prompt")
+        {
+            string text = args.TryGetProperty("text", out var authored) ? authored.GetString()! : "";
+            bool visible = !args.TryGetProperty("visible", out var flag) || flag.GetBoolean();
+            apply = (XenoWorld _, in PresentationReceipt _) => { scene.SetScreenPrompt(text, visible); return Error.Ok; };
+        }
+        else if (type == "screen.fade")
+        {
+            bool fadeIn = args.GetProperty("direction").GetString() switch { "in" => true, "out" => false, _ => throw new ArgumentException("Invalid fade direction.") };
+            Func<XenoWorld, long>? ticks = args.TryGetProperty("ticks", out var duration) ? IntegerLiteral(duration) : null;
+            if (bound && operands.TryGetProperty("ticks", out var path)) ticks = IntegerPath(path);
+            if (ticks == null) throw new ArgumentException("A screen fade needs a source duration.");
+            apply = (XenoWorld world, in PresentationReceipt _) => { scene.FadeScreen(fadeIn, checked((int)ticks(world))); return Error.Ok; };
+        }
+        else
+        {
+            var literal = args.GetProperty("color"); if (literal.GetArrayLength() != 3) throw new ArgumentException("A screen color needs three channels.");
+            var color = new Color(literal[0].GetSingle(), literal[1].GetSingle(), literal[2].GetSingle());
+            if (!float.IsFinite(color.R) || !float.IsFinite(color.G) || !float.IsFinite(color.B)) throw new ArgumentException("A screen color must be finite.");
+            if (type == "screen.background") apply = (XenoWorld _, in PresentationReceipt _) => scene.SetScreenBackground(color);
+            else
+            {
+                Func<XenoWorld, double> opacity = args.TryGetProperty("opacity", out var alpha) ? NumberLiteral(alpha) : static _ => 1;
+                Func<XenoWorld, long>? ticks = args.TryGetProperty("ticks", out var duration) ? IntegerLiteral(duration) : null;
+                if (bound && operands.TryGetProperty("opacity", out var path)) opacity = NumberPath(path);
+                if (bound && operands.TryGetProperty("ticks", out path)) ticks = IntegerPath(path);
+                if (ticks == null) throw new ArgumentException("A screen effect needs a source duration.");
+                string blendName = args.TryGetProperty("blend", out var blendSource) ? blendSource.GetString()! : "mix";
+                var blend = blendName switch { "mix" => CanvasItemMaterial.BlendModeEnum.Mix, "add" => CanvasItemMaterial.BlendModeEnum.Add, "subtract" => CanvasItemMaterial.BlendModeEnum.Sub, _ => throw new ArgumentException("Invalid screen blend mode.") };
+                bool actorClock = args.TryGetProperty("clock", out var clock) && clock.GetString() switch { "actors" => true, "presentation" => false, _ => throw new ArgumentException("Invalid screen effect clock.") };
+                apply = (XenoWorld world, in PresentationReceipt _) => scene.SetScreenColorEffect(new(color.R, color.G, color.B, (float)opacity(world)), checked((int)ticks(world)), blend, actorClock);
+            }
+        }
+        var prepared = new XenoPresentation(apply); return _ => prepared;
+    }
+}

@@ -21,16 +21,16 @@ public partial class TitleMenu : Control
     public override void _Draw()
     {
         if (_assets == null) return; var factor = Size / new Vector2(320, 224);
-        if (_assets.MenuTextures.GetValueOrDefault("cursor").AsGodotObject() is Texture2D cursor && RevealTicks >= 8) DrawTextureRect(cursor, new Rect2(Cursors[Selected] * factor, _assets.MenuSizes["cursor"].AsVector2() * factor), false);
+        if (_assets.MenuTextures.GetValueOrDefault("cursor") is Texture2D cursor && RevealTicks >= 8) DrawTextureRect(cursor, new Rect2(Cursors[Selected] * factor, _assets.MenuSizes["cursor"] * factor), false);
         for (int index = 0; index < Labels.Length; index++)
         {
             if (RevealTicks < 8 && (index == 3 || 2 - index >= 1 + RevealTicks / 2)) continue;
-            if (_assets.MenuTextures.GetValueOrDefault(index == Selected ? "orb_selected" : "orb").AsGodotObject() is Texture2D orb) DrawTextureRect(orb, new Rect2(Orbs[index] * factor, _assets.MenuSizes["orb"].AsVector2() * factor), false);
+            if (_assets.MenuTextures.GetValueOrDefault(index == Selected ? "orb_selected" : "orb") is Texture2D orb) DrawTextureRect(orb, new Rect2(Orbs[index] * factor, _assets.MenuSizes["orb"] * factor), false);
         }
         for (int index = 0; index < Labels.Length; index++)
         {
             if (RevealTicks < 8 && (index == 3 || 2 - index >= RevealTicks / 2)) continue;
-            if (_assets.MenuTextures.GetValueOrDefault(Labels[index]).AsGodotObject() is Texture2D label) DrawTextureRect(label, new Rect2(Positions[index] * factor, _assets.MenuSizes[Labels[index]].AsVector2() * factor), false);
+            if (_assets.MenuTextures.GetValueOrDefault(Labels[index]) is Texture2D label) DrawTextureRect(label, new Rect2(Positions[index] * factor, _assets.MenuSizes[Labels[index]] * factor), false);
         }
     }
 }

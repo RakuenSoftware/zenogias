@@ -9,6 +9,7 @@ config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 [autoload]
 DisplaySettings="*res://addons/wol_engine/runtime/display/DisplaySettings.cs"
 SceneManager="*res://addons/wol_engine/runtime/SceneManager.cs"
+InputBindings="*res://addons/wol_engine/runtime/controls/InputBindings.cs"
 XenogearsAssets="*res://runtime/XenogearsAssets.cs"
 TitleLoop="*res://runtime/TitleLoop.cs"
 
@@ -19,6 +20,7 @@ window/size/viewport_height=720
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/dpi/allow_hidpi=true
+window/hdr/request_hdr_output=true
 
 [rendering]
 driver/threads/thread_model=1
@@ -64,6 +66,15 @@ ui_right={
 field_jump={
 "deadzone": 0.5,
 "events": [Object(InputEventKey,"physical_keycode":88), Object(InputEventJoypadButton,"button_index":2)]
+}
+
+field_camera_left={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"physical_keycode":81), Object(InputEventJoypadButton,"button_index":9)]
+}
+field_camera_right={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"physical_keycode":69), Object(InputEventJoypadButton,"button_index":10)]
 }
 
 battle_medium={

@@ -76,6 +76,7 @@ public partial class XenogearsAudioInstallation : Node
                 using var output = new BinaryWriter(FileAccess.Open(destination, FileMode.Create));
                 output.Write(new byte[44]);
                 int? loopStart = null, loopEnd = null;
+                var selectedBanks=new bool[256];
                 int quietTicks = 0, frames = 0, maxTicks = checked(request.GetProperty("maximum_seconds").GetInt32() * 240);
                 bool finished = false;
                 for (int tick = 0; tick < maxTicks; tick++)
@@ -93,6 +94,15 @@ public partial class XenogearsAudioInstallation : Node
                     {
                         var bytes = state.AsSpan(track * 0x158);
                         if ((BinaryPrimitives.ReadUInt16LittleEndian(bytes) & 1) == 0) continue;
+                        int requestedBank=bytes[0x25];
+                        if(!selectedBanks[requestedBank])
+                        {
+                            uint address=BinaryPrimitives.ReadUInt32LittleEndian(bytes[0x2c..]);
+                            byte[] actual=sandbox.Call("read_memory",(long)address+0x20,2).AsByteArray();
+                            int loadedBank=BinaryPrimitives.ReadUInt16LittleEndian(actual);
+                            if(loadedBank!=requestedBank)throw new InvalidDataException($"Sound {request.GetProperty("sound_id").GetInt32()} requested sample bank {requestedBank}, but the driver fell back to bank {loadedBank}.");
+                            selectedBanks[requestedBank]=true;
+                        }
                         active = true;
                         if (BinaryPrimitives.ReadUInt32LittleEndian(bytes[24..]) != 0)
                             minLoop = Math.Min(minLoop, BinaryPrimitives.ReadInt16LittleEndian(bytes[32..]));
@@ -110,7 +120,8 @@ public partial class XenogearsAudioInstallation : Node
                 output.Write(Encoding.ASCII.GetBytes("RIFF")); output.Write(36 + frames * 4); output.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
                 output.Write(16); output.Write((short)1); output.Write((short)2); output.Write(44100); output.Write(44100 * 4); output.Write((short)4); output.Write((short)16);
                 output.Write(Encoding.ASCII.GetBytes("data")); output.Write(frames * 4);
-                results.Add(new { loop_start = loopEnd.HasValue ? loopStart : null, frames, sample_rate = 44100, source = new { executable_sha256 = catalog.FileDigests["SLUS_006.64"] } });
+                var usedBanks=new List<int>();for(int bank=0;bank<selectedBanks.Length;bank++)if(selectedBanks[bank])usedBanks.Add(bank);
+                results.Add(new { loop_start = loopEnd.HasValue ? loopStart : null, frames, sample_rate = 44100, source = new { executable_sha256 = catalog.FileDigests["SLUS_006.64"], sample_banks=usedBanks } });
             }
             FileAccess.WriteAllText(job.GetProperty("result").GetString()!, JsonSerializer.Serialize(results));
             GD.Print("XENO_SHARED_AUDIO_INSTALL_PASS assets=" + results.Count); GetTree().Quit();

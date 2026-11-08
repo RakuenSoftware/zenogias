@@ -54,3 +54,4 @@ build/
 # Managed compiler output
 /bin/
 /obj/
+/tests/domain/obj/

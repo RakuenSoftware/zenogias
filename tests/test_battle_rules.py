@@ -57,7 +57,7 @@ class BattleRulesTests(unittest.TestCase):
 
     def test_nonbasic_physical_records_are_rejected(self):
         base=bytearray(40);base[0x11]=20
-        for offset,value in ((10,1),(11,1),(0x10,128),(0x16,3),(0x1a,1),(0x1b,1),(0x22,1)):
+        for offset,value in ((10,1),(11,1),(0x10,8),(0x16,3),(0x1a,1),(0x1b,1),(0x22,1)):
             record=base.copy();record[offset]=value
             with self.subTest(offset=offset,value=value),self.assertRaises(ValueError):BattleRulesCompiler.physical(bytes(record),3,0,1)
         with self.assertRaises(ValueError):BattleRulesCompiler.physical(bytes(base[:39]),3,0,1)

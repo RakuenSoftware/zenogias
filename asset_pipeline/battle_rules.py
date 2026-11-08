@@ -8,6 +8,16 @@ import math
 
 
 class BattleRulesCompiler:
+    MENU_ROUTES={
+                1:((7,0x400),(2,0x10),(3,0),(4,0x20,10,0x100)),
+                2:((1,0x40,7,0x400),(8,0x10),(3,0),(4,0x20,10,0x100)),
+                3:((1,0x40,7,0x400),(2,0x10),(9,0x80),(4,0x20,10,0x100)),
+                4:((1,0x40,7,0x400),(2,0x10),(3,0),(10,0x100)),
+                7:((1,0x40),(8,0x10),(9,0x80,3,0),(10,0x100,4,0x20)),
+                8:((7,0x400,1,0x40),(2,0x10),(9,0x80,3,0),(10,0x100,4,0x20)),
+                9:((7,0x400,1,0x40),(8,0x10),(3,0),(10,0x100,4,0x20)),
+                10:((7,0x400,1,0x40),(8,0x10),(9,0x80,3,0),(4,0x20)),
+            }
     CAMERA_FIT_COMMAND=dict(type='camera.fit',args=dict(reference_distance=64,minimum_distance=16,radius=120,reference_size=[320,224],elevation=3*math.pi/32,response=.125,quantum=1/64,projection_quantum=1,visible_only=False),args_from=dict(actors=['battle','controls','camera_actors']))
     @classmethod
     def from_disc(cls,disc,field,battle,*,party=(),character_library=(),party_capacity=3):
@@ -94,7 +104,7 @@ class BattleRulesCompiler:
             if party:
                 # Retail 800c34b4 maps the previous basic chain and AP cost to
                 # the next one-based attack. Keep the table from this disc.
-                chain=struct.unpack_from('<24B',overlay,0x800c34b4-0x8006faf0)
+                chain=cls.basic_chain(disc)
                 program['initial_world']['battle'].update(phase='loading',remaining_ap=0,chain=0,attack_chain_table={str(cost):list(chain[cost-1::3]) for cost in (1,2,3)})
                 for slot in party_slots:
                     own=['battle'];actor=['battle_slots',str(slot)]
@@ -216,8 +226,8 @@ class BattleRulesCompiler:
             targeting=cls.target_priority(program['actions'],party_slots,targets)
             program['catalog']+=targeting['catalog'];program['initial_world']['battle'].update(targeting['initial_world']['battle']);program['actions'].update(targeting['actions'])
             navigation=cls.target_navigation();program['catalog']+=navigation['catalog'];program['initial_world']['battle'].update(navigation['initial_world']['battle'])
-            templates=[list(overlay[pointer-0x8006faf0:pointer-0x8006faf0+8]) for pointer in struct.unpack_from('<19I',overlay,0x800c20f0-0x8006faf0)]
-            loadouts={str(index):templates[index]+templates[16][:4]+templates[17][:4]+[255]*12 for index in range(16)}
+            mappings=cls.control_tables(disc)['loadouts']
+            loadouts={str(index):mapping for index,mapping in enumerate(mappings)}
             escape=cls.escape(program['actions'],party_slots)
             program['catalog']+=escape['catalog'];program['initial_world']['battle'].update(escape['initial_world']['battle']);program['actions'].update(escape['actions'])
             controls=cls.player_attack_input(program['actions'],party_slots,targets,loadouts)
@@ -402,16 +412,7 @@ class BattleRulesCompiler:
             # Source circle-menu routes: primary destination/mask, then the
             # optional alternate reached through the blocked-direction latch.
             # A zero command mask denotes the unconditional Defend position.
-            routes={
-                1:((7,0x400),(2,0x10),(3,0),(4,0x20,10,0x100)),
-                2:((1,0x40,7,0x400),(8,0x10),(3,0),(4,0x20,10,0x100)),
-                3:((1,0x40,7,0x400),(2,0x10),(9,0x80),(4,0x20,10,0x100)),
-                4:((1,0x40,7,0x400),(2,0x10),(3,0),(10,0x100)),
-                7:((1,0x40),(8,0x10),(9,0x80,3,0),(10,0x100,4,0x20)),
-                8:((7,0x400,1,0x40),(2,0x10),(9,0x80,3,0),(10,0x100,4,0x20)),
-                9:((7,0x400,1,0x40),(8,0x10),(3,0),(10,0x100,4,0x20)),
-                10:((7,0x400,1,0x40),(8,0x10),(9,0x80,3,0),(4,0x20)),
-            }
+            routes=BattleRulesCompiler.MENU_ROUTES
             for menu,directions in routes.items():
                 for direction,(button,higher) in enumerate(((0x2000,0),(0x4000,0x2000),(0x8000,0x6000),(0x1000,0xe000))):
                     route=directions[direction];destination,disabled=route[:2]
@@ -653,6 +654,23 @@ class BattleRulesCompiler:
         return dict(catalog=[flow],initial_world=dict(battle=dict(results=state)),actions={'battle.prepare_results':dict(when={'all':[dict(path=own+['requested'],value=False),dict(path=['battle','phase'],value='victory')]},effects=[dict(op='set',path=own+['requested'],value=True)])})
 
     @staticmethod
+    def result_tables(resource, character_library=(0,2)):
+        """Decode the original immutable growth, AP and unlock tables once."""
+        import struct
+        if len(resource)<0xbac+200*4:raise ValueError('Truncated Result progression table.')
+        offsets=dict(max_hp=0xb8,attack=0xbc,defence=0xbe,hit=0xc0,evade=0xc2,ether=0xc4,ether_defence=0xc6,max_ep=0xc8)
+        growth={str(character):{stat+'_'+band:struct.unpack_from('<'+('H' if stat=='max_hp' else 'B'),resource,character*0x110+offset+shift)[0] for stat,offset in offsets.items() for band,shift in (('below',0),('above',2 if stat=='max_hp' else 1))} for character in range(11)}
+        thresholds={str(level):struct.unpack_from('<I',resource,0xbac+level*4)[0] for level in range(200)}
+        ap={str(character):[resource[character*0x110+offset] for offset in (0xcc,0xcd,0xce)]+[50] for character in range(11)}
+        unlocks={}
+        for character in character_library:
+            if character not in (0,2):raise ValueError('This Result linker verifies Fei and Citan unlocks.')
+            base=character*0x110
+            unlocks[str(character)]=dict(primary=[[struct.unpack_from('<H',resource,base+candidate*14+i*2)[0] for i in range(7)] for candidate in range(13)],
+                levels=list(resource[base+0x100:base+0x10d]),secondary=list(resource[base+0xf0:base+0xfc]),derived_physical=list(resource[base+0xd0:base+0xd9]),derived_ether=list(resource[base+0xe0:base+0xed]))
+        return dict(growth_profiles=growth,thresholds=thresholds,ap_thresholds=ap,unlock_profiles=unlocks)
+
+    @staticmethod
     def result_levels(resource):
         """Translate Result 801e308c..801e3a18 growth into native mutations.
 
@@ -661,10 +679,8 @@ class BattleRulesCompiler:
         """
         import hashlib
         import struct
-        if len(resource)<0xbac+200*4:raise ValueError('Truncated Result progression table.')
-        offsets=dict(max_hp=0xb8,attack=0xbc,defence=0xbe,hit=0xc0,evade=0xc2,ether=0xc4,ether_defence=0xc6,max_ep=0xc8)
-        profiles={str(character):{stat+'_'+band:struct.unpack_from('<'+('H' if stat=='max_hp' else 'B'),resource,character*0x110+offset+shift)[0] for stat,offset in offsets.items() for band,shift in (('below',0),('above',2 if stat=='max_hp' else 1))} for character in range(11)}
-        thresholds={str(level):struct.unpack_from('<I',resource,0xbac+level*4)[0] for level in range(200)}
+        tables=BattleRulesCompiler.result_tables(resource)
+        profiles,thresholds=tables['growth_profiles'],tables['thresholds']
         own=['battle','results']
         state=dict(apply_levels_requested=False,levels_applied=False,growth_profiles=profiles,thresholds=thresholds)
         flow=dict(id='battle.result_levels',auto_start=True,journal_transitions=False,entry='resolve',when=dict(path=own+['apply_levels_requested'],value=True),
@@ -687,7 +703,7 @@ class BattleRulesCompiler:
     def result_ap_levels(resource):
         """Apply at most one AP-per-turn increase per Result (US 801e403c)."""
         own=['battle','results']
-        thresholds={str(character):[resource[character*0x110+offset] for offset in (0xcc,0xcd,0xce)]+[50] for character in range(11)}
+        thresholds=BattleRulesCompiler.result_tables(resource)['ap_thresholds']
         state=dict(advanced_deathblows=False,apply_ap_requested=False,ap_levels_applied=False,ap_thresholds=thresholds)
         flow=dict(id='battle.result_ap_levels',auto_start=True,journal_transitions=False,entry='resolve',when=dict(path=own+['apply_ap_requested'],value=True),
             nodes={'resolve':dict(transitions=[dict(automatic=True,effects=[dict(op='combat',path=own,command='xenogears.results.ap_levels',arguments={})],end='complete')])})
@@ -700,13 +716,8 @@ class BattleRulesCompiler:
         Requirements and derived mappings come from each original growth record.
         The secondary routine tests Physical Level +62, not Ether Level +63.
         """
-        import struct
-        own=['battle','results'];party_slots=tuple(party_slots);profiles={}
-        for character in character_library:
-            if character not in (0,2):raise ValueError('This Result linker verifies Fei and Citan unlocks.')
-            base=character*0x110
-            profiles[str(character)]=dict(primary=[[struct.unpack_from('<H',resource,base+candidate*14+i*2)[0] for i in range(7)] for candidate in range(13)],
-                levels=list(resource[base+0x100:base+0x10d]),secondary=list(resource[base+0xf0:base+0xfc]),derived_physical=list(resource[base+0xd0:base+0xd9]),derived_ether=list(resource[base+0xe0:base+0xed]))
+        own=['battle','results'];party_slots=tuple(party_slots)
+        profiles=BattleRulesCompiler.result_tables(resource,character_library)['unlock_profiles']
         state=dict(apply_unlocks_requested=False,unlocks_applied=False,unlocks={str(slot):dict(physical=0,ether=0) for slot in party_slots},unlock_profiles=profiles,unlock_party_slots=list(party_slots))
         flow=dict(id='battle.result_unlocks',auto_start=True,journal_transitions=False,entry='resolve',when=dict(path=own+['apply_unlocks_requested'],value=True),
             nodes={'resolve':dict(transitions=[dict(automatic=True,effects=[dict(op='combat',path=own,command='xenogears.results.unlocks',arguments={})],end='complete')])})
@@ -1320,6 +1331,49 @@ class BattleRulesCompiler:
             source=dict(handler=0x80098d2c,record_sha256=hashlib.sha256(record).hexdigest(),flags=flags))
 
     @staticmethod
+    def control_tables(disc):
+        """Original command mappings and the retail circle-menu directional routes."""
+        import hashlib
+        import struct
+        from .xenogears_disc import unpack
+        overlay=unpack(disc.file(disc.dirs[1]+14));base=0x8006faf0
+        if hashlib.sha256(overlay).hexdigest()!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':raise ValueError('Unverified retail menu controls.')
+        templates=[list(overlay[pointer-base:pointer-base+8]) for pointer in struct.unpack_from('<19I',overlay,0x800c20f0-base)]
+        return dict(loadouts=[templates[index]+templates[16][:4]+templates[17][:4]+[255]*12 for index in range(16)],routes={str(menu):list(directions) for menu,directions in BattleRulesCompiler.MENU_ROUTES.items()})
+
+    @staticmethod
+    def basic_chain(disc):
+        """Original 8-by-3 basic-attack chain, retained as numeric install data."""
+        import hashlib
+        from .xenogears_disc import unpack
+        overlay=unpack(disc.file(disc.dirs[1]+14))
+        if hashlib.sha256(overlay).hexdigest()!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':
+            raise ValueError('Unverified retail basic-attack chain table.')
+        return list(overlay[0x800c34b4-0x8006faf0:0x800c34b4-0x8006faf0+24])
+
+    @staticmethod
+    def attack_record(attack):
+        """Decode one source calculation record for the native WOL command executor."""
+        import struct
+        if len(attack)!=40:
+            raise ValueError('Invalid original attack record length.')
+        flags=struct.unpack_from('<H',attack,10)[0]
+        if flags&0x100:
+            raise ValueError('Unverified post-attack result handler.')
+        if attack[0x16]==0:
+            if flags&~0xc00 or attack[0x10]&~0xe0 or attack[0x1a] not in (0,2) or any(attack[i] for i in (0x1b,0x22)):
+                raise ValueError('Physical record requires another weapon, element or damage handler.')
+            return dict(operation='physical',power=attack[0x11],hit_modifier=struct.unpack_from('<b',attack,0x15)[0],
+                        **(dict(attack_flags=flags) if flags else {}),**(dict(power_components=attack[0x10]) if attack[0x10] else {}),
+                        **(dict(power_mode=attack[0x1a]) if attack[0x1a] else {}))
+        if attack[0x16]==3:
+            chance_mode,mode=attack[0x18],attack[0x1a]
+            if chance_mode not in (0,1) or mode not in (0,1,2,3,5):
+                raise ValueError('Unverified drain accuracy/stat selector.')
+            return dict(operation='drain',power=attack[0x11],accuracy=attack[0x1c],accuracy_mode=chance_mode,stat_selector=mode)
+        raise ValueError(f'Unconverted attack result kind {attack[0x16]}.')
+
+    @staticmethod
     def drain(attack,attacker,target,attack_id):
         """Compile the retail US result-kind3 handler (80095d4c..80096014).
 
@@ -1330,9 +1384,8 @@ class BattleRulesCompiler:
         """
         if len(attack)!=40 or attack[0x16]!=3 or not 0<=attacker<11 or not 0<=target<11:
             raise ValueError('Invalid drain record or battle slot.')
-        chance_mode,mode=attack[0x18],attack[0x1a]
-        if chance_mode not in (0,1) or mode not in (0,1,2,3,5):
-            raise ValueError('Unverified drain accuracy/stat selector.')
+        decoded=BattleRulesCompiler.attack_record(attack)
+        chance_mode,mode=decoded['accuracy_mode'],decoded['stat_selector']
         own=['battle']
         return dict(id=f'battle.rules.drain.{attacker}.{target}.{attack_id}',auto_start=True,repeatable=True,journal_transitions=False,entry='resolve',
                     when={'all':[dict(path=own+['attack_request'],op='gt',value_path=own+['attack_completed']),dict(path=own+['attack_actor'],value=attacker),dict(path=own+['attack_target'],value=target),dict(path=own+['attack_id'],value=attack_id)]},
@@ -1353,13 +1406,11 @@ class BattleRulesCompiler:
         import struct
         if len(attack)!=40 or attack[0x16]!=0 or not 0<=attacker<11 or not 0<=target<11:
             raise ValueError('Invalid physical record or battle slot.')
-        flags=struct.unpack_from('<H',attack,10)[0]
-        if flags&~0x800 or any(attack[i] for i in (0x10,0x1a,0x1b,0x22)):
-            raise ValueError('Physical record requires another weapon, element or damage handler.')
+        BattleRulesCompiler.attack_record(attack)
         own=['battle']
         return dict(id=f'battle.rules.physical.{attacker}.{target}.{attack_id}',auto_start=True,repeatable=True,journal_transitions=False,entry='resolve',
-                    when={'all':[dict(path=own+['attack_request'],op='gt',value_path=own+['attack_completed']),dict(path=own+['attack_actor'],value=attacker),dict(path=own+['attack_target'],value=target),dict(path=own+['attack_id'],value=attack_id),dict(path=['battle_slots',str(attacker),'mounted'],value=False),dict(path=['battle_slots',str(target),'mounted'],value=False),dict(path=['battle_slots',str(attacker),'command_loadout'],op='ne',value=4),dict(path=['battle_slots',str(attacker),'command_loadout'],op='ne',value=7)]},
-                    context_path=own,bindings=dict(actor=['battle_slots',str(attacker)],target=['battle_slots',str(target)],target_damage=own+['damage',str(target)]),parameters=dict(actor=attacker,target=target,power=attack[0x11],hit_modifier=struct.unpack_from('<b',attack,0x15)[0],party=attacker<3),
+                    when={'all':[dict(path=own+['attack_request'],op='gt',value_path=own+['attack_completed']),dict(path=own+['attack_actor'],value=attacker),dict(path=own+['attack_target'],value=target),dict(path=own+['attack_id'],value=attack_id),dict(path=['battle_slots',str(attacker),'command_loadout'],op='ne',value=4),dict(path=['battle_slots',str(attacker),'command_loadout'],op='ne',value=7)]},
+                    context_path=own,bindings=dict(actor=['battle_slots',str(attacker)],target=['battle_slots',str(target)],target_damage=own+['damage',str(target)]),parameters=dict(actor=attacker,target=target,power=attack[0x11],hit_modifier=struct.unpack_from('<b',attack,0x15)[0],party=attacker<3,attack_flags=struct.unpack_from('<H',attack,10)[0],power_components=attack[0x10],power_mode=attack[0x1a]),
                     on_end=[dict(op='copy',path=own+['attack_completed'],value_path=own+['attack_request']),dict(op='add',path=own+['damage_request'],value=1)],
                     nodes={'resolve':dict(transitions=[dict(automatic=True,effects=[dict(op='combat',path=own,command='xenogears.physical',arguments_path=['_event_context','parameters'])],end='complete')])},
                     source=dict(handler=0x80094ee4,result_kind=0,stage='calculation',on_foot=True,unsupported_command_loadouts=[4,7]))

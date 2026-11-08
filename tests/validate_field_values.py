@@ -101,10 +101,21 @@ def main():
         code=bytes([0x8e])+struct.pack('<IH',amount,11)+bytes.fromhex('87098000 87088000')
         compiled=FieldEventCompiler(bytes(header)+code,field=5).compile()
         cases.append(dict(name=f'gold_compare_{gold}_{amount}',catalog=[compiled['flow']],world=dict(gold=gold,vars=compiled['variables'],entities={'0':dict(initialized=False)},initialized_count=0),expected=[dict(path=['vars','0'],value=9 if gold>=amount else 8)]))
+    # Deliberate import fixtures, completed before any live scene is constructed.
+    for case in cases:
+        state=case['world'];state.setdefault('character_stats',{})
+        for character in range(11):
+            record=state['character_stats'].setdefault(str(character),{})
+            for key,value in dict(hp=1,max_hp=1,ep=0,max_ep=0).items():record.setdefault(key,value)
+        state.setdefault('available_party',[0]);state.setdefault('assigned_gears',{});state.setdefault('mounted',{});state.setdefault('party',[0]);state.setdefault('gold',0);state.setdefault('random_seed',0);state.setdefault('vars',{})
+        state['inventory']={**{str(item):0 for item in range(512)},**state.get('inventory',{})};state.setdefault('inventory_slots',{str(category):[-1]*capacity for category,_,_,capacity in XenogearsDisc.INVENTORY_BANKS})
+        for actor in state['entities'].values():
+            for key,value in dict(enabled=True,update_tick=0,flags0=0,flags4=0,destination=dict(x=0,z=0),dialogue_style=dict(x=0,y=0,width=0,height=0,flags=0)).items():actor.setdefault(key,value)
+        case.update(source=dict(variable_signed={name:True for name in state['vars']}),interactions={})
     with tempfile.TemporaryDirectory(prefix='xeno-field-values-') as temporary:
         fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(cases))
-        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(Path(__file__).resolve().parents[1]),'res://tests/validate_field_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=30)
-        assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
+        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(Path(__file__).resolve().parents[1]),'res://tests/native_field_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=30)
+        assert result.returncode==0 and 'XENO_NATIVE_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
         print(result.stdout.strip())
 
 

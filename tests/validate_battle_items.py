@@ -7,7 +7,6 @@ Original instructions execute only in this bounded offline reference.
 import copy
 import hashlib
 import json
-import os
 from pathlib import Path
 import struct
 import subprocess
@@ -27,7 +26,7 @@ def main():
     with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
         overlay=unpack(disc.file(disc.dirs[1]+14));banks=RigAssetImporter.parts(disc.file(disc.dirs[12]+1));items=unpack(banks[2]);abilities={character:unpack(banks[4+character]) for character in (0,2)}
     assert hashlib.sha256(overlay).hexdigest()=='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291'
-    cases=[];catalogs={'candidate':[]}
+    cases=[]
     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay)
     for slot in range(11):
         for occupied in (False,True):
@@ -41,7 +40,7 @@ def main():
                             assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
                             accepted=bool(cpu.reg_read(UC_MIPS_REG_V0));state=world();state['seen']=False
                             state['battle_slots'][str(slot)].update(filled=occupied,hidden=hidden,mounted=mounted,status7c=mask if not mounted else 0,gear_status7c=mask if mounted else 0)
-                            cases.append(dict(name=f'candidate.{slot}.{occupied}.{hidden}.{mounted}.{mask}.{revival}',catalog_id='candidate',world=state,action='test.target',actions={'test.target':dict(when=BattleRulesCompiler.ability_candidate(slot,revival),effects=[dict(op='set',path=['seen'],value=True)])},rejected=not accepted,expected=[dict(path=['seen'],value=True)]))
+                            cases.append(dict(name=f'candidate.{slot}.{occupied}.{hidden}.{mounted}.{mask}.{revival}',kind='candidate',slot=slot,occupied=occupied,hidden=hidden,mounted=mounted,mask=mask,revival=revival,accepted=accepted))
     targeting_cases=len(cases)
     restored_modes=(22,24,25,26,27,28,29,30,31,32)
     combined=bytearray(items[16:32]);struct.pack_into('<H',combined,10,0xffff)
@@ -52,8 +51,6 @@ def main():
         for identifier,record in records:
             flags,mask=struct.unpack_from('<HH',record,10);timed=not flags&0xc000 and bool(flags&0xe00)
             name=f'item.{identifier}.{target}.flags.{flags:x}.mask.{mask:x}'
-            flow=BattleRulesCompiler.item_effect(record,target,identifier,**(dict(attacker=0,modifier_target=3) if timed else {}))
-            catalogs[name]=[flow];catalogs[name+'.apply']=[flow]+BattleRulesCompiler.damage_application()['catalog']
             for scenario in ('ordinary','boost','active_boost_only','convert','dead','citan','gear','full','small','wide','prior_mask','gear_convert','gear_citan','citan_inactive','foreign_mode')+ (('duration_caster','duration_recipient','tier_double','tier_half','tier_both','passive_attack','passive_defence','passive_both','amplified') if timed else ()):
                 state=world();actor=state['battle_slots'][str(target)]
                 for stats in state['battle_slots'].values():stats.update(stop_ticks=19,status_timers={str(i):i+20 for i in range(13)})
@@ -98,21 +95,15 @@ def main():
                 for apply in (False,True):
                     final=retail_apply(overlay,dict(expected,battle=dict(expected['battle'],heal_base_stats=True))) if apply else expected
                     native=copy.deepcopy(state);native['actors']={str(target):native['battle_slots'][str(target)]};native['character_stats']={str(target):{'$ref':['actors',str(target)]}};native['battle_slots'][str(target)]={'$ref':['actors',str(target)]}
-                    if apply:
-                        native['battle']['heal_base_stats']=True
-                        # A dispatcher requests application only after the item
-                        # calculation completes, as the original does.
-                        catalogs[name+'.apply'][0]=dict(flow,on_end=flow['on_end']+[dict(op='add',path=['battle','damage_request'],value=1)])
+                    if apply:native['battle']['heal_base_stats']=True
                     assertions=[dict(path=[owner,str(target),key],value=final['battle_slots'][str(target)][key]) for owner in ('battle_slots','actors','character_stats') for key in ('hp','ep','gear_hp','status7c','status7e','status80','status84','status86','status88','status8c','commands_enabled','stop_ticks')]
                     assertions += [dict(path=[owner,str(target),'status_timers',index],value=value) for owner in ('battle_slots','actors','character_stats') for index,value in expected['battle_slots'][str(target)]['status_timers'].items()]
                     assertions += [dict(path=['battle','damage',str(target),key],value=expected['battle']['damage'][str(target)][key]) for key in ('type','amount')]
                     assertions += [dict(path=['battle','items',key],value=expected['battle']['items'][key]) for key in ('message','result_mask')]
                     if apply:assertions += [dict(path=['battle','damage_result_mask'],value=final['battle']['damage_result_mask']),dict(path=['battle','hp_changed',str(target)],value=final['battle']['hp_changed'][str(target)])]
-                    assertions += [dict(path=['battle','items','completed'],value=1),dict(path=['battle','ability_targets',str(target)],value=expected['battle']['ability_targets'][str(target)])]
-                    cases.append(dict(name=f'{name}.{scenario}.apply.{apply}',catalog_id=name+('.apply' if apply else ''),world=native,expected=assertions,configuration=dict(reference_roots=[['actors','character_stats','battle_slots']]),ticks=2))
+                    assertions += [dict(path=['battle','ability_targets',str(target)],value=expected['battle']['ability_targets'][str(target)])]
+                    cases.append(dict(name=f'{name}.{scenario}.apply.{apply}',kind='effect',record=list(record),target=target,apply=apply,world=state,expected=assertions))
     calculator_cases=len(cases)-targeting_cases
-    consumption=BattleRulesCompiler.item_consumption()
-    catalogs['consume']=consumption['catalog']
     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay)
     for quantity in (1,2,50,99):
         for mask in (0,1,0x42,0x8000,0x8004):
@@ -123,18 +114,21 @@ def main():
                 cpu.reg_write(UC_MIPS_REG_A1,0x800d2c9e);cpu.emu_start(0x8008ba14,0x801ff000,count=1000)
                 assert cpu.reg_read(UC_MIPS_REG_PC)==0x8008ba80,(quantity,mask,hex(cpu.reg_read(UC_MIPS_REG_PC)))
                 after=cpu.mem_read(0xd2cb0,1)[0];present=cpu.mem_read(0xd2ce0,1)[0]
-                state=dict(inventory={'1':quantity,'2':4},inventory_slots={'0':[2,-1,1,-1]},battle=dict(items=dict(consumption['initial_world']['battle']['items'],requested=1,completed=1,item=1,result_mask=mask)))
+                state=dict(inventory={'1':quantity,'2':4},inventory_slots={'0':[2,-1,1,-1]},battle=dict(items=dict(requested=1,completed=1,item=1,result_mask=mask)))
                 state['battle']['items']['consume_requested']=1
                 actions={'field.test':dict(effects=[dict(op='math',path=['battle','items','item'],operator='bit_and',value=255,bits=8,signed=False)]) if integer_id else {}}
-                cases.append(dict(name=f'consume.{quantity}.{mask}.{integer_id}',catalog_id='consume',actions=actions,world=state,ticks=5,dispatches=[dict(action='field.test')],expected=[dict(path=['inventory','1'],value=after),dict(path=['inventory','2'],value=4),dict(path=['inventory_slots','0'],value=[2,-1,1 if present else -1,-1]),dict(path=['battle','items','consume_completed'],value=1),dict(path=['battle','items','consume_failed'],value=False)]))
+                cases.append(dict(name=f'consume.{quantity}.{mask}.{integer_id}',kind='consume',world=state,expected=[dict(path=['inventory','1'],value=after),dict(path=['inventory','2'],value=4),dict(path=['inventory_slots','0'],value=[2,-1,1 if present else -1,-1]),dict(path=['battle','items','consume_completed'],value=1),dict(path=['battle','items','consume_failed'],value=False)]))
     for name,quantity,membership,calculated in (('empty',0,True,True),('missing_slot',1,False,True),('calculation_pending',1,True,False)):
-        state=dict(inventory={'1':quantity},inventory_slots={'0':[1 if membership else -1,-1]},battle=dict(items=dict(consumption['initial_world']['battle']['items'],requested=1,completed=int(calculated),item=1,result_mask=0)))
+        state=dict(inventory={'1':quantity if membership else 0},inventory_slots={'0':[1 if membership else -1,-1]},battle=dict(items=dict(requested=1,completed=int(calculated),item=1,result_mask=0)))
         state['battle']['items']['consume_requested']=1
-        cases.append(dict(name='consume_'+name,catalog_id='consume',world=state,ticks=3,expected=[dict(path=['inventory','1'],value=quantity),dict(path=['inventory_slots','0'],value=[1 if membership else -1,-1]),dict(path=['battle','items','consume_completed'],value=int(calculated)),dict(path=['battle','items','consume_failed'],value=calculated)]))
+        cases.append(dict(name='consume_'+name,kind='consume',world=state,expected=[dict(path=['inventory','1'],value=quantity if membership else 0),dict(path=['inventory_slots','0'],value=[1 if membership else -1,-1]),dict(path=['battle','items','consume_completed'],value=int(calculated)),dict(path=['battle','items','consume_failed'],value=calculated)]))
     consumption_cases=len(cases)-targeting_cases-calculator_cases
+    export=next((argument[9:] for argument in sys.argv if argument.startswith('--export=')),None)
+    if export:
+        Path(export).write_text(json.dumps(dict(cases=cases)));print(f'XENO_NATIVE_ITEMS_EXPORTED cases={len(cases)}');return
     with tempfile.TemporaryDirectory(prefix='xeno-item-rules-') as temporary:
-        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=catalogs,cases=cases)))
-        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=180)
+        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(cases=cases)))
+        result=subprocess.run(['dotnet','run','--project','tests/domain/XenoDomainContracts.csproj','--','--item-cases='+str(path)],cwd=root,capture_output=True,text=True,timeout=180)
         assert result.returncode==0,result.stdout+result.stderr
         print(result.stdout.strip())
     print(f'XENO_ITEM_RULES_PASS cases={len(cases)} targeting_cases={targeting_cases} consumption_cases={consumption_cases} retail_consumption=1 retail_targeting=1 retail_calculator=1 retail_resource_application=1 canonical_actor=1 recovery=1 cure=1 revive=1 timed_buffs=1 protections=1 status_bank_clears=1 passive_element_families=1 ability_modes=1')

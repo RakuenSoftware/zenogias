@@ -1,0 +1,72 @@
+using System;
+using Wol.Engine.Combat;
+
+namespace Xeno.Combat;
+
+public sealed partial class BattleEncounter
+{
+    /// <summary>One original 60 Hz battle tick. Readiness advances once; action playback waits on its exact renderer receipt.</summary>
+    public CommandResult AdvanceTick()
+    {
+        if (!ReferenceEquals(World.Battle,State)) return new(false,"The encounter has retired.");
+        State.Displays.AdvanceTick();State.Items.AdvanceTick();
+        bool clockAdvanced=false;
+        for (int transitions=0;transitions<32;transitions++)
+        {
+            var result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.AdvanceTurn));if (!result.Succeeded) return result;
+            var cycle=State.Cycle;var queue=State.Queue;var timing=State.Timing;
+            switch (cycle.Stage)
+            {
+                case TurnStage.Initialized:
+                    result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.InitializeReadiness));break;
+                case TurnStage.Time:
+                    if (clockAdvanced) return CommandResult.Success;
+                    clockAdvanced=true;timing.Requested=checked(timing.Requested+1);
+                    result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.TickReadiness));break;
+                case TurnStage.Selected:
+                    result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.SelectReady));break;
+                case TurnStage.Status:
+                    result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.ExpireStatus,Target:State.StatusExpiration.Target));break;
+                case TurnStage.Reloaded:
+                    result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.ReloadReadiness,Target:timing.ReloadTarget));break;
+                case TurnStage.Active:
+                case TurnStage.PostWait:
+                    if (cycle.Stage==TurnStage.Active && cycle.Slot<3 && State.Controls.TurnSeen!=cycle.Requested)
+                    {
+                        result=InitializePlayerControls();if (!result.Succeeded) return result;
+                    }
+                    if (queue.Requested==queue.Completed) return CommandResult.Success;
+                    if (queue.Running!=queue.Requested)
+                    {
+                        var actor=queue.ExpectedActor;
+                        if (actor==null || !ReferenceEquals(State[actor.Slot],actor)) return new(false,"The action has no current encounter owner.");
+                        if (actor.Slot>=3)
+                        {
+                            result=Decide(actor.Slot,queue.ExpectedProgram);if (!result.Succeeded) return result;
+                        }
+                        result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.BeginSequence,actor));if (!result.Succeeded) return result;
+                        result=Calculate(actor.Slot);if (!result.Succeeded) return result;
+                        bool continues=queue.ExpectedProgram==BattleProgram.PlayerAttack && State.RemainingAp>0 && actor.Hp>0 && (uint)State.SelectedTarget<11 && State[State.SelectedTarget].Hp>0;
+                        if (queue.ExpectedProgram!=BattleProgram.PlayerApproach && queue.ExpectedProgram!=BattleProgram.PlayerReturn && !continues)
+                            queue.Playback.AppendPrepared(new BattleAction(BattleActionKind.Return) { Home=actor.Home });
+                    }
+                    if (queue.Playback.AwaitingPlayback) return CommandResult.Success;
+                    result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.AdvanceSequence));if (!result.Succeeded) return result;
+                    if (queue.Playback.Phase==SequencePhase.Playing) return CommandResult.Success;
+                    result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.FinishSequence));
+                    // Player AP choices own the remaining turn. Completing an animation does not end it.
+                    if (cycle.Stage==TurnStage.Active && cycle.Slot<3)
+                    {
+                        if (queue.Program is BattleProgram.PlayerReturn or BattleProgram.PlayerItem || queue.Program==BattleProgram.PlayerAttack && (State.RemainingAp<=0 || State[cycle.Slot].Hp<=0 || (uint)State.SelectedTarget>=11 || State[State.SelectedTarget].Hp<=0)) cycle.Completed=cycle.Requested;
+                        return result;
+                    }
+                    break;
+                case TurnStage.Finished:return CommandResult.Success;
+                default:return new(false,"No native handler owns this turn boundary.");
+            }
+            if (!result.Succeeded) return result;
+        }
+        return new(false,"Native combat exceeded its turn-boundary progression budget.");
+    }
+    public bool CompletePlayback(long receipt)=>ReferenceEquals(World.Battle,State) && State.Queue.Playback.Acknowledge(receipt);
+}

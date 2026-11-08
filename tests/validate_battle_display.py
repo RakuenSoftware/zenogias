@@ -6,6 +6,7 @@ hold, miss and fade handlers execute from the user's build. Rendering and the
 separate total-damage display are outside that CPU boundary.
 """
 import copy
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -17,7 +18,6 @@ import tempfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.battle_assets import BattleAssetImporter
-from asset_pipeline.battle_rules import BattleRulesCompiler
 from asset_pipeline.rig_assets import RigAssetImporter
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 
@@ -28,8 +28,9 @@ def main():
     root=Path(__file__).resolve().parents[1]
     executable=Path(next(arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--executable='))).read_bytes()
     assert hashlib.sha256(executable).hexdigest()=='dc0b2dd786203d4cce5927c5a3fc85a18f39a3f7406078860076ebb0bbae7119'
-    with tempfile.TemporaryDirectory(prefix='xeno-battle-display-') as temporary:
-        folder=Path(temporary)
+    native_output=next((argument[12:] for argument in sys.argv if argument.startswith('--native-ui=')),None)
+    with (nullcontext(native_output) if native_output else tempfile.TemporaryDirectory(prefix='xeno-battle-display-')) as temporary:
+        folder=Path(temporary);folder.mkdir(parents=True,exist_ok=True)
         with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
             overlay=unpack(disc.file(disc.dirs[1]+14));font=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[0])
             importer=BattleAssetImporter(disc,15,0);document=importer.export(folder);assets=importer.install_interface(folder,include_names=True)
@@ -38,7 +39,6 @@ def main():
             name_database=unpack(disc.file(disc.dirs[1]+5))
             item_descriptions=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[15])
             item_records=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[2])
-            item_program=BattleRulesCompiler.from_disc(disc,15,0,party=(0,));item_input=item_program['actions']['input.buttons']
             label_font=unpack(disc.file(disc.dirs[1]+4))
             name_source=disc.file(disc.dirs[13]+importer.configuration[0]*2)
             name_bundle=name_source[struct.unpack_from('<H',name_source,0x30)[0]:]
@@ -252,7 +252,7 @@ def main():
         actor_positions={str(item['id']):item['position'] for item in document['characters']};origin=actor_positions['3']
         document_path=folder/'arena.json';document_path.write_text(json.dumps(document));assets['battle.15.0']=dict(file=document_path.name)
         assets_path=folder/'assets.json';assets_path.write_text(json.dumps(assets))
-        package=BattleRulesCompiler.damage_displays();cases=[]
+        cases=[]
         for kind,mirrored in ((kind,mirrored) for kind in range(12) for mirrored in (False,True)):
             amount=(0,1,9,10,123,65534)[kind%6]
             cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
@@ -286,11 +286,9 @@ def main():
                 red,green,blue,code=cpu.mem_read(0x120080,4);position=struct.unpack('<3i',cpu.mem_read(0x120048,12))
                 samples.append(dict(color=[red,green,blue],opacity=.5 if code&2 else 1,position=[position[0]/(65536*64),-position[1]/(65536*64),position[2]/(65536*64)],visible=alive[0]))
                 if not alive[0]:break
-            world=copy.deepcopy(package['initial_world']);world['vars']={'0':0};world['gear_positions']={};world['battle'].update(attack_actor=0,damage={str(i):dict(type=kind if i==3 else -1,amount=amount if i==3 else 0) for i in range(11)})
-            world['battle_slots']={str(i):dict(filled=str(i) in actor_positions,source_mirror=mirrored if i==3 else False) for i in range(12)}
-            cases.append(dict(name=f'{kind}.{int(mirrored)}',world=world,samples=samples,rectangles=list(reversed(rectangles))))
+            cases.append(dict(name=f'{kind}.{int(mirrored)}',kind=kind,amount=amount,mirrored=mirrored,origin=origin,samples=samples,rectangles=list(reversed(rectangles))))
         repeated=copy.deepcopy(cases[0]);second=next(test for test in cases if test['name']=='5.0')
-        repeated.update(name='replacement',restart=dict(tick=5,type=5,amount=second['world']['battle']['damage']['3']['amount']),requests=2)
+        repeated.update(name='replacement',restart=dict(tick=5,type=5,amount=second['amount']),requests=2)
         repeated['samples']=copy.deepcopy(repeated['samples'][:5]+second['samples'])
         for sample in repeated['samples'][5:]:sample['rectangles']=second['rectangles']
         cases.append(repeated)
@@ -310,20 +308,11 @@ def main():
                 emitted.append(pointers[machine.reg_read(UC_MIPS_REG_A0)]);machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
             cpu.hook_add(UC_HOOK_CODE,emission,begin=0x800bd3ac,end=0x800bd3ac)
             cpu.mem_write(0xc360c,struct.pack('<I',1));cpu.mem_write(0xc3e1c,struct.pack('<I',0x80110000+attacker*256))
-            world=copy.deepcopy(package['initial_world']);world['battle'].update(attack_actor=attacker,damage={});world['battle']['display']['requested']=1;world['battle_slots']={}
             for slot in range(11):
                 kind,amount,filled=entries.get(slot,(-1,0,False));cpu.mem_write(0xc4000+slot,bytes([kind&255]));cpu.mem_write(0xc3fe8+2*slot,struct.pack('<H',amount));cpu.mem_write(0xccb3c+4*slot,struct.pack('<I',0x80110000+slot*256 if filled else 0))
-                world['battle']['damage'][str(slot)]=dict(type=kind,amount=amount);world['battle_slots'][str(slot)]=dict(filled=filled,source_mirror=False)
             for register,value in ((UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):cpu.reg_write(register,value)
             cpu.emu_start(0x800bd2e4,0x801ff000,count=20000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
-            expected=[dict(path=['battle','display','completed'],value=1)]
-            for slot in range(11):
-                expected.extend([dict(path=['battle','damage',str(slot),'amount'],value=struct.unpack('<H',cpu.mem_read(0xc3fe8+2*slot,2))[0]),dict(path=['battle','display','slots',str(slot),'requested'],value=int(slot in emitted))])
-            gate_cases.append(dict(name=name,catalog=package['catalog'],world=world,expected=expected,configuration=dict(transition_budget=4096)))
-        gate_path=folder/'gate-cases.json';gate_path.write_text(json.dumps(gate_cases))
-        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(gate_path)],capture_output=True,text=True,timeout=60)
-        assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
-        print('XENO_RETAIL_DAMAGE_DISPLAY_DISPATCH_PASS cases=9 source_consumption=1 missing_sprites=1 special_hit_order=1')
+            gate_cases.append(dict(name=name,attacker=attacker,packets=[dict(kind=entries.get(slot,(-1,0,False))[0],amount=entries.get(slot,(-1,0,False))[1],filled=entries.get(slot,(-1,0,False))[2],consumed=struct.unpack('<H',cpu.mem_read(0xc3fe8+2*slot,2))[0]) for slot in range(11)],emitted=emitted))
         item_cases=[];order=list(range(1,48))+[0];quantities={str(item):item*17%99+1 for item in range(1,48)}
         for scroll in (0,8,16):
             for cursor in range(16):
@@ -344,23 +333,10 @@ def main():
                     if description in interface['names']:labels.append(dict(name=description,position=[48,66]))
                     labels.extend(item_headers[item])
                 item_cases.append(dict(args=dict(key='test.items',order=order,quantities=quantities,cursor=cursor,scroll=scroll,pointer=cursor%5),labels=[dict(position=label['position'],**interface['names'][label['name']]) for label in labels]))
-        from tests.validate_battle_rules import world as combat_world
-        item_flow=BattleRulesCompiler.item_selection(item_records,(0,));item_world=copy.deepcopy(item_flow['initial_world'])
-        item_flow['catalog'].append(next(flow for flow in item_program['catalog'] if flow['id']=='battle.player_attack_input'))
-        navigation=BattleRulesCompiler.target_navigation();item_flow['catalog']+=navigation['catalog'];item_world['battle'].update(navigation['initial_world']['battle'])
-        item_world['battle']['items'].update(BattleRulesCompiler.item_inventory()['initial_world']['battle']['items'])
-        item_world['battle']['items']['inventory'].update(requested=1,completed=1,order=order,count=47)
-        item_world['battle']['items']['menu']['enabled']=True
-        item_world['battle'].update(phase='player',active_slot=0,controls=copy.deepcopy(item_program['initial_world']['battle']['controls']),cycle=copy.deepcopy(item_program['initial_world']['battle']['cycle']))
-        item_world['battle']['controls'].update(enabled=True,menu_enabled=True,ready=True,menu=4)
-        item_world.update(input=dict(buttons=0,pressed=0,serial=0),inventory=quantities,battle_slots=combat_world()['battle_slots'])
-        item_world['battle_slots']['0']['current_target']=3
-        item_flow['actions'].update({'input.buttons':item_input,'battle.tick':dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])])})
-        item_steps=[dict(action='input.buttons',facts=dict(buttons=0x20),stage='list')]
-        item_steps += [dict(action='battle.tick',facts=dict(actor_tick=tick),stage='list') for tick in (0,1,2,2,17)]
-        item_steps += [dict(action='input.buttons',facts=dict(buttons=button),stage='list') for _ in range(9) for button in (0,0x4000)]
-        item_steps += [dict(action='input.buttons',facts=dict(buttons=0),stage='list'),dict(action='input.buttons',facts=dict(buttons=0x20),stage='targeting'),dict(action='battle.tick',facts=dict(actor_tick=100),stage='targeting'),dict(action='input.buttons',facts=dict(buttons=0),stage='targeting'),dict(action='input.buttons',facts=dict(buttons=0x40),stage='list'),dict(action='input.buttons',facts=dict(buttons=0),stage='list'),dict(action='input.buttons',facts=dict(buttons=0x40),stage='idle')]
-        fixture=folder/'program.json';fixture.write_text(json.dumps(dict(catalog=package['catalog'],cases=cases,menu_cases=menu_cases,assets=str(assets_path),projection=projection[0],name_cases=name_cases,result_cases=result_cases,item_cases=item_cases,target_marker=marker,marker_scales=marker_scales,item_flow=dict(catalog=item_flow['catalog'],actions=item_flow['actions'],world=item_world,steps=item_steps))))
+        fixture=folder/'native-ui.json';fixture.write_text(json.dumps(dict(menu_cases=menu_cases,assets=str(assets_path),projection=projection[0],name_cases=name_cases,result_cases=result_cases,item_cases=item_cases,cases=cases,gate_cases=gate_cases)))
+        if native_output:
+            print('XENO_NATIVE_BATTLE_UI_EXPORTED',fixture)
+            return
         command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
         if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
         command+=['res://tests/validate_battle_display.tscn','--','--program='+str(fixture)]
@@ -370,7 +346,7 @@ def main():
             for output in (error.stdout,error.stderr):
                 if output:print(output.decode(errors='replace') if isinstance(output,bytes) else output,file=sys.stderr)
             raise
-        assert result.returncode==0 and 'XENO_BATTLE_DISPLAY_PASS' in result.stdout,f'Godot exit {result.returncode}:\n'+result.stdout+result.stderr
+        assert result.returncode==0 and 'XENO_NATIVE_BATTLE_INTERFACE_PASS' in result.stdout,f'Godot exit {result.returncode}:\n'+result.stdout+result.stderr
         print(result.stdout.strip())
         print('XENO_RETAIL_BATTLE_DISPLAY_PASS kinds=12 directions=2 original_formatter=1 source_motion=1 hold=1 fade=1 miss=1')
 

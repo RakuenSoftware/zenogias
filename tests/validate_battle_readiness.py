@@ -161,10 +161,15 @@ def main():
                 state=copy.deepcopy(selection['initial_world']);state['battle'].update(select_request=1,turn_cursor=cursor,turn_order=order);state['battle_slots']=slots
                 assertions=[dict(path=['battle','active_slot'],value=active),dict(path=['battle','turn_cursor'],value=following),dict(path=['battle','select_completed'],value=1)]
                 cases.append(dict(name=f'selection_{cursor}_{order[0]}_{ready}',catalog_id='selection',world=state,expected=assertions,configuration=dict(transition_budget=1024)))
+    export=next((arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--export-cases=')),None)
+    if export:
+        Path(export).write_text(json.dumps(dict(catalogs=dict(readiness=package['catalog'],reload=reload['catalog'],initialize=reload['catalog']+initialize['catalog'],selection=selection['catalog']),cases=cases)))
+        print(f'XENO_READINESS_CASES_EXPORTED cases={len(cases)} retail_initialize={int(executable_path is not None)}')
+        return
     with tempfile.TemporaryDirectory(prefix='xeno-readiness-') as temporary:
-        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=dict(readiness=package['catalog'],reload=reload['catalog'],initialize=reload['catalog']+initialize['catalog'],selection=selection['catalog']),cases=cases)))
-        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
-        assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
+        path=Path(temporary)/'readiness-cases.json';path.write_text(json.dumps(dict(catalogs=dict(readiness=package['catalog'],reload=reload['catalog'],initialize=reload['catalog']+initialize['catalog'],selection=selection['catalog']),cases=cases)))
+        result=subprocess.run(['dotnet','run','--project',str(root/'tests/domain/XenoDomainContracts.csproj'),'--',str(path)],capture_output=True,text=True,timeout=120)
+        assert result.returncode==0 and 'XENO_TYPED_READINESS_PASS' in result.stdout,result.stdout+result.stderr
     print(f'XENO_BATTLE_READINESS_PASS cases={len(cases)} retail_tick=1 retail_reload=1 retail_selection=1 retail_initialize={int(executable_path is not None)} native_commands=1')
 
 

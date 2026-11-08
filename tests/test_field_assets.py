@@ -8,6 +8,42 @@ from asset_pipeline.text import messages
 
 
 class FieldAssetTests(unittest.TestCase):
+    def test_primitive_texture_isolates_mips_and_addresses_inclusive_texel_centers(self):
+        raw=bytearray(0xc0)
+        struct.pack_into('<I',raw,0,1)
+        struct.pack_into('<4H4I',raw,0x10,0,4,1,1,0x50,0x50,0x80,0xa0)
+        for index,point in enumerate([(0,0,0),(64,0,0),(0,0,64),(64,0,64)]):struct.pack_into('<3h',raw,0x50+index*8,*point)
+        struct.pack_into('<BBH4H',raw,0x80,0,0,1,0,1,2,3)
+        struct.pack_into('<2I8B',raw,0xa0,0xc4000100,0x2cffffff,16,8,31,8,16,23,31,23)
+        importer=FieldAssetImporter.__new__(FieldAssetImporter);importer.textures={}
+        importer.texture_words=np.full((512,1024),31,dtype=np.uint16)
+        importer.texture_words[8:24,16:32]=31<<5
+        group=importer.model(raw)['blocks'][0]['groups'][0]
+        picture=importer.textures[group['texture']]
+        self.assertEqual(picture.size,(32,32))
+        self.assertEqual(picture.getpixel((8,8)),(0,255,0,255))
+        self.assertEqual(picture.getpixel((0,0)),(0,255,0,255))
+        self.assertEqual(picture.getpixel((31,31)),(0,255,0,255))
+        self.assertEqual(group['uv'],[[8.5/32,8.5/32],[23.5/32,8.5/32],[8.5/32,23.5/32],[23.5/32,23.5/32],[8.5/32,23.5/32],[23.5/32,8.5/32]])
+
+    def test_padded_regions_keep_large_models_batched_below_surface_limit(self):
+        count=300;raw=bytearray(0xa0+count*16)
+        struct.pack_into('<I',raw,0,1)
+        struct.pack_into('<4H4I',raw,0x10,0,3,count,1,0x50,0x50,0x70,0x70+4+count*8)
+        for index,point in enumerate([(0,0,0),(64,0,0),(0,0,64)]):struct.pack_into('<3h',raw,0x50+index*8,*point)
+        struct.pack_into('<BBH',raw,0x70,0,0,count)
+        commands=0x70+4+count*8;struct.pack_into('<I',raw,commands,0xc4000100);commands+=4
+        for index in range(count):
+            struct.pack_into('<4H',raw,0x74+index*8,0,1,2,0)
+            u,v=index%256,index//256
+            struct.pack_into('<I4B',raw,commands+index*8,0x24000000|u|(v<<8),u,v,u,v)
+        importer=FieldAssetImporter.__new__(FieldAssetImporter);importer.textures={};importer.texture_words=np.full((512,1024),31,dtype=np.uint16)
+        groups=importer.model(raw)['blocks'][0]['groups']
+        self.assertEqual(len(groups),1)
+        self.assertEqual(len(groups[0]['vertices']),count*3)
+        self.assertEqual(len(set(map(tuple,groups[0]['uv']))),count)
+        self.assertEqual(set(importer.textures),{groups[0]['texture']})
+
     def test_cropped_page_preserves_nibble_origin_at_the_vram_edge(self):
         importer=FieldAssetImporter.__new__(FieldAssetImporter);importer.textures={};importer.texture_words=np.zeros((512,1024),dtype=np.uint16)
         importer.texture_words[52,960]=0x2100;importer.texture_words[498,129:131]=[31,31<<5]
@@ -137,8 +173,8 @@ class FieldAssetTests(unittest.TestCase):
         decoded = messages(bytes(data))
         self.assertEqual(len(decoded), 2)
         self.assertEqual(decoded[0]['text'], 'A')
-        self.assertEqual(decoded[0]['auto_close_ticks'], 20)
-        self.assertEqual(decoded[0]['tokens'][0], dict(type='pause', offset=1, ticks=30))
+        self.assertEqual(decoded[0]['auto_close_ticks'], 11)
+        self.assertEqual(decoded[0]['tokens'][0], dict(type='pause', offset=1, ticks=15))
         self.assertEqual(decoded[1]['text'], 'B')
 
     def test_terminal_confirmable_delay_keeps_timeout_and_confirm_clocks(self):

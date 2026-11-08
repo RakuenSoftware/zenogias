@@ -24,12 +24,13 @@ def main():
             assert record['frames']>0 and record['sample_rate']==44100,key
             assert (record['loop_start'] is not None)==(key=='sound/19'),key
             additional=record['source'].get('additional_bank_sha256',[])
-            assert len(additional)==(0 if key=='sound/19' else 1),key
+            assert len(additional)==(0 if key=='sound/19' else 2),key
+            assert record['source']['sample_banks'],key
             decoded=subprocess.run(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-i',str(output/record['file']),'-f','s16le','-'],capture_output=True,check=True).stdout
             samples=np.frombuffer(decoded,dtype='<i2').astype(np.int32)
             assert samples.size>0 and np.abs(samples).max()>16,key
         assert assets['sound/character.0.10']['source']['additional_bank_sha256']!=assets['sound/character.2.13']['source']['additional_bank_sha256']
-    print('XENO_CHARACTER_ATTACK_AUDIO_PASS sounds=17 resident_and_fragment_banks=1 original_driver=1 decoded_audio=1')
+    print('XENO_CHARACTER_ATTACK_AUDIO_PASS sounds=17 resident_and_fragment_banks=1 battle_bank_1=1 fragment_replaces_bank_2=1 original_driver=1 decoded_audio=1')
 
 
 if __name__=='__main__':main()

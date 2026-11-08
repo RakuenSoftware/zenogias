@@ -1,7 +1,8 @@
 """Execute converted enemy decisions in WoL; optional owned-disc coverage.
 
 No source VM is used: expected plans and RNG states are asserted independently
-against the shared native event runtime. Retail fixtures remain temporary.
+against the shared WOL command executor and compiled decision code. Retail fixtures
+remain temporary.
 """
 import copy
 import json
@@ -14,7 +15,7 @@ import tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.battle_enemy import BattleEnemyCompiler
 from asset_pipeline.battle_assets import BattleAssetImporter
-from asset_pipeline.xenogears_disc import XenogearsDisc
+from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 
 
 def world(seed=0,enemy=3):
@@ -48,11 +49,39 @@ def main():
     code=bytes.fromhex('2c 00 01 01 3c 02 3b 64 3b 03 3c 32 fd ff ff ff')
     state=world();state['battle_ai']['enemies']['3']['words']['1']=9;state['battle_slots']['0']['hp']=65537
     case('first_masked_hp_and_drops',BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','enemies','3','words','0'],1),(['battle_slots','3','primary_drop_class'],2),(['battle_slots','3','primary_drop_item'],59),(['battle_slots','3','primary_drop_chance'],100),(['battle_slots','3','secondary_drop_class'],3),(['battle_slots','3','secondary_drop_item'],60),(['battle_slots','3','secondary_drop_chance'],50)])
-    state=world();state['battle_slots']['11']['hp']=7
-    case('empty_mask_hp_uses_sentinel',BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','enemies','3','words','0'],7)])
+    state=world()
+    case('empty_mask_hp_uses_sentinel',BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','enemies','3','words','0'],0)])
+    code=bytes.fromhex('26 00 01 02 52 06 02 00 01 00 0f 00 fd ff ff ff')
+    state=world();state['battle_ai']['enemies']['3']['words'].update({'0':0x8001,'1':0x1020})
+    case('word_union_retains_both_masks',BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','enemies','3','words','2'],0x9021),(['battle_ai','contexts','0','6'],0x21),(['battle_ai','contexts','0','7'],0x90)])
+    for destination in (0,1):
+        code=bytes([0x26,0,1,destination,0x52,6,destination,0,1,0,15,0,253,255,255,255])
+        state=world();state['battle_ai']['enemies']['3']['words'].update({'0':0x8001,'1':0x1020})
+        case('word_union_alias_'+str(destination),BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','enemies','3','words',str(destination)],0x9021),(['battle_ai','contexts','0','7'],0x90)])
+    code=bytes.fromhex('9b 00 00 00 01 04 00 00 01 00 0e 00 fd ff ff ff 80 00 00 00 01 04 1b 00 01 00 04 00 fd ff ff ff')
+    for hidden in (False,True):
+        state=world();state['battle_slots']['3']['hidden']=hidden
+        case('own_visibility_'+str(hidden),BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','plan_length'],1),(['battle_ai','plan','0','kind'],'delay' if hidden else 'animation'),(['battle_ai','plan','0','argument'],0 if hidden else 27)])
     if '--owned-disc' in sys.argv:
         root=Path(__file__).resolve().parents[1]
         with XenogearsDisc(root/'disc1.bin') as disc:
+            # Independent retail handlers for Gear enemy condition9B and word-OR26.
+            import struct
+            from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN
+            from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_PC
+            overlay=unpack(disc.file(disc.dirs[1]+14))
+            for enemy in range(3,11):
+                for hidden in (False,True):
+                    cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay)
+                    cpu.mem_write(0xc3eb7+enemy*0x1c,bytes([128 if hidden else 0]));cpu.reg_write(UC_MIPS_REG_A0,enemy-3);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+                    cpu.emu_start(0x8007ef44,0x801ff000,count=100)
+                    assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000 and bool(cpu.reg_read(UC_MIPS_REG_V0))==hidden
+            for left,right in ((0,0),(0x8000,1),(65535,0),(0x1234,0xabcd)):
+                cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay)
+                cpu.mem_write(0x100000,struct.pack('<I',0x80100100));cpu.mem_write(0x100100,bytes.fromhex('26 00 01 02'));cpu.mem_write(0xd3420,struct.pack('<2H',left,right))
+                cpu.reg_write(UC_MIPS_REG_A0,0x80100000);cpu.reg_write(UC_MIPS_REG_A1,0);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+                cpu.emu_start(0x8007b310,0x801ff000,count=100)
+                assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000 and struct.unpack('<H',bytes(cpu.mem_read(0xd3424,2)))[0]==left|right
             source=disc.file(disc.dirs[13]+2)
             package=BattleAssetImporter(disc,15,5).enemy_decisions()
         # Independent behavioral expectations for both original turn routines.
@@ -145,11 +174,16 @@ def main():
             cases.append(dict(name=f'installed_encounter_turn_{slot}',catalog=package['catalog'],world=state,configuration=package['configuration'],expected=expected))
         state=world();state.update(copy.deepcopy(package['initial_world']));state['battle_ai']['end_turn_slot']=4
         cases.append(dict(name='installed_end_turn_lifecycle',catalog=package['catalog'],world=state,configuration=package['configuration'],expected=[dict(path=['battle_ai','end_turn_slot'],value=-1),dict(path=['battle_ai','turn_slot'],value=-1),dict(path=['battle_ai','ready_slot'],value=4),dict(path=['battle_ai','ready_program'],value='end_turn')]))
+    export=next((argument[9:] for argument in sys.argv if argument.startswith('--export=')),None)
+    if export:
+        Path(export).write_text(json.dumps(cases))
+        print(f'XENO_ENEMY_DECISIONS_EXPORTED cases={len(cases)}')
+        return
     with tempfile.TemporaryDirectory(prefix='xeno-enemy-decisions-') as temporary:
-        fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(cases))
-        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(Path(__file__).resolve().parents[1]),'res://tests/validate_field_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=120)
-        assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
-        print(f'XENO_ENEMY_DECISIONS_PASS cases={len(cases)} native_graphs=1 source_vm=0')
+        fixture=Path(temporary)/'enemy-cases.json';fixture.write_text(json.dumps(cases))
+        result=subprocess.run(['dotnet','run','--project','tests/domain/XenoDomainContracts.csproj','--','--enemy-cases='+str(fixture)],cwd=Path(__file__).resolve().parents[1],capture_output=True,text=True,timeout=120)
+        assert result.returncode==0 and 'XENO_NATIVE_ENEMY_DECISIONS_PASS' in result.stdout,result.stdout+result.stderr
+        print(result.stdout,end='')
 
 
 if __name__=='__main__':main()

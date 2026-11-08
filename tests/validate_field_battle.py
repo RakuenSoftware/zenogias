@@ -46,21 +46,17 @@ def main():
     polling=FieldEventCompiler(bytes(header)+bytes.fromhex('fe7f 3500044d0040 00'),field=2).compile()
     for pending in (False,True):
         cases.append(dict(name='pending_wait_'+str(pending),catalog=[polling['flow']],world=dict(battle_transition=dict(pending=pending),vars=polling['variables'],entities={'0':dict(initialized=False)},initialized_count=0),ticks=8,expected=[dict(path=['vars','1024'],value=0 if pending else 77),dict(path=['initialized_count'],value=int(not pending))]))
+    for case in cases:
+        state=case['world']
+        state.update(character_stats={str(i):dict(hp=1,max_hp=1,ep=0,max_ep=0) for i in range(11)},available_party=[0],assigned_gears={},mounted={},party=[0],gold=0,random_seed=0,inventory={},inventory_slots={str(category):[-1]*capacity for category,_,_,capacity in XenogearsDisc.INVENTORY_BANKS})
+        for actor in state['entities'].values():
+            actor.update(enabled=True,update_tick=0,flags0=0,flags4=0,destination=dict(x=0,z=0),dialogue_style=dict(x=0,y=0,width=0,height=0,flags=0))
+        case.update(source=dict(field=2,variable_signed={name:True for name in state['vars']}),interactions={})
     with tempfile.TemporaryDirectory(prefix='xeno-field-battle-') as temporary:
         path=Path(temporary)/'cases.json';path.write_text(json.dumps(cases))
-        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=45)
-        assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
-        assets_root=next((arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--assets-root=')),None)
-        if assets_root is not None:
-            path=Path(temporary)/'program.json';path.write_text(json.dumps(compiled))
-            command=[os.environ.get('GODOT_BIN','godot-dotnet'),'--audio-driver','Dummy','--path',str(root)]
-            if os.environ.get('XENO_RENDER_TEST')!='1':command.append('--headless')
-            command+=['res://tests/validate_battle_resume.tscn','--','--program='+str(path),'--assets-root='+assets_root]
-            if os.environ.get('XENO_CAPTURE'):command.append('--capture='+os.environ['XENO_CAPTURE'])
-            result=subprocess.run(command,capture_output=True,text=True,timeout=90)
-            assert result.returncode==0 and 'XENO_BATTLE_RESUME_PASS' in result.stdout,result.stdout+result.stderr
-            print(result.stdout.strip())
-    print('XENO_FIELD_BATTLE_HANDOFF_PASS retail_gates=4 pending_waits=8 native_handoff=1 resume_continuation=1 burning_profile16=1')
+        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/native_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=45)
+        assert result.returncode==0 and 'XENO_NATIVE_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
+    print('XENO_FIELD_BATTLE_HANDOFF_PASS retail_gates=4 pending_waits=8 source_handoff=1 translated_waits=1 burning_profile16=1')
 
 
 if __name__=='__main__':main()

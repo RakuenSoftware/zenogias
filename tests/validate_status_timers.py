@@ -83,8 +83,8 @@ def main():
             expected=[dict(path=['battle','phase'],value='player'),dict(path=['battle','active_slot'],value=0),dict(path=['battle','cycle','turn_requested'],value=1),dict(path=['battle','status_expiration','requested'],value=1),dict(path=['battle','status_expiration','completed'],value=1),dict(path=['battle','status_expiration','expired_mask'],value=0x1000),dict(path=['actors','recipient','status80'],value=0),dict(path=['actors','recipient','commands_enabled'],value=0x15),dict(path=['actors','recipient','status_timers','2'],value=0)]))
     with tempfile.TemporaryDirectory(prefix='xeno-status-') as temporary:
         path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=catalogs,cases=cases)))
-        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=180)
-        assert result.returncode==0,result.stdout+result.stderr
+        result=subprocess.run(['dotnet','run','--project',str(root/'tests/domain/XenoDomainContracts.csproj'),'--','--status-cases='+str(path)],capture_output=True,text=True,timeout=180)
+        assert result.returncode==0 and 'XENO_TYPED_STATUS_PASS' in result.stdout,result.stdout+result.stderr
         print(result.stdout.strip())
     print(f'XENO_STATUS_TIMERS_PASS cases={len(cases)} duration_cases={duration_cases} expiration_cases={len(cases)-duration_cases-2} integrated_turn_cases=2 retail_code=1 canonical_actor=1 byte_wrap=1 passive_masks=1 separate_context_target=1')
 

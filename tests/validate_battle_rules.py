@@ -198,8 +198,8 @@ def main():
         assert installed['source']['pending_damage_kinds']==[] and not installed['source']['pending_post_attack_rules'] and installed['source']['pending_reaction_and_end_turn_host']
     with tempfile.TemporaryDirectory(prefix='xeno-battle-rules-') as temporary:
         fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(cases))
-        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(Path(__file__).resolve().parents[1]),'res://tests/validate_field_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=120)
-        assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
+        result=subprocess.run(['dotnet','run','--project',str(Path(__file__).resolve().parents[1]/'tests/domain/XenoDomainContracts.csproj'),'--','--damage-application-cases='+str(fixture)],capture_output=True,text=True,timeout=120)
+        assert result.returncode==0 and 'XENO_NATIVE_DAMAGE_APPLICATION_PASS' in result.stdout,result.stdout+result.stderr
         print(f'XENO_BATTLE_RULES_PASS cases={len(cases)} retail_handler={int("--owned-disc" in sys.argv)}')
 
 

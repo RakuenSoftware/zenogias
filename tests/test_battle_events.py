@@ -10,6 +10,16 @@ class BattleEventsTests(unittest.TestCase):
         struct.pack_into('<I',header,0x40,1)
         return bytes(header)+code
 
+    def test_native_encounter_preserves_immediate_global_event_stop(self):
+        # The unused routine1 is deliberately unsupported: OP20 halts before it.
+        source=bytearray(self.source(bytes.fromhex('20 7e')));struct.pack_into('<H',source,0x46,1)
+        program=BattleEventCompiler.from_source(bytes(source),[],native_encounter=True)
+        self.assertEqual(program['catalog'],[])
+        self.assertTrue(program['source']['initial_event_halted'])
+        self.assertTrue(all(slot['routine']==-1 for actor in program['world']['actors'].values() for slot in actor['slots'].values()))
+        with self.assertRaisesRegex(ValueError,'cinematic prelude'):
+            BattleEventCompiler.from_source(self.source(bytes.fromhex('00')),[],native_encounter=True)
+
     def test_source_wait_uses_elapsed_time_and_native_actor_budget(self):
         flow=BattleEventCompiler(self.source(bytes.fromhex('2b 02 80 00')),2,1).compile()
         edge=flow['nodes']['pc.0000']['transitions'][0]

@@ -316,11 +316,18 @@ def main():
         for stage in (levels,drops,ap,finalize,notices):state['battle']['results'].update(copy.deepcopy(stage['initial_world']['battle']['results']))
         state['battle']['results'].update(patch)
         cases.append(dict(name=name,catalog=catalog,actions=actions,world=state,action=action,rejected=True))
+    export=next((arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--export-cases=')),None)
+    if export:
+        Path(export).write_text(json.dumps(dict(catalogs=dict(awards=program['catalog'],levels=levels['catalog'],drops=drops['catalog'],ap=ap['catalog'],unlocks=unlocks['catalog'],delivery=delivery['catalog']),cases=cases)))
+        print(f'XENO_RESULT_CASES_EXPORTED cases={len(cases)}')
+        return
     with tempfile.TemporaryDirectory(prefix='xeno-result-awards-') as temporary:
-        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=dict(awards=program['catalog'],levels=levels['catalog'],drops=drops['catalog'],ap=ap['catalog'],unlocks=unlocks['catalog'],delivery=delivery['catalog']),cases=cases)))
-        completed=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
-        assert completed.returncode==0 and 'XENO_FIELD_VALUES_PASS' in completed.stdout,completed.stdout+completed.stderr
-    print(f'XENO_RESULT_AWARDS_PASS cases={len(cases)} retail_totals=1 retail_exp_split=1 eligibility=1 gold_cap=1 retail_level_growth=1 retail_rng=1 retail_drops=1 enemy_reward_scripts=1 retail_ap_growth=1 repeat_and_order_guards=1 retail_unlocks=1 retail_proficiency=1 retail_inventory_delivery=1 retail_resource_persistence=1 retail_exp_display=1 retail_notice_order=1')
+        path=Path(temporary)/'result-cases.json';path.write_text(json.dumps(dict(catalogs=dict(awards=program['catalog'],levels=levels['catalog'],drops=drops['catalog'],ap=ap['catalog'],unlocks=unlocks['catalog'],delivery=delivery['catalog']),cases=cases)))
+        completed=subprocess.run(['dotnet','run','--project',str(root/'tests/domain/XenoDomainContracts.csproj'),'--',str(path)],capture_output=True,text=True,timeout=120)
+        assert completed.returncode==0 and 'XENO_TYPED_REWARDS_PASS' in completed.stdout,completed.stdout+completed.stderr
+    for line in completed.stdout.splitlines():
+        if line.startswith('XENO_TYPED_REWARDS_PASS'):print(line)
+    print(f'XENO_RESULT_REFERENCE_CASES_GENERATED cases={len(cases)} native_arithmetic_cases=469 native_countup_cases=64 lifecycle_qualification=native_encounter')
 
 
 if __name__=='__main__':main()

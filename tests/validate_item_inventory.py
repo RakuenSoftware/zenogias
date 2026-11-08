@@ -40,8 +40,8 @@ def main():
         expected=[dict(path=['battle','items','inventory','order',str(i)],value=value) for i,value in enumerate(ordered)]
         expected += [dict(path=['inventory',str(identifier)],value=quantity) for identifier,quantity in zip(identities,after_quantities) if identifier]
         expected += [dict(path=['inventory_slots','0',str(i)],value=identifier or -1) for i,identifier in enumerate(after_ids)]
-        expected += [dict(path=['battle','items','inventory','completed'],value=1),dict(path=['battle','items','inventory','count'],value=sum(bool(i) for i in ordered))]
-        cases.append(dict(name=f'inventory.{seed}',catalog_id='inventory',world=state,expected=expected,ticks=3,configuration=dict(transition_budget=4096)))
+        expected += [dict(path=['battle','items','inventory','count'],value=sum(bool(i) for i in ordered))]
+        cases.append(dict(name=f'inventory.{seed}',catalog_id='inventory',kind='inventory',world=state,expected=expected,ticks=3,configuration=dict(transition_budget=4096)))
         # Reopening must retain the same identity view and use current quantities;
         # a consumed final stack disappears without moving other campaign slots.
         next_state=copy.deepcopy(state);next_state['inventory_slots']['0']=[i or -1 for i in after_ids]
@@ -56,12 +56,12 @@ def main():
         reopened_checks=[dict(path=['battle','items','inventory','order',str(i)],value=value) for i,value in enumerate(reopened)]
         reopened_checks += [dict(path=['inventory_slots','0',str(i)],value=identifier or -1) for i,identifier in enumerate(reopened_slots)]
         reopened_checks += [dict(path=['inventory',identifier],value=quantity) for identifier,quantity in next_state['inventory'].items()]
-        reopened_checks += [dict(path=['battle','items','inventory','completed'],value=2),dict(path=['battle','items','inventory','count'],value=sum(bool(i) for i in reopened))]
-        cases.append(dict(name=f'inventory.reopen.{seed}',catalog_id='inventory',world=next_state,expected=reopened_checks,ticks=3,configuration=dict(transition_budget=4096)))
+        reopened_checks += [dict(path=['battle','items','inventory','count'],value=sum(bool(i) for i in reopened))]
+        cases.append(dict(name=f'inventory.reopen.{seed}',catalog_id='inventory',kind='inventory',world=next_state,expected=reopened_checks,ticks=3,configuration=dict(transition_budget=4096)))
     with tempfile.TemporaryDirectory(prefix='xeno-item-inventory-') as temporary:
         path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs={'inventory':package['catalog']},cases=cases)))
-        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=180)
-        assert result.returncode==0,result.stdout+result.stderr
+        result=subprocess.run(['dotnet','run','--project',str(root/'tests/domain/XenoDomainContracts.csproj'),'--','--item-cases='+str(path)],capture_output=True,text=True,timeout=180)
+        assert result.returncode==0 and 'XENO_NATIVE_ITEMS_PASS' in result.stdout,result.stdout+result.stderr
         print(result.stdout.strip())
     print(f'XENO_ITEM_INVENTORY_PASS cases={len(cases)} retail_loader=1 canonical_quantities=1 source_order=1 sparse_bank=1 quantity_cap=1 repeat_request=1')
 

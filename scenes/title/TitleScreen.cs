@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Wol.Engine.Display;
-using GDictionary = Godot.Collections.Dictionary;
 using GArray = Godot.Collections.Array;
 
 namespace Xeno;
@@ -46,21 +45,21 @@ public partial class TitleScreen : Control
     private void OnSettingsPressed()
     {
         GetNode<CheckButton>("Settings/Scroll/Options/EnhancedSprites").SetPressedNoSignal(_assets.EnhanceSprites);
-        _loop.MenuActivity(); GetNode<Godot.Range>("Settings/Scroll/Options/Volume").SetValueNoSignal(_loop.Volume * 100); GetNode<GraphicsSettings>("Settings/Scroll/Options/Graphics").Refresh(); RefreshPacks(); Settings.PopupCenteredClamped(new Vector2I(620, 600), .9f); _loop.Paused = true; GetNode<Control>("Settings/Scroll/Options/Graphics/Fullscreen").GrabFocus();
+        _loop.MenuActivity(); GetNode<Godot.Range>("Settings/Scroll/Options/Volume").SetValueNoSignal(_loop.Volume * 100); GetNode<GraphicsSettings>("Settings/Scroll/Options/Graphics").Refresh(); RefreshPacks(); Settings.PopupCenteredClamped(new Vector2I(820, 600), .9f); _loop.Paused = true; GetNode<Control>("Settings/Scroll/Options/Graphics/Fullscreen").GrabFocus();
     }
     private void OnVolumeChanged(double value) { _loop.Volume = (float)value / 100; _loop.ApplyAudio(); }
     private void OnSettingsClosed() { _loop.Paused = false; _loop.SavePreferences(); _loop.MenuActivity(); Menu.GetNode<Button>("Settings").GrabFocus(); }
     private void RefreshPacks()
     {
-        _assets.ScanPacks(); var list = GetNode<ItemList>("Settings/Scroll/Options/Packs"); list.Clear(); var ordered = new List<GDictionary>();
-        foreach (var id in _assets.EnabledPacks) foreach (var value in _assets.Packs) { var pack = value.AsGodotDictionary(); if (pack["id"].AsString() == id.AsString()) ordered.Add(pack); }
-        foreach (var value in _assets.Packs) { var pack = value.AsGodotDictionary(); if (!ordered.Exists(p => p["id"].AsString() == pack["id"].AsString())) ordered.Add(pack); }
-        foreach (var pack in ordered) { int index = list.ItemCount; list.AddItem(pack["name"].AsString()); list.SetItemMetadata(index, pack["id"]); foreach (var id in _assets.EnabledPacks) if (id.AsString() == pack["id"].AsString()) list.Select(index, false); }
+        _assets.ScanPacks(); var list = GetNode<ItemList>("Settings/Scroll/Options/Packs"); list.Clear(); var ordered = new List<ContentPack>();
+        foreach (string id in _assets.EnabledPacks) foreach (var pack in _assets.Packs) if (pack.Id == id) ordered.Add(pack);
+        foreach (var pack in _assets.Packs) if (!ordered.Exists(p => p.Id == pack.Id)) ordered.Add(pack);
+        foreach (var pack in ordered) { int index = list.ItemCount; list.AddItem(pack.Name); list.SetItemMetadata(index, pack.Id); foreach (string id in _assets.EnabledPacks) if (id == pack.Id) list.Select(index, false); }
         GetNode<Label>("Settings/Scroll/Options/PackStatus").Text = ordered.Count == 0 ? "No content packs installed." : "Select packs to enable them."; if (_assets.PackErrors.Count > 0) GetNode<Label>("Settings/Scroll/Options/PackStatus").Text = string.Join("\n", _assets.PackErrors);
     }
     private void OnPackSelection(long index, bool selected)
     {
-        var list = GetNode<ItemList>("Settings/Scroll/Options/Packs"); var ids = new GArray(); foreach (int item in list.GetSelectedItems()) ids.Add(list.GetItemMetadata(item).AsString()); _assets.SetEnabledPacks(ids); Picture.Texture = _assets.TitleTexture; Menu.QueueRedraw(); _loop.SavePreferences();
+        var list = GetNode<ItemList>("Settings/Scroll/Options/Packs"); var ids = new List<string>(); foreach (int item in list.GetSelectedItems()) ids.Add(list.GetItemMetadata(item).AsString()); _assets.SetEnabledPacks(ids); Picture.Texture = _assets.TitleTexture; Menu.QueueRedraw(); _loop.SavePreferences();
     }
     private void MovePack(int direction) { var list = GetNode<ItemList>("Settings/Scroll/Options/Packs"); var selected = list.GetSelectedItems(); if (selected.Length == 0) return; int index = selected[0], destination = Math.Clamp(index + direction, 0, list.ItemCount - 1); list.MoveItem(index, destination); OnPackSelection(0, false); }
     private void InstallPack(string path)

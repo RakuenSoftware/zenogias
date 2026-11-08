@@ -12,6 +12,7 @@ from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK
 from unicorn.mips_const import UC_MIPS_REG_S2,UC_MIPS_REG_S3,UC_MIPS_REG_S6,UC_MIPS_REG_S7,UC_MIPS_REG_PC,UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_A3,UC_MIPS_REG_V0,UC_MIPS_REG_SP,UC_MIPS_REG_RA
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.battle_rules import BattleRulesCompiler
+from asset_pipeline.battle_assets import BattleAssetImporter
 from asset_pipeline.rig_assets import RigAssetImporter
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 from tests.validate_battle_rules import world as combat_world
@@ -21,7 +22,7 @@ def main():
     root=Path(__file__).resolve().parents[1]
     with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
         overlay=unpack(disc.file(disc.dirs[1]+14));records=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[2])
-        program=BattleRulesCompiler.from_disc(disc,15,0,party=(0,))
+        program=BattleRulesCompiler.from_disc(disc,15,0,party=(0,));encounter=BattleAssetImporter(disc,15,0).native_combat()
     assert hashlib.sha256(overlay).hexdigest()=='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291'
     package=BattleRulesCompiler.item_selection(records,(0,));state=copy.deepcopy(package['initial_world'])
     state['battle']['items'].update(BattleRulesCompiler.item_inventory()['initial_world']['battle']['items'])
@@ -129,12 +130,19 @@ def main():
     cancelled=copy.deepcopy(state);cancelled['battle']['items']['menu'].update(shown=True,draw_cursor=0,draw_scroll=0,draw_pointer=4)
     cases.append(dict(name='list_cancel_closes_canvas_and_restores_ring',catalog_id='selection',world=cancelled,action='input.buttons',facts=dict(buttons=0x40),expected=[dict(path=['battle','items','menu','stage'],value='idle'),dict(path=['battle','items','menu','shown'],value=False),dict(path=['battle','controls','menu_enabled'],value=True),dict(path=['battle','controls','ready'],value=True)],expected_command_counts={'screen.quads.close':1,'battle.items_menu':0}))
     for case in cases:case['actions']=actions
+    # The old flow's job/draw bookkeeping has no native counterpart. Retain
+    # original function results, input edges, commit receipts, and camera masks.
+    for case in cases:
+        case['world']['battle']['items'].setdefault('inventory',state['battle']['items']['inventory'])
+        case['expected']=[check for check in case['expected'] if check['path'][-1] not in ('seen','restore_pending','shown','menu_enabled','clock_seen') and not (check['path'][1]=='ability_targeting' and check['path'][-1] in ('requested','completed'))]
+        for key in ('catalog_id','catalog','actions','configuration'):case.pop(key,None)
+    empty_encounter=dict(encounter,enemies=[],decisions=[])
     with tempfile.TemporaryDirectory(prefix='xeno-item-selection-') as temporary:
-        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs={'selection':package['catalog'],'restore':restore_package['catalog']},cases=cases)))
-        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=180)
-        assert result.returncode==0,result.stdout+result.stderr
+        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(encounter=encounter,empty_encounter=empty_encounter,cases=cases)))
+        result=subprocess.run(['dotnet','run','--project',str(root/'tests/domain/XenoDomainContracts.csproj'),'--','--item-menu-cases='+str(path)],capture_output=True,text=True,timeout=180)
+        assert result.returncode==0 and 'XENO_NATIVE_ITEM_MENU_PASS' in result.stdout,result.stdout+result.stderr
         print(result.stdout.strip())
-    print(f'XENO_ITEM_SELECTION_PASS cases={len(cases)} retail_navigation=1 page_scroll=1 empty_cells=1 held_input=1 target_cancel=1 command_lock=1 source_pointer=61 native_display=1 paused_counter=1 source_camera={camera_cases}')
+    print(f'XENO_ITEM_SELECTION_PASS cases={len(cases)} retail_navigation=1 page_scroll=1 empty_cells=1 held_input=1 target_cancel=1 command_lock=1 source_pointer=61 native_selector=1 rendering_unverified=1 paused_counter=1 source_camera={camera_cases}')
 
 
 if __name__=='__main__':main()

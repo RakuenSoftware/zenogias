@@ -1,0 +1,33 @@
+namespace Xeno.Combat;
+
+/// <summary>Original immutable 16-byte consumable definition, decoded during installation.</summary>
+public readonly record struct BattleItem(int Descriptor,int Factor,int Flags,int StatusMask,int Effect)
+{
+    public bool Supported=>Flags!=0 && ((Flags&0xc000)!=0 || (Flags&~0x3f38)==0 && ((Flags&8)==0 || Factor<6));
+}
+
+/// <summary>Selector identities and calculation results; quantities belong only to InventoryState.</summary>
+public enum BattleItemStage : byte { Idle,List,Targeting,Committed }
+
+public sealed class BattleItems
+{
+    public int ResultMask,Message,Item,EffectId;
+    public long ConsumeRequested,ConsumeCompleted;
+    public bool ConsumeFailed;
+    public readonly int[] Order=new int[48];
+    public int Count,Cursor,Scroll,Pointer=4,Counter,Target=-1,Descriptor,CommittedMask;
+    public BattleItemStage Stage;
+    public long Revision;
+    public void AdvanceTick()
+    {
+        if (Stage!=BattleItemStage.List) return;
+        if (++Counter>=3) { Counter=0;Pointer=Pointer==0?4:Pointer-1;Revision++; }
+    }
+}
+
+public sealed class AbilityTargets
+{
+    public readonly int[] Order=new int[BattleState.SlotCount];
+    public int Count,CandidateCount,Mask,Default=-1;
+    public bool Candidate(BattleParticipant actor,bool revival)=>actor.Filled && !actor.Hidden && (revival || ((actor.Mounted?actor.Character.Gear.Status7c:actor.Character.Status7c)&0xc001)==0);
+}

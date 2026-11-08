@@ -1,0 +1,40 @@
+using System;
+
+namespace Xeno.Combat;
+
+public readonly record struct BattleMenuRoute(int Destination,int Disabled,int Alternate=-1,int AlternateDisabled=0);
+
+/// <summary>Original command-ring and target-selection state; character resources stay on the active roster.</summary>
+public sealed class BattleControls
+{
+    public int Menu=5,NavigationArmed,Buttons,TargetMask;
+    public long TurnSeen,PreviewReset;
+    public bool Ready=true,ItemsEnabled;
+    public int CameraActor=-1,CameraTarget=-1;
+    public readonly BattleTargetMarker[] Markers=new BattleTargetMarker[BattleState.SlotCount];
+    public byte[] MarkerColors=[];
+    /// <summary>Original source-clocked target cursor, including the first visible tick and captured drawing height.</summary>
+    public bool AdvanceMarker(int slot,bool selected,int sourceHeight,long tick)
+    {
+        if ((uint)slot>=BattleState.SlotCount || MarkerColors.Length!=64 || (uint)sourceHeight>65535) throw new ArgumentException("Invalid original target cursor operands.");
+        ref var marker=ref Markers[slot];
+        if (!selected)
+        {
+            if (!marker.Visible) return false;
+            marker.Visible=false;marker.Brightness=1;return true;
+        }
+        if (!marker.Visible) { marker.Visible=true;marker.Age=0;marker.Tick=tick-1;marker.Height=(sourceHeight+32)/64d; }
+        if (tick<=marker.Tick) return false;
+        marker.Age=unchecked(marker.Age+(uint)(tick-marker.Tick));marker.Tick=tick;
+        marker.Brightness=MarkerColors[marker.Age&63]/128d;marker.Angle=(marker.Age&255)*Math.Tau/256;
+        return true;
+    }
+}
+
+public struct BattleTargetMarker
+{
+    public bool Visible;
+    public uint Age;
+    public long Tick;
+    public double Height,Angle,Brightness;
+}

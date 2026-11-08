@@ -22,7 +22,7 @@ def main():
     compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
     compiler.roots=['effect'];compiler.link_timelines()
     world=dict(random_seed=0,presentation=dict(effects_active=0,actor_tick=0),battle_effects=compiler.world);world['battle_effects']['effect']['requested']=1
-    program=dict(catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world)
+    program=dict(source=dict(variable_signed={}),interactions={},catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world)
     with tempfile.TemporaryDirectory(prefix='xeno-sprite-clock-') as temporary:
         path=Path(temporary)/'program.json';path.write_text(json.dumps(program))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
@@ -48,7 +48,7 @@ def main():
             samples.append(dict(color=color,completed=int(tick>=end)))
         world=dict(random_seed=seed,presentation=dict(effects_active=0,actor_tick=0),battle_effects=compiler.world);world['battle_effects']['effect']['requested']=1
         with tempfile.TemporaryDirectory(prefix='xeno-sprite-random-clock-') as temporary:
-            path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples)))
+            path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(source=dict(variable_signed={}),interactions={},catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples)))
             result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
             assert result.returncode==0 and 'XENO_SPRITE_CLOCK_PASS' in result.stdout,(seed,result.stdout+result.stderr)
     print('XENO_SPRITE_RUNTIME_VALUES_PASS seeds=3 stacked_locals=4 loop_relative_wait=1 saturated_rgb=1 actor_clock=1')
@@ -67,7 +67,7 @@ def main():
             count=0 if tick==0 else min(4,1+(tick-1)//hold)
             samples.append(dict(color=[(128-4*count)/128,(128+8*count)/128,max(0,128-128*count)/128,1],heading=count*math.tau/32 if turn is not None else 0,completed=int(tick>=4*hold+1)))
         with tempfile.TemporaryDirectory(prefix='xeno-sprite-literal-fade-') as temporary:
-            path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples)))
+            path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(source=dict(variable_signed={}),interactions={},catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples)))
             result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
             assert result.returncode==0 and 'XENO_SPRITE_CLOCK_PASS' in result.stdout,(hold,result.stdout+result.stderr)
     print('XENO_SPRITE_LITERAL_FADE_PASS holds=3 turn_positions=3 original_ticks=1 saturation=1 native_clip=1')
@@ -78,7 +78,7 @@ def main():
     world=dict(random_seed=0,presentation=dict(effects_active=0,actor_tick=0),battle_effects=compiler.world);world['battle_effects']['effect']['requested']=1
     samples=[dict(color=[1]*4,actor_tick=clock,completed=int(tick==9)) for tick,clock in enumerate((0,1,2,3,3,3,4,5,6,7))]
     with tempfile.TemporaryDirectory(prefix='xeno-sprite-retained-pause-') as temporary:
-        path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples)))
+        path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(source=dict(variable_signed={}),interactions={},catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples)))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
         assert result.returncode==0 and 'XENO_SPRITE_CLOCK_PASS' in result.stdout,result.stdout+result.stderr
     print('XENO_SPRITE_RETAINED_PAUSE_PASS random_wait=1 global_pause=1 fixed_wait=1 actor_clock=1')
@@ -97,7 +97,7 @@ def main():
         expected=[dict(path=['presentation','effects_active'],value=active),dict(path=['battle_effects','effect.child.1','completed'],value=int(tick>=12)),dict(path=['battle_effects','effect.child.2','completed'],value=int(tick>=4)),dict(path=['battle_effects','effect.child.4','completed'],value=int(tick>=4))]
         samples.append(dict(color=[1]*4,completed=int(tick>=17),world=expected))
     with tempfile.TemporaryDirectory(prefix='xeno-sprite-owned-cancel-') as temporary:
-        path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples)))
+        path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(source=dict(variable_signed={}),interactions={},catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples)))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
         assert result.returncode==0 and 'XENO_SPRITE_CLOCK_PASS' in result.stdout,result.stdout+result.stderr
     print('XENO_SPRITE_OWNED_CANCEL_PASS native_sustain=1 protected_survives=1 unprotect_after_clear=1 receipts_retired=1')
@@ -107,7 +107,7 @@ def main():
     world=dict(random_seed=0,presentation=dict(effects_active=0,actor_tick=0),battle_effects=compiler.world);world['battle_effects']['effect']['requested']=1
     samples=[dict(color=[1]*4,completed=int(tick==25)) for tick in range(26)]
     with tempfile.TemporaryDirectory(prefix='xeno-sprite-apex-') as temporary:
-        path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples)))
+        path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(source=dict(variable_signed={}),interactions={},catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples)))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
         assert result.returncode==0 and 'XENO_SPRITE_CLOCK_PASS' in result.stdout,result.stdout+result.stderr
     print('XENO_SPRITE_APEX_BARRIER_PASS signed_impulse=1 native_motion=1 exact_apex=1 source_wait_continues=1')
@@ -118,7 +118,7 @@ def main():
     samples=[dict(color=[1]*4,completed=int(tick==42)) for tick in range(43)]
     layers=[dict(vertices=[[-10,0,-10],[10,0,-10],[0,0,10]],triangles=[dict(vertices=[0,1,2],neighbours=[-1,-1,-1])])]
     with tempfile.TemporaryDirectory(prefix='xeno-sprite-landing-') as temporary:
-        path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples,walkmeshes=layers)))
+        path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(source=dict(variable_signed={}),interactions={},catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples,walkmeshes=layers)))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
         assert result.returncode==0 and 'XENO_SPRITE_CLOCK_PASS' in result.stdout,result.stdout+result.stderr
     print('XENO_SPRITE_LANDING_BARRIER_PASS native_surface=1 apex=1 exact_landing=1 source_wait_continues=1')
@@ -134,7 +134,7 @@ def main():
     for tick in range(17):
         samples.append(dict(color=[1]*4,completed=int(tick>=1),world=[dict(path=['battle_effects','_pool','main','owner'],value='effect' if tick<8 else 'second' if tick<16 else ''),dict(path=['battle_effects','second','completed'],value=int(tick>=9))]))
     with tempfile.TemporaryDirectory(prefix='xeno-sprite-serial-pool-') as temporary:
-        program=dict(catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples)
+        program=dict(source=dict(variable_signed={}),interactions={},catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples)
         compiler.finalize(program,compact_identifiers=False);assert len(program['catalog'])==4
         path=Path(temporary)/'program.json';path.write_text(json.dumps(program))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
@@ -221,7 +221,7 @@ def main():
                         world=dict(random_seed=0,presentation=dict(effects_active=0,actor_tick=0),battle_effects=compiler.world);world['battle_effects']['effect']['requested']=1
                         samples=[dict(color=[1]*4,angle=angle if tick else 0,tilt=[-rotations[0]*math.tau/4096,rotations[1]*math.tau/4096] if tick else [0,0],completed=int(tick==9)) for tick in range(10)]
                         with tempfile.TemporaryDirectory(prefix='xeno-sprite-rotation-') as temporary:
-                            path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples,initial_mirror=mirrored)))
+                            path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(source=dict(variable_signed={}),interactions={},catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples,initial_mirror=mirrored)))
                             result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
                             assert result.returncode==0 and 'XENO_SPRITE_CLOCK_PASS' in result.stdout,(packed,mirrored,result.stdout+result.stderr)
                 for mirrored in (False,True):
@@ -233,7 +233,7 @@ def main():
                     world=dict(random_seed=0,presentation=dict(effects_active=0,actor_tick=0),battle_effects=compiler.world);world['battle_effects']['effect']['requested']=1
                     samples=[dict(color=[1]*4,position=target if tick else [0,0,0],completed=int(tick==9)) for tick in range(10)]
                     with tempfile.TemporaryDirectory(prefix='xeno-sprite-offset-') as temporary:
-                        path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples,initial_mirror=not mirrored,initial_transform_mirror=mirrored)))
+                        path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(source=dict(variable_signed={}),interactions={},catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples,initial_mirror=not mirrored,initial_transform_mirror=mirrored)))
                         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
                         assert result.returncode==0 and 'XENO_SPRITE_CLOCK_PASS' in result.stdout,(mirrored,target,result.stdout+result.stderr)
                 print('XENO_RETAIL_SPRITE_OFFSET_PASS axes=3 mirrors=2 drawing_facing_independent=1')
@@ -246,7 +246,7 @@ def main():
                     world=dict(random_seed=0,presentation=dict(effects_active=0,actor_tick=0),battle_effects=compiler.world);world['battle_effects']['effect']['requested']=1
                     samples=[dict(color=[1]*4,scale=[value/4096 for value in transforms[3:6]] if tick else [2]*3,completed=int(tick==9)) for tick in range(10)]
                     with tempfile.TemporaryDirectory(prefix='xeno-sprite-scale-') as temporary:
-                        path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples)))
+                        path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(source=dict(variable_signed={}),interactions={},catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples)))
                         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
                         assert result.returncode==0 and 'XENO_SPRITE_CLOCK_PASS' in result.stdout,(code,transforms,result.stdout+result.stderr)
                 print('XENO_RETAIL_SPRITE_SCALE_PASS cases=5 signed_deltas=1 doubled_operands=1 short_wrap=1 native_scene=1')
@@ -269,7 +269,7 @@ def main():
                 for draw in range(2):rng=(rng*1103515245+12345)&0xffffffff
                 world=dict(random_seed=seed,presentation=dict(effects_active=0,actor_tick=0),battle_effects=compiler.world);world['battle_effects']['effect']['requested']=1
                 with tempfile.TemporaryDirectory(prefix='xeno-retail-hit-particle-') as temporary:
-                    path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples,expected_random_seed=rng)))
+                    path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(source=dict(variable_signed={}),interactions={},catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples,expected_random_seed=rng)))
                     result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
                     assert result.returncode==0 and 'XENO_SPRITE_CLOCK_PASS' in result.stdout,(seed,result.stdout+result.stderr)
         print('XENO_RETAIL_HIT_PARTICLE_PASS seeds=3 original_controller=1 twelve_fade_steps=1 random_final_wait=1 source_rng=1')
@@ -285,7 +285,7 @@ def main():
     colors=([1,1,1,1],[1,1,1,1],[255/128,0,0,1],[255/128,0,0,1],[0,255/128,0,1],[0,0,255/128,1],[0,0,255/128,1])
     samples=[dict(color=color,completed=int(tick>=6)) for tick,color in enumerate(tuple(colors)+(colors[-1],colors[-1]))]
     with tempfile.TemporaryDirectory(prefix='xeno-native-drawing-') as temporary:
-        path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples)))
+        path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(source=dict(variable_signed={}),interactions={},catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples)))
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
         assert result.returncode==0 and 'XENO_SPRITE_CLOCK_PASS' in result.stdout,result.stdout+result.stderr
     print('XENO_NATIVE_DRAWING_SEQUENCE_PASS original_frames=1 original_tint_ticks=1 actor_clock=1 completion=1')
@@ -307,7 +307,7 @@ def main():
             samples.append(sample)
         world=dict(random_seed=seed,presentation=dict(effects_active=0,actor_tick=0),battle_effects=compiler.world);world['battle_effects']['effect']['requested']=1
         with tempfile.TemporaryDirectory(prefix='xeno-dynamic-drawing-') as temporary:
-            path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples,expected_random_seed=rng)))
+            path=Path(temporary)/'program.json';path.write_text(json.dumps(dict(source=dict(variable_signed={}),interactions={},catalog=compiler.catalog,actors=compiler.actors,drawing_clips={str(bank):styles for bank,styles in compiler.frame_styles.items()},world=world,samples=samples,expected_random_seed=rng)))
             result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_sprite_clock.tscn','--','--program='+str(path)],capture_output=True,text=True,timeout=45)
             assert result.returncode==0 and 'XENO_SPRITE_CLOCK_PASS' in result.stdout,(seed,result.stdout+result.stderr)
     print('XENO_DYNAMIC_DRAWING_SEQUENCE_PASS seeds=3 source_rng=1 original_tint_ticks=1 scale=1 heading=1 final_color_state=1')

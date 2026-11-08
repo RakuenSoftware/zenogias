@@ -40,12 +40,23 @@ class DiscAssetTests(unittest.TestCase):
         data[0x16c0+0x17]=3
         for i in range(11):struct.pack_into('<b',data,0x26c+i*0xa4+0xa0,-1)
         struct.pack_into('<b',data,0x26c+2*0xa4+0xa0,3)
+        gear=0x978+3*0xa4
+        struct.pack_into('<2I',data,gear+0x60,70000,100000)
+        struct.pack_into('<2H',data,gear+0x38,40000,65000)
+        struct.pack_into('<H',data,gear+0x7c,0x8123);data[gear+0x98]=255
+        data[gear+0x3c]=255;data[gear+0x3f]=129;struct.pack_into('<H',data,gear+0x70,65000)
+        for offset,value in ((0x12,1),(0x1a,128),(0x22,255)):data[gear+offset]=value
+        struct.pack_into('<4H',data,gear+0x80,0x8001,0x1000,0x1234,0xfedc)
         with XenogearsDisc(self.path) as disc,patch.object(disc,'file',return_value=bytes(data)):
             state=disc.initial_campaign_state()
         self.assertEqual(state['party'],[0,2])
         self.assertEqual(state['available_party'],[0,2])
         self.assertEqual(state['assigned_gears']['2'],3)
         self.assertEqual(state['assigned_gears']['1'],-1)
+        self.assertEqual({key:state['character_stats']['2'][key] for key in XenogearsDisc.GEAR_STATS},
+                         dict(gear_hp=70000,gear_max_hp=100000,gear_fuel=40000,gear_max_fuel=65000,gear_status7c=0x8123,gear_agility=255,
+                              gear_engine_output=255,gear_power_scale=129,gear_armour=65000,gear_power_trait0=1,gear_power_trait1=128,gear_power_trait2=255,gear_status80=0x8001,gear_status82=0x1000,gear_status84=0x1234,gear_status86=0xfedc))
+        self.assertTrue(all(key not in state['character_stats']['1'] for key in XenogearsDisc.GEAR_STATS))
         self.assertEqual(state['gold'],1234)
         expected={name:0 for name in XenogearsDisc.CHARACTER_STATS}
         expected.update(hp=7,max_hp=50,ep=3,max_ep=10,weight_base=50,weight_extra=3,attack=255,defence=12,agility=129,status84=0x8001,ap_per_turn=3)

@@ -1,6 +1,9 @@
 """Synthetic Gear records: absolute samples, escaped deltas and native bases."""
 import struct
 import unittest
+from unittest.mock import patch
+import tempfile
+from pathlib import Path
 import numpy as np
 from asset_pipeline.rig_assets import RigAssetImporter
 
@@ -39,6 +42,32 @@ class RigAssetsTests(unittest.TestCase):
         duration=importer.animation('fixture',[sample,sample,sample])
         np.testing.assert_allclose(np.frombuffer(importer.binary,dtype='<f4',count=3),[0,1/30,2/30])
         self.assertAlmostEqual(duration,2/30)
+
+    def test_field_wait_can_interrupt_a_transition_without_waiting_for_its_end(self):
+        # Independent source expectations: field counter > 1 advances two
+        # 30 Hz samples, then track release freezes halfway through a four-
+        # sample blend. Completion-wait instead reaches its original endpoint.
+        for code,expected in ((bytes.fromhex('1300010000040100010008000000'),[0,.25,.5]),
+                              (bytes.fromhex('13000100000421000000'),[0,.25,.5,.75,1]),
+                              (bytes.fromhex('010003000000'),[0,0,0,0,0])):
+            poses=[]
+            for x in (0,64):
+                pose=bytearray(36);struct.pack_into('<4H',pose,0,1,1,0,1)
+                struct.pack_into('<2H',pose,12,1,1);struct.pack_into('<3h',pose,30,x,0,0);poses.append(bytes(pose))
+            rig=RigAssetImporter.__new__(RigAssetImporter)
+            rig.data1=[b'',b'',struct.pack('<2h',-1,-1)];rig.data2=[b'animation',b'']
+            rig.resource=0;rig.scale=1;rig.model_yaw=0;rig.poses_only=False;rig.animation_ids=(0,);rig.textures={};rig.binary=bytearray()
+            rig.native=dict(nodes=[],meshes=[],materials=[],textures=[],images=[],samplers=[],accessors=[],bufferViews=[])
+            with tempfile.TemporaryDirectory() as folder,patch.object(rig,'load_textures'),patch.object(rig,'model',return_value=dict(blocks=[])),patch.object(rig,'parts',side_effect=lambda data:[b'poses',code] if data==b'animation' else poses):
+                rig.export(Path(folder))
+            animation=rig.native['animations'][0]
+            times=rig.native['accessors'][animation['samplers'][0]['input']]
+            position=rig.native['accessors'][animation['samplers'][1]['output']]
+            positions=np.frombuffer(rig.binary,dtype='<f4',count=position['count']*3,offset=rig.native['bufferViews'][position['bufferView']]['byteOffset']).reshape(-1,3)
+            np.testing.assert_allclose(positions[:,0],expected)
+            clock=np.frombuffer(rig.binary,dtype='<f4',count=times['count'],offset=rig.native['bufferViews'][times['bufferView']]['byteOffset'])
+            np.testing.assert_allclose(clock,np.arange(len(expected))/30)
+            self.assertFalse(rig.native['extras']['animation_plans']['0']['loop'])
 
     def test_s16_rotations_and_escaped_translations_are_absolute(self):
         header = bytearray(24)

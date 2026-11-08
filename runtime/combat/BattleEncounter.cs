@@ -1,0 +1,195 @@
+using System;
+using System.Numerics;
+using System.Text.Json;
+using Wol.Engine.Combat;
+
+namespace Xeno.Combat;
+
+/// <summary>One native encounter, its compiled decisions, and commands referencing the campaign's actual party records.</summary>
+public sealed partial class BattleEncounter
+{
+    public XenoWorld World { get; }
+    public BattleState State { get; }
+    public int Field { get; }
+    public int Formation { get; }
+    public CommandExecutor<XenoWorld,CombatCommand> Commands { get; }
+    private readonly Func<XenoWorld,CommandResult>?[,] _decisions=new Func<XenoWorld,CommandResult>?[3,BattleState.SlotCount];
+    private readonly BattleMenuRoute[,] _menuRoutes=new BattleMenuRoute[26,4];
+    private readonly int[][] _menuMappings;
+    private readonly int[] _rewardCategories;
+    private readonly BattleItem[] _items=new BattleItem[48];
+    private readonly byte[] _attackChain = new byte[24];
+    private readonly CombatCommand[] _calculate=new CombatCommand[BattleState.SlotCount];
+
+    public BattleEncounter(XenoWorld world,JsonElement source,CommandExecutor<XenoWorld,CombatCommand> commands)
+    {
+        if (source.GetProperty("schema").GetInt32()!=1) throw new ArgumentException("Unsupported native encounter schema.");
+        if (world.Battle!=null) throw new InvalidOperationException("An encounter is already active.");
+        World=world;Commands=commands;Field=source.GetProperty("field").GetInt32();Formation=source.GetProperty("formation").GetInt32();
+        var controls=source.GetProperty("controls");var mappings=controls.GetProperty("loadouts");
+        byte[] markerColors=[];
+        if (controls.TryGetProperty("marker_colors",out var colors))
+        {
+            if (colors.GetArrayLength()!=64) throw new ArgumentException("Invalid original cursor color cycle.");
+            markerColors=new byte[64];for (int index=0;index<64;index++) { byte color=colors[index].GetByte();if (color<128) throw new ArgumentException("Invalid original cursor color.");markerColors[index]=color; }
+        }
+        if (mappings.GetArrayLength()!=16) throw new ArgumentException("Invalid original command loadout count.");
+        _menuMappings=new int[16][];
+        for (int index=0;index<16;index++)
+        {
+            var table=mappings[index];if (table.GetArrayLength()!=28) throw new ArgumentException("Invalid original command mapping size.");
+            _menuMappings[index]=new int[28];for (int entry=0;entry<28;entry++) _menuMappings[index][entry]=table[entry].GetByte();
+        }
+        foreach (var menu in controls.GetProperty("routes").EnumerateObject())
+        {
+            int page=int.Parse(menu.Name,System.Globalization.CultureInfo.InvariantCulture);if ((uint)page>=26 || menu.Value.GetArrayLength()!=4) throw new ArgumentException("Invalid original menu route.");
+            for (int direction=0;direction<4;direction++)
+            {
+                var route=menu.Value[direction];int count=route.GetArrayLength();if (count is not (2 or 4)) throw new ArgumentException("Invalid original menu route operands.");
+                int destination=route[0].GetByte(),mask=route[1].GetUInt16(),alternate=count==4?route[2].GetByte():-1,alternateMask=count==4?route[3].GetUInt16():0;
+                if (destination>=26 || alternate>=26) throw new ArgumentException("Invalid original menu destination.");
+                _menuRoutes[page,direction]=new(destination,mask,alternate,alternateMask);
+            }
+        }
+        var items=source.GetProperty("items");if (items.GetArrayLength()!=48) throw new ArgumentException("Invalid original consumable table.");
+        for (int index=0;index<48;index++)
+        {
+            var record=items[index];if (record.GetArrayLength()!=16) throw new ArgumentException("Invalid original consumable definition.");
+            _items[index]=new(record[4].GetByte()|(record[5].GetByte()<<8),record[8].GetByte(),record[10].GetByte()|(record[11].GetByte()<<8),record[12].GetByte()|(record[13].GetByte()<<8),record[14].GetByte()|(record[15].GetByte()<<8));
+        }
+        var results=source.GetProperty("results");var categories=results.GetProperty("categories");
+        _rewardCategories=new int[categories.GetArrayLength()];
+        for (int index=0;index<_rewardCategories.Length;index++) { int category=categories[index].GetInt32();if ((uint)category>=5) throw new ArgumentException("Invalid original reward category.");_rewardCategories[index]=category; }
+        var rewards=BattleRewards.Import(results);
+        State=world.BeginBattle();State.Controls.MarkerColors=markerColors;State.Rewards=rewards;State.Navigation.Order=State.Priority.Entries;
+        try
+        {
+            var chain=source.GetProperty("attack_chain");if (chain.GetArrayLength()!=24) throw new ArgumentException("Invalid source basic-attack chain table.");
+            for (int index=0;index<24;index++) { byte value=chain[index].GetByte();if (value is <1 or >7) throw new ArgumentException("Unconverted basic attack chain entry.");_attackChain[index]=value; }
+            var positions=source.GetProperty("positions");var routes=source.GetProperty("routes");var accessible=source.GetProperty("accessible");
+            if (positions.GetArrayLength()!=4 || routes.GetArrayLength()!=4 || accessible.GetArrayLength()!=4) throw new ArgumentException("Invalid original formation row count.");
+            State.RowPositions=new Vector3[4][];State.Routes=new BattleWaypoint[4][][];
+            for (int row=0;row<4;row++)
+            {
+                if (positions[row].GetArrayLength()!=8 || routes[row].GetArrayLength()!=4 || accessible[row].GetArrayLength()!=4) throw new ArgumentException("Invalid original formation layout.");
+                State.RowPositions[row]=new Vector3[8];State.Routes[row]=new BattleWaypoint[4][];
+                for (int member=0;member<8;member++)
+                {
+                    var point=positions[row][member];State.RowPositions[row][member]=new(point.GetProperty("x").GetSingle(),point.GetProperty("y").GetSingle(),point.GetProperty("z").GetSingle());
+                }
+                for (int target=0;target<4;target++)
+                {
+                    State.AccessibleRows[row,target]=accessible[row][target].GetBoolean();var path=routes[row][target];
+                    var waypoints=new BattleWaypoint[path.GetArrayLength()];int index=0;
+                    foreach (var waypoint in path.EnumerateArray())
+                    {
+                        var point=waypoint.GetProperty("position");int animation=waypoint.GetProperty("animation").GetInt32();
+                        if (animation is not (2 or 3)) throw new ArgumentException("Unsupported source approach animation.");
+                        waypoints[index++]=new(new(point.GetProperty("x").GetSingle(),point.GetProperty("y").GetSingle(),point.GetProperty("z").GetSingle()),animation);
+                    }
+                    State.Routes[row][target]=waypoints;
+                }
+            }
+            if(source.TryGetProperty("gear_positions",out var gearPositions))
+            {
+                if(gearPositions.GetArrayLength()!=8)throw new ArgumentException("Invalid original Gear formation count.");
+                for(int row=0;row<8;row++)
+                {
+                    if(gearPositions[row].GetArrayLength()!=2)throw new ArgumentException("Invalid original Gear formation sides.");
+                    for(int side=0;side<2;side++)
+                    {
+                        var point=gearPositions[row][side];State.GearPositions[row,side]=new(point.GetProperty("x").GetSingle(),point.GetProperty("y").GetSingle(),point.GetProperty("z").GetSingle());
+                    }
+                }
+            }
+            var partyRows=source.GetProperty("party_rows");if (partyRows.GetArrayLength()!=3) throw new ArgumentException("Invalid party row count.");
+            for (int slot=0;slot<world.Roster.Active.Count;slot++)
+            {
+                if(State[slot].Mounted && !source.TryGetProperty("gear_positions",out _))throw new ArgumentException("Mounted party has no original Gear formation positions.");
+                State[slot].Row=State[slot].Mounted?slot:partyRows[slot].GetInt32();
+                State[slot].Character.CommandsDefault=State[slot].Character.CommandsEnabled;
+            }
+            foreach (var enemy in source.GetProperty("enemies").EnumerateArray())
+            {
+                int slot=enemy.GetProperty("slot").GetInt32(),type=enemy.GetProperty("type").GetInt32();
+                if (slot is <3 or >10 || (uint)type>=8) throw new ArgumentException("Invalid source enemy identity.");
+                var actor=State[slot];var record=CharacterState.ReadDisc(type,enemy.GetProperty("character"));
+                record.Mounted=enemy.TryGetProperty("mounted",out var mountedEnemy) && mountedEnemy.GetBoolean();
+                record.EntityFlags=enemy.GetProperty("entity_flags").GetInt32();record.StopTicks=enemy.GetProperty("stop_ticks").GetInt32();record.CommandsDefault=record.CommandsEnabled;
+                var timers=enemy.GetProperty("status_timers");if (timers.GetArrayLength()!=13) throw new ArgumentException("Invalid enemy status timer count.");
+                for (int timer=0;timer<13;timer++) record.StatusTimers[timer]=timers[timer].GetByte();
+                actor.SetEnemy(record);actor.EnemyType=type;actor.Row=enemy.GetProperty("row").GetInt32();actor.Hidden=enemy.GetProperty("hidden").GetBoolean();
+                actor.ExpReward=enemy.GetProperty("exp").GetUInt32();actor.GoldReward=enemy.GetProperty("gold").GetUInt32();actor.PhysicalExpWeight=actor.EtherExpWeight=1;
+                var drops=enemy.GetProperty("drops");if (drops.GetArrayLength()!=2) throw new ArgumentException("Invalid source drop count.");
+                actor.PrimaryDrop=new(drops[0].GetProperty("category").GetInt32(),drops[0].GetProperty("item").GetInt32(),drops[0].GetProperty("chance").GetInt32());
+                actor.SecondaryDrop=new(drops[1].GetProperty("category").GetInt32(),drops[1].GetProperty("item").GetInt32(),drops[1].GetProperty("chance").GetInt32());
+            }
+            for (int slot=0;slot<BattleState.SlotCount;slot++)
+            {
+                var actor=State[slot];if (!actor.Filled) continue;
+                if ((uint)actor.Row>=(actor.Mounted?8:4)) throw new ArgumentException("Invalid original formation row.");
+                if(actor.Mounted && !source.TryGetProperty("gear_positions",out _))throw new ArgumentException("Mounted enemy has no original Gear formation positions.");
+                ref var row=ref State.Formations[actor.Row+(slot<3?0:8)+(actor.Mounted?16:0)];
+                int member=actor.Mounted?0:row.Count;if (member>=(slot<3?3:5)) throw new ArgumentException("The source formation exceeds its row capacity.");
+                actor.Member=member;row.Count=actor.Mounted?1:row.Count+1;row.MemberMask|=1<<member;
+                actor.Home=actor.Position=actor.Mounted?State.GearPositions[actor.Row,slot<3?0:1]:State.RowPositions[actor.Row][member+(slot<3?0:3)];
+            }
+            var bindings=new EnemyDecisionBindings(commands);
+            foreach (var decision in source.GetProperty("decisions").EnumerateArray())
+            {
+                var origin=decision.GetProperty("source");int slot=origin.GetProperty("slot").GetInt32();int program=origin.GetProperty("program").GetInt32() switch { 0=>0,2=>1,3=>2,_=>throw new ArgumentException("Invalid enemy program phase.") };
+                if (slot is <3 or >10 || !State[slot].Filled || _decisions[program,slot]!=null) throw new ArgumentException("An enemy decision has no unique encounter owner.");
+                _decisions[program,slot]=CommandExecutor<XenoWorld,CombatCommand>.CompileSynchronous(decision,bindings);
+            }
+            bindings.Seal();bindings.ReleaseAuthoring();
+            int partyCount=world.Roster.Active.Count,enemyCount=0,endCount=0;
+            for (int slot=3;slot<11;slot++) if (State[slot].Filled) { enemyCount++;if (_decisions[2,slot]!=null) endCount++; }
+            var party=new BattleParticipant[partyCount];var enemies=new BattleParticipant[enemyCount];var endTurns=new int[endCount];
+            int next=0,last=0;for (int slot=3;slot<11;slot++) if (State[slot].Filled) { enemies[next++]=State[slot];if (_decisions[2,slot]!=null) endTurns[last++]=slot; }
+            for (int slot=0;slot<partyCount;slot++) party[slot]=State[slot];
+            var partySlots=new int[partyCount];var enemySlots=new int[enemyCount];for (int index=0;index<partyCount;index++) partySlots[index]=party[index].Slot;for (int index=0;index<enemyCount;index++) enemySlots[index]=enemies[index].Slot;
+            State.Cycle=new() { Party=partySlots,Enemies=enemySlots,EndTurn=endTurns };
+            var partyProfiles=source.GetProperty("party_attacks");
+            for (int slot=0;slot<11;slot++)
+            {
+                var actor=State[slot];if (!actor.Filled) continue;
+                AttackProfile[] profiles;
+                if (slot<3)
+                {
+                    profiles=new AttackProfile[partyProfiles.GetArrayLength()];int index=0;bool supported=false;
+                    foreach (var profile in partyProfiles.EnumerateArray())
+                    {
+                        int character=profile.GetProperty("character").GetInt32(),gear=profile.TryGetProperty("gear",out var sourceGear)?sourceGear.GetInt32():-1;
+                        supported|=character==actor.Character.Id && gear==(actor.Mounted?actor.Character.Gear.Id:-1);
+                        profiles[index++]=AttackProfile.Import(profile.GetProperty("records"),actor,enemies,character,gear);
+                    }
+                    if (!supported) throw new ArgumentException("The active character has no imported attack records.");
+                }
+                else profiles=[AttackProfile.Import(source.GetProperty("enemy_attacks"),actor,party)];
+                _calculate[slot]=new(CombatOperation.CalculatePlan,actor,Targets:slot<3?enemies:party,Profiles:profiles);
+            }
+            for(int slot=0;slot<BattleState.SlotCount;slot++)
+            {
+                var actor=State[slot];if(!actor.Filled)continue;
+                var selected=commands.ExecuteImmediate(world,new CombatCommand(CombatOperation.PrioritizeTargets,actor,Targets:_calculate[slot].Targets));
+                if(!selected.Succeeded)throw new ArgumentException(selected.Error);
+                actor.CurrentTarget=State.Priority.Default;
+            }
+        }
+        catch { world.EndBattle();throw; }
+    }
+    public CommandResult Decide(int slot,BattleProgram program)
+    {
+        if (!ReferenceEquals(World.Battle,State)) return new(false,"The encounter has retired.");
+        int phase=program switch { BattleProgram.Turn=>0,BattleProgram.Reaction=>1,BattleProgram.EndTurn=>2,_=>-1 };
+        if (slot is <3 or >10 || phase<0 || _decisions[phase,slot] is not { } execute) return new(false,"No imported decision exists for this enemy phase.");
+        var ai=State.Decisions;ai.ReadySlot=-1;ai.ReadyProgram=BattleProgram.None;
+        switch (phase) { case 0:ai.TurnSlot=slot;break;case 1:ai.ReactionSlot=slot;break;case 2:ai.EndTurnSlot=slot;break; }
+        return execute(World);
+    }
+    public CommandResult Calculate(int slot)
+    {
+        if (!ReferenceEquals(World.Battle,State) || (uint)slot>=11 || !State[slot].Filled) return new(false,"No current actor owns this calculation.");
+        return Commands.ExecuteImmediate(World,_calculate[slot]);
+    }
+}

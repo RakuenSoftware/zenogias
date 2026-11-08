@@ -106,7 +106,7 @@ def main():
         if executable is not None:
             retail_movement(executable,overlay,0,0,False,bytes.fromhex('bc948e'),attachment_result=attached,parent_fields={0x74:struct.pack('<I',0x80160000),0x40038:struct.pack('<H',extent)})
             assert attached==[3*65536,(-3-extent)*65536,4*65536],(extent,attached)
-        compiler=BattleEffectCompiler(None,{'3':dict(extent_path=['battle_slots','3','extent'])});compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('bc948e');compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler=BattleEffectCompiler(None,{'3':dict(extent_path=['battle_frames','3','frame_extent'])});compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('bc948e');compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
         compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target='3')))
         identity='target_extent';catalogs[identity]=compiler.catalog
         state=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world),battle_slots={'3':dict(extent=extent)});state['battle_effects']['effect']['requested']=1
@@ -216,10 +216,16 @@ def main():
         for subgroup in (0,1,7,127):
             attached=[];retail_movement(executable,overlay,1,0,False,bytes([0xbc,subgroup,0x8e]),attachment_result=attached)
             assert attached==[229376,-147456,278528],(subgroup,attached)
+    for case in cases:
+        state=case['world'];state['vars']={}
+        native='battle_slots' in state
+        if native:
+            case['target_extent']=state.pop('battle_slots')['3']['extent'];state['battle_drawing']=[3]
+        case.update(catalog=catalogs[case['catalog_id']],source=dict(variable_signed={},native_combat=native),interactions={})
     with tempfile.TemporaryDirectory(prefix='xeno-effect-movement-') as temporary:
-        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=catalogs,cases=cases)))
-        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
-        assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
+        path=Path(temporary)/'cases.json';path.write_text(json.dumps(cases))
+        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/native_effect_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
+        assert result.returncode==0 and 'XENO_NATIVE_EFFECT_VALUES_PASS' in result.stdout,result.stdout+result.stderr
     if executable is not None:
         for value in (0,1,127,128,255):
             motion=[];retail_movement(executable,overlay,0,0,False,bytes([0xa1,value,0x8e]),motion_result=motion)

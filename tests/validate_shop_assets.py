@@ -10,7 +10,7 @@ import tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 from asset_pipeline.rig_assets import RigAssetImporter
-from asset_pipeline.shop_rules import ShopRulesCompiler
+from asset_pipeline.shop_catalog import ShopCatalogImporter
 from asset_pipeline.field_events import FieldEventCompiler,compile_disc_field
 from asset_pipeline.shop_assets import ShopAssetImporter
 from asset_pipeline.title_menu import extract_title_menu
@@ -25,9 +25,16 @@ def main():
         items=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[2])
         equipment_raw=disc.file(disc.dirs[16]);equipment_bundle=RigAssetImporter.parts(equipment_raw);equipment_records={1:unpack(equipment_bundle[1]),2:unpack(equipment_bundle[2])}
         bundle=disc.field(6);script=unpack(bundle[struct.unpack_from('<I',bundle,0x144)[0]:]);actors=struct.unpack_from('<I',script,0x80)[0];code=script[0x84+actors*64:]
-        compiler=ShopRulesCompiler(disc);package=compiler.compile()
+        compiler=ShopCatalogImporter(disc)
+        # Deliberate menu inputs. Execution uses ShopState, not a merchant flow graph.
+        package=dict(actions={},catalog=[],configuration={},world=dict(shop=dict(
+            open=False,merchant=1,busy=False,page='main',selection=2,confirmation=False,close_requested=False,
+            sell_category=3,active_sale_bank=0,equipped_mode=False,cursor=0,scroll=0,sell_count=0,
+            sell_entries=[],sell_view=[],sell_basket=[0]*150,sell_cost=0,basket=[0]*len(compiler.stock),basket_cost=0,
+            details_cursor=-1,stored_count=0,detail_item=0,equipped_members=[],equipped_cursor=0,equipped_owner=-1,
+        )))
         field_package=compile_disc_field(disc,6,initial_progress=6)
-        assert not field_package['errors'] and all(name in field_package['actions'] for name in ('shop.purchase','shop.sale'))
+        assert not field_package['errors'] and field_package['world']['shop_catalog']==compiler.export_catalog()
         shop_edges=[edge for flow in field_package['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] if any(command['type']=='shop.open' for command in edge.get('commands',[]))]
         assert len(shop_edges)==1 and shop_edges[0]['source']['pc']==0xb2 and shop_edges[0]['source']['bytes']=='fe590180'
         with tempfile.TemporaryDirectory(prefix='xeno-shop-interface-') as folder:
@@ -365,26 +372,6 @@ def main():
     world=copy.deepcopy(package['world']);world['shop']['open']=True;world.update(gold=100,inventory={'1':2,'257':2},inventory_slots={'0':[1]+[-1]*149,'1':[257]+[-1]*99})
     sale_cases.append(dict(name='sale_then_repurchase',catalog_id='shop',actions=package['actions'],world=world,action='shop.sale',facts=dict(quantities=[2]+[0]*149),dispatches=[dict(action='shop.purchase',facts=dict(quantities=[1,0,0,0]))],expected=[dict(path=['gold'],value=100),dict(path=['inventory'],value={'1':1,'257':2}),dict(path=['inventory_slots','0'],value=[1]+[-1]*149),dict(path=['inventory_slots','1'],value=[257]+[-1]*99),dict(path=['shop','result'],value='ok')]))
     cases+=sale_cases
-    header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1)
-    session=FieldEventCompiler(bytes(header)+bytes.fromhex('fe59018087098000'),field=6).compile()
-    catalogs={'shop':package['catalog'],'shop.field':[session['flow']]+package['catalog']}
-    for name,receipts,dispatches,opened,count,result,gold,quantity in (
-        ('field_shop_wait',[],[],True,0,'',100,0),
-        ('field_shop_purchase',[],[dict(action='shop.purchase',facts=dict(quantities=[1,0,0,0]))],True,0,'ok',80,1),
-        ('field_shop_close',[dict(type='shop.open',args=dict(merchant=1))],[],False,1,'',100,0),
-    ):
-        world=copy.deepcopy(package['world']);world.update(menu_open=False,gold=100,inventory={'1':0},inventory_slots={'0':[-1]*150},vars=session['variables'],entities={'0':dict(initialized=False)},initialized_count=0)
-        cases.append(dict(name=name,catalog_id='shop.field',actions={'field.test':{},**package['actions']},world=world,action='field.test',receipts=receipts,dispatches=dispatches,expected_command_counts={} if receipts else {'shop.open':1},expected=[dict(path=['shop','open'],value=opened),dict(path=['menu_open'],value=opened),dict(path=['initialized_count'],value=count),dict(path=['vars','0'],value=9 if receipts else 0),dict(path=['gold'],value=gold),dict(path=['inventory','1'],value=quantity),dict(path=['shop','result'],value=result)]))
-    # Retain the complete original merchant routine as well as the isolated
-    # opcode check: greeting, first-visit flag, shop wait, farewell and return.
-    merchant_flow=next(flow for flow in field_package['catalog'] if flow['id']=='field.6.actor.11.script.2')
-    catalogs['shop.merchant']=[merchant_flow]+package['catalog']
-    for first_visit in (True,False):
-        for closing in (False,True):
-            world=copy.deepcopy(field_package['world']);world['first_tick']=True;world['requests']['11.2']['requested']=1;world['vars']['1030']=0 if first_visit else 1
-            receipts=[dict(type='dialogue.wait',facts=dict(choice=0))]
-            if closing:receipts += [dict(type='shop.open',args=dict(merchant=1)),dict(type='dialogue.wait',facts=dict(choice=0))]
-            cases.append(dict(name=f'merchant_first_{first_visit}_closed_{closing}',catalog_id='shop.merchant',actions={'field.test':{},**package['actions']},world=world,action='field.test',receipts=receipts,expected=[dict(path=['shop','open'],value=not closing),dict(path=['menu_open'],value=not closing),dict(path=['vars','1030'],value=1),dict(path=['requests','11.2','completed'],value=1 if closing else 0),dict(path=['gold'],value=world['gold']),dict(path=['inventory'],value=world['inventory']),dict(path=['inventory_slots'],value=world['inventory_slots'])]))
     menu_cases=[]
     for sequence,selection in navigation:
         world=copy.deepcopy(package['world']);world['shop']['open']=True;world.update(gold=100,inventory={'1':2},inventory_slots={'0':[1]+[-1]*149})
@@ -471,11 +458,14 @@ def main():
     sell_input_cases=[]
     for button,cursor,scroll,count,pending,owned,price,source_cursor,source_scroll,source_pending,source_cost in sell_input_source:
         item=1 if price else 47;entries=[dict(slot=3+index,item=item if index==0 else index+1,count=owned,price=price) for index in range(count)]
-        world=copy.deepcopy(package['world']);world['shop'].update(open=True,page='sell_items',cursor=cursor,scroll=scroll,sell_count=count,sell_entries=entries,sell_basket=[0]*3+[pending]+[0]*146,sell_cost=pending*price);world.update(gold=100,inventory={str(item):owned},inventory_slots={'0':[-1]*3+[item]+[-1]*146})
+        world=copy.deepcopy(package['world']);world['shop'].update(open=True,page='sell_items',cursor=cursor,scroll=scroll,sell_count=count,sell_entries=entries,sell_basket=[0]*3+[pending]+[0]*146,sell_cost=pending*price);world.update(gold=100,inventory={str(entry['item']):entry['count'] for entry in entries},inventory_slots={'0':[-1]*3+[entry['item'] for entry in entries]+[-1]*(147-len(entries))})
         sell_input_cases.append(dict(name=f'sell_input_{button}_{cursor}_{scroll}_{count}_{pending}_{price}',catalog_id='shop',actions=package['actions'],world=world,action='shop.sell_input',facts=dict(button=button),expected=[dict(path=['shop','cursor'],value=source_cursor),dict(path=['shop','scroll'],value=source_scroll),dict(path=['shop','sell_basket'],value=[0]*3+[source_pending]+[0]*146),dict(path=['shop','sell_cost'],value=source_cost),dict(path=['gold'],value=100),dict(path=['inventory'],value=world['inventory']),dict(path=['inventory_slots'],value=world['inventory_slots'])]))
     for button,cost,page in ((4,0,'sell_items'),(4,10,'sell_confirm'),(5,0,'sell'),(5,10,'sell_cancel')):
         world=copy.deepcopy(package['world']);world['shop'].update(open=True,page='sell_items',sell_cost=cost);world.update(gold=100,inventory={})
-        sell_input_cases.append(dict(name=f'sell_prompt_{button}_{cost}',catalog_id='shop',actions=package['actions'],world=world,action='shop.sell_input',facts=dict(button=button),expected=[dict(path=['shop','page'],value=page),dict(path=['gold'],value=100),dict(path=['inventory'],value={})]))
+        if cost:
+            world['shop'].update(sell_entries=[dict(slot=0,item=1,count=2,price=10)],sell_count=1,sell_basket=[1]+[0]*149)
+            world.update(inventory={'1':2},inventory_slots={'0':[1]+[-1]*149})
+        sell_input_cases.append(dict(name=f'sell_prompt_{button}_{cost}',catalog_id='shop',actions=package['actions'],world=world,action='shop.sell_input',facts=dict(button=button),expected=[dict(path=['shop','page'],value=page),dict(path=['gold'],value=100),dict(path=['inventory'],value=world['inventory'])]))
     world=copy.deepcopy(package['world']);world['shop'].update(open=True,page='main',sell_category=0);world.update(gold=100,inventory={'1':2,'6':3},inventory_slots={'0':[-1,1,-1,6]+[-1]*146})
     sell_input_cases.append(dict(name='sell_full_control_sequence',catalog_id='shop',actions=package['actions'],world=world,action='shop.main_input',facts=dict(button=1),dispatches=[dict(action='shop.main_input',facts=dict(button=4)),dict(action='shop.sell_category_input',facts=dict(button=4)),dict(action='shop.sell_input',facts=dict(button=0)),dict(action='shop.sell_input',facts=dict(button=1)),dict(action='shop.sell_input',facts=dict(button=0)),dict(action='shop.sell_input',facts=dict(button=4)),dict(action='shop.sell_decide',facts=dict(confirm=True))],expected=[dict(path=['shop','page'],value='sell'),dict(path=['shop','sell_category'],value=3),dict(path=['shop','result'],value='ok'),dict(path=['gold'],value=160),dict(path=['inventory'],value={'1':1,'6':2}),dict(path=['inventory_slots','0'],value=[-1,1,-1,6]+[-1]*146),dict(path=['shop','busy'],value=False),dict(path=['shop','draft_inventory'],value={}),dict(path=['shop','draft_slots'],value=[])]))
     world=copy.deepcopy(package['world']);world['shop'].update(open=True,page='sell');world.update(gold=100,inventory={'47':2,'1':1},inventory_slots={'0':[-1,47,-1,1]+[-1]*146})
@@ -751,6 +741,8 @@ def main():
         case=copy.deepcopy(source);case['name']+='confirmed_with_source_controls';case['dispatches']=case['dispatches'][:-1]+[dict(action='shop.confirm_input',facts=dict(button=2)),dict(action='shop.confirm_input',facts=dict(button=4))];confirmation_cases.append(case)
     for page,action,cost_key in (('buy','shop.buy_input','basket_cost'),('sell_items','shop.sell_input','sell_cost')):
         world=copy.deepcopy(package['world']);world.update(gold=100,inventory={'1':3},inventory_slots={'0':[1]+[-1]*149});world['shop'].update(open=True,page=page,confirmation=True);world['shop'][cost_key]=20
+        if page=='buy':world['shop']['basket'][0]=1
+        else:world['shop']['sell_basket'][0]=2
         confirmation_cases.append(dict(name='confirmation_reopens_on_no_'+page,catalog_id='shop',actions=package['actions'],world=world,action=action,facts=dict(button=4),expected=[dict(path=['shop','confirmation'],value=False),dict(path=['shop','page'],value='buy_confirm' if page=='buy' else 'sell_confirm'),dict(path=['gold'],value=100),dict(path=['inventory','1'],value=3)]))
     cases.extend(confirmation_cases)
     window_cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(machine.reg_write(UC_MIPS_REG_V0,0x80130000),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x80031bdc,end=0x80031bdc)
@@ -969,16 +961,26 @@ def main():
             preview_assets.update(FieldAssetImporter.install_fields(owned,preview,(6,)))
             preview_program=compile_disc_field(owned,6,initial_progress=None,party=[0],reachable_only=True)
             assert not preview_program['errors'],preview_program['errors']
-            preview_program['world']['test_purchase_observed']=False
-            preview_program['catalog'].append(dict(id='test.purchase_observer',auto_start=True,when=dict(path=['inventory','1'],op='gt',value=preview_program['world']['inventory']['1']),entry='observe',nodes=dict(observe=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=['test_purchase_observed'],value=True)],end='observed')]))))
         field_file='field-6-events.json';(preview/field_file).write_text(json.dumps(preview_program))
         preview_assets['field.6.events']=dict(file=field_file)
         (preview/'presentation-cases.json').write_text(json.dumps(dict(assets=preview_assets,samples=main_samples,buy_samples=buy_samples,selector_samples=selector_samples)))
     for case in cases:case['configuration']=package['configuration']
+    # Greeting/first-visit/close receipts are exercised against the real source
+    # scene in ValidateShopPresentation, including both physical visits.
+    native_cases=[]
+    for case in cases:
+        case['expected']=[check for check in case['expected'] if check['path'][:2] not in (["shop","busy"],["shop","draft_inventory"],["shop","draft_slots"],["shop","equipped_draft"],["shop","sell_view_dirty"])]
+        for key in ('catalog_id','catalog','actions','configuration'):case.pop(key,None)
+        native_cases.append(case)
+    export=next((argument.split('=',1)[1] for argument in sys.argv if argument.startswith('--export=')),None)
+    if export:
+        Path(export).write_text(json.dumps(dict(catalog=compiler.export_catalog(),cases=native_cases)))
+        print(f'XENO_SHOP_CASES_EXPORTED cases={len(cases)}')
+        return
     with tempfile.TemporaryDirectory(prefix='xeno-shop-') as temporary:
-        fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(dict(catalogs=catalogs,cases=cases)))
-        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(Path(__file__).resolve().parents[1]),'res://tests/validate_field_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=60)
-        assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
+        fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(dict(catalog=compiler.export_catalog(),cases=native_cases)))
+        result=subprocess.run(['dotnet','run','--project',str(Path(__file__).resolve().parents[1]/'tests/domain/XenoDomainContracts.csproj'),'--','--shop-cases='+str(fixture)],capture_output=True,text=True,timeout=120)
+        assert result.returncode==0 and 'XENO_NATIVE_SHOP_SOURCE_PASS' in result.stdout,result.stdout+result.stderr
         print(result.stdout.strip())
     print(f'XENO_SHOP_SOURCE_PASS dispatch={dispatch_cases} real_operand_reader=1 merchant_byte=1 menu=4 awaited_flag=1 pc_wrap=1 stock_records=40 lahan_stock=4 prices=4 price_boundaries=8 original_compaction=1 original_buy_and_sell_price=1')
     print(f'XENO_SHOP_SALE_SOURCE_PASS eligibility={sale_list_cases} baskets={sale_baskets} item_flag_0x10=1 zero_price_allowed=1 ordered_holes=1 gold_cap=9999999 sound_stub=1')
@@ -1007,7 +1009,7 @@ def main():
     print(f'XENO_SHOP_WINDOWS_SOURCE_PASS windows=4 textured_parts={window_parts} palette_alpha_checks={window_texture_checks} original_font_and_layout=1 fill_rgb=104 semi_transparency=1 final_gpu_blending_unverified=1')
     print(f'XENO_SHOP_DESCRIPTION_SOURCE_PASS original_text_pixel_comparisons={source_shop_text_pixels} selected_descriptions=4 source_geometry=1 equipment_mask_stub=1')
     print(f'XENO_SHOP_STORED_COUNT_PASS source_counts={stored_source} original_lookup_and_font=1 native_cases={len(details_cases)} canonical_inventory=1 empty_rows=1 refresh_after_purchase=1 source_geometry=1')
-    print(f'XENO_SHOP_CONFIRMATION_INPUT_PASS source_sequences={len(confirmation_sequences)} native_cases={len(confirmation_cases)} initial_no=1 left_yes=1 right_no=1 cancel_without_commit=1 shared_transaction_graphs=1 presentation_unverified=1')
+    print(f'XENO_SHOP_CONFIRMATION_INPUT_PASS source_sequences={len(confirmation_sequences)} native_cases={len(confirmation_cases)} initial_no=1 left_yes=1 right_no=1 cancel_without_commit=1 native_transactions=1 presentation_unverified=1')
     print('XENO_SHOP_CONFIRMATION_LAYOUT_PASS pages=4 choices=2 original_font_and_layout=1 original_total_glyphs=1 original_half_size_cursor=1 animation_wait_stub=1 gpu_upload_stub=1')
     print(f'XENO_SHOP_SELL_VIEW_PASS native_cases={len(sell_view_cases)} source_row_pixels={sell_row_pixels} source_headers={sell_header_checks} banks=3 scroll=1 canonical_pending_slots=1 original_row_routine=1 original_header_geometry=1')
     print('XENO_SHOP_EQUIPPED_SELECTOR_SOURCE_PASS sequences=6 original_slot_offsets=1 accessories_only=1 duplicate_ids=1 empty_slots=1 sorted_available_characters=1 no_mutation_before_checkout=1 portraits_and_list_presenter_stub=1')

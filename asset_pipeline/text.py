@@ -19,15 +19,20 @@ def messages(bundle):
             elif value == 2:
                 text += '\n\n'
                 tokens.append(dict(type='page', offset=len(text)))
+            elif value == 3:tokens.append(dict(type='confirm_pause',offset=len(text)))
             elif value == 15:
                 sub = bundle[cursor]
                 cursor += 1
                 operand = bundle[cursor]
                 cursor += 1
-                if sub == 0:tokens.append(dict(type='pause', offset=len(text), ticks=operand))
+                if sub == 4:
+                    cursor -= 1  # Retail 80034188: parameter is source word 1C, not the next byte.
+                    tokens.append(dict(type='item_name',offset=len(text)))
+                elif sub == 0:tokens.append(dict(type='pause', offset=len(text), ticks=operand//2))
                 elif sub == 2:
-                    automatic += operand
-                    tokens.append(dict(type='auto_close', offset=len(text), ticks=operand))
+                    duration = (operand+2)//2
+                    automatic += duration
+                    tokens.append(dict(type='auto_close', offset=len(text), ticks=duration))
                 elif sub == 13:
                     if bundle[cursor:cursor+2] != bytes((15,2)) or cursor+3 >= len(bundle) or bundle[cursor+3] != 0:
                         raise ValueError('Nonterminal confirmable dialogue delay is not verified.')
@@ -36,7 +41,8 @@ def messages(bundle):
                     # twice in subsequent waiting frames, then closes on the
                     # next update. Confirm skips to the following close token.
                     tokens.append(dict(type='confirm_window',offset=len(text),ticks=(operand+2)//2,confirmed_ticks=(bundle[cursor+2]+2)//2+1,timeout_choice=255))
-                elif sub == 1:tokens.append(dict(type='style', offset=len(text), value=operand))
+                elif sub == 1:tokens.append(dict(type='rate', offset=len(text), value=operand))
+                elif sub == 14:tokens.append(dict(type='character_delay', offset=len(text), value=operand))
                 elif sub == 5:
                     names = ['Fei','Citan','Elly','Bart','Billy','Rico','Emeralda','Chu-Chu','Maria']
                     text += names[operand] if operand < len(names) else '{character:' + str(operand) + '}'
@@ -45,6 +51,7 @@ def messages(bundle):
             elif 32 <= value <= 57:text += chr(value - 32 + 65)
             elif 61 <= value <= 86:text += chr(value - 61 + 97)
             elif value in punctuation:text += punctuation[value]
+            elif 16<=value<254:text += chr(0xe000+value)
             else:tokens.append(dict(type='unresolved_character', offset=len(text), value=value))
         metadata = 4+count*2+index*2
         dimensions = dict(width=bundle[metadata],height=bundle[metadata+1]) if metadata+2<=min(offsets) else {}

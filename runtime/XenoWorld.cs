@@ -1,0 +1,109 @@
+using System;
+using Wol.Engine.Party;
+using Xeno.Combat;
+
+namespace Xeno;
+
+/// <summary>The campaign owns character records. Encounters refer to these exact records.</summary>
+public sealed partial class XenoWorld
+{
+    public Roster<int, CharacterState> Roster { get; } = new(3, static character => character.Id);
+    public ScriptVariables Variables { get; } = new(0,0x400);
+    public uint RandomSeed;
+    public FieldGeometryRegisters GeometryRegisters;
+    public uint Gold;
+    public InventoryState Inventory { get; } = new();
+    public BattleState? Battle { get; private set; }
+
+    public BattleState BeginBattle()
+    {
+        if (Battle != null) throw new InvalidOperationException("An encounter is already active.");
+        Battle = new(Roster); return Battle;
+    }
+
+    public void EndBattle()
+    {
+        if (Battle == null) throw new InvalidOperationException("No encounter is active.");
+        for (int slot = 0; slot < BattleState.SlotCount; slot++)
+            if (Battle[slot].Filled) Battle[slot].Character.EndEncounter();
+        Battle = null;
+    }
+}
+
+/// <summary>FE0C's six signed halfwords at their verified US overlay addresses. No rendering meaning is inferred.</summary>
+public readonly record struct FieldGeometryRegisters(short At21A0, short At21A2, short At21A4, short At21A6, short At21A8, short At21AA)
+{
+    public static FieldGeometryRegisters Load(System.Text.Json.JsonElement source)
+    {
+        if (source.ValueKind!=System.Text.Json.JsonValueKind.Array || source.GetArrayLength()!=6) throw new ArgumentException("The source geometry register write requires six halfwords.");
+        return new(source[0].GetInt16(),source[2].GetInt16(),source[1].GetInt16(),source[3].GetInt16(),source[5].GetInt16(),source[4].GetInt16());
+    }
+}
+
+public sealed partial class CharacterState(int id)
+{
+    public int Id { get; } = id;
+    public long Hp, MaxHp, Ep, MaxEp;
+    public int Attack, Defence, Armour, Hit, Evade, SpecialAccuracy, Agility, Ether, EtherDefence;
+    public int WeaponId, WeightBase, WeightExtra;
+    public bool Mounted, Available;
+    public int[] Accessories { get; } = new int[3];
+    public int Level, EtherLevel, Abilities0, Abilities1, Abilities2, Abilities3;
+    public uint PhysicalExp, EtherExp;
+    public int PhysicalExpRemaining, EtherExpRemaining;
+    private StatusValue _status32, _status34, _status36, _status38, _status7c, _status7e, _status80, _status82, _status84, _status86, _status88, _status8a, _status8c, _status8e, _commands;
+    public bool InEncounter { get; private set; }
+    public int Status32 { get => _status32.Current(InEncounter); set => _status32.Set(value, InEncounter); }
+    public int Status34 { get => _status34.Current(InEncounter); set => _status34.Set(value, InEncounter); }
+    public int Status36 { get => _status36.Current(InEncounter); set => _status36.Set(value, InEncounter); }
+    public int Status38 { get => _status38.Current(InEncounter); set => _status38.Set(value, InEncounter); }
+    public int Status7c { get => _status7c.Current(InEncounter); set => _status7c.Set(value, InEncounter); }
+    public int Status7e { get => _status7e.Current(InEncounter); set => _status7e.Set(value, InEncounter); }
+    public int Status80 { get => _status80.Current(InEncounter); set => _status80.Set(value, InEncounter); }
+    public int Status82 { get => _status82.Current(InEncounter); set => _status82.Set(value, InEncounter); }
+    public int Status84 { get => _status84.Current(InEncounter); set => _status84.Set(value, InEncounter); }
+    public int Status86 { get => _status86.Current(InEncounter); set => _status86.Set(value, InEncounter); }
+    public int Status88 { get => _status88.Current(InEncounter); set => _status88.Set(value, InEncounter); }
+    public int Status8a { get => _status8a.Current(InEncounter); set => _status8a.Set(value, InEncounter); }
+    public int Status8c { get => _status8c.Current(InEncounter); set => _status8c.Set(value, InEncounter); }
+    public int Status8e { get => _status8e.Current(InEncounter); set => _status8e.Set(value, InEncounter); }
+    public int CommandsEnabled { get => _commands.Current(InEncounter); set => _commands.Set(value, InEncounter); }
+    public int EntityFlags, CommandLoadout, CommandsDefault, KillTracker, StopTicks;
+    public int ApPerTurn, ApStock, LearningRate, LearningModifier;
+    public int[] Proficiency { get; } = new int[7];
+    public int[] StatusTimers { get; } = new int[13];
+    public GearState Gear { get; } = new();
+
+    internal void BeginEncounter() { InEncounter = true; }
+    internal void EndEncounter()
+    {
+        InEncounter = false;
+        // Guard lasts until this actor's next turn, or until the encounter retires.
+        // It must never protect a party member during the opening of the next battle.
+        EntityFlags &= ~1;
+        _status32.Retire(); _status34.Retire(); _status36.Retire(); _status38.Retire();
+        _status7c.Retire(); _status7e.Retire(); _status80.Retire(); _status82.Retire(); _status84.Retire(); _status86.Retire();
+        _status88.Retire(); _status8a.Retire(); _status8c.Retire(); _status8e.Retire(); _commands.Retire();
+    }
+}
+
+/// <summary>Persistent status plus encounter additions/removals. Entering combat copies no condition state.</summary>
+internal struct StatusValue
+{
+    private int _persistent, _added, _removed;
+    public readonly int Current(bool inEncounter) => inEncounter ? (_persistent | _added) & ~_removed : _persistent;
+    public void Set(int value, bool inEncounter)
+    {
+        if (inEncounter) { _added = value & ~_persistent; _removed = _persistent & ~value; }
+        else _persistent = value;
+    }
+    public void Retire() { _added = _removed = 0; }
+}
+
+public sealed partial class GearState
+{
+    public int Id = -1;
+    public long Hp, MaxHp, Fuel, MaxFuel;
+    public int Status7c, Agility;
+    public int EngineOutput, PowerScale, Armour, PowerTrait0, PowerTrait1, PowerTrait2, Status80, Status82, Status84, Status86;
+}

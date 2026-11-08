@@ -103,11 +103,11 @@ class AudioAssetImporter:
                     from .rig_assets import RigAssetImporter
                     model,sound_id=divmod(identifier,256)
                     if model==0:control=self.disc.file(self.disc.dirs[41]+1)
-                    elif model in (1,2):
+                    elif model in (1,2,3):
                         # Verified opening enemy set: models 0 and 2. Its model and
                         # control pointers are independent within the battle bundle.
                         enemies=self.disc.file(self.disc.dirs[13]+19)
-                        index=0 if model==1 else 2
+                        index={1:0,2:2,3:1}[model]
                         offset=struct.unpack_from('<I',enemies,8+index*12)[0]
                         control=enemies[offset:]
                     else:raise ValueError('Unverified base Gear sound resource.')
@@ -139,6 +139,19 @@ class AudioAssetImporter:
                             bank = candidate
                             break
                     if bank is None:raise ValueError(f'Missing sample bank {bank_id} for music {identifier}.')
+                if kind in ('gear_sound','gear_base_sound','battle_sound','sprite_sound','character_sound'):
+                    # Sequences can select another bank with FC/7C while playing;
+                    # the header's initial bank0 does not describe all instruments.
+                    # Directory2C files5/6 supply the battle banks2/1. Leaving them
+                    # absent makes the retail driver fall back to bank0's UI tones.
+                    battle_banks=[]
+                    for offset,expected in ((4,1),)+(((3,2),) if kind in ('gear_sound','gear_base_sound','battle_sound') else ()):
+                        battle_bank=self.disc.file(self.disc.dirs[44]+offset)
+                        if battle_bank[:4]!=b'wds ' or len(battle_bank)<34 or struct.unpack_from('<H',battle_bank,32)[0]!=expected:raise ValueError('Missing original battle sample bank '+str(expected))
+                        battle_banks.append(battle_bank)
+                    # On-foot fragments occupy bank2's SPU region; their own
+                    # bank replaces it, while common bank1 remains resident.
+                    additional_banks=battle_banks+additional_banks
                 destination = Path(destination).resolve()
                 bank_path,sequence_path=folder/f'bank-{request_index}.bin',folder/f'sequence-{request_index}.bin'
                 bank_path.write_bytes(bank);sequence_path.write_bytes(sequence)

@@ -1,0 +1,93 @@
+using System;
+using System.IO;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Xeno.Tests.Domain;
+
+internal static class SaveContracts
+{
+    public static void Run()
+    {
+        var original=new XenoWorld { Gold=12345,RandomSeed=0xfedcba98,GeometryRegisters=new(-1,2,-3,4,-5,6) };
+        for (int address=0;address<0x400;address+=2) original.Variables.Write(address,address*73+0x8000);
+        int[] capacities=[150,100,200,100,150]; original.Inventory.Categories=new ItemStack[5][];
+        for (int category=0;category<5;category++) original.Inventory.Categories[category]=new ItemStack[capacities[category]];
+        original.Inventory.Add(0,61,3); original.Inventory.Add(1,255,99); original.Inventory.SetSlot(2,77,2*256+20); // Preserve an ordered zero-quantity slot.
+        for (int id=0;id<11;id++)
+        {
+            var character=new CharacterState(id); int value=100+id*100;
+            foreach (var field in typeof(CharacterState).GetFields(BindingFlags.Public|BindingFlags.Instance))
+            {
+                if (field.FieldType==typeof(int)) field.SetValue(character,value++);
+                else if (field.FieldType==typeof(uint)) field.SetValue(character,(uint)value++);
+                else if (field.FieldType==typeof(long)) field.SetValue(character,(long)value++);
+                else if (field.FieldType==typeof(bool)) field.SetValue(character,(value++&1)!=0);
+                else throw new Exception("An untested persistent character field was introduced: "+field.Name);
+            }
+            character.Hp=7; character.Ep=3;
+            foreach (var property in typeof(CharacterState).GetProperties(BindingFlags.Public|BindingFlags.Instance))
+            {
+                if (property.PropertyType==typeof(int[]) && property.GetValue(character) is int[] words) for (int index=0;index<words.Length;index++) words[index]=value++;
+                else if (property.PropertyType==typeof(int) && property.SetMethod?.IsPublic==true) property.SetValue(character,value++);
+            }
+            foreach (var field in typeof(GearState).GetFields(BindingFlags.Public|BindingFlags.Instance))
+            {
+                if (field.FieldType==typeof(int)) field.SetValue(character.Gear,value++);
+                else if (field.FieldType==typeof(long)) field.SetValue(character.Gear,(long)value++);
+                else throw new Exception("An untested persistent Gear field was introduced: "+field.Name);
+            }
+            character.Gear.Hp=10; character.Gear.Fuel=20; original.Roster.AddInactive(character);
+        }
+        original.Roster.SetActive(new[] {2,0,10});
+        using var bytes=new MemoryStream(); using (var writer=new Utf8JsonWriter(bytes)) original.WriteSave(writer);
+        using var json=JsonDocument.Parse(bytes.GetBuffer().AsMemory(0,(int)bytes.Length));
+        var restored=XenoWorld.ReadSave(json.RootElement);
+        if (restored.Roster.Active.Count!=3 || restored.Roster.Active[0].Id!=2 || restored.Roster.Active[1].Id!=0 || restored.Roster.Active[2].Id!=10 || restored.Roster.Inactive.Count!=8 || restored.Battle!=null) throw new Exception("Save restoration lost roster order or revived an encounter.");
+        if (restored.Gold!=original.Gold || restored.RandomSeed!=original.RandomSeed || restored.GeometryRegisters!=original.GeometryRegisters || !restored.Variables.Words.SequenceEqual(original.Variables.Words)) throw new Exception("Save restoration lost campaign scalars or source words.");
+        foreach (var member in restored.Roster.Active)
+        {
+            if (!ReferenceEquals(member,restored.Roster.Get(member.Id))) throw new Exception("The restored active roster has a shadow record.");
+        }
+        for (int id=0;id<11;id++)
+        {
+            var before=original.Roster.Get(id); var after=restored.Roster.Get(id);
+            foreach (var field in typeof(CharacterState).GetFields(BindingFlags.Public|BindingFlags.Instance)) if (!Equals(field.GetValue(before),field.GetValue(after))) throw new Exception("Save omitted persistent character field: "+field.Name);
+            foreach (var property in typeof(CharacterState).GetProperties(BindingFlags.Public|BindingFlags.Instance))
+            {
+                if (property.PropertyType==typeof(int[]))
+                {
+                    if (!((int[])property.GetValue(before)!).AsSpan().SequenceEqual((int[])property.GetValue(after)!)) throw new Exception("Save omitted persistent character bank: "+property.Name);
+                }
+                else if (property.PropertyType!=typeof(GearState) && !Equals(property.GetValue(before),property.GetValue(after))) throw new Exception("Save omitted persistent character property: "+property.Name);
+            }
+            foreach (var field in typeof(GearState).GetFields(BindingFlags.Public|BindingFlags.Instance)) if (!Equals(field.GetValue(before.Gear),field.GetValue(after.Gear))) throw new Exception("Save omitted persistent Gear field: "+field.Name);
+        }
+        for (int category=0;category<5;category++) for (int slot=0;slot<capacities[category];slot++)
+        {
+            var before=original.Inventory.Categories[category][slot]; var after=restored.Inventory.Categories[category][slot];
+            if (before.Item!=after.Item || before.Quantity!=after.Quantity) throw new Exception("Save changed ordered inventory slots.");
+        }
+        var damaged=JsonNode.Parse(json.RootElement.GetRawText())!;
+        damaged["active"]![1]=2;
+        bool duplicateRejected=false; try { using var malformed=JsonDocument.Parse(damaged.ToJsonString()); XenoWorld.ReadSave(malformed.RootElement); } catch (ArgumentException) { duplicateRejected=true; }
+        if (!duplicateRejected || original.Roster.Active[1].Id!=0 || original.Roster.Get(0).Hp!=7) throw new Exception("Invalid roster save changed the live campaign or accepted repeated membership.");
+        damaged=JsonNode.Parse(json.RootElement.GetRawText())!; damaged["inventory"]![0]![1]=new JsonArray(61,4);
+        bool inventoryRejected=false; try { using var malformed=JsonDocument.Parse(damaged.ToJsonString()); XenoWorld.ReadSave(malformed.RootElement); } catch (ArgumentException) { inventoryRejected=true; }
+        if (!inventoryRejected || original.Inventory.Quantity(61)!=3) throw new Exception("A duplicate saved stack was accepted or changed the live inventory.");
+        using (var checkpointSource=JsonDocument.Parse("""{"position":[1.25,2.5,-3.75],"layer":0,"heading":1.234,"camera_sector":2.75}"""))
+        using (var program=JsonDocument.Parse("""{"source":{"variable_signed":{}},"world":{"vars":{},"entities":{},"checkpoint":{"pending":false,"position":{"x":0,"y":0,"z":0},"layer":0,"heading":0,"camera_sector":0}}}"""))
+        {
+            var checkpoint=FieldCheckpointState.ReadSave(checkpointSource.RootElement);
+            var bindings=new XenoFieldBindings<int>(program.RootElement,checkpoint:checkpoint);
+            if (!ReferenceEquals(bindings.Field.Checkpoint,checkpoint) || !checkpoint.Pending || checkpoint.Heading!=1.234 || checkpoint.CameraSector!=2.75) throw new Exception("The restored pose was copied into another owner or truncated to integer angles.");
+        }
+        var battle=restored.BeginBattle();
+        if (!ReferenceEquals(battle[1].Character,restored.Roster.Get(0))) throw new Exception("A restored encounter did not refer to the active roster.");
+        bool encounterRejected=false; try { using var stream=new MemoryStream(); using var writer=new Utf8JsonWriter(stream); restored.WriteSave(writer); } catch (InvalidOperationException) { encounterRejected=true; }
+        if (!encounterRejected) throw new Exception("An in-progress encounter was serialized as persistent campaign state.");
+        restored.EndBattle();
+        Console.WriteLine("XENO_TYPED_SAVE_PASS characters=11 all_public_fields=1 status=1 gear=1 equipment=1 learning=1 ordered_inventory=1 source_words=1 active_order=1 canonical_restored_encounter=1 malformed_preserves_live_state=1 no_save_dto=1");
+    }
+}

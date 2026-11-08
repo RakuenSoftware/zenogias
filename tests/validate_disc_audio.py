@@ -35,6 +35,8 @@ if __name__=='__main__':
         for number in (1,2):
             record=AudioAssetImporter(disc).render([('gear_sound',2*256+number,folder/f'gear-{number}.wav')])[0]
             assert record['loop_start'] is None and record['frames']<44100*10
+            assert len(record['source']['additional_bank_sha256'])==2
+            assert 1 in record['source']['sample_banks'],'Gear attack must use its own bank1 instruments'
             with wave.open(str(folder/f'gear-{number}.wav')) as audio:
                 samples=array.array('h',audio.readframes(audio.getnframes()))
             assert max(map(abs,samples))>1000,'A Gear effect resolved to silence'
@@ -42,6 +44,7 @@ if __name__=='__main__':
         for kind,number in [('gear_base_sound',1),('battle_sound',3)]:
             record=AudioAssetImporter(disc).render([(kind,number,folder/f'{kind}.wav')])[0]
             assert record['loop_start'] is None and record['frames']<44100*10
+            assert len(record['source']['additional_bank_sha256'])==2
             with wave.open(str(folder/f'{kind}.wav')) as audio:
                 samples=array.array('h',audio.readframes(audio.getnframes()))
             assert max(map(abs,samples))>1000,kind+' resolved to silence'

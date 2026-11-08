@@ -1,0 +1,105 @@
+using System;
+using System.Globalization;
+using System.Text.Json;
+
+namespace Xeno;
+
+public partial class XenoFieldBindings<TPresentation> where TPresentation : struct
+{
+    private void RegisterFieldState(JsonElement program)
+    {
+        var field = Field;
+        ReadOnlyInteger("_event_clock", _ => field.Events?.Tick ?? 0, advancesWithEventClock: true);
+        Integer("initialized_count", _ => field.InitializedCount, (_, value) => field.InitializedCount = checked((int)value));
+        Integer("request_order", _ => field.RequestOrder, (_, value) => field.RequestOrder = checked((int)value));
+        Integer("menu_mode", _ => field.MenuMode, (_, value) => field.MenuMode = checked((int)value));
+        Integer("party_frame_mask", _ => field.PartyFrameMask, (_, value) => field.PartyFrameMask = unchecked((uint)value));
+        Boolean("first_tick", _ => field.FirstTick, (_, value) => field.FirstTick = value);
+        WriteMenuOpen=Boolean("menu_open", _ => field.MenuOpen, (_, value) => field.MenuOpen = value);
+        Boolean("pause_disabled",_=>field.PauseDisabled,(_,value)=>field.PauseDisabled=value);
+        ReadOnlyInteger("presentation/movie_frame", _ => field.Movie.Frame);
+        Record("presentation/shared_geometry",static world=>world.GeometryRegisters,static (world,value)=>world.GeometryRegisters=value,FieldGeometryRegisters.Load);
+        ReadDependency("presentation/movie_frame", "_event_clock");
+        Boolean("encounters_enabled", _ => field.EncountersEnabled, (_, value) => field.EncountersEnabled = value);
+        Boolean("battle_transition/pending", _ => field.BattlePending, (_, value) => field.BattlePending = value);
+        var buttonsWrite=Integer("input/buttons", _ => field.Input.Buttons, (_, value) => field.Input.Buttons=checked((int)value));
+        var accumulatedWrite=Integer("input/accumulated", _ => field.Input.Accumulated, (_, value) => field.Input.Accumulated = checked((int)value));
+        var pressedWrite=Integer("input/pressed", _ => field.Input.Pressed, (_, value) => field.Input.Pressed = checked((int)value));
+        var serialWrite=Integer("input/serial", _ => field.Input.Serial, (_, value) => field.Input.Serial = value);
+        InputButtons=(world,buttons)=>
+        {
+            if ((uint)buttons>ushort.MaxValue) throw new ArgumentOutOfRangeException(nameof(buttons));
+            int previous=field.Input.Buttons;
+            pressedWrite(world,field.Input.Pressed|(buttons&~previous));
+            accumulatedWrite(world,field.Input.Accumulated|buttons);
+            if (previous!=buttons) serialWrite(world,checked(field.Input.Serial+1));
+            buttonsWrite(world,buttons);
+        };
+        ClearInputEdges=world=>pressedWrite(world,0);
+        Alias("encounters/buttons", "input/buttons");
+        Integer("encounters/period", _ => field.Encounters.Period, (_, value) => field.Encounters.Period = checked((int)value));
+        Integer("encounters/count", _ => field.Encounters.Count, (_, value) => field.Encounters.Count = checked((int)value));
+        Integer("encounters/index", _ => field.Encounters.Index, (_, value) => field.Encounters.Index = checked((int)value));
+        Integer("encounters/candidate", _ => field.Encounters.Candidate, (_, value) => field.Encounters.Candidate = checked((int)value));
+        Integer("encounters/span", _ => field.Encounters.Span, (_, value) => field.Encounters.Span = checked((int)value));
+        Integer("encounters/found", _ => field.Encounters.Found, (_, value) => field.Encounters.Found = checked((int)value));
+        Integer("encounters/roll",_=>field.Encounters.Roll,(_,value)=>field.Encounters.Roll=checked((int)value));
+        Integer("encounters/selected",_=>field.Encounters.Selected,(_,value)=>field.Encounters.Selected=checked((int)value));
+        Integer("encounters/countdown", _ => field.Encounters.Countdown, (_, value) => field.Encounters.Countdown = checked((int)value));
+        Integer("encounters/requested", _ => field.Encounters.Requested, (_, value) => field.Encounters.Requested = checked((int)value));
+        Integer("encounters/running",_=>field.Encounters.Running,(_,value)=>field.Encounters.Running=checked((int)value));
+        IntegerSequence("encounters/timers",_=>field.Encounters.Timers.Length,(_,index)=>field.Encounters.Timers[index],(_,index,value)=>field.Encounters.Timers[index]=checked((ushort)value));
+        Integer("encounters/completed", _ => field.Encounters.Completed, (_, value) => field.Encounters.Completed = checked((int)value));
+        Boolean("encounters/reset_requested", _ => field.Encounters.ResetRequested, (_, value) => field.Encounters.ResetRequested = value);
+        Boolean("checkpoint/pending", _ => field.Checkpoint.Pending, (_, value) => field.Checkpoint.Pending = value);
+        Integer("checkpoint/layer", _ => field.Checkpoint.Layer, (_, value) => field.Checkpoint.Layer = checked((int)value));
+        Number("checkpoint/heading", _ => field.Checkpoint.Heading, (_, value) => field.Checkpoint.Heading = value);
+        Number("checkpoint/camera_sector", _ => field.Checkpoint.CameraSector, (_, value) => field.Checkpoint.CameraSector = value);
+        Number("checkpoint/position/x", _ => field.Checkpoint.Position.X, (_, value) => field.Checkpoint.Position.X = (float)value);
+        Number("checkpoint/position/y", _ => field.Checkpoint.Position.Y, (_, value) => field.Checkpoint.Position.Y = (float)value);
+        Number("checkpoint/position/z", _ => field.Checkpoint.Position.Z, (_, value) => field.Checkpoint.Position.Z = (float)value);
+        var world = program.GetProperty("world");
+        if (world.TryGetProperty("entities", out var entities))
+            foreach (var entity in entities.EnumerateObject())
+            {
+                int id = int.Parse(entity.Name, CultureInfo.InvariantCulture); string prefix = "entities/" + entity.Name + "/";
+                Boolean(prefix + "initialized", _ => field.Entities[id].Initialized, (_, value) => field.Entities[id].Initialized = value);
+                Boolean(prefix + "query_visible", _ => field.Entities[id].QueryVisible, (_, value) => field.Entities[id].QueryVisible = value);
+                Boolean(prefix + "surface_contact", _ => field.Entities[id].SurfaceContact, (_, value) => field.Entities[id].SurfaceContact = value);
+                Boolean(prefix + "enabled", _ => field.Entities[id].Enabled, (_, value) => field.Entities[id].Enabled = value);
+                Integer(prefix + "inventory_slot", _ => field.Entities[id].InventorySlot, (_, value) => field.Entities[id].InventorySlot = checked((int)value));
+                Integer(prefix + "inventory_free", _ => field.Entities[id].InventoryFree, (_, value) => field.Entities[id].InventoryFree = checked((int)value));
+                Integer(prefix + "item_query", _ => field.Entities[id].ItemQuery, (_, value) => field.Entities[id].ItemQuery = checked((int)value));
+                Integer(prefix + "item_count", _ => field.Entities[id].ItemCount, (_, value) => field.Entities[id].ItemCount = checked((int)value));
+                Integer(prefix + "gold_operand", _ => field.Entities[id].GoldOperand, (_, value) => field.Entities[id].GoldOperand = checked((int)value));
+                Integer(prefix + "party_slot_index", _ => field.Entities[id].PartySlotIndex, (_, value) => field.Entities[id].PartySlotIndex = checked((int)value));
+                Integer(prefix + "update_tick", _ => field.Entities[id].UpdateTick, (_, value) => field.Entities[id].UpdateTick = value);
+                Integer(prefix + "flags0", _ => field.Entities[id].Flags0, (_, value) => field.Entities[id].Flags0 = unchecked((uint)value));
+                Number(prefix + "forced_elevation", _ => field.Entities[id].ForcedElevation, (_, value) => field.Entities[id].ForcedElevation = value);
+                Number(prefix + "base_height", _ => field.Entities[id].BaseHeight, (_, value) => field.Entities[id].BaseHeight = value);
+                Integer(prefix + "flags4", _ => field.Entities[id].Flags4, (_, value) => field.Entities[id].Flags4 = unchecked((uint)value));
+                ReadDependency(prefix+"enabled",prefix+"flags0"); ReadDependency(prefix+"flags0",prefix+"enabled");
+                Number(prefix + "destination/x", _ => field.Entities[id].Destination.X, (_, value) => field.Entities[id].Destination.X = (float)value);
+                Number(prefix + "destination/y", _ => field.Entities[id].Destination.Y, (_, value) => field.Entities[id].Destination.Y = (float)value);
+                Number(prefix + "destination/z", _ => field.Entities[id].Destination.Z, (_, value) => field.Entities[id].Destination.Z = (float)value);
+                Integer(prefix + "destination/ticks", _ => field.Entities[id].DestinationTicks, (_, value) => field.Entities[id].DestinationTicks = checked((int)value));
+                Number(prefix + "dialogue_style/x", _ => field.Entities[id].Dialogue.X, (_, value) => field.Entities[id].Dialogue.X = value);
+                Number(prefix + "dialogue_style/y", _ => field.Entities[id].Dialogue.Y, (_, value) => field.Entities[id].Dialogue.Y = value);
+                Number(prefix + "dialogue_style/width", _ => field.Entities[id].Dialogue.Width, (_, value) => field.Entities[id].Dialogue.Width = value);
+                Number(prefix + "dialogue_style/height", _ => field.Entities[id].Dialogue.Height, (_, value) => field.Entities[id].Dialogue.Height = value);
+                Integer(prefix + "dialogue_style/flags", _ => field.Entities[id].Dialogue.Flags, (_, value) => field.Entities[id].Dialogue.Flags = unchecked((uint)value));
+                Record(prefix + "dialogue_style", _ => field.Entities[id].Dialogue, (_, value) => field.Entities[id].Dialogue = value,
+                    FieldDialogueStyle.Load, prefix + "dialogue_style/x", prefix + "dialogue_style/y", prefix + "dialogue_style/width", prefix + "dialogue_style/height", prefix + "dialogue_style/flags");
+            }
+        if (world.TryGetProperty("requests", out var requests))
+            foreach (var request in requests.EnumerateObject())
+            {
+                int id = field.RequestAddress(request.Name); string prefix = "requests/" + request.Name + "/";
+                Integer(prefix + "requested", _ => field.Requests[id].Requested, (_, value) => field.Requests[id].Requested = checked((int)value));
+                Integer(prefix + "running", _ => field.Requests[id].Running, (_, value) => field.Requests[id].Running = checked((int)value));
+                Integer(prefix + "completed", _ => field.Requests[id].Completed, (_, value) => field.Requests[id].Completed = checked((int)value));
+                Integer(prefix + "priority", _ => field.Requests[id].Priority, (_, value) => field.Requests[id].Priority = checked((int)value));
+                Integer(prefix + "order", _ => field.Requests[id].Order, (_, value) => field.Requests[id].Order = checked((int)value));
+            }
+    }
+}

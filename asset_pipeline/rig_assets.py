@@ -86,7 +86,7 @@ class RigAssetImporter(FieldAssetImporter):
         self.relocate = not bool(struct.unpack_from('<H',config,12)[0]&4)
         self.vram = [0]*(512*1024)
         self.textures = {}
-        self.native = dict(asset=dict(version='2.0'),scene=0,scenes=[dict(nodes=[0])],nodes=[],meshes=[],materials=[],textures=[],images=[],samplers=[dict(magFilter=9728,minFilter=9987,wrapS=10497,wrapT=10497)],buffers=[],bufferViews=[],accessors=[])
+        self.native = dict(asset=dict(version='2.0'),scene=0,scenes=[dict(nodes=[0])],nodes=[],meshes=[],materials=[],textures=[],images=[],samplers=[dict(magFilter=9728,minFilter=9987,wrapS=33071,wrapT=33071)],buffers=[],bufferViews=[],accessors=[])
         self.binary = bytearray()
 
     def load_textures(self, data=None):
@@ -119,9 +119,9 @@ class RigAssetImporter(FieldAssetImporter):
                 offset += 16+width*height*2
         self.texture_words = np.asarray(self.vram,dtype=np.uint16).reshape(512,1024)
 
-    def texture(self,status,clut,rect=None):
+    def texture(self,status,clut,rect=None,*,layout=None):
         if self.relocate:status,clut = (status&~31)|25,(clut&15)|(252*64)
-        return super().texture(status,clut,rect)
+        return super().texture(status,clut,rect,layout=layout)
 
     def accessor(self,values,kind):
         values = np.asarray(values,dtype='<f4')
@@ -295,40 +295,69 @@ class RigAssetImporter(FieldAssetImporter):
             code = animation[identifier+1]
             pc,visibility,r,p = 0,{},np.asarray(base_r),np.asarray(base_p)
             clips,loop = [],False
+            pending=None;pending_loop=False;dirty=True
             while pc<len(code):
                 instruction = struct.unpack_from('<H',code,pc)[0]
                 op,arg = instruction&255,instruction>>8
-                pc+=2
-                if op==0:break
-                if op in (0x08,0x0a,0x0c,0x48):continue
-                if op==0x23:
+                pc+=2;advance=None;terminal=False
+                if op==0:
+                    advance=max(0,len(pending)-1) if pending is not None else 0
+                    terminal=True;loop=pending_loop
+                elif op==1:
+                    # Field mechaOverlay case 1 uses counter > operand. The
+                    # battle variant uses >=; these are distinct source clocks.
+                    advance=struct.unpack_from('<H',code,pc)[0]+1;pc+=2
+                elif op==0x08:
+                    # Releasing tracks freezes their current sampled pose.
+                    pending=None;pending_loop=False
+                elif op in (0x0a,0x0c,0x48,0x19):
+                    # Track-mask/render flags and the separate timed-event
+                    # cursor do not alter the baked bone coordinates.
+                    continue
+                elif op==0x23:
                     bone = struct.unpack_from('<H',code,pc)[0];pc+=2
-                    visibility[bone] = bool(arg&1)
-                elif op==0x10:r,p,_ = self.pose(poses[arg],r,p)
+                    visibility[bone] = bool(arg&1);dirty=True
+                elif op==0x10:
+                    r,p,_ = self.pose(poses[arg],r,p)
+                    r,p=np.asarray(r),np.asarray(p);pending=[(r,p)];pending_loop=False;dirty=True
                 elif op==0x13:
                     frame,options,repeat,ticks = struct.unpack_from('<4B',code,pc);pc+=4
                     if arg!=0 or options!=0 or repeat!=0:raise ValueError('Unconverted Gear transition mode.')
                     target_r,target_p,_ = self.pose(poses[frame],r,p)
                     delta_r = (np.asarray(target_r)-r+2048)%4096-2048
-                    samples = [(r+delta_r*t/max(1,ticks),p+(np.asarray(target_p)-p)*t/max(1,ticks)) for t in range(max(1,ticks)+1)]
-                    name = f'{identifier}_enter'
-                    self.animation(name,samples,visibility)
-                    clips.append(name)
-                    r,p = np.asarray(target_r),np.asarray(target_p)
-                elif op==0x21:continue # The preceding native transition clip owns this wait.
+                    pending = [(r+delta_r*t/max(1,ticks),p+(np.asarray(target_p)-p)*t/max(1,ticks)) for t in range(max(1,ticks)+1)]
+                    pending_loop=False
+                elif op==0x21:
+                    advance=max(0,len(pending)-1) if pending is not None else 0
+                    # An unconditional completion wait on a looping track
+                    # remains there until another authored program replaces it.
+                    if pending_loop and arg==0:terminal=True;loop=True
                 elif op==0x11:
                     control = struct.unpack_from('<H',code,pc)[0];pc+=2
-                    loop = bool((control>>8)&1)
-                    samples = self.keyframes(poses[arg],r,p,loop)
-                    name = f'{identifier}_loop' if loop else f'{identifier}_play'
-                    self.animation(name,samples,visibility)
-                    clips.append(name)
+                    if control&~0x100:raise ValueError('Unconverted Gear animation track group.')
+                    pending_loop=bool(control&0x100)
+                    pending=self.keyframes(poses[arg],r,p,pending_loop)
                 elif op==0x4b:
                     # Field rendering rebinds root XZ to the field actor every
                     # frame. Root locomotion belongs to the translated field
-                    # movement command; retain its source velocity separately.
+                    # movement command, rather than the bone animation.
                     pc+=6
                 else:raise ValueError(f'Unconverted Gear animation command {op:#x}.')
+                if advance is not None:
+                    if advance or dirty or not clips:
+                        if pending is None:samples=[(r,p)]*(advance+1)
+                        else:
+                            period=max(1,len(pending)-1)
+                            samples=[pending[t%period] if pending_loop and t>=len(pending) else pending[min(t,len(pending)-1)] for t in range(advance+1)]
+                        name=f'{identifier}_{len(clips)}'
+                        self.animation(name,samples,visibility);clips.append(name)
+                        r,p=np.asarray(samples[-1][0]),np.asarray(samples[-1][1]);dirty=False
+                        if pending is not None:
+                            if pending_loop:
+                                period=max(1,len(pending)-1);offset=advance%period
+                                pending=[pending[(offset+t)%period] for t in range(period+1)]
+                            else:pending=pending[min(advance,len(pending)-1):]
+                    if terminal:break
             if not clips:
                 name = str(identifier)
                 self.animation(name,[(r,p)],visibility)

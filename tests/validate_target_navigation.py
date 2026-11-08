@@ -14,6 +14,7 @@ from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN
 from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_SP,UC_MIPS_REG_RA,UC_MIPS_REG_PC,UC_MIPS_REG_V0
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.battle_rules import BattleRulesCompiler
+from asset_pipeline.battle_assets import BattleAssetImporter
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 
 
@@ -21,7 +22,7 @@ def main():
     root=Path(__file__).resolve().parents[1]
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('disc',nargs='?',type=Path,default=root/'disc1.bin');parser.add_argument('--executable',type=Path,default=root/'.cache/main-retail.exe');args=parser.parse_args()
     with XenogearsDisc(args.disc) as disc:
-        overlay=unpack(disc.file(disc.dirs[1]+14));physical=BattleRulesCompiler.from_disc(disc,15,5,party=(0,))
+        overlay=unpack(disc.file(disc.dirs[1]+14));physical=BattleRulesCompiler.from_disc(disc,15,5,party=(0,));encounter=BattleAssetImporter(disc,15,5).native_combat()
     executable=args.executable.read_bytes()
     assert hashlib.sha256(overlay).hexdigest()=='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291'
     assert hashlib.sha256(executable).hexdigest()=='dc0b2dd786203d4cce5927c5a3fc85a18f39a3f7406078860076ebb0bbae7119'
@@ -71,9 +72,9 @@ def main():
             if selected!=current:checks += [dict(path=['battle','controls','camera_actors','0'],value=0),dict(path=['battle','controls','camera_actors','1'],value=selected)]
             cases.append(dict(name=f'physical.input.{current}.{direction}',catalog_id='physical',world=state,actions={key:physical['actions'][key] for key in ('battle.targets','input.buttons')},action='battle.targets',dispatches=[dict(action='input.buttons',facts=dict(buttons=button))],expected=checks,expected_command_counts={'camera.fit':int(selected!=current)},configuration=dict(transition_budget=4096)))
     with tempfile.TemporaryDirectory(prefix='xeno-target-navigation-') as temporary:
-        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=catalogs,cases=cases)))
-        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=180)
-        assert result.returncode==0,result.stdout+result.stderr
+        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=catalogs,cases=cases,encounter=encounter)))
+        result=subprocess.run(['dotnet','run','--project',str(root/'tests/domain/XenoDomainContracts.csproj'),'--','--navigation-cases='+str(path)],capture_output=True,text=True,timeout=180)
+        assert result.returncode==0 and 'XENO_NATIVE_NAVIGATION_PASS' in result.stdout,result.stdout+result.stderr
         print(result.stdout.strip())
     print(f'XENO_TARGET_NAVIGATION_PASS cases={len(cases)} retail_direction=1 retail_atan=1 unsigned_coordinates=1 signed_distance_wrap=1 diagonal_boundaries=1 source_order=1 fixed_origin=1 physical_input=1 camera=1')
 

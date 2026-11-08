@@ -37,30 +37,26 @@ def main():
             (converted/'assets.json').write_text(json.dumps(assets))
         required={f'field.{field}' for field in (1,5,6,7,8,9,10,11,12,13,15,16,17,18,19,20,21,1024)}
         required.update(f'field.{field}.events' for field in (1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,1024))
-        required.update(f'battle.15.{encounter}{suffix}' for encounter in active for suffix in ('','.cinematic'))
+        required.update(f'battle.15.{encounter}{suffix}' for encounter in active for suffix in ('','.cinematic','.combat'))
         required.update(('rig.8','rig.8.definition'))
         assert required<=assets.keys(),sorted(required-assets.keys())
         for encounter in active:
             battle=json.loads((converted/assets[f'battle.15.{encounter}.cinematic']['file']).read_text())
-            assert battle['catalog']==[] and battle.get('template_assets') and 'flow_templates' not in battle['configuration'],('Unshared installed battle program',encounter)
-            templates={key:json.loads((converted/assets[key]['file']).read_text()) for key in battle['template_assets']}
-            flows=[json.loads((converted/assets[key]['file']).read_text()) for key in battle['catalog_assets']]
-            instances=[flow for flow in flows if 'template' in flow]
-            symbols=battle['source']['symbols']
-            calculations=[flow for flow in flows if symbols.get(flow['id'],flow['id']).startswith(('battle.rules.physical.','battle.rules.drain.','battle.rules.post.'))]
-            assert calculations and all('template' in flow and flow.get('bindings') for flow in calculations),('Attack calculations lost their shared bound routines',encounter)
-            physicals=[flow for flow in calculations if symbols.get(flow['id'],flow['id']).startswith('battle.rules.physical.')]
-            assert len({flow['template'] for flow in physicals})==1,('Physical damage expanded by actor, target or character profile',encounter)
-            assert all(not any(name.startswith(('calculate.','post.','apply.')) for name in flow.get('nodes',{})) for flow in flows if symbols.get(flow['id'],flow['id']).startswith('battle.action_calculation.')),('Queue copied shared calculation bodies',encounter)
-            assert instances and all(flow['template'] in templates and 'nodes' not in flow and isinstance(flow.get('context_path'),list) and flow['context_path'] for flow in instances),('Invalid native program instance',encounter)
-            stored_nodes=sum(len(flow.get('nodes',{})) for flow in flows)+sum(len(body['nodes']) for body in templates.values())
-            assert all(flow.get('journal_transitions') is False for flow in flows),('Imported instructions still emit transition journals',encounter)
-            assert 'battle_frames' in battle['world'] and all('frame_height' not in record for record in battle['world']['battle_slots'].values()),('Presentation dimensions pollute roster records',encounter)
-            assert stored_nodes==battle['source']['shared_programs']['stored_nodes']<battle['source']['shared_programs']['original_nodes'],('Playback program expanded during installation',encounter)
+            assert battle['source'].get('native_combat') and battle['catalog'] and battle['battle_clips'],('Missing native combat presentation',encounter)
+            assert not any(battle.get(key) for key in ('actions','template_assets','catalog_assets')),('Displaced combat executor data installed',encounter)
+            assert 'battle_slots' not in battle['world'] and 'roster' not in battle['world'],('Drawing programs contain copied character state',encounter)
+            combat=json.loads((converted/assets[f'battle.15.{encounter}.combat']['file']).read_text())
+            assert combat['schema']==1 and combat['field']==15 and combat['formation']==encounter and combat['enemies'] and combat['decisions'],('Missing original native encounter',encounter)
+            assert {profile['character'] for profile in combat['party_attacks']}=={0,2},('Missing Fei/Citan numeric attack definitions',encounter)
+            assert all(0<=clip['starter']<len(battle['catalog']) for clip in battle['battle_clips']),('Unbound original drawing program',encounter)
+            assert len(battle['battle_dependencies'])==len(battle['catalog']) and all(0<=target<len(battle['catalog']) for dependencies in battle['battle_dependencies'] for target in dependencies),('Invalid drawing dependencies',encounter)
+            assert all(0<=reaction['program']<len(battle['catalog']) for reaction in battle['battle_reactions']),('Unbound original reaction program',encounter)
+            identities=[(decision['source']['slot'],decision['source']['program']) for decision in combat['decisions']]
+            assert len(identities)==len(set(identities)),('Duplicate original enemy decision owner',encounter)
         for resource,animation in ((0,12),(8,7)):
             definition=json.loads((converted/assets[f'rig.{resource}.definition']['file']).read_text())
             assert str(animation) in definition['plans'],('Missing source flyover animation',resource,animation)
-        for field in (1,9,10,11,12,15,16,17,18,19,20,21):
+        for field in (1,2,9,10,11,12,15,16,17,18,19,20,21):
             program=json.loads((converted/assets[f'field.{field}.events']['file']).read_text())
             assert not program['errors'] and program['source']['initial_progress'] is None,(field,program.get('errors'))
             bundle=disc.field(field)
@@ -68,12 +64,16 @@ def main():
             import struct
             script=unpack(bundle[struct.unpack_from('<I',bundle,0x144)[0]:])
             assert program['source']['script_sha256']==hashlib.sha256(script).hexdigest(),field
+        from asset_pipeline.field_events import compile_disc_title
+        title=(json.dumps(compile_disc_title(disc),separators=(',',':'))+'\n').encode()
+        (converted/'title-events.json').write_bytes(title)
+        assets['title_events']=dict(file='title-events.json',sha256=hashlib.sha256(title).hexdigest())
     original=json.loads((args.base_install/'manifest.json').read_text());base=args.base_install/original.get('content_dir','')
     records={}
     # Reuse only unchanged logos/title/disc archives. Every field, character,
     # battle, font, sound and world-map resource comes from this conversion.
     for key,record in original['assets'].items():
-        if key not in ('boot_movie','opening_movie','stars_movie','title','title_events','disc1_archive','disc2_archive') and not key.startswith('menu_'):continue
+        if key not in ('boot_movie','opening_movie','stars_movie','title','disc1_archive','disc2_archive') and not key.startswith('menu_'):continue
         source=base/record['file'];relative=Path('boot')/record['file'];target=output/relative;target.parent.mkdir(parents=True,exist_ok=True)
         if target.exists():target.unlink()
         try:os.link(source,target)
@@ -87,7 +87,7 @@ def main():
         records[key]=dict(record,file=str(relative))
     manifest=dict(schema=4,display_aspect=[4,3],source_discs=original['source_discs'],assets=records)
     pending=output/'manifest.json.tmp';pending.write_text(json.dumps(manifest,separators=(',',':'))+'\n');pending.replace(output/'manifest.json')
-    print(f'XENO_FRESH_ROUTE_INSTALL_PASS campaign_assets={len(assets)} fields=21 normal_encounters={len(active)} cached_campaign_assets=0 source_script_hashes=12',flush=True)
+    print(f'XENO_FRESH_ROUTE_INSTALL_PASS campaign_assets={len(assets)} fields=21 normal_encounters={len(active)} cached_campaign_assets=0 source_script_hashes=13',flush=True)
     if args.route_checks:
         for scene,arguments,timeout in (
             ('validate_worldmap',['--installation='+str(output),'--mountain'],240),
@@ -95,7 +95,7 @@ def main():
             ('validate_mountain',['--assets-root='+str(output),'--interiors'],240),
             ('validate_mountain',['--assets-root='+str(output),'--descent'],480),
         ):
-            subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(repository),'res://tests/'+scene+'.tscn','--',*arguments],check=True,timeout=timeout)
+            subprocess.run([os.environ.get('GODOT_BIN',str(repository/'addons/wol_engine/.dependencies/godot-api/editor/Godot_v4.7.2-stable_mono_linux.x86_64')),'--headless','--audio-driver','Dummy','--path',str(repository),'res://tests/'+scene+'.tscn','--',*arguments],check=True,timeout=timeout)
 
 
 if __name__=='__main__':main()

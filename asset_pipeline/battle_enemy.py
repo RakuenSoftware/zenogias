@@ -1,7 +1,8 @@
 """Install-time enemy-decision translation into WoL predicates and integer effects.
 
 The enemy decision format is distinct from field and battle-event bytecode.
-This compiler emits native graphs; no source instruction decoder runs in game.
+This compiler emits load-time authoring. WOL compiles synchronous enemy decisions
+to native code; no source instruction decoder or decision node table runs in game.
 Operations follow Noah's MIT enemyScript.cpp and verified retail handlers
 8007b578 (word property), 8007bb70/8007bbd8 (drops). Unknown reachable
 instructions fail conversion. Unreachable sibling routines are not imported.
@@ -102,6 +103,10 @@ class BattleEnemyCompiler:
             elif op == 0x0c:
                 if b==0: raise ValueError('Enemy modulo by zero.')
                 effects += remainder(self.variable('bytes',a),b)
+            elif op == 0x26:
+                # Retail 8007b310: OR word[a] and word[b] into word[c].
+                output=self.variable('words',c);temporary=self.scratch+['quotient']
+                effects += [copy(temporary,self.variable('words',a)),math(temporary,'bit_or',value_path=self.variable('words',b),bits=16),copy(output,temporary)]
             elif op == 0x2c:
                 # Retail 8007b578 reads the first masked entity through
                 # 80079e7c. Property1 is current normal HP (+4c), not Gear HP.
@@ -130,9 +135,10 @@ class BattleEnemyCompiler:
                 if a!=6: raise ValueError('Unsupported enemy context word destination.')
                 if cursor>=32: raise ValueError('Enemy decision context overflow.')
                 word=self.variable('words',b)
+                temporary=self.scratch+['quotient']
                 for offset,operator,operand in ((6,'bit_and',255),(7,'shift_right',8)):
                     path=self.contexts+[str(cursor),str(offset)]
-                    effects += [copy(path,word),math(path,operator,operand)]
+                    effects += [copy(temporary,word),math(temporary,operator,operand),copy(path,temporary)]
             elif op == 0x64:
                 effects.append(set_(self.variable('words',a),1<<self.slot))
             elif op in (0x40,0x41,0x43,0x4a):
@@ -143,6 +149,8 @@ class BattleEnemyCompiler:
             elif op == 0x50:
                 self.variable('bytes',a);self.variable('words',b)
                 effects.append(dict(op='combat',path=self.base,command='xenogears.ai.count_row',arguments=dict(slot=self.slot,byte=a,word=b)))
+            elif op==0x9b:
+                conditions=dict(path=['battle_slots',str(self.slot),'hidden'],value=True)
             elif op in (0x80,0x9a):
                 pass
             elif op in (0x81,0x82,0x83,0x85,0x8f,0x90):

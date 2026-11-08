@@ -74,9 +74,9 @@ jobs:
           assert hashlib.sha256(actual.read_bytes()).digest()==hashlib.sha256(expected.read_bytes()).digest()
           print('XENO_MANAGED_EXPORT_API_PASS')
           PY
-      - name: Check source clocks without retail content
+      - name: Check typed campaign, roster, saves and combat without retail content
         if: steps.engine.outputs.available == 'true'
-        run: '"$GODOT_DOTNET" --headless --path . res://tests/validate_clocks.tscn'
+        run: dotnet run --project tests/domain/XenoDomainContracts.csproj
       - name: Check translated HP/EP and inventory events without retail content
         if: steps.engine.outputs.available == 'true'
         run: GODOT_BIN="$GODOT_DOTNET" python tests/validate_field_values.py

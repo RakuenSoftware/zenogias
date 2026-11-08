@@ -13,13 +13,15 @@ from .gear_events import GearEventCompiler
 
 
 class BattleCinematicCompiler:
-    def __init__(self,disc,*,compact_identifiers=True):
+    def __init__(self,disc,field=2,battle=1,*,compact_identifiers=True,native_encounter=False,transition=0):
         self.disc=disc
         self.compact_identifiers=compact_identifiers
-        self.arena=BattleAssetImporter(disc)
+        self.arena=BattleAssetImporter(disc,field,battle)
         self.rigs=self.arena.rig_importers()
         self.context=self.arena.event_context(self.rigs)
-        self.program=BattleEventCompiler.from_disc(disc,compact_invocations=True)
+        self.context['cinematic_without_damage_display']=not native_encounter
+        self.context['transition']=transition
+        self.program=BattleEventCompiler.from_disc(disc,field,battle,compact_invocations=True,native_encounter=native_encounter)
         self.program['source']['gear_playback_rate']=self.rigs['battle-weltall'].ANIMATION_RATE
         self.program['configuration']['batch_clock_completions']=True
         self.variants={}
@@ -34,12 +36,13 @@ class BattleCinematicCompiler:
             world['gear_home'][actor]=deepcopy(geometry['position'])
             world['gear_timelines'][actor]=dict(key='',serial=0,active=False,hit_type=0,volume=1.0)
 
-    def variant(self,actor,origin,target,action):
+    def variant(self,actor,origin,target,action,damage_type=None):
         actor,origin,target=str(actor),str(origin),str(target)
-        bank=(226 if action>=80 else 220 if actor!='0' else 2) if action in (32,34,85) else None
-        identity=f'gear.{actor}.from.{origin}.to.{target}.action.{action}'
+        bank=(226 if action>=80 else 220 if actor!='0' else 2) if action in (32,33,34,85) else None
+        if damage_type is not None and damage_type not in (0,1,2,3,4,5,6,7):raise ValueError('Invalid native Gear damage result.')
+        identity=f'gear.{actor}.from.{origin}.to.{target}.action.{action}'+('' if damage_type is None else f'.damage.{damage_type}')
         if identity not in self.variants:
-            self.variants[identity]=(actor,origin,target,action,bank)
+            self.variants[identity]=(actor,origin,target,action,bank,damage_type)
             self.pending.append(identity)
         return identity
 
@@ -48,7 +51,7 @@ class BattleCinematicCompiler:
         nodes=flow['nodes']
         actor=str(args['actor'])
         path=['rig_resources',actor]
-        identity=self.variant(actor,args.get('origin',actor),args['target'],args.get('action',args.get('animation')))
+        identity=self.variant(actor,args.get('origin',actor),args['target'],args.get('action',args.get('animation')),args.get('damage_type',flow.get('source',{}).get('damage_type')))
         tail=bool(args.get('tail',False))
         prefix=key+f'.invoke.{index}'
         suffix=prefix+'.continue'
@@ -90,7 +93,8 @@ class BattleCinematicCompiler:
             # graph must not publish a second completion for the new action.
             remaining['tail_transfer']=True
 
-    def compile(self):
+    def compile(self, ambient_emitters=()):
+        self.program['presentation_hz']=60
         choreography=BattleChoreographyCompiler.from_disc(self.disc)
         self.program['catalog']=choreography['catalog']+self.program['catalog']
         self.program['world'].update(deepcopy(choreography['world']))
@@ -104,13 +108,13 @@ class BattleCinematicCompiler:
             self.link_flow(flow)
         while self.pending:
             identity=self.pending.pop(0)
-            actor,origin,target,action,bank=self.variants[identity]
+            actor,origin,target,action,bank,damage_type=self.variants[identity]
             rig=self.rigs[self.context['actors'][actor]['rig']]
-            program=GearEventCompiler(rig,action,actor,bank,target,origin=origin,context=self.context,identity=identity).compile()
+            program=GearEventCompiler(rig,action,actor,bank,target,origin=origin,context=dict(self.context,**(dict(damage_type=damage_type) if damage_type is not None else {})),identity=identity).compile()
             self.audio_requests.update(program['audio_requests'])
             resource=['rig_resources',actor]
             own=['gear_instances',identity]
-            self.program['world']['gear_instances'][identity]=dict(generation=0,cancelled='')
+            self.program['world']['gear_instances'][identity]=program['world']['gear_instances'][identity]
             if actor not in self.program['world']['rig_resources']:
                 state=deepcopy(program['world']['rig_resources'][actor])
                 state.update(owner='',generation=0,initialized=0,done=0,ticket=0,completed_ticket=0,queue={str(slot):dict(variant='',action=-1,ticket=0) for slot in range(4)})
@@ -134,13 +138,12 @@ class BattleCinematicCompiler:
                 stalled=[edge.get('when',{}) for edge in original if edge.get('automatic')]
                 if stalled and all(condition for condition in stalled):
                     node['transitions'].append(dict(automatic=True,when={'all':[{'not':{'any':stalled}},dict(path=resource+['initialized'],op='ne',value_path=own+['generation'])]},effects=[dict(op='copy',path=resource+['initialized'],value_path=own+['generation'])],to=next(key for key,value in main['nodes'].items() if value is node)))
-                cancelled={'any':[dict(path=resource+['owner'],op='ne',value=identity),dict(path=resource+['generation'],op='ne',value_path=own+['generation'])]}
-                pending=dict(path=['_event_pending',identity],op='exists')
-                node['transitions'][0:0]=[dict(automatic=True,when={'all':[cancelled,pending]},cancel_wait=True,effects=[dict(op='copy',path=own+['cancelled'],value_path=['_event_pending',identity])],commands=[dict(type='presentation.cancel_wait',args={},args_from=dict(command_id=own+['cancelled']))],end='replaced'),dict(automatic=True,when=cancelled,end='replaced')]
+            cancelled={'any':[dict(path=resource+['owner'],op='ne',value=identity),dict(path=resource+['generation'],op='ne',value_path=own+['generation'])]}
+            main.setdefault('end_when',[]).append(dict(when=cancelled,reason='replaced'))
             self.program['catalog'].extend(program['catalog'])
             for timeline_id,timeline in program['timelines'].items():self.timeline(actor,timeline_id,timeline)
         for actor in self.program['world']['rig_resources']:self.director(actor)
-        self.program['actions']['battle.tick']['effects']=[dict(op='copy',path=['gear_positions',actor],scope='facts',value_path=['positions',actor]) for actor in self.context['actors']]
+        # Gear positions bind the actual native actor roots; the clock transports no position table.
         for actor in self.context['actors']:
             resource=['rig_resources',actor]
             choices=[]
@@ -168,6 +171,20 @@ class BattleCinematicCompiler:
         self.program['audio_requests']=sorted(self.audio_requests)
         self.program['effect_requests']=self.effect_requests
         self.effects.finalize(self.program,compact_identifiers=self.compact_identifiers)
+        if ambient_emitters:
+            commands=[]
+            cleanup=[]
+            for emitter in ambient_emitters:
+                actor=emitter['actor']
+                commands.extend([
+                    dict(type='particles.reset',args=dict(actor=actor,attachment=actor,space='model')),
+                    dict(type='particles.bank',args=dict(actor=actor,bank=0,count=emitter['count'],values=[emitter['delay'],emitter['emission_ticks']])),
+                    dict(type='particles.parameters',args={key:value for key,value in emitter.items() if key not in ('count','delay','emission_ticks')}),
+                    dict(type='particles.start',args=dict(actor=actor)),
+                ])
+                cleanup.append(dict(type='particles.stop',args=dict(actor=actor,slot=1)))
+            self.program['catalog'].append(dict(id='battle.ambient',auto_start=True,journal_transitions=False,entry='active',enter_commands=commands,end_commands=cleanup,
+                nodes=dict(active=dict(transitions=[dict(automatic=True,when={'not':{}},end='complete')]))))
         return self.program
 
     @staticmethod
@@ -234,20 +251,14 @@ class BattleCinematicCompiler:
 
         for binding,descriptor in (party_deaths or {}).items():
             actor,profile=binding if isinstance(binding,tuple) else (binding,None)
-            actor=int(actor);tick=descriptor.get('voice_tick');sample=descriptor.get('voice_sample');enabled=descriptor.get('voice_enabled')
-            if not 0<=actor<3 or not isinstance(tick,int) or tick<0 or not isinstance(sample,int) or sample<0 or not isinstance(enabled,bool):raise ValueError('Unverified party death playback binding.')
-            own=['battle','deaths','slots',str(actor)];asset=f'battle.sprite.{sample}'
-            identifier=f'battle.party_death.{actor}'+(f'.character.{profile}' if profile is not None else '')
-            if enabled:effects.audio_requests.add(('sprite_sound',sample,'sound/'+asset))
-            nodes={
-                'begin':dict(transitions=[dict(automatic=True,when=dict(path=['presentation','actor_tick'],op='gte',value_path=own+['start_at']),effects=[dict(op='copy',path=own+['voice_at'],value_path=['presentation','actor_tick'],offset=tick)],commands=[dict(type='actor.animation',args=dict(actor=str(actor),animation=21))],to='voice')]),
-                'voice':dict(transitions=[dict(automatic=True,when=dict(path=['presentation','actor_tick'],op='gte',value_path=own+['voice_at']),to='sound')]),
-                'sound':dict(transitions=([dict(automatic=True,when=dict(path=['battle_effects','_voices','enabled'],value=True),commands=[dict(type='sound.play',args=dict(asset=asset,channel=-1,channels=list(range(7))))],to='wait')] if enabled else [])+[dict(automatic=True,to='wait')]),
-                'wait':dict(transitions=[dict(automatic=True,commands=[dict(type='actor.animation_wait',args=dict(actor=str(actor)),**{'await':True})],to='finished')]),
-                'finished':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identifier]),effects=[dict(op='copy',path=own+['completed'],value_path=own+['running'])],end='complete')]),
-            }
-            program['world']['battle']['deaths']['slots'][str(actor)]['voice_at']=0
-            program['catalog'].append(dict(id=identifier,auto_start=True,repeatable=True,journal_transitions=False,cancel_wait_on_end=True,entry='begin',when={'all':[dict(path=own+['requested'],op='gt',value_path=own+['running'])]+([dict(path=['battle_slots',str(actor),'character'],value=profile)] if profile is not None else [])},enter=[dict(op='copy',path=own+['running'],value_path=own+['requested']),dict(op='copy',path=own+['start_at'],value_path=['presentation','actor_tick'],offset=1),dict(op='add',path=['presentation','effects_active'],value=1)],on_end=[dict(op='add',path=['presentation','effects_active'],value=-1)],nodes=nodes))
+            actor=int(actor)
+            clip=effects.party_death(profile,actor,descriptor)
+            program["catalog"].append(clip["flow"])
+            own=['battle','deaths','slots',str(actor)];request=clip['request']
+            program['catalog'].append(dict(id=f'battle.party_death_request.{actor}.character.{profile}',auto_start=True,repeatable=True,journal_transitions=False,entry='played',
+                when={'all':[dict(path=own+['requested'],op='gt',value_path=own+['running']),dict(path=['battle_slots',str(actor),'character'],value=profile)]},
+                enter=[dict(op='copy',path=own+['running'],value_path=own+['requested']),dict(op='add',path=request,value=1)],
+                nodes={'played':dict(transitions=[dict(automatic=True,when=dict(path=request[:-1]+['completed'],value_path=request),effects=[dict(op='copy',path=own+['completed'],value_path=own+['running'])],end='complete')])}))
 
         if movements is None:return
         program['world']['battle_positions']={slot:deepcopy(stats['home']) for slot,stats in program['world']['battle_slots'].items() if stats['filled']}
@@ -300,7 +311,7 @@ class BattleCinematicCompiler:
         self.audio_requests.update(program['audio_requests'])
         path=['gear_timelines',actor]
         own=['gear_timeline_instances',identifier]
-        self.program['world'].setdefault('gear_timeline_instances',{})[identifier]=dict(serial=0,cancelled='')
+        self.program['world'].setdefault('gear_timeline_instances',{})[identifier]=dict(serial=0)
         flow=program['catalog'][0]
         old_id=flow['id']
         flow.update(id=identifier,auto_start=True,repeatable=True,when={'all':[dict(path=path+['key'],value=identifier),dict(path=path+['active'],value=True),dict(path=path+['serial'],op='gt',value_path=own+['serial'])]},enter=[dict(op='copy',path=own+['serial'],value_path=path+['serial'])])
@@ -316,9 +327,7 @@ class BattleCinematicCompiler:
             return value
         flow=rebind(flow)
         cancelled={'any':[dict(path=path+['active'],value=False),dict(path=path+['key'],op='ne',value=identifier),dict(path=path+['serial'],op='ne',value_path=own+['serial'])]}
-        for node in flow['nodes'].values():
-            node['transitions']=node['transitions'][1:] # Replace standalone cancellation.
-            node['transitions'].insert(0,dict(automatic=True,when=cancelled,cancel_wait=True,end='replaced'))
+        flow['end_when']=[dict(when=cancelled,reason='replaced')]
         self.program['catalog'].append(flow)
 
         self.link_flow(flow)
@@ -336,6 +345,7 @@ class BattleCinematicCompiler:
                         path=['gear_timelines',args['actor']]
                         effects=[dict(op='add',path=path+['serial'],value=1),dict(op='set',path=path+['active'],value=kind=='compiler.gear_timeline')]
                         if kind=='compiler.gear_timeline':effects.append(dict(op='set',path=path+['key'],value=args['timeline']))
+                        if 'damage_type' in flow.get('source',{}):effects.append(dict(op='set',path=path+['hit_type'],value=flow['source']['damage_type']))
                         edge.setdefault('effects',[]).extend(effects)
                         edge['commands'].remove(command)
                     elif kind in ('compiler.gear_request','compiler.gear_reaction'):
@@ -373,7 +383,6 @@ class BattleCinematicCompiler:
                         if args['asset']!=0:raise ValueError('Unconverted battle choreography bundle.')
                         edge['commands'].remove(command)
                     elif kind=='battle.choreography_remove':
-                        edge.setdefault('effects',[]).append(dict(op='set',path=['choreography','bound'],value=False))
                         if args.get('reset_camera',False):command.update(type='camera.restore',args={})
                         else:edge['commands'].remove(command)
                     elif kind in ('battle.combat_result','battle.result_presentation'):

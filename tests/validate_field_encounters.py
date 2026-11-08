@@ -88,14 +88,23 @@ def main():
             world['encounters'].update(period=240,count=2,countdown=37,timers=[1,73]+[65535]*30,requested=1,buttons=0x4000,controlled_actor='1')
             cases.append(dict(name=f'boundary_waits_for_battle_{complete}',catalog=package['catalog']+[exit_flow],world=world,receipts=[dict(type='battle.play')] if complete else [],expected_command_counts={'battle.play':0 if complete else 1,'field.change':int(complete)},expected=[dict(path=['battle_transition','pending'],value=not complete)]))
         program=compile_disc_field(disc,15)
-        assert not program['errors'] and [f['id'] for f in program['catalog'][:2]]==['field.encounters.initialize','field.encounters.check']
+        assert not program['errors']
+        ids=[flow['id'] for flow in program['catalog']]
+        assert ids.index('field.encounters.initialize')<ids.index('field.encounters.check')
         assert 'field.encounter_input' in program['actions']
         assert any('.encounter.' in node for f in program['catalog'] for node in f['nodes'])
         for case in cases:case.update(actions={'field.test':{}},configuration=dict(transition_budget=16384,journal_lifecycle=False))
+        for case in cases:
+            state=case['world'];state.setdefault('vars',{});state.setdefault('entities',{});state.setdefault('initialized_count',0);state.setdefault('random_seed',0)
+            state.update(character_stats={str(i):dict(hp=1,max_hp=1,ep=0,max_ep=0) for i in range(11)},available_party=[0],assigned_gears={},mounted={},party=[0],gold=0,inventory={},inventory_slots={str(category):[-1]*capacity for category,_,_,capacity in XenogearsDisc.INVENTORY_BANKS})
+            for actor_id in range(4):state['entities'].setdefault(str(actor_id),dict(initialized=False))
+            for actor in state['entities'].values():actor.update(enabled=True,update_tick=0,flags0=0,flags4=0,destination=dict(x=0,z=0),dialogue_style=dict(x=0,y=0,width=0,height=0,flags=0))
+            case.update(source=dict(field=15,variable_signed={name:True for name in state['vars']}),interactions={},actors=[dict(id=i,position=[i,3,0],sprite=True) for i in range(4)],ticks=0)
+            if 'catalog_id' in case:case['catalog']=package['catalog']
         with tempfile.TemporaryDirectory(prefix='xeno-field-encounters-') as temporary:
-            path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=dict(encounters=package['catalog']),cases=cases)))
-            result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
-            assert result.returncode==0,result.stdout+result.stderr
+            path=Path(temporary)/'cases.json';path.write_text(json.dumps(cases))
+            result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/native_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
+            assert result.returncode==0 and 'XENO_NATIVE_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
             print(result.stdout.strip())
         print(f'XENO_FIELD_ENCOUNTER_ORACLE_PASS cases={len(cases)} active_formations=8 unique_timer_draws=1 halfword_timers=1 refill_order=1 zero_roll_misses={zero_rolls} retail_rng=1 native_handoffs=1 overlay_sha256={hashlib.sha256(overlay).hexdigest()}')
 

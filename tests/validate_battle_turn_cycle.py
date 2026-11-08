@@ -1,11 +1,10 @@
 """Exercise native normal turn phases with explicit playback acknowledgements.
 
-The leaf playback boundary is deliberately supplied by fixture-only actions.
-This proves timer ownership and turn handshakes, not playable encounter combat.
+Original arithmetic and input cases exercise the native combat owner. Delays,
+attack names and simultaneous death cleanup also run through the real renderer.
 """
 import copy
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -29,6 +28,7 @@ def main():
         overlay=unpack(disc.file(disc.dirs[1]+14))
         common=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[3])
         from asset_pipeline.battle_assets import BattleAssetImporter
+        native_encounters=dict(normal=BattleAssetImporter(disc,15,0).native_combat(),targeting=BattleAssetImporter(disc,15,5).native_combat())
         route_config=BattleAssetImporter(disc,15,0).config
         targeting_config=BattleAssetImporter(disc,15,5).config
     program['configuration']['transition_budget']=8192
@@ -97,10 +97,10 @@ def main():
                 # Set after battle.start resets the per-turn commitment/AP.
                 action=f'test.bank.{used}.{stock}.{remaining}'
                 actions[action]=dict(effects=[dict(op='set',path=['battle','formation_committed'],value=used),dict(op='set',path=['battle','remaining_ap'],value=remaining)]+actions['test.finish_bank']['effects'])
-                cases.append(dict(name=f'retail_ap_bank_{used}_{stock}_{remaining}',world=initial,dispatches=[dict(action=action)],expected=[dict(path=['battle_slots','0','ap_stock'],value=expected_stock),dict(path=['battle','cycle','turn_completed'],value=1)]))
+                cases.append(dict(name=f'retail_ap_bank_{used}_{stock}_{remaining}',formation_committed=used,remaining_ap=remaining,world=initial,dispatches=[dict(action=action)],expected=[dict(path=['battle_slots','0','ap_stock'],value=expected_stock),dict(path=['battle','cycle','turn_completed'],value=1)]))
     # This logic fixture supplies playback receipts explicitly. Mirror the
     # linker's return boundary for cancel; real original travel clips are
-    # exercised by validate_basic_attacks --cancel instead.
+    # exercised by the native menu and encounter contracts instead.
     player_sequence=next(flow for flow in program['catalog'] if flow['id']=='battle.player_action.0')
     player_sequence['nodes']['program_end']['transitions'].insert(0,dict(automatic=True,when=dict(path=['battle','action_queue','program'],value='player.cancel'),effects=[dict(op='set',path=['battle','action_queue','action'],value=dict(kind='return')),dict(op='add',path=['battle','action_queue','requested'],value=1)],to='test.return'))
     player_sequence['nodes']['test.return']=dict(transitions=[dict(automatic=True,when=dict(path=['battle','action_queue','completed'],value_path=['battle','action_queue','requested']),effects=[dict(op='copy',path=['battle','action_queue','sequence_completed'],value_path=['battle','action_queue','running'])],end='complete')])
@@ -207,50 +207,6 @@ def main():
         initial=copy.deepcopy(menu_world);initial['battle_slots']['0'].update(status7c=status,commands_enabled=disabled);initial['battle'].update(phase='player',active_slot=0);initial['battle']['cycle']['turn_requested']=1
         menu_actions=dict(actions,**{'test.menu':dict()})
         cases.append(dict(name=f'menu_source_initial_selection_{menu}',catalog_id='normal',world=initial,action='test.menu',actions=menu_actions,configuration=program['configuration'],expected=[dict(path=['battle','controls','menu'],value=menu)]))
-    sequence=BattleRulesCompiler.action_sequence((3,));own=['battle','action_queue']
-    queue_world=copy.deepcopy(sequence['initial_world']);queue_world.update(presentation=dict(actor_tick=0),battle_ai=dict(ready_slot=3,ready_program='turn',end_turn_slot=-1,plan_length=2,plan={'0':dict(kind='delay',delay=2),'1':dict(kind='attack',damage_record=3,animation=31,target_mask=1)}));queue_world['battle'].update(phase='enemy',cycle=dict(turn_slot=3,turn_requested=1,turn_completed=0));queue_world['battle']['action_queue'].update(sequence_requested=1,expected_actor='3',expected_program='turn')
-    queue_actions={'test.start':dict(),'test.calculate':dict(effects=[dict(op='copy',path=own+['plan_completed'],value_path=own+['plan_requested'])]),'test.played':dict(effects=[dict(op='copy',path=own+['completed'],value_path=own+['requested'])]),'test.tick':dict(effects=[dict(op='copy',path=['presentation','actor_tick'],scope='facts',value_path=['actor_tick'])]),'test.change_source':dict(effects=[dict(op='set',path=['battle_ai','plan'],value={'0':dict(kind='delay',delay=99)})])}
-    queue_actions['test.end_turn']=dict(effects=[dict(op='set',path=['battle','phase'],value='player_end'),dict(op='set',path=own+['expected_program'],value='end_turn'),dict(op='add',path=own+['sequence_requested'],value=1),dict(op='set',path=['battle_ai','end_turn_slot'],value=3)])
-    end_turn=dict(id='test.end_turn',auto_start=True,repeatable=True,when=dict(path=['battle_ai','end_turn_slot'],value=3),entry='done',nodes={'done':dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=['battle_ai','plan'],value={'0':dict(kind='delay',delay=0)}),dict(op='set',path=['battle_ai','plan_length'],value=1),dict(op='set',path=['battle_ai','ready_slot'],value=3),dict(op='set',path=['battle_ai','ready_program'],value='end_turn'),dict(op='set',path=['battle_ai','end_turn_slot'],value=-1)],end='complete')])})
-    first=[dict(action='test.change_source'),dict(action='test.calculate')];second=first+[dict(action='test.tick',facts=dict(actor_tick=tick)) for tick in (1,2,3)];own_end=second+[dict(action='test.played')];end=own_end+[dict(action='test.end_turn')];last=end+[dict(action='test.calculate')]
-    for name,dispatches,expected,hold in (
-        ('plan_ownership_precedes_calculation',[dict(action='test.change_source')],[dict(path=own+['actions','0','delay'],value=2),dict(path=own+['plan_requested'],value=1),dict(path=own+['requested'],value=0)],0),
-        ('delay_preserves_two_updates',first+[dict(action='test.tick',facts=dict(actor_tick=tick)) for tick in (1,2)],[dict(path=own+['requested'],value=1),dict(path=own+['completed'],value=0),dict(path=own+['deadline'],value=3)],0),
-        ('attack_waits_for_playback',second,[dict(path=own+['requested'],value=2),dict(path=own+['completed'],value=1),dict(path=own+['action','kind'],value='attack'),dict(path=['battle','cycle','turn_completed'],value=0)],0),
-        ('own_enemy_turn_does_not_request_end_turn',own_end,[dict(path=own+['sequence_completed'],value=1),dict(path=['battle_ai','end_turn_slot'],value=-1),dict(path=own+['program'],value='turn')],0),
-        ('post_player_turn_waits_for_calculation',end,[dict(path=own+['program'],value='end_turn'),dict(path=own+['plan_requested'],value=2),dict(path=own+['plan_completed'],value=1),dict(path=own+['requested'],value=2)],0),
-        ('zero_delay_needs_next_actor_update',last,[dict(path=own+['requested'],value=3),dict(path=own+['completed'],value=2),dict(path=own+['deadline'],value=4),dict(path=['battle','cycle','turn_completed'],value=0)],0),
-        ('paused_actor_clock_holds_delay',last,[dict(path=own+['completed'],value=2),dict(path=['battle','cycle','turn_completed'],value=0)],100),
-        ('explicit_post_player_program_completes_sequence',last+[dict(action='test.tick',facts=dict(actor_tick=4))],[dict(path=own+['completed'],value=3),dict(path=own+['sequence_completed'],value=2)],0),
-    ):
-        cases.append(dict(name=name,catalog_id='sequence',action='test.start',actions=queue_actions,world=copy.deepcopy(queue_world),dispatches=dispatches,ticks=hold,expected=expected,configuration=dict(transition_budget=4096)))
-    named_world=copy.deepcopy(queue_world)
-    named_world['battle_ai'].update(plan_length=3,plan={'0':dict(kind='show_name',name=10),'1':dict(kind='hide_name',name=0),'2':dict(kind='attack',damage_record=1,animation=30,target_mask=1)})
-    for name,dispatches,expected in (
-        ('name_show_waits_for_source_update',[dict(action='test.calculate')],[dict(path=own+['requested'],value=1),dict(path=own+['completed'],value=0),dict(path=own+['name_next'],value=2),dict(path=own+['name_slot'],value=1)]),
-        ('name_hide_waits_for_source_update',[dict(action='test.calculate'),dict(action='test.tick',facts=dict(actor_tick=1))],[dict(path=own+['requested'],value=2),dict(path=own+['completed'],value=1),dict(path=own+['name_slot'],value=1)]),
-        ('name_operations_reach_following_attack',[dict(action='test.calculate'),dict(action='test.tick',facts=dict(actor_tick=1)),dict(action='test.tick',facts=dict(actor_tick=2))],[dict(path=own+['requested'],value=3),dict(path=own+['completed'],value=2),dict(path=own+['action','kind'],value='attack')]),
-        ('name_slots_retire_with_turn',[dict(action='test.calculate'),dict(action='test.tick',facts=dict(actor_tick=1)),dict(action='test.tick',facts=dict(actor_tick=2)),dict(action='test.played')],[dict(path=own+['sequence_completed'],value=1),dict(path=own+['name_next'],value=1)]),
-    ):
-        cases.append(dict(name=name,catalog_id='sequence',action='test.start',actions=queue_actions,world=copy.deepcopy(named_world),dispatches=dispatches,expected=expected,configuration=dict(transition_budget=4096)))
-    deaths_world=copy.deepcopy(targeting['initial_world']);deaths_world['random_seed']=0;deaths_world['presentation']['effects_active']=0
-    deaths_world['battle']['action_queue'].update(sequence_requested=1,sequence_completed=0)
-    for slot in (3,5):deaths_world['battle_slots'][str(slot)].update(hp=0,status7c=0x8000)
-    death_actions={'test.deaths':dict(),'test.queue_done':dict(effects=[dict(op='set',path=['battle','action_queue','sequence_completed'],value=1)]),'test.effects_done':dict(effects=[dict(op='set',path=['presentation','effects_active'],value=0)])}
-    for slot in (3,5):death_actions[f'test.death.{slot}']=dict(effects=[dict(op='copy',path=['battle','deaths','slots',str(slot),'completed'],value_path=['battle','deaths','slots',str(slot),'requested'])])
-    queued=[dict(action='test.queue_done')]
-    for name,dispatches,expected in (
-        ('death_waits_for_queued_hits',[],[dict(path=['battle','deaths','requested'],value=0)]),
-        ('death_batch_launches_all_bodies',queued,[dict(path=['battle','deaths','requested'],value=1),dict(path=['battle','deaths','completed'],value=0),dict(path=['battle','deaths','slots','3','requested'],value=1),dict(path=['battle','deaths','slots','5','requested'],value=1),dict(path=['battle','deaths','slots','4','requested'],value=0)]),
-        ('death_batch_waits_for_last_body',queued+[dict(action='test.death.3')],[dict(path=['battle','deaths','completed'],value=0)]),
-        ('death_batch_retires_once',queued+[dict(action='test.death.3'),dict(action='test.death.5'),dict(action='test.deaths')],[dict(path=['battle','deaths','requested'],value=1),dict(path=['battle','deaths','completed'],value=1)]),
-    ):
-        cases.append(dict(name=name,catalog_id='deaths',action='test.deaths',world=copy.deepcopy(deaths_world),actions=death_actions,dispatches=dispatches,expected=expected,configuration=dict(transition_budget=4096)))
-    returning_deaths=copy.deepcopy(deaths_world);returning_deaths['battle']['action_queue']['action']=dict(kind='return')
-    cases.append(dict(name='death_batch_precedes_return_home',catalog_id='deaths',action='test.deaths',world=returning_deaths,actions=death_actions,expected=[dict(path=['battle','deaths','requested'],value=1),dict(path=['battle','action_queue','sequence_completed'],value=0)],configuration=dict(transition_budget=4096)))
-    busy_deaths=copy.deepcopy(deaths_world);busy_deaths['battle']['action_queue']['sequence_completed']=1;busy_deaths['presentation']['effects_active']=2
-    cases.append(dict(name='death_waits_for_hit_effect_cleanup',catalog_id='deaths',action='test.deaths',world=busy_deaths,actions=death_actions,expected=[dict(path=['battle','deaths','requested'],value=0)],configuration=dict(transition_budget=4096)))
-    cases.append(dict(name='death_starts_after_hit_effect_cleanup',catalog_id='deaths',action='test.deaths',world=copy.deepcopy(busy_deaths),actions=death_actions,dispatches=[dict(action='test.effects_done')],expected=[dict(path=['battle','deaths','requested'],value=1)],configuration=dict(transition_budget=4096)))
     # Queue preparation is compared to the bounded retail arithmetic handlers,
     # including changed HP seen by later attacks and per-target RNG order.
     templates=[]
@@ -345,11 +301,29 @@ def main():
                             assertions.append(dict(path=['battle','action_queue','actions','0','route',str(index),'animation'],value=waypoint['animation']))
                             for axis in ('x','y','z'):assertions.append(dict(path=['battle','action_queue','actions','0','route',str(index),'position',axis],value=waypoint['position'][axis]))
                         cases.append(dict(name=f'approach_rows_{owner}_{origin}_{target}_{mask}_{member}_{delay}',catalog_id='normal',action='field.test',actions=actions,world=initial,configuration=program['configuration'],expected=assertions))
+    # JSON is an input boundary only. Do not retain the displaced executor's
+    # catalogs, capability bodies or snapshot configuration in the native fixture.
+    for case in cases:
+        case.pop('actions',None);case.pop('configuration',None)
+    fixture=dict(cases=cases,encounters=native_encounters,common_attacks=[BattleRulesCompiler.attack_record(common[index*40:(index+1)*40]) if index in (1,9) else None for index in range(11)])
+    export=next((argument.split('=',1)[1] for argument in sys.argv if argument.startswith('--export=')),None)
+    if export:
+        Path(export).write_text(json.dumps(fixture));print(f'XENO_TURN_CASES_EXPORTED cases={len(cases)}');return
     with tempfile.TemporaryDirectory(prefix='xeno-turn-cycle-') as temporary:
-        path=Path(temporary)/'cases.json';path.write_text(json.dumps(dict(catalogs=dict(normal=program['catalog'],paired=paired['catalog'],targeting=targeting['catalog'],sequence=sequence['catalog']+[end_turn],deaths=[flow for flow in targeting['catalog'] if flow['id']=='battle.deaths'],calculation=calculation['catalog']),cases=cases)))
-        result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--path',str(root),'res://tests/validate_field_values.tscn','--','--cases='+str(path)],capture_output=True,text=True,timeout=120)
-        assert result.returncode==0 and 'XENO_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
-    print(f'XENO_BATTLE_TURN_CYCLE_PASS cases={len(cases)} native_scheduler=1 action_handshakes=1 command_sequence=1 end_turn=1 actor_delay=1 source_timers=1 explicit_playback_boundary=1 retail_prepared_results=1 retail_row_changes=1 shared_player_queue=1 player_ap=1 retail_ap_stock=1 cancel_return=1 enemy_contexts=1 victory=1 defeat=1')
+        path=Path(temporary)/'cases.json';path.write_text(json.dumps(fixture))
+        result=subprocess.run(['dotnet','run','--project',str(root/'tests/domain/XenoDomainContracts.csproj'),'--','--turn-cases='+str(path)],cwd=root,capture_output=True,text=True,timeout=120)
+        if result.returncode or 'XENO_NATIVE_TURN_LIFECYCLE_PASS cases=61' not in result.stdout or 'presentation_cases_remaining=0' not in result.stdout:raise RuntimeError(result.stdout+result.stderr)
+        for line in result.stdout.splitlines():
+            if line.startswith(('XENO_NATIVE_TURN_SOURCE_','XENO_NATIVE_TURN_LIFECYCLE_')):print(line,flush=True)
+    folder=root/'.cache/native-turn-presentation'
+    supplied=next((argument.split('=',1)[1] for argument in sys.argv if argument.startswith('--presentation-cache=')),None)
+    if supplied:folder=Path(supplied)
+    extras=[argument for argument in sys.argv if argument.startswith('--field-assets=')]
+    for mode in (['--sequence-check'],['--defeat','--batch-death']):
+        command=[sys.executable,str(root/'tests/validate_normal_encounter.py'),str(root/'disc1.bin' if len(sys.argv)<2 else sys.argv[1]),'--battle=0','--party=0,2','--output='+str(folder),*mode,*extras]
+        if (folder/'assets.json').is_file():command.append('--reuse')
+        subprocess.run(command,cwd=root,check=True,timeout=120)
+    print(f'XENO_BATTLE_TURN_CYCLE_PASS source_cases={len(cases)} native_scheduler=1 exact_receipts=1 original_delays_and_names=1 original_death_batch=1 actual_scene=1 canonical_roster=1')
 
 
 if __name__=='__main__':main()

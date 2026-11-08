@@ -1,135 +1,86 @@
 using Godot;
 using System;
 using System.IO;
+using System.Text.Json;
 using Wol.Engine;
-using Wol.Engine.Events;
-using GDictionary = Godot.Collections.Dictionary;
-using GArray = Godot.Collections.Array;
+
 namespace Xeno.Tests;
 
-/// <summary>Walk with real controls, escape a disc-selected encounter, and resume its native caller.</summary>
-public partial class ValidateNaturalEncounter : Node
+/// <summary>Real walking selects an original formation; native Escape resumes that exact field and its receipt.</summary>
+public partial class ValidateNaturalEncounter:Node
 {
     public override async void _Ready()
     {
-        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); GetTree().CurrentScene = null;
+        await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);GetTree().CurrentScene=null;
+        var loop=GetNode<TitleLoop>("/root/TitleLoop");loop.SetPhysicsProcess(false);loop.Paused=true;
         try
         {
-            string path = ""; foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--fixture=")) path = arg[10..];
-            using var fixture = Json.ParseString(Godot.FileAccess.GetFileAsString(path)).AsGodotDictionary();
-            var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.RootPath = fixture["installation"].AsString(); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
-            string library = fixture["library"].AsString(); foreach (var record in fixture["assets"].AsGodotDictionary()) assets.ResolvedAssets[record.Key] = Path.Combine(library, record.Value.AsGodotDictionary()["file"].AsString());
-            assets.ResolvedAssets["field.15.events.8"] = fixture["program"].AsString();
-            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false); loop.Paused = true;
-            loop.State = new() { ["world"] = new GDictionary { ["vars"] = new GDictionary { ["0"] = 8 }, ["party"] = new GArray { 0 }, ["random_seed"] = 17 } }; loop.ChangeField(15, 2);
-            bool ready = false;
-            for (int tick = 0; tick < 1500; tick++)
+            string path="";foreach (string argument in OS.GetCmdlineUserArgs()) if (argument.StartsWith("--fixture=")) path=argument[10..];
+            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");bool profile;
+            using (var source=JsonDocument.Parse(System.IO.File.ReadAllText(path)))
             {
-                if (IsInstanceValid(loop.FieldView)) { loop.FieldView!.Field.SetPhysicsProcess(false); loop.FieldView.Field.AdvanceDialogue(); }
-                loop._PhysicsProcess(1d / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
-                if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-                if (!loop.Paused && IsInstanceValid(loop.FieldView) && loop.FieldView!.Field.ControlEnabled) { ready = true; break; }
+                var fixture=source.RootElement;string installation=fixture.GetProperty("installation").GetString()!;
+                if (installation!="") { assets.RootPath=installation;assets.ReloadAssets(); }
+                if (assets.Failure!="") throw new InvalidOperationException(assets.Failure);
+                string library=fixture.GetProperty("library").GetString()!;
+                foreach (var entry in fixture.GetProperty("assets").EnumerateObject()) assets.ResolvedAssets[entry.Name]=Path.Combine(library,entry.Value.GetProperty("file").GetString()!);
+                if (fixture.TryGetProperty("supplements",out var supplements)) foreach (var manifestPath in supplements.EnumerateArray())
+                {
+                    string file=manifestPath.GetString()!,folder=Path.GetDirectoryName(file)!;using var manifest=JsonDocument.Parse(System.IO.File.ReadAllText(file));
+                    foreach (var entry in manifest.RootElement.EnumerateObject()) assets.ResolvedAssets[entry.Name]=Path.Combine(folder,entry.Value.GetProperty("file").GetString()!);
+                }
+                assets.ResolvedAssets["field.15.events"]=fixture.GetProperty("program").GetString()!;
+                profile=fixture.GetProperty("profile_memory").GetBoolean();
             }
-            if (!ready) throw new InvalidOperationException("Original mountain entry did not become playable.");
-            bool profileMemory = fixture.GetValueOrDefault("profile_memory", false).AsBool();
-            long allocatedBefore = GC.GetTotalAllocatedBytes(false);
-            if (profileMemory) GD.Print($"XENO_ENCOUNTER_MEMORY stage=field managed={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()} heap_committed={GC.GetGCMemoryInfo().TotalCommittedBytes} heap_fragmented={GC.GetGCMemoryInfo().FragmentedBytes} gen2={GC.CollectionCount(2)}");
-            bool collectLive = fixture.GetValueOrDefault("collect_live", false).AsBool();
-            if (collectLive)
+            loop.ChangeField(15,2);
+            for (int tick=0;tick<1500;tick++)
             {
-                for (int pass = 0; pass < 3; pass++) { GC.Collect(); GC.WaitForPendingFinalizers(); }
-                GD.Print($"XENO_ENCOUNTER_MEMORY stage=field_collected managed={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()} heap_committed={GC.GetGCMemoryInfo().TotalCommittedBytes} heap_fragmented={GC.GetGCMemoryInfo().FragmentedBytes}");
+                if (loop.Failure!="") throw new InvalidOperationException(loop.Failure);
+                if (loop.Paused || GetNode<SceneManager>("/root/SceneManager").IsTransitioning) { await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);continue; }
+                var view=loop.FieldView!;view.Field.SetPhysicsProcess(false);view.Field.AdvanceDialogue();loop._PhysicsProcess(1d/30);
+                if (view.Field.ControlEnabled && view.ScriptState!.InitializedCount==view.ScriptState.Entities.Length) break;
+                if (tick%8==0) await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
             }
-            var retained = loop.FieldView!; var owner = loop.Runtime!; var start = retained.Field.Actors[retained.Field.PlayerId].Position;
-            int countdown = loop.State["world"].AsGodotDictionary()["encounters"].AsGodotDictionary()["countdown"].AsInt32();
-            for (int tick = 0; tick < 60; tick++)
+            var retained=loop.FieldView??throw new InvalidOperationException("No original mountain field was loaded.");
+            if (!retained.Field.ControlEnabled) throw new InvalidOperationException("The source entry did not become playable.");
+            var owner=retained.ScriptEvents!;var fieldState=retained.ScriptState!;var campaign=loop.Campaign!;var fei=campaign.Roster.Get(0);
+            int countdown=fieldState.Encounters.Countdown;uint gold=campaign.Gold;var start=retained.Field.Actors[retained.Field.PlayerId].Position;
+            for (int tick=0;tick<60;tick++) loop._PhysicsProcess(1d/30);
+            if (loop.NativeBattle!=null || fieldState.Encounters.Countdown!=countdown) throw new InvalidOperationException("Standing still consumed the original movement-only countdown.");
+            Input.ActionPress("ui_up");bool triggered=false;
+            for (int tick=0;tick<600;tick++)
             {
-                loop._PhysicsProcess(1d / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
-                if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-            }
-            if (loop.BattleRequest.Count != 0 || loop.State["world"].AsGodotDictionary()["encounters"].AsGodotDictionary()["countdown"].AsInt32() != countdown) throw new InvalidOperationException("Standing still consumed movement-only encounter time.");
-            int gold = loop.State["world"].AsGodotDictionary()["gold"].AsInt32();
-            Input.ActionPress("ui_up"); bool triggered = false;
-            for (int tick = 0; tick < 600; tick++)
-            {
-                loop._PhysicsProcess(1d / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
-                if (loop.BattleRequest.Count > 0) { triggered = true; break; }
-                if (IsInstanceValid(loop.FieldView) && !loop.Paused) loop.FieldView!.Field._PhysicsProcess(1d / 30);
-                if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                loop._PhysicsProcess(1d/30);if (loop.Failure!="") throw new InvalidOperationException(loop.Failure);
+                if (loop.NativeBattle!=null) { triggered=true;break; }
+                if (tick%8==0) await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
             }
             Input.ActionRelease("ui_up");
-            if (!triggered || !loop.BattleRequest.GetValueOrDefault("resume", false).AsBool()) throw new InvalidOperationException("Walking did not create a returning original encounter.");
-            int selected = loop.BattleRequest["asset"].AsInt32(); if (selected is < 0 or > 7) throw new InvalidOperationException("Encounter selection escaped the original weighted table.");
-            var parked = retained.Field.Actors[retained.Field.PlayerId].Position;
-            if (parked.DistanceTo(start) < .05f) throw new InvalidOperationException("Encounter test did not physically walk.");
-            using var fieldWorld = owner.CurrentState!["world"].AsGodotDictionary(); int remaining = fieldWorld["encounters"].AsGodotDictionary()["countdown"].AsInt32();
-            GD.Print($"XENO_NATURAL_ENCOUNTER_TRIGGER_PASS formation={selected} idle_timer_frozen=1 actual_dpad=1 physical_walking=1 native_player_update=1");
-            bool returned = false; int previousMenu = -1, previousHp = -1; long pendingInput = 0;
-            WeakReference<WorldEventRuntime>? retiredRuntime = null;
-            for (int tick = 0; tick < 12000; tick++)
+            if (!triggered || loop.NativeBattle is not { Resume:true } handoff) throw new InvalidOperationException($"Actual walking did not request an original returning encounter: start={start} position={retained.Field.Actors[retained.Field.PlayerId].Position} countdown={countdown}->{fieldState.Encounters.Countdown} period={fieldState.Encounters.Period} count={fieldState.Encounters.Count} controlled={retained.Field.PlayerId} control={retained.Field.ControlEnabled} event_input={retained.Field.EventControlledInput} flags4={fieldState.Entities[int.Parse(retained.Field.PlayerId)].Flags4:X} requested={fieldState.Encounters.Requested}.");
+            int selected=handoff.Formation;if (!assets.ResolvedAssets.ContainsKey($"battle.15.{selected}.combat")) throw new InvalidOperationException("Weighted selection chose an uninstalled original formation.");
+            var parked=retained.Field.Actors[retained.Field.PlayerId].Position;int remaining=fieldState.Encounters.Countdown;
+            if (parked.DistanceTo(start)<.05f) throw new InvalidOperationException("The encounter was not triggered by physical walking.");
+            GD.Print($"XENO_NATURAL_ENCOUNTER_TRIGGER_PASS formation={selected} idle_timer_frozen=1 actual_dpad=1 native_player_update=1");
+            bool returned=false;
+            for (int tick=0;tick<12000;tick++)
             {
-                if (IsInstanceValid(loop.FieldView)) loop.FieldView!.Field.SetPhysicsProcess(false);
-                if (loop.BattleRequest.Count > 0 && !loop.Paused && loop.State.GetValueOrDefault("world").VariantType == Variant.Type.Dictionary)
+                if (loop.Failure!="") throw new InvalidOperationException(loop.Failure);
+                if (loop.Paused || GetNode<SceneManager>("/root/SceneManager").IsTransitioning) { await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);continue; }
+                var view=loop.FieldView!;view.Field.SetPhysicsProcess(false);
+                if (view.Encounter is { } battle)
                 {
-                    using var world = loop.State["world"].AsGodotDictionary(); using var battle = world.GetValueOrDefault("battle", new GDictionary()).AsGodotDictionary();
-                    if (battle.Count > 0)
-                    {
-                        if (profileMemory && retiredRuntime == null)
-                        {
-                            retiredRuntime = new(loop.Runtime!);
-                            GD.Print($"XENO_ENCOUNTER_MEMORY stage=battle managed={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()} heap_committed={GC.GetGCMemoryInfo().TotalCommittedBytes} heap_fragmented={GC.GetGCMemoryInfo().FragmentedBytes} gen2={GC.CollectionCount(2)} allocated={GC.GetTotalAllocatedBytes(false) - allocatedBefore}");
-                            if (collectLive)
-                            {
-                                for (int pass = 0; pass < 3; pass++) { GC.Collect(); GC.WaitForPendingFinalizers(); }
-                                GD.Print($"XENO_ENCOUNTER_MEMORY stage=battle_collected managed={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()} heap_committed={GC.GetGCMemoryInfo().TotalCommittedBytes} heap_fragmented={GC.GetGCMemoryInfo().FragmentedBytes}");
-                                string release = fixture.GetValueOrDefault("hold_live_until", "").AsString();
-                                if (release != "")
-                                {
-                                    GD.Print($"XENO_ENCOUNTER_HEAP_CAPTURE_READY pid={OS.GetProcessId()}"); ulong captureDeadline = Time.GetTicksUsec() + 60000000;
-                                    while (!System.IO.File.Exists(release))
-                                    {
-                                        if (Time.GetTicksUsec() > captureDeadline) throw new InvalidOperationException("External heap capture did not release the battle within one minute.");
-                                        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-                                    }
-                                }
-                            }
-                        }
-                        int menu = battle["controls"].AsGodotDictionary()["menu"].AsInt32(), hp = WorldRules.At(world, new() { "battle_slots", "0", "hp" }).AsInt32();
-                        if (menu != previousMenu || hp != previousHp) { GD.Print($"XENO_NATURAL_ENCOUNTER_STATE tick={tick} phase={battle["phase"]} menu={menu} hp={hp} escape={Json.Stringify(battle["escape"])}"); previousMenu = menu; previousHp = hp; }
-                    }
-                    if (battle.Count > 0 && battle["phase"].AsString() == "player" && battle["controls"].AsGodotDictionary()["ready"].AsBool() && battle["controls"].AsGodotDictionary()["seen"].AsInt64() >= pendingInput)
-                    {
-                        int menu = battle["controls"].AsGodotDictionary()["menu"].AsInt32();
-                        if (menu is 1 or 3 or 9)
-                        {
-                            pendingInput = world["input"].AsGodotDictionary()["serial"].AsInt64() + 2;
-                            Key key = menu == 9 ? Key.Enter : Key.Left; using var input = new InputEventKey { Keycode = key, PhysicalKeycode = key, Pressed = true }; loop._Input(input); input.Pressed = false; loop._Input(input); loop.PresentCommands();
-                        }
-                    }
+                    view.SetSourceInput((tick&1)==0 && battle.PlayerCanAct?(battle.State.Controls.Menu==9?0x20:0x8000):0);
+                    if (profile) { GD.Print($"XENO_NATIVE_ENCOUNTER_MEMORY managed_live={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()}");profile=false; }
                 }
-                loop._PhysicsProcess(1d / 60); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
-                if (tick % 8 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-                if (loop.BattleRequest.Count == 0 && !loop.Paused && ReferenceEquals(loop.FieldView, retained) && retained.Field.ControlEnabled) { returned = true; break; }
+                loop._PhysicsProcess(1d/60);
+                if (!loop.Paused && !GetNode<SceneManager>("/root/SceneManager").IsTransitioning && loop.NativeBattle==null && ReferenceEquals(loop.FieldView,retained) && retained.Field.ControlEnabled) { returned=true;break; }
+                if (tick%8==0) await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
             }
-            if (!returned || !ReferenceEquals(loop.Runtime, owner)) throw new InvalidOperationException("Natural encounter did not restore its original field runtime.");
-            using var restored = loop.State["world"].AsGodotDictionary(); using var encounters = restored["encounters"].AsGodotDictionary();
-            if (restored["battle_transition"].AsGodotDictionary()["pending"].AsBool() || encounters["requested"].AsInt32() != encounters["completed"].AsInt32() || encounters["countdown"].AsInt32() != remaining || restored["gold"].AsInt32() != gold || retained.Field.Actors[retained.Field.PlayerId].Position.DistanceTo(parked) > .01f) throw new InvalidOperationException("Encounter return lost its native receipt, timer, position or reward-free escape state.");
-            if (WorldRules.At(restored, new() { "actors", "0", "hp" }).AsInt32() != WorldRules.At(restored, new() { "character_stats", "0", "hp" }).AsInt32()) throw new InvalidOperationException("Natural encounter split canonical party health.");
-            GD.Print($"XENO_NATURAL_ENCOUNTER_RETURN_PASS formation={selected} native_escape_menu=1 retained_field=1 original_receipt=1 frozen_timer=1 position=1 canonical_party=1 synchronous=1");
-            if (profileMemory)
-            {
-                GD.Print($"XENO_ENCOUNTER_MEMORY stage=returned managed={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()} heap_committed={GC.GetGCMemoryInfo().TotalCommittedBytes} heap_fragmented={GC.GetGCMemoryInfo().FragmentedBytes} gen2={GC.CollectionCount(2)} allocated={GC.GetTotalAllocatedBytes(false) - allocatedBefore}");
-                for (int frame = 0; frame < 3; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-                // Diagnostic only: production must release resources without
-                // hiding allocation pressure behind forced full collections.
-                for (int pass = 0; pass < 3; pass++) { GC.Collect(); GC.WaitForPendingFinalizers(); }
-                bool stillAlive = retiredRuntime != null && retiredRuntime.TryGetTarget(out _);
-                GD.Print($"XENO_ENCOUNTER_MEMORY stage=collected managed={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()} heap_committed={GC.GetGCMemoryInfo().TotalCommittedBytes} heap_fragmented={GC.GetGCMemoryInfo().FragmentedBytes} gen2={GC.CollectionCount(2)} retired_runtime_alive={stillAlive}");
-                if (stillAlive) throw new InvalidOperationException("The returned battle runtime is still strongly retained after collection.");
-            }
-            loop.Paused = true; await GetNode<SceneManager>("/root/SceneManager").RetireRenderedNode(GetTree().CurrentScene); GetTree().Quit();
+            if (!returned || retained.ScriptEvents!=owner || campaign.Battle!=null || !ReferenceEquals(loop.Campaign,campaign) || !ReferenceEquals(campaign.Roster.Get(0),fei)) throw new InvalidOperationException("Escape replaced its campaign, character or retained field program.");
+            if (fieldState.BattlePending || fieldState.Encounters.Requested!=fieldState.Encounters.Completed || fieldState.Encounters.Countdown!=remaining || campaign.Gold!=gold || retained.Field.Actors[retained.Field.PlayerId].Position.DistanceTo(parked)>.01f) throw new InvalidOperationException($"Return lost original state: pending={fieldState.BattlePending} request={fieldState.Encounters.Requested}/{fieldState.Encounters.Completed} countdown={remaining}->{fieldState.Encounters.Countdown} gold={gold}->{campaign.Gold} parked={parked} position={retained.Field.Actors[retained.Field.PlayerId].Position}.");
+            GD.Print($"XENO_NATURAL_ENCOUNTER_RETURN_PASS formation={selected} native_escape_menu=1 retained_field=1 original_receipt=1 frozen_timer=1 position=1 canonical_party=1 single_thread=1");
+            loop.Paused=true;GetTree().Quit();
         }
-        catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
+        catch (Exception error) { GD.PushError(error.ToString());GetTree().Quit(1); }
         finally { Input.ActionRelease("ui_up"); }
     }
 }
