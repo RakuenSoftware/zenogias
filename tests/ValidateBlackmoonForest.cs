@@ -39,7 +39,7 @@ public partial class ValidateBlackmoonForest : Node
                 {
                     var field=loop.FieldView!.Field;field.SetPhysicsProcess(false);field.AdvanceDialogue();
                     if(!ReferenceEquals(loop.Campaign,world) || !ReferenceEquals(world.Roster.Get(0),fei))throw new InvalidOperationException("Forest entry replaced the campaign or Fei record.");
-                    if(tick>(initialField is 24 or 25 or 26 or 27 or 28?0:120) && loop.FieldId==initialField && (initialField is 24 or 25 or 26 or 27 or 28 || field.ControlEnabled) && loop.FieldView.ScriptState!.InitializedCount==loop.FieldView.ScriptState.Entities.Length)
+                    if(tick>(initialField is 24 or 25 or 26 or 27 or 28?0:120) && loop.FieldId==initialField && (initialField is 24 or 25 or 26 or 27 or 28 || field.ControlEnabled) && !GetNode<SceneManager>("/root/SceneManager").IsTransitioning && loop.FieldView.ScriptState!.InitializedCount==(initialField==1024?1:loop.FieldView.ScriptState.Entities.Length))
                     {
                         if(initialField is not (24 or 25 or 26 or 27 or 28) && field.Actors[field.PlayerId].GetNodeOrNull<AnimatedSprite3D>("Sprite") is not {Visible:true})throw new InvalidOperationException("Forest entry hides Fei.");
                         GD.Print($"XENO_BLACKMOON_ENTRY_PASS original_events=1 campaign_preserved=1 source_progress={world.Variables.Read(0,false)} position={(field.PlayerId!=""?field.Actors[field.PlayerId].Position:Vector3.Zero)}");ready=true;break;
@@ -60,7 +60,7 @@ public partial class ValidateBlackmoonForest : Node
                 if(initialField==23 && world.Variables.Read(0,false)>=32){goals.Clear();goals.Enqueue(new(-28,2.25f,-38));}
                 if(initialField==24){goals.Clear();goals.Enqueue(new(-23,0,8));}
                 bool exitRouteQueued=initialField==23 && world.Variables.Read(0,false)>=32;
-                bool sawRankarBattle=false,rankarWon=false,rankarMounted=false,capturedRankarFoot=false,capturedRankarGear=false;
+                bool sawRankarBattle=false,rankarWon=false,rankarMounted=false,capturedRankarFoot=false,capturedRankarGear=false;int mapTicks=0;
                 string? battleCapture=Array.Find(OS.GetCmdlineUserArgs(),argument=>argument.StartsWith("--battle-capture-prefix="))?["--battle-capture-prefix=".Length..];int rankarFootInputs=0,rankarGearInputs=0;
                 bool rescued=initialField is 23 or 25 or 27 or 28,camped=false,sawHobs=false,sawRescueBattle=initialField==25,sawMiddleBattle=false,inBattle=false;int battles=0,stationary=0,pausedFrames=0;var last=field.PlayerId!=""?field.Actors[field.PlayerId].Position:Vector3.Zero;
                 for(int tick=0;tick<(middle && story?48000:24000);tick++)
@@ -98,6 +98,9 @@ public partial class ValidateBlackmoonForest : Node
                     {
                         if(!loop.PresentationPrepared || GetNode<SceneManager>("/root/SceneManager").IsTransitioning || view.ScriptState!.InitializedCount!=1)
                         {await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);tick--;continue;}
+                        if(mapTicks++<120)
+                        {current.SetPhysicsProcess(false);loop._PhysicsProcess(1d/loop.SceneTickHz);if((mapTicks&7)==0)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);tick--;continue;}
+                        if(!current.Camera.GetViewport().GetVisibleRect().HasPoint(current.Camera.UnprojectPosition(current.Actors[current.PlayerId].GlobalPosition)))throw new InvalidOperationException("The forest exit camera lost the world-map player.");
                         if(!sawRankarBattle || !rankarWon || !rankarMounted || rankarFootInputs==0 || rankarGearInputs==0 || world.Roster.Active.Count!=2 || world.Roster.Active[0]!=fei || world.Roster.Active[1].Id!=2 || loop.WorldMapConfiguration!=1)throw new InvalidOperationException("The original forest exit lost its battle, party or campaign proof.");
                         camped=true;break;
                     }current.SetPhysicsProcess(false);current.AdvanceDialogue();
