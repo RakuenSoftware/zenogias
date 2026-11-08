@@ -55,7 +55,7 @@ class FieldEventCompiler:
         if len(script) < 0x84:
             raise ValueError('Truncated field script header.')
         self.actors = struct.unpack_from('<I', script, 0x80)[0]
-        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27) or (field == 490 and self.actors != 1):
+        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28) or (field == 490 and self.actors != 1):
             raise ValueError('Only verified opening, Lahan and mountain fields are currently enabled.')
         self.code = script[0x84 + self.actors * 0x40:]
         self.actor, self.slot = actor, slot
@@ -459,7 +459,7 @@ class FieldEventCompiler:
                     self.nodes[key]['transitions'][0].pop('commands')
                     self.nodes[key]['transitions'][0]['to']=selection
                     self.nodes[selection]=dict(transitions=[dict(automatic=True,when=dict(path=selected,value=identity),commands=[dict(type='actor.character',args=dict(actor=str(self.actor),asset=identity))],to=self.node_name(pc+length,stack),source=source) for identity in range(11)])
-                if self.field not in (3,15,16,17,18,19,20,21,22,23,24,25,27) and character is not None and self.party is not None and character not in self.party:
+                if self.field not in (3,15,16,17,18,19,20,21,22,23,24,25,26,27,28) and character is not None and self.party is not None and character not in self.party:
                     self.nodes[key]['transitions'] = [self.nodes[key]['transitions'][1]]
                 else:queue.append((pc + length, stack))
                 continue
@@ -815,6 +815,10 @@ class FieldEventCompiler:
             elif op == 0xfe and ex == 0x4b:
                 length = 2
                 # Native animation assets are synchronously bound by the command above.
+            elif op==0xfe and ex==0x46:
+                length=3;enabled=self.code[pc+2]==0
+                effects.append(dict(op='math',path=['entities',str(self.actor),'flags4'],operator='bit_or' if enabled else 'bit_and',value=0x20000 if enabled else 0xfffdffff,bits=32,signed=False))
+                command('rig.heading',dict(actor=str(self.actor),anchor='Gear',offset=math.pi,enabled=enabled))
             elif op == 0xe5:
                 length = 17
                 command('environment.fog',dict(color=[immediate(i)/255 for i in (7,9,11)],near=immediate(13)/64,far=immediate(15)/64))
@@ -824,15 +828,36 @@ class FieldEventCompiler:
                 # These six globals have no read references in the retail field
                 # overlay. Preserve their state without inventing a visual effect.
                 set_value(['presentation','shared_geometry'],list(struct.unpack_from('<6h',self.code,pc+2)))
+            elif op==0xfe and ex==0x88:
+                length=19
+                if self.code[pc+18]!=0xff:raise ValueError('Dynamic distance-light profile needs bound operands.')
+                row=self.word(pc+2)
+                if row>2:raise ValueError('Invalid distance-light row.')
+                first=struct.unpack_from('<3h',self.code,pc+4);last=struct.unpack_from('<3h',self.code,pc+10)
+                command('lighting.distance',dict(id=str(row),start_color=[(a-b)/4096 for a,b in zip(first,last)],end_color=[0,0,0],distance=self.word(pc+16)/64,quantum=1/64,color_space='linear'))
+            elif op==0xfe and ex==0x89:
+                length=12
+                if self.code[pc+10]!=0xf0:raise ValueError('Dynamic distance-light anchor needs bound operands.')
+                row=self.word(pc+2);actor=self.code[pc+11]
+                if row>2 or actor!=255 and actor>=self.actors:raise ValueError('Invalid distance-light anchor.')
+                x,z,y=struct.unpack_from('<3h',self.code,pc+4)
+                command('lighting.distance',dict(id=str(row),origin=[x/64,-y/64,z/64],actor='' if actor==255 else str(actor),enabled=actor!=255,color_space='linear'))
             elif op == 0xfe and ex in (0x3d,0x3e):
                 length = 11
                 flags = self.code[pc+10]
-                if flags!=0xf0:raise ValueError(f'Dynamic light matrix at {pc:#x}')
+                if not flags&0x80:raise ValueError(f'Dynamic light matrix row at {pc:#x}')
                 row = self.word(pc+2)
                 if row>2:raise ValueError(f'Invalid light matrix row at {pc:#x}')
-                values = [struct.unpack_from('<h',self.code,pc+i)[0]/4096 for i in (4,6,8)]
-                if ex==0x3d:values[1] = -values[1]
-                command('lighting.directional',dict(id=str(row),**({'direction':values} if ex==0x3d else {'color':values,'color_space':'linear'})))
+                args=dict(id=str(row),color_space='linear');bindings={}
+                for index,(name,offset) in enumerate(zip(('direction_x','direction_y','direction_z') if ex==0x3d else ('red','green','blue'),(4,6,8))):
+                    scale=(-1 if ex==0x3d and index==1 else 1)/4096
+                    if flags&(0x40>>index):args[name]=struct.unpack_from('<h',self.code,pc+offset)[0]*scale
+                    else:
+                        path=['entities',str(self.actor),'query_color','rgb'[index]]
+                        effects.append(dict(op='copy',path=['entities',str(self.actor),'query_coordinate'],value_path=variable(self.word(pc+offset)),bits=16,signed=True))
+                        effects.append(dict(op='copy',path=path,value_path=['entities',str(self.actor),'query_coordinate'],scale=scale))
+                        bindings[name]=path
+                command('lighting.directional',args,bindings=bindings or None)
             elif op == 0xfe and ex == 0x04:
                 length = 4
                 command('actor.sprite_scale',dict(actor=str(self.actor),value=immediate(2)*2/4096))
@@ -1571,7 +1596,8 @@ class FieldEventCompiler:
 
         The original field scheduler limits instructions per update. A source busy
         loop must not become an infinitely settling native flow or starve actors.
-        Explicit waits, calls and acyclic jumps keep their original timing.
+        Camera captures complete synchronously. Follow those receipt edges too;
+        asynchronous source calls and explicit waits retain their own timing.
         """
         visiting, complete = set(), set()
         def visit(name):
@@ -1579,7 +1605,8 @@ class FieldEventCompiler:
             visiting.add(name)
             for edge in self.nodes[name]['transitions']:
                 target = edge.get('to')
-                if not edge.get('automatic') or target is None:continue
+                if not (edge.get('automatic') or edge.get('action')=='event.complete') or target is None:continue
+                if any(command.get('await') and command['type']!='camera.capture' for command in edge.get('commands',[])):continue
                 if target in visiting:
                     barrier = name + '.yield.' + target
                     edge.setdefault('commands', []).append(dict(type='wait', args=dict(ticks=1), **{'await':True}))
@@ -1588,6 +1615,7 @@ class FieldEventCompiler:
                 else:visit(target)
             visiting.remove(name)
             complete.add(name)
+        visit(self.node_name(self.entries[self.slot]))
         for name in list(self.nodes):visit(name)
 
 

@@ -214,13 +214,14 @@ class RigAssetImporter(FieldAssetImporter):
             deltas.append(point)
         return dict(deltas=deltas,ticks_per_sample=getattr(self,'PRESENTATION_RATE',60)//getattr(self,'ANIMATION_RATE',30),loop=loop,heading_offset=getattr(self,"model_yaw",math.pi))
 
-    def animation(self,name,samples,visibility=None):
+    def animation(self,name,samples,visibility=None,*,rotation_bones=None,root_samples=None):
         duration = max(1,len(samples)-1)/self.ANIMATION_RATE
         times = [i/self.ANIMATION_RATE for i in range(len(samples))] if len(samples)>1 else [0.0]
         time_accessor = self.accessor(times,'SCALAR')
         animation = dict(name=name,samplers=[],channels=[])
         for bone in range(len(samples[0][0])):
             for kind,path in [(0,'rotation'),(1,'translation')]:
+                if rotation_bones is not None and (kind!=0 or bone not in rotation_bones):continue
                 values = [self.rotation(sample[0][bone]) if kind==0 else [sample[1][bone][0]/64,-sample[1][bone][1]/64,sample[1][bone][2]/64] for sample in samples]
                 if kind==0:
                     for index in range(1,len(values)):
@@ -231,6 +232,12 @@ class RigAssetImporter(FieldAssetImporter):
             if bone not in self.mesh_nodes:continue
             animation['samplers'].append(dict(input=time_accessor,output=self.accessor([[1 if visible else 0]*3]*len(samples),'VEC3'),interpolation='STEP'))
             animation['channels'].append(dict(sampler=len(animation['samplers'])-1,target=dict(node=self.mesh_nodes[bone],path='scale')))
+        if root_samples is not None:
+            for path,values,kind in (
+                ('translation',[[0,-point[0]/64,0] for point in root_samples],'VEC3'),
+                ('rotation',[[0,math.sin((self.model_yaw+point[1])/2),0,math.cos((self.model_yaw+point[1])/2)] for point in root_samples],'VEC4')):
+                animation['samplers'].append(dict(input=time_accessor,output=self.accessor(values,kind),interpolation='LINEAR'))
+                animation['channels'].append(dict(sampler=len(animation['samplers'])-1,target=dict(node=0,path=path)))
         self.native.setdefault('animations',[]).append(animation)
         return duration
 
@@ -295,13 +302,15 @@ class RigAssetImporter(FieldAssetImporter):
             code = animation[identifier+1]
             pc,visibility,r,p = 0,{},np.asarray(base_r),np.asarray(base_p)
             clips,loop = [],False
-            pending=None;pending_loop=False;dirty=True
+            pending=None;pending_loop=False;dirty=True;procedural=None
+            root_y=0;root_angle=0;root_height=False;root_velocity=np.zeros(3,dtype=np.int32);root_acceleration=np.zeros(3,dtype=np.int32);root_turn=None;ground_branch=None;root_authored=False
             while pc<len(code):
                 instruction = struct.unpack_from('<H',code,pc)[0]
                 op,arg = instruction&255,instruction>>8
                 pc+=2;advance=None;terminal=False
                 if op==0:
                     advance=max(0,len(pending)-1) if pending is not None else 0
+                    if root_turn is not None:advance=max(advance,root_turn[2]-root_turn[3])
                     terminal=True;loop=pending_loop
                 elif op==1:
                     # Field mechaOverlay case 1 uses counter > operand. The
@@ -310,10 +319,24 @@ class RigAssetImporter(FieldAssetImporter):
                 elif op==0x08:
                     # Releasing tracks freezes their current sampled pose.
                     pending=None;pending_loop=False
-                elif op in (0x0a,0x0c,0x48,0x19):
+                elif op in (0x0a,0x0c,0x19):
                     # Track-mask/render flags and the separate timed-event
                     # cursor do not alter the baked bone coordinates.
                     continue
+                elif op==0x48:
+                    root_height=arg!=0;root_authored=True
+                    if not root_height:root_y=0
+                elif op==0x37:
+                    offset=struct.unpack_from('<h',code,pc)[0];pc+=2
+                    ground_branch=pc-4+offset if arg else None
+                    if ground_branch is not None and not 0<=ground_branch<len(code):raise ValueError('Invalid field Gear landing branch.')
+                elif op==0x41:
+                    angles=struct.unpack_from('<3h',code,pc);pc+=6
+                    if angles[0] or angles[2]:raise ValueError('Unconverted field Gear root tilt.')
+                    delta=angles[1]*math.tau/4096
+                    root_authored=True
+                    if arg<2:root_angle+=delta
+                    else:root_turn=[root_angle,root_angle+delta,arg,0]
                 elif op==0x23:
                     bone = struct.unpack_from('<H',code,pc)[0];pc+=2
                     visibility[bone] = bool(arg&1);dirty=True
@@ -327,8 +350,24 @@ class RigAssetImporter(FieldAssetImporter):
                     delta_r = (np.asarray(target_r)-r+2048)%4096-2048
                     pending = [(r+delta_r*t/max(1,ticks),p+(np.asarray(target_p)-p)*t/max(1,ticks)) for t in range(max(1,ticks)+1)]
                     pending_loop=False
+                elif op==0x1d:
+                    # Retail field mecha overlay 801e45a8/801e6974: the
+                    # authored linear rotation starts at the live bone pose
+                    # (selector 20), and targets absolute source angles.
+                    selector,mode,group,repeat=struct.unpack_from('<4B',code,pc)
+                    start=struct.unpack_from('<3h',code,pc+4)
+                    target=struct.unpack_from('<3h',code,pc+10)
+                    ticks=struct.unpack_from('<H',code,pc+16)[0];pc+=18
+                    if selector!=0x20 or mode or repeat or any(start) or not ticks or not 1<=arg<=len(r) or pending is not None or clips:raise ValueError('Unconverted procedural Gear bone track.')
+                    if procedural is None:procedural=dict(ticks=ticks,bones=set(),group=group)
+                    if procedural['ticks']!=ticks:raise ValueError('Procedural Gear tracks need their independent clocks.')
+                    procedural['bones'].add(arg-1);procedural['group']=group
+                    r[arg-1]=np.asarray(target,dtype=np.int32);dirty=True
                 elif op==0x21:
-                    advance=max(0,len(pending)-1) if pending is not None else 0
+                    if procedural is not None:
+                        if arg!=procedural['group']:raise ValueError('Unconverted procedural Gear wait group.')
+                        advance=1
+                    else:advance=max(0,len(pending)-1) if pending is not None else 0
                     # An unconditional completion wait on a looping track
                     # remains there until another authored program replaces it.
                     if pending_loop and arg==0:terminal=True;loop=True
@@ -337,11 +376,16 @@ class RigAssetImporter(FieldAssetImporter):
                     if control&~0x100:raise ValueError('Unconverted Gear animation track group.')
                     pending_loop=bool(control&0x100)
                     pending=self.keyframes(poses[arg],r,p,pending_loop)
-                elif op==0x4b:
+                elif op in (0x4b,0x4c,0x4d):
                     # Field rendering rebinds root XZ to the field actor every
                     # frame. Root locomotion belongs to the translated field
                     # movement command, rather than the bone animation.
-                    pc+=6
+                    vector=np.asarray(struct.unpack_from('<3h',code,pc),dtype=np.int32);pc+=6
+                    if arg:raise ValueError('Unconverted field Gear motion options.')
+                    if op==0x4b:root_velocity=vector
+                    elif op==0x4c:root_velocity=(root_velocity+vector+32768)%65536-32768
+                    else:root_acceleration=vector
+                    root_authored=True
                 else:raise ValueError(f'Unconverted Gear animation command {op:#x}.')
                 if advance is not None:
                     if advance or dirty or not clips:
@@ -349,8 +393,17 @@ class RigAssetImporter(FieldAssetImporter):
                         else:
                             period=max(1,len(pending)-1)
                             samples=[pending[t%period] if pending_loop and t>=len(pending) else pending[min(t,len(pending)-1)] for t in range(advance+1)]
+                        root_samples=[(root_y,root_angle)]
+                        for tick in range(1,advance+1):
+                            root_velocity=(root_velocity+root_acceleration+32768)%65536-32768
+                            if root_height:root_y+=math.floor(int(root_velocity[1])*self.scale)
+                            if root_turn is not None:
+                                root_turn[3]+=1;root_angle=root_turn[0]+(root_turn[1]-root_turn[0])*min(1,root_turn[3]/root_turn[2])
+                            root_samples.append((root_y,root_angle))
+                            if root_height and root_y>0 and ground_branch is not None:
+                                pc=ground_branch;ground_branch=None;terminal=False;advance=tick;samples=samples[:tick+1];break
                         name=f'{identifier}_{len(clips)}'
-                        self.animation(name,samples,visibility);clips.append(name)
+                        self.animation(name,samples,visibility,rotation_bones=procedural['bones'] if procedural is not None else None,root_samples=root_samples if root_authored else None);clips.append(name)
                         r,p=np.asarray(samples[-1][0]),np.asarray(samples[-1][1]);dirty=False
                         if pending is not None:
                             if pending_loop:
@@ -363,6 +416,7 @@ class RigAssetImporter(FieldAssetImporter):
                 self.animation(name,[(r,p)],visibility)
                 clips.append(name)
             plans[str(identifier)] = dict(clips=clips,loop=loop)
+            if procedural is not None:plans[str(identifier)].update(pose_transition=True,blend_ticks=procedural['ticks']*getattr(self,'PRESENTATION_RATE',60)/self.ANIMATION_RATE,rotation_order='xyz')
         if self.poses_only:
             for index,data in enumerate(poses):
                 if not data:continue

@@ -9,6 +9,22 @@ from asset_pipeline.rig_assets import RigAssetImporter
 
 
 class RigAssetsTests(unittest.TestCase):
+    def test_procedural_rotation_uses_a_live_pose_transition_and_only_its_bone(self):
+        pose=bytearray(36);struct.pack_into('<4H',pose,0,1,1,0,1);struct.pack_into('<2H',pose,12,1,1)
+        code=bytes.fromhex('0c00 1d01 2000 0500')+struct.pack('<7h',0,0,0,0,0,-1024,100)+bytes.fromhex('2105 0000')
+        rig=RigAssetImporter.__new__(RigAssetImporter)
+        rig.data1=[b'',b'',struct.pack('<2h',-1,-1)];rig.data2=[b'animation',b'']
+        rig.resource=4;rig.scale=1;rig.model_yaw=0;rig.poses_only=False;rig.animation_ids=(0,);rig.textures={};rig.binary=bytearray();rig.PRESENTATION_RATE=30
+        rig.native=dict(nodes=[],meshes=[],materials=[],textures=[],images=[],samplers=[],accessors=[],bufferViews=[])
+        with tempfile.TemporaryDirectory() as folder,patch.object(rig,'load_textures'),patch.object(rig,'model',return_value=dict(blocks=[])),patch.object(rig,'parts',side_effect=lambda data:[b'poses',code] if data==b'animation' else [bytes(pose)]):rig.export(Path(folder))
+        self.assertEqual(rig.native['extras']['animation_plans']['0'],dict(clips=['0_0'],loop=False,pose_transition=True,blend_ticks=100,rotation_order='xyz'))
+        animation=rig.native['animations'][0]
+        self.assertEqual([channel['target'] for channel in animation['channels']],[dict(node=1,path='rotation')])
+        accessor=rig.native['accessors'][animation['samplers'][0]['output']]
+        view=rig.native['bufferViews'][accessor['bufferView']]
+        quaternion=np.frombuffer(rig.binary,dtype='<f4',count=4,offset=view['byteOffset'])
+        np.testing.assert_allclose(quaternion,[0,0,2**-.5,2**-.5],atol=1e-6)
+
     def test_sector_image_stream_uses_the_base_texture_decoder(self):
         data=bytearray(6144)
         struct.pack_into('<H2x6H',data,0,0x1200,7,10,2,3,2,2);struct.pack_into('<H',data,18,2);struct.pack_into('<2H',data,28,1,1)

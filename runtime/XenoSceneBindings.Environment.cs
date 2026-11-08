@@ -75,12 +75,25 @@ public sealed partial class XenoSceneBindings
         foreach (var property in args.EnumerateObject())
         {
             bool valid = type switch { "presentation.pause" => property.Name is "domain" or "ticks", "camera.shake" => property.Name is "amplitude" or "ticks" or "pattern" or "space" or "period",
-                "environment.ambient" => property.Name is "color" or "color_space", "environment.fog" => property.Name is "color" or "near" or "far", "lighting.directional" => property.Name is "id" or "color" or "color_space" or "direction", _ => false };
+                "environment.ambient" => property.Name is "color" or "color_space", "environment.fog" => property.Name is "color" or "near" or "far", "lighting.directional" => property.Name is "id" or "color" or "color_space" or "direction" or "red" or "green" or "blue" or "direction_x" or "direction_y" or "direction_z",
+                "lighting.distance"=>property.Name is "id" or "start_color" or "end_color" or "distance" or "quantum" or "color_space" or "origin" or "actor" or "enabled",_ => false };
             if (!valid) throw new ArgumentException("Unbound " + type + " argument: " + property.Name);
         }
         bool bound = command.TryGetProperty("args_from", out var operands);
         if (bound) foreach (var property in operands.EnumerateObject())
-            if (!(type switch { "presentation.pause" => property.Name == "ticks", "camera.shake" => property.Name is "ticks" or "period", "environment.fog" => property.Name is "near" or "far", _ => false })) throw new ArgumentException("Unbound " + type + " operand: " + property.Name);
+            if (!(type switch { "presentation.pause" => property.Name == "ticks", "camera.shake" => property.Name is "ticks" or "period", "environment.fog" => property.Name is "near" or "far", "lighting.directional"=>property.Name is "red" or "green" or "blue" or "direction_x" or "direction_y" or "direction_z",_ => false })) throw new ArgumentException("Unbound " + type + " operand: " + property.Name);
+        if(type=="lighting.distance")
+        {
+            string id=args.GetProperty("id").GetString()!;scene.PrepareDirectionalLight(id);
+            Color? start=null,end=null;Vector3? origin=null;
+            if(args.TryGetProperty("start_color",out var color)) {if(color.GetArrayLength()!=3)throw new ArgumentException("A distance-light color needs three components.");start=new(color[0].GetSingle(),color[1].GetSingle(),color[2].GetSingle());}
+            if(args.TryGetProperty("end_color",out color)) {if(color.GetArrayLength()!=3)throw new ArgumentException("A distance-light color needs three components.");end=new(color[0].GetSingle(),color[1].GetSingle(),color[2].GetSingle());}
+            if(args.TryGetProperty("origin",out var point)) {if(point.GetArrayLength()!=3)throw new ArgumentException("A distance-light origin needs three coordinates.");origin=new(point[0].GetSingle(),point[1].GetSingle(),point[2].GetSingle());}
+            float? range=args.TryGetProperty("distance",out var distance)?distance.GetSingle():null,quantum=args.TryGetProperty("quantum",out var precision)?precision.GetSingle():null;
+            string? actor=args.TryGetProperty("actor",out var target)?target.GetString():null;bool? enabled=args.TryGetProperty("enabled",out var flag)?flag.GetBoolean():null;
+            bool linear=args.TryGetProperty("color_space",out var space) && space.GetString() switch {"linear"=>true,"srgb"=>false,_=>throw new ArgumentException("Unknown distance-light color space.")};
+            var configured=new XenoPresentation((XenoWorld _,in PresentationReceipt _)=>scene.SetDirectionalLightDistance(id,start,end,range,origin,actor,enabled,quantum,linear));return _=>configured;
+        }
         if (type is "environment.ambient" or "environment.fog") scene.PrepareEnvironment();
         XenoPresentationAction apply;
         if (type is "presentation.pause" or "camera.shake")
@@ -112,7 +125,16 @@ public sealed partial class XenoSceneBindings
             {
                 string id = args.GetProperty("id").GetString()!; scene.PrepareDirectionalLight(id); Vector3? direction = null;
                 if (args.TryGetProperty("direction", out source)) { if (source.GetArrayLength() != 3) throw new ArgumentException("Invalid directional light vector."); direction = new(source[0].GetSingle(), source[1].GetSingle(), source[2].GetSingle()); }
-                apply = (XenoWorld _, in PresentationReceipt _) => scene.SetDirectionalLight(id, color, direction, linear);
+                var channels=new Func<XenoWorld,double>?[6];
+                string[] names=["red","green","blue","direction_x","direction_y","direction_z"];
+                for(int index=0;index<channels.Length;index++)
+                {
+                    if(args.TryGetProperty(names[index],out var value))channels[index]=NumberLiteral(value);
+                    if(bound && operands.TryGetProperty(names[index],out var path))channels[index]=NumberPath(path);
+                }
+                for(int group=0;group<2;group++)if(channels[group*3]!=null || channels[group*3+1]!=null || channels[group*3+2]!=null)
+                    if(channels[group*3]==null || channels[group*3+1]==null || channels[group*3+2]==null || (group==0?color.HasValue:direction.HasValue))throw new ArgumentException("A light vector needs exactly three components.");
+                apply = (XenoWorld world, in PresentationReceipt _) => scene.SetDirectionalLight(id, channels[0]!=null?new Color((float)channels[0]!(world),(float)channels[1]!(world),(float)channels[2]!(world)):color, channels[3]!=null?new Vector3((float)channels[3]!(world),(float)channels[4]!(world),(float)channels[5]!(world)):direction, linear);
             }
             else
             {

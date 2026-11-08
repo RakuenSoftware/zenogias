@@ -301,7 +301,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             if (scene.PrepareSurfaceProbe(actor) != Error.Ok) throw new ArgumentException("No installed collision surface actor: " + actor);
             var prepared = new XenoPresentation((XenoWorld _, in PresentationReceipt _) => scene.SetActorCollisionSurface(actor, enabled)); return _ => prepared;
         }
-        if (type is "lighting.directional" or "environment.ambient" or "environment.fog" or "camera.shake" or "presentation.pause") return BindEnvironment(command);
+        if (type is "lighting.directional" or "lighting.distance" or "environment.ambient" or "environment.fog" or "camera.shake" or "presentation.pause") return BindEnvironment(command);
         if (type is "camera.orbit_control" or "camera.orbit_stops") return BindCameraOrbitControl(command);
         if (type == "camera.response") return BindCameraResponse(command);
         if (type == "camera.wait") return BindCameraWait(command);
@@ -349,7 +349,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             if (_bindRig == null) throw new ArgumentException("No installed rig resource importer is bound.");
             var prepared = _bindRig(command); return _ => prepared;
         }
-        if (type is "rig.animation" or "rig.stop" or "rig.wait" or "rig.root_stop" or "rig.terrain_follow" or "rig.ribbon" or "actor.rig_visible" or "rig.part_visible") return BindRigPresentation(command);
+        if (type is "rig.animation" or "rig.stop" or "rig.wait" or "rig.root_stop" or "rig.terrain_follow" or "rig.heading" or "rig.ribbon" or "actor.rig_visible" or "rig.part_visible") return BindRigPresentation(command);
         if (type is "actor.attach" or "actor.detach" or "actor.remove") return BindActorAttachment(command);
         if (type is "actor.offset" or "actor.owner" or "actor.protect" or "actor.clear_owned" or "actor.retire" or "actor.transform_track") return BindActorCue(command);
         if (type == "actor.deformation")

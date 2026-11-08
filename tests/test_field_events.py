@@ -12,6 +12,28 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_live_light_colour_binds_the_source_signed_word(self):
+        edge=FieldEventCompiler(bundle(bytes.fromhex('fe3e 0000 0e04 e803 e803 b0 00')),field=26).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'][0]['args'],dict(id='0',color_space='linear',green=1000/4096,blue=1000/4096))
+        self.assertEqual(edge['commands'][0]['args_from'],dict(red=['entities','0','query_color','r']))
+        self.assertEqual(edge['effects'],[dict(op='copy',path=['entities','0','query_coordinate'],value_path=['vars','1038'],bits=16,signed=True),dict(op='copy',path=['entities','0','query_color','r'],value_path=['entities','0','query_coordinate'],scale=1/4096)])
+
+    def test_gear_heading_ownership_has_a_shared_presentation_command(self):
+        flow=FieldEventCompiler(bundle(bytes.fromhex('fe4600 fe4601 00')),field=24).compile()['flow']
+        for key,enabled in (('pc.0000',True),('pc.0003',False)):
+            edge=flow['nodes'][key]['transitions'][0]
+            self.assertEqual(edge['commands'][0]['args'],dict(actor='0',anchor='Gear',offset=math.pi,enabled=enabled))
+            self.assertEqual(edge['effects'][0]['path'],['entities','0','flags4'])
+            self.assertEqual(edge['effects'][0]['value'],0x20000 if enabled else 0xfffdffff)
+
+    def test_distance_light_profile_and_anchor_use_original_coordinate_order(self):
+        code=bytes.fromhex('fe88 0000 a00f a00f a00f f401 f401 f401 a00f ff fe89 0000 59fc d800 21ff f0 00 00')
+        flow=FieldEventCompiler(bundle(code),field=28).compile()['flow']
+        profile=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(profile,dict(type='lighting.distance',args=dict(id='0',start_color=[3500/4096]*3,end_color=[0,0,0],distance=62.5,quantum=1/64,color_space='linear'),**{'await':False}))
+        anchor=flow['nodes']['pc.0013']['transitions'][0]['commands'][0]
+        self.assertEqual(anchor['args'],dict(id='0',origin=[-935/64,223/64,216/64],actor='0',enabled=True,color_space='linear'))
+
     def test_camp_distance_checks_install_the_source_square_root_table(self):
         from unittest.mock import patch
         from asset_pipeline.field_events import compile_disc_field
@@ -727,6 +749,12 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(barrier['to'], 'pc.0000')
         straight = FieldEventCompiler(bundle(bytes.fromhex('01 03 00 00')), field=4).compile()['flow']
         self.assertEqual(straight['nodes']['pc.0000']['transitions'][0]['commands'], [])
+
+    def test_synchronous_camera_receipts_cannot_hide_a_busy_cycle(self):
+        loop=FieldEventCompiler(bundle(bytes.fromhex('60 64 01 0000')),field=27).compile()['flow']
+        self.assertEqual(loop['nodes']['pc.0002']['transitions'][0]['commands'],[dict(type='wait',args=dict(ticks=1),**{'await':True})])
+        timed=FieldEventCompiler(bundle(bytes.fromhex('26 0180 01 0000')),field=27).compile()['flow']
+        self.assertFalse(any('.yield.' in name for name in timed['nodes']))
 
     def test_camera_axes_and_native_units_are_converted_at_installation(self):
         flow = FieldEventCompiler(bundle(bytes.fromhex('63 40 00 80 00 c0 ff e0 00')), field=4).compile()['flow']

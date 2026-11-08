@@ -9,15 +9,15 @@ namespace Xeno;
 public sealed partial class XenoSceneBindings
 {
     private bool _nativeBattleDrawing;
-    private Action<XenoWorld>?[,,]? _battleReactions;
+    private Action<XenoWorld>?[,,,]? _battleReactions;
     private void RegisterBattleDrawingState(JsonElement program,XenoWorld? campaign)
     {
         if (!program.GetProperty("source").TryGetProperty("native_combat",out var native) || !native.GetBoolean()) return;
-        _nativeBattleDrawing=true;_battleReactions=new Action<XenoWorld>?[11,32,11];
+        _nativeBattleDrawing=true;_battleReactions=new Action<XenoWorld>?[11,2,32,11];
         if (program.TryGetProperty("battle_reactions",out var reactions)) foreach (var reaction in reactions.EnumerateArray())
         {
             int actor=reaction.GetProperty("actor").GetInt32(),animation=reaction.GetProperty("animation").GetInt32(),origin=reaction.TryGetProperty("origin",out var sourceOrigin)?sourceOrigin.GetInt32():0;
-            if(campaign?.Battle is not { } battle || !Combat.BattleDrawings.MatchesProfile(reaction,battle))continue;
+            if(campaign?.Battle is not { } battle || !Combat.BattleDrawings.MatchesProfile(reaction,battle,includeMountForms:true))continue;
             if ((uint)actor>=11 || (uint)animation>=32 || origin is <-1 or >10) throw new ArgumentException("Invalid native battle reaction binding.");
             using var instruction=JsonDocument.Parse("{\"op\":\"add\",\"path\":"+reaction.GetProperty("request").GetRawText()+",\"value\":1}");
             var request=BindEffect(instruction.RootElement);
@@ -27,10 +27,12 @@ public sealed partial class XenoSceneBindings
                 using var replacement=JsonDocument.Parse("{\"op\":\"add\",\"path\":"+generation.GetRawText()+",\"value\":1}");
                 var replace=BindEffect(replacement.RootElement);invoke=world=> {replace(world);request(world);};
             }
-            for (int selected=origin<0?0:origin;selected<(origin<0?11:origin+1);selected++)
+            bool generic=!reaction.TryGetProperty("character",out var profile) || profile.GetInt32()<0;
+            int form=reaction.TryGetProperty("gear",out var gear) && gear.GetInt32()>=0?1:0;
+            for(int body=generic?0:form;body<(generic?2:form+1);body++)for (int selected=origin<0?0:origin;selected<(origin<0?11:origin+1);selected++)
             {
-                if (_battleReactions[actor,animation,selected]!=null) throw new ArgumentException("Duplicate native battle reaction.");
-                _battleReactions[actor,animation,selected]=invoke;
+                if (_battleReactions[actor,body,animation,selected]!=null) throw new ArgumentException("Duplicate native battle reaction.");
+                _battleReactions[actor,body,animation,selected]=invoke;
             }
         }
         var scene=_scene;var movement=Field.Effects;
@@ -84,7 +86,7 @@ public sealed partial class XenoSceneBindings
         var reactions=_battleReactions!;
         var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt _) =>
         {
-            if (!int.TryParse(actor(world),NumberStyles.None,CultureInfo.InvariantCulture,out int slot) || (uint)slot>=11 || reactions[slot,animation,world.Battle!.Queue.Actor!.Slot] is not { } request) return Error.DoesNotExist;
+            if (!int.TryParse(actor(world),NumberStyles.None,CultureInfo.InvariantCulture,out int slot) || (uint)slot>=11 || reactions[slot,world.Battle![slot].Mounted?1:0,animation,world.Battle.Queue.Actor!.Slot] is not { } request) return Error.DoesNotExist;
             request(world);return Error.Ok;
         });
         return _=>prepared;

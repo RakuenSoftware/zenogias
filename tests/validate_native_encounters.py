@@ -83,6 +83,7 @@ def main():
         mixed['enemies']=[foot,mounted]
         mixed['decisions']=[deepcopy(flow) for source in (normal,gear) for flow in source['decisions'] if flow['source']['slot']==(3 if source is normal else 4)]
         mixed['enemy_attacks']=[next((source['enemy_attacks'][index] for source in (normal,gear) if index<len(source['enemy_attacks']) and source['enemy_attacks'][index] is not None),None) for index in range(max(len(normal['enemy_attacks']),len(gear['enemy_attacks'])))]
+        mixed['party_attacks'].extend(deepcopy(profile) for profile in normal['party_attacks'] if profile['character']==0)
         fixture_data.update(mixed_encounter=mixed,mixed_characters={character:campaign['character_stats'][character] for character in ('0','2')})
 
     if len(packages) != 8:

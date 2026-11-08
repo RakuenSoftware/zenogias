@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
-from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0
+from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_A3,UC_MIPS_REG_S0,UC_MIPS_REG_S1,UC_MIPS_REG_S4,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.field_events import FieldEventCompiler
@@ -42,6 +42,64 @@ def main():
     cpu.mem_write(0xb0078,struct.pack('<I',0x80150000));cpu.mem_write(0xadc00,struct.pack('<I',0x80140000));cpu.mem_write(0xadbf8,struct.pack('<I',0x80160000))
     cpu.mem_write(0xafb10,struct.pack('<I',0x80170000));cpu.mem_write(0xb06b8,struct.pack('<I',0x80170000))
     cpu.mem_write(0x17004c,struct.pack('<I',0x80150000));cpu.mem_write(0x1700a8,struct.pack('<I',0x80152000));cpu.mem_write(0x170004,struct.pack('<I',0x80158000));cpu.mem_write(0x15801c,struct.pack('<I',65536))
+    profile=bytes.fromhex('fe88 0000 a00f a00f a00f f401 f401 f401 a00f ff')
+    anchor=bytes.fromhex('fe89 0000 59fc d800 21ff f0 00')
+    for code,handler in ((profile,0x80089bf0),(anchor,0x80089dcc)):
+        cpu.mem_write(0x140000,code);cpu.mem_write(0x1500cc,struct.pack('<H',1))
+        cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(handler,0x801ff000,count=10000)
+        assert struct.unpack('<H',cpu.mem_read(0x1500cc,2))[0]==len(code)
+    assert struct.unpack('<3h',cpu.mem_read(0xb22e8,6))==(4000,4000,4000)
+    assert struct.unpack('<3h',cpu.mem_read(0xb2300,6))==(500,500,500)
+    assert struct.unpack('<I',cpu.mem_read(0xb2318,4))[0]==4000
+    assert struct.unpack('<3h',cpu.mem_read(0xb2324,6))==(-935,-223,216)
+    assert struct.unpack('<h',cpu.mem_read(0xb22e2,2))[0]==0
+    for offset in (0,2000,4000):
+        cpu.mem_write(0x150020,struct.pack('<3i',(-935+offset)*65536,-223*65536,216*65536))
+        cpu.reg_write(UC_MIPS_REG_A0,0);cpu.reg_write(UC_MIPS_REG_A1,0x80150020);cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+        cpu.emu_start(0x80086a1c,0x801ff000,count=10000)
+        actual=struct.unpack('<h',cpu.mem_read(0xb223c,2))[0]
+        assert abs(actual-(4000-500)*(1-offset/4000))<=4,(offset,actual)
+    for mode in (0,1,255):
+        cpu.mem_write(0x140000,bytes((0xfe,0x46,mode)));cpu.mem_write(0x1500cc,struct.pack('<H',1));cpu.mem_write(0x150004,struct.pack('<I',0x10020000))
+        cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(0x8008ae5c,0x801ff000,count=1000)
+        assert struct.unpack('<I',cpu.mem_read(0x150004,4))[0]==(0x10020000 if mode==0 else 0x10000000)
+        assert struct.unpack('<H',cpu.mem_read(0x1500cc,2))[0]==3
+    # Execute the field mecha overlay's original OP1D track constructor and
+    # its linear interpolation slice, independently of the offline converter.
+    mecha=disc.file(disc.dirs[4]+0x6b9-2)
+    assert hashlib.sha256(mecha).hexdigest()=='18d35e7640a0763cdea5feaf485b8865854d0831bbf28fb3d86d0d1996f1756f'
+    cpu.mem_write(0x1dc000,mecha)
+    def allocate_track(machine,address,size,data):
+        machine.reg_write(UC_MIPS_REG_V0,0x80180000);machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+    cpu.hook_add(UC_HOOK_CODE,allocate_track,begin=0x801df6f0,end=0x801df6f0)
+    for initial,target,ticks in (((300,-500,100),(600,700,-900),100),((0,0,0),(0,1024,-1024),1)):
+        cpu.mem_write(0x160000,bytes(0x100));cpu.mem_write(0x160054,struct.pack('<3h',*initial));cpu.mem_write(0x180000,bytes(32))
+        stack=0x801fc000;cpu.mem_write((stack+16)&0x1fffffff,struct.pack('<10i',0,5,0,0,0,0,*target,ticks))
+        for register,value in ((UC_MIPS_REG_A0,0x80150000),(UC_MIPS_REG_A1,0x80170000),(UC_MIPS_REG_A2,0x80160000),(UC_MIPS_REG_A3,0x20),(UC_MIPS_REG_SP,stack),(UC_MIPS_REG_RA,0x801ff000)):cpu.reg_write(register,value)
+        cpu.emu_start(0x801e6974,0x801ff000,count=10000)
+        assert tuple(cpu.mem_read(0x180000,4))==(1,0,3,5)
+        assert struct.unpack('<3h',cpu.mem_read(0x180004,6))==initial
+        assert struct.unpack('<3h',cpu.mem_read(0x18000a,6))==tuple(b-a for a,b in zip(initial,target))
+        assert struct.unpack('<h',cpu.mem_read(0x180012,2))[0]==ticks
+        for elapsed in sorted({0,ticks//2,ticks-1}):
+            cpu.mem_write(0x180010,struct.pack('<h',elapsed));cpu.reg_write(UC_MIPS_REG_S0,0x80180000);cpu.reg_write(UC_MIPS_REG_S1,0x80160004)
+            cpu.emu_start(0x801ddeb8,0x801de308,count=1000)
+            actual=struct.unpack('<3h',cpu.mem_read(0x160054,6))
+            expected=tuple(a+int((b-a)*(elapsed+1)/ticks) for a,b in zip(initial,target))
+            assert actual==expected,(initial,target,ticks,elapsed,actual,expected)
+    def identity_matrix(machine,address,size,data):
+        vector=machine.reg_read(UC_MIPS_REG_A1)&0x1fffffff;target=machine.reg_read(UC_MIPS_REG_A2)&0x1fffffff
+        machine.mem_write(target,struct.pack('<3i',*struct.unpack('<3h',machine.mem_read(vector,6))));machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+    cpu.hook_add(UC_HOOK_CODE,identity_matrix,begin=0x80049cec,end=0x80049cec)
+    for speed,acceleration in ((-500,120),(0,120),(32760,120)):
+        cpu.mem_write(0x150000,bytes(0x100));cpu.mem_write(0x150004,struct.pack('<I',0x80160000));cpu.mem_write(0x15001c,struct.pack('<h',320))
+        cpu.mem_write(0x15007c,struct.pack('<3h',0,speed,0));cpu.mem_write(0x150082,struct.pack('<3h',0,acceleration,0));cpu.mem_write(0x160000,bytes(0x100));cpu.mem_write(0x16004c,struct.pack('<3h',4096,4096,4096))
+        height=0
+        for sample in range(12):
+            cpu.reg_write(UC_MIPS_REG_S4,0x80150000);cpu.reg_write(UC_MIPS_REG_SP,0x801fc000);cpu.mem_write(0x1fc068,bytes(4));cpu.mem_write(0x1fc0d8,struct.pack('<I',1))
+            cpu.emu_start(0x801e3a5c,0x801e3c2c,count=1000)
+            speed=(speed+acceleration+32768)%65536-32768;height+=math.floor(speed*320/4096)
+            assert struct.unpack('<i',cpu.mem_read(0x160060,4))[0]==height
     cases=[];initial=disc.initial_campaign_state()
     values=sorted({0,1,2,3,4,63,64,255,256,65535,65536,0x7fffffff,*range(39500,40500,7)})
     for value in values:
@@ -102,7 +160,7 @@ def main():
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(Path(__file__).resolve().parents[1]),'res://tests/native_field_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=60)
         assert result.returncode==0 and 'XENO_NATIVE_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
         print(result.stdout.strip())
-    print(f'XENO_FOREST_SOURCE_VALUES_PASS sqrt_cases={len(values)} distance_cases=10 jump_cases=14 original_sdk_table=1 original_operand_readers=1 clear_slots_cases=4 bound_3d_destinations=2 native_typed_flows=1')
+    print(f'XENO_FOREST_SOURCE_VALUES_PASS sqrt_cases={len(values)} distance_cases=10 jump_cases=14 original_sdk_table=1 original_operand_readers=1 clear_slots_cases=4 bound_3d_destinations=2 heading_modes=3 procedural_tracks=2 root_motion_samples=36 native_typed_flows=1')
 
 
 if __name__=='__main__':main()

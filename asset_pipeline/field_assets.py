@@ -39,7 +39,7 @@ class FieldAssetImporter:
             assets[key] = dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
         with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:
             temporary = Path(temporary)
-            assets.update(cls.install_fields(disc,destination,(4,2,3,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,25,23)))
+            assets.update(cls.install_fields(disc,destination,(4,2,3,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26)))
             # Retail playable-character batches address directory 4 at character+5 (one-based files).
             for character in range(11):
                 identifier='fei' if character==0 else 'citan' if character==2 else f'party-{character}'
@@ -52,7 +52,7 @@ class FieldAssetImporter:
             # Keep the opening's specialized profiles, and install complete
             # native room scripts for persistent story progress on this route.
             initial_party=disc.initial_campaign_state()['party']
-            programs += [compile_disc_field(disc,field,party=initial_party if field==3 else [0],reachable_only=True) for field in (1,2,3,9,10,11,12,15,16,17,18,19,20,21,22,25,23)]
+            programs += [compile_disc_field(disc,field,party=initial_party if field==3 else [0],reachable_only=True) for field in (1,2,3,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26)]
             special_resources={command['args']['asset'] for program in programs for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.special_animation'}
             for resource in sorted(special_resources):
                 assets.update(CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+resource-2)).install(destination,f'special-{resource}'))
@@ -525,7 +525,8 @@ class FieldAssetImporter:
                     image.paste(self.textures[key].convert('RGBA'),(offset,0));offset+=count
                 image.save(destination/(resource+'.png'))
                 document['background_layers'].append(dict(resource=resource,mode='panorama',texture=resource,enabled=False,reference_size=[320,224],pixel_size=[width,height],distance=64,height=0,turns=settings['turns'],priority=-127))
-            document['background_layers'].append(dict(resource='field.gradient',mode='gradient',enabled=False,reference_size=[320,224],distance=64,height=0,colors=[[0,0,0]]*3,priority=-128))
+        if panoramas or any(command['type']=='background.colors' for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])):
+            document.setdefault('background_layers',[]).append(dict(resource='field.gradient',mode='gradient',enabled=False,reference_size=[320,224],distance=64,height=0,colors=[[0,0,0]]*3,priority=-128))
         for model in models:
             for block in model['blocks']:
                 for group in block['groups']:group.setdefault('cull','front')

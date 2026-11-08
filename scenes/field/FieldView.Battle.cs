@@ -56,7 +56,7 @@ public partial class FieldView
             foreach(var drawing in _battleDrawings.Entries) {int starter=drawing.Program; if(starter>=0 && !selected[starter]) {selected[starter]=true;pending[write++]=starter;} }
             foreach(var reaction in program.GetProperty("battle_reactions").EnumerateArray())
             {
-                if(!BattleDrawings.MatchesProfile(reaction,Encounter.State))continue;
+                if(!BattleDrawings.MatchesProfile(reaction,Encounter.State,includeMountForms:true))continue;
                 int starter=reaction.GetProperty("program").GetInt32();
                 if((uint)starter>=count)throw new ArgumentException("Invalid original reaction program.");
                 if(!selected[starter]) {selected[starter]=true;pending[write++]=starter;}

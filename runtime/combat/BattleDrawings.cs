@@ -5,28 +5,31 @@ using System.Text.Json;
 namespace Xeno.Combat;
 
 public enum BattleDrawingKind : byte { Attack,Movement,Death,Approach,Return }
-public readonly record struct BattleDrawing(BattleDrawingKind Kind,int Actor,int Animation,int Damage,int Target,int Program);
+public readonly record struct BattleDrawing(BattleDrawingKind Kind,int Actor,int Animation,int Damage,int Target,int Program,int Gear=-2);
 
 /// <summary>Installed drawing definitions for the encounter's individual participants, independent of the turn executor.</summary>
 public sealed class BattleDrawings
 {
+    private readonly BattleState _state;
     public BattleDrawing[] Entries { get; }
     public int[] Controllers { get; }
     public int[] Heights { get; }=new int[BattleState.SlotCount];
     private readonly bool[] _embeddedDeaths=new bool[BattleState.SlotCount];
     public BattleDrawings(JsonElement source,BattleState state)
     {
+        _state=state;
         int count=source.GetProperty("catalog").GetArrayLength();var entries=new List<BattleDrawing>();
         foreach(var clip in source.GetProperty("battle_clips").EnumerateArray())
         {
             int actor=clip.GetProperty("actor").GetInt32();
             if((uint)actor>=BattleState.SlotCount)throw new ArgumentException("Invalid drawing owner.");
-            if(!MatchesProfile(clip,state))continue;
+            if(!MatchesProfile(clip,state,includeMountForms:true))continue;
             var kind=clip.GetProperty("kind").GetString() switch {"attack"=>BattleDrawingKind.Attack,"movement"=>BattleDrawingKind.Movement,"death"=>BattleDrawingKind.Death,"approach"=>BattleDrawingKind.Approach,"return"=>BattleDrawingKind.Return,_=>throw new ArgumentException("Unknown drawing purpose.")};
             int animation=clip.GetProperty("animation").GetInt32(),damage=clip.GetProperty("damage").GetInt32(),program=clip.GetProperty("starter").GetInt32(),target=clip.TryGetProperty("target",out var recipient)?recipient.GetInt32():-1;
             if(animation<0 || (uint)damage>=8 || (uint)program>=count || target is <-1 or >10)throw new ArgumentException("Invalid drawing selector.");
-            foreach(var existing in entries)if(existing.Kind==kind && existing.Actor==actor && existing.Animation==animation && existing.Damage==damage && existing.Target==target)throw new ArgumentException("Duplicate drawing selector.");
-            entries.Add(new(kind,actor,animation,damage,target,program));
+            int gear=clip.TryGetProperty("character",out var character) && character.GetInt32()>=0?(clip.TryGetProperty("gear",out var form)?form.GetInt32():-1):-2;
+            foreach(var existing in entries)if(existing.Kind==kind && existing.Actor==actor && existing.Animation==animation && existing.Damage==damage && existing.Target==target && existing.Gear==gear)throw new ArgumentException("Duplicate drawing selector.");
+            entries.Add(new(kind,actor,animation,damage,target,program,gear));
         }
         Entries=entries.ToArray();
         if(source.TryGetProperty("battle_heights",out var heights))foreach(var entry in heights.EnumerateArray())
@@ -41,19 +44,19 @@ public sealed class BattleDrawings
         }
         else Controllers=[];
     }
-    public static bool MatchesProfile(JsonElement entry,BattleState state)
+    public static bool MatchesProfile(JsonElement entry,BattleState state,bool includeMountForms=false)
     {
         int actor=entry.GetProperty("actor").GetInt32();if((uint)actor>=BattleState.SlotCount)throw new ArgumentException("Invalid drawing owner.");
         var participant=state[actor];if(!participant.Filled)return false;
         int character=entry.TryGetProperty("character",out var profile)?profile.GetInt32():-1;
         if(character<0)return true;
         int gear=entry.TryGetProperty("gear",out var mounted)?mounted.GetInt32():-1;
-        return participant.Character.Id==character && gear==(participant.Mounted?participant.Character.Gear.Id:-1);
+        return participant.Character.Id==character && (includeMountForms?(gear<0 || gear==participant.Character.Gear.Id):gear==(participant.Mounted?participant.Character.Gear.Id:-1));
     }
     public int Find(BattleDrawingKind kind,int actor,int animation,int damage=0,int target=-1)
     {
         int fallback=-1;
-        foreach(var clip in Entries)if(clip.Kind==kind && clip.Actor==actor && clip.Animation==animation && clip.Damage==damage)
+        foreach(var clip in Entries)if(clip.Kind==kind && clip.Actor==actor && clip.Animation==animation && clip.Damage==damage && (clip.Gear==-2 || clip.Gear==(_state[actor].Mounted?_state[actor].Character.Gear.Id:-1)))
         {if(clip.Target==target)return clip.Program;if(clip.Target<0)fallback=clip.Program;}
         return fallback;
     }

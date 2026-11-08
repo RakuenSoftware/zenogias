@@ -22,7 +22,7 @@ public sealed partial class BattleEncounter
     public bool Attack(int cost,int target)
     {
         if(cost is <1 or >3 || !PlayerCanAct || !IsPlayerTarget(target) || (uint)State.Chain>=8 || State.FormationCommitted && State.SelectedTarget!=target) return false;
-        var actor=State[State.Cycle.Slot];ref readonly var input=ref _playerAttacks[actor.Slot,State.Chain,cost-1];
+        var actor=State[State.Cycle.Slot];ref readonly var input=ref _playerAttacks[actor.Slot,actor.Mounted?1:0,State.Chain,cost-1];
         int points=input.ActionPoints<0?actor.Character.ApPerTurn:input.ActionPoints;
         if(points<=0 || State.RemainingAp<points || actor.Character.Gear.Fuel<input.Fuel || (actor.Character.CommandsEnabled&(0x8000>>(cost-1)))!=0)return false;
         actor.Character.Gear.Fuel-=input.Fuel;State.Chain=input.NextChain;State.RemainingAp=(State.RemainingAp-points)&255;

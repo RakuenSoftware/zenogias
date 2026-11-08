@@ -383,6 +383,12 @@ for the rolling tree and preserves earned resources and canonical roster records
 `--camp-world-out=<path>` retains the earned camp entry for focused checks;
 `--field=25` resumes that entry. The morning campaign can be checked with
 `--field=23 --entry=1`. Run these rendered checks on an isolated display.
+Add `--story --flashback-only` from the morning entry to continue through the
+original pursuit (27), landing (28), Vierge scene (24), movie and return to
+forest control at progress 32. `--flashback-world-out=<path>` and
+`--rankar-world-out=<path>` retain earned field handoffs for focused checks.
+The flashback qualifier does not establish completion of the subsequent
+Rankar battle or the forest exit.
 
 Native scene checks accept `--event=<logical asset>=<local catalog>` and most also
 accept repeated `--assets=<manifest>` supplements. Existing installations may

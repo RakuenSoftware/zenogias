@@ -18,7 +18,7 @@ public sealed partial class BattleEncounter
     private readonly int[][] _menuMappings;
     private readonly int[] _rewardCategories;
     private readonly BattleItem[] _items=new BattleItem[48];
-    private readonly BattlePlayerAttack[,,] _playerAttacks=new BattlePlayerAttack[3,8,3];
+    private readonly BattlePlayerAttack[,,,] _playerAttacks=new BattlePlayerAttack[3,2,8,3];
     private readonly CombatCommand[] _calculate=new CombatCommand[BattleState.SlotCount];
 
     public BattleEncounter(XenoWorld world,JsonElement source,CommandExecutor<XenoWorld,CombatCommand> commands)
@@ -160,7 +160,7 @@ public sealed partial class BattleEncounter
                     {
                         int character=profile.GetProperty("character").GetInt32(),gear=profile.TryGetProperty("gear",out var sourceGear)?sourceGear.GetInt32():-1;
                         supported|=character==actor.Character.Id && gear==(actor.Mounted?actor.Character.Gear.Id:-1);
-                        if(character==actor.Character.Id && gear==(actor.Mounted?actor.Character.Gear.Id:-1))
+                        if(character==actor.Character.Id && (gear<0 || gear==actor.Character.Gear.Id))
                         {
                             var inputs=profile.GetProperty("inputs");if(inputs.GetArrayLength()!=8)throw new ArgumentException("Missing original attack input choices.");
                             for(int step=0;step<8;step++)
@@ -170,7 +170,7 @@ public sealed partial class BattleEncounter
                                 {
                                     var choice=inputs[step][input];int record=choice.GetProperty("record").GetInt32(),animation=choice.GetProperty("animation").GetInt32(),points=choice.GetProperty("action_points").GetInt32(),fuel=choice.GetProperty("fuel").GetInt32(),nextChain=choice.GetProperty("next_chain").GetInt32();
                                     if((uint)record>=profile.GetProperty("records").GetArrayLength() || animation<0 || points< -1 || fuel<0 || (uint)nextChain>=8)throw new ArgumentException("Invalid attack input definition.");
-                                    _playerAttacks[slot,step,input]=new(record,animation,points,fuel,nextChain,choice.GetProperty("relocate").GetBoolean());
+                                    _playerAttacks[slot,gear<0?0:1,step,input]=new(record,animation,points,fuel,nextChain,choice.GetProperty("relocate").GetBoolean());
                                 }
                             }
                         }

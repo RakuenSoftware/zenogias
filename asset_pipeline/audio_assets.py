@@ -72,6 +72,12 @@ class AudioAssetImporter:
                     common=self.disc.file(26)
                     if common[:4]!=b'wds ' or struct.unpack_from('<H',common,32)[0]!=1:raise ValueError('Missing original common field sample bank1.')
                     additional_banks=[common]
+                    if kind=='sound':
+                        # The boot loader also keeps directory0/file5 resident.
+                        # Field explosions (for example sound148) select bank2.
+                        resident=self.disc.file(27)
+                        if resident[:4]!=b'wds ' or struct.unpack_from('<H',resident,32)[0]!=2:raise ValueError('Missing original field sample bank2.')
+                        additional_banks.append(resident)
                     if kind=='field_sound':
                         resource,sound_id=divmod(identifier,65536)
                         selected=self.disc.file(self.disc.dirs[28]+resource)
