@@ -373,7 +373,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             var prepared = _bindRig(command); return _ => prepared;
         }
         if (type is "rig.animation" or "rig.stop" or "rig.wait" or "rig.root_stop" or "rig.terrain_follow" or "rig.heading" or "rig.ribbon" or "actor.rig_visible" or "rig.part_visible") return BindRigPresentation(command);
-        if (type is "actor.attach" or "actor.detach" or "actor.remove") return BindActorAttachment(command);
+        if (type is "actor.attach" or "actor.detach" or "actor.remove" or "actor.parent") return BindActorAttachment(command);
         if (type is "actor.offset" or "actor.owner" or "actor.protect" or "actor.clear_owned" or "actor.retire" or "actor.transform_track") return BindActorCue(command);
         if (type == "actor.deformation")
         {
@@ -475,7 +475,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             var rules = new CollisionLayerRules(disabled, unrestricted); var scene = _scene; string actorId = args.GetProperty("actor").GetString()!;
             var instruction = new XenoPresentation((XenoWorld _, in PresentationReceipt _) => scene.SetActorCollisionLayers(actorId, rules)); return _ => instruction;
         }
-        if (type is "actor.rotate_by" or "actor.model_rotation")
+        if (type is "actor.rotate_by" or "actor.rotation" or "actor.model_rotation")
         {
             foreach (var property in args.EnumerateObject()) if (property.Name is not ("actor" or "axis" or "radians" or "radians_scale")) throw new ArgumentException("Unbound " + type + " argument: " + property.Name);
             string actorId = args.GetProperty("actor").GetString()!;
@@ -487,9 +487,9 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                 foreach (var property in boundArguments.EnumerateObject())
                     if (property.Name == "radians") radians = NumberPath(property.Value); else throw new ArgumentException("Unbound " + type + " operand: " + property.Name);
             if (radians == null) throw new ArgumentException("Actor rotation requires an angle.");
-            var scene = _scene; XenoPresentationAction apply = type == "actor.rotate_by"
-                ? (XenoWorld world, in PresentationReceipt _) => scene.RotateActor(actorId, axis, (float)(radians(world) * scale))
-                : (XenoWorld world, in PresentationReceipt _) => scene.SetActorModelRotation(actorId, axis, (float)(radians(world) * scale));
+            var scene = _scene; XenoPresentationAction apply = type == "actor.model_rotation"
+                ? (XenoWorld world, in PresentationReceipt _) => scene.SetActorModelRotation(actorId, axis, (float)(radians(world) * scale))
+                : (XenoWorld world, in PresentationReceipt _) => scene.RotateActor(actorId, axis, (float)(radians(world) * scale),relative:type=="actor.rotate_by");
             var instruction = new XenoPresentation(apply); return _ => instruction;
         }
         if (type is "actor.face_actor" or "actor.face_point")

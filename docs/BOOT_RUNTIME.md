@@ -403,6 +403,17 @@ contain older converters' catalogs. Export matching private catalogs and assets
 before running these checks. Generated outputs, original assets and saves belong
 under ignored local cache paths.
 
+`validate_aveh.tscn -- --world=<earned forest exit> --assets=<Dazil manifest>
+--story` walks from the world map into Dazil, visits the item and equipment
+merchants, selects the ninth equipment row, completes the Ethos repair
+conversation, returns through the original town scene and views the excavation
+site. It checks campaign and character identity throughout. Install the field
+35/39/45 programs, their sprite and rig dependencies, original shop graphics and
+music before running this continuation; the default installer still ends its
+qualified campaign coverage at Blackmoon Forest. `--capture` and `--world-out`
+retain local evidence and the earned continuation. Dazil's remaining facilities
+and the desert/Aveh/Nisan route are still under development.
+
 The shared-engine legacy property-bag executors and their displaced drivers have
 been removed. Native combat uses the canonical roster and the WOL command engine.
 The installer publishes immutable audiovisual dependency indexes; battle loading

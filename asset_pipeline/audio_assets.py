@@ -167,13 +167,6 @@ class AudioAssetImporter:
                     resident=self.disc.file(24)
                     if resident[:4]!=b'wds ' or struct.unpack_from('<H',resident,32)[0]!=0:raise ValueError('Missing resident music sample bank.')
                     if bank_id!=0:additional_banks=[resident]
-                    if identifier==35:
-                        # The forest cue starts on bank47 and its original
-                        # sequence also selects bank38, retained by the retail
-                        # music loader. Both occupy distinct SPU regions.
-                        retained=self.disc.file(self.disc.dirs[28]+17+11*2)
-                        if retained[:4]!=b'wds ' or struct.unpack_from('<H',retained,32)[0]!=38:raise ValueError('Missing retained forest music sample bank38.')
-                        additional_banks.append(retained)
                 if kind in ('gear_sound','gear_base_sound','battle_sound','sprite_sound','character_sound'):
                     # Sequences can select another bank with FC/7C while playing;
                     # the header's initial bank0 does not describe all instruments.
@@ -196,13 +189,36 @@ class AudioAssetImporter:
                 jobs.append(dict(kind=kind,sound_id=sound_id,bank=str(bank_path),sequence=str(sequence_path),additional_banks=additional_paths,
                                  destination=str(destination),maximum_seconds=maximum_seconds))
                 provenance.append(dict(sequence_sha256=hashlib.sha256(sequence).hexdigest(),bank_sha256=hashlib.sha256(bank).hexdigest(),**(dict(additional_bank_sha256=[hashlib.sha256(value).hexdigest() for value in additional_banks]) if additional_banks else {})))
-            (folder/'job.json').write_text(json.dumps(dict(disc=str(self.disc.path.resolve()),requests=jobs,result=str(folder/'result.json'))))
-            result = subprocess.run([godot,'--headless','--audio-driver','Dummy','--path',str(root),
-                'res://installation/audio_installation.tscn','--','--audio-job='+str(folder/'job.json')],
-                capture_output=True,text=True,timeout=max(60,maximum_seconds*len(jobs)*2))
-            if result.returncode or not (folder/'result.json').is_file():
-                raise ValueError('Shared WoL audio installation failed: '+result.stdout+result.stderr)
-            records = json.loads((folder/'result.json').read_text())
-            if len(records)!=len(jobs):raise ValueError('Shared audio installation returned an incomplete batch.')
-            for record,source in zip(records,provenance):record['source'].update(source)
+            pending=list(range(len(jobs)));records=[None]*len(jobs);discovered={}
+            while pending:
+                (folder/'job.json').write_text(json.dumps(dict(disc=str(self.disc.path.resolve()),requests=[jobs[index] for index in pending],result=str(folder/'result.json'))))
+                (folder/'result.json').unlink(missing_ok=True)
+                result = subprocess.run([godot,'--headless','--audio-driver','Dummy','--path',str(root),
+                    'res://installation/audio_installation.tscn','--','--audio-job='+str(folder/'job.json')],
+                    capture_output=True,text=True,timeout=max(60,maximum_seconds*len(pending)*2))
+                if result.returncode or not (folder/'result.json').is_file():
+                    raise ValueError('Shared WoL audio installation failed: '+result.stdout+result.stderr)
+                rendered=json.loads((folder/'result.json').read_text())
+                if len(rendered)!=len(pending):raise ValueError('Shared audio installation returned an incomplete batch.')
+                retry=[]
+                for index,record in zip(pending,rendered):
+                    if 'required_sample_bank' not in record:
+                        record['source'].update(provenance[index]);records[index]=record;continue
+                    bank_id=record['required_sample_bank']
+                    if not isinstance(bank_id,int) or isinstance(bank_id,bool) or not 0<=bank_id<256:raise ValueError('Invalid original sample-bank request.')
+                    job=jobs[index]
+                    for path in [job['bank']]+job['additional_banks']:
+                        if struct.unpack_from('<H',Path(path).read_bytes(),32)[0]==bank_id:raise ValueError(f'Original sample bank {bank_id} was loaded but became unavailable for {job["kind"]} {job["sound_id"]}.')
+                    if bank_id not in discovered:
+                        payload=None
+                        for candidate_index in range(80):
+                            candidate=self.disc.file(self.disc.dirs[28]+17+candidate_index*2)
+                            if len(candidate)>=34 and candidate[:4]==b'wds ' and struct.unpack_from('<H',candidate,32)[0]==bank_id:
+                                payload=candidate;break
+                        if payload is None:raise ValueError(f'No original sample bank {bank_id} supplies {job["kind"]} {job["sound_id"]}.')
+                        path=folder/f'discovered-bank-{bank_id}.bin';path.write_bytes(payload);discovered[bank_id]=(str(path),hashlib.sha256(payload).hexdigest())
+                    path,digest=discovered[bank_id];job['additional_banks'].append(path);provenance[index].setdefault('additional_bank_sha256',[]).append(digest);retry.append(index)
+                # Only incomplete assets are re-rendered, each in a fresh original
+                # driver/DSP. No partially rendered audio is published or restored.
+                pending=retry
             return records

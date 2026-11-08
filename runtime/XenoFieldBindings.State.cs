@@ -13,6 +13,10 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
         ReadOnlyInteger("_event_clock", _ => field.Events?.Tick ?? 0, advancesWithEventClock: true);
         Integer("initialized_count", _ => field.InitializedCount, (_, value) => field.InitializedCount = checked((int)value));
         Integer("request_order", _ => field.RequestOrder, (_, value) => field.RequestOrder = checked((int)value));
+        Integer("screen_transition/requested",_=>field.ScreenTransitionRequested,(_,value)=>field.ScreenTransitionRequested=checked((int)value));
+        Integer("screen_transition/running",_=>field.ScreenTransitionRunning,(_,value)=>field.ScreenTransitionRunning=checked((int)value));
+        Integer("screen_transition/completed",_=>field.ScreenTransitionCompleted,(_,value)=>field.ScreenTransitionCompleted=checked((int)value));
+        Integer("screen_transition/ticks",_=>field.ScreenTransitionTicks,(_,value)=>field.ScreenTransitionTicks=checked((int)value));
         Integer("menu_mode", _ => field.MenuMode, (_, value) => field.MenuMode = checked((int)value));
         Integer("party_frame_mask", world => world.PartyFrameMask, (world, value) => world.PartyFrameMask = unchecked((uint)value));
         Boolean("first_tick", _ => field.FirstTick, (_, value) => field.FirstTick = value);

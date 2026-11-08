@@ -498,7 +498,7 @@ class BattleAssetImporter(RigAssetImporter):
                         group['vertices'].append([x/64,-y/64,z/64]);group['uv'].append([0,0]);group['colors'].append([component/255 for component in marker[color:color+3]]+[1])
                     cursor+=words*4
                 document['target_marker']=dict(model=dict(blocks=[dict(flags=0,groups=[group])]),screen_scale=dict(pixels_per_unit=32,reference_size=[320,224],depth_quantum=1/64,focal_quantum=1,inverse_quantum=1/2048,scale_quantum=1/4096),source_sha256=digest,vertex_count=vertex_count,triangle_count=packet_count)
-            label_folder='battle-result-names' if result_screen else 'battle-names';folder=destination/label_folder
+            label_folder='battle-result-names' if result_screen else f'battle-names-{self.configuration[0]}';folder=destination/label_folder
             label_prefix='graphics/battle.result.names.' if result_screen else f'graphics/battle.names.{self.configuration[0]}.'
             raster=DialogueFontImporter.export(self.disc,folder,labels=labels)
             document['names']={}

@@ -33,6 +33,7 @@ public partial class XenogearsAudioInstallation : Node
             byte[] executable = disc.ReadFile("SLUS_006.64");
             if (!ClassDB.ClassExists("NativePs1AudioSandbox")) throw new InvalidDataException("Build the pinned WoL Engine native library before converting audio.");
             var results = new List<object>();
+            bool needsBanks=false;
             foreach (var request in job.GetProperty("requests").EnumerateArray())
             {
                 using GodotObject sandbox = ClassDB.Instantiate("NativePs1AudioSandbox").AsGodotObject();
@@ -78,7 +79,7 @@ public partial class XenogearsAudioInstallation : Node
                 int? loopStart = null, loopEnd = null;
                 var selectedBanks=new bool[256];
                 int quietTicks = 0, frames = 0, maxTicks = checked(request.GetProperty("maximum_seconds").GetInt32() * 240);
-                bool finished = false;
+                bool finished = false;int missingBank=-1;
                 for (int tick = 0; tick < maxTicks; tick++)
                 {
                     sandbox.Call("call", 0x8003c020L, Array.Empty<int>(), 1_000_000L);
@@ -100,13 +101,14 @@ public partial class XenogearsAudioInstallation : Node
                             uint address=BinaryPrimitives.ReadUInt32LittleEndian(bytes[0x2c..]);
                             byte[] actual=sandbox.Call("read_memory",(long)address+0x20,2).AsByteArray();
                             int loadedBank=BinaryPrimitives.ReadUInt16LittleEndian(actual);
-                            if(loadedBank!=requestedBank)throw new InvalidDataException($"Sound {request.GetProperty("sound_id").GetInt32()} requested sample bank {requestedBank}, but the driver fell back to bank {loadedBank}.");
+                            if(loadedBank!=requestedBank){missingBank=requestedBank;break;}
                             selectedBanks[requestedBank]=true;
                         }
                         active = true;
                         if (BinaryPrimitives.ReadUInt32LittleEndian(bytes[24..]) != 0)
                             minLoop = Math.Min(minLoop, BinaryPrimitives.ReadInt16LittleEndian(bytes[32..]));
                     }
+                    if(missingBank>=0)break;
                     if (minLoop != int.MaxValue && minLoop >= 1 && loopStart == null) loopStart = frames;
                     if (minLoop != int.MaxValue && minLoop >= 2) { loopEnd = frames; finished = true; break; }
                     int peak = 0;
@@ -115,6 +117,7 @@ public partial class XenogearsAudioInstallation : Node
                     quietTicks = !active && peak <= 4 ? quietTicks + 1 : 0;
                     if (quietTicks >= 24) { finished = true; break; }
                 }
+                if(missingBank>=0){needsBanks=true;results.Add(new{required_sample_bank=missingBank});continue;}
                 if (!finished) throw new InvalidDataException($"{request.GetProperty("kind").GetString()} {request.GetProperty("sound_id").GetInt32()}: audio did not finish or reach two loop boundaries within its time budget.");
                 output.Seek(0, SeekOrigin.Begin);
                 output.Write(Encoding.ASCII.GetBytes("RIFF")); output.Write(36 + frames * 4); output.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
@@ -124,7 +127,7 @@ public partial class XenogearsAudioInstallation : Node
                 results.Add(new { loop_start = loopEnd.HasValue ? loopStart : null, frames, sample_rate = 44100, source = new { executable_sha256 = catalog.FileDigests["SLUS_006.64"], sample_banks=usedBanks } });
             }
             FileAccess.WriteAllText(job.GetProperty("result").GetString()!, JsonSerializer.Serialize(results));
-            GD.Print("XENO_SHARED_AUDIO_INSTALL_PASS assets=" + results.Count); GetTree().Quit();
+            GD.Print((needsBanks?"XENO_SHARED_AUDIO_BANKS_REQUIRED requests=":"XENO_SHARED_AUDIO_INSTALL_PASS assets=") + results.Count); GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
     }

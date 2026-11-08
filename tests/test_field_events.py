@@ -50,7 +50,7 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(program['field_rules']['square_roots'],list(range(192)))
 
     def test_clearing_script_slots_preserves_actor_updates_and_collision_flags(self):
-        edge=FieldEventCompiler(bundle(bytes([0x92])),field=22).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        edge=FieldEventCompiler(bundle(bytes([0x92])),field=22,slot=1).compile()['flow']['nodes']['pc.0000']['transitions'][0]
         self.assertEqual(edge['effects'],[dict(op='add',path=['entities','0','script_generation'],value=1)])
         self.assertEqual(edge['end'],'stopped')
 
@@ -160,7 +160,14 @@ class FieldEventsTests(unittest.TestCase):
         self.assertNotIn('field_82',str(result['world']))
         colored=bytearray(source);struct.pack_into('<H',colored,2,0x8001)
         with self.assertRaisesRegex(ValueError,'colored title gradient'):FieldEventCompiler(bundle(colored)).compile()
-        with self.assertRaisesRegex(ValueError,'gradient layout'):FieldEventCompiler(bundle(source),field=16).compile()
+        field=FieldEventCompiler(bundle(source),field=16).compile()
+        self.assertEqual(field['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]['args']['lower_anchor_scale'],1)
+
+    def test_zero_height_panorama_does_not_request_a_texture_rectangle(self):
+        source=bytes.fromhex('fe80')+struct.pack('<7H',0,0,320,0,0,0,0)+bytes(1)
+        flow=FieldEventCompiler(bundle(source),field=53).compile()['flow']
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'],[])
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['to'],'pc.0010')
 
     def test_pause_control_is_a_source_input_flag_instead_of_an_opaque_presentation_array(self):
         for value in (0,1,255):
@@ -322,7 +329,7 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(camera['commands'], [dict(type='camera.response',args=dict(target=12,eye=12,quantum=1/64,fraction_bits=16,invert_y=True), **{'await':False}),dict(type='camera.script', args=dict(enabled=True), **{'await': False}),dict(type='camera.orbit_control',args=dict(enabled=False),**{'await':False})])
 
     def test_variable_rotation_binds_source_word_without_scratch_state(self):
-        for opcode, axis, sign in ((0xbe, 'x', -1), (0xbf, 'y', 1), (0xc0, 'y', -1), (0xc1, 'z', 1), (0xc2, 'z', -1)):
+        for opcode, axis, sign in ((0xbd,'x',-1),(0xbe, 'x', 1), (0xbf, 'y', 1), (0xc0, 'y', -1), (0xc1, 'z', -1), (0xc2, 'z', 1)):
             with self.subTest(opcode=opcode):
                 flow = FieldEventCompiler(bundle(bytes((opcode, 0, 4, 0))), field=1).compile()['flow']
                 edge = flow['nodes']['pc.0000']['transitions'][0]
@@ -344,7 +351,7 @@ class FieldEventsTests(unittest.TestCase):
             self.assertEqual(effect, dict(op='array_remove', path=['party'], **member))
 
     def test_native_execution_allowance_does_not_create_fake_scene_state(self):
-        compiled = FieldEventCompiler(bundle(bytes.fromhex('c6 00')), field=1).compile()['flow']
+        compiled = FieldEventCompiler(bundle(bytes.fromhex('c6 00')), field=1,slot=1).compile()['flow']
         edges = [edge for node in compiled['nodes'].values() for edge in node['transitions']]
         self.assertTrue(any(edge['source']['bytes'] == 'c6' for edge in edges))
         self.assertFalse(any(edge.get('effects') or edge.get('commands') for edge in edges))
@@ -640,6 +647,13 @@ class FieldEventsTests(unittest.TestCase):
         command=flow['nodes']['pc.0003']['transitions'][0]['commands'][0]
         self.assertEqual(command['args'],dict(actor='0',axis='x',radians=-math.pi/2))
 
+    def test_absolute_rotation_preserves_the_selected_source_axis(self):
+        for axis,sign in ((0,-1),(1,1),(2,-1)):
+            flow=FieldEventCompiler(bundle(bytes.fromhex('580084')+bytes((axis,0))),field=35).compile()['flow']
+            command=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
+            self.assertEqual(command['type'],'actor.rotation')
+            self.assertEqual(command['args'],dict(actor='0',axis='xyz'[axis],radians=sign*math.pi/2))
+
     def test_world_rotation_uses_the_source_compass_without_a_quarter_turn(self):
         for heading in range(8):
             flow=FieldEventCompiler(bundle(bytes([0x69,heading,0x80,0])),field=14).compile()['flow']
@@ -704,6 +718,8 @@ class FieldEventsTests(unittest.TestCase):
         self.assertNotIn('end',edge)
         self.assertEqual(edge['commands'],[dict(type='actor.stop',args=dict(actor='0'))])
         self.assertEqual(flow['nodes'][edge['to']]['transitions'],[])
+        self.assertEqual(edge['effects'],[dict(op='set',path=['entities','0','initialized'],value=True),dict(op='add',path=['initialized_count'],value=1)])
+        self.assertNotIn('on_end',flow)
 
     def test_unsupported_opcode_is_not_silently_skipped(self):
         with self.assertRaisesRegex(ValueError, 'unsupported opcode ff.*0x0000'):

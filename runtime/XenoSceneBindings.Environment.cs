@@ -60,9 +60,13 @@ public sealed partial class XenoSceneBindings
                 else throw new ArgumentException("A background color channel is missing: "+name);
                 channel++;
             }
-            foreach (var property in args.EnumerateObject()) if (Array.IndexOf(new[]{"top_red","top_green","top_blue","middle_red","middle_green","middle_blue","bottom_red","bottom_green","bottom_blue"},property.Name)<0) throw new ArgumentException("Unbound background color argument.");
-            if (bound) foreach (var property in operands.EnumerateObject()) if (Array.IndexOf(new[]{"top_red","top_green","top_blue","middle_red","middle_green","middle_blue","bottom_red","bottom_green","bottom_blue"},property.Name)<0) throw new ArgumentException("Unbound background color operand.");
-            apply=(XenoWorld world,in PresentationReceipt _)=>scene.SetBackgroundColors(gradient,new((channels[0](world)&255)/255f,(channels[1](world)&255)/255f,(channels[2](world)&255)/255f),new((channels[3](world)&255)/255f,(channels[4](world)&255)/255f,(channels[5](world)&255)/255f),new((channels[6](world)&255)/255f,(channels[7](world)&255)/255f,(channels[8](world)&255)/255f));
+            foreach (var property in args.EnumerateObject()) if (property.Name is not ("lower_anchor_scale" or "lower_anchor_scale_factor") && Array.IndexOf(new[]{"top_red","top_green","top_blue","middle_red","middle_green","middle_blue","bottom_red","bottom_green","bottom_blue"},property.Name)<0) throw new ArgumentException("Unbound background color argument.");
+            if (bound) foreach (var property in operands.EnumerateObject()) if (property.Name is not ("lower_anchor_scale" or "lower_anchor_scale_factor") && Array.IndexOf(new[]{"top_red","top_green","top_blue","middle_red","middle_green","middle_blue","bottom_red","bottom_green","bottom_blue"},property.Name)<0) throw new ArgumentException("Unbound background color operand.");
+            Func<XenoWorld,double>? lower=args.TryGetProperty("lower_anchor_scale",out var lowerValue)?NumberLiteral(lowerValue):null;
+            double lowerFactor=args.TryGetProperty("lower_anchor_scale_factor",out var factor)?factor.GetDouble():1;
+            if(bound && operands.TryGetProperty("lower_anchor_scale",out var lowerPath))lower=NumberPath(lowerPath);
+            if(!double.IsFinite(lowerFactor))throw new ArgumentException("Invalid gradient anchor scale.");
+            apply=(XenoWorld world,in PresentationReceipt _)=>scene.SetBackgroundColors(gradient,new((channels[0](world)&255)/255f,(channels[1](world)&255)/255f,(channels[2](world)&255)/255f),new((channels[3](world)&255)/255f,(channels[4](world)&255)/255f,(channels[5](world)&255)/255f),new((channels[6](world)&255)/255f,(channels[7](world)&255)/255f,(channels[8](world)&255)/255f),lower==null?null:(float)(lower(world)*lowerFactor));
         }
         else throw new ArgumentException("Unbound background instruction: "+type);
         var prepared=new XenoPresentation(apply); return _=>prepared;

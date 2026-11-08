@@ -44,7 +44,7 @@ public sealed partial class XenoSceneBindings
             Func<XenoWorld, long>? layer = args.TryGetProperty("layer", out var literal) ? IntegerLiteral(literal) : null;
             if (bound && operands.TryGetProperty("layer", out var path)) layer = IntegerPath(path);
             if (layer == null) throw new ArgumentException("A walkmesh selection needs a bound layer.");
-            apply = (XenoWorld world, in PresentationReceipt _) => scene.SetActorWalkmesh(actor, checked((int)layer(world)));
+            apply = (XenoWorld world, in PresentationReceipt _) => scene.SetActorWalkmesh(actor, checked((int)layer(world)),requireSurface:false);
         }
         else if (type == "actor.physics")
         {

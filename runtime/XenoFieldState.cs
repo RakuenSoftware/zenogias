@@ -153,6 +153,7 @@ public sealed class XenoFieldState
     public readonly int FieldId;
     public IFlowControl<XenoWorld>? Events;
     public int InitializedCount, RequestOrder, MenuMode;
+    public int ScreenTransitionRequested,ScreenTransitionRunning,ScreenTransitionCompleted,ScreenTransitionTicks=1;
     public bool FirstTick, MenuOpen, PauseDisabled, EncountersEnabled = true, BattlePending;
     public int Notifications { get; private set; }
 
@@ -171,7 +172,14 @@ public sealed class XenoFieldState
             if (address>=0x400) Variables.Write(address,variable.Value.GetInt64());
         }
         var world = program.GetProperty("world"); int count = 0;
-        if (world.TryGetProperty("shop_catalog",out var merchant)) Shop=new(new ShopCatalog(merchant));
+        if(world.TryGetProperty("screen_transition",out var transition))
+        {ScreenTransitionRequested=transition.GetProperty("requested").GetInt32();ScreenTransitionRunning=transition.GetProperty("running").GetInt32();ScreenTransitionCompleted=transition.GetProperty("completed").GetInt32();ScreenTransitionTicks=transition.GetProperty("ticks").GetInt32();}
+        if (world.TryGetProperty("shop_catalog",out var merchant))
+        {
+            var catalogs=new ShopCatalog[merchant.ValueKind==JsonValueKind.Array?merchant.GetArrayLength():1];
+            if(merchant.ValueKind==JsonValueKind.Array){int index=0;foreach(var entry in merchant.EnumerateArray())catalogs[index++]=new(entry);}else catalogs[0]=new(merchant);
+            Shop=new(catalogs);
+        }
         if (world.TryGetProperty("entities", out var entities))
             foreach (var entity in entities.EnumerateObject()) count = Math.Max(count, int.Parse(entity.Name, CultureInfo.InvariantCulture) + 1);
         if (count > 256) throw new ArgumentException("A field has too many source actors.");

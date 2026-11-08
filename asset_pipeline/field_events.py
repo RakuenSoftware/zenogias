@@ -5,6 +5,7 @@ engine predicates, mutations, commands and graph edges. Unknown instructions are
 errors with byte offsets. Format/semantics reference: yaz0r/Noah (MIT).
 """
 import hashlib
+import copy
 import math
 import struct
 from .xenogears_disc import XenogearsDisc,unpack
@@ -55,8 +56,8 @@ class FieldEventCompiler:
         if len(script) < 0x84:
             raise ValueError('Truncated field script header.')
         self.actors = struct.unpack_from('<I', script, 0x80)[0]
-        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28) or (field == 490 and self.actors != 1):
-            raise ValueError('Only verified opening, Lahan and mountain fields are currently enabled.')
+        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 53) or (field == 490 and self.actors != 1):
+            raise ValueError('This field is outside the verified campaign conversion route.')
         self.code = script[0x84 + self.actors * 0x40:]
         self.actor, self.slot = actor, slot
         self.title = field == 490
@@ -166,6 +167,9 @@ class FieldEventCompiler:
                 # selectors retain the low nibble as the bit within that word.
                 condition=dict(path=variable((packed>>4)&~1),op='mask',value=1<<(packed&15))
                 branches=[(pc+length,condition),(self.word(pc+3),{})]
+            elif op==0x91:
+                length=4;character=self.code[pc+1]
+                branches=[(pc+length,dict(path=['party'],op='contains',value=character)),(self.word(pc+2),{})]
             elif op==0xfe and ex in (0x0a,0x0b):
                 length=4
                 packed=self.word(pc+2)
@@ -282,18 +286,18 @@ class FieldEventCompiler:
                 args = dict(actor=str(self.actor),ticks=immediate(3))
                 if self.word(pc+1)&0x8000:args['radians'] = immediate(1)*math.tau/4096+math.pi/2;command('actor.walk_heading',args,True)
                 else:commands.append(dict(type='actor.walk_heading',args=dict(**args,angle_scale=math.tau/4096,heading_offset=math.pi/2),args_from=dict(radians=variable(self.word(pc+1))),**{'await':True}));wait=True
-            elif op==0xfe and ex==2:
-                length = 5
-                actor = self.code[pc+2]
+            elif op==0x8a or op==0xfe and ex==2:
+                length = 4 if op==0x8a else 5
+                actor = self.code[pc+length-3]
                 actor = self.actor if actor==0xfb else self.player_actor if actor==0xff else actor
-                command('actor.in_view',dict(actor=str(actor),rectangle=[33,33,255,159],viewport=[320,224]),True)
+                command('actor.in_view',dict(actor=str(actor),rectangle=[1,1,319,223] if op==0x8a else [33,33,255,159],viewport=[320,224]),True)
                 waiting = key+'.waiting'
                 edge = dict(automatic=True,commands=commands,to=waiting,source=dict(field=self.field,actor=self.actor,pc=pc,bytes=self.code[pc:pc+length].hex()))
                 self.nodes[key] = dict(transitions=[edge])
                 selected = ['entities',str(self.actor),'query_visible']; decision = waiting+'.branch'
                 receipt = dict(scope='facts',path=['command_id'],value_path=['_event_pending',self.id])
                 self.nodes[waiting] = dict(transitions=[dict(action='event.complete',when=receipt,effects=[dict(op='copy',path=selected,scope='facts',value_path=['visible'])],to=decision)])
-                targets = [(pc+length,dict(path=selected,value=True)),(self.word(pc+3),{})]
+                targets = [(pc+length,dict(path=selected,value=True)),(self.word(pc+length-2),{})]
                 self.nodes[decision] = dict(transitions=[dict(automatic=True,when=condition,to=self.node_name(target,stack)) for target,condition in targets])
                 queue.extend((target,stack) for target,condition in targets)
                 continue
@@ -309,6 +313,17 @@ class FieldEventCompiler:
                 length = 1
                 command('actor.stop', dict(actor=str(self.actor)))
                 command('wait', dict(ticks=1), True)
+            elif op==0x58:
+                length=4;axis=self.code[pc+3]
+                if axis>2:raise ValueError('Invalid absolute actor rotation axis.')
+                operand=self.word(pc+1);scale=(1 if axis==1 else -1)*math.tau/4096
+                args=dict(actor=str(self.actor),axis='xyz'[axis])
+                if operand&0x8000:command('actor.rotation',dict(**args,radians=(operand&0x7fff)*scale))
+                else:command('actor.rotation',dict(**args,radians_scale=scale),bindings=dict(radians=variable(operand)))
+            elif op==0xf9:
+                length=2;target=self.code[pc+1]
+                if target>=self.actors:raise ValueError('Unresolved field parent actor selector.')
+                command('actor.parent',dict(actor=str(self.actor),target=str(target)))
             elif op in (0xd7,0xd9):
                 # Source swivel is absolute and composes with the authored
                 # model matrix; it does not move the actor or its collision.
@@ -323,14 +338,14 @@ class FieldEventCompiler:
                 length=5;mode=self.code[pc+1];target=self.code[pc+2]
                 if mode>5:raise ValueError('Invalid selected actor rotation operation.')
                 target=self.actor if target==0xfb else self.player_actor if target==0xff else target
-                operand=self.word(pc+3);scale=(1 if mode%2==0 else -1)*math.tau/4096
+                operand=self.word(pc+3);scale=(1 if mode%2==0 else -1)*(1 if mode//2==1 else -1)*math.tau/4096
                 args=dict(actor=str(target),axis=('x','y','z')[mode//2])
                 if operand&0x8000:args['radians']=(operand&0x7fff)*scale;command('actor.rotate_by',args)
                 else:args['radians_scale']=scale;command('actor.rotate_by',args,bindings=dict(radians=variable(operand)))
-            elif op in (0xbe, 0xbf, 0xc0, 0xc1, 0xc2):
+            elif op in (0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2):
                 length = 3
-                args = dict(actor=str(self.actor),axis={0xbe:'x',0xbf:'y',0xc0:'y',0xc1:'z',0xc2:'z'}[op])
-                scale = (1 if op in (0xbf,0xc1) else -1)*6.283185307179586/4096
+                args = dict(actor=str(self.actor),axis={0xbd:'x',0xbe:'x',0xbf:'y',0xc0:'y',0xc1:'z',0xc2:'z'}[op])
+                scale = (1 if op in (0xbe,0xbf,0xc2) else -1)*math.tau/4096
                 if self.word(pc+1)&0x8000:args['radians']=immediate(1)*scale;command('actor.rotate_by',args)
                 else:
                     args['radians_scale'] = scale
@@ -459,7 +474,7 @@ class FieldEventCompiler:
                     self.nodes[key]['transitions'][0].pop('commands')
                     self.nodes[key]['transitions'][0]['to']=selection
                     self.nodes[selection]=dict(transitions=[dict(automatic=True,when=dict(path=selected,value=identity),commands=[dict(type='actor.character',args=dict(actor=str(self.actor),asset=identity))],to=self.node_name(pc+length,stack),source=source) for identity in range(11)])
-                if self.field not in (3,15,16,17,18,19,20,21,22,23,24,25,26,27,28) and character is not None and self.party is not None and character not in self.party:
+                if self.field not in (3,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,44,45,53) and character is not None and self.party is not None and character not in self.party:
                     self.nodes[key]['transitions'] = [self.nodes[key]['transitions'][1]]
                 else:queue.append((pc + length, stack))
                 continue
@@ -528,22 +543,34 @@ class FieldEventCompiler:
                 enabled=immediate(2)!=0
                 effects.append(dict(op='math',path=['entities',str(self.actor),'flags4'],operator='bit_or' if enabled else 'bit_and',value=0x800 if enabled else -0x801,bits=32,signed=False))
                 command('actor.mecha_suppression',dict(actor=str(self.actor),suppressed=enabled))
-            elif op==0xfe and ex in (0x36,0x37):
+            elif op==0xfe and ex in (0x34,0x35,0x36,0x37):
                 length=7;actor=self.code[pc+4]
                 actor=self.actor if actor==0xfb else self.player_actor if actor==0xff else actor
                 if actor>=self.actors:raise ValueError('Invalid field flag actor.')
-                mask=self.word(pc+2)<<(16 if ex==0x37 else 0)
-                if mask&0x4000:
+                mask=self.word(pc+2)<<(16 if ex&1 else 0)
+                bank='flags0' if ex<0x36 else 'flags4'
+                if bank=='flags4' and mask&0x4000:
                     wait_key=key+'.surface';check=key+'.surface_flags';selected=['entities',str(actor),'surface_contact'];flags_path=['entities',str(actor),'flags4']
                     self.nodes[key]=dict(transitions=[dict(automatic=True,commands=[dict(type='actor.surface_probe',args=dict(actor=str(actor),target=str(self.player_actor)),**{'await':True})],to=wait_key)])
                     self.nodes[wait_key]=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',self.id]),effects=[dict(op='copy',path=selected,scope='facts',value_path=['intersects']),dict(op='math',path=flags_path,operator='bit_and',value=-0x4001,bits=32,signed=False)],to=check)])
                     self.nodes[check]=dict(transitions=[dict(automatic=True,when=dict(path=selected,value=True),effects=[dict(op='math',path=flags_path,operator='bit_or',value=0x4000,bits=32,signed=False)],to=check+'.branch'),dict(automatic=True,to=check+'.branch')])
                     self.nodes[check+'.branch']=dict(transitions=[dict(automatic=True,when=dict(path=flags_path,op='mask',value=mask),to=self.node_name(pc+length,stack)),dict(automatic=True,to=self.node_name(self.word(pc+5),stack))])
                     queue.extend([(pc+length,stack),(self.word(pc+5),stack)]);continue
-                branches=[(pc+length,dict(path=['entities',str(actor),'flags4'],op='mask',value=mask)),(self.word(pc+5),{})]
+                branches=[(pc+length,dict(path=['entities',str(actor),bank],op='mask',value=mask)),(self.word(pc+5),{})]
             elif op==0xfe and ex==0x99:
                 length=3
                 set_value(['menu_mode'],self.code[pc+2]^1)
+            elif op==0xfe and ex==0xaa:
+                length=3;target=self.code[pc+2]
+                target=self.actor if target==0xfb else self.player_actor if target==0xff else target
+                if target>=self.actors:raise ValueError('Unresolved camera-follow actor.')
+                command('camera.follow',dict(actor=str(target)))
+            elif op==0xfe and ex==0x9b:
+                # US800a5924 consumes this request after the script pass. Its
+                # mode1 renderer fades the retained field to black over n frames.
+                length=4
+                set_value(['screen_transition','ticks'],max(1,immediate(2)))
+                effects.append(dict(op='add',path=['screen_transition','requested'],value=1))
             elif op==0xf7:
                 length=5
                 set_value(['encounters','period'],immediate(1))
@@ -711,7 +738,7 @@ class FieldEventCompiler:
             elif op == 0xfe and ex in (0x13,0x14,0x65):
                 length = 6
                 command('sound.play',dict(asset=immediate(2),volume=immediate(4)/127 if ex!=0x65 else 1.0,pan=0.0,channel=immediate(4) if ex==0x65 else 0,actor=str(self.actor)))
-            elif op == 0xfe and ex == 0x47:
+            elif op == 0xfe and ex in (0x47,0x5b):
                 length = 4
                 command('actor.turn_rate',dict(actor=str(self.actor),radians_per_tick=immediate(2)*math.tau/4096))
             elif op in (0xb7,0xb8):
@@ -912,7 +939,8 @@ class FieldEventCompiler:
                 else:raise ValueError(f'Unexpected gear replacement phase at {pc:#x}')
             elif op == 0xfe and ex==0x3c:
                 length = 6
-                command('rig.animation',dict(slot=immediate(2),animation=immediate(4)))
+                operand=self.word(pc+2)
+                command('rig.animation',dict(animation=immediate(4),**(dict(slot=operand&0x7fff) if operand&0x8000 else {})),bindings=None if operand&0x8000 else dict(slot=variable(operand)))
             elif op==0xfe and ex in (0x3a,0x3b):
                 length=4;selected=immediate(2)
                 if selected in (0xfd,0xfe,0xff):
@@ -1317,7 +1345,7 @@ class FieldEventCompiler:
                 completion_mutations.append(dict(op='set',path=['menu_open'],value=False))
             elif op==0xfe and ex==0x59:
                 length=4;merchant=immediate(2)&255
-                if merchant!=1:raise ValueError('Only the verified Lahan merchant is enabled.')
+                if merchant>=40:raise ValueError('Invalid original merchant stock selector.')
                 set_value(['menu_open'],True)
                 command('shop.open',dict(merchant=merchant),True)
                 completion_mutations.append(dict(op='set',path=['menu_open'],value=False))
@@ -1337,7 +1365,12 @@ class FieldEventCompiler:
                     branches[1][1]['_prompt_visible'] = True
             elif op == 0x26:
                 length = 3
-                command('wait', dict(ticks=immediate(1) + 1), True)
+                operand=self.word(pc+1)
+                if operand&0x8000:command('wait',dict(ticks=(operand&0x7fff)+1),True)
+                else:
+                    duration=['entities',str(self.actor),'query_coordinate']
+                    effects.extend([dict(op='copy',path=duration,value_path=variable(operand),bits=16,signed=False),dict(op='add',path=duration,value=1)])
+                    command('wait',{},True,bindings=dict(ticks=duration))
             elif op in (0xb3, 0xb4):
                 length = 3
                 command('screen.fade', dict(direction='in' if op == 0xb3 else 'out', ticks=immediate(1)))
@@ -1415,7 +1448,7 @@ class FieldEventCompiler:
                 x,y,width,height,palette,depth,turns=(self.word(pc+offset) for offset in range(2,16,2))
                 width=max(1,width)
                 if depth>2 or width>2048 or height>512:raise ValueError('Invalid source panorama geometry.')
-                if not self.title:command('background.texture',dict(asset=f'field.panorama.{x}.{y}.{width}.{height}.{palette}.{depth}',origin=[x,y],size=[width,height],palette=[0,palette],depth=depth,turns=struct.unpack('<h',struct.pack('<H',turns))[0]))
+                if not self.title and height>0:command('background.texture',dict(asset=f'field.panorama.{x}.{y}.{width}.{height}.{palette}.{depth}',origin=[x,y],size=[width,height],palette=[0,palette],depth=depth,turns=struct.unpack('<h',struct.pack('<H',turns))[0]))
             elif op == 0xfe and ex == 0x81:
                 length=9;flags=self.code[pc+8];args={};bindings={}
                 for offset,name,mask,scale in ((4,'distance',0x40,1/64),(6,'height',0x20,-1/64)):
@@ -1434,7 +1467,10 @@ class FieldEventCompiler:
                     # raster owns this background; it has no field panorama.
                     if bindings or any(args.values()):raise ValueError('A colored title gradient requires a matching title raster.')
                 else:
-                    if any(self.word(pc+offset)!=0x8000 for offset in (20,22,24)):raise ValueError('Nonzero source gradient layout controls are not yet verified.')
+                    if any(self.word(pc+offset)!=0x8000 for offset in (22,24)):raise ValueError('Source background distance scaling is not yet verified.')
+                    operand=self.word(pc+20)
+                    if operand&0x8000:args['lower_anchor_scale']=(operand&0x7fff)/256
+                    else:bindings['lower_anchor_scale']=variable(operand);args['lower_anchor_scale_factor']=1/256
                     command('background.colors',args,bindings=bindings or None)
             elif op == 0xfe and ex == 0x52:
                 length=2
@@ -1551,7 +1587,14 @@ class FieldEventCompiler:
             flow = dict(id=self.id, journal_transitions=False, auto_start=True, entry=self.node_name(self.entries[self.slot]), nodes=self.nodes)
             if self.slot == 0:
                 flow['when'] = dict(path=['entities', str(self.actor), 'initialized'], value=False)
-                flow['on_end'] = [dict(op='set', path=['entities', str(self.actor), 'initialized'], value=True),dict(op='add',path=['initialized_count'],value=1)]
+                # A source initializer can park permanently at OP5B while its
+                # body is ready for the field's update scripts. Publish that
+                # readiness on the actual terminal/parking edge, once. Ending
+                # the parked invocation would discard its source slot policy.
+                for node in self.nodes.values():
+                    for edge in node['transitions']:
+                        if 'end' in edge or edge.get('to','').endswith('.parked'):
+                            edge.setdefault('effects',[]).extend([dict(op='set',path=['entities',str(self.actor),'initialized'],value=True),dict(op='add',path=['initialized_count'],value=1)])
             elif self.slot == 1:
                 flow['repeatable'] = True
                 flow['when'] = {'all': [dict(path=['initialized_count'],value=self.actors),dict(path=['entities',str(self.actor),'enabled'],value=True)]}
@@ -1686,7 +1729,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
             if (actor,slot) in visited:continue
             visited.add((actor,slot))
             entries = struct.unpack_from('<32H', script, 0x84 + actor * 64)
-            if slot > 1 and entries[slot] == 0:
+            if slot > 0 and entries[slot] == 0:
                 continue
             requests[f'{actor}.{slot}'] = dict(requested=0,running=0,completed=0,priority=7,order=0)
             try:
@@ -1741,6 +1784,29 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                     if command['type']=='movie.play' and command['args']['asset'].startswith('fmv/'):
                         command['args']['asset']='fmv/'+disc.identifier.lower()+'.'+command['args']['asset'][4:]
     rig_actors = sorted({int(command['args']['actor']) for flow in catalog if flow['id'].endswith('.script.0') for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.rig'})
+    rig_bodies={command['args']['actor'] for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.rig'}
+    for flow in catalog:
+        for node in flow['nodes'].values():
+            for edge in node['transitions']:
+                # FE46 changes the source body's own heading policy. A timer
+                # actor without a model has no Gear root to rotate. Its actual
+                # flags remain authored effects, independent of selected rigs.
+                edge['commands']=[command for command in edge.get('commands',[]) if command['type']!='rig.heading' or command['args']['actor'] in rig_bodies]
+    # The original selection is a finite index into this field's installed
+    # mecha bodies. Bind each resource once in ordinary conditional flow edges.
+    for flow in catalog:
+        for node in flow['nodes'].values():
+            expanded=[]
+            for edge in node['transitions']:
+                dynamic=[command for command in edge.get('commands',[]) if command['type']=='rig.animation' and 'slot' in command.get('args_from',{})]
+                if not dynamic:expanded.append(edge);continue
+                if len(dynamic)!=1 or len(edge['commands'])!=1 or not rig_actors:raise ValueError('A dynamic Gear selection has no single installed resource owner.')
+                selected=dynamic[0]['args_from']['slot']
+                for slot in range(len(rig_actors)):
+                    bound=copy.deepcopy(edge);bound['when']={'all':[bound.get('when',{}),dict(path=selected,value=slot)]}
+                    bound['commands'][0].pop('args_from');bound['commands'][0]['args']['slot']=slot;expanded.append(bound)
+                invalid=copy.deepcopy(edge);invalid['commands']=[];invalid.setdefault('effects',[]).append(dict(op='require',path=selected,minimum=0,maximum=len(rig_actors)-1,message='The field Gear slot exceeds its installed bodies.'));expanded.append(invalid)
+            node['transitions']=expanded
     for flow in catalog:
         for node in flow['nodes'].values():
             for edge in node['transitions']:
@@ -1846,9 +1912,10 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                     path = effect.get('path',[])
                     if len(path)==2 and path[0]=='inventory':inventory.setdefault(str(path[1]),0)
     shop_world={}
-    if any(command['type']=='shop.open' for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])):
+    merchants=sorted({command['args']['merchant'] for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='shop.open'})
+    if merchants:
         from .shop_catalog import ShopCatalogImporter
-        shop_world=dict(shop_catalog=ShopCatalogImporter(disc).export_catalog())
+        shop_world=dict(shop_catalog=[ShopCatalogImporter(disc,merchant).export_catalog() for merchant in merchants])
     encounters=dict(period=0,count=0,reset_requested=False)
     if any(effect.get('path')==['encounters','period'] for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[])):
         encounter_data=unpack(bundle[struct.unpack_from('<I',bundle,0x148)[0]:])
@@ -1944,7 +2011,14 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                         if None not in selected:continue
                     edges.append(edge)
                 node['transitions']=edges
+    if any(effect.get('path',[])[:1]==['screen_transition'] for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[])):
+        pending=dict(path=['screen_transition','requested'],op='gt',value_path=['screen_transition','completed'])
+        for flow in catalog:flow['pause_when']={'any':[flow['pause_when'],pending]} if 'pause_when' in flow else pending
+        identity='field.screen_transition'
+        catalog.append(dict(id=identity,auto_start=True,repeatable=True,when=pending,entry='fade',enter=[dict(op='copy',path=['screen_transition','running'],value_path=['screen_transition','requested'])],on_end=[dict(op='copy',path=['screen_transition','completed'],value_path=['screen_transition','running'])],nodes=dict(
+            fade=dict(transitions=[dict(automatic=True,commands=[dict(type='presentation.pause',args=dict(domain='actors'),args_from=dict(ticks=['screen_transition','ticks'])),dict(type='screen.fade',args=dict(direction='out'),args_from=dict(ticks=['screen_transition','ticks'])),dict(type='wait',args={},args_from=dict(ticks=['screen_transition','ticks']),**{'await':True})],to='finished')]),
+            finished=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identity]),end='complete')]))))
     return dict(schema=1,presentation_hz=30,catalog=catalog,actions=actions,audio_requests=sorted(audio_requests),interactions=interactions,field_rules=field_rules,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
-                world=dict(checkpoint=checkpoint,battle_transition=dict(pending=False),initialized_count=0,first_tick=False,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=encounters,encounters_enabled=True,vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, inventory_slots=initial['inventory_slots'], gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
+                world=dict(checkpoint=checkpoint,battle_transition=dict(pending=False),screen_transition=dict(requested=0,running=0,completed=0,ticks=1),initialized_count=0,first_tick=False,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=encounters,encounters_enabled=True,vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, inventory_slots=initial['inventory_slots'], gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0,accumulated=0),**shop_world),
                 source=dict(field=field, player_actor=player_actor, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest(), variable_signed={str(offset):not bool(script[offset//16]&(1<<((offset//2)%8))) for offset in sorted(set(map(int,variables))|{0x3e,0x40,0x42}|({0} if initial_progress is not None else set()))}), errors=errors)

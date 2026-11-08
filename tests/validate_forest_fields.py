@@ -149,6 +149,42 @@ def main():
             assert data[:2]==b'\xff\xff' and data[2]==0 and data[3]==255
         compiled=FieldEventCompiler(bytes(header)+bytes([0x92]),field=22).compile()
         cases.append(dict(name=f'clear_slots_{flags}',catalog=[compiled['flow']],flags0=flags,expected=[dict(path=['entities','0','flags0'],value=flags),dict(path=['entities','0','script_generation'],value=1)]))
+    dispatch=overlay.index(struct.pack('<I',0x800947b0))-0xfa*4
+    rotation_cases=[bytes((0x58,0x11,0x80,axis)) for axis in range(3)]+[bytes((opcode,0x11,0x80)) for opcode in range(0xbd,0xc3)]+[bytes((0xfa,mode,0xfb,0x11,0x80)) for mode in range(6)]
+    rotation_hook=cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA)),begin=0x80072254,end=0x80072254)
+    for code in rotation_cases:
+        cpu.mem_write(0x140000,code);cpu.mem_write(0x1500cc,bytes(2));cpu.mem_write(0xafd1c,bytes(4));cpu.mem_write(0x170050,struct.pack('<3h',100,200,300))
+        cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+        cpu.emu_start(struct.unpack_from('<I',overlay,dispatch+code[0]*4)[0],0x801ff000,count=10000)
+        native=struct.unpack('<3h',cpu.mem_read(0x170050,6));assert struct.unpack('<H',cpu.mem_read(0x1500cc,2))[0]==len(code)
+        compiled=FieldEventCompiler(bytes(header)+code+bytes(1),field=35).compile()['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        actual=[value*sign*math.tau/4096 for value,sign in zip((100,200,300),(-1,1,-1))];axis='xyz'.index(compiled['args']['axis'])
+        if compiled['type']=='actor.rotation':actual[axis]=compiled['args']['radians']
+        else:actual[axis]+=compiled['args']['radians']
+        assert all(abs(value-angle*sign*math.tau/4096)<1e-10 for value,angle,sign in zip(actual,native,(-1,1,-1))),(code.hex(),actual,native)
+    cpu.hook_del(rotation_hook)
+    projected=[0,0];visibility_cases=0
+    projection_hook=cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(machine.mem_write(machine.reg_read(UC_MIPS_REG_A0)&0x1fffffff,struct.pack('<i',projected[0])),machine.mem_write(machine.reg_read(UC_MIPS_REG_A1)&0x1fffffff,struct.pack('<i',projected[1])),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x80095a7c,end=0x80095a7c)
+    for code,handler,rectangle,pc in ((bytes.fromhex('8a000800')+bytes(5),0x80095c00,(1,1,319,223),0),(bytes.fromhex('fe02000900')+bytes(5),0x80095b3c,(33,33,255,159),1)):
+        compiled=FieldEventCompiler(bytes(header)+code,field=53).compile()['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        assert compiled['args']['rectangle']==list(rectangle)
+        for x,y in ((0,0),(1,1),(319,223),(320,224),(32,33),(33,33),(287,191),(288,192),(159,111)):
+            projected[:]=x,y;cpu.mem_write(0x140000,code);cpu.mem_write(0x1500cc,struct.pack('<H',pc));cpu.mem_write(0xadc18,bytes(4))
+            cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(handler,0x801ff000,count=1000)
+            inside=rectangle[0]<=x<rectangle[0]+rectangle[2] and rectangle[1]<=y<rectangle[1]+rectangle[3]
+            assert struct.unpack('<H',cpu.mem_read(0x1500cc,2))[0]==(4+pc if inside else 8+pc)
+            visibility_cases+=1
+    cpu.hook_del(projection_hook)
+    # Original background renderer's second anchor, before GTE projection.
+    # FE82's first layout operand scales both distance and absolute height.
+    gradient_cases=0
+    for scale in (0,40,128,256):
+        cpu.mem_write(0x180000,bytes(0x350));cpu.mem_write(0x180340,struct.pack('<h',4096));cpu.mem_write(0x18033e,struct.pack('<h',512));cpu.mem_write(0x180346,struct.pack('<h',scale));cpu.mem_write(0x190000,struct.pack('<3h',1000,0,2000))
+        cpu.mem_write(0x1fc040,struct.pack('<3h',4096,0,0));cpu.reg_write(UC_MIPS_REG_SP,0x801fc000);cpu.reg_write(UC_MIPS_REG_S1,0x80180000)
+        from unicorn.mips_const import UC_MIPS_REG_S2
+        cpu.reg_write(UC_MIPS_REG_S2,0x80190000);cpu.emu_start(0x800276b0,0x80027770,count=1000)
+        assert struct.unpack('<3h',cpu.mem_read(0x1fc038,6))==(1000+4096*scale//256,512*scale//256,2000)
+        gradient_cases+=1
     sound_fades=[]
     cpu.hook_add(UC_HOOK_CODE,lambda machine,*_:(sound_fades.append(tuple(machine.reg_read(register) for register in (UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2))),machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))),begin=0x8003a450,end=0x8003a450)
     for volume,channel,ticks in ((0,0,0),(127,3,1000),(64,7,19)):
@@ -184,7 +220,7 @@ def main():
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(Path(__file__).resolve().parents[1]),'res://tests/native_field_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=60)
         assert result.returncode==0 and 'XENO_NATIVE_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
         print(result.stdout.strip())
-    print(f'XENO_FOREST_SOURCE_VALUES_PASS sqrt_cases={len(values)} distance_cases=10 jump_cases=14 original_sdk_table=1 original_operand_readers=1 clear_slots_cases=4 bound_3d_destinations=2 heading_modes=3 procedural_tracks=2 root_motion_samples=36 gear_anchor_tracks=6 sound_fades={len(sound_fades)} native_typed_flows=1')
+    print(f'XENO_FOREST_SOURCE_VALUES_PASS sqrt_cases={len(values)} distance_cases=10 jump_cases=14 original_sdk_table=1 original_operand_readers=1 clear_slots_cases=4 bound_3d_destinations=2 heading_modes=3 procedural_tracks=2 root_motion_samples=36 gear_anchor_tracks=6 sound_fades={len(sound_fades)} axis_rotations={len(rotation_cases)} viewport_branches={visibility_cases} gradient_anchors={gradient_cases} native_typed_flows=1')
 
 
 if __name__=='__main__':main()

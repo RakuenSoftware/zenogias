@@ -17,6 +17,8 @@ public sealed partial class XenoSceneBindings
             if((uint)slot>=3)throw new ArgumentException("Invalid party-facing slot.");
             string actor=args.GetProperty("actor").GetString()!;bool away=args.GetProperty("away").GetBoolean();var facingScene=_scene;
             var facingActors=_partyActors??throw new ArgumentException("Party facing needs the character actor index.");
+            for(int index=0;index<Field.Entities.Length;index++)
+                if(facingScene.PrepareActorAim(index.ToString(System.Globalization.CultureInfo.InvariantCulture))!=Error.Ok)throw new ArgumentException("A party-facing body is missing.");
             var facingPresentation=new XenoPresentation((XenoWorld world,in PresentationReceipt __)=>slot<world.Roster.Active.Count && facingActors.TryGetValue(world.Roster.Active[slot].Id,out var target)?facingScene.AimActor(actor,new(ActorAimKind.Actor,default,target),new(null,1,0,0,0,away)):Error.Ok);
             return _=>facingPresentation;
         }
@@ -57,7 +59,7 @@ public sealed partial class XenoSceneBindings
             }
             else target=new((float)(x!(world)*scale),0,(float)(z!(world)*scale));
             long direction=angle(world);
-            return scene.TravelActor(actor,new(target,HasHeight:false,FollowSurface:true,ArrivalFacing:direction==255?null:(float)(direction*Math.PI/4)),receipt,completed);
+            return scene.TravelActor(actor,new(target,HasHeight:false,FollowSurface:true,ArrivalFacing:direction==255?null:(float)(direction*Math.PI/4),ShowOnStart:!gather,HideOnArrival:gather),receipt,completed);
         },OwnsCompletion:true);
         return _=>prepared;
     }

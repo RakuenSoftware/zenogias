@@ -106,14 +106,14 @@ public partial class ShopMenu : Node
             var rows=state.Page==ShopPage.Buy?graphics.BuyRows:graphics.SellRows;
             int frame=(sourceTick+(rows.AdvanceBeforeDraw?1:0))/rows.FrameTicks%rows.CursorGlyphs.Length;
             _glyphs.Add((rows.CursorGlyphs[frame],rows.CursorOrigin+new Vector2(0,state.Cursor*rows.Height),3,1));
-            int count=state.Page==ShopPage.Buy?state.Catalog.Stock.Length:Math.Min(8,Math.Max(0,state.SaleCount-state.Scroll));
+            int count=Math.Min(8,Math.Max(0,(state.Page==ShopPage.Buy?state.Catalog.Stock.Length:state.SaleCount)-state.Scroll));
             for (int row=0;row<count;row++)
             {
                 int item,pending;Color tint=Colors.White;var blend=CanvasItemMaterial.BlendModeEnum.Mix;ScreenQuad? value;
                 if (state.Page==ShopPage.Buy)
                 {
-                    item=state.Catalog.Stock[row].Item;pending=state.Basket[row];value=graphics.Prices[item];
-                    if (!state.CanBuy(row)) { float level=graphics.UnavailableTint;tint=new(level,level,level);blend=graphics.UnavailableBlend; }
+                    int index=state.Scroll+row;item=state.Catalog.Stock[index].Item;pending=state.Basket[index];value=graphics.Prices[item];
+                    if (!state.CanBuy(index)) { float level=graphics.UnavailableTint;tint=new(level,level,level);blend=graphics.UnavailableBlend; }
                 }
                 else
                 {
@@ -135,14 +135,14 @@ public partial class ShopMenu : Node
             }
             if (state.Page==ShopPage.Buy)
             {
-                if (state.Cursor<state.Catalog.Stock.Length)
+                if (state.Scroll+state.Cursor<state.Catalog.Stock.Length)
                 {
-                    int item=state.Catalog.Stock[state.Cursor].Item;
-                    if (graphics.Descriptions[item] is not { } description) return Error.FileMissingDependencies;
-                    _rasters.Add((description,graphics.DescriptionOrigin,Colors.White,CanvasItemMaterial.BlendModeEnum.Mix));
+                    int item=state.Catalog.Stock[state.Scroll+state.Cursor].Item;
+                    if (graphics.Descriptions[item] is { } description) _rasters.Add((description,graphics.DescriptionOrigin,Colors.White,CanvasItemMaterial.BlendModeEnum.Mix));
+                    else if(!graphics.EmptyDescriptions[item])return Error.FileMissingDependencies;
                 }
                 if (graphics.Text[graphics.StoredLabel] is not { } stored) return Error.FileMissingDependencies;
-                _rasters.Add((stored,graphics.StoredLabelOrigin,Colors.White,CanvasItemMaterial.BlendModeEnum.Mix));int quantity=state.Owned(state.Cursor);
+                _rasters.Add((stored,graphics.StoredLabelOrigin,Colors.White,CanvasItemMaterial.BlendModeEnum.Mix));int quantity=state.Owned(state.Scroll+state.Cursor);
                 if ((uint)quantity>=graphics.Counts.Length || graphics.Counts[quantity] is not { } countLabel) return Error.InvalidData;
                 _rasters.Add((countLabel,graphics.StoredCountOrigin,Colors.White,CanvasItemMaterial.BlendModeEnum.Mix));
             }

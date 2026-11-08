@@ -16,11 +16,13 @@ class ShopAssetImporter(RigAssetImporter):
         self.overlay=disc.file(disc.dirs[16]+7)
         system=self.parts(unpack(disc.file(disc.dirs[1]+5)));equipment=self.parts(disc.file(disc.dirs[16]))
         items=unpack(self.parts(disc.file(disc.dirs[12]+1))[2])
-        stock=unpack(bundle[6])[92:182]
-        if any(stock[:60]):raise ValueError('Unverified Lahan stock categories.')
-        self.stock=[dict(item=item,price=struct.unpack_from('<H',items,item*16+2)[0]) for item in stock[60:] if item]
+        stock=unpack(bundle[6]);self.stock=[]
+        for bank,offset,records,price_offset in ((1,0,unpack(equipment[1]),4),(2,30,unpack(equipment[2]),2),(0,60,items,2)):
+            identifiers=sorted({item for merchant in range(40) for item in stock[merchant*92+offset:merchant*92+offset+30] if item})
+            self.stock.extend(dict(item=bank*256+item,price=struct.unpack_from('<H',records,item*16+price_offset)[0]) for item in identifiers)
         self.character_codes=system[27]
         self.menu_text=unpack(bundle[3]);self.descriptions=unpack(equipment[41])
+        self.description_tables={0:self.descriptions,1:unpack(equipment[39]),2:unpack(equipment[40])}
         self.names={bank:system[member] for bank,member in ((0,22),(1,23),(2,17))}
         self.name_limits={bank:min(256,len(records)//16,struct.unpack_from('<I',self.names[bank])[0]+1) for bank,records in ((0,items),(1,unpack(equipment[1])),(2,unpack(equipment[2])))}
         self.sale_prices={0:0}
@@ -98,15 +100,21 @@ class ShopAssetImporter(RigAssetImporter):
         labels.update({f'digit.{digit}':bytes((22+digit,)) for digit in range(10)})
         for prefix,values,width in (('price',[(row['item'],row['price']) for row in self.stock],5),('count',[(quantity,quantity) for quantity in range(100)],2),('row_count',[(quantity,quantity) for quantity in range(100)],5),('sale_price',list(self.sale_prices.items()),5)):
             for identifier,value in values:labels[f'{prefix}.{identifier}']=b''.join(self.character_codes[code*2:code*2+2].lstrip(b'\0') for code in (195 if character==' ' else 16+int(character) for character in str(value).rjust(width)))
-        for table,identifiers,prefix in ((self.descriptions,[row['item'] for row in self.stock],'description'),(self.menu_text,[124]+list(range(140,155)),'menu')):
+        empty_descriptions=[]
+        text_groups=[(table,[(row['item'],row['item']&255) for row in self.stock if row['item']//256==bank],'description') for bank,table in self.description_tables.items()]
+        text_groups.append((self.menu_text,[(identifier,identifier) for identifier in [124]+list(range(140,155))],'menu'))
+        for table,identifiers,prefix in text_groups:
             count=struct.unpack_from('<I',table)[0]+1
-            for identifier in identifiers:
+            for encoded,identifier in identifiers:
                 if identifier>=count:raise ValueError('Missing original shop label.')
                 offset=struct.unpack_from('<H',table,4+identifier*2)[0];end=table.find(b'\0',offset)
                 if offset<4+count*2 or end<offset:raise ValueError('Invalid shop text offset or terminator.')
-                labels[f'{prefix}.{identifier}']=table[offset:end]
+                label=table[offset:end]
+                if prefix=='description' and label in (b'',b'\x01'):empty_descriptions.append(encoded)
+                else:labels[f'{prefix}.{encoded}']=label
         raster=DialogueFontImporter.export(self.disc,destination/'names',labels=labels)
         document['names']={};document['digits']={};document['prices']={};document['descriptions']={};document['text']={};document['counts']={};document['row_counts']={};document['sale_prices']={}
+        document['descriptions'].update({str(identifier):dict(empty=True) for identifier in empty_descriptions})
         for identifier,label in raster['labels'].items():
             filename='names/'+label['file'];key='graphics/shop.names.'+identifier
             assets[key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
@@ -125,6 +133,7 @@ class ShopAssetImporter(RigAssetImporter):
         document['windows']['sell_equipped']=windows['confirmation']
         document['confirmation']=dict(text={'buy_confirm':[143,144,145],'buy_cancel':[140,141,142],'sell_confirm':[149,150,151],'sell_cancel':[146,147,148]},origins=[[80,80],[80,96],[80,112]],cursor_glyph=264,cursor_scale=.5,cursors={'yes':[132,120],'no':[228,120]},total_origin=[107,84],total_digits=9,total_spacing=8,source_text=0x801cb384,source_input=0x801cb894,source_total=0x801cf678)
         document['source']['descriptions_sha256']=hashlib.sha256(self.descriptions).hexdigest();document['source']['menu_text_sha256']=hashlib.sha256(self.menu_text).hexdigest()
+        document['source']['description_tables_sha256']={str(bank):hashlib.sha256(table).hexdigest() for bank,table in self.description_tables.items()}
         document['source']['name_tables_sha256']={str(bank):hashlib.sha256(table).hexdigest() for bank,table in self.names.items()}
         document['source']['character_codes_sha256']=hashlib.sha256(self.character_codes).hexdigest()
         document['source']['name_font_sha256']=raster['source_sha256']
