@@ -1,0 +1,146 @@
+using System;
+using System.Globalization;
+using System.Linq;
+using System.Numerics;
+using System.Text.Json;
+
+namespace Xeno;
+
+public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
+{
+    private void RegisterEffectState(JsonElement program)
+    {
+        var source=program.GetProperty("world");var state=Field.Effects;
+        if (source.TryGetProperty("presentation",out var presentation) && presentation.TryGetProperty("effects_active",out var active)) state.Active=active.GetInt64();
+        Integer("presentation/effects_active",_=>state.Active,(_,value)=>state.Active=value);
+        if (!source.TryGetProperty("battle_effects",out var definitions)) return;
+        state.Invocations=new BattleEffectInvocation[definitions.EnumerateObject().Count(property=>(property.Value.TryGetProperty("requested",out _) || property.Value.TryGetProperty("completed",out _) || property.Value.TryGetProperty("running",out _)))];
+        state.Generations=new BattleEffectGeneration[definitions.EnumerateObject().Where(property=>property.Name=="_owners").Sum(property=>property.Value.EnumerateObject().Count())];
+        state.Pools=new BattleEffectPool[definitions.EnumerateObject().Where(property=>property.Name=="_pool").Sum(property=>property.Value.EnumerateObject().Count())];
+        state.Motions=new BattleEffectMotion[definitions.EnumerateObject().Count(property=>property.Name is not ("_pool" or "_voices") && !(property.Value.TryGetProperty("requested",out _) || property.Value.TryGetProperty("completed",out _) || property.Value.TryGetProperty("running",out _)) && !(property.Name=="_owners"))];
+        int invocation=0,motion=0,generation=0,pool=0;
+        foreach (var definition in definitions.EnumerateObject())
+        {
+            string prefix="battle_effects/"+definition.Name+"/";
+            if (definition.Name=="_voices")
+            {
+                foreach (var field in definition.Value.EnumerateObject()) switch (field.Name)
+                {
+                    case "enabled":state.VoiceEnabled=field.Value.GetBoolean();Boolean(prefix+"enabled",_=>state.VoiceEnabled,(_,value)=>state.VoiceEnabled=value);break;
+                    case "seen":state.VoiceSeen=field.Value.GetInt64();Integer(prefix+"seen",_=>state.VoiceSeen,(_,value)=>state.VoiceSeen=value);break;
+                    default:throw new ArgumentException("Unknown effect voice register: "+field.Name);
+                }
+                continue;
+            }
+            if (definition.Name=="_owners")
+            {
+                foreach (var owner in definition.Value.EnumerateObject())
+                {
+                    var entry=state.Generations[generation++]=new() { Generation=owner.Value.GetProperty("generation").GetInt64() };
+                    foreach (var field in owner.Value.EnumerateObject()) if (field.Name!="generation") throw new ArgumentException("Unknown effect owner register: "+field.Name);
+                    Integer(prefix+owner.Name+"/generation",_=>entry.Generation,(_,value)=>entry.Generation=value);
+                }
+                continue;
+            }
+            if (definition.Name=="_pool")
+            {
+                foreach (var owner in definition.Value.EnumerateObject())
+                {
+                    var entry=state.Pools[pool++]=new();string address=prefix+owner.Name+"/";
+                    foreach (var field in owner.Value.EnumerateObject()) switch (field.Name)
+                    {
+                        case "owner":entry.Owner=field.Value.GetString()!;Text(address+"owner",_=>entry.Owner,(_,value)=>entry.Owner=value??"");break;
+                        case "active":entry.Active=field.Value.GetInt64();Integer(address+"active",_=>entry.Active,(_,value)=>entry.Active=value);break;
+                        case "generation":entry.Generation=field.Value.GetInt64();Integer(address+"generation",_=>entry.Generation,(_,value)=>entry.Generation=value);break;
+                        default:throw new ArgumentException("Unknown effect pool register: "+field.Name);
+                    }
+                }
+                continue;
+            }
+            BattleEffectMotion registers;
+            BattleEffectInvocation? effect=null;
+            if ((definition.Value.TryGetProperty("requested",out _) || definition.Value.TryGetProperty("completed",out _) || definition.Value.TryGetProperty("running",out _))) registers=effect=state.Invocations[invocation++]=new();
+            else registers=state.Motions[motion++]=new();
+            foreach (var field in definition.Value.EnumerateObject())
+            {
+                switch (field.Name)
+                {
+                    case "parent_actor":registers.ParentActor=field.Value.GetString()!;Text(prefix+"parent_actor",_=>registers.ParentActor,(_,value)=>registers.ParentActor=value??"");break;
+                    case "random":registers.Random=field.Value.GetInt64();Integer(prefix+"random",_=>registers.Random,(_,value)=>registers.Random=value);break;
+                    case "scratch":registers.Scratch=field.Value.GetInt64();Integer(prefix+"scratch",_=>registers.Scratch,(_,value)=>registers.Scratch=value);break;
+                    case "move_speed":registers.MoveSpeed=field.Value.GetInt64();Integer(prefix+"move_speed",_=>registers.MoveSpeed,(_,value)=>registers.MoveSpeed=value);break;
+                    case "move_operand":registers.MoveOperand=field.Value.GetInt64();Integer(prefix+"move_operand",_=>registers.MoveOperand,(_,value)=>registers.MoveOperand=value);break;
+                    case "attachment_extent":registers.AttachmentExtent=field.Value.GetInt64();Integer(prefix+"attachment_extent",_=>registers.AttachmentExtent,(_,value)=>registers.AttachmentExtent=value);break;
+                    case "attachment_y":registers.AttachmentY=field.Value.GetDouble();Number(prefix+"attachment_y",_=>registers.AttachmentY,(_,value)=>registers.AttachmentY=value);break;
+                    case "heading":registers.Heading=field.Value.GetDouble();Number(prefix+"heading",_=>registers.Heading,(_,value)=>registers.Heading=value);break;
+                    case "pitch":registers.Pitch=field.Value.GetDouble();Number(prefix+"pitch",_=>registers.Pitch,(_,value)=>registers.Pitch=value);break;
+                    case "radius":registers.Radius=field.Value.GetDouble();Number(prefix+"radius",_=>registers.Radius,(_,value)=>registers.Radius=value);break;
+                    case "motion_speed":registers.MotionSpeed=field.Value.GetDouble();Number(prefix+"motion_speed",_=>registers.MotionSpeed,(_,value)=>registers.MotionSpeed=value);break;
+                    case "position":
+                        registers.Position=new(field.Value.GetProperty("x").GetSingle(),field.Value.GetProperty("y").GetSingle(),field.Value.GetProperty("z").GetSingle());
+                        for (int index=0;index<3;index++)
+                        {
+                            int axis=index;Number(prefix+"position/"+"xyz"[axis],_=>registers.Position[axis],(_,value)=>{ var point=registers.Position;point[axis]=(float)value;registers.Position=point; });
+                        }
+                        Record(prefix+"position",_=>registers.Position,(_,value)=>registers.Position=value,static value=>new Vector3(value.GetProperty("x").GetSingle(),value.GetProperty("y").GetSingle(),value.GetProperty("z").GetSingle()),prefix+"position/x",prefix+"position/y",prefix+"position/z");break;
+                    case "rotation":
+                        registers.Rotation=new(field.Value.GetProperty("x").GetSingle(),field.Value.GetProperty("y").GetSingle(),field.Value.GetProperty("z").GetSingle());
+                        for (int index=0;index<3;index++)
+                        {
+                            int axis=index;Number(prefix+"rotation/"+"xyz"[axis],_=>registers.Rotation[axis],(_,value)=>{ var point=registers.Rotation;point[axis]=(float)value;registers.Rotation=point; });
+                        }
+                        Record(prefix+"rotation",_=>registers.Rotation,(_,value)=>registers.Rotation=value,static value=>new Vector3(value.GetProperty("x").GetSingle(),value.GetProperty("y").GetSingle(),value.GetProperty("z").GetSingle()),prefix+"rotation/x",prefix+"rotation/y",prefix+"rotation/z");break;
+                    default:
+                        if (effect==null) throw new ArgumentException("Unknown effect motion register: "+field.Name);
+                        switch (field.Name)
+                        {
+                            case "requested":effect.Requested=field.Value.GetInt64();Integer(prefix+"requested",_=>effect.Requested,(_,value)=>effect.Requested=value);break;
+                            case "running":effect.Running=field.Value.GetInt64();Integer(prefix+"running",_=>effect.Running,(_,value)=>effect.Running=value);break;
+                            case "completed":effect.Completed=field.Value.GetInt64();Integer(prefix+"completed",_=>effect.Completed,(_,value)=>effect.Completed=value);break;
+                            case "generation":effect.Generation=field.Value.GetInt64();Integer(prefix+"generation",_=>effect.Generation,(_,value)=>effect.Generation=value);break;
+                            case "reaction_generation":effect.ReactionGeneration=field.Value.GetInt64();Integer(prefix+"reaction_generation",_=>effect.ReactionGeneration,(_,value)=>effect.ReactionGeneration=value);break;
+                            case "clock_start":effect.ClockStart=field.Value.GetInt64();Integer(prefix+"clock_start",_=>effect.ClockStart,(_,value)=>effect.ClockStart=value);break;
+                            case "deadline":effect.Deadline=field.Value.GetInt64();Integer(prefix+"deadline",_=>effect.Deadline,(_,value)=>effect.Deadline=value);break;
+                            case "voice_at":effect.VoiceAt=field.Value.GetInt64();Integer(prefix+"voice_at",_=>effect.VoiceAt,(_,value)=>effect.VoiceAt=value);break;
+                            case "wait_duration":effect.WaitDuration=field.Value.GetInt64();Integer(prefix+"wait_duration",_=>effect.WaitDuration,(_,value)=>effect.WaitDuration=value);break;
+                            case "approach_watch":effect.ApproachWatch=field.Value.GetInt64();Integer(prefix+"approach_watch",_=>effect.ApproachWatch,(_,value)=>effect.ApproachWatch=value);break;
+                            case "approach_interrupt":effect.ApproachInterrupt=field.Value.GetInt64();Integer(prefix+"approach_interrupt",_=>effect.ApproachInterrupt,(_,value)=>effect.ApproachInterrupt=value);break;
+                            case "approach_tick":effect.ApproachTick=field.Value.GetInt64();Integer(prefix+"approach_tick",_=>effect.ApproachTick,(_,value)=>effect.ApproachTick=value);break;
+                            case "protected":effect.Protected=field.Value.GetBoolean();Boolean(prefix+"protected",_=>effect.Protected,(_,value)=>effect.Protected=value);break;
+                            case "bound":
+                                effect.Bound=new BattleEffectOperands[field.Value.EnumerateObject().Count()];int bound=0;
+                                foreach (var point in field.Value.EnumerateObject())
+                                {
+                                    var operands=effect.Bound[bound++]=new();
+                                    foreach(var operand in point.Value.EnumerateObject())switch(operand.Name)
+                                    {
+                                        case "velocity_x":operands.VelocityX=operand.Value.GetDouble();Number(prefix+"bound/"+point.Name+"/velocity_x",_=>operands.VelocityX,(_,value)=>operands.VelocityX=value);break;
+                                        case "actors":operands.Actors=operand.Value.GetInt64();Integer(prefix+"bound/"+point.Name+"/actors",_=>operands.Actors,(_,value)=>operands.Actors=value);break;
+                                        default:throw new ArgumentException("Unknown captured drawing operand: "+operand.Name);
+                                    }
+                                }
+                                break;
+                            case "locals":case "color_bytes":
+                                var integers=field.Name=="locals"?(effect.Locals=new long[16]):(effect.ColorBytes=new long[3]);
+                                foreach (var entry in field.Value.EnumerateObject())
+                                {
+                                    int index=int.Parse(entry.Name,CultureInfo.InvariantCulture);if ((uint)index>=integers.Length) throw new ArgumentException("Invalid effect local register.");
+                                    integers[index]=entry.Value.GetInt64();Integer(prefix+field.Name+"/"+entry.Name,_=>integers[index],(_,value)=>integers[index]=value);
+                                }
+                                break;
+                            case "display_color":
+                                var colors=effect.DisplayColor=new double[3];
+                                foreach (var entry in field.Value.EnumerateObject())
+                                {
+                                    int index=int.Parse(entry.Name,CultureInfo.InvariantCulture);if ((uint)index>=3) throw new ArgumentException("Invalid effect color component.");
+                                    colors[index]=entry.Value.GetDouble();Number(prefix+"display_color/"+entry.Name,_=>colors[index],(_,value)=>colors[index]=value);
+                                }
+                                break;
+                            default:throw new ArgumentException("Unknown effect invocation register: "+field.Name);
+                        }
+                        break;
+                }
+            }
+        }
+    }
+}

@@ -1,3 +1,2 @@
 numpy
 Pillow
-unicorn==2.1.4

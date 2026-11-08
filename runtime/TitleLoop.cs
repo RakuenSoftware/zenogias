@@ -1,12 +1,10 @@
 using Godot;
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Wol.Engine;
-using Wol.Engine.Events;
 using Wol.Engine.Audio;
 using Wol.Engine.Display;
-using GDictionary = Godot.Collections.Dictionary;
-using GArray = Godot.Collections.Array;
 
 namespace Xeno;
 
@@ -15,11 +13,8 @@ public partial class TitleLoop : Node
 {
     [Signal] public delegate void NewGameRequestedEventHandler();
     public const string Preferences = "user://settings.cfg";
-    public WorldEventRuntime? Runtime;
-    public GDictionary State = new(), ActiveMovie = new(), Presented = new(), FieldWorld = new(), NextField = new(), BattleRequest = new(), FieldInteractions = new(), EventFrameTimings = new();
-    public GArray FieldCompletions = new();
-    public readonly List<int> FieldInputEdges = new();
-    public bool Paused, TitleConfirmConsumed, PresentationPrepared, FramePresentation, BackgroundEvents = true;
+    private static readonly StringName AcceptAction = "ui_accept", CancelAction = "ui_cancel", JumpAction = "field_jump", MediumAction = "battle_medium", UpAction = "ui_up", RightAction = "ui_right", DownAction = "ui_down", LeftAction = "ui_left";
+    public bool Paused, TitleConfirmConsumed, PresentationPrepared;
     public int SoundMode, FieldId = -1, FieldEntry, SceneTickHz = 60;
     public float Volume = 1;
     public bool Stereo => SoundMode != 2;
@@ -27,13 +22,17 @@ public partial class TitleLoop : Node
     public string Failure = "";
     public FieldView? FieldView;
     public AudioDirector Audio = null!;
+    public ShopMenu Shop = null!;
     public AcceptDialog? FailureDialog;
+    public CanvasLayer? MovieOverlay;
     public double SceneTickAccumulator;
+    private string _startupAction = "boot";
+    private bool _titleExtraAmvNext;
     private XenogearsAssets _assets = null!;
     private SceneManager _scenes = null!;
     public void FieldFailed(string detail)
     {
-        Failure = detail; Paused = true; GD.PushError(detail);
+        Failure = detail; Paused = true; if (IsInstanceValid(FieldView)) FieldView!.Field.SetPhysicsProcess(false); GD.PushError(detail);
         if (DisplayServer.GetName() == "headless") return;
         if (FailureDialog == null)
         {
@@ -43,235 +42,147 @@ public partial class TitleLoop : Node
     }
     public void ReturnToTitle()
     {
-        FieldInputEdges.Clear(); FieldInteractions.Clear();
-        if (Runtime != null && Runtime.ClockTask != null) { Runtime.ClockTask!.GetAwaiter().GetResult(); Runtime.AdvanceTicks(new(), background: true); }
-        for (int channel = 0; channel < 8; channel++) Audio.PresentCommand(new() { ["type"] = "sound.stop", ["args"] = new GDictionary { ["channel"] = channel } });
-        Audio.PresentCommand(new() { ["type"] = "music.stop", ["args"] = new GDictionary() });
-        State.Clear(); FieldWorld.Clear(); Presented.Clear(); FieldCompletions.Clear(); NextField.Clear(); BattleRequest.Clear(); ActiveMovie.Clear(); FieldId = -1; FieldView = null; Failure = ""; Paused = false;
+        CloseSaveSlots(); _loadedCheckpoint = null; RetireTitle();
+        if (IsInstanceValid(FieldView)) FieldView!.RetireTypedEvents();
+        if (_nativeSuspendedField is { } suspended && IsInstanceValid(suspended.View)) suspended.View.RetireTypedEvents();
+        _nativeSuspendedField=null; Campaign=null; NativeBattle=null; _nativeMovieOwner=null; _nativeMovieReceipt=null;
+
+        for (int channel = 0; channel < 8; channel++) Audio.StopSound(channel);
+        Audio.StopMusic();
+        FieldId = -1; FieldEntry = 0; FieldView = null; Failure = ""; Paused = false; TitleConfirmConsumed = false; SceneTickAccumulator = 0;
+        if (MovieOverlay != null) { MovieOverlay.QueueFree(); MovieOverlay = null; }
         _ = _scenes.ChangeScene("res://scenes/startup.tscn", 0);
     }
-    public void ChangeField(int id, int entry = 0)
+    public void ChangeField(int id, int entry = 0, WorldMapArrival? worldMap = null)
     {
-        FieldWorld = State.GetValueOrDefault("world", new GDictionary()).AsGodotDictionary().Duplicate(true); FieldId = id; FieldEntry = entry; BattleRequest.Clear(); FieldView = null; PresentationPrepared = false; State = new(); Presented.Clear(); FieldCompletions.Clear(); Paused = true;
-        _ = _scenes.ChangeScene("res://scenes/field/field.tscn", 0);
+        RetireTitle();
+        if (IsInstanceValid(FieldView)) FieldView!.RetireTypedEvents();
+        _worldMapArrival=worldMap; NativeBattle=null; FieldId=id; FieldEntry=entry; FieldView=null; PresentationPrepared=false;
+        SceneTickAccumulator=0; Paused=true;
+        _ = _scenes.ChangeScene("res://scenes/field/field.tscn",0);
     }
-    public void StartBattle(GDictionary request)
-    {
-        FieldWorld = State.GetValueOrDefault("world", new GDictionary()).AsGodotDictionary().Duplicate(true); BattleRequest = request.Duplicate(true); FieldView = null; PresentationPrepared = false; State = new(); Presented.Clear(); FieldCompletions.Clear(); Paused = true;
-        _ = _scenes.ChangeScene("res://scenes/field/field.tscn", 0);
-    }
+
     public void FieldReady(FieldView view)
     {
-        int progress = FieldWorld.GetValueOrDefault("vars", new GDictionary()).AsGodotDictionary().GetValueOrDefault("0", 0).AsInt32();
-        string key = BattleRequest.Count == 0 ? $"field.{FieldId}.events" : $"battle.{FieldId}.{BattleRequest["asset"].AsInt32()}.cinematic";
-        string path = _assets.ResolvedAssets.GetValueOrDefault(key + "." + progress, _assets.ResolvedAssets.GetValueOrDefault(key, "")).AsString();
-        if (path == "") { FieldFailed("The installed field events need rebuilding: " + FieldId); return; }
-        var parsed = Json.ParseString(FileAccess.GetFileAsString(path));
-        if (parsed.VariantType != Variant.Type.Dictionary || parsed.AsGodotDictionary().GetValueOrDefault("errors", new GArray()).AsGodotArray().Count > 0) { FieldFailed("The installed field event catalog is incomplete."); return; }
-        var program = parsed.AsGodotDictionary(); var world = program["world"].AsGodotDictionary().Duplicate(true);
-        if (BattleRequest.Count > 0)
+        try
         {
-            world["vars"] = FieldWorld.GetValueOrDefault("vars", new GDictionary()).AsGodotDictionary().Duplicate(true); world["input"] = new GDictionary { ["buttons"] = 0 }; var entities = new GDictionary(); world["entities"] = entities;
-            foreach (var actor in world["gear_positions"].AsGodotDictionary().Keys) entities[actor] = new GDictionary { ["enabled"] = false };
-            foreach (var character in view.Document.GetValueOrDefault("characters", new GArray()).AsGodotArray()) entities[character.AsGodotDictionary()["id"].AsInt32().ToString()] = new GDictionary { ["enabled"] = true };
-            program["actions"].AsGodotDictionary()["input.buttons"] = Json.ParseString("""{"effects":[{"op":"copy","path":["input","buttons"],"scope":"facts","value_path":["buttons"]}]}""");
+            int progress=Campaign?.Variables.Read(0,false)??0;
+            string key=NativeBattle is { } battle?$"battle.{battle.Field}.{battle.Formation}.cinematic":$"field.{FieldId}.events";
+            string selected=_assets.ResolvedAssets.ContainsKey(key+"."+progress)?key+"."+progress:key;
+            if (!_assets.ResolvedAssets.TryGetValue(selected,out string? path)) throw new InvalidOperationException("Missing installed native event catalog: "+selected);
+            using var program=System.Text.Json.JsonDocument.Parse(FileAccess.GetFileAsBytes(path));
+            var source=program.RootElement;
+            if (source.TryGetProperty("errors",out var errors) && errors.GetArrayLength()!=0) throw new InvalidOperationException("The installed field event catalog is incomplete.");
+            SceneTickHz=source.GetProperty("presentation_hz").GetInt32();
+            if (SceneTickHz is not (30 or 60) || !Mathf.IsEqualApprox(view.Field.PresentationHz,SceneTickHz)) throw new InvalidOperationException("Installed event/presentation clocks disagree.");
+            if (Campaign!=null && source.GetProperty("source").TryGetProperty("initial_progress",out var expected) && expected.ValueKind==System.Text.Json.JsonValueKind.Number && expected.GetInt32()!=progress) throw new InvalidOperationException("The installed scene does not match the current story progress.");
+            if (source.GetProperty("source").TryGetProperty("native_combat",out var nativeCombat) && nativeCombat.GetBoolean())
+            {
+                var request=NativeBattle??throw new InvalidOperationException("Native combat has no campaign handoff.");
+                using var combat=System.Text.Json.JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[$"battle.{request.Field}.{request.Formation}.combat"]));
+                view.LoadBattle(source,combat.RootElement,Campaign??throw new InvalidOperationException("Native combat has no campaign."));
+            }
+            else view.LoadTypedEvents(source,Campaign,_loadedCheckpoint);
+            _loadedCheckpoint=null; Campaign=view.ScriptEvents!.World;
+            if (NativeBattle==null) Campaign.Variables.Write(2,FieldEntry);
+            FieldView=view; SceneTickAccumulator=0; Audio.PresentationHz=SceneTickHz;
+            view.Field.Visible=true; view.Visible=true;
+            view.ScriptEvents.Drain();
+            if (_worldMapArrival is { } arrival)
+            {
+                view.ScriptState!.WorldMapArrival=arrival;
+                var scene=view.Field;
+                if (scene.SetCameraGeometry(scene.CameraDistance,scene.Camera.Fov,arrival.CameraYaw*Mathf.Tau/4096,Mathf.RadToDeg(scene.OrbitPitch),scene.SpriteNearClip)!=Error.Ok) throw new InvalidOperationException("The native map rejected its arrival camera.");
+                var target=scene.Actors[scene.PlayerId].GlobalPosition;
+                scene.SnapCamera(Wol.Engine.World.CameraPart.Eye,target+scene.CameraOffset);
+                scene.SnapCamera(Wol.Engine.World.CameraPart.Target,target+new Vector3(0,.5f,0));
+                _worldMapArrival=null;
+            }
+            Paused=false; ApplyCampaignHandoff();
         }
-        Runtime = new WorldEventRuntime(program["catalog"].AsGodotArray(), program["actions"].AsGodotDictionary(), new(), 6, program.GetValueOrDefault("configuration", new GDictionary()).AsGodotDictionary());
-        var owner = Runtime;
-        owner.ClockReady += () => { if (ReferenceEquals(Runtime, owner) && owner.ClockTask != null) _PhysicsProcess(0); };
-        if (Runtime.Errors.Count > 0) { FieldFailed(string.Join("; ", Runtime.Errors)); return; }
-        foreach (var pair in FieldWorld.GetValueOrDefault("vars", new GDictionary()).AsGodotDictionary()) if (int.Parse(pair.Key.AsString()) < 0x400) world["vars"].AsGodotDictionary()[pair.Key] = pair.Value;
-        if (FieldWorld.GetValueOrDefault("inventory").VariantType == Variant.Type.Dictionary && world.GetValueOrDefault("inventory").VariantType == Variant.Type.Dictionary) world["inventory"].AsGodotDictionary().Merge(FieldWorld["inventory"].AsGodotDictionary(), true);
-        foreach (string name in new[] { "party", "available_party", "gold", "party_restoration" }) if (FieldWorld.ContainsKey(name)) { var value = FieldWorld[name]; world[name] = value.VariantType == Variant.Type.Array ? value.AsGodotArray().Duplicate(true) : value.VariantType == Variant.Type.Dictionary ? value.AsGodotDictionary().Duplicate(true) : value; }
-        world["vars"].AsGodotDictionary()["2"] = FieldEntry;
-        var initial = program.GetValueOrDefault("source", new GDictionary()).AsGodotDictionary().GetValueOrDefault("initial_progress");
-        if (initial.VariantType != Variant.Type.Nil && initial.AsInt32() != world["vars"].AsGodotDictionary().GetValueOrDefault("0", 0).AsInt32()) { FieldFailed("The installed scene does not match the current story progress."); return; }
-        SceneTickHz = program.GetValueOrDefault("presentation_hz", 60).AsInt32(); if (SceneTickHz is not (30 or 60)) { FieldFailed("Unsupported installed scene clock."); return; }
-        SceneTickAccumulator = 0; FieldInteractions.Clear(); FieldInputEdges.Clear();
-        if (!Mathf.IsEqualApprox(view.Field.PresentationHz, SceneTickHz)) { FieldFailed("Installed event/presentation clocks disagree."); return; }
-        Audio.PresentationHz = SceneTickHz;
-        foreach (var pair in world.GetValueOrDefault("entities", new GDictionary()).AsGodotDictionary())
-        {
-            string actor = pair.Key.AsString(); var entity = pair.Value.AsGodotDictionary(); if (!entity.ContainsKey("position") || !view.Field.Actors.ContainsKey(actor)) continue;
-            var point = view.Field.Actors[actor].Position; entity["position"] = new GDictionary { ["x"] = point.X, ["y"] = point.Y, ["z"] = point.Z };
-        }
-        State = Runtime.InitialState(world); FieldView = view; view.Field.InteractionTargets = program.GetValueOrDefault("interactions", new GDictionary()).AsGodotDictionary().Duplicate(true); view.Field.InteractionRequested += FieldInteractionRequested; Paused = false;
-        var result = Runtime.Dispatch(State, BattleRequest.Count == 0 ? "field.enter" : "battle.enter");
-        if (!result["ok"].AsBool()) { FieldFailed("Cannot enter " + key + ": " + result["error"]); return; }
-        State = result["state"].AsGodotDictionary(); PresentCommands();
+        catch (Exception error) { FieldFailed($"Cannot enter installed native scene {FieldId}: "+error); }
     }
-    public void FieldCommandCompleted(string id, GDictionary facts) => FieldCompletions.Add(new GDictionary { ["id"] = id, ["facts"] = facts });
-    public void FieldInteractionRequested(string actor, bool contact)
-    {
-        string key = actor + (contact ? ".3" : ".2"); if (BackgroundEvents && FieldId >= 0) { FieldInteractions[key] = new GDictionary { ["actor"] = actor, ["contact"] = contact }; return; }
-        if (Paused || Failure != "" || !State.GetValueOrDefault("world", new GDictionary()).AsGodotDictionary().GetValueOrDefault("requests", new GDictionary()).AsGodotDictionary().ContainsKey(key)) return;
-        var world = State["world"].AsGodotDictionary(); var request = world["requests"].AsGodotDictionary()[key].AsGodotDictionary();
-        if (request["requested"].AsInt32() != request["completed"].AsInt32() || !world["entities"].AsGodotDictionary()[actor].AsGodotDictionary()["enabled"].AsBool()) return;
-        var result = Runtime!.Dispatch(State, "field.interact." + key); if (!result["ok"].AsBool()) { FieldFailed(result["error"].AsString()); return; }
-        State = result["state"].AsGodotDictionary(); PresentCommands();
-    }
+
     public override void _Ready()
     {
-        _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); _scenes = GetNode<SceneManager>("/root/SceneManager"); Audio = new AudioDirector(); AddChild(Audio); Audio.CommandCompleted += FieldCommandCompleted;
+        _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); _scenes = GetNode<SceneManager>("/root/SceneManager"); Audio = new AudioDirector(); AddChild(Audio); Shop = new ShopMenu(); AddChild(Shop);
         using var config = new ConfigFile(); if (config.Load(Preferences) == Error.Ok)
         {
             _assets.EnhanceSprites = config.GetValue("xeno", "enhance_sprites", true).AsBool();
             SoundMode = Math.Clamp(config.GetValue("audio", "mode", 0).AsInt32(), 0, 2); Volume = Mathf.Clamp(config.GetValue("audio", "volume", 1f).AsSingle(), 0, 1);
-            var packs = config.GetValue("content", "packs", new GArray()); if (packs.VariantType == Variant.Type.Array) { foreach (var id in packs.AsGodotArray()) if (id.VariantType == Variant.Type.String) _assets.EnabledPacks.Add(id); if (_assets.Failure == "") _assets.ReloadAssets(); }
         }
         AudioServer.AddBusEffect(0, SoundWidth); ApplyAudio();
     }
     public override void _ExitTree()
     {
         Paused = true;
-        if (Runtime?.ClockTask != null)
-        {
-            Runtime.ClockTask.GetAwaiter().GetResult();
-            using var completed = Runtime.AdvanceTicks(new(), background: true);
-        }
+        RetireTitle();
     }
     public void Start()
     {
-        if (State.Count > 0 || _assets.Failure != "") return; SceneTickHz = _assets.EventProgram.GetValueOrDefault("presentation_hz", 60).AsInt32(); SceneTickAccumulator = 0; Audio.PresentationHz = SceneTickHz;
-        Runtime = new WorldEventRuntime(_assets.EventProgram["catalog"].AsGodotArray(), _assets.EventProgram["actions"].AsGodotDictionary());
-        if (Runtime.Errors.Count > 0) { Failure = string.Join("; ", Runtime.Errors); GD.PushError(Failure); return; }
-        State = Runtime.InitialState(_assets.EventProgram["world"].AsGodotDictionary()); var result = Runtime.Dispatch(State, "boot");
-        if (!result["ok"].AsBool()) { Failure = result["error"].AsString(); GD.PushError(Failure); return; }
-        State = result["state"].AsGodotDictionary(); PresentCommands();
+        if (Title != null || Campaign!=null || _assets.Failure != "") return;
+        try
+        {
+            using var program = System.Text.Json.JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets["title_events"]));
+            Title = new(program.RootElement, this, _titleExtraAmvNext);
+            SceneTickHz = Title.Hz; SceneTickAccumulator = 0; Audio.PresentationHz = SceneTickHz;
+            bool returning = _startupAction == "title.return"; _startupAction = "boot";
+            Title.Start(returning); ApplyTitleHandoff();
+        }
+        catch (Exception error) { FieldFailed("Cannot load the typed title sequence: " + error.Message); }
     }
     public override void _PhysicsProcess(double delta)
     {
-        if (Paused || Failure != "" || State.Count == 0) return; SceneTickAccumulator += delta * SceneTickHz; var runtime = Runtime!; var metrics = runtime.Diagnostics; GDictionary result; long fieldStarted, eventsStarted; bool completedWorker = runtime.ClockTask != null;
-        if (runtime.ClockTask != null)
+        if (Paused || Failure != "" || GetTree().Paused) return;
+        if (Title != null && FieldId < 0)
         {
-            result = runtime.AdvanceTicks(new(), background: true); if (result.GetValueOrDefault("pending", false).AsBool()) { result.Dispose(); return; }
-            fieldStarted = EventFrameTimings.GetValueOrDefault("field", 0).AsInt64(); eventsStarted = EventFrameTimings.GetValueOrDefault("events", 0).AsInt64();
-        }
-        else
-        {
-            if (SceneTickAccumulator < 1 - .000001) return; SceneTickAccumulator -= 1; fieldStarted = metrics.Count > 0 ? (long)Time.GetTicksUsec() : 0; var operations = new GArray();
-            if (IsInstanceValid(FieldView))
+            SceneTickAccumulator += delta * SceneTickHz;
+            while (SceneTickAccumulator >= 1 - .000001 && Title != null && FieldId < 0 && !Paused && !GetTree().Paused)
             {
-                Audio.AdvancePresentation(); if (PresentationPrepared) PresentationPrepared = false; else FieldView!.Field.AdvancePresentation(); FieldView!.Visible = true;
-                var completed = FieldCompletions.Duplicate(true); FieldCompletions.Clear(); foreach (var value in completed) { var completion = value.AsGodotDictionary(); operations.Add(new GDictionary { ["complete"] = completion["id"], ["facts"] = completion["facts"], ["additional_presented"] = completion.GetValueOrDefault("additional_presented", new GArray()) }); }
-                var positions = new GDictionary(); foreach (var actor in State["world"].AsGodotDictionary()["entities"].AsGodotDictionary().Keys)
-                {
-                    if (!FieldView.Field.Actors.TryGetValue(actor.AsString(), out var node)) { FieldFailed("Missing field actor " + actor); return; }
-                    var point = node.Position; positions[actor] = new GDictionary { ["x"] = point.X, ["y"] = point.Y, ["z"] = point.Z };
-                }
-                operations.Add(new GDictionary { ["action"] = BattleRequest.Count == 0 ? "field.tick" : "battle.tick", ["facts"] = new GDictionary { ["positions"] = positions } });
+                SceneTickAccumulator -= 1;
+                Title.SetInput((Input.IsActionPressed(AcceptAction) ? 0x20 : 0) | (Input.IsActionPressed(CancelAction) ? 0x40 : 0) | (Input.IsActionPressed(UpAction) ? 0x1000 : 0) | (Input.IsActionPressed(RightAction) ? 0x2000 : 0) | (Input.IsActionPressed(DownAction) ? 0x4000 : 0) | (Input.IsActionPressed(LeftAction) ? 0x8000 : 0));
+                Title.AdvanceTick(); ApplyTitleHandoff();
             }
-            var world = State["world"].AsGodotDictionary(); int previous = world["input"].AsGodotDictionary()["buttons"].AsInt32();
-            foreach (int edge in FieldInputEdges) { if (edge != previous) operations.Add(new GDictionary { ["action"] = "input.buttons", ["facts"] = new GDictionary { ["buttons"] = edge } }); previous = edge; }
-            FieldInputEdges.Clear();
-            int buttons = Input.IsActionPressed("ui_accept") ? 0x20 : 0; if (previous != buttons) operations.Add(new GDictionary { ["action"] = "input.buttons", ["facts"] = new GDictionary { ["buttons"] = buttons } });
-            foreach (var pair in FieldInteractions)
-            {
-                var interaction = pair.Value.AsGodotDictionary(); var request = world.GetValueOrDefault("requests", new GDictionary()).AsGodotDictionary().GetValueOrDefault(pair.Key, new GDictionary()).AsGodotDictionary();
-                if (request.Count > 0 && request["requested"].AsInt32() == request["completed"].AsInt32() && world["entities"].AsGodotDictionary().GetValueOrDefault(interaction["actor"], new GDictionary()).AsGodotDictionary().GetValueOrDefault("enabled", false).AsBool()) operations.Add(new GDictionary { ["action"] = "field.interact." + pair.Key.AsString() });
-            }
-            FieldInteractions.Clear(); eventsStarted = metrics.Count > 0 ? (long)Time.GetTicksUsec() : 0; EventFrameTimings = new() { ["field"] = fieldStarted, ["events"] = eventsStarted }; result = runtime.AdvanceTicks(State, before: operations, background: BackgroundEvents && FieldId >= 0); if (result.GetValueOrDefault("pending", false).AsBool()) { result.Dispose(); return; }
+            return;
         }
-        if (!result["ok"].AsBool()) { FieldFailed(result["error"].AsString()); result.Dispose(); return; }
-        var previousState = State; State = result["state"].AsGodotDictionary(); previousState.Dispose(); result.Dispose();
-        if (IsInstanceValid(FieldView)) foreach (var pair in State["world"].AsGodotDictionary()["entities"].AsGodotDictionary()) FieldView!.Field.Actors[pair.Key.AsString()].SetMeta("event_enabled", pair.Value.AsGodotDictionary()["enabled"].AsBool());
-        long presentationStarted = metrics.Count > 0 ? (long)Time.GetTicksUsec() : 0; FramePresentation = true; PresentCommands(); FramePresentation = false;
-        if (metrics.Count > 0)
+        if (!IsInstanceValid(FieldView) || FieldView!.ScriptEvents==null) return;
+        try
         {
-            metrics["adapter_samples"] = metrics.GetValueOrDefault("adapter_samples", 0).AsInt64() + 1; metrics["adapter_field_usec"] = metrics.GetValueOrDefault("adapter_field_usec", 0).AsInt64() + eventsStarted - fieldStarted;
-            metrics["adapter_event_usec"] = metrics.GetValueOrDefault("adapter_event_usec", 0).AsInt64() + (BackgroundEvents && FieldId >= 0 ? runtime.ClockJobUsec : presentationStarted - eventsStarted); metrics["adapter_present_usec"] = metrics.GetValueOrDefault("adapter_present_usec", 0).AsInt64() + (long)Time.GetTicksUsec() - presentationStarted;
+            SceneTickAccumulator+=delta*SceneTickHz;
+            while (SceneTickAccumulator>=1-.000001 && !Paused && !GetTree().Paused && IsInstanceValid(FieldView) && FieldView!.ScriptEvents!=null)
+            {
+                SceneTickAccumulator-=1;
+                int buttons=(Input.IsActionPressed(AcceptAction)?0x20:0)|(Input.IsActionPressed(CancelAction)?0x40:0)|(Input.IsActionPressed(JumpAction)?0x80:0)|(Input.IsActionPressed(MediumAction)?0x10:0)|(Input.IsActionPressed(UpAction)?0x1000:0)|(Input.IsActionPressed(RightAction)?0x2000:0)|(Input.IsActionPressed(DownAction)?0x4000:0)|(Input.IsActionPressed(LeftAction)?0x8000:0);
+                FieldView.SetSourceInput(buttons); Audio.AdvancePresentation(); FieldView.AdvanceSourceTick();
+                ApplyCampaignHandoff();
+            }
         }
-        if (GetTree().CurrentScene is TitleScreen title) title.SetMenuVisible(MenuCommand().Count > 0);
-        // A completed worker may land exactly on the next source deadline.
-        // Start that due tick now, rather than adding another display interval.
-        // The nested call starts one worker and returns pending immediately.
-        if (completedWorker && BackgroundEvents && FieldId >= 0 && Runtime!.ClockTask == null && !Paused && Failure == "" && SceneTickAccumulator >= 1 - .000001) _PhysicsProcess(0);
+        catch (Exception error) { FieldFailed("Native scene tick failed: "+error); }
     }
+
     public override void _Input(InputEvent @event)
     {
-        if (Failure != "" || !@event.IsAction("ui_accept") || State.Count == 0) return;
-        if (BackgroundEvents && FieldId >= 0) { FieldInputEdges.Add(@event.IsPressed() ? 0x20 : 0); return; }
-        var result = Runtime!.Dispatch(State, "input.buttons", new() { ["buttons"] = @event.IsPressed() ? 0x20 : 0 });
-        if (!result["ok"].AsBool()) { Failure = result["error"].AsString(); GD.PushError(Failure); return; }
-        State = result["state"].AsGodotDictionary();
-        if (FieldId < 0 && !Paused && ActiveMovie.Count == 0 && @event.IsPressed() && MenuCommand().Count == 0) { TitleConfirmConsumed = true; GetViewport().SetInputAsHandled(); }
-        else if (TitleConfirmConsumed) { GetViewport().SetInputAsHandled(); if (!@event.IsPressed()) TitleConfirmConsumed = false; }
-    }
-    public GDictionary MenuCommand() { foreach (var value in State.GetValueOrDefault("outbox", new GArray()).AsGodotArray()) { var command = value.AsGodotDictionary(); if (command["type"].AsString() == "menu.open") return command; } return new(); }
-    public void MenuActivity() { var command = MenuCommand(); if (command.Count == 0) return; var result = Runtime!.DeferCommand(State, command["id"].AsString(), 601); if (result["ok"].AsBool()) State = result["state"].AsGodotDictionary(); }
-    public void MenuSelected(int resultCode)
-    {
-        var command = MenuCommand(); if (command.Count == 0) return; var result = Runtime!.CompleteCommand(State, command["id"].AsString(), new() { ["menu_result"] = resultCode });
-        if (!result["ok"].AsBool()) { Failure = result["error"].AsString(); GD.PushError(Failure); return; }
-        State = result["state"].AsGodotDictionary(); PresentCommands();
-    }
-    public void MovieFinished()
-    {
-        if (ActiveMovie.Count == 0) return; string id = ActiveMovie["id"].AsString(); ActiveMovie = new(); var result = Runtime!.CompleteCommand(State, id);
-        if (!result["ok"].AsBool()) { Failure = result["error"].AsString(); GD.PushError(Failure); return; }
-        State = result["state"].AsGodotDictionary(); bool restore = true;
-        foreach (var value in State["outbox"].AsGodotArray()) if (value.AsGodotDictionary()["type"].AsString() is "game.handoff" or "title.show" or "movie.play") { restore = false; break; }
-        PresentCommands(); if (restore) _ = _scenes.ChangeScene("res://scenes/title/title.tscn", 0);
-    }
-    public void PresentCommands()
-    {
-        var acknowledged = new GArray(); var handoffs = new List<string>(); var requestedBattle = new GDictionary();
-        foreach (var value in State["outbox"].AsGodotArray().Duplicate(true))
+        if (IsInstanceValid(Shop) && Shop.IsOpen) return;
+        if (Title != null && FieldId < 0)
         {
-            var command = value.AsGodotDictionary(); string id = command["id"].AsString(), type = command["type"].AsString(); if (Presented.ContainsKey(id) || type == "wait") continue; Presented[id] = true; var args = command["args"].AsGodotDictionary(); bool blocking = command["await"].AsBool();
-            switch (type)
-            {
-                case "music.play":
-                case "music.stop":
-                case "music.fade":
-                case "sound.play":
-                case "sound.stop":
-                case "sound.volume":
-                case "sound.wait":
-                    {
-                        var native = command.Duplicate(true); if (type is "music.play" or "sound.play")
-                        {
-                            string family = type == "music.play" ? "music" : "sound"; var asset = args["asset"]; string identifier = asset.VariantType is Variant.Type.Int or Variant.Type.Float ? asset.AsInt32().ToString() : asset.AsString();
-                            if (family == "music" && identifier == "255" || family == "sound" && identifier == "0") native["type"] = family + ".stop";
-                            else { var stream = _assets.AudioAsset(family, identifier); if (stream == null) { FieldFailed("Missing installed audio " + family + "/" + identifier); return; } var parameters = native["args"].AsGodotDictionary(); parameters["stream"] = stream; parameters["loop"] = stream.Loop; parameters["key"] = family + "/" + identifier; }
-                        }
-                        var error = Audio.PresentCommand(native); if (error != Error.Ok) { FieldFailed("Audio command " + type + ": " + error); return; }
-                        break;
-                    }
-                case "movie.play": ActiveMovie = command; _ = _scenes.ChangeScene("res://scenes/movie/boot.tscn", 0); break;
-                case "title.show": _ = _scenes.ChangeScene("res://scenes/title/title.tscn", 0); break;
-                case "menu.open": if (GetTree().CurrentScene is TitleScreen title) title.SetMenuVisible(true); break;
-                case "screen.fade":
-                    if (IsInstanceValid(FieldView)) { var error = FieldView!.PresentCommand(command); if (error != Error.Ok) { FieldFailed("Field fade: " + error); return; } }
-                    else if (GetTree().CurrentScene is TitleScreen screen) screen.FadeScreen(args["direction"].AsString(), args["ticks"].AsInt32()); break;
-                case "game.handoff": EmitSignal(SignalName.NewGameRequested); NextField = new() { ["field"] = 4, ["entry"] = 0, ["new_game"] = true }; break;
-                case "field.change": case "field.exit": NextField = args.Duplicate(true); if (blocking) handoffs.Add(id); break;
-                case "worldmap.enter": NextField = new() { ["field"] = args["return_field"].AsInt32() & 0x3fff, ["entry"] = args["position"].AsInt32() }; if (blocking) handoffs.Add(id); break;
-                case "battle.play": requestedBattle = args.Duplicate(true); break;
-                case "battle.script_return": if (BattleRequest.Count == 0) { FieldFailed("Battle return has no owning field handoff."); return; } NextField = new() { ["field"] = BattleRequest["return_field"], ["entry"] = BattleRequest["entry"] }; if (blocking) handoffs.Add(id); break;
-                case "music.ready": FieldCommandCompleted(id, new()); break;
-                default:
-                    if (!IsInstanceValid(FieldView)) { FieldFailed("Unimplemented presentation command: " + type); return; }
-                    var result = FieldView!.PresentCommand(command); if (result != Error.Ok) { FieldFailed($"Field {FieldId} command {type} {args}: {result}"); return; }
-                    break;
-            }
-            if (!blocking) acknowledged.Add(id);
+            if (@event.IsEcho() || !@event.IsAction(AcceptAction)) return;
+            bool consume = !Title.MenuVisible && Title.Movie == null;
+            Title.SetInput(@event.IsPressed() ? 0x20 : 0); ApplyTitleHandoff();
+            if (consume && @event.IsPressed()) TitleConfirmConsumed = true;
+            if (TitleConfirmConsumed) { GetViewport().SetInputAsHandled(); if (!@event.IsPressed()) TitleConfirmConsumed = false; }
+            return;
         }
-        if (acknowledged.Count > 0)
-        {
-            var additional = acknowledged.Slice(1);
-            if (FramePresentation && IsInstanceValid(FieldView) && ActiveMovie.Count == 0 && NextField.Count == 0 && requestedBattle.Count == 0 && handoffs.Count == 0) FieldCompletions.Add(new GDictionary { ["id"] = acknowledged[0], ["facts"] = new GDictionary(), ["additional_presented"] = additional });
-            else { var result = Runtime!.CompleteCommand(State, acknowledged[0].AsString(), new(), additional); if (!result["ok"].AsBool()) { FieldFailed(result["error"].AsString()); return; } State = result["state"].AsGodotDictionary(); }
-        }
-        foreach (string id in handoffs) { var result = Runtime!.CompleteCommand(State, id); if (!result["ok"].AsBool()) { FieldFailed(result["error"].AsString()); return; } State = result["state"].AsGodotDictionary(); }
-        if (requestedBattle.Count > 0) { StartBattle(requestedBattle); return; }
-        if (NextField.Count > 0) { var destination = NextField.Duplicate(true); NextField.Clear(); if (destination.GetValueOrDefault("new_game", false).AsBool()) State.Clear(); ChangeField(destination["field"].AsInt32(), destination.GetValueOrDefault("entry", 0).AsInt32()); return; }
-        var pending = new GDictionary(); foreach (var value in State["outbox"].AsGodotArray()) { string id = value.AsGodotDictionary()["id"].AsString(); if (Presented.ContainsKey(id)) pending[id] = true; }
-        Presented = pending;
+        if (Failure!="" || Paused || !IsInstanceValid(FieldView) || FieldView!.ScriptState is not { } state || @event.IsEcho()) return;
+        int button=@event.IsAction(AcceptAction)?0x20:@event.IsAction(CancelAction)?0x40:@event.IsAction(JumpAction)?0x80:@event.IsAction(MediumAction)?0x10:@event.IsAction(UpAction)?0x1000:@event.IsAction(RightAction)?0x2000:@event.IsAction(DownAction)?0x4000:@event.IsAction(LeftAction)?0x8000:0;
+        if (button!=0) FieldView.SetSourceInput(@event.IsPressed()?state.Input.Buttons|button:state.Input.Buttons&~button);
     }
+
+    public bool MenuVisible => Title?.MenuVisible == true;
+    public void MenuActivity() => Title?.MenuActivity();
+    public void MenuSelected(int resultCode) { Title?.MenuSelected(resultCode); ApplyTitleHandoff(); }
     public void ApplyAudio() { SoundWidth.PanPullout = new[] { 1f, 1.5f, 0f }[SoundMode]; AudioServer.SetBusVolumeDb(0, Mathf.LinearToDb(Math.Max(Volume, .0001f))); AudioServer.SetBusMute(0, Volume == 0); }
     public void SavePreferences()
     {
-        GetNode<DisplaySettings>("/root/DisplaySettings").SavePreferences(); using var config = new ConfigFile(); config.Load(Preferences); config.SetValue("audio", "mode", SoundMode); config.SetValue("audio", "volume", Volume); config.SetValue("content", "packs", _assets.EnabledPacks); config.SetValue("xeno", "enhance_sprites", _assets.EnhanceSprites); var result = config.Save(Preferences); if (result != Error.Ok) GD.PushWarning("Could not save settings: " + result);
+        GetNode<DisplaySettings>("/root/DisplaySettings").SavePreferences(); using var config = new ConfigFile(); config.Load(Preferences); config.SetValue("audio", "mode", SoundMode); config.SetValue("audio", "volume", Volume); config.SetValue("content", "packs", _assets.EnabledPacks.ToArray()); config.SetValue("xeno", "enhance_sprites", _assets.EnhanceSprites); var result = config.Save(Preferences); if (result != Error.Ok) GD.PushWarning("Could not save settings: " + result);
     }
 }

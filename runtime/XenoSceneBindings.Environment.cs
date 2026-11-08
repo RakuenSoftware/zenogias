@@ -1,0 +1,133 @@
+using System;
+using System.Text.Json;
+using Godot;
+using Wol.Engine.Flow;
+using Wol.Engine.World;
+
+namespace Xeno;
+
+public sealed partial class XenoSceneBindings
+{
+    private Func<XenoWorld,XenoPresentation> BindBackground(JsonElement command)
+    {
+        string type=command.GetProperty("type").GetString()!; var args=command.GetProperty("args"); var scene=_scene;
+        bool bound=command.TryGetProperty("args_from",out var operands);
+        if (command.TryGetProperty("await",out var wait) && wait.GetBoolean()) throw new ArgumentException("Background configuration does not own an asynchronous wait.");
+        if (type=="compass.visible")
+        {
+            bool enabled=args.GetProperty("enabled").GetBoolean();
+            foreach (var property in args.EnumerateObject()) if (property.Name!="enabled") throw new ArgumentException("Unbound compass argument.");
+            if (bound && operands.EnumerateObject().MoveNext()) throw new ArgumentException("A compass setting needs a literal visibility value.");
+            var configured=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>
+            {
+                if (scene.Compass==null) return enabled?Error.Unconfigured:Error.Ok;
+                scene.Compass.Visible=enabled; return Error.Ok;
+            }); return _=>configured;
+        }
+        XenoPresentationAction apply;
+        if (type=="background.texture")
+        {
+            if (bound && operands.EnumerateObject().MoveNext()) throw new ArgumentException("Panorama resources bind at installation.");
+            foreach (var property in args.EnumerateObject()) if (property.Name is not ("asset" or "origin" or "size" or "palette" or "depth" or "turns")) throw new ArgumentException("Unbound panorama resource argument.");
+            string resource=args.GetProperty("asset").GetString()!; BackgroundLayer? selected=null;
+            foreach (var layer in scene.BackgroundLayers) if (layer.Resource==resource) selected=layer;
+            if (selected==null || selected.Mode!=BackgroundMode.Panorama || selected.View==null) throw new ArgumentException("Missing installed panorama: "+resource);
+            float turns=args.GetProperty("turns").GetSingle();
+            if (!float.IsFinite(turns)) throw new ArgumentException("Invalid panorama turn count.");
+            apply=(XenoWorld _,in PresentationReceipt __)=>scene.SetBackgroundPanorama(selected,turns);
+        }
+        else if (type=="background.anchor")
+        {
+            foreach (var property in args.EnumerateObject()) if (property.Name is not ("distance" or "height" or "distance_scale" or "height_scale")) throw new ArgumentException("Unbound background anchor argument.");
+            Func<XenoWorld,double>? distance=args.TryGetProperty("distance",out var value)?NumberLiteral(value):null,height=args.TryGetProperty("height",out value)?NumberLiteral(value):null;
+            double distanceScale=args.TryGetProperty("distance_scale",out value)?value.GetDouble():1,heightScale=args.TryGetProperty("height_scale",out value)?value.GetDouble():1;
+            if (!double.IsFinite(distanceScale) || !double.IsFinite(heightScale)) throw new ArgumentException("Invalid background coordinate scale.");
+            if (bound) foreach (var property in operands.EnumerateObject())
+                if (property.Name=="distance") distance=NumberPath(property.Value); else if (property.Name=="height") height=NumberPath(property.Value); else throw new ArgumentException("Unbound background anchor operand.");
+            if (distance==null || height==null) throw new ArgumentException("Background geometry needs a distance and height.");
+            apply=(XenoWorld world,in PresentationReceipt _)=>scene.SetBackgroundAnchor((float)(distance(world)*distanceScale),(float)(height(world)*heightScale));
+        }
+        else if (type=="background.colors")
+        {
+            BackgroundLayer? gradient=null;
+            foreach (var layer in scene.BackgroundLayers) if (layer.Resource=="field.gradient") gradient=layer;
+            if (gradient==null || gradient.Mode!=BackgroundMode.Gradient || gradient.View==null) throw new ArgumentException("Missing installed field gradient.");
+            var channels=new Func<XenoWorld,long>[9]; int channel=0;
+            foreach (string name in new[]{"top_red","top_green","top_blue","middle_red","middle_green","middle_blue","bottom_red","bottom_green","bottom_blue"})
+            {
+                if (args.TryGetProperty(name,out var value)) channels[channel]=IntegerLiteral(value);
+                else if (bound && operands.TryGetProperty(name,out var path)) channels[channel]=IntegerPath(path);
+                else throw new ArgumentException("A background color channel is missing: "+name);
+                channel++;
+            }
+            foreach (var property in args.EnumerateObject()) if (Array.IndexOf(new[]{"top_red","top_green","top_blue","middle_red","middle_green","middle_blue","bottom_red","bottom_green","bottom_blue"},property.Name)<0) throw new ArgumentException("Unbound background color argument.");
+            if (bound) foreach (var property in operands.EnumerateObject()) if (Array.IndexOf(new[]{"top_red","top_green","top_blue","middle_red","middle_green","middle_blue","bottom_red","bottom_green","bottom_blue"},property.Name)<0) throw new ArgumentException("Unbound background color operand.");
+            apply=(XenoWorld world,in PresentationReceipt _)=>scene.SetBackgroundColors(gradient,new((channels[0](world)&255)/255f,(channels[1](world)&255)/255f,(channels[2](world)&255)/255f),new((channels[3](world)&255)/255f,(channels[4](world)&255)/255f,(channels[5](world)&255)/255f),new((channels[6](world)&255)/255f,(channels[7](world)&255)/255f,(channels[8](world)&255)/255f));
+        }
+        else throw new ArgumentException("Unbound background instruction: "+type);
+        var prepared=new XenoPresentation(apply); return _=>prepared;
+    }
+
+    private Func<XenoWorld, XenoPresentation> BindEnvironment(JsonElement command)
+    {
+        string type = command.GetProperty("type").GetString()!; var args = command.GetProperty("args"); var scene = _scene;
+        if (command.TryGetProperty("await", out var awaited) && awaited.GetBoolean()) throw new ArgumentException("Environment configuration does not own an asynchronous completion.");
+        foreach (var property in args.EnumerateObject())
+        {
+            bool valid = type switch { "presentation.pause" => property.Name is "domain" or "ticks", "camera.shake" => property.Name is "amplitude" or "ticks" or "pattern" or "space" or "period",
+                "environment.ambient" => property.Name is "color" or "color_space", "environment.fog" => property.Name is "color" or "near" or "far", "lighting.directional" => property.Name is "id" or "color" or "color_space" or "direction", _ => false };
+            if (!valid) throw new ArgumentException("Unbound " + type + " argument: " + property.Name);
+        }
+        bool bound = command.TryGetProperty("args_from", out var operands);
+        if (bound) foreach (var property in operands.EnumerateObject())
+            if (!(type switch { "presentation.pause" => property.Name == "ticks", "camera.shake" => property.Name is "ticks" or "period", "environment.fog" => property.Name is "near" or "far", _ => false })) throw new ArgumentException("Unbound " + type + " operand: " + property.Name);
+        if (type is "environment.ambient" or "environment.fog") scene.PrepareEnvironment();
+        XenoPresentationAction apply;
+        if (type is "presentation.pause" or "camera.shake")
+        {
+            Func<XenoWorld, long> ticks = args.TryGetProperty("ticks", out var value) ? IntegerLiteral(value) : static _ => 1;
+            if (bound && operands.TryGetProperty("ticks", out var path)) ticks = IntegerPath(path);
+            if (type == "presentation.pause")
+            {
+                if (args.GetProperty("domain").GetString() != "actors") throw new ArgumentException("Unknown presentation clock domain.");
+                apply = (XenoWorld world, in PresentationReceipt _) => scene.PauseActorClock(checked((int)ticks(world)));
+            }
+            else
+            {
+                var source = args.GetProperty("amplitude"); if (source.GetArrayLength() != 3) throw new ArgumentException("Invalid camera shake amplitude.");
+                var amplitude = new Vector3(source[0].GetSingle(), source[1].GetSingle(), source[2].GetSingle());
+                var pattern = args.TryGetProperty("pattern", out value) ? value.GetString() switch { "random" => CameraShakePattern.Random, "alternate" => CameraShakePattern.Alternate, _ => throw new ArgumentException("Invalid camera shake pattern.") } : CameraShakePattern.Random;
+                var space = args.TryGetProperty("space", out value) ? value.GetString() switch { "world" => CameraShakeSpace.World, "view" => CameraShakeSpace.View, _ => throw new ArgumentException("Invalid camera shake space.") } : CameraShakeSpace.World;
+                Func<XenoWorld, long> period = args.TryGetProperty("period", out value) ? IntegerLiteral(value) : static _ => 2;
+                if (bound && operands.TryGetProperty("period", out path)) period = IntegerPath(path);
+                apply = (XenoWorld world, in PresentationReceipt _) => scene.ShakeCamera(amplitude, checked((int)ticks(world)), pattern, checked((int)period(world)), space);
+            }
+        }
+        else
+        {
+            Color? color = null;
+            if (args.TryGetProperty("color", out var source)) { if (source.GetArrayLength() != 3) throw new ArgumentException("Invalid environment color."); color = new(source[0].GetSingle(), source[1].GetSingle(), source[2].GetSingle()); }
+            bool linear = args.TryGetProperty("color_space", out var space) && space.GetString() switch { "linear" => true, "srgb" or "" => false, _ => throw new ArgumentException("Unknown light color space.") };
+            if (type == "lighting.directional")
+            {
+                string id = args.GetProperty("id").GetString()!; scene.PrepareDirectionalLight(id); Vector3? direction = null;
+                if (args.TryGetProperty("direction", out source)) { if (source.GetArrayLength() != 3) throw new ArgumentException("Invalid directional light vector."); direction = new(source[0].GetSingle(), source[1].GetSingle(), source[2].GetSingle()); }
+                apply = (XenoWorld _, in PresentationReceipt _) => scene.SetDirectionalLight(id, color, direction, linear);
+            }
+            else
+            {
+                if (color == null) throw new ArgumentException("An environment command needs a color."); var tint = color.Value;
+                if (type == "environment.ambient") apply = (XenoWorld _, in PresentationReceipt _) => scene.SetAmbientLight(tint, linear);
+                else
+                {
+                    Func<XenoWorld, double>? near = args.TryGetProperty("near", out var value) ? NumberLiteral(value) : null, far = args.TryGetProperty("far", out value) ? NumberLiteral(value) : null;
+                    if (bound && operands.TryGetProperty("near", out var path)) near = NumberPath(path);
+                    if (bound && operands.TryGetProperty("far", out path)) far = NumberPath(path);
+                    if (near == null || far == null) throw new ArgumentException("Depth fog needs bound near and far distances.");
+                    apply = (XenoWorld world, in PresentationReceipt _) => scene.SetDepthFog(tint, (float)near(world), (float)far(world));
+                }
+            }
+        }
+        var prepared = new XenoPresentation(apply); return _ => prepared;
+    }
+}

@@ -2,7 +2,9 @@
 import struct
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
+from types import SimpleNamespace
+import numpy as np
 from asset_pipeline.character_assets import CharacterAssetImporter
 
 
@@ -10,7 +12,7 @@ class CharacterAssetsTests(unittest.TestCase):
     def test_frame_subgroup_translation_preserves_palette_and_anchor(self):
         data=bytearray(256)
         struct.pack_into('<H',data,2,16)
-        data[16]=1
+        data[16]=1;data[17]=37;data[19]=53
         struct.pack_into('<H',data,22,32)
         data[26:32]=bytes([0xe4,3,254,0,0,0])
         data[128:133]=bytes([2,1,0,0,0x21])
@@ -21,6 +23,8 @@ class CharacterAssetsTests(unittest.TestCase):
         image,metadata=importer.frame(1)
         self.assertEqual([image.getpixel((x,0)) for x in range(2)],[(255,0,0,255),(0,255,0,255)])
         self.assertEqual(metadata['offset'],[4,1.5])
+        self.assertEqual(metadata['source_extent'],37)
+        self.assertEqual(metadata['source_height'],53)
         variant=bytearray(data)
         struct.pack_into('<2H',variant,200,1,1)
         variant.extend(bytes(32))
@@ -36,6 +40,45 @@ class CharacterAssetsTests(unittest.TestCase):
         struct.pack_into('<3H',data,8,0,10,4)
         importer.data,importer.anim,importer.images,importer.frame_count=bytes(data),0,{},10
         return importer
+
+    def test_modeled_children_become_native_tracks_and_zero_time_spawn_cues(self):
+        importer=self.importer(bytes.fromhex('96 e0 0a00 81'))
+        data=bytearray(importer.data);data.extend(bytes(128-len(data)))
+        struct.pack_into('<4H',data,32,0x200,6,4,0)
+        data[40:54]=bytes.fromhex('8d f5 3a0000 94 a300 a601 e7 1400 34')
+        data[54]=0x8e
+        original_words=np.zeros((512,1024),dtype=np.uint16)
+        context=SimpleNamespace(texture_words=original_words,textures={},model=Mock(return_value=dict(blocks=[dict(groups=[{}])])))
+        importer.model_context=context;importer.data=bytes(data);importer.origin=(0,0)
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            document=importer.export(folder,[0])
+        self.assertIs(context.texture_words,original_words)
+        child=document['model_effects']['children']['0020'];track=child['track']
+        self.assertEqual(track['positions'][:3],[[0,0,0],[0,0,0],[0,-1/256,0]])
+        self.assertEqual(track['scales'],[4136/4096]*6)
+        self.assertTrue(track['hide_on_end']);self.assertEqual(track['loop_from'],-1)
+        self.assertTrue(child['inherit_heading']);self.assertEqual(child['model'],0)
+        self.assertIn('idle.0',document['instant_animations']);self.assertEqual(document['completion']['idle.0'],'hold')
+        self.assertEqual([v['command']['type'] for v in document['events']['idle.0']],['actor.clear_owned','actor.visible','actor.transform_track','actor.protect'])
+        self.assertTrue(document['model_effects']['models'][0]['blocks'][0]['groups'][0]['unshaded'])
+
+    def test_drawing_scale_is_absolute_and_retained_on_both_frame_encodings(self):
+        importer=self.importer(bytes.fromhex('b5 20 be 03 00 30 b5 10 30 8e'))
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            document=importer.export(folder,[0])
+        self.assertEqual([sample['scale'] for sample in document['animations']['idle.0']],[2,2,1])
+        self.assertEqual([sample['frame'] for sample in document['animations']['idle.0']],[3,3,3])
+        for value in (0,128,255):
+            importer=self.importer(bytes([0xb5,value,0x03,0x8e]))
+            with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'),self.assertRaisesRegex(ValueError,'Nonpositive sprite drawing scale'):
+                importer.export(folder,[0])
+
+    def test_profile_axis_is_explicit_asset_metadata(self):
+        importer=self.importer(bytes.fromhex('03 8e'));importer.view_axis='x';importer.mirror_positive=True
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            document=importer.export(folder,[0])
+        self.assertEqual(document['view_axis'],'x');self.assertTrue(document['mirror_positive'])
+        with self.assertRaisesRegex(ValueError,'view axis'):CharacterAssetImporter(b'',view_axis='y')
 
     def test_packed_frame_wait_and_both_flips_survive_native_conversion(self):
         importer=self.importer(bytes.fromhex('be 03 4e 30 8e'))
@@ -73,6 +116,19 @@ class CharacterAssetsTests(unittest.TestCase):
         importer=self.importer(bytes.fromhex('85'))
         with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
             with self.assertRaisesRegex(ValueError,'underflow'):importer.export(folder,[0])
+
+    def test_party_death_voice_cue_retains_its_original_drawing_tick(self):
+        importer=self.importer(bytes.fromhex('03 c356 00 81'))
+        data=bytearray(importer.data);data.extend(bytes(46-len(data)));struct.pack_into('<H',data,44,8);importer.data=bytes(data)
+        importer.battle_voice_character=0
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            for enabled in (False,True):
+                importer.battle_attack_voice_enabled=enabled
+                definition=importer.export(folder,[21])
+                for view in range(5):
+                    self.assertEqual(definition['events'][f'animation.21.{view}'],[dict(tick=4,type='marker',name='battle.voice.82')])
+                    self.assertEqual(definition['completion'][f'animation.21.{view}'],'hold')
+                    self.assertEqual(sum(sample['ticks'] for sample in definition['animations'][f'animation.21.{view}']),5)
 
     def test_attack_voice_callback_requires_explicit_disabled_bank(self):
         importer=self.importer(bytes.fromhex('00 c3 56 8e'))

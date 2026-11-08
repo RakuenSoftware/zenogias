@@ -1,0 +1,106 @@
+using Godot;
+using System;
+using System.Text.Json;
+using Wol.Engine.Flow;
+using Wol.Engine.World;
+
+namespace Xeno;
+
+public sealed partial class XenoSceneBindings
+{
+    /// <summary>Resolve all motion operands at installation; dispatch changes the native integrator directly.</summary>
+    private Func<XenoWorld, XenoPresentation> BindActorMotion(JsonElement command)
+    {
+        string type = command.GetProperty("type").GetString()!;
+        var args = command.GetProperty("args"); string actor = args.GetProperty("actor").GetString()!; var scene = _scene;
+        bool bound = command.TryGetProperty("args_from", out var operands);
+        if (type == "actor.motion_reset")
+        {
+            foreach (var property in args.EnumerateObject()) if (property.Name != "actor") throw new ArgumentException("Unbound motion reset argument: " + property.Name);
+            if (bound && operands.EnumerateObject().MoveNext()) throw new ArgumentException("Motion reset has no dynamic arguments.");
+            var reset = new XenoPresentation((XenoWorld _, in PresentationReceipt _) => scene.ResetActorMotion(actor)); return _ => reset;
+        }
+        foreach (var property in args.EnumerateObject())
+            if (property.Name is not ("actor" or "velocity" or "acceleration" or "angular_velocity" or "angular_acceleration" or
+                "velocity_x" or "velocity_y" or "velocity_z" or "acceleration_x" or "acceleration_y" or "acceleration_z" or
+                "angular_velocity_x" or "angular_velocity_y" or "angular_velocity_z" or "angular_acceleration_x" or "angular_acceleration_y" or "angular_acceleration_z" or
+                "velocity_from_actor" or "velocity_rotation" or "local" or "integration" or "heading_offset" or "destination" or "destination_from_actor" or
+                "destination_y" or "destination_offset" or "mirror_destination_x" or "capture_destination" or "ticks" or "ballistic" or "position_quantum" or "ground_destination" or "initial_vertical_step"))
+                throw new ArgumentException("Unbound actor motion argument: " + property.Name);
+        if (bound) foreach (var property in operands.EnumerateObject())
+            if (property.Name is not ("velocity" or "acceleration" or "angular_velocity" or "angular_acceleration" or
+                "velocity_x" or "velocity_y" or "velocity_z" or "acceleration_x" or "acceleration_y" or "acceleration_z" or
+                "angular_velocity_x" or "angular_velocity_y" or "angular_velocity_z" or "angular_acceleration_x" or "angular_acceleration_y" or "angular_acceleration_z" or
+                "velocity_rotation" or "velocity_from_actor" or "destination_from_actor" or "heading_offset" or "destination" or "destination_y" or "destination_offset" or "ticks" or "position_quantum"))
+                throw new ArgumentException("Unbound actor motion operand: " + property.Name);
+        var vectors = new Func<XenoWorld, MotionComponents>[7]; int vectorSlot = 0;
+        foreach (string name in new[] { "velocity", "acceleration", "angular_velocity", "angular_acceleration", "velocity_rotation", "destination", "destination_offset" })
+        {
+            Func<XenoWorld, double>? x = null, y = null, z = null;
+            if (args.TryGetProperty(name, out var literal))
+            {
+                if (name is "destination" or "velocity_rotation")
+                {
+                    foreach (var property in literal.EnumerateObject()) if (property.Name is not ("x" or "y" or "z")) throw new ArgumentException("Unbound motion vector component: " + property.Name);
+                    x = NumberLiteral(literal.GetProperty("x")); y = NumberLiteral(literal.GetProperty("y")); z = NumberLiteral(literal.GetProperty("z"));
+                }
+                else
+                {
+                    if (literal.GetArrayLength() != 3) throw new ArgumentException("A motion vector needs three components.");
+                    x = NumberLiteral(literal[0]); y = NumberLiteral(literal[1]); z = NumberLiteral(literal[2]);
+                }
+            }
+            if (bound && operands.TryGetProperty(name, out var path)) { x = NumberPath(path, component: "x"); y = NumberPath(path, component: "y"); z = NumberPath(path, component: "z"); }
+            if (vectorSlot < 4)
+            {
+                if (args.TryGetProperty(name + "_x", out var scalar)) x = NumberLiteral(scalar);
+                if (args.TryGetProperty(name + "_y", out scalar)) y = NumberLiteral(scalar);
+                if (args.TryGetProperty(name + "_z", out scalar)) z = NumberLiteral(scalar);
+                if (bound && operands.TryGetProperty(name + "_x", out scalar)) x = NumberPath(scalar);
+                if (bound && operands.TryGetProperty(name + "_y", out scalar)) y = NumberPath(scalar);
+                if (bound && operands.TryGetProperty(name + "_z", out scalar)) z = NumberPath(scalar);
+            }
+            if (vectorSlot >= 4 && (x != null || y != null || z != null) && (x == null || y == null || z == null)) throw new ArgumentException("An authored motion point needs all components.");
+            vectors[vectorSlot++] = world => new(x == null ? null : (float)x(world), y == null ? null : (float)y(world), z == null ? null : (float)z(world));
+        }
+        // These are concrete instruction operands, never a live name/value table.
+        var velocity = vectors[0]; var acceleration = vectors[1]; var angularVelocity = vectors[2]; var angularAcceleration = vectors[3];
+        var rotation = vectors[4]; var destination = vectors[5]; var offset = vectors[6];
+        Func<XenoWorld, double>? headingOffset = args.TryGetProperty("heading_offset", out var heading) ? NumberLiteral(heading) : null;
+        Func<XenoWorld, double>? destinationY = args.TryGetProperty("destination_y", out var height) ? NumberLiteral(height) : null;
+        Func<XenoWorld, double> quantum = args.TryGetProperty("position_quantum", out var quantized) ? NumberLiteral(quantized) : static _ => 0;
+        Func<XenoWorld, long> ticks = args.TryGetProperty("ticks", out var duration) ? IntegerLiteral(duration) : static _ => 1;
+        if (bound)
+        {
+            if (operands.TryGetProperty("heading_offset", out var path)) headingOffset = NumberPath(path);
+            if (operands.TryGetProperty("destination_y", out path)) destinationY = NumberPath(path);
+            if (operands.TryGetProperty("position_quantum", out path)) quantum = NumberPath(path);
+            if (operands.TryGetProperty("ticks", out path)) ticks = IntegerPath(path);
+        }
+        string? sourceActor = args.TryGetProperty("velocity_from_actor", out var source) ? source.GetString() : null;
+        string? targetActor = args.TryGetProperty("destination_from_actor", out var target) ? target.GetString() : null;
+        Func<XenoWorld,string>? dynamicSource=bound && operands.TryGetProperty("velocity_from_actor",out var sourcePath)?TextPath(sourcePath):null;
+        Func<XenoWorld,string>? dynamicTarget=bound && operands.TryGetProperty("destination_from_actor",out var targetPath)?TextPath(targetPath):null;
+        bool? local = args.TryGetProperty("local", out var localSource) ? localSource.GetBoolean() : null;
+        MotionIntegration? integration = args.TryGetProperty("integration", out var integrationSource) ? integrationSource.GetString() switch
+        { "explicit" => MotionIntegration.Explicit, "semi_implicit" => MotionIntegration.SemiImplicit, _ => throw new ArgumentException("Invalid motion integration.") } : null;
+        bool mirror = args.TryGetProperty("mirror_destination_x", out var flag) && flag.GetBoolean(),
+            capture = args.TryGetProperty("capture_destination", out flag) && flag.GetBoolean(),
+            ballistic = args.TryGetProperty("ballistic", out flag) && flag.GetBoolean(),
+            ground = args.TryGetProperty("ground_destination", out flag) && flag.GetBoolean(),
+            initialStep = args.TryGetProperty("initial_vertical_step", out flag) && flag.GetBoolean();
+        if (scene.PrepareActorMotion(actor) != Error.Ok) throw new ArgumentException("Missing installed motion actor: " + actor);
+        var prepared = new XenoPresentation((XenoWorld world, in PresentationReceipt _) =>
+        {
+            var angles = rotation(world); var point = destination(world); var delta = offset(world);
+            var update = new ActorMotionUpdate(velocity(world), acceleration(world), angularVelocity(world), angularAcceleration(world),
+                dynamicSource==null?sourceActor:dynamicSource(world), angles.X.HasValue ? new Vector3(angles.X.Value, angles.Y!.Value, angles.Z!.Value) : null,
+                local, integration, headingOffset == null ? null : (float)headingOffset(world),
+                point.X.HasValue ? new Vector3(point.X.Value, point.Y!.Value, point.Z!.Value) : null, dynamicTarget==null?targetActor:dynamicTarget(world),
+                destinationY == null ? null : (float)destinationY(world), delta.X.HasValue ? new Vector3(delta.X.Value, delta.Y!.Value, delta.Z!.Value) : null,
+                mirror, capture, checked((int)ticks(world)), ballistic, (float)quantum(world), ground, initialStep);
+            return scene.SetActorMotion(actor, update);
+        });
+        return _ => prepared;
+    }
+}

@@ -26,15 +26,26 @@ class CharacterAssetImporter:
                 (destination/filename).write_bytes(data)
                 assets[key] = dict(file=filename,sha256=hashlib.sha256(data).hexdigest())
                 frame['asset'] = key
+            if definition.get('model_effects'):
+                for name,image in self.model_textures.items():
+                    filename=identifier+'-model-'+name+'.png';image.save(destination/filename)
+                    key=f'graphics/character.{identifier}.model.{name}'
+                    assets[key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
+                    definition['model_effects']['textures'][name]=key
             filename = 'character-'+identifier+'.json'
             data = (json.dumps(definition,separators=(',',':'))+'\n').encode()
             (destination/filename).write_bytes(data)
             assets['character.'+identifier] = dict(file=filename,sha256=hashlib.sha256(data).hexdigest())
         return assets
 
-    def __init__(self, data, vram=None, origin=(0,0), *, battle_attack_voice_enabled=None, palette_variant=0, motion_hz=30):
+    def __init__(self, data, vram=None, origin=(0,0), *, battle_attack_voice_enabled=None, palette_variant=0, motion_hz=30, view_axis="camera", mirror_positive=False, model_context=None):
         if motion_hz not in (30,60):raise ValueError("Unsupported sprite motion clock.")
+        if view_axis not in ("camera","x","z"):raise ValueError("Unsupported sprite view axis.")
+        self.view_axis = view_axis
+        if not isinstance(mirror_positive,bool):raise ValueError("Sprite mirror basis must be boolean.")
+        self.mirror_positive = mirror_positive
         self.motion_hz = motion_hz
+        self.model_context = model_context
         self.data = data
         self.battle_attack_voice_enabled = battle_attack_voice_enabled
         self.palette_variant = palette_variant
@@ -151,25 +162,34 @@ class CharacterAssetImporter:
         bottom = max(y + im.height for x, y, im in pieces)
         result = Image.new('RGBA', (right - left, bottom - top))
         for x, y, image in pieces:result.alpha_composite(image, (x - left, y - top))
-        metadata = dict(file=f'frame-{number:03d}.png', size=list(result.size), offset=[left + result.width / 2, -top - result.height / 2])
+        metadata = dict(file=f'frame-{number:03d}.png', size=list(result.size), offset=[left + result.width / 2, -top - result.height / 2],source_extent=self.data[base+1],source_height=self.data[base+3])
         self.images[number] = result, metadata
         return result, metadata
 
     def export(self, destination, animation_ids=(0,1)):
         destination = Path(destination)
         destination.mkdir(parents=True, exist_ok=True)
-        animations,loops,motions,events,locomotion,physics = {},{},{},{},{},{}
-        for animation_id in animation_ids:
+        animations,loops,motions,events,locomotion,physics,completion = {},{},{},{},{},{},{}
+        instant = []
+        context = getattr(self,"model_context",None); saved_words = saved_textures = None
+        self.model_textures = {}; model_effects = dict(models=[],textures={},children={}); model_indices = {}; queued_children = set(); uploaded = set()
+        if context is not None:
+            saved_words,saved_textures = context.texture_words,context.textures
+            context.texture_words = saved_words.copy(); context.textures = {}
+        work = [(identifier,None) for identifier in animation_ids]
+        while work:
+            animation_id,child_header = work.pop(0); model_child = child_header is not None
             name = {0:'idle',1:'walk'}.get(animation_id,f'animation.{animation_id}')
-            start = self.anim + struct.unpack_from('<H', self.data, self.anim + 2 + animation_id * 2)[0]
+            start = child_header if model_child else self.anim + struct.unpack_from('<H', self.data, self.anim + 2 + animation_id * 2)[0]
             mode = struct.unpack_from('<H', self.data, start)[0] & 3
             if mode not in (0,1,2):raise ValueError('Unsupported directional sprite animation.')
-            for direction in range(5):
+            for direction in range(1 if model_child else 5):
                 view = direction if mode==2 else direction//2 if mode==1 else 0
                 table = start + 4 + view * 2 + struct.unpack_from('<H', self.data, start + 4 + view * 2)[0]
                 cursor = start + 2 + struct.unpack_from('<H', self.data, start + 2)[0]
                 sequence, frame, table_index, stack = [], 0, 63, []
                 mirror,flip_y = False,False
+                drawing_scale=None
                 y,vy = 0,0
                 calls = []
                 gravity = (struct.unpack_from('<H',self.data,start)[0]>>2)&63
@@ -181,19 +201,92 @@ class CharacterAssetImporter:
                 gravity*=2048*steps*steps
                 physics[f"animation.{animation_id}"]=dict(hz=motion_hz,gravity_per_tick=gravity/(65536*64))
                 motion,markers = [],[]
+                model_positions,model_rotations,model_scales = [],[],[]; model_scale=4096; rotation=[0,0,0]; model_offset=None; protect_at=None; protection_frames=0; inherit_heading=False; loop_from=-1; visited={}
                 def advance_motion(ticks):
                     nonlocal y,vy
                     for tick in range(ticks):
                         motion.append(-y/(65536*64))
+                        if model_child:
+                            if len(motion)>65536:raise ValueError(f'Unbounded model-effect animation at {cursor:#x}, child {child_header:#x}, y {y}, vy {vy}, scale {model_scale}, rotation {rotation}.')
+                            model_positions.append([0,-y/(65536*64),0]); model_rotations.append(tuple(rotation)); model_scales.append(model_scale/4096)
                         if len(motion)%steps==0:
                             y+=vy
                             vy+=gravity
-                            if y>=0 and vy>0:y=0;vy=0
-                for instruction in range(8192):
+                            if not model_child and y>=0 and vy>0:y=0;vy=0
+                for instruction in range(262144 if model_child else 8192):
+                    if model_child:
+                        state=(cursor,frame,table_index,mirror,flip_y,y,vy,tuple(stack),tuple(calls),tuple(v%4096 for v in rotation),model_offset,drawing_scale,model_scale)
+                        if state in visited:
+                            loop_from=visited[state];op=0x82;break
+                        visited[state]=len(motion)
                     instruction_start = cursor
                     op = self.data[cursor]
                     cursor += 1
                     if op in (0x80,0x81,0x82,0x8e):break
+                    if op==0xfc and context is not None:
+                        resource=cursor+int.from_bytes(self.data[cursor:cursor+3],'little');cursor+=3
+                        if resource not in uploaded:
+                            if uploaded:raise ValueError('Changing model-effect texture sets needs separate material states.')
+                            count=struct.unpack_from('<I',self.data,resource)[0]
+                            if not 0<count<=64:raise ValueError('Invalid embedded model texture count.')
+                            offset=4+count*4
+                            for item in range(count):
+                                if struct.unpack_from('<I',self.data,resource+4+item*4)[0]!=offset:raise ValueError('Invalid embedded model texture pointer.')
+                                kind,x,z,dx,dz,width,height=struct.unpack_from('<I6h',self.data,resource+offset)
+                                if kind not in (0x1100,0x1101) or width<=0 or height<=0:raise ValueError('Invalid embedded model texture rectangle.')
+                                x,z=(self.origin[0]+dx,self.origin[1]+dz) if kind==0x1100 else (x+dx,z+dz)
+                                if x<0 or z<0 or x+width>1024 or z+height>512:raise ValueError('Embedded model texture exceeds VRAM.')
+                                words=np.frombuffer(self.data,dtype='<u2',count=width*height,offset=resource+offset+16).reshape(height,width)
+                                context.texture_words[z:z+height,x:x+width]=words;offset+=16+width*height*2
+                            uploaded.add(resource)
+                        continue
+                    if op==0xe0 and context is not None:
+                        if model_child:raise ValueError('Nested model-effect spawns need their own ownership binding.')
+                        header=cursor+struct.unpack_from('<h',self.data,cursor)[0];cursor+=2
+                        if not 0<=header<len(self.data)-6 or (struct.unpack_from('<H',self.data,header)[0]>>8)&7!=2:raise ValueError('Only modeled child effects are converted.')
+                        child=f'{header:04x}'
+                        if header not in queued_children:work.append((header,header));queued_children.add(header)
+                        markers.extend([dict(tick=len(motion),type='command',command=dict(type='actor.visible',args=dict(child=child,visible=True))),dict(tick=len(motion),type='command',command=dict(type='actor.transform_track',args=dict(child=child,track_ref=child))),dict(tick=len(motion),type='command',command=dict(type='actor.protect',args=dict(child=child,protection_ref=child)))])
+                        continue
+                    if op==0x96 and context is not None:
+                        if not model_child:markers.append(dict(tick=len(motion),type='command',command=dict(type='actor.clear_owned',args={})))
+                        continue
+                    if model_child and op==0xa3:
+                        if self.data[cursor]!=0:raise ValueError('Nonzero model-effect gravity needs source integration.')
+                        gravity=0;cursor+=1;continue
+                    if model_child and op==0xe7:
+                        model_scale=(model_scale+struct.unpack_from('<h',self.data,cursor)[0]*2)&65535
+                        if model_scale&32768:model_scale-=65536
+                        if model_scale<=0:raise ValueError('Nonpositive modeled-effect scale needs explicit mirror support.')
+                        cursor+=2;continue
+                    if model_child and op==0xa6:
+                        vy+=struct.unpack_from('<b',self.data,cursor)[0]*8192*steps;cursor+=1;continue
+                    if model_child and op==0xbc:
+                        operand=self.data[cursor];cursor+=1
+                        if operand==0xa4:protect_at=len(motion)
+                        elif operand==0xa5:
+                            if protect_at is not None:
+                                if protect_at!=0:raise ValueError('Delayed model-effect protection needs a native cue.')
+                                protection_frames=len(motion);protect_at=None
+                        elif operand==0x96:y=0
+                        else:raise ValueError(f'Unsupported model-effect positioning {operand:#x}.')
+                        continue
+                    if model_child and op==0x8d:continue
+                    if model_child and op==0x94:inherit_heading=True;rotation[1]=0;continue
+                    if model_child and op==0xce:
+                        packed=struct.unpack_from('<H',self.data,cursor)[0];cursor+=2
+                        if packed&~0x1ff:raise ValueError('Model-effect subgroup rotations need separate transforms.')
+                        rotation[1]=(rotation[1]+(packed&511)*8)&65535;continue
+                    if model_child and op==0xf5:
+                        target=cursor+int.from_bytes(self.data[cursor:cursor+3],'little');cursor+=3
+                        if model_offset is not None and model_offset!=target:raise ValueError('Animated model replacement needs separate visual nodes.')
+                        model_offset=target
+                        if target not in model_indices:
+                            geometry=context.model(self.data[target:],single_part=True,texture_origin=self.origin)
+                            for block in geometry['blocks']:
+                                for group in block['groups']:group['unshaded']=True
+                            model_indices[target]=len(model_effects['models']);model_effects['models'].append(geometry)
+                        continue
                     if op in (0xe1,0xe2):
                         if op==0xe2:
                             if len(calls)>=32:raise ValueError('Sprite animation call stack overflow.')
@@ -206,12 +299,26 @@ class CharacterAssetImporter:
                         continue
                     if op == 0x84:continue  # Reserved, no effect in the released field VM.
                     if op==0x8a:continue  # Stop horizontal locomotion; poses have no implicit X/Z motion.
+                    if op==0xc3 and self.data[cursor]==0x56 and animation_id==21 and isinstance(getattr(self,'battle_voice_character',None),int) and isinstance(getattr(self,'battle_attack_voice_enabled',None),bool):
+                        from .battle_assets import BattleAssetImporter
+                        character=self.battle_voice_character
+                        if not 0<=character<len(BattleAssetImporter.BATTLE_VOICE_FILES):raise ValueError('Invalid party death voice character.')
+                        markers.append(dict(tick=len(motion),type='marker',name='battle.voice.'+str(BattleAssetImporter.BATTLE_VOICE_FILES[character])))
+                        cursor+=1
+                        continue
                     if op==0xc3 and self.data[cursor]==0x56 and getattr(self,'battle_attack_voice_enabled',None) is False:
                         # US battle overlay 800b41b8 gates this attack voice on
                         # 800c3622. The opening event never enables the normal
                         # attack sound bank (800b8c04); its loader clears it.
                         # An unknown/enabled bank remains a strict error.
                         cursor+=1
+                        continue
+                    if op==0xb5:
+                        # Sprite-entity scale is signed 8-bit << 8, in 12.12
+                        # units. Keep positive authored scale on frame samples;
+                        # unsupported mirrored/zero scales remain strict errors.
+                        drawing_scale=struct.unpack_from('<b',self.data,cursor)[0]/16;cursor+=1
+                        if drawing_scale<=0:raise ValueError('Nonpositive sprite drawing scale requires conversion.')
                         continue
                     if op == 0xa0:
                         cursor += 1  # Movement speed is independent of frame timing.
@@ -228,6 +335,7 @@ class CharacterAssetImporter:
                         mirror,flip_y=bool(packed&0x200),bool(packed&0x400)
                         ticks=((packed>>11)&15)+1
                         sequence.append(dict(frame=frame,ticks=ticks,flip_x=mirror,flip_y=flip_y))
+                        if drawing_scale is not None:sequence[-1]['scale']=drawing_scale
                         advance_motion(ticks)
                         self.frame(frame)
                         continue
@@ -272,10 +380,25 @@ class CharacterAssetImporter:
                         frame-=1
                     if frame>self.frame_count:frame=0
                     sequence.append(dict(frame=frame,ticks=(op&15)+1,flip_x=mirror,flip_y=flip_y))
+                    if drawing_scale is not None:sequence[-1]['scale']=drawing_scale
                     advance_motion((op&15)+1)
                     self.frame(frame)
                 else:raise ValueError('Unterminated locomotion animation.')
-                if not sequence:raise ValueError('Empty locomotion animation.')
+                if not sequence:
+                    if context is None or model_child or not any(marker.get('type')=='command' for marker in markers) or op not in (0x80,0x81,0x8e):raise ValueError('Empty locomotion animation.')
+                    sequence=[dict(frame=0,ticks=1)];self.frame(0)
+                    instant.extend([f'{name}.{direction}',f'animation.{animation_id}.{direction}'])
+                if model_child:
+                    from .rig_assets import RigAssetImporter
+                    if model_offset is None or not model_positions:raise ValueError('A modeled child has no model or timeline.')
+                    if protect_at is not None:raise ValueError('Unbounded model-effect protection.')
+                    positions=model_positions+[model_positions[loop_from] if loop_from>=0 else model_positions[-1]]
+                    rotations=model_rotations+[model_rotations[loop_from] if loop_from>=0 else model_rotations[-1]]
+                    model_effects['children'][f'{child_header:04x}']=dict(model=model_indices[model_offset],protection_frames=protection_frames,inherit_heading=inherit_heading,
+                        track=dict(hz=60,loop_from=loop_from,hide_on_end=op==0x8e,positions=positions,rotations=[RigAssetImporter.rotation(value) for value in rotations],scales=model_scales+[model_scales[loop_from] if loop_from>=0 else model_scales[-1]]))
+                    continue
+                completion[f'{name}.{direction}']='hold' if op==0x81 else 'release'
+                completion[f'animation.{animation_id}.{direction}']=completion[f'{name}.{direction}']
                 animations[f'{name}.{direction}'] = sequence
                 loops[f'{name}.{direction}'] = op==0x82
                 animations[f'animation.{animation_id}.{direction}'] = sequence
@@ -286,8 +409,11 @@ class CharacterAssetImporter:
                 if markers:
                     events[f'{name}.{direction}']=markers
                     events[f'animation.{animation_id}.{direction}']=markers
+        if context is not None:
+            self.model_textures=dict(context.textures);context.texture_words=saved_words;context.textures=saved_textures
+            if uploaded and not model_effects['children']:raise ValueError('Embedded sprite uploads without modeled children need atlas conversion.')
         frames = {}
         for number, (image, metadata) in self.images.items():
             image.save(destination / metadata['file'])
             frames[str(number)] = metadata
-        return dict(schema=1,frames=frames,animations=animations,loops=loops,motions=motions,events=events,locomotion=locomotion,physics=physics,animation_hz=60,pixel_size=1/32,mirror_positive=False)
+        return dict(**(dict(view_axis=self.view_axis) if getattr(self,"view_axis","camera")!="camera" else {}),schema=1,frames=frames,animations=animations,loops=loops,motions=motions,events=events,completion=completion,instant_animations=instant,**(dict(model_effects=model_effects) if model_effects['children'] else {}),locomotion=locomotion,physics=physics,animation_hz=60,pixel_size=1/32,mirror_positive=getattr(self,"mirror_positive",False))

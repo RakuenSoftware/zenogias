@@ -1,0 +1,104 @@
+using System;
+using System.Text.Json;
+using Wol.Engine.Combat;
+using Wol.Engine.Flow;
+
+namespace Xeno.Combat;
+
+/// <summary>Load-time enemy operands bound directly to the current encounter and WOL combat commands.</summary>
+public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatCommand>
+{
+    private readonly CommandExecutor<XenoWorld,CombatCommand> _commands;
+    public EnemyDecisionBindings(CommandExecutor<XenoWorld,CombatCommand> commands)
+    {
+        _commands=commands;
+        Integer("random_seed",static world=>world.RandomSeed,static(world,value)=>world.RandomSeed=unchecked((uint)value));
+        Integer("battle_ai/turn_slot",static world=>world.Battle!.Decisions.TurnSlot,static(world,value)=>world.Battle!.Decisions.TurnSlot=checked((int)value));
+        Integer("battle_ai/reaction_slot",static world=>world.Battle!.Decisions.ReactionSlot,static(world,value)=>world.Battle!.Decisions.ReactionSlot=checked((int)value));
+        Integer("battle_ai/end_turn_slot",static world=>world.Battle!.Decisions.EndTurnSlot,static(world,value)=>world.Battle!.Decisions.EndTurnSlot=checked((int)value));
+        Integer("battle_ai/ready_slot",static world=>world.Battle!.Decisions.ReadySlot,static(world,value)=>world.Battle!.Decisions.ReadySlot=checked((int)value));
+        Integer("battle_ai/scratch/quotient",static world=>world.Battle!.Decisions.Quotient,static(world,value)=>world.Battle!.Decisions.Quotient=unchecked((uint)value));
+        Text("battle_ai/ready_program",static world=>world.Battle!.Decisions.ReadyProgram switch { BattleProgram.Turn=>"turn",BattleProgram.Reaction=>"reaction",BattleProgram.EndTurn=>"end_turn",_=>"" },
+            static(world,value)=>world.Battle!.Decisions.ReadyProgram=value switch { "turn"=>BattleProgram.Turn,"reaction"=>BattleProgram.Reaction,"end_turn"=>BattleProgram.EndTurn,""=>BattleProgram.None,_=>throw new InvalidOperationException("Unknown enemy decision program.") });
+        for (int cursor=0;cursor<32;cursor++) for (int component=0;component<8;component++)
+        {
+            int row=cursor,column=component;
+            Integer("battle_ai/contexts/"+row+"/"+column,world=>world.Battle!.Decisions.Contexts[row,column],(world,value)=>world.Battle!.Decisions.Contexts[row,column]=unchecked((byte)value));
+        }
+        for (int slot=0;slot<BattleState.SlotCount;slot++)
+        {
+            int selected=slot;
+            ReadOnlyInteger("battle_slots/"+selected+"/hp",world=>world.Battle![selected].Filled?world.Battle[selected].Character.Hp:0);
+            if (slot<3) continue;
+            ReadOnlyBoolean("battle_slots/"+selected+"/hidden",world=>world.Battle![selected].Hidden);
+            int index=slot-3;string prefix="battle_ai/enemies/"+slot+"/";
+            for (int variable=0;variable<16;variable++)
+            {
+                int cell=variable;Integer(prefix+"bytes/"+cell,world=>world.Battle!.Decisions.Enemies[index].Bytes[cell],(world,value)=>world.Battle!.Decisions.Enemies[index].Bytes[cell]=unchecked((byte)value));
+            }
+            for (int variable=0;variable<8;variable++)
+            {
+                int cell=variable;Integer(prefix+"words/"+cell,world=>world.Battle!.Decisions.Enemies[index].Words[cell],(world,value)=>world.Battle!.Decisions.Enemies[index].Words[cell]=unchecked((ushort)value));
+            }
+            string actor="battle_slots/"+slot+"/";
+            Integer(actor+"exp_reward",world=>world.Battle![selected].ExpReward,(world,value)=>world.Battle![selected].ExpReward=unchecked((uint)value));
+            Integer(actor+"gold_reward",world=>world.Battle![selected].GoldReward,(world,value)=>world.Battle![selected].GoldReward=unchecked((uint)value));
+            Integer(actor+"primary_drop_class",world=>world.Battle![selected].PrimaryDrop.Class,(world,value)=>world.Battle![selected].PrimaryDrop=world.Battle[selected].PrimaryDrop with { Class=checked((int)value) });
+            Integer(actor+"primary_drop_item",world=>world.Battle![selected].PrimaryDrop.Item,(world,value)=>world.Battle![selected].PrimaryDrop=world.Battle[selected].PrimaryDrop with { Item=checked((int)value) });
+            Integer(actor+"primary_drop_chance",world=>world.Battle![selected].PrimaryDrop.Chance,(world,value)=>world.Battle![selected].PrimaryDrop=world.Battle[selected].PrimaryDrop with { Chance=checked((int)value) });
+            Integer(actor+"secondary_drop_class",world=>world.Battle![selected].SecondaryDrop.Class,(world,value)=>world.Battle![selected].SecondaryDrop=world.Battle[selected].SecondaryDrop with { Class=checked((int)value) });
+            Integer(actor+"secondary_drop_item",world=>world.Battle![selected].SecondaryDrop.Item,(world,value)=>world.Battle![selected].SecondaryDrop=world.Battle[selected].SecondaryDrop with { Item=checked((int)value) });
+            Integer(actor+"secondary_drop_chance",world=>world.Battle![selected].SecondaryDrop.Chance,(world,value)=>world.Battle![selected].SecondaryDrop=world.Battle[selected].SecondaryDrop with { Chance=checked((int)value) });
+        }
+        // Retail mask lookup has one empty sentinel after its eleven actual combatants.
+        ReadOnlyInteger("battle_slots/11/hp",static _=>0);
+    }
+    public override Action<XenoWorld> BindEffect(JsonElement effect)
+    {
+        if (effect.GetProperty("op").GetString()!="combat") return base.BindEffect(effect);
+        foreach (var property in effect.EnumerateObject()) if (property.Name is not ("op" or "path" or "command" or "arguments")) throw new ArgumentException("Unbound enemy command property: "+property.Name);
+        var arguments=effect.GetProperty("arguments");string name=effect.GetProperty("command").GetString()!;
+        int slot=-1,cursor=0,variable=0,word=0;bool mounted=false,protectedTargets=false;TargetRow row=TargetRow.Any;BattleActionKind kind=BattleActionKind.End;
+        foreach (var property in arguments.EnumerateObject())
+        {
+            bool valid=name switch
+            {
+                "xenogears.ai.begin"=>false,
+                "xenogears.ai.append_action"=>property.Name is "cursor" or "kind",
+                "xenogears.ai.choose_target"=>property.Name is "slot" or "word" or "mounted" or "row_mode" or "allow_protected",
+                "xenogears.ai.count_row"=>property.Name is "slot" or "byte" or "word",_=>false
+            };
+            if (!valid) throw new ArgumentException("Unbound enemy command argument: "+property.Name);
+        }
+        CombatOperation operation;
+        switch (name)
+        {
+            case "xenogears.ai.begin":operation=CombatOperation.BeginDecision;break;
+            case "xenogears.ai.append_action":
+                operation=CombatOperation.AppendAction;cursor=arguments.GetProperty("cursor").GetInt32();
+                kind=arguments.GetProperty("kind").GetString() switch
+                {
+                    "end"=>BattleActionKind.End,"attack"=>BattleActionKind.Attack,"approach"=>BattleActionKind.Approach,"animation"=>BattleActionKind.Animation,"copy_enemy"=>BattleActionKind.CopyEnemy,"show_name"=>BattleActionKind.ShowName,"delay"=>BattleActionKind.Delay,"camera"=>BattleActionKind.Camera,"hide_name"=>BattleActionKind.HideName,_=>throw new ArgumentException("Unknown original enemy action context.")
+                };
+                if ((uint)cursor>=32) throw new ArgumentException("Enemy action context exceeds the original capacity.");break;
+            case "xenogears.ai.choose_target":
+                operation=CombatOperation.ChooseTarget;slot=arguments.GetProperty("slot").GetInt32();variable=arguments.GetProperty("word").GetInt32();
+                if ((uint)variable>=8) throw new ArgumentException("Invalid enemy target word.");
+                mounted=arguments.GetProperty("mounted").GetBoolean();protectedTargets=arguments.GetProperty("allow_protected").GetBoolean();
+                row=arguments.GetProperty("row_mode").GetString() switch { "same"=>TargetRow.Same,"other"=>TargetRow.Other,"any"=>TargetRow.Any,_=>throw new ArgumentException("Unknown original target-row policy.") };break;
+            case "xenogears.ai.count_row":
+                operation=CombatOperation.CountRow;slot=arguments.GetProperty("slot").GetInt32();variable=arguments.GetProperty("byte").GetInt32();word=arguments.GetProperty("word").GetInt32();
+                if ((uint)variable>=16 || (uint)word>=8) throw new ArgumentException("Invalid original enemy row-count operands.");break;
+            default:throw new ArgumentException("Unknown native enemy operation: "+name);
+        }
+        if (slot!=-1 && (slot is <3 or >10)) throw new ArgumentException("Enemy decisions require an actual encounter enemy slot.");
+        var path=effect.GetProperty("path");
+        if (path.GetArrayLength()!=(slot<0?1:3) || path[0].GetString()!="battle_ai" || slot>=0 && (path[1].GetString()!="enemies" || path[2].GetString()!=slot.ToString(System.Globalization.CultureInfo.InvariantCulture))) throw new ArgumentException("An enemy command names a different owning state.");
+        var commands=_commands;
+        return world=>
+        {
+            var command=new CombatCommand(operation,Attacker:slot<0?null:world.Battle![slot],Mounted:mounted,AllowProtected:protectedTargets,TargetRow:row,Variable:variable,WordVariable:word,Cursor:cursor,ActionKind:kind);
+            var result=commands.ExecuteChild(world,command);if (!result.Succeeded) throw new InvalidOperationException(result.Error);
+        };
+    }
+}

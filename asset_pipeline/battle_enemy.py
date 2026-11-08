@@ -1,0 +1,195 @@
+"""Install-time enemy-decision translation into WoL predicates and integer effects.
+
+The enemy decision format is distinct from field and battle-event bytecode.
+This compiler emits load-time authoring. WOL compiles synchronous enemy decisions
+to native code; no source instruction decoder or decision node table runs in game.
+Operations follow Noah's MIT enemyScript.cpp and verified retail handlers
+8007b578 (word property), 8007bb70/8007bbd8 (drops). Unknown reachable
+instructions fail conversion. Unreachable sibling routines are not imported.
+"""
+import hashlib
+import struct
+
+
+class BattleEnemyCompiler:
+    def __init__(self, source, entry, limit, slot):
+        if not 3 <= slot < 11 or not 0 <= entry < limit <= len(source):
+            raise ValueError('Invalid enemy decision bounds or battle slot.')
+        self.source, self.entry, self.limit, self.slot = source, entry, limit, slot
+        self.base = ['battle_ai', 'enemies', str(slot)]
+        self.scratch = ['battle_ai', 'scratch']
+        self.contexts = ['battle_ai', 'contexts']
+        self.program = 0
+        self.nodes = {}
+        self.attack_ids = set()
+        self.animation_ids = set()
+        self.context_types = set()
+
+    @classmethod
+    def from_enemy_set(cls, source, enemy_type, slot, *, program=0):
+        # The file starts with eight selector offsets, one per enemy type.
+        # Each selected block then has four program offsets; entry zero is
+        # the turn routine; entries2/3 are reaction/end-turn routines. Keep
+        # these two levels distinct (retail 801e4870).
+        if len(source)<0x32 or not 0<=enemy_type<8 or program not in (0,2,3):
+            raise ValueError('Invalid enemy-set script header.')
+        pointers=struct.unpack_from('<8H',source)
+        table=pointers[enemy_type]
+        if not 0x32<=table<len(source)-8:
+            raise ValueError('Missing enemy turn script table.')
+        relative=struct.unpack_from('<H',source,table+program*2)[0]
+        if relative==65535 and program in (2,3):return None
+        limit=min([p for p in pointers if p>table]+[struct.unpack_from('<H',source,0x30)[0]])
+        if relative<8: raise ValueError('Invalid enemy program subentry.')
+        compiler=cls(source,table+relative,limit,slot);compiler.program=program
+        return compiler
+
+    def instruction(self, pc):
+        if pc < self.entry or pc + 4 > self.limit or (pc-self.entry) % 4:
+            raise ValueError(f'Enemy decision leaves its routine at {pc:#x}.')
+        return tuple(self.source[pc:pc+4])
+
+    def variable(self, bank, index):
+        if bank not in ('bytes', 'words') or not 0 <= index < (16 if bank == 'bytes' else 8):
+            raise ValueError('Invalid enemy variable index.')
+        return self.base + [bank, str(index)]
+
+    def compile(self):
+        pending = [(self.entry, 0)]
+        def key(pc, cursor): return f'pc.{pc:04x}.context.{cursor}'
+        def set_(path, value): return dict(op='set', path=path, value=value)
+        def copy(path, value_path): return dict(op='copy', path=path, value_path=value_path)
+        def math(path, operator, value=None, value_path=None, bits=32):
+            return dict(op='math', path=path, operator=operator, bits=bits, signed=False,
+                        **(dict(value_path=value_path) if value_path is not None else dict(value=value)))
+        def remainder(path, divisor):
+            # Use the existing shared integer primitives, preserving low-byte
+            # modulo RNG rather than WoL's scaled random(maximum) distribution.
+            temp = self.scratch+['quotient']
+            return [copy(temp,path), math(temp,'div',divisor), math(temp,'mul',divisor),math(path,'sub',value_path=temp)]
+        while pending:
+            pc, cursor = pending.pop()
+            name = key(pc,cursor)
+            if name in self.nodes: continue
+            op,a,b,c = self.instruction(pc)
+            effects=[]; conditions=None; next_cursor=cursor
+            target=pc+4
+            def edge(destination, effects=(), when=None):
+                result=dict(automatic=True, effects=list(effects))
+                if when is not None: result['when']=when
+                if destination is None: result['end']='complete'
+                else:
+                    result['to']=key(*destination); pending.append(destination)
+                return result
+            def context_write(offset, values):
+                if cursor >= 32 or offset+len(values)>8:
+                    raise ValueError(f'Enemy decision context overflow at {pc:#x}.')
+                for i,value in enumerate(values): effects.append(set_(self.contexts+[str(cursor),str(offset+i)],value))
+            if op in (0xfd,0xff):
+                self.nodes[name]=dict(transitions=[edge(None)]); continue
+            if op == 1:
+                context_write(a,[b]); next_cursor += a==0
+                if a==1:self.attack_ids.add(b)
+                if a==2:self.animation_ids.add((b+128)%256-128)
+                if a==0:self.context_types.add(b)
+                if a==0:
+                    # Lower committed source contexts to semantic action records
+                    # during conversion. The host consumes named fields; it
+                    # never needs to dispatch source context byte offsets.
+                    kind={0:'end',1:'attack',2:'approach',4:'animation',7:'copy_enemy',12:'show_name',14:'delay',15:'camera',16:'hide_name'}.get(b,f'untranslated.{b}')
+                    effects.append(dict(op='combat',path=['battle_ai'],command='xenogears.ai.append_action',arguments=dict(cursor=cursor,kind=kind)))
+            elif op == 4:
+                effects.append(set_(self.variable('bytes',a),b))
+            elif op == 0x0c:
+                if b==0: raise ValueError('Enemy modulo by zero.')
+                effects += remainder(self.variable('bytes',a),b)
+            elif op == 0x26:
+                # Retail 8007b310: OR word[a] and word[b] into word[c].
+                output=self.variable('words',c);temporary=self.scratch+['quotient']
+                effects += [copy(temporary,self.variable('words',a)),math(temporary,'bit_or',value_path=self.variable('words',b),bits=16),copy(output,temporary)]
+            elif op == 0x2c:
+                # Retail 8007b578 reads the first masked entity through
+                # 80079e7c. Property1 is current normal HP (+4c), not Gear HP.
+                if b!=1:raise ValueError('Unverified enemy word-property selector.')
+                mask=self.variable('words',c);output=self.variable('words',a)
+                choices=[]
+                for candidate in range(12):
+                    read=[copy(output,['battle_slots',str(candidate),'hp']),math(output,'bit_and',65535,bits=16)]
+                    choices.append(edge((target,cursor),read,dict(path=mask,op='mask',value=1<<candidate) if candidate<11 else None))
+                self.nodes[name]=dict(transitions=choices);continue
+            elif op in (0x39,0x3a):
+                effects.append(set_(['battle_slots',str(self.slot),'exp_reward' if op==0x39 else 'gold_reward'],a|(b<<8)))
+            elif op in (0x3b,0x3c):
+                drop='primary' if op==0x3c else 'secondary'
+                for field,value in (('class',a),('item',b),('chance',c)):
+                    effects.append(set_(['battle_slots',str(self.slot),f'{drop}_drop_{field}'],value))
+            elif op == 0x3d:
+                context_write(a,[b,c])
+            elif op == 0x3e:
+                path=self.variable('bytes',a)
+                if b==0: effects.append(set_(path,0))
+                else:
+                    effects += [dict(op='random',path=path,maximum=32767,seed_path=['random_seed']),math(path,'bit_and',255)]
+                    if b<255: effects += remainder(path,b+1)
+            elif op == 0x52:
+                if a!=6: raise ValueError('Unsupported enemy context word destination.')
+                if cursor>=32: raise ValueError('Enemy decision context overflow.')
+                word=self.variable('words',b)
+                temporary=self.scratch+['quotient']
+                for offset,operator,operand in ((6,'bit_and',255),(7,'shift_right',8)):
+                    path=self.contexts+[str(cursor),str(offset)]
+                    effects += [copy(temporary,word),math(temporary,operator,operand),copy(path,temporary)]
+            elif op == 0x64:
+                effects.append(set_(self.variable('words',a),1<<self.slot))
+            elif op in (0x40,0x41,0x43,0x4a):
+                self.variable('words',a)
+                # Selection resolves synchronously, including every repeated
+                # retail RNG draw. The installed format names the target policy.
+                effects.append(dict(op='combat',path=self.base,command='xenogears.ai.choose_target',arguments=dict(slot=self.slot,word=a,mounted=op==0x4a,row_mode='same' if op==0x41 else 'other' if op==0x43 else 'any',allow_protected=b!=0)))
+            elif op == 0x50:
+                self.variable('bytes',a);self.variable('words',b)
+                effects.append(dict(op='combat',path=self.base,command='xenogears.ai.count_row',arguments=dict(slot=self.slot,byte=a,word=b)))
+            elif op==0x9b:
+                conditions=dict(path=['battle_slots',str(self.slot),'hidden'],value=True)
+            elif op in (0x80,0x9a):
+                pass
+            elif op in (0x81,0x82,0x83,0x85,0x8f,0x90):
+                word=op in (0x82,0x90)
+                conditions=dict(path=self.variable('words' if word else 'bytes',a),op={0x81:'eq',0x82:'eq',0x83:'lte',0x85:'gte',0x8f:'ne',0x90:'ne'}[op],value=b+c*256 if word else b)
+            else:
+                raise ValueError(f'Unsupported enemy decision opcode {op:02x} at {pc:#x}.')
+            transitions=[edge((target,next_cursor),effects,conditions)]
+            if conditions is not None:
+                # A failed clause skips its remaining conditions, then all
+                # commands (including FD/FF), to the next condition block.
+                skipped=target
+                while self.instruction(skipped)[0]>127: skipped+=4
+                while ((self.instruction(skipped)[0]+128)&255)>111: skipped+=4
+                transitions.append(edge((skipped,cursor)))
+            self.nodes[name]=dict(transitions=transitions)
+        clear=[dict(op='combat',path=['battle_ai'],command='xenogears.ai.begin',arguments={})]
+        self.nodes['start']=dict(transitions=[dict(automatic=True,effects=clear,to=key(self.entry,0))])
+        # A source decision runs synchronously. Straight-line assignments
+        # form one ordered mutation batch; only actual clauses retain branches.
+        # Never merge an entry reached by another branch or a cycle.
+        incoming={key:set() for key in self.nodes}
+        for origin,node in self.nodes.items():
+            for edge in node['transitions']:
+                if edge.get('to') in incoming:incoming[edge['to']].add(origin)
+        for origin in list(self.nodes):
+            if origin not in self.nodes:continue
+            while len(self.nodes[origin]['transitions'])==1:
+                edge=self.nodes[origin]['transitions'][0];following=edge.get('to')
+                if not edge.get('automatic') or edge.get('when') or following==origin or following not in self.nodes or incoming[following]!={origin}:break
+                successor=self.nodes[following]['transitions']
+                if len(successor)!=1 or not successor[0].get('automatic') or successor[0].get('when'):break
+                successor=successor[0]
+                if any(operation['op']=='combat' for operation in edge.get('effects',[])+successor.get('effects',[])):break
+                edge.setdefault('effects',[]).extend(successor.get('effects',[]))
+                edge.pop('to',None)
+                if 'to' in successor:
+                    edge['to']=successor['to'];incoming[successor['to']].discard(following);incoming[successor['to']].add(origin)
+                else:edge['end']=successor['end']
+                del self.nodes[following]
+        return dict(id=f'battle.enemy.{self.slot}'+({2:'.reaction',3:'.end_turn'}.get(self.program,'')),auto_start=True,entry='start',nodes=self.nodes,journal_transitions=False,
+                    source=dict(format='enemy-decision',sha256=hashlib.sha256(self.source).hexdigest(),entry=self.entry,limit=self.limit,slot=self.slot,program=self.program,attack_ids=sorted(self.attack_ids),animation_ids=sorted(self.animation_ids),context_types=sorted(self.context_types),semantic_plan=True))

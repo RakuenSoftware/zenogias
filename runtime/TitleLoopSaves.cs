@@ -1,0 +1,158 @@
+using Godot;
+using System;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Wol.Engine.Flow;
+using Wol.Engine.World;
+
+namespace Xeno;
+
+/// <summary>Campaign save I/O and its original field-menu invocation, owned by the game thread.</summary>
+public partial class TitleLoop
+{
+    public string SaveRoot="user://saves";
+    private FieldCheckpointState? _loadedCheckpoint;
+    private AcceptDialog? _saveDialog;
+    private ItemList? _saveSlots;
+    private FieldView? _saveOwner;
+    private PresentationReceipt? _saveReceipt;
+    private bool _saveTreeWasPaused;
+
+    public void OpenSaveSlots(bool writing)
+    {
+        if (_saveDialog!=null) return;
+        if (writing)
+        {
+            var owner=FieldView;
+            if (!IsInstanceValid(owner) || owner!.ScriptState?.Menu is not { Mode:1,Receipt:{ } receipt }) throw new InvalidOperationException("Saving requires the original field save-point invocation.");
+            _saveOwner=owner; _saveReceipt=receipt;
+        }
+        _saveTreeWasPaused=GetTree().Paused; Paused=true; GetTree().Paused=true;
+        _saveDialog=new AcceptDialog { Title=writing?"Save Game":"Continue",ProcessMode=ProcessModeEnum.Always,MinSize=new Vector2I(420,420) };
+        AddChild(_saveDialog); _saveDialog.GetOkButton().Text=writing?"Save":"Load";
+        _saveSlots=new ItemList { CustomMinimumSize=new Vector2(380,330) }; _saveDialog.AddChild(_saveSlots);
+        for (int slot=0;slot<15;slot++)
+        {
+            string path=SaveRoot.PathJoin($"slot-{slot+1:00}.json");
+            _saveSlots.AddItem($"Slot {slot+1:00} — "+(Godot.FileAccess.FileExists(path)?"Saved game":"Empty"));
+        }
+        _saveSlots.Select(0);
+        _saveSlots.ItemActivated+=_=> { if (_saveDialog!=null) _saveDialog.GetOkButton().EmitSignal(Button.SignalName.Pressed); };
+        _saveDialog.Canceled+=CloseSaveSlots;
+        _saveDialog.Confirmed+=()=>
+        {
+            if (_saveSlots==null || _saveDialog==null) return;
+            int[] selected=_saveSlots.GetSelectedItems(); if (selected.Length!=1) return;
+            string error=writing?SaveGame(selected[0]):LoadGame(selected[0]);
+            if (error!="") { _saveDialog.Title=error; _saveDialog.PopupCentered(); return; }
+            CloseSaveSlots();
+        };
+        _saveDialog.PopupCentered(); _saveSlots.GrabFocus();
+    }
+    public void CloseSaveSlots()
+    {
+        if (_saveDialog==null) return;
+        var owner=_saveOwner; var receipt=_saveReceipt; _saveOwner=null; _saveReceipt=null;
+        _saveDialog.QueueFree(); _saveDialog=null; _saveSlots=null;
+        GetTree().Paused=_saveTreeWasPaused; Paused=false;
+        if (owner?.ScriptEvents is { } events && receipt is { } pending) owner.ScriptState!.Menu.Finish(events,pending);
+        else if (FieldId<0) { MenuActivity(); if (GetTree().CurrentScene is TitleScreen title) title.Menu.GetNode<Button>("Continue").GrabFocus(); }
+    }
+    public void CancelFieldMenu(FieldView owner,in PresentationReceipt receipt)
+    {
+        if (_saveOwner==owner && _saveReceipt==receipt) CloseSaveSlots();
+    }
+    public string SaveGame(int slot)
+    {
+        if (slot is <0 or >=15) return "Invalid save slot.";
+        if (_saveReceipt is not { } receipt || _saveOwner!=FieldView || FieldView?.ScriptState?.Menu.Receipt!=receipt || NativeBattle!=null || Campaign==null || Campaign.Battle!=null) return "Save at a save point.";
+        var field=FieldView.Field;
+        if (field.PlayerId!="1" || !field.Actors.TryGetValue("1",out var actor) || field.PlayerJump.Active) return "The party cannot save here yet.";
+        try
+        {
+            _scenes.RestorePresentationPoses();
+            using var payload=new MemoryStream();
+            using (var writer=new Utf8JsonWriter(payload))
+            {
+                writer.WriteStartObject(); writer.WriteNumber("schema",2); writer.WriteString("game","xeno"); writer.WriteNumber("field",FieldId); writer.WriteNumber("entry",FieldEntry);
+                writer.WritePropertyName("world"); Campaign.WriteSave(writer);
+                writer.WriteStartObject("checkpoint"); writer.WriteStartArray("position"); var point=actor.Position;
+                writer.WriteNumberValue(point.X); writer.WriteNumberValue(point.Y); writer.WriteNumberValue(point.Z); writer.WriteEndArray();
+                writer.WriteNumber("layer",field.ActorWalkmeshes.GetValueOrDefault("1")); writer.WriteNumber("heading",field.ActorHeadings.GetValueOrDefault("1"));
+                writer.WriteNumber("camera_sector",field.OrbitHeading*4/Math.PI); writer.WriteEndObject(); writer.WriteEndObject();
+            }
+            var encoded=payload.GetBuffer().AsSpan(0,checked((int)payload.Length));
+            string folder=ProjectSettings.GlobalizePath(SaveRoot),path=Path.Combine(folder,$"slot-{slot+1:00}.json"); Directory.CreateDirectory(folder);
+            using (var file=System.IO.File.Create(path+".tmp"))
+            using (var writer=new Utf8JsonWriter(file))
+            {
+                writer.WriteStartObject(); writer.WriteString("encoding","xeno-json-v2"); writer.WriteString("sha256",Convert.ToHexStringLower(SHA256.HashData(encoded)));
+                writer.WritePropertyName("payload"); writer.WriteRawValue(encoded); writer.WriteEndObject();
+            }
+            System.IO.File.Move(path+".tmp",path,true); return "";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException) { return "Could not write save: "+error.Message; }
+    }
+    public string LoadGame(int slot)
+    {
+        if (slot is <0 or >=15) return "Invalid save slot.";
+        try
+        {
+            string path=ProjectSettings.GlobalizePath(SaveRoot.PathJoin($"slot-{slot+1:00}.json"));
+            var info=new FileInfo(path); if (!info.Exists) return "This save slot is empty.";
+            if (info.Length>1024*1024) return "Save file is too large.";
+            using var envelope=JsonDocument.Parse(System.IO.File.ReadAllBytes(path)); var root=envelope.RootElement;
+            string? encoding=root.GetProperty("encoding").GetString();
+            XenoWorld restored; FieldCheckpointState checkpoint; int field,entry;
+            if (encoding=="xeno-json-v2")
+            {
+                var payload=root.GetProperty("payload"); var encoded=Encoding.UTF8.GetBytes(payload.GetRawText());
+                if (!string.Equals(Convert.ToHexStringLower(SHA256.HashData(encoded)),root.GetProperty("sha256").GetString(),StringComparison.Ordinal)) return "Save checksum does not match.";
+                if (payload.GetProperty("schema").GetInt32()!=2 || payload.GetProperty("game").GetString()!="xeno") return "Unsupported save format.";
+                field=payload.GetProperty("field").GetInt32(); entry=payload.GetProperty("entry").GetInt32();
+                restored=XenoWorld.ReadSave(payload.GetProperty("world")); checkpoint=FieldCheckpointState.ReadSave(payload.GetProperty("checkpoint"));
+            }
+            else if (encoding=="godot-variant-v1")
+            {
+                string encoded=root.GetProperty("payload").GetString()??throw new ArgumentException("The legacy save payload is missing.");
+                if (!string.Equals(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(encoded))),root.GetProperty("sha256").GetString(),StringComparison.Ordinal)) return "Save checksum does not match.";
+                using var decoded=Marshalls.Base64ToVariant(encoded,allowObjects:false);
+                if (decoded.VariantType!=Variant.Type.Dictionary) return "The legacy save payload is invalid.";
+                // Variant containers exist only at this former disk-format boundary and are released before scene entry.
+                using var legacy=JsonDocument.Parse(Json.Stringify(decoded)); var payload=legacy.RootElement;
+                if (payload.GetProperty("schema").GetInt32()!=1 || payload.GetProperty("game").GetString()!="xeno") return "Unsupported legacy save format.";
+                field=payload.GetProperty("field").GetInt32(); entry=payload.GetProperty("entry").GetInt32();
+                int story=(int)payload.GetProperty("world").GetProperty("vars").GetProperty("0").GetDouble();
+                string legacyCatalog=$"field.{field}.events"; if (_assets.ResolvedAssets.ContainsKey(legacyCatalog+"."+story)) legacyCatalog+="."+story;
+                if (!_assets.ResolvedAssets.TryGetValue(legacyCatalog,out var programPath)) return "The legacy saved field is not installed.";
+                using var program=JsonDocument.Parse(Godot.FileAccess.GetFileAsBytes(programPath));
+                bool equipment=payload.TryGetProperty("equipment_schema",out var version);
+                if (equipment && version.GetInt32()!=1) return "Unsupported legacy equipment format.";
+                restored=XenoWorld.ReadLegacySave(payload.GetProperty("world"),program.RootElement,equipment);
+                var pose=payload.GetProperty("checkpoint"); var point=pose.GetProperty("position");
+                checkpoint=new() { Pending=true,Position=new(point.GetProperty("x").GetSingle(),point.GetProperty("y").GetSingle(),point.GetProperty("z").GetSingle()),Layer=pose.GetProperty("layer").GetInt32(),Heading=pose.GetProperty("heading").GetDouble(),CameraSector=pose.GetProperty("camera_sector").GetDouble() };
+                if (!float.IsFinite(checkpoint.Position.X) || !float.IsFinite(checkpoint.Position.Y) || !float.IsFinite(checkpoint.Position.Z) || checkpoint.Layer<0 || !double.IsFinite(checkpoint.Heading) || !double.IsFinite(checkpoint.CameraSector)) return "The legacy saved pose is invalid.";
+            }
+            else return "Unsupported save encoding.";
+            if ((uint)field>0x3fff || (uint)entry>ushort.MaxValue) return "Save has an invalid field entry.";
+            int progress=restored.Variables.Read(0,false); string key=$"field.{field}.events";
+            if (_assets.ResolvedAssets.ContainsKey(key+"."+progress)) key+="."+progress;
+            if (!_assets.ResolvedAssets.TryGetValue(key,out var catalogPath)) return "The saved field is not installed.";
+            using var catalog=JsonDocument.Parse(Godot.FileAccess.GetFileAsBytes(catalogPath)); var catalogProgram=catalog.RootElement;
+            if (catalogProgram.GetProperty("schema").GetInt32()!=1 || catalogProgram.GetProperty("catalog").ValueKind!=JsonValueKind.Array || catalogProgram.TryGetProperty("errors",out var catalogErrors) && catalogErrors.GetArrayLength()!=0) return "The saved field catalog is incomplete.";
+            if (catalogProgram.GetProperty("source").TryGetProperty("initial_progress",out var expected) && expected.ValueKind==JsonValueKind.Number && expected.GetInt32()!=progress) return "The saved story progress has no matching installed field catalog.";
+            using var content=_assets.FieldContent(field); if (content.Count==0) return "Could not load the saved field.";
+            using var document=content["document"].AsGodotDictionary(); using var entries=document["entries"].AsGodotArray(); using var layers=document["walkmeshes"].AsGodotArray();
+            if (entry>=entries.Count || checkpoint.Layer>=layers.Count) return "Save has an invalid field entry.";
+            using var layer=layers[checkpoint.Layer].AsGodotDictionary(); var surface=WalkSurface.Load(layer).Project(new(checkpoint.Position.X,checkpoint.Position.Y,checkpoint.Position.Z));
+            if (!surface.Ok || surface.Position.DistanceTo(new(checkpoint.Position.X,checkpoint.Position.Y,checkpoint.Position.Z))>.01f) return "Save location has no walkable surface.";
+            // Only validated storage replaces the current campaign. Restored records become the actual roster owners.
+            CloseSaveSlots(); Campaign=restored; Campaign.Variables.Write(70,2); _loadedCheckpoint=checkpoint;
+            ChangeField(field,entry); return "";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidOperationException or KeyNotFoundException or OverflowException or FormatException)
+        { return "Could not read save: "+error.Message; }
+    }
+}

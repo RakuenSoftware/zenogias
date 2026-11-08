@@ -165,10 +165,13 @@ class BattleEventCompiler:
         return flow
 
     @classmethod
-    def from_source(cls,source,dialogs,field=2,battle=1,event=1,*,compact_invocations=False):
+    def from_source(cls,source,dialogs,field=2,battle=1,event=1,*,compact_invocations=False,native_encounter=False):
         if len(source)<0x44:raise ValueError('Truncated battle-event header.')
         count = struct.unpack_from('<I',source,0x40)[0]
-        pending,visited,requested = [(actor,slot) for actor in range(count) for slot in (0,1)],set(),set()
+        if native_encounter:
+            entry=struct.unpack_from('<H',source,0x44)[0];code=0x44+count*16
+            if code+entry>=len(source) or source[code+entry]!=0x20:raise ValueError('Native encounter requires its original cinematic prelude.')
+        pending,visited,requested = ([] if native_encounter else [(actor,slot) for actor in range(count) for slot in (0,1)]),set(),set()
         routines={}
         while pending:
             actor,slot = pending.pop(0)
@@ -245,11 +248,11 @@ class BattleEventCompiler:
                 selectors.append(dict(automatic=True,when={'all':[dict(path=['cadence','phase'],value=actor),dict(path=['cadence','steps',str(actor)],op='gt',value=0),dict(path=path+['selected_steps'],op='ne',value_path=['cadence','steps',str(actor)]),dict(path=path+['slots',str(call_slot),'routine'],op='ne',value=-1)]},effects=[dict(op='copy',path=path+['selected_steps'],value_path=['cadence','steps',str(actor)]),dict(op='set',path=path+['selected_slot'],value=call_slot),dict(op='copy',path=path+['last_entry'],value_path=path+['slots',str(call_slot),'routine'])],to='select'))
         cadence=dict(id='battle.cadence',auto_start=True,repeatable=True,journal_transitions=False,when=dict(path=['_event_clock'],op='gt',value_path=clock),entry='schedule',enter=enter,nodes={'schedule':dict(transitions=phases)})
         selection=dict(id='battle.invocations',auto_start=True,journal_transitions=False,entry='select',nodes={'select':dict(transitions=selectors)})
-        actors={str(actor):dict(last_entry=0,selected_slot=0,selected_steps=-1,slots={str(index):dict(routine=0 if index==0 else -1,priority=7) for index in range(8)}) for actor in range(count)}
-        return dict(schema=1,catalog=[cadence,selection]+catalog,actions={'battle.enter':{},'battle.tick':{}},configuration=dict(journal_lifecycle=False,transition_budget=16384),world=dict(actors=actors,cadence=dict(tick=0,phase=-1,quotient=0,steps={str(actor):0 for actor in range(count)}),presentation=dict(dialogue_style=dict(x=32767,y=32767,width=16,height=8,flags=496))),source=dict(field=field,battle=battle,event=event,script_sha256=hashlib.sha256(source).hexdigest(),actor_count=count,routines=len(visited),invocation_slot_limits=slot_limits))
+        actors={str(actor):dict(last_entry=0,selected_slot=0,selected_steps=-1,slots={str(index):dict(routine=0 if index==0 and not native_encounter else -1,priority=7) for index in range(8)}) for actor in range(count)}
+        return dict(schema=1,catalog=[] if native_encounter else [cadence,selection]+catalog,actions={'battle.enter':{},'battle.tick':{}},configuration=dict(journal_lifecycle=False,transition_budget=16384),world=dict(actors=actors,cadence=dict(tick=0,phase=-1,quotient=0,steps={str(actor):0 for actor in range(count)}),presentation=dict(dialogue_style=dict(x=32767,y=32767,width=16,height=8,flags=496))),source=dict(field=field,battle=battle,event=event,script_sha256=hashlib.sha256(source).hexdigest(),actor_count=count,routines=len(visited),invocation_slot_limits=slot_limits,initial_event_halted=native_encounter))
 
     @classmethod
-    def from_disc(cls,disc,field=2,battle=1,*,compact_invocations=False):
+    def from_disc(cls,disc,field=2,battle=1,*,compact_invocations=False,native_encounter=False):
         from .battle_assets import BattleAssetImporter
         from .rig_assets import RigAssetImporter
         from .text import messages
@@ -258,4 +261,4 @@ class BattleEventCompiler:
         bank = RigAssetImporter.parts(disc.file(disc.dirs[32]))
         source = unpack(bank[arena.configuration[3]*2])
         dialogs = messages(unpack(bank[arena.configuration[3]*2+1]))
-        return cls.from_source(source,dialogs,field,battle,arena.configuration[3],compact_invocations=compact_invocations)
+        return cls.from_source(source,dialogs,field,battle,arena.configuration[3],compact_invocations=compact_invocations,native_encounter=native_encounter)

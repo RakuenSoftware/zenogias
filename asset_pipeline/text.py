@@ -3,6 +3,7 @@ import struct
 
 
 def messages(bundle):
+    if len(bundle)>=4 and struct.unpack_from('<I',bundle)[0]==0xffff:return []
     count = struct.unpack_from('<I', bundle)[0] + 1
     offsets = struct.unpack_from(f'<{count}H', bundle, 4)
     result = []
@@ -18,16 +19,30 @@ def messages(bundle):
             elif value == 2:
                 text += '\n\n'
                 tokens.append(dict(type='page', offset=len(text)))
+            elif value == 3:tokens.append(dict(type='confirm_pause',offset=len(text)))
             elif value == 15:
                 sub = bundle[cursor]
                 cursor += 1
                 operand = bundle[cursor]
                 cursor += 1
-                if sub == 0:tokens.append(dict(type='pause', offset=len(text), ticks=operand))
+                if sub == 4:
+                    cursor -= 1  # Retail 80034188: parameter is source word 1C, not the next byte.
+                    tokens.append(dict(type='item_name',offset=len(text)))
+                elif sub == 0:tokens.append(dict(type='pause', offset=len(text), ticks=operand//2))
                 elif sub == 2:
-                    automatic += operand
-                    tokens.append(dict(type='auto_close', offset=len(text), ticks=operand))
-                elif sub == 1:tokens.append(dict(type='style', offset=len(text), value=operand))
+                    duration = (operand+2)//2
+                    automatic += duration
+                    tokens.append(dict(type='auto_close', offset=len(text), ticks=duration))
+                elif sub == 13:
+                    if bundle[cursor:cursor+2] != bytes((15,2)) or cursor+3 >= len(bundle) or bundle[cursor+3] != 0:
+                        raise ValueError('Nonterminal confirmable dialogue delay is not verified.')
+                    # Retail 800343E0 sets a confirmable delay and auto-close.
+                    # The render routine decrements once in the token frame,
+                    # twice in subsequent waiting frames, then closes on the
+                    # next update. Confirm skips to the following close token.
+                    tokens.append(dict(type='confirm_window',offset=len(text),ticks=(operand+2)//2,confirmed_ticks=(bundle[cursor+2]+2)//2+1,timeout_choice=255))
+                elif sub == 1:tokens.append(dict(type='rate', offset=len(text), value=operand))
+                elif sub == 14:tokens.append(dict(type='character_delay', offset=len(text), value=operand))
                 elif sub == 5:
                     names = ['Fei','Citan','Elly','Bart','Billy','Rico','Emeralda','Chu-Chu','Maria']
                     text += names[operand] if operand < len(names) else '{character:' + str(operand) + '}'
@@ -36,6 +51,7 @@ def messages(bundle):
             elif 32 <= value <= 57:text += chr(value - 32 + 65)
             elif 61 <= value <= 86:text += chr(value - 61 + 97)
             elif value in punctuation:text += punctuation[value]
+            elif 16<=value<254:text += chr(0xe000+value)
             else:tokens.append(dict(type='unresolved_character', offset=len(text), value=value))
         metadata = 4+count*2+index*2
         dimensions = dict(width=bundle[metadata],height=bundle[metadata+1]) if metadata+2<=min(offsets) else {}
@@ -45,7 +61,7 @@ def messages(bundle):
 class DialogueFontImporter:
     """Original 16x11 boot glyphs as a native bitmap-font atlas."""
     @staticmethod
-    def export(disc, destination):
+    def export(disc, destination, *, labels=None):
         import hashlib
         import json
         from pathlib import Path
@@ -75,6 +91,61 @@ class DialogueFontImporter:
         destination.mkdir(parents=True,exist_ok=True)
         atlas.save(destination/'dialogue-font.png')
         document = dict(schema=1,size=11,ascent=11,descent=1,glyphs=glyphs,texture='graphics/dialogue.font',source_sha256=hashlib.sha256(raw).hexdigest())
+        if labels is not None:
+            # renderString's one-line buffer is 57 four-pixel cells. The
+            # original rasterizer ORs a one-pixel outline around each ink bit;
+            # index1/3 are the light font color, index2 is the blue outline.
+            # Keep the padded 13-row texture and source advances, including
+            # clearing the next scanline before compositing each glyph.
+            document['labels'] = {}
+            colors = ((0,0,0,0),(238,238,238,255),(49,33,132,255),(238,238,238,255))
+            fallback = None
+            for identifier, encoded in labels.items():
+                pixels = [[0]*240 for _ in range(13)]; cursor = 0
+                position = 0
+                while position < len(encoded):
+                    code = encoded[position]; position += 1
+                    if not base <= code <= highest:raise ValueError('Untranslated control or extended character in battle label.')
+                    advance = 8 if code-base < narrow else 12
+                    glyph_offset = offset+(code-base)*22
+                    bitmap = None
+                    # Retail 80034FFC selects a 256-glyph page for a prefix;
+                    # FFFF instead uses the boot executable's fallback bitmap.
+                    if lead and code >= lead:
+                        if position == len(encoded):raise ValueError('Truncated extended character in battle label.')
+                        second = encoded[position]; position += 1
+                        glyph_offset = offset+wide_offset+(code-lead)*256*22+second*22
+                        advance = 8 if code == lead and second < trail else 12
+                        if code == second == 255:
+                            if fallback is None:
+                                executable = disc.executable(); load = struct.unpack_from('<I',executable,24)[0]; start = 2048+0x800501d0-load
+                                if start < 2048 or start+22 > len(executable):raise ValueError('Missing original fallback font glyph.')
+                                fallback = executable[start:start+22]
+                            bitmap = fallback
+                    if bitmap is None:
+                        if glyph_offset < offset or glyph_offset+22 > len(raw):raise ValueError('Extended character exceeds original font.')
+                        bitmap = raw[glyph_offset:glyph_offset+22]
+                    if cursor+advance > 228:break
+                    for y in (0,1):
+                        for x in range(12):pixels[y][cursor+x] = 0
+                    for row in range(11):
+                        for x in range(12):pixels[row+2][cursor+x] = 0
+                        bits = struct.unpack_from('<H',bitmap,row*2)[0]
+                        for column in range(12):
+                            if not bits & (1 << (7-column if column<8 else 23-column)):continue
+                            # The packed source expands one font bit into a
+                            # 3x3 outline, with the central pixel as ink.
+                            for dy in range(3):
+                                for dx in range(3):
+                                    x = cursor+column+dx
+                                    if x < cursor+12:pixels[row+dy][x] |= 1 if dx==dy==1 else 2
+                    cursor += advance
+                if cursor == 0:continue
+                image = Image.new('RGBA',(cursor,13))
+                image.putdata([colors[pixels[y][x]] for y in range(13) for x in range(cursor)])
+                filename = 'dialogue-label-'+str(identifier)+'.png'; image.save(destination/filename)
+                document['labels'][str(identifier)] = dict(file=filename,width=cursor,height=13)
+            if fallback is not None:document['fallback_font_sha256']=hashlib.sha256(fallback).hexdigest()
         (destination/'dialogue-font.json').write_text(json.dumps(document,separators=(',',':'))+'\n')
         return document
 

@@ -1,0 +1,87 @@
+using System.Collections.Generic;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using Wol.Engine.Combat;
+
+namespace Xeno.Combat;
+
+public enum BattleActionKind : byte { End, Attack, Approach, Animation, CopyEnemy, ShowName, Delay, Camera, HideName, Relocate, Return, Item }
+public enum TargetRow : byte { Any, Same, Other }
+
+[InlineArray(BattleState.SlotCount)]
+public struct DamagePackets { private DamagePacket _first; }
+
+public record struct BattleAction(BattleActionKind Kind, int DamageRecord = 0, int Animation = 0, int Name = 0, int Argument = 0, int TargetMask = 0, int Delay = 0)
+{
+    public int Target;
+    public BattleItem Item;
+    public Vector3 StartHome, Home;
+    public BattleWaypoint[]? Route;
+    public DamagePackets Impact;
+    public ushort DefeatedMask;
+}
+
+public readonly record struct BattleWaypoint(Vector3 Position,int Animation);
+
+public sealed partial class AttackProfile
+{
+    public int Character = -1, Gear = -1;
+    public CommandStep<XenoWorld, CombatCommand>[][][] Records { get; init; } = [];
+}
+
+public enum BattleProgram : byte { None, Turn, EndTurn, Reaction, PlayerApproach, PlayerAttack, PlayerMove, PlayerReturn, PlayerItem }
+
+public sealed class BattleActionQueue
+{
+    public CommandSequence<BattleAction> Playback { get; } = new();
+    public BattleParticipant? Actor, ExpectedActor;
+    public BattleProgram Program, ExpectedProgram;
+    public long Requested, Running, Completed, PlanRequested, PlanCompleted;
+    public bool NameNext;
+}
+
+public enum TurnStage : byte { Start, Initialized, Check, Time, Selected, Status, Active, PostWait, Post, Finish, Reloaded, Finished }
+public enum BattlePhase : byte { Initializing, Waiting, Player, Enemy, PlayerEnd, Defeat, Victory, Escaped }
+
+public sealed class TurnCycle
+{
+    public TurnStage Stage;
+    public BattlePhase Result;
+    public int Slot = -1, PostIndex;
+    public long TimeSeen, Requested, Completed;
+    public int[] Party { get; init; } = [0, 1, 2];
+    public int[] Enemies { get; init; } = [3, 4, 5, 6, 7, 8, 9, 10];
+    public int[] EndTurn { get; init; } = [];
+}
+
+/// <summary>The source enemy program has sixteen byte and eight word variables.</summary>
+public sealed class EnemyMemory
+{
+    public byte[] Bytes { get; } = new byte[16];
+    public ushort[] Words { get; } = new ushort[8];
+}
+
+public sealed class EnemyDecisions
+{
+    public byte[,] Contexts { get; } = new byte[32, 8];
+    public EnemyMemory[] Enemies { get; } = [new(), new(), new(), new(), new(), new(), new(), new()];
+    public List<BattleAction> Plan = new(32);
+    public int ReadySlot = -1, TurnSlot = -1, ReactionSlot = -1, EndTurnSlot = -1;
+    public uint Quotient;
+    public BattleProgram ReadyProgram;
+}
+
+public sealed class TargetNavigation
+{
+    public int Current, Direction, Selected;
+    public int[] Order { get; set; } = new int[BattleState.SlotCount];
+    public long Requested, Completed;
+}
+
+public sealed class TargetPriority
+{
+    public int[] Entries { get; } = new int[12];
+    public bool[] SameRows { get; } = new bool[12];
+    public int Count, Default;
+    public long Requested, Completed;
+}

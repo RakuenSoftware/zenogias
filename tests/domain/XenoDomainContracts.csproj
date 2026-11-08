@@ -1,0 +1,64 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <Optimize>true</Optimize>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <BaseOutputPath>../../.cache/domain-contracts/bin/</BaseOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../addons/wol_engine/runtime/combat/CommandExecutor*.cs" />
+    <Compile Include="../../addons/wol_engine/runtime/combat/CommandSequence.cs" />
+    <Compile Include="../../addons/wol_engine/runtime/party/Roster.cs" />
+    <Compile Include="../../runtime/XenoWorld*.cs" />
+    <Compile Include="../../runtime/TitleSequence.cs" />
+    <Compile Include="../TitleSequenceContracts.cs" />
+    <Compile Include="../../runtime/ScriptVariables.cs" />
+    <Compile Include="../../runtime/CharacterState.Disc.cs" />
+    <Compile Include="../../runtime/XenoFieldBindings*.cs" />
+    <Compile Include="../../runtime/XenoFieldState.cs" />
+    <Compile Include="../../runtime/FieldTransitionState.cs" />
+    <Compile Include="../../runtime/FieldMovieState.cs" />
+    <Compile Include="../../runtime/BattleHandoffState.cs" />
+    <Compile Include="../../runtime/BattleCinematicState.cs" />
+    <Compile Include="../../runtime/BattleEffectsState.cs" />
+    <Compile Include="../../addons/wol_engine/runtime/world/ActorPhysicsState.cs" />
+    <Compile Include="../../addons/wol_engine/runtime/world/ActorJumpState.cs" />
+    <Compile Include="../../addons/wol_engine/runtime/flow/*.cs" />
+    <Compile Include="../../runtime/InventoryState.cs" />
+    <Compile Include="../../runtime/ShopState.cs" />
+    <Compile Include="../../runtime/combat/BattleState.cs" />
+    <Compile Include="../../runtime/combat/BattleControls.cs" />
+    <Compile Include="../../runtime/combat/BattleItems.cs" />
+    <Compile Include="../../runtime/combat/BattleDamageDisplays.cs" />
+    <Compile Include="../../runtime/combat/BattleEncounter*.cs" />
+    <Compile Include="../../runtime/combat/AttackProfile.Import.cs" />
+    <Compile Include="../../runtime/combat/BattleDecisions.cs" />
+    <Compile Include="../../runtime/combat/EnemyDecisionBindings.cs" />
+    <Compile Include="../../runtime/combat/BattleRewards*.cs" />
+    <Compile Include="../../runtime/combat/XenogearsCombatRules*.cs" />
+    <Compile Include="XenoDomainContracts.cs" />
+    <Compile Include="ReadinessContracts.cs" />
+    <Compile Include="StatusContracts.cs" />
+    <Compile Include="TurnSourceContracts.cs" />
+    <Compile Include="TurnLifecycleContracts.cs" />
+    <Compile Include="BattleContracts.cs" />
+    <Compile Include="DamageContracts.cs" />
+    <Compile Include="EntryContracts.cs" />
+    <Compile Include="EnemyDecisionContracts.cs" />
+    <Compile Include="EncounterContracts.cs" />
+    <Compile Include="EscapeContracts.cs" />
+    <Compile Include="MenuContracts.cs" />
+    <Compile Include="TargetMarkerContracts.cs" />
+    <Compile Include="NavigationContracts.cs" />
+    <Compile Include="ItemContracts.cs" />
+    <Compile Include="ItemMenuContracts.cs" />
+    <Compile Include="../DamageDisplayContracts.cs" />
+    <Compile Include="RewardContracts.cs" />
+    <Compile Include="InventoryContracts.cs" />
+    <Compile Include="ShopContracts.cs" />
+    <Compile Include="ShopSourceContracts.cs" />
+    <Compile Include="SaveContracts.cs" />
+  </ItemGroup>
+</Project>

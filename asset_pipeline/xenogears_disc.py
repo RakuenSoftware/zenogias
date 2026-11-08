@@ -25,6 +25,33 @@ def unpack(b):
  return bytes(out[:n])
 
 class XenogearsDisc:
+    INVENTORY_BANKS=((0,0x2026,0x1f90,150),(1,0x1d9c,0x1d38,100),(2,0x1ec8,0x1e00,200),(3,0x2120,0x20bc,100),(4,0x221a,0x2184,150))
+    DROP_CATEGORIES=(1,2,0,3,4)
+    # Kernel A4 records are also the base of enemy battle records. Preserve
+    # storage widths here; individual battle rules choose signed arithmetic.
+    CHARACTER_STATS = {
+        'hp':(0x4c,'H'),'max_hp':(0x4e,'H'),'ep':(0x50,'H'),'max_ep':(0x52,'H'),
+        'armour':(0x2d,'B'),'command_loadout':(0x56,'B'),
+        'weapon_id':(0x6a,'B'),**{f'accessory_{slot}':(0x74+slot,'B') for slot in range(3)},
+        'attack':(0x58,'B'),'defence':(0x59,'B'),'agility':(0x5a,'B'),
+        'ether':(0x5b,'B'),'ether_defence':(0x5c,'B'),'hit':(0x5e,'B'),'evade':(0x5f,'B'),'special_accuracy':(0x60,'B'),
+        'learning_rate':(0x55,'B'),'learning_modifier':(0xa1,'B'),
+        **{f'proficiency_{i}':(0x90+i*2,'H') for i in range(7)},
+        'physical_exp':(0x3c,'I'),'ether_exp':(0x40,'I'),
+        'physical_exp_remaining':(0x44,'i'),'ether_exp_remaining':(0x48,'i'),
+        'ether_level':(0x63,'B'),'level':(0x62,'B'),'kill_tracker':(0x3a,'H'),'commands_enabled':(0x7a,'H'),
+        'weight_base':(0x77,'B'),'weight_extra':(0x78,'B'),
+        **{f'status{offset:x}':(offset,'H') for offset in (0x32,0x34,0x36,0x38,0x7c,0x7e,0x80,0x82,0x84,0x86,0x88,0x8a,0x8c,0x8e)},
+    }
+    # Original Gear records begin at kernel offset 0x978. The retail
+    # damage/item routines access fuel as adjacent u16 words at 0x38/0x3a;
+    # Noah's partial C++ header currently labels these as s32 fields.
+    GEAR_STATS={'gear_hp':(0x60,'I'),'gear_max_hp':(0x64,'I'),
+                'gear_fuel':(0x38,'H'),'gear_max_fuel':(0x3a,'H'),
+                'gear_status7c':(0x7c,'H'),'gear_agility':(0x98,'B'),
+                'gear_engine_output':(0x3c,'B'),'gear_power_scale':(0x3f,'B'),'gear_armour':(0x70,'H'),
+                'gear_power_trait0':(0x12,'B'),'gear_power_trait1':(0x1a,'B'),'gear_power_trait2':(0x22,'B'),
+                'gear_status80':(0x80,'H'),'gear_status82':(0x82,'H'),'gear_status84':(0x84,'H'),'gear_status86':(0x86,'H')}
     def __init__(self, path):
         self.path = Path(path)
         if self.path.suffix.lower() == '.cue':
@@ -81,20 +108,56 @@ class XenogearsDisc:
     def field(self, index):
         return self.file(self.dirs[4] + index * 2 + 182)
 
+    def executable(self):
+        """Read the root boot executable named by the disc's SYSTEM.CNF.
+
+        The boot program is an ISO9660 file, outside Xenogears' private FAT.
+        Disc 1 and Disc 2 use different names and sector locations.
+        """
+        import re
+        volume=self.read(16,2048)
+        if volume[:7]!=b'\x01CD001\x01' or struct.unpack_from('<H',volume,128)[0]!=2048:raise ValueError('Invalid boot ISO9660 volume.')
+        root=self.read(struct.unpack_from('<I',volume,158)[0],struct.unpack_from('<I',volume,166)[0])
+        files={};offset=0
+        while offset<len(root):
+            length=root[offset]
+            if not length:offset=(offset//2048+1)*2048;continue
+            if length<34 or offset+length>len(root):raise ValueError('Truncated boot directory record.')
+            record=root[offset:offset+length];count=record[32]
+            if 33+count>length:raise ValueError('Truncated boot directory name.')
+            if not record[25]&2:
+                files[record[33:33+count].upper()]=(struct.unpack_from('<I',record,2)[0],struct.unpack_from('<I',record,10)[0])
+            offset+=length
+        if b'SYSTEM.CNF;1' not in files:raise ValueError('Missing disc boot configuration.')
+        configuration=self.read(*files[b'SYSTEM.CNF;1'])
+        boot=re.search(rb'(?im)^\s*BOOT\s*=\s*cdrom:\\([^\\\r\n]+)\s*$',configuration)
+        if boot is None or boot[1].strip().upper() not in files:raise ValueError('Missing root boot executable.')
+        raw=self.read(*files[boot[1].strip().upper()])
+        if len(raw)<2048 or raw[:8]!=b'PS-X EXE' or struct.unpack_from('<I',raw,28)[0]>len(raw)-2048:raise ValueError('Truncated original boot executable.')
+        return raw
+
     def initial_campaign_state(self):
         """Decode the kernel's New Game party, not a guessed opening roster.
 
         Directory 0x10/file3 and offsets follow kernel/gameState.cpp/.h in
-        Noah. Character stats and save-only fields remain outside this view.
+        Noah. Read combat stats alongside the party and assigned Gears.
         """
         data = self.file(self.dirs[16] + 1)
         if len(data)<0x231c:raise ValueError('Truncated initial campaign state.')
         party = [member for member in data[0x1d34:0x1d37] if member!=255]
         if not party or any(member>10 for member in party):raise ValueError('Invalid initial party.')
         available = struct.unpack_from('<H',data,0x1d30)[0]
-        return dict(party=party,available_party=[i for i in range(11) if available&(1<<i)],
-                    assigned_gears={str(i):struct.unpack_from('<b',data,0x26c+i*0xa4+0xa0)[0] for i in range(11)},
-                    gold=struct.unpack_from('<I',data,0x1924)[0])
+        gears={str(i):struct.unpack_from('<b',data,0x26c+i*0xa4+0xa0)[0] for i in range(11)}
+        characters={str(i):dict({name:struct.unpack_from('<'+encoding,data,0x26c+i*0xa4+offset)[0] for name,(offset,encoding) in self.CHARACTER_STATS.items()},ap_per_turn=data[0x16c0+i*0x20+0x17],**{f'abilities_{word}':struct.unpack_from('<H',data,0x16c0+i*0x20+word*2)[0] for word in range(4)}) for i in range(11)}
+        for character,gear in gears.items():
+            if gear not in range(-1,20):raise ValueError('Invalid initial Gear assignment.')
+            if gear>=0:characters[character].update({name:struct.unpack_from('<'+encoding,data,0x978+gear*0xa4+offset)[0] for name,(offset,encoding) in self.GEAR_STATS.items()})
+        return dict(party=party,party_frame_mask=struct.unpack_from('<H',data,0x1d32)[0],available_party=[i for i in range(11) if available&(1<<i)],
+                    assigned_gears=gears,
+                    inventory={str(category*256+data[ids+slot]):min(99,data[quantity+slot]) for category,ids,quantity,count in self.INVENTORY_BANKS for slot in range(count) if data[ids+slot]!=255 and data[quantity+slot]>0},
+                    inventory_slots={str(category):[category*256+data[ids+slot] if data[ids+slot]!=255 and data[quantity+slot]>0 else -1 for slot in range(count)] for category,ids,quantity,count in self.INVENTORY_BANKS},
+                    gold=struct.unpack_from('<I',data,0x1924)[0],
+                    character_stats=characters)
 
     def movie(self, file_number):
         index = self.dirs[25] + file_number - 2
@@ -108,6 +171,36 @@ class XenogearsDisc:
             raise ValueError('Movie entry is truncated or is not an STR stream.')
         return data, dict(fat_index=index, sector=sector, xa_bytes=size,
                           raw_bytes=length, directory=25, file_number=file_number)
+
+    def install_movie(self, destination, file_number, *, first_frame=1, final_frame=None, sector_offset=0):
+        """Convert an original STR range, keeping its frame numbers in provenance."""
+        import hashlib
+        import json
+        import subprocess
+        import tempfile
+        data, source = self.movie(file_number)
+        frame_numbers = [struct.unpack_from('<I',data,offset+32)[0] for offset in range(0,len(data),2352)
+                         if data[offset+24:offset+28]==bytes.fromhex('60010180') and struct.unpack_from('<H',data,offset+28)[0]==0]
+        if not frame_numbers or frame_numbers!=sorted(set(frame_numbers)):raise ValueError('Invalid STR frame sequence.')
+        if final_frame is None:final_frame=frame_numbers[-1]
+        if first_frame not in frame_numbers or final_frame not in frame_numbers or first_frame>final_frame:raise ValueError('Movie range is outside the original STR stream.')
+        if not 0<=sector_offset<len(data)//2352:raise ValueError('Invalid movie sector offset.')
+        destination=Path(destination);destination.parent.mkdir(parents=True,exist_ok=True)
+        start=first_frame-frame_numbers[0];end=final_frame-frame_numbers[0]+1
+        with tempfile.TemporaryDirectory(prefix='xeno-str-') as temporary:
+            original=Path(temporary)/'movie.str';original.write_bytes(data)
+            subprocess.run(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-y','-i',str(original),
+                            '-map','0:v:0','-map','0:a:0?',
+                            '-vf',f'trim=start_frame={start}:end_frame={end},setpts=PTS-STARTPTS',
+                            '-af',f'atrim=start={start/15}:end={end/15},asetpts=PTS-STARTPTS',
+                            '-c:v','libtheora','-q:v','8','-pix_fmt','yuv420p','-c:a','libvorbis','-q:a','5',str(destination)],check=True)
+        probe=json.loads(subprocess.check_output(['ffprobe','-v','error','-count_packets','-show_streams','-show_format','-of','json',str(destination)]))
+        video=next(stream for stream in probe['streams'] if stream['codec_type']=='video')
+        if (video['width'],video['height'],int(video['nb_read_packets']))!=(320,224,end-start):raise ValueError('Converted movie changed its dimensions or frame range.')
+        audio=next((stream for stream in probe['streams'] if stream['codec_type']=='audio'),{})
+        source.update(disc_identifier=self.identifier,sha256=hashlib.sha256(data).hexdigest(),first_frame=first_frame,final_frame=final_frame,sector_offset=sector_offset)
+        return dict(file=destination.name,sha256=hashlib.sha256(destination.read_bytes()).hexdigest(),source=source,
+                    duration=float(probe['format']['duration']),size=[320,224],audio_channels=audio.get('channels',0))
 
     def install_archive(self, destination):
         """Preserve every positive FAT resource and raw XA movie sectors."""

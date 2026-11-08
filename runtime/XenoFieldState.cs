@@ -1,0 +1,243 @@
+using System;
+using System.Globalization;
+using System.Numerics;
+using System.Text.Json;
+using Wol.Engine.Flow;
+using Wol.Engine.World;
+
+namespace Xeno;
+
+public struct ScriptRequestState { public int Requested, Running, Completed, Priority, Order; }
+public record struct FieldDialogueStyle
+{
+    public double X, Y, Width, Height; public uint Flags;
+    public FieldDialogueMeasure Measure(int messageColumns,int messageLines,bool battle,bool portrait)
+    {
+        if (battle) return new(Math.Clamp((int)Width*12+(portrait?88:24),24,296),Math.Clamp((int)Height,1,4)*13+20,Math.Clamp((int)Height,1,4));
+        int columns=Width==0?messageColumns:(int)Width,lines=Height==0?messageLines:(int)Height;
+        if (portrait) { columns=Math.Max(24,columns)+17; lines=4; }
+        lines=Math.Clamp(lines,1,13); return new(Math.Clamp(columns*4+16,24,296),lines*14+16,lines);
+    }
+    public static FieldDialogueStyle Load(JsonElement source)
+    {
+        foreach (var property in source.EnumerateObject()) if (property.Name is not ("x" or "y" or "width" or "height" or "flags")) throw new ArgumentException("Unknown dialogue-style component: " + property.Name);
+        var style = new FieldDialogueStyle { X = source.GetProperty("x").GetDouble(), Y = source.GetProperty("y").GetDouble(), Width = source.GetProperty("width").GetDouble(), Height = source.GetProperty("height").GetDouble(), Flags = source.GetProperty("flags").GetUInt32() };
+        if (!double.IsFinite(style.X) || !double.IsFinite(style.Y) || !double.IsFinite(style.Width) || !double.IsFinite(style.Height)) throw new ArgumentException("Dialogue style contains a nonfinite component.");
+        return style;
+    }
+}
+public readonly record struct FieldDialogueMeasure(int Width,int Height,int Lines);
+public sealed class ScriptEntityState : ActorPhysicsState
+{
+    public override bool? Collision
+    {
+        get => (Flags0&0x81)==0;
+        set { if (value.HasValue) Flags0=value.Value?Flags0&~0x80u:Flags0|0x80u; }
+    }
+    private float _fixedFacing;
+    public override float? FixedFacing
+    {
+        get => (Flags0&0x8000)!=0?_fixedFacing:null;
+        set { if (value.HasValue) { _fixedFacing=value.Value; Flags0|=0x8000; } else Flags0&=~0x8000u; }
+    }
+    public bool Initialized, SurfaceContact, QueryVisible;
+    public bool Enabled
+    {
+        get => (Flags0&1)==0;
+        set => Flags0=value?Flags0&~1u:Flags0|1u;
+    }
+    public long UpdateTick;
+    public int InventorySlot, InventoryFree, ItemQuery, ItemCount, GoldOperand, PartySlotIndex;
+    private uint _flags0;
+    public uint Flags0
+    {
+        get => (_flags0&~0x800u)|(Jump.Active?0x800u:0);
+        set { _flags0=value&~0x800u; Jump.Active=(value&0x800)!=0; }
+    }
+    public uint Flags4;
+    public double ForcedElevation, BaseHeight;
+    public CharacterState? Character;
+    public Vector3 Destination;
+    public int DestinationTicks;
+    public FieldDialogueStyle Dialogue;
+}
+public sealed class FieldParticleOperands
+{
+    public double StartX, StartY, StartZ, EndX, EndY, EndZ, Speed, GravityX, GravityY, GravityZ, StartRange, EndRange, Width, Height, WidthDelta, HeightDelta, Red, Green, Blue, RedDelta, GreenDelta, BlueDelta;
+}
+public sealed class FieldCameraOrbitOperands
+{
+    public double Heading,Pitch,Distance;
+    public Vector3 Point;
+}
+public sealed class FieldInputState
+{
+    public int Buttons, Accumulated, Pressed;
+    public long Serial;
+    public void SetButtons(int buttons)
+    {
+        Pressed|=buttons&~Buttons; Accumulated|=buttons;
+        if (Buttons!=buttons) { Buttons=buttons; Serial++; }
+    }
+}
+public sealed class FieldCheckpointState
+{
+    public bool Pending; public Vector3 Position; public int Layer; public double Heading,CameraSector;
+    public static FieldCheckpointState ReadSave(JsonElement source)
+    {
+        var position=source.GetProperty("position");
+        if (position.GetArrayLength()!=3) throw new ArgumentException("The saved field position has an invalid shape.");
+        var checkpoint=new FieldCheckpointState { Pending=true,Position=new(position[0].GetSingle(),position[1].GetSingle(),position[2].GetSingle()),Layer=source.GetProperty("layer").GetInt32(),Heading=source.GetProperty("heading").GetDouble(),CameraSector=source.GetProperty("camera_sector").GetDouble() };
+        if (!float.IsFinite(checkpoint.Position.X) || !float.IsFinite(checkpoint.Position.Y) || !float.IsFinite(checkpoint.Position.Z) || checkpoint.Layer<0 || !double.IsFinite(checkpoint.Heading) || !double.IsFinite(checkpoint.CameraSector)) throw new ArgumentException("The saved field pose is invalid.");
+        return checkpoint;
+    }
+}
+public sealed class FieldMenuState
+{
+    public int Mode { get; private set; }
+    public PresentationReceipt? Receipt { get; private set; }
+    public bool Request(int mode,in PresentationReceipt receipt)
+    {
+        if (Receipt.HasValue || !receipt.Awaited) return false;
+        Mode=mode; Receipt=receipt; return true;
+    }
+    public bool Finish(IFlowControl<XenoWorld> events,in PresentationReceipt receipt)
+    {
+        if (Receipt!=receipt || !events.Complete(receipt)) return false;
+        Receipt=null; return true;
+    }
+    public bool Cancel(in PresentationReceipt receipt)
+    {
+        if (Receipt!=receipt) return false; Receipt=null; return true;
+    }
+}
+public sealed class FieldEncounterState
+{
+    public int Period, Count, Index, Candidate, Span, Found, Countdown, Roll, Selected, Requested, Running, Completed;
+    public bool ResetRequested;
+    public readonly int[] Timers = new int[32];
+}
+
+/// <summary>One scene owns its actual script requests and flags. Campaign stats and source words stay on XenoWorld.</summary>
+public sealed class XenoFieldState
+{
+    public readonly ScriptVariables Variables = new(0x400,0x400);
+    public readonly ScriptEntityState[] Entities;
+    public readonly ScriptRequestState[] Requests;
+    public readonly FieldParticleOperands ParticleOperands = new();
+    public readonly FieldInputState Input = new();
+    public readonly FieldCameraOrbitOperands CameraOrbit = new();
+    public readonly FieldCheckpointState Checkpoint;
+    public readonly FieldMenuState Menu = new();
+    public readonly ShopState? Shop;
+    public readonly FieldEncounterState Encounters = new();
+    public readonly FieldTransitionState Transition = new();
+    public readonly FieldMovieState Movie = new();
+    public WorldMapArrival? WorldMapArrival { get; internal set; }
+    public readonly BattleHandoffState BattleHandoff = new();
+    public BattleEffectsState Effects { get; } = new();
+    public BattleCinematicState? Cinematic { get; internal set; }
+    public readonly int FieldId;
+    public IFlowControl<XenoWorld>? Events;
+    public int InitializedCount, RequestOrder, MenuMode;
+    public uint PartyFrameMask;
+    public bool FirstTick, MenuOpen, PauseDisabled, EncountersEnabled = true, BattlePending;
+    public int Notifications { get; private set; }
+
+    public XenoFieldState(JsonElement program,FieldCheckpointState? checkpoint=null)
+    {
+        Checkpoint=checkpoint??new();
+        FieldId = program.GetProperty("source").TryGetProperty("field", out var sourceField) ? sourceField.GetInt32() : -1;
+        if (program.GetProperty("world").TryGetProperty("vars",out var variables)) foreach (var variable in variables.EnumerateObject())
+        {
+            int address=int.Parse(variable.Name,CultureInfo.InvariantCulture);
+            if (address>=0x400) Variables.Write(address,variable.Value.GetInt64());
+        }
+        var world = program.GetProperty("world"); int count = 0;
+        if (world.TryGetProperty("shop_catalog",out var merchant)) Shop=new(new ShopCatalog(merchant));
+        if (world.TryGetProperty("entities", out var entities))
+            foreach (var entity in entities.EnumerateObject()) count = Math.Max(count, int.Parse(entity.Name, CultureInfo.InvariantCulture) + 1);
+        if (count > 256) throw new ArgumentException("A field has too many source actors.");
+        Entities = new ScriptEntityState[count];
+        for (int actor=0;actor<count;actor++) Entities[actor]=new();
+        Requests = new ScriptRequestState[count * 32];
+        if (entities.ValueKind == JsonValueKind.Object)
+            foreach (var entity in entities.EnumerateObject())
+            {
+                int id = int.Parse(entity.Name, CultureInfo.InvariantCulture); var source = entity.Value; ref var target = ref Entities[id];
+                target.Initialized = source.GetProperty("initialized").GetBoolean();
+                target.UpdateTick = source.GetProperty("update_tick").GetInt64(); target.Flags0 = source.GetProperty("flags0").GetUInt32(); target.Enabled=source.GetProperty("enabled").GetBoolean(); target.Flags4 = source.GetProperty("flags4").GetUInt32();
+                var destination = source.GetProperty("destination"); target.Destination = new(destination.GetProperty("x").GetSingle(), destination.TryGetProperty("y", out var y) ? y.GetSingle() : 0, destination.GetProperty("z").GetSingle());
+                target.DestinationTicks = destination.TryGetProperty("ticks", out var duration) ? duration.GetInt32() : 0;
+                target.Dialogue = FieldDialogueStyle.Load(source.GetProperty("dialogue_style"));
+            }
+        if (world.TryGetProperty("requests", out var requests))
+            foreach (var request in requests.EnumerateObject())
+            {
+                var source = request.Value; Requests[RequestAddress(request.Name)] = new() { Requested = source.GetProperty("requested").GetInt32(), Running = source.GetProperty("running").GetInt32(), Completed = source.GetProperty("completed").GetInt32(), Priority = source.GetProperty("priority").GetInt32(), Order = source.GetProperty("order").GetInt32() };
+            }
+        if (world.TryGetProperty("initialized_count", out var initialized)) InitializedCount = initialized.GetInt32();
+        if (world.TryGetProperty("first_tick", out var firstTick)) FirstTick = firstTick.GetBoolean();
+        if (world.TryGetProperty("request_order", out var order)) RequestOrder = order.GetInt32();
+        if (world.TryGetProperty("menu_mode", out var menu)) MenuMode = menu.GetInt32();
+        if (world.TryGetProperty("menu_open", out var open)) MenuOpen = open.GetBoolean();
+        if (world.TryGetProperty("party_frame_mask", out var mask)) PartyFrameMask = mask.GetUInt32();
+        if (world.TryGetProperty("encounters_enabled", out var enabled)) EncountersEnabled = enabled.GetBoolean();
+        if (world.TryGetProperty("battle_transition", out var battle)) BattlePending = battle.GetProperty("pending").GetBoolean();
+        if (world.TryGetProperty("input", out var input))
+        {
+            Input.Buttons = input.GetProperty("buttons").GetInt32(); Input.Accumulated = input.GetProperty("accumulated").GetInt32();
+            if (input.TryGetProperty("pressed", out var pressed)) Input.Pressed = pressed.GetInt32(); if (input.TryGetProperty("serial", out var serial)) Input.Serial = serial.GetInt64();
+        }
+        if (checkpoint==null && world.TryGetProperty("checkpoint", out var initialCheckpoint))
+        {
+            Checkpoint.Pending = initialCheckpoint.GetProperty("pending").GetBoolean(); Checkpoint.Layer = initialCheckpoint.GetProperty("layer").GetInt32(); Checkpoint.Heading = initialCheckpoint.GetProperty("heading").GetDouble(); Checkpoint.CameraSector = initialCheckpoint.GetProperty("camera_sector").GetDouble();
+            var position = initialCheckpoint.GetProperty("position"); Checkpoint.Position = new(position.GetProperty("x").GetSingle(), position.GetProperty("y").GetSingle(), position.GetProperty("z").GetSingle());
+        }
+        if (world.TryGetProperty("encounters", out var encounters))
+        {
+            Encounters.Period = encounters.GetProperty("period").GetInt32(); Encounters.Count = encounters.GetProperty("count").GetInt32(); Encounters.ResetRequested = encounters.GetProperty("reset_requested").GetBoolean();
+            if (encounters.TryGetProperty("countdown",out var value)) Encounters.Countdown=value.GetInt32();
+            if (encounters.TryGetProperty("index",out value)) Encounters.Index=value.GetInt32();
+            if (encounters.TryGetProperty("candidate",out value)) Encounters.Candidate=value.GetInt32();
+            if (encounters.TryGetProperty("span",out value)) Encounters.Span=value.GetInt32();
+            Encounters.Found=encounters.TryGetProperty("found",out value)?value.GetInt32():-1;
+            if (encounters.TryGetProperty("roll",out value)) Encounters.Roll=value.GetInt32();
+            Encounters.Selected=encounters.TryGetProperty("selected",out value)?value.GetInt32():-1;
+            if (encounters.TryGetProperty("requested",out value)) Encounters.Requested=value.GetInt32();
+            if (encounters.TryGetProperty("running",out value)) Encounters.Running=value.GetInt32();
+            if (encounters.TryGetProperty("completed",out value)) Encounters.Completed=value.GetInt32();
+            if (encounters.TryGetProperty("timers",out var timers))
+            {
+                if (timers.GetArrayLength()!=Encounters.Timers.Length) throw new ArgumentException("Invalid source encounter timer count.");
+                for (int i=0;i<Encounters.Timers.Length;i++) Encounters.Timers[i]=timers[i].GetUInt16();
+            }
+            else Array.Fill(Encounters.Timers,65535);
+            if (Encounters.Count is <0 or >32 || Encounters.Period is <0 or >65535) throw new ArgumentException("Invalid source encounter parameters.");
+        }
+    }
+
+    public int RequestAddress(string address)
+    {
+        int separator = address.IndexOf('.');
+        if (separator < 1 || !int.TryParse(address.AsSpan(0, separator), NumberStyles.None, CultureInfo.InvariantCulture, out int actor) || !int.TryParse(address.AsSpan(separator + 1), NumberStyles.None, CultureInfo.InvariantCulture, out int script) || (uint)actor >= Entities.Length || (uint)script >= 32) throw new ArgumentException("Invalid source request address.");
+        return actor * 32 + script;
+    }
+    public bool RequestTransition(XenoWorld world, in FieldDestination destination, in PresentationReceipt receipt,
+        int playerDirection, int cameraDirection, bool approach, ScriptEntityState? body = null)
+    {
+        if (!Transition.Request(destination, receipt, approach, body)) return false;
+        EncountersEnabled = false;
+        world.Variables.Write(4, FieldId & 0x3fff);
+        world.Variables.Write(6, playerDirection & 7);
+        world.Variables.Write(8, cameraDirection & 7);
+        world.Variables.Write(0x12, world.Variables.Read(0x12, false) + 1);
+        world.Variables.Write(2, destination.Entry);
+        return true;
+    }
+    public void PublishChange(XenoWorld _, int slot)
+    {
+        if (Events == null) return;
+        Notifications++; Events.Changed(slot);
+    }
+}

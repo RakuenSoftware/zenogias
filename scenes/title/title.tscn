@@ -1,10 +1,12 @@
-[gd_scene load_steps=7 format=3]
+[gd_scene load_steps=8 format=3]
 
 [ext_resource type="Script" path="res://scenes/title/TitleScreen.cs" id="1"]
 
 [ext_resource type="Script" path="res://scenes/title/TitleMenu.cs" id="2"]
 
 [ext_resource type="PackedScene" path="res://addons/wol_engine/runtime/display/graphics_settings.tscn" id="3"]
+
+[ext_resource type="Script" path="res://addons/wol_engine/runtime/controls/ControlsSettings.cs" id="4"]
 
 [sub_resource type="StyleBoxEmpty" id="Empty"]
 
@@ -146,8 +148,6 @@ theme_override_styles/focus = SubResource("Empty")
 text = "Settings"
 flat = true
 
-[node name="Notice" type="AcceptDialog" parent="."]
-
 [node name="Sound" type="ConfirmationDialog" parent="."]
 title = "Sound"
 size = Vector2i(300, 120)
@@ -168,7 +168,7 @@ popup/item_2/id = 2
 
 [node name="Settings" type="AcceptDialog" parent="."]
 title = "Settings"
-size = Vector2i(620, 600)
+size = Vector2i(820, 600)
 
 [node name="Scroll" type="ScrollContainer" parent="Settings"]
 anchors_preset = 15
@@ -214,6 +214,17 @@ text = "Master volume"
 layout_mode = 2
 max_value = 100.0
 value = 100.0
+
+[node name="ControlsLabel" type="Label" parent="Settings/Scroll/Options"]
+layout_mode = 2
+text = "Controls"
+
+[node name="Controls" type="VBoxContainer" parent="Settings/Scroll/Options"]
+layout_mode = 2
+size_flags_horizontal = 3
+script = ExtResource("4")
+Actions = PackedStringArray("ui_up", "ui_down", "ui_left", "ui_right", "ui_accept", "ui_cancel", "field_jump", "battle_medium")
+Labels = PackedStringArray("Up", "Down", "Left", "Right", "Confirm, talk", "Cancel", "Jump", "Medium attack")
 
 [node name="BackdropMaterialHolder" type="Control" parent="."]
 visible = false

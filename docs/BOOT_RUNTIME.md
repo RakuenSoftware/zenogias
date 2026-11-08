@@ -6,12 +6,241 @@ There is no Xenogears opcode interpreter in the runtime. Rendering, event
 resolution, waits, branching, mutations and scene lifecycle have shared engine
 owners. Xeno owns conversion, original/translated content and scene adapters.
 
+## Typed runtime migration
+
+The game uses a native campaign host: title, bound field controllers, scripted opening combat,
+field transitions, world-map arrival and save-point invocations use shared WOL
+flows over typed state. The campaign and active roster remain the same objects
+across scene handoffs. Saves write those actual records directly to the serialized
+boundary; loading constructs their new authoritative owners once.
+
+Normal combat's domain owner imports original formations, enemy records and
+numeric attack parameters directly into WOL commands. Party participants refer to
+the active roster. Enemy decision authoring compiles to native code at load;
+the generated functions release their JSON, binding indexes and node tables.
+The turn clock, AP chains and exact playback receipts run on the game thread.
+Focused checks exercise all active mountain formations with one and two members;
+these checks supply playback acknowledgements and do not qualify the renderer.
+
+Original command-menu, item-list, hit-number and Result drawings now use
+`BattleInterface` and the shared `ScreenGlyphAtlas`. Hit-number motion and
+lifetimes use fixed native records with an active mask. Growth screens use
+actual progression deltas; no character-stat display snapshot is retained.
+The old dictionary-based battle drawing implementation and its event-runtime
+layout test have been removed. The retail drawing callbacks now qualify the
+native interface directly.
+
+Basic attack/effect playback uses typed WOL presentation flows over the shared
+renderer. Original approach callbacks lower to native flow interrupts; the
+renderer owns its clock. Serial drawing programs share identical definitions
+and pooled actors retain their typed registers. Retiring a pooled drawing stops
+its animation and motion. Reactions resolve their actual recipient and origin.
+The source Item selector and recovery, revival, timed buffs and consumption use
+direct WOL commands against the same roster and ordered inventory.
+
+The normal encounter installer emits numeric combat records and typed drawing
+programs. The campaign scene now runs these through `BattleEncounter`: original
+travel, attacks, reactions, deaths, Result drawings and the caller's exact return
+receipt have passed rendering checks across all eight mountain formations.
+Party death voices follow their original drawing markers. Target cursors use
+source-clocked native records verified against the original cursor callback.
+Ordinary item audiovisual playback, Chi/Ether selection and effects, the complete
+combat HUD and the main menu still require implementation. The old Xeno campaign
+adapter, completion-facts transport, event-template loader, shared property-bag
+executors, native world-path bridge and dictionary presentation adapter are removed. Existing
+installations need catalogs and matching assets regenerated with the current
+converter. Focused route checks use private generated assets and do not establish
+that Lahan through Blackmoon Forest is complete. Do not reconstruct property bags
+or keep a synchronized legacy world beside typed records.
+
+Focused contracts run without launching a game window:
+
+```sh
+dotnet run --project addons/wol_engine/tests/domain/DomainContracts.csproj
+mkdir -p .cache/typed-rules
+.venv/bin/python tests/validate_physical_damage.py --owned-disc --export-cases=.cache/typed-rules/physical.json
+.venv/bin/python tests/validate_battle_readiness.py --executable=.cache/main-retail.exe --export-cases=.cache/typed-rules/readiness.json
+.venv/bin/python tests/validate_battle_results.py disc1.bin --export-cases=.cache/typed-rules/result.json
+dotnet run --project tests/domain/XenoDomainContracts.csproj -- .cache/typed-rules/physical.json .cache/typed-rules/readiness.json .cache/typed-rules/result.json
+```
+
+Native enemy decisions and complete domain encounter cycles can be checked with:
+
+```sh
+python tests/validate_enemy_decisions.py --owned-disc
+.venv/bin/python tests/validate_native_encounters.py disc1.bin
+.venv/bin/python tests/validate_battle_escape.py disc1.bin
+.venv/bin/python tests/validate_battle_menu.py disc1.bin
+.venv/bin/python tests/validate_battle_items.py disc1.bin
+.venv/bin/python tests/validate_ability_targeting.py disc1.bin
+.venv/bin/python tests/validate_item_transaction.py disc1.bin
+.venv/bin/python tests/validate_target_markers.py disc1.bin
+```
+
+The battle-interface exporter runs bounded retail drawing callbacks offline.
+Its default check runs headlessly; use the repository's isolated virtual display
+for rendering and captures. Exporting keeps original assets and reference samples
+under the ignored local cache:
+
+```sh
+.venv/bin/python tests/validate_battle_display.py disc1.bin --executable=.cache/main-retail.exe --native-ui=.cache/native-battle-ui
+```
+
+The resulting `native-ui.json` is accepted by
+`res://tests/validate_battle_display.tscn`. The test checks original drawing
+packets and native popup lifetimes without constructing a legacy event runtime.
+
+Original basic-attack, travel and death presentation can be exported independently of gameplay
+graphs and checked on an isolated display:
+
+```sh
+.venv/bin/python tests/validate_native_attack.py disc1.bin --all-basic --export=.cache/native-attacks
+```
+
+Run `res://tests/native_attack.tscn` with `--fixture=.cache/native-attacks`.
+The exporter also accepts `--movement`, `--death`, or `--party-death`.
+`--enemy-kind=0` or `--enemy-kind=1` selects enemy playback; it reads the
+original AI's attack/animation pairs. The rendering check uses native calculated
+impacts, releases its source JSON before playback, checks retirement and measures
+managed allocation across repeated source ticks. `--capture=<local PNG>` saves
+an isolated rendering sample. These are focused rendering checks, not route
+completion or field-to-battle integration checks.
+
+The encounter exporter selects formations from the original encounter-weight
+table. It does not create individually scripted battles. Its packages contain
+party placements without character stats, encounter-local enemies, source
+approach waypoints and their animation selectors, original numeric attack
+records, and the original basic-attack chain table.
+
+The native Result owner counts experience against the canonical character's
+current total. Only remaining display gains are stored; character stats are never
+copied for UI. Sixty-four retail counter cases qualify normal, confirmed and
+wrapped arithmetic. Full encounters also check held confirm, source growth pages,
+silent results and one-time field return. Use `--near-level-up` and `--hold-result-confirm` or `--silent` with the encounter runner to exercise these
+paths; `--silent` creates a deliberate private input variant and does not alter
+the original asset package.
+
+The complete native scene qualification uses the existing owned field assets,
+installs the original combat family once, and runs real player commands and
+renderer completions before resuming the caller:
+
+```sh
+.venv/bin/python tests/validate_normal_encounter.py disc1.bin --output=.cache/native-normal --install-family
+.venv/bin/python tests/validate_normal_encounter.py disc1.bin --output=.cache/native-normal --reuse --battle=7 --party=0,2
+.venv/bin/python tests/validate_normal_encounter.py disc1.bin --output=.cache/native-normal --reuse --party=0 --escape
+.venv/bin/python tests/validate_normal_encounter.py disc1.bin --output=.cache/native-normal --reuse --party=0 --defeat
+```
+
+`--field-assets=<local manifest>` supplements an owned installation when checking
+freshly converted field sprites. These runs use an isolated display. The exporter
+checks source asset hashes; roster changes do not rewrite installed content.
+
+`tests/validate_battle_turn_cycle.py disc1.bin` checks native turn arithmetic and
+input lifecycle, then runs original drawing programs through the real renderer
+for source delays, attack names, return receipts and simultaneous death cleanup.
+Use `--field-assets=<local manifest>` for supplementary installed field assets and
+`--presentation-cache=<local folder>` to reuse a verified combat installation.
+
+The owned-disc exporters supply offline retail-reference expectations; generated
+fixtures remain ignored. These checks cover the typed command/roster/flow/camera
+contracts and selected damage, timing and reward arithmetic. They do not establish
+that the full Result UI or chronological route is complete.
+
+`CharacterAsset.Load` converts a drawing bank once; `FieldScene.SetCharacter`
+binds that typed asset to actors. Frame metadata, animation cues, physics,
+camera and presentation jobs use concrete records. Xeno
+uses direct bound instructions; its older `PresentCommand` and completion-facts
+transport are removed.
+
+Scene results call their concrete event-runtime owner directly. This avoids cold
+generic-interface dispatch allocation when the first heading, camera, surface,
+condition or dialogue result completes. The village benchmark's
+`--require-zero-allocation` flag checks complete measured source ticks, including
+their renderer calls, instead of excluding event-result completion.
+
+`FlowStateSchema` resolves authored scalar addresses to concrete accessors while
+loading. Compiled instructions retain those accessors and discard JSON.
+The original source word bank is 2 KiB. `XenoWorld` owns its persistent 1 KiB
+range; each `XenoFieldState` owns its 1 KiB local range from byte offset `0x400`.
+The New Game kernel import initializes each assigned Gear directly on its pilot's
+canonical record, including 32-bit HP, 16-bit current/maximum fuel, status and
+8-bit agility, engine output/scaling, armor, three power components, and the
+Gear status words used by physical damage and elemental resistance. Saves retain
+these fields on that same record. Original retail damage/item field addresses determine fuel widths;
+the partial Noah header's 32-bit fuel declarations are not used as the format.
+
+Bindings select the owner at load time. Retained fields keep their actual locals
+when another scene runs, with no save/restore copy or shadow campaign words.
+The importer emits `source.variable_signed` for exact signed/unsigned bindings.
+`XenoFieldBindings.CreateCampaign` imports roster and inventory records directly;
+field aliases and encounter slots refer to the same roster records.
+
+With owned discs available, `tests/validate_field_move_operands.py` executes
+the retail 4C/4D handlers and checks the converter's operand decoding. The flags
+byte is at offset 5 and the height word at offset 6 in both instructions.
+
+`AudioDirector` owns fixed typed channels and accepts native resources and typed
+receipts directly. Channel-linked waits retire on stop/end, with a preallocated
+ready queue preserving registration order across simultaneous channel endings.
+There is no dictionary command API or per-tick pending-wait scan in that owner.
+`XenoSceneBindings` compiles supported audio and actor instructions to that API
+and the shared renderer. `FieldView.LoadTypedEvents` rejects a partially bound
+catalog; it does not fall back to the old event model. `TitleLoop` supplies source
+ticks directly after restoring render interpolation poses, then publishes the
+completed source frame. Hardware input retains press/release edges until that
+source tick consumes them. Matching assets and catalogs must bind in full.
+
+`tests/typed_scene_contracts.tscn` exercises the real renderer/audio owners through
+compiled Xeno instructions after releasing source JSON. This includes typed
+facing/choice results and cancellation of dialogue waits. Its measured repeated
+paths must allocate zero managed bytes. Run this audiovisual check on an isolated
+display after building; the pure domain contracts above remain headless checks.
+Actor bounds, interaction, facing, collision-layer policy, rotations and camera
+constraints use typed renderer calls; their displaced command parsers are removed.
+Collision policies are prepared once and shared as immutable configuration.
+Whole-style and whole-position assignments bind concrete structs on their owners.
+The shared record-binding contract verifies released JSON, component notifications,
+silent unchanged writes and zero managed allocation during repeated execution.
+Party membership effects move the existing records through the shared roster.
+The converter no longer emits a second roster-rebuild operation. Party-slot views
+read active membership directly and return the original empty-slot sentinel.
+The qualifier also checks full-party admission, unchanged membership and direct
+availability changes without allocating during repeated joins/removals.
+The owned-field qualifier also accepts `--field-program=<converted-program>`.
+Its ready-state idle fixture validates original source waits independently of
+the unconverted render initializers; it is not a village-completion claim.
+
+Dialogue messages and box styles are typed data. Reopening a prepared layout
+reuses its native controls and shaped pages; choice navigation does not modify
+the authored text. Xeno binds the retail choice wrapping and selected-row tint.
+`tests/validate_dialogue_timing.py disc1.bin` executes the owned retail timeout,
+confirmation and control-03 routines as an offline oracle. Control 03 pauses
+for confirmation without clearing the page. Other unbound message controls
+remain explicit compilation failures pending their typed implementation.
+
+`tests/native_campaign.tscn` follows the prologue, opening battle, painting room,
+stairs and house exit into Lahan. `tests/native_worldmap.tscn` exercises the original
+village boundary, world-map movement and town return. Both verify authoritative
+campaign and character identities across actual scene changes.
+
+`tests/native_saves.tscn` uses the original save invocations in Lahan
+(actor 15) and Mountain Path (actor 60). `tests/validate_campaign_saves.py`
+converts the selected original field and runs that same native qualifier.
+Save format `xeno-json-v2` contains explicit character records, ordered inventory,
+the persistent source word bank and a checkpoint; the JSON payload has a checksum.
+Checkpoint facing and camera sector retain fractional values. No event graph or
+independent live-state snapshot is serialized. The former Variant format is read only at the save boundary: its roster and
+scalar references resolve to newly restored typed owners, and missing pre-versioned
+equipment fields use original installed defaults. The native checks accept `--event=<asset>=<local catalog>` and, for matching
+regenerated resources, `--assets=<local asset-record file>`; all disc material and
+run output stay private and ignored.
+
 ## Installation
 
 Launch `godot-dotnet --path .`. With no valid installation, the first-run screen asks
 for Disc1 and Disc2 BIN/CUE images. The installer validates the disc identities,
 converts the original movies, title graphics, the five intro/Lahan environments
-(fields4,2,14,13,1,10,11) and the original field sprite banks. It compiles the title controller
+(fields4,2,14,13,1,10,11,17) and the original field sprite banks. It compiles the title controller
 and the introductory text field, and archives all positive FAT resources from
 both discs.
 Movie entries preserve raw2352-byte XA sectors. The local US builds contain
@@ -23,12 +252,16 @@ replacing the root manifest. A failed/rejected installation keeps the previous
 manifest and content. Original data, manifests, archives and captures stay local
 and ignored. The default first-run destination is `user://xenogears/`; developers
 can also use the ignored `assets/local/xenogears/` installation.
+Asset roots denote directories. The loader accepts a path with or without its
+trailing slash and preserves Godot `res://`/`user://` roots.
 
 Development requirements are Python3.11+, the packages in `requirements.txt`, FFmpeg/ffprobe, Godot4.7.2 .NET, .NET10.0.403 and
 the native shared engine build. A packaged build must ship the installer scripts
 and Python/FFmpeg dependencies beside the executable (or provision them during
-application installation). Include the offline `xeno_audio` DSP library beside
-`audio_assets.py`; development builds can compile it once using a C++20 compiler.
+application installation). Audio conversion uses the pinned shared native engine
+library and a headless Godot .NET installation scene; it does not build a separate
+Xeno DSP library. The first-run UI passes its Godot executable to the worker;
+for standalone Python imports set `GODOT_BIN` if `godot-dotnet` is not on PATH.
 The first-run worker prefers `.venv/bin/python` (or `.venv/Scripts/python.exe`).
 This repository is a working development installer,
 not a claim that a self-contained distributable has been packaged.
@@ -73,7 +306,7 @@ through intermediate positions.
 `SceneManager` owns the shared sampler. Producers restore authoritative poses
 before simulation and capture completed source poses afterward. Imported fields
 and painted-frame characters consume this same sampler; collision roots and
-source event state remain authoritative. Same-tick asynchronous revisions update
+source event state remain authoritative. Same-tick presentation revisions update
 the endpoint without restarting its interpolation. Visual sampling buffers one
 source interval, rather than predicting future movement. If rendering falls
 below the source rate, it catches up to the newest pose instead of accumulating
@@ -87,168 +320,118 @@ opening check exercises the battle, painting camera and transition to Lahan.
 
 ## Translated title events
 
-`asset_pipeline/field_events.py` reads the real field script, follows its branch
-targets, and emits existing shared world flows, predicates, atomic operations and
-presentation commands. Nodes retain original field/actor/instruction offsets and
-source bytes for private diagnostic attribution. Unsupported instructions or
-unverified fields reject conversion with an offset; they never silently succeed.
-New Game enters the original multi-actor prologue and Field2 nightmare, plays
-the opening scripted Gear battle through native WoL events, and returns to the
-painting scene. The original stair and house-door events then reach Lahan at
-entrance7, with player movement enabled. The full route runs through the actual
-title-menu choice and scene/audio adapter; both headless and isolated GPU checks
-exercise the battle rather than replacing its completion with a simulated result.
-Other village interiors, NPC interactions and later campaign progression remain
-incomplete. This does not establish full retail audiovisual or timing parity.
+The compiler preserves original instruction offsets and waits. The native title
+owner uses the installed raster and menu artwork. Field-camera response,
+panorama placement, empty title roster and field pause bookkeeping do not create
+live 3D field state in the title scene. Source nodes and variable stores remain
+ordered. The original black backdrop is already part of the raster presentation.
 
-The kernel's New Game save resource supplies the opening party and Gear
-assignments. Fei and Citan are both present during the dream; the painting
-scene's own event removes Citan. His field sprite and separate battle sprite
-are imported from their original banks. The battle uses his authored on-foot
-formation position and animation requests. New Game discards title-only state
-before applying these campaign defaults.
+New Game hands off to field 4, then the field 2 nightmare, scripted Gear battle,
+painting room, stairs and house exit. It does not replay the title attract movie.
+Every AMV request shares the persisted Eldridge/Stars rotation. The added Stars
+video and Settings entry are explicit consumer changes.
 
-Field 2D placement also samples the active walkmesh height, matching the
-source placement routine. Keeping the actor's old Y here buried villagers
-under the burning village. Graphic-variant requests bind separately installed
-original palette variants. Native imported facing metadata is shared by player
-movement and scripted actors.
+## Verification
 
-Work proceeds chronologically: complete Lahan, exiting Lahan/world map,
-mountain, return to Lahan, then Blackmoon Forest. Movement, interactions, story
-and battles must work in each section before advancing.
+Build matching engine and game code before qualifying regenerated catalogs.
+Do not rebuild managed or native outputs while an Xeno-owned Godot process is
+running. Logic checks run headlessly; rendering checks use an isolated display.
 
-The opening camera remains hidden until its first native presentation sample.
-`tests/validate_opening.tscn` checks the real nightmare-to-battle handoff.
-`tests/validate_opening.tscn` starts from New Game and walks the complete opening
-route through the battle, painting, stairs and door to playable village movement.
-It can capture the battle and village with `--output=/private/capture/folder`.
+```sh
+python3 -m unittest discover -s tests -p 'test_*.py'
+dotnet build --no-restore
+dotnet run --project addons/wol_engine/tests/domain/DomainContracts.csproj
+.venv/bin/python tests/validate_campaign_saves.py --field=5
+.venv/bin/python tests/validate_campaign_saves.py --field=15
+.venv/bin/python tests/validate_campaign_saves.py --field=5 --legacy
+.venv/bin/python tests/validate_campaign_saves.py --field=5 --legacy-equipment
+```
 
-`BattleAssetImporter` converts the original arena, its31 ground vertices and37
-connected triangles, six combatant placements, and three Gear rigs to native
-geometry, textures and glTF animation. `BattleCinematicCompiler` links the source
-battle actor scheduler, Gear action graphs, pose timelines, reaction queues and
-camera/effect controllers into one native event catalog. The shared runtime
-executes this catalog; Xeno binds the installed assets and preserves party,
-inventory and story variables across the battle's original Field14 return.
+The save driver accepts `--field-assets=<manifest>` for freshly exported sprites
+and `--assets-root=<installation>`. The save-point qualifier checks actual slot
+and Continue buttons, atomic writes, slot bounds, damaged checksums, malformed
+locations and modern equipped records, legacy equipment defaults, restoration of
+resources and fractional pose/camera angles, and cancellation of save UI.
 
-The source scheduler retains four instructions per actor turn, first-free
-invocation allocation and highest-occupied-slot selection. Gear requests retain
-four pending slots, deferral, recovery tail calls, target guards and native
-completion barriers. Timer and distance callbacks can interrupt a pending motion
-or animation wait. The battle includes six dialogue panels,21 original main
-Gear requests,13 camera/flash clips and eight timed effect requests. Nested effect
-controllers expand to146 native actors driven by eight linked effect timelines;
-sprite frames, tints, scales,
-child timing and original sound-bank selection are installed from the discs.
-Untextured square particles remain untextured primitives represented by a solid
-native sprite. Unknown source instructions fail conversion.
+`tests/validate_clocks.tscn` runs original title and Gear programs through the
+application clock at 30/60/120/240 callbacks per second and verifies paused clocks.
+`tests/validate_opening.tscn` starts through the real New Game menu and checks
+nightmare citizens, Gear facing, dialogue framing, painting, stairs and Lahan.
+The original-well check covers rewards, exhausted dialogue, obstacles and jump
+behavior at all four callback rates. Lahan side-room checks cover stairs,
+allowance persistence and all RPS outcomes. Mountain checks cover bird seed and
+interior routes. `validate_mountain.tscn -- --assets-root=<installation> --traverse`
+walks the source ascent, completes natural encounters through command input and
+rewards, and follows Citan's dinner and music-box events to progress 15.
+`--descent` continues that same campaign through Citan's southern boundary,
+the mountain lookout and the physical return toward burning Lahan. These checks
+must pass against a matching production installation; isolated initialization
+checks do not establish a complete route.
 
-The install-time linker merges requested routines by invocation slot and bounds
-slot allocation only when the finite request graph proves that bound. Cyclic
-requests retain all seven slots. Effect argument snapshots remain when later
-same-clock writes overlap; unnecessary snapshots and unread private effect state
-are removed. Compact identifiers retain a reversible source-symbol map. These
-passes reduce graph/state work without changing actor order or presentation
-completion barriers.
+Native scene checks accept `--event=<logical asset>=<local catalog>` and most also
+accept repeated `--assets=<manifest>` supplements. Existing installations may
+contain older converters' catalogs. Export matching private catalogs and assets
+before running these checks. Generated outputs, original assets and saves belong
+under ignored local cache paths.
 
-The installer also exports the original dialogue portraits, including asymmetric
-left/right images. The Xeno presentation binding resolves authored field and battle
-window dimensions, automatic-position sentinels and portrait sides into native
-WoL panels. The opening arena includes the 256×96 burning-village panorama from
-its environment descriptor; the shared field owner renders its camera-linked
-background layer. The route check asserts battle boxes stay within 320×224 and
-can capture a visible-text portrait panel. Retail pixel/timing parity remains
-unverified, and battle frame-time hitches remain under investigation. The shared
-dialogue owner wraps and paginates against the available font metrics and panel
-area; confirmation advances pages before releasing the event's dialogue wait.
+The shared-engine legacy property-bag executors and their displaced drivers have
+been removed. Native combat uses the canonical roster and the WOL command engine.
+The installer publishes immutable audiovisual dependency indexes; battle loading
+binds the active party's drawings and required children and observers. Original
+sprite banks are decoded once per bank in a scene, with independent actor clocks.
+Installed JSON is parsed from UTF-8 bytes without intermediate text copies.
 
-Imported field and title programs declare a 30 Hz source presentation clock.
-The adapter advances events, sprite frames, particles, camera jobs and reading
-holds on that clock, independently of the 60 Hz physics pump and monitor refresh.
-The shared presentation owner uses the declared clock for per-second movement,
-rig playback/blends and camera-follow duration. Persistent audio converts sound
-lengths on the same clock and preserves remaining wall time across scene-clock
-changes. Field Gear root samples use one native tick per 30 Hz sample.
-the engine field contracts checks one second at30/60/120/240 callback rates.
+The owned-disc physical oracle checks 1,785 on-foot/mounted cases and 158,865
+assertions against the retail routine, including Weltall's seven records,
+component power, pilot-only modifiers, Gear armor and resistance, post-hit
+handling, and source RNG; measured physical commands allocate zero bytes.
+`validate_native_encounters.py` also prepares the original field-2/formation-2
+Gear encounter, imports its five enemy decisions and separate formation sides,
+and executes all seven Weltall records through WOL's exact playback receipts.
+This domain check does not qualify Gear player controls or audiovisual playback.
+Enemy word-to-command conversion shifts before narrowing to an 8-bit field, so
+target masks retain their high byte; word unions preserve aliased operands.
 
-Field event transactions run through the shared runtime's optional background
-`advance_ticks` execution. Rendering and input stay on the main thread; one
-snapshotted transaction runs at a time, and its ordered commands are presented
-when the result arrives. The source clock still advances once per logical tick.
-Confirm edges, interaction requests and presentation receipts are queued at that
-boundary. Title events remain synchronous. Deterministic route checks explicitly
-own their clock and use synchronous execution; the clock-batch check compares
-worker results with synchronous state, outbox, ordering and rollback.
+Battle audio conversion preloads the common bank1 instruments selected by
+in-sequence FC/7C commands. Gear/event sounds also load bank2; on-foot sounds
+use their original fragment in that SPU region. Checking only a sequence's
+initial bank0 header allowed the retail driver's fallback to substitute UI tones.
+The offline adapter now checks the actual bank selected by each active voice and
+rejects fallback; conversion provenance records the sample banks used.
 
-Imported movement data retains actor-class masks and jump restrictions. Both
-controlled movement and NPC steering use the engine's `move_actor` owner. Fei's
-jump impulse, gravity and takeoff delay come from his disc animation. The demo
-maps Jump to keyboard X and the controller's left face button. Initial field
-actors ground according to their source flags; explicit height placements stay
-explicit. World-facing commands and local interaction offsets retain the source
-compass basis, while stationary sprite views follow camera rotation without
-restarting their animation timelines.
+World-space Gear strip records now lower to WOL's prepared `RigRibbon` renderer.
+The converter distinguishes the 28-byte start record from the 6-byte stop record;
+stopping emission leaves existing strips to finish fading. The renderer retains
+bounded native geometry buffers, samples every battle actor tick, ages colour on
+the separate Gear pose clock and preserves six-fractional-bit colour increments. It adds no gameplay worker,
+state snapshot or per-frame event graph. `validate_gear_ribbons.py disc1.bin`
+checks 54 cases against the owned retail handler, including two actual Weltall
+records, plus zero/one/two-iteration colour-aging cases. Shared rendered checks exercise dynamic vertex uploads, pause, bounded
+history, expiration, fixed-point colours and zero managed allocation; the Xeno
+binding check repeats source-clock start/stop after releasing its JSON.
+The compact TMD mesh decoder feeds the existing field-model geometry format and
+texture decoder. `validate_gear_effect_meshes.py disc1.bin --export=<private-dir>`
+checks the original object-pointer and primitive-size routines and exports the
+first four-triangle effect with four nonblank original texture regions. The
+`validate_effect_geometry.tscn` rendering check accepts that fixture through
+`--geometry=<private-dir>/model.json --image=<private-dir>/render.png`; it verifies
+visible textured geometry through WOL's ordinary field renderer. The fixture's
+model-unit scale and camera are test inputs, not recovered attack placement.
 
-Battle programs already convert their source frame durations into a 60 Hz native
-timeline, which remains explicit; it must not be halved a second time. Gear poses
-retain their original samples at 30 Hz, including the opening battle. Source
-16-bit rotation and translation samples are absolute (verified against the US
-battle overlay, where Noah currently disagrees about rotation samples);
-quaternion samples retain a continuous hemisphere across full-turn boundaries.
-Field sprite bytecode advances twice per 30 Hz field frame. Its 60 Hz animation
-clock is separate from 30 Hz field jump integration and 60 Hz battle sprite
-physics. Music, dialogue input and display refresh retain their own clocks.
-Distinct one-shot and looping clips
-preserve closing samples. Root translation includes Gear scale once and rotates
-through the actor's heading; stopping a rig also releases its root-motion track.
-Native clip/blend and heading barriers use actual presentation completion.
+These checks do not qualify pixel-identical PlayStation blending or the complete
+Gear attack. The medium attack still encounters an unsupported mode-15 3D effect
+controller; conversion rejects it rather than discarding that effect. New Gear
+playback is not published into the default installed campaign yet.
 
-The independent scheduler test simulates presentation acknowledgements and is
-only a control-flow check. The full route test uses native animation, camera,
-effect and dialogue receipts, with automated player dialogue input. Converted
-assets, original text, generated catalogs and captures remain private and ignored.
-
-Audio conversion reads the verified US executable from the supplied disc and
-runs its sound subsystem in an offline Unicorn MIPS sandbox at 240 Hz. The DSP
-uses Noah's separately credited BSD-3-Clause SPU component. It renders original
-sample banks and sequences to Ogg/Vorbis with loop offsets derived from driver
-track boundaries. No original executable, samples or converted audio is shipped.
-Runtime music, effects, panning, fades and channel waits belong to the shared
-engine audio owner; the offline sound driver never runs during gameplay.
-Run `.venv/bin/python tests/validate_disc_audio.py /path/to/disc1.bin` to check
-finite effects, ambience/music loop boundaries, Ogg timing and deterministic
-independent conversions against owned data without retaining generated assets.
-
-`WorldEventRuntime` owns automatic settling, transactional command publication,
-command identity/completion barriers and logical-tick deadlines. Its generic
-`copy`, integer `bit_and` and `mask` operations support translated data without
-PS1 opcode handling. Xeno's title adapter forwards input, pumps logical ticks,
-and presents committed movie/menu/fade/handoff commands. The engine's
-SceneManager supports zero-duration cuts so its default fade does not add a
-second transition over authored disc fades.
-
-The retail field has a bare-title/input-wait stage, a separate menu timeout
-and movie branches. The resident menu return handles New Game before the
-field script resumes. These now execute from the imported
-script, replacing the previous hand-written playlist. The menu's idle threshold
-is strictly601 logical ticks. The separate bare-title counter is not replaced
-by that menu timer. The original resource13 request carries a4462-frame limit.
-The first AMV request plays Eldridge, the second Stars of Tears, then they
-alternate globally across every requesting branch. Studio logos are outside
-this user-requested rotation. The rotation modifies compiled flow data, not a
-second runtime dispatcher. The extra WoL splash from the prototype was removed
-under the instruction to keep only Settings and the extra AMV as additions.
-
-Menu labels, pointer and selection orbs come from US FAT2593 menu TIM/font
-resources. Settings is composed from the same alphabet. Menu UI and cinematic
-presentation still require further retail parity work: original menu SFX,
-memory-card interaction, precise PS1 timing and the complete 2D-presentation
-coordinator are not yet ported. Stereo widening is native audio processing,
-not an SPU algorithm reproduction. New Game uses the resident menu-return
-handoff directly into Field4; it does not request an opening AMV. Attract
-requests alone advance the Eldridge/Stars of Tears rotation; New Game's battle transition now enters the native opening cinematic.
-Do not describe this milestone as full audiovisual or gameplay parity.
+The remaining work includes ordinary Item audiovisual playback, Chi/Ether and the
+complete combat HUD and main menu, the playable Gear battle and following scripted
+battle in burning Lahan, the post-battle field and Blackmoon Forest, field Gear
+timed audio/effect cues, and further cold-loading memory and installation-time
+work. The continuous mountain check reaches the original burning-village entrance;
+`--burning-story` additionally attempts its complete story and currently exposes
+the uninstalled battle at field 2, formation 2. Passing the entrance check does
+not qualify those battles or the rest of the area. No partial
+initializer, combat-only test or save-point test qualifies a complete area.
 
 ## Display and graphics
 
@@ -264,12 +447,32 @@ VSync. The frame-rate dropdown defaults to Match display and offers 30
 refresh rate. It refreshes when moving between displays; unsupported saved
 choices reset to Match display. Unknown refresh capabilities offer only Match
 display. There is no custom or uncapped setting and no monitor mode switching.
-Source events remain at 60 logical ticks per second, with native transform
-interpolation between ticks for higher display rates. Gear clips retain their
-original samples and the scene's selected playback duration. FXAA is
+Field events remain at their original 30 Hz; battle events use 60 Hz.
+Gear drawing samples retain their original 30 Hz durations. Rendering interpolates
+transforms between source samples while preserving every original drawing. FXAA is
 only offered when the active Godot renderer supports it. Native field materials
 use anisotropic mipmap filters and imported texture pages generate mipmaps, so
-the setting affects actual scene textures. Menu smoothing remains independent.
+the setting affects actual scene textures. Converted primitive regions use texel-center
+UVs and padded atlases to prevent tile-edge bleed without adding mesh surfaces.
+This removes the yellow backdrop join in the opening and terrain grid seams in
+Lahan. Luminous sprites and particles smoothly sample the original images and
+use the shared HDR highlight path. The opening Gear panorama fills above/below
+its source band and treats source black as opaque, so camera moves cannot expose
+a grey clear color. Villagers use the original default four source units per
+30 Hz field tick (1.875 world units/second), with authored time scales retained.
+Menu smoothing remains independent.
+
+Lahan's selected static roof and wall meshes receive two bounded subdivision
+passes when the field loads. The shared engine builds a separate display mesh,
+welding geometric seams while retaining per-corner UVs and original materials.
+Open boundaries and structural creases stay fixed; doors, props, characters,
+Gears, collision and event origins keep their authored geometry. This is a newly
+authored presentation enhancement. It does not rewrite disc conversions, texture
+files or installed manifests. Prepared meshes are shared by instances and reused
+until the field retires; no geometry work runs on gameplay ticks.
+`validate_architecture.tscn` checks source bytes/buffers, materials, caching,
+collision and doorway positions. On an isolated display, pass
+`-- --output=/tmp/xeno-architecture` for original/rounded comparison views.
 
 The resolution dropdown contains only modes reported by the selected monitor.
 Native enumeration uses Windows display settings, macOS CoreGraphics, XRandR
@@ -281,14 +484,20 @@ fit a centered 4:3 rectangle with black bars, including portrait and ultrawide
 windows. These settings do not crop movies or alter the AMV event rotation.
 
 HDR uses Godot 4.7 native display output with Forward+ (and native graphics
-backend fallback). Windows selects D3D12; Linux prefers Wayland and falls back
-when unavailable. HDR is requested only when the active output reports support.
-The shared panel shows actual HDR/SDR state and exposes paper-white and peak
-luminance in nits; zero uses system calibration. Menus and original SDR FMVs
-retain SDR reference white. This does not reconstruct HDR detail or add HDR
-video decoding. HDR intermediate precision, capability fallback, settings and
-persistence are tested on an isolated GPU; physical HDR calibration still needs
-an HDR display with OS HDR enabled. See the upstream engine README for usage.
+backend fallback). Windows selects D3D12; Linux prefers Wayland. HDR defaults to
+automatic: system brightness and display calibration supply reference white and
+peak luminance, with SDR fallback. The shared panel offers automatic HDR or off;
+there are no nits controls. Old manual luminance preferences are discarded.
+
+Xeno opts into the shared renderer's additive sprite and particle highlights:
+bright texels in luminous battle/field effects can reach four times SDR white,
+limited by current display headroom. This is newly authored presentation, not
+recovered HDR information from the disc. Dim texels, opacity, ordinary artwork,
+menus and original SDR FMVs retain their reference appearance; full-screen fades
+are not boosted. Headroom follows monitor moves and system brightness every
+rendered frame. SDR output retains the original effect values. This does not add
+HDR video decoding. Physical HDR appearance still requires an HDR display with
+OS HDR enabled. See the upstream engine README for usage and validation.
 
 New Game, Continue, Sound and Settings now share the left-hand title-menu arc,
 with equal vertical spacing and matching focus order.
@@ -318,120 +527,3 @@ locally at `d725fe231e56a895c17df0554042b9e2bd1acb78`. Its MIT notice is retaine
 in `third_party/noah/LICENSE`. Noah is a source reference, not an alternate
 renderer/runtime dependency. Its own README documents missing features; use
 original data and tests rather than assuming every implementation is complete.
-
-## Verification
-
-Use Godot 4.7.2 .NET and .NET 10.0.403. The game compiles the pinned engine's
-runtime C# sources directly into Xeno; addon contract hosts and build directories
-are excluded. Python remains the offline disc converter. Native C++ spatial,
-world-predicate and display-mode owners remain in the shared extension.
-
-```sh
-dotnet build
-godot-dotnet --headless --path . res://tests/validate_clocks.tscn
-godot-dotnet --headless --path . res://tests/validate_frontend.tscn
-godot-dotnet --headless --path . res://tests/validate_opening.tscn
-godot-dotnet --headless --path . res://tests/validate_painting.tscn
-godot-dotnet --headless --path . res://tests/validate_interiors.tscn
-godot-dotnet --headless --path . res://tests/validate_well.tscn
-godot-dotnet --headless --path . res://tests/validate_worldmap.tscn
-```
-
-The clock check needs no retail content and verifies 30/60 Hz source ticks and
-exact receipts across 30/60/120/240 callback cadences.
-
-The opening check presses the real New Game menu button and follows the actual
-prologue, Gear battle, painting, stairs and house exit into playable Lahan. It
-checks the dream party, Citan's sprite, citizen grounding and dialogue bounds.
-The separate painting check verifies the close-up hides Fei until the pullback,
-bounded camera turns and stable idle framing. The interior check invokes original
-doors, conversations and secondary events for fields10/11, then checks their
-authored village return entrances; it does not establish physical path coverage
-for every room.
-The well check physically jumps through the rim and repeats the recovery script
-until all three one-time rewards and exhausted dialogue occur. It also checks
-NPC exclusion, the bucket margin and eight boulder approaches at 30/60/120/240
-movement cadences. `--background` exercises managed worker event scheduling.
-The world-map check stages Fei at the eastern boundary, then executes the source
-exit flow, walks the converted terrain and confirms Lahan entry9 while preserving
-inventory and gold. This isolates the transition; it is not an end-to-end walk
-from the well to the eastern boundary.
-
-The frontend check verifies original idle AMV rotation, the four menu choices,
-monitor refresh/resolution choices, actual AA/aniso controls, saved preferences,
-and centered 4:3 movie rectangles at 4K, 16:10, ultrawide, portrait and custom sizes.
-It restores the user's preferences. A headless check cannot establish HDR panel
-output or visual parity with a retail console.
-
-First-run installation can be checked against private owned discs:
-
-```sh
-godot-dotnet --headless --path . res://tests/validate_install.tscn -- --disc1=/path/disc1.bin --disc2=/path/disc2.bin
-```
-
-It drives the real selection/worker UI, publishes a new ignored generation and
-verifies that the resulting installation starts the retail logo movie. Failed
-installation keeps the previous complete manifest. The editor ignores private
-installation roots; runtime loads their images, audio and event documents directly.
-
-Content-pack validation uses synthetic audiovisual fixtures:
-
-```sh
-mkdir -p .cache/pack-fixtures
-ffmpeg -y -f lavfi -i color=blue:s=320x240:r=15 -t 1 -c:v libtheora -an .cache/pack-fixtures/movie.ogv
-ffmpeg -y -f lavfi -i anullsrc=r=44100:cl=mono -t 1 -c:a libvorbis .cache/pack-fixtures/music.ogg
-godot-dotnet --headless --path . res://tests/validate_packs.tscn
-```
-
-The check verifies ordered overrides, original fallback, high-resolution menu
-footprints, music/movie lookup and rejection of executable event overrides.
-No retail content is committed by these checks.
-
-Render checks use an isolated display:
-
-```sh
-gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- godot-dotnet --audio-driver Dummy --path . --resolution 1280x720 res://tests/validate_opening.tscn -- --output=.cache/csharp-opening-captures
-gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- godot-dotnet --audio-driver Dummy --path . --resolution 1280x720 res://tests/benchmark_field.tscn -- --ticks=180
-```
-
-The benchmark runs the real renderer and background event pump. Default is the
-village with NPCs and player movement; `--battle` follows the nightmare handoff
-into the first Gear battle. Frame rate and event-job duration are reported
-separately so a smooth renderer cannot conceal a slow source clock. Measurements
-and captures stay private. No synthetic presentation completions are substituted.
-Use `--no-diagnostics` for the production event path, `--presentation-profile`
-for managed presentation stage/allocation counters, and `--flows` for the busiest
-translated flows. Allocation per completed event job is reported alongside timing.
-
-Immutable event dependencies and command metadata compile once. Pending deadlines
-use an ID index rather than repeated outbox scans. Public saved-state entry points
-still validate caller data; cursor reuse belongs to the detached transaction and
-does not authorize stale caller-owned state. Particle state and sprite animation
-timelines compile to C# data when their source commands/assets arrive, avoiding
-per-particle and per-frame Godot dictionary conversion.
-
-Engine-only contracts are maintained in the addon repository: native contracts,
-durable engine contracts, imported-event clocks/receipts/dependencies, field
-movement/logical-camera contracts, and rig/dialogue/audio presentation contracts.
-Run these from the independent engine project, which builds their managed hosts.
-`scripts/event_performance_contracts.tscn` additionally enforces a repeated-predicate
-allocation budget and linear pending-command allocation growth without game data.
-The presentation contracts cover particle prewarm, fading, lifetime drain and
-steady-state allocation, alongside the source-clock presentation checks.
-
-The campaign remains incomplete beyond the installed opening/Lahan/world-map
-milestone. Mountain Path events and battles, remaining village interactions and
-later progression still require chronological implementation and verification.
-
-The game runs authored ticks independently from monitor refresh. Under heavy CPU
-load the event worker can still exceed its source-tick budget; a roughly 60 FPS
-renderer does not guarantee a real-time logical clock. Further event CPU work is
-tracked separately from the completed C# language migration and functional route
-checks.
-
-GitHub Actions always runs the offline conversion contracts. A workflow token
-for Xeno cannot read the private engine repository. Configure the optional
-`WOL_ENGINE_READ_TOKEN` Actions secret with read access to `RakuenSoftware/wol-engine`
-to enable the pinned native/C# build and source-clock checks in Xeno CI. Without
-that credential, those steps are visibly skipped and the job summary states why;
-the shared engine still has its own independent managed/native CI.

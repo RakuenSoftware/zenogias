@@ -1,6 +1,7 @@
 using Godot;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading.Tasks;
 using Wol.Engine;
 using Wol.Engine.World;
@@ -14,136 +15,145 @@ namespace Xeno;
 public partial class FieldView : Node3D, IScenePresentation
 {
     public FieldScene Field = null!;
-    public GDictionary Document = new(), Textures = new(), RigPlans = new();
+    private readonly Dictionary<string, CharacterAsset> _characterAssets = new();
+    public FieldDefinition Definition { get; protected set; } = null!;
+    public readonly Dictionary<int, string> PartyActors = new();
+    private readonly Dictionary<string, int> _effectModelPackages = new();
     private TitleLoop _loop = null!;
     private XenogearsAssets _assets = null!;
+    public override void _Notification(int what)
+    {
+        if (what != NotificationPredelete) return;
+        RetireTypedEvents();
+
+    }
     public override void _Ready()
     {
         _loop = GetNode<TitleLoop>("/root/TitleLoop"); _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); Visible = false;
-        bool battle = _loop.BattleRequest.Count > 0; Variant identifier = battle ? $"battle.{_loop.FieldId}.{_loop.BattleRequest["asset"].AsInt32()}" : _loop.FieldId;
-        var content = _assets.FieldContent(identifier); if (content.Count == 0) { _loop.FieldFailed("Missing installed field " + _loop.FieldId); return; }
-        Document = content["document"].AsGodotDictionary(); Textures = content["textures"].AsGodotDictionary(); Field = new FieldScene(); AddChild(Field);
+        bool battle = _loop.NativeBattle.HasValue; Variant identifier = _loop.NativeBattle is { } request ? $"battle.{request.Field}.{request.Formation}" : _loop.FieldId;
+        using var content = _assets.FieldContent(identifier); if (content.Count == 0) { _loop.FieldFailed("Missing installed field " + _loop.FieldId); return; }
+        using var Document = content["document"].AsGodotDictionary(); using var Textures = content["textures"].AsGodotDictionary(); Definition=new(Document); Field = new FieldScene { AdditiveHighlightLimit = 4 }; AddChild(Field);
         var result = Field.LoadField(Document, Textures); if (result != Error.Ok) { _loop.FieldFailed("Cannot construct installed field: " + result); return; } Field.ControlEnabled = !battle;
+        if (!battle && _loop.FieldId == 1 && SetRoundedArchitecture(true) != Error.Ok) { _loop.FieldFailed("Cannot prepare rounded Lahan architecture."); return; }
         var lighting = Document.GetValueOrDefault("lighting", new GDictionary()).AsGodotDictionary();
-        if (lighting.ContainsKey("ambient")) Field.PresentCommand(new() { ["type"] = "environment.ambient", ["args"] = new GDictionary { ["color"] = lighting["ambient"], ["color_space"] = lighting.GetValueOrDefault("color_space", "") } });
-        foreach (var light in lighting.GetValueOrDefault("lights", new GArray()).AsGodotArray()) Field.PresentCommand(new() { ["type"] = "lighting.directional", ["args"] = light });
+        bool linearLighting = lighting.GetValueOrDefault("color_space", "").AsString() == "linear";
+        if (lighting.TryGetValue("ambient", out var ambientValue))
+        {
+            Field.PrepareEnvironment(); using var ambient = ambientValue.AsGodotArray();
+            if (Field.SetAmbientLight(new(ambient[0].AsSingle(), ambient[1].AsSingle(), ambient[2].AsSingle()), linearLighting) != Error.Ok) throw new InvalidOperationException("Invalid installed ambient light.");
+        }
+        foreach (var lightValue in lighting.GetValueOrDefault("lights", new GArray()).AsGodotArray())
+        {
+            using var light = lightValue.AsGodotDictionary(); string lightId = light["id"].ToString(); Field.PrepareDirectionalLight(lightId); Color? color = null; Vector3? direction = null;
+            if (light.TryGetValue("color", out var colorValue)) { using var channels = colorValue.AsGodotArray(); color = new(channels[0].AsSingle(), channels[1].AsSingle(), channels[2].AsSingle()); }
+            if (light.TryGetValue("direction", out var directionValue)) { using var axes = directionValue.AsGodotArray(); direction = new(axes[0].AsSingle(), axes[1].AsSingle(), axes[2].AsSingle()); }
+            if (Field.SetDirectionalLight(lightId, color, direction, light.GetValueOrDefault("color_space", "").AsString() == "linear") != Error.Ok) throw new InvalidOperationException("Invalid installed directional light.");
+        }
         if (battle)
         {
-            Field.PresentCommand(new() { ["type"] = "camera.script", ["args"] = new GDictionary { ["enabled"] = true } }); Field.PresentCommand(new() { ["type"] = "environment.ambient", ["args"] = new GDictionary { ["color"] = new GArray { 1, 1, 1 } } });
-            Field.Camera.SetFrustum(224f * .05f / 512f, new Vector2(0, 68f * .05f / 512f), .05f, 2000);
-            foreach (string component in new[] { "eye", "target" }) { var point = Document["camera"].AsGodotDictionary()[component].AsGodotArray(); Field.PresentCommand(new() { ["type"] = "camera.snap", ["args"] = new GDictionary { ["component"] = component, ["destination"] = new GDictionary { ["x"] = point[0], ["y"] = point[1], ["z"] = point[2] } } }); }
+            foreach (var value in Document.GetValueOrDefault("target_markers", new GArray()).AsGodotArray())
+            {
+                using var marker = value.AsGodotDictionary(); string markerActor = marker["actor"].AsString();
+                var markerResult = Field.ApplyCharacterCue(new CharacterCue { Kind = CharacterCueKind.Visible, Actor = markerActor, Flag = false });
+                using var sizingSource=System.Text.Json.JsonDocument.Parse(Json.Stringify(marker["screen_scale"]));
+                var sizing=ModelScreenScale.Load(sizingSource.RootElement);
+                if (markerResult == Error.Ok) markerResult = Field.SetModelScreenScale(markerActor,sizing);
+                if (markerResult != Error.Ok) { _loop.FieldFailed("Cannot bind target marker: " + markerResult); return; }
+            }
+            Field.SetCameraScriptMode(true); Field.PrepareEnvironment();
+            if (Field.SetAmbientLight(Colors.White,false)!=Error.Ok) throw new InvalidOperationException("Cannot configure battle ambient light.");
+            // The loaded battle draw context uses GTE origin (160, 164),
+            // after the boot context's (160, 180). Godot's offset is relative
+            // to the 224-line viewport center, hence 164 - 112 = 52.
+            Field.Camera.SetFrustum(224f * .05f / 512f, new Vector2(0, 52f * .05f / 512f), .05f, 2000);
+            foreach (string component in new[] { "eye", "target" }) { var point = Document["camera"].AsGodotDictionary()[component].AsGodotArray(); Field.SnapCamera(component == "eye" ? CameraPart.Eye : CameraPart.Target, new(point[0].AsSingle(), point[1].AsSingle(), point[2].AsSingle())); }
             foreach (var value in Document["combatants"].AsGodotArray())
             {
-                var combatant = value.AsGodotDictionary(); string actor = combatant["id"].AsInt32().ToString(); var rig = _assets.RigContent(combatant["rig"]);
-                if (rig.Count == 0 || Field.SetRig(actor, (Node3D)rig["scene"].AsGodotObject()) != Error.Ok) { _loop.FieldFailed("Missing opening battle rig: " + combatant["rig"]); return; }
-                Field.PresentCommand(new() { ["type"] = "rig.animation", ["args"] = new GDictionary { ["actor"] = actor, ["clips"] = rig["plans"].AsGodotDictionary()["0"].AsGodotDictionary()["clips"], ["loop"] = true } });
-                Field.PresentCommand(new() { ["type"] = "actor.face_actor", ["args"] = new GDictionary { ["actor"] = actor, ["target"] = combatant["target"].AsInt32().ToString() } });
+                var combatant = value.AsGodotDictionary(); string actor = combatant["id"].AsInt32().ToString(), rigId = combatant["rig"].ToString(); var rig = _assets.RigContent(rigId);
+                if (rig == null || Field.PrepareRigBank(actor,rigId,rig.Scene,rig.Plans) != Error.Ok) { _loop.FieldFailed("Missing opening battle rig: " + rigId); return; }
+                foreach (var plan in rig.Plans) if (Field.PrepareRigAnimation(actor,plan.Value) != Error.Ok) { _loop.FieldFailed("Invalid opening battle rig plan: " + rigId); return; }
+                if (Field.ActivateRig(Field.RigBanks[(actor,rigId)])!=Error.Ok) throw new InvalidOperationException("Cannot activate installed combatant rig.");
+                var idle = new RigAnimation { Clips = rig.Plans["0"].Clips, Loop = true };
+                if (Field.PrepareRigAnimation(actor,idle) != Error.Ok || Field.PlayRigAnimation(actor,idle) != Error.Ok) { _loop.FieldFailed("Invalid opening battle stance: " + rigId); return; }
+                Field.AimActor(actor, new(ActorAimKind.Actor, Target: combatant["target"].AsInt32().ToString()));
             }
             foreach (var value in Document.GetValueOrDefault("characters", new GArray()).AsGodotArray())
             {
-                var character = value.AsGodotDictionary(); string actor = character["id"].AsInt32().ToString(); var sprite = _assets.CharacterContent(character["asset"].AsString());
-                if (sprite.Count == 0 || Field.SetCharacter(actor, sprite["definition"].AsGodotDictionary(), sprite["images"].AsGodotDictionary()) != Error.Ok) { _loop.FieldFailed("Missing opening battle character: " + character["asset"]); return; }
-                Field.PresentCommand(new() { ["type"] = "actor.face", ["args"] = new GDictionary { ["actor"] = actor, ["radians"] = 0 } }); Field.PresentCommand(new() { ["type"] = "actor.animation", ["args"] = new GDictionary { ["actor"] = actor, ["animation"] = 1 } });
+                var character = value.AsGodotDictionary(); string actor = character["id"].AsInt32().ToString(); string asset;
+                if (character.ContainsKey("roster_slot"))
+                {
+                    var members = _loop.Campaign?.Roster.Active??throw new InvalidOperationException("Battle characters require the live campaign roster."); int slot = character["roster_slot"].AsInt32();
+                    if (slot >= members.Count) { Field.ApplyCharacterCue(new CharacterCue { Kind = CharacterCueKind.Visible, Actor = actor, Flag = false }); continue; }
+                    string member = members[slot].Id.ToString(CultureInfo.InvariantCulture);
+                    using var library = character["assets"].AsGodotDictionary();
+                    if (!library.ContainsKey(member)) { _loop.FieldFailed("Missing installed character definition: " + member); return; }
+                    asset = library[member].AsString();
+                }
+                else asset = character["asset"].AsString();
+                if (!_characterAssets.TryGetValue(asset, out var compiled))
+                {
+                    using var sprite = _assets.CharacterContent(asset);
+                    if (sprite.Count == 0) { _loop.FieldFailed("Missing installed battle character: " + asset); return; }
+                    using var definition = sprite["definition"].AsGodotDictionary();
+                    using var images = sprite["images"].AsGodotDictionary();
+                    var loaded = CharacterAsset.Load(definition, images, Field.PresentationHz, out compiled);
+                    if (loaded != Error.Ok) { compiled.Dispose(); _loop.FieldFailed($"Cannot compile character asset {asset}: {loaded}"); return; }
+                    _characterAssets.Add(asset, compiled);
+                }
+                var binding = Field.SetCharacter(actor, compiled);
+                if (binding != Error.Ok) { _loop.FieldFailed($"Cannot bind battle character {asset} to actor {actor}: {binding}"); return; }
+                Field.SetActorFacing(actor, 0); Field.SetActorAnimation(actor, "animation.1");
             }
-            var effects = new GDictionary(); foreach (var value in Document.GetValueOrDefault("effect_actors", new GArray()).AsGodotArray())
+            foreach (var value in Document.GetValueOrDefault("effect_actors", new GArray()).AsGodotArray())
             {
-                var particle = value.AsGodotDictionary(); string key = particle["effect_asset"].AsString(), actor = particle["id"].AsInt32().ToString(); if (!effects.ContainsKey(key)) effects[key] = _assets.CharacterContent(key); var sprite = effects[key].AsGodotDictionary();
-                if (sprite.Count == 0 || Field.SetCharacter(actor, sprite["definition"].AsGodotDictionary(), sprite["images"].AsGodotDictionary()) != Error.Ok) { _loop.FieldFailed("Missing opening battle particle asset: " + key); return; }
-                Field.PresentCommand(new() { ["type"] = "actor.visible", ["args"] = new GDictionary { ["actor"] = actor, ["visible"] = false } });
+                using var particle = value.AsGodotDictionary();
+                if (!particle.ContainsKey("effect_asset")) continue;
+                string key = particle["effect_asset"].AsString(), actor = particle["id"].AsInt32().ToString();
+                if (!_characterAssets.TryGetValue(key, out var compiled))
+                {
+                    using var sprite = _assets.CharacterContent(key);
+                    if (sprite.Count == 0) { _loop.FieldFailed("Missing installed battle effect asset: " + key); return; }
+                    using var definition = sprite["definition"].AsGodotDictionary();
+                    using var images = sprite["images"].AsGodotDictionary();
+                    var loaded = CharacterAsset.Load(definition, images, Field.PresentationHz, out compiled);
+                    if (loaded != Error.Ok) { compiled.Dispose(); _loop.FieldFailed($"Cannot compile character asset {key}: {loaded}"); return; }
+                    _characterAssets.Add(key, compiled);
+                }
+                var binding = Field.SetCharacter(actor, compiled);
+                if (binding != Error.Ok) { _loop.FieldFailed($"Cannot bind battle effect {key} to actor {actor}: {binding}"); return; }
+                Field.ApplyCharacterCue(new CharacterCue { Kind = CharacterCueKind.Retire, Actor = actor });
             }
         }
         Field.DialogueFont = _assets.FontAsset("dialogue")!;
-        if (Document.ContainsKey("shadow")) { var shadow = Document["shadow"].AsGodotDictionary(); var size = shadow["size"].AsGodotArray(); Field.ShadowTexture = (Texture2D)Textures[shadow["texture"]].AsGodotObject(); Field.ShadowSize = new Vector2(size[0].AsSingle(), size[1].AsSingle()); }
-        foreach (var pair in Document.GetValueOrDefault("particle_shapes", new GDictionary()).AsGodotDictionary()) { var shape = pair.Value.AsGodotDictionary().Duplicate(true); shape["texture"] = Textures[shape["texture"]]; Field.ParticleShapes[pair.Key.AsString()] = shape; }
-        foreach (var value in Document.GetValueOrDefault("ambient_particles", new GArray()).AsGodotArray())
-        {
-            var emitter = value.AsGodotDictionary(); Field.PresentCommand(new() { ["type"] = "particles.reset", ["args"] = new GDictionary { ["actor"] = emitter["actor"], ["attachment"] = emitter["actor"] } });
-            Field.PresentCommand(new() { ["type"] = "particles.bank", ["args"] = new GDictionary { ["bank"] = 0, ["count"] = emitter["count"], ["values"] = new GArray { emitter["delay"], emitter["emission_ticks"] } } });
-            Field.PresentCommand(new() { ["type"] = "particles.parameters", ["args"] = emitter }); Field.PresentCommand(new() { ["type"] = "particles.start", ["args"] = new GDictionary { ["actor"] = emitter["actor"] } });
-        }
-        Field.CommandCompleted += _loop.FieldCommandCompleted;
+        Field.PresentationFailed += _loop.FieldFailed;
         foreach (var material in Field.Materials) material.ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded;
         GetNode<DisplaySettings>("/root/DisplaySettings").ApplyGraphics(); _loop.FieldReady(this);
     }
+    /// <summary>Xeno's architecture policy; the shared field owns display-mesh subdivision.</summary>
+    public Error SetRoundedArchitecture(bool enabled)
+    {
+        if (_loop.FieldId != 1 || _loop.NativeBattle != null) return Error.Unavailable;
+        // Original Lahan roof/wall meshes. Props, terrain, doors, moving scenery,
+        // characters and Gears do not participate in this display enhancement.
+        foreach (int model in new[] { 46,47,48,49,51,52,54,56,57,58,60 })
+        {
+            var result = Field.RoundModel(model, subdivisions: enabled ? 2 : 0, maxDisplacement: .35f, creaseAngleDegrees: 75);
+            if (result != Error.Ok) return result;
+        }
+        return Error.Ok;
+    }
     public async Task PrepareForPresentation()
     {
-        if (Field == null || _loop.Failure != "") return; bool paused = _loop.Paused, processing = Field.IsPhysicsProcessing(); _loop.Paused = true; Field.SetPhysicsProcess(false); Field.AdvancePresentation(); _loop.PresentationPrepared = true; Visible = true;
-        var warm = new List<(string Actor, Vector3 Position, bool Visible)>();
-        if (DisplayServer.GetName() != "headless") foreach (var value in Document.GetValueOrDefault("effect_actors", new GArray()).AsGodotArray())
-        {
-            string actor = value.AsGodotDictionary()["id"].AsInt32().ToString(); var node = Field.Actors[actor]; warm.Add((actor, node.Position, node.Visible)); node.Position = Field.CameraTarget; node.Visible = true;
-            Field.PresentCommand(new() { ["type"] = "sprite.style", ["args"] = new GDictionary { ["actor"] = actor, ["blend"] = "add", ["color"] = new GArray { 0, 0, 0, 0 } } });
-        }
-        if (DisplayServer.GetName() != "headless") { await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); } else await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-        foreach (var particle in warm) { Field.Actors[particle.Actor].Position = particle.Position; Field.Actors[particle.Actor].Visible = particle.Visible; Field.PresentCommand(new() { ["type"] = "sprite.style", ["args"] = new GDictionary { ["actor"] = particle.Actor, ["color"] = new GArray { 1, 1, 1, 1 } } }); }
+        if (Field == null || _loop.Failure != "" || _loop.FieldView != this) return; bool paused = _loop.Paused, processing = Field.IsPhysicsProcessing(); _loop.Paused = true; Field.SetPhysicsProcess(false); Field.CommitPresentationFrame(); _loop.PresentationPrepared = true; Visible = true;
+        var prepared = await Field.PrepareSpriteMaterials(Definition.EffectActors);
+        if (!IsInstanceValid(this) || !IsInstanceValid(Field) || _loop.FieldView != this) return;
+        if (prepared != Error.Ok) { _loop.FieldFailed("Sprite material preparation: " + prepared); return; }
+        if (DisplayServer.GetName() == "headless") await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         Field.ResetPhysicsInterpolation(); Field.SetPhysicsProcess(processing); _loop.Paused = paused;
-    }
-    public Error PresentCommand(GDictionary command)
-    {
-        var args = command["args"].AsGodotDictionary(); string actor = args.GetValueOrDefault("actor", "").AsString(), type = command["type"].AsString();
-        switch (type)
-        {
-            case "dialogue.portrait":
-            {
-                if (args.GetValueOrDefault("clear", false).AsBool()) return Field.PresentCommand(command); var native = command.Duplicate(true);
-                foreach (string side in new[] { "left", "right" }) { string path = _assets.ResolvedAssets.GetValueOrDefault($"graphics/dialogue.portrait.{args["character"].AsInt32()}.{side}", "").AsString(); if (path == "") return Error.FileMissingDependencies; using var image = Image.LoadFromFile(path); if (image == null) return Error.FileCorrupt; native["args"].AsGodotDictionary()[side] = ImageTexture.CreateFromImage(image); }
-                native["args"].AsGodotDictionary()["mirror_right"] = true; return Field.PresentCommand(native);
-            }
-            case "dialogue.open":
-            {
-                var native = command.Duplicate(true); var parameters = native["args"].AsGodotDictionary(); var style = args.GetValueOrDefault("style", new GDictionary()).AsGodotDictionary().Duplicate(true); int flags = args.GetValueOrDefault("flags", 0).AsInt32();
-                if (_loop.BattleRequest.Count > 0)
-                {
-                    if (flags == 0) flags = style.GetValueOrDefault("flags", 496).AsInt32(); bool portrait = Field.DialoguePortraits.ContainsKey(actor) && (flags & 2) == 0; int width = style.GetValueOrDefault("width", 16).AsInt32() * 12 + (portrait ? 88 : 24);
-                    style["width"] = width; style["height_pixels"] = Math.Min(4, style.GetValueOrDefault("height", 8).AsInt32()) * 13 + 20;
-                    if (style.GetValueOrDefault("x", 32767).AsInt32() == 32767) style["x"] = 160 - width / 2;
-                    if (style.GetValueOrDefault("y", 32767).AsInt32() == 32767) style["y"] = (flags & 4) != 0 ? 140 : 16;
-                    parameters["portrait_side"] = (flags & 1) != 0 ? "right" : "left"; parameters["show_portrait"] = portrait;
-                }
-                else
-                {
-                    flags = flags != 0 ? (style.GetValueOrDefault("flags", 0).AsInt32() & 0xff00) | flags : style.GetValueOrDefault("flags", 0).AsInt32(); parameters["frameless"] = (flags & 0x40) != 0;
-                    string anchor = args.GetValueOrDefault("anchor", actor).AsString(), portraitActor = args.GetValueOrDefault("copy_portrait", false).AsBool() ? anchor : actor; bool portrait = Field.DialoguePortraits.ContainsKey(portraitActor) && (flags & 2) == 0;
-                    var dimensions = args["message"].AsGodotDictionary().GetValueOrDefault("dimensions", new GDictionary()).AsGodotDictionary(); int columns = style.GetValueOrDefault("width", 0).AsInt32(), lines = style.GetValueOrDefault("height", 0).AsInt32(); if (columns == 0) columns = dimensions.GetValueOrDefault("width", 68).AsInt32(); if (lines == 0) lines = dimensions.GetValueOrDefault("height", 4).AsInt32();
-                    var point = new Vector2(160, 112); if (Field.Actors.TryGetValue(anchor, out var node)) point = Field.Camera.UnprojectPosition(node.GlobalPosition + Vector3.Up) * new Vector2(320, 224) / GetViewport().GetVisibleRect().Size;
-                    int mode = (flags >> 4) & 3; bool top = mode == 1 || mode == 0 && point.Y > 112; if (portrait) { columns = Math.Max(24, columns) + 17; lines = 4; }
-                    int width = columns * 4 + 16; float x = Mathf.Clamp(point.X - width / 2f, 12, 308 - width), y = top ? point.Y - lines * 14 - 36 : point.Y + 48; if (portrait) y = top ? 16 : 148; if (args.GetValueOrDefault("mode", 0).AsInt32() == 3) y = top ? 20 : 148; y = Mathf.Clamp(y, 16, 204 - lines * 14);
-                    if (style.GetValueOrDefault("x", 0).AsInt32() != 0) x = style["x"].AsSingle(); if (style.GetValueOrDefault("y", 0).AsInt32() != 0) y = style["y"].AsSingle(); style["x"] = x; style["y"] = y - 8; style["width"] = width; style["height_pixels"] = lines * 14 + 16; parameters["show_portrait"] = portrait; parameters["portrait_side"] = (flags & 4) != 0 ? "right" : "left";
-                }
-                parameters["style"] = style; return Field.PresentCommand(native);
-            }
-            case "actor.rig":
-            {
-                var content = _assets.RigContent(args["asset"]); if (content.Count == 0) return Error.FileMissingDependencies; RigPlans[actor] = content["plans"]; var result = Field.SetRig(actor, (Node3D)content["scene"].AsGodotObject()); if (result != Error.Ok) return result; var plan = content["plans"].AsGodotDictionary()["0"].AsGodotDictionary(); return Field.PresentCommand(new() { ["type"] = "rig.animation", ["args"] = new GDictionary { ["actor"] = actor, ["clips"] = plan["clips"], ["loop"] = plan["loop"] } });
-            }
-            case "rig.animation":
-            {
-                if (args.ContainsKey("clips")) return Field.PresentCommand(command); var plan = RigPlans.GetValueOrDefault(actor, new GDictionary()).AsGodotDictionary().GetValueOrDefault(args["animation"].AsInt32().ToString(), new GDictionary()).AsGodotDictionary(); if (plan.Count == 0) return Error.FileMissingDependencies;
-                var native = command.Duplicate(true); native["args"] = new GDictionary { ["actor"] = actor, ["clips"] = plan["clips"], ["loop"] = plan["loop"] }; return Field.PresentCommand(native);
-            }
-            case "textures.patch":
-            {
-                var patches = Document.GetValueOrDefault("texture_patches", new GDictionary()).AsGodotDictionary(); if (!patches.ContainsKey(args["patch"])) return Error.FileMissingDependencies; var replacements = new GDictionary(); foreach (var pair in patches[args["patch"]].AsGodotDictionary()) replacements[pair.Key] = Textures[pair.Value]; return Field.PresentCommand(new() { ["type"] = "textures.patch", ["args"] = new GDictionary { ["textures"] = replacements } });
-            }
-            case "actor.character": case "actor.sprite": case "actor.special_animation":
-            {
-                int asset = args["asset"].AsInt32(); string identifier;
-                if (type == "actor.character") { if (asset is not (0 or 2)) return Error.Unavailable; identifier = Document.GetValueOrDefault("character_assets", new GDictionary()).AsGodotDictionary().GetValueOrDefault(asset.ToString(), asset == 0 ? "fei" : "citan").AsString(); }
-                else if (type == "actor.sprite") { identifier = $"field-{_loop.FieldId}-{asset}"; int variant = args.GetValueOrDefault("variant", 0).AsInt32(); if (variant != 0) identifier += "-variant-" + variant; } else identifier = "special-" + asset;
-                var content = _assets.CharacterContent(identifier); if (content.Count == 0) return Error.FileMissingDependencies; var definition = content["definition"].AsGodotDictionary().Duplicate(true); definition["anchor_depth_bias"] = .125; definition["ground_origin"] = true; definition["camera_facing"] = true;
-                var result = Field.SetCharacter(actor, definition, content["images"].AsGodotDictionary(), type == "actor.special_animation" ? "special." : ""); if (result != Error.Ok) return result;
-                var entries = Document["entries"].AsGodotArray(); if (type == "actor.character" && actor == "1" && entries.Count > 0)
-                {
-                    if (_loop.FieldEntry >= entries.Count) return Error.InvalidData; var entry = entries[_loop.FieldEntry].AsGodotDictionary(); var point = entry["position"].AsGodotArray(); Field.Actors[actor].Position = new Vector3(point[0].AsSingle(), point[1].AsSingle(), point[2].AsSingle()); return Field.AttachPlayer(actor, Document["walkmeshes"].AsGodotArray()[entry["layer"].AsInt32()].AsGodotDictionary());
-                }
-                return Error.Ok;
-            }
-            default: return Field.PresentCommand(command);
-        }
     }
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (_loop.Paused) return;
+        if (_loop.Paused || Encounter!=null) return;
         if (@event.IsActionPressed("ui_accept")) { if (Field.Dialogues.Count == 0) Field.RequestInteraction(); else Field.AdvanceDialogue(); GetViewport().SetInputAsHandled(); }
         else if (Field.Dialogues.Count > 0 && (@event.IsActionPressed("ui_up") || @event.IsActionPressed("ui_down"))) { Field.SelectDialogue(@event.IsActionPressed("ui_up") ? -1 : 1); GetViewport().SetInputAsHandled(); }
     }

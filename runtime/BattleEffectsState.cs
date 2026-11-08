@@ -1,0 +1,33 @@
+using System.Numerics;
+
+namespace Xeno;
+
+/// <summary>Mutable drawing/effect registers; combat outcomes and character statistics live in BattleState and Roster.</summary>
+public sealed class BattleEffectsState
+{
+    public BattleEffectInvocation[] Invocations=[];
+    public BattleEffectMotion[] Motions=[];
+    public BattleEffectGeneration[] Generations=[];
+    public BattleEffectPool[] Pools=[];
+    public Vector3 Destination;
+    public long Active,VoiceSeen;
+    public bool VoiceEnabled=true;
+}
+public sealed class BattleEffectGeneration { public long Generation; }
+public sealed class BattleEffectPool { public string Owner="";public long Active,Generation; }
+public class BattleEffectMotion
+{
+    public string ParentActor="";
+    public Vector3 Position,Rotation;
+    public double Heading,Pitch,Radius,MotionSpeed,AttachmentY;
+    public long Random,Scratch,MoveSpeed,MoveOperand,AttachmentExtent;
+}
+public sealed class BattleEffectInvocation : BattleEffectMotion
+{
+    public long Requested,Running,Completed,Generation,ReactionGeneration,ClockStart,Deadline,VoiceAt,WaitDuration,ApproachWatch,ApproachInterrupt,ApproachTick;
+    public bool Protected;
+    public long[] Locals=[],ColorBytes=[];
+    public double[] DisplayColor=[];
+    public BattleEffectOperands[] Bound=[];
+}
+public sealed class BattleEffectOperands { public double VelocityX;public long Actors; }

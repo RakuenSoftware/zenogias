@@ -1,0 +1,189 @@
+"""Execute converted enemy decisions in WoL; optional owned-disc coverage.
+
+No source VM is used: expected plans and RNG states are asserted independently
+against the shared WOL command executor and compiled decision code. Retail fixtures
+remain temporary.
+"""
+import copy
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from asset_pipeline.battle_enemy import BattleEnemyCompiler
+from asset_pipeline.battle_assets import BattleAssetImporter
+from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
+
+
+def world(seed=0,enemy=3):
+    slots={str(i):dict(filled=i in (0,3,4,5),hidden=False,mounted=False,row=0 if i in (0,4,5) else 1,status7c=0,status84=0,hp=50) for i in range(12)}
+    return dict(random_seed=seed,battle_slots=slots,battle_ai=dict(enemies={str(enemy):dict(bytes={str(i):0 for i in range(16)},words={str(i):0 for i in range(8)})}))
+
+
+def main():
+    cases=[]
+    def case(name,compiler,state,expected):
+        cases.append(dict(name=name,catalog=[compiler.compile()],world=state,configuration=dict(transition_budget=1024),expected=[dict(path=path,value=value) for path,value in expected]))
+    code=bytes.fromhex('3d 04 fe ff 3d 06 80 10 01 01 09 00 01 02 ff 00 01 03 0b 00 01 00 01 00 fd ff ff ff')
+    case('semantic_signed_animation_and_argument',BattleEnemyCompiler(code,0,len(code),3),world(),[(['battle_ai','plan_length'],1),(['battle_ai','plan','0','kind'],'attack'),(['battle_ai','plan','0','damage_record'],9),(['battle_ai','plan','0','animation'],-1),(['battle_ai','plan','0','argument'],-2),(['battle_ai','plan','0','target_mask'],0x1080),(['battle_ai','plan','0','name'],11)])
+    code=bytes.fromhex('3d 04 ff 01 01 00 0e 00 fd ff ff ff')
+    case('semantic_delay_uses_low_argument_byte',BattleEnemyCompiler(code,0,len(code),3),world(),[(['battle_ai','plan','0','kind'],'delay'),(['battle_ai','plan','0','argument'],511),(['battle_ai','plan','0','delay'],255)])
+    code=bytes.fromhex('3e 00 ff 00 0c 00 04 00 64 00 00 00 52 06 00 00 01 04 08 00 01 00 04 00 fd ff ff ff')
+    # LCG seed0 ->12345 ->15-bit result0 ->byte0. Self mask8.
+    case('rng_and_context',BattleEnemyCompiler(code,0,len(code),3),world(),[(['random_seed'],12345),(['battle_ai','enemies','3','bytes','0'],0),(['battle_ai','contexts','0','0'],4),(['battle_ai','contexts','0','4'],8),(['battle_ai','contexts','0','6'],8)])
+    # Failed first clause skips its own FD, then executes next conditional.
+    code=bytes.fromhex('81 00 01 00 01 00 04 00 fd ff ff ff 80 00 00 00 01 00 0e 00 fd ff ff ff')
+    case('later_clause',BattleEnemyCompiler(code,0,len(code),3),world(),[(['battle_ai','contexts','0','0'],14)])
+    state=world();state['battle_ai']['enemies']['3']['bytes']['0']=1
+    case('first_clause',BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','contexts','0','0'],4)])
+    code=bytes.fromhex('40 00 00 00 52 06 00 00 01 00 02 00 fd ff ff ff')
+    # seed2 draws slot2, then0; invalid slot2 draw must not be discarded.
+    case('random_target_retry',BattleEnemyCompiler(code,0,len(code),3),world(2),[(['random_seed'],1495354192),(['battle_ai','contexts','0','6'],1)])
+    state=world(1)
+    for i in range(3):state['battle_slots'][str(i)]['filled']=False
+    # All three candidates eventually tested, output remains zero.
+    case('no_live_target',BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','contexts','0','6'],0)])
+    code=bytes.fromhex('2c 00 01 01 3c 02 3b 64 3b 03 3c 32 fd ff ff ff')
+    state=world();state['battle_ai']['enemies']['3']['words']['1']=9;state['battle_slots']['0']['hp']=65537
+    case('first_masked_hp_and_drops',BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','enemies','3','words','0'],1),(['battle_slots','3','primary_drop_class'],2),(['battle_slots','3','primary_drop_item'],59),(['battle_slots','3','primary_drop_chance'],100),(['battle_slots','3','secondary_drop_class'],3),(['battle_slots','3','secondary_drop_item'],60),(['battle_slots','3','secondary_drop_chance'],50)])
+    state=world()
+    case('empty_mask_hp_uses_sentinel',BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','enemies','3','words','0'],0)])
+    code=bytes.fromhex('26 00 01 02 52 06 02 00 01 00 0f 00 fd ff ff ff')
+    state=world();state['battle_ai']['enemies']['3']['words'].update({'0':0x8001,'1':0x1020})
+    case('word_union_retains_both_masks',BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','enemies','3','words','2'],0x9021),(['battle_ai','contexts','0','6'],0x21),(['battle_ai','contexts','0','7'],0x90)])
+    for destination in (0,1):
+        code=bytes([0x26,0,1,destination,0x52,6,destination,0,1,0,15,0,253,255,255,255])
+        state=world();state['battle_ai']['enemies']['3']['words'].update({'0':0x8001,'1':0x1020})
+        case('word_union_alias_'+str(destination),BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','enemies','3','words',str(destination)],0x9021),(['battle_ai','contexts','0','7'],0x90)])
+    code=bytes.fromhex('9b 00 00 00 01 04 00 00 01 00 0e 00 fd ff ff ff 80 00 00 00 01 04 1b 00 01 00 04 00 fd ff ff ff')
+    for hidden in (False,True):
+        state=world();state['battle_slots']['3']['hidden']=hidden
+        case('own_visibility_'+str(hidden),BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','plan_length'],1),(['battle_ai','plan','0','kind'],'delay' if hidden else 'animation'),(['battle_ai','plan','0','argument'],0 if hidden else 27)])
+    if '--owned-disc' in sys.argv:
+        root=Path(__file__).resolve().parents[1]
+        with XenogearsDisc(root/'disc1.bin') as disc:
+            # Independent retail handlers for Gear enemy condition9B and word-OR26.
+            import struct
+            from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN
+            from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_PC
+            overlay=unpack(disc.file(disc.dirs[1]+14))
+            for enemy in range(3,11):
+                for hidden in (False,True):
+                    cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay)
+                    cpu.mem_write(0xc3eb7+enemy*0x1c,bytes([128 if hidden else 0]));cpu.reg_write(UC_MIPS_REG_A0,enemy-3);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+                    cpu.emu_start(0x8007ef44,0x801ff000,count=100)
+                    assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000 and bool(cpu.reg_read(UC_MIPS_REG_V0))==hidden
+            for left,right in ((0,0),(0x8000,1),(65535,0),(0x1234,0xabcd)):
+                cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay)
+                cpu.mem_write(0x100000,struct.pack('<I',0x80100100));cpu.mem_write(0x100100,bytes.fromhex('26 00 01 02'));cpu.mem_write(0xd3420,struct.pack('<2H',left,right))
+                cpu.reg_write(UC_MIPS_REG_A0,0x80100000);cpu.reg_write(UC_MIPS_REG_A1,0);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+                cpu.emu_start(0x8007b310,0x801ff000,count=100)
+                assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000 and struct.unpack('<H',bytes(cpu.mem_read(0xd3424,2)))[0]==left|right
+            source=disc.file(disc.dirs[13]+2)
+            package=BattleAssetImporter(disc,15,5).enemy_decisions()
+        # Independent behavioral expectations for both original turn routines.
+        # This is a battle-specific oracle, not another bytecode interpreter.
+        for enemy_type,slot in ((0,3),(1,4)):
+            for seed in range(64):
+                for situation in ('same_row','other_row','gear','dead','hidden','untargetable'):
+                    state=world(seed,slot); slots=state['battle_slots']
+                    slots[str(slot)]['row']=0 if situation!='other_row' else 1
+                    slots['0']['mounted']=situation=='gear'
+                    slots['0']['status7c']=2 if situation=='dead' else 0
+                    slots['0']['hidden']=situation=='hidden'
+                    slots['0']['status84']=32 if situation=='untargetable' else 0
+                    rng=seed
+                    def roll(maximum):
+                        nonlocal rng
+                        rng=(rng*1103515245+12345)&0xffffffff
+                        return ((rng>>16)&255)%(maximum+1)
+                    def select(mode):
+                        tested=set()
+                        while len(tested)<3:
+                            candidate=roll(2);tested.add(candidate)
+                            actor=slots[str(candidate)]
+                            if not actor['filled'] or actor['hidden'] or actor['status7c']&0xc002 or actor['status84']&32:continue
+                            if actor['mounted']!=(mode=='gear'):continue
+                            if mode=='same' and actor['row']!=slots[str(slot)]['row']:continue
+                            if mode=='other' and actor['row']==slots[str(slot)]['row']:continue
+                            return 1<<candidate
+                        return 0
+                    plan=[]
+                    def context(kind,mask=0,byte1=0,byte2=0,byte3=0,word4=0):
+                        plan.append([kind,byte1,byte2,byte3,word4&255,word4>>8,mask&255,mask>>8])
+                    if enemy_type==0:
+                        same=select('same');other=select('other')
+                        row=slots[str((other&-other).bit_length()-1)]['row'] if other else slots['11']['row']
+                        count=sum(actor['filled'] and not actor['hidden'] and not actor['status7c']&0xc002 and not actor['status84']&32 and actor['row']==row for key,actor in slots.items() if 3<=int(key)<11)
+                        variant=roll(255)%2
+                        if same:
+                            context(2,same)
+                            if variant==0:
+                                context(12,byte3=10)
+                                for attack in (30,31,31):context(1,same,1,attack)
+                            else:context(1,same,2,29)
+                        elif count<=3:context(2,other)
+                        else:
+                            context(15,1<<slot);context(4,1<<slot,word4=8);context(14,word4=5)
+                    else:
+                        same=select('same');foot=select('foot');gear=select('gear');variant=roll(255)%3
+                        if not foot:context(2,gear);context(1,gear,3,31)
+                        elif not same:context(14)
+                        else:
+                            context(2,same)
+                            if variant==0:context(12,byte3=11);context(1,same,9,29)
+                            else:context(1,same,3,31)
+                    expected=[(['random_seed'],rng)]
+                    expected += [(['battle_ai','contexts',str(i),str(j)],value) for i,row in enumerate(plan) for j,value in enumerate(row)]
+                    expected += [(['battle_ai','contexts',str(len(plan)),'0'],0)]
+                    expected += [(['battle_ai','plan_length'],len(plan))]
+                    for index,row in enumerate(plan):
+                        semantic=dict(kind={1:'attack',2:'approach',4:'animation',12:'show_name',14:'delay',15:'camera'}[row[0]],damage_record=row[1],animation=(row[2]+128)%256-128,name=row[3],argument=((row[4]+row[5]*256+32768)%65536)-32768,target_mask=row[6]+row[7]*256,delay=row[4])
+                        expected += [(['battle_ai','plan',str(index),field],value) for field,value in semantic.items()]
+
+                    case(f'mountain_{enemy_type}_{seed}_{situation}',BattleEnemyCompiler.from_enemy_set(source,enemy_type,slot),state,expected)
+        # End-turn behavior is independent from selecting an attack. The insect
+        # retains injected descriptor bytes and changes its drops only when dead
+        # with the exact source descriptor pair. No RNG draw occurs here.
+        assert BattleEnemyCompiler.from_enemy_set(source,0,3,program=3) is None
+        assert BattleEnemyCompiler.from_enemy_set(source,1,4,program=2) is None
+        for hp in (0,1,65535):
+            for descriptor in (0,16,17):
+                for flags in (0,2,3):
+                    state=world(123,4);state['battle_slots']['4']['hp']=hp
+                    state['battle_ai']['enemies']['4']['bytes'].update({'9':descriptor,'11':flags})
+                    special=hp==0 and descriptor==16 and flags==2
+                    expected=[(['random_seed'],123),(['battle_ai','enemies','4','words','1'],hp),(['battle_ai','contexts','0','0'],0 if special else 14)]
+                    for drop in ('primary','secondary'):
+                        for field,value in (('class',2),('item',59),('chance',100)):
+                            key=f'{drop}_drop_{field}';state['battle_slots']['4'][key]=99
+                            expected.append((['battle_slots','4',key],value if special else 99))
+                    case(f'mountain_end_turn_{hp}_{descriptor}_{flags}',BattleEnemyCompiler.from_enemy_set(source,1,4,program=3),state,expected)
+        # Exercise the installer's production catalogue with every enemy present:
+        # only the chosen turn runs and publishes a completed action plan.
+        for slot in (-1,3,4,5):
+            state=world(); state.update(copy.deepcopy(package['initial_world']))
+            state['battle_ai']['turn_slot']=slot
+            expected=[dict(path=['battle_ai','turn_slot'],value=-1),dict(path=['battle_ai','ready_slot'],value=slot)]
+            if slot>=0:
+                state['battle_slots'][str(slot)]['row']=0
+                expected.append(dict(path=['battle_ai','contexts','0','0'],value=2))
+            cases.append(dict(name=f'installed_encounter_turn_{slot}',catalog=package['catalog'],world=state,configuration=package['configuration'],expected=expected))
+        state=world();state.update(copy.deepcopy(package['initial_world']));state['battle_ai']['end_turn_slot']=4
+        cases.append(dict(name='installed_end_turn_lifecycle',catalog=package['catalog'],world=state,configuration=package['configuration'],expected=[dict(path=['battle_ai','end_turn_slot'],value=-1),dict(path=['battle_ai','turn_slot'],value=-1),dict(path=['battle_ai','ready_slot'],value=4),dict(path=['battle_ai','ready_program'],value='end_turn')]))
+    export=next((argument[9:] for argument in sys.argv if argument.startswith('--export=')),None)
+    if export:
+        Path(export).write_text(json.dumps(cases))
+        print(f'XENO_ENEMY_DECISIONS_EXPORTED cases={len(cases)}')
+        return
+    with tempfile.TemporaryDirectory(prefix='xeno-enemy-decisions-') as temporary:
+        fixture=Path(temporary)/'enemy-cases.json';fixture.write_text(json.dumps(cases))
+        result=subprocess.run(['dotnet','run','--project','tests/domain/XenoDomainContracts.csproj','--','--enemy-cases='+str(fixture)],cwd=Path(__file__).resolve().parents[1],capture_output=True,text=True,timeout=120)
+        assert result.returncode==0 and 'XENO_NATIVE_ENEMY_DECISIONS_PASS' in result.stdout,result.stdout+result.stderr
+        print(result.stdout,end='')
+
+
+if __name__=='__main__':main()

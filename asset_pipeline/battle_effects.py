@@ -6,6 +6,7 @@ bytecode. Common particles use their own original atlas, even when their
 controller lives in a Gear auxiliary bundle (Noah creation modes 5 and 6).
 """
 import hashlib
+from copy import deepcopy
 import json
 import math
 from pathlib import Path
@@ -17,16 +18,34 @@ from .character_assets import CharacterAssetImporter
 
 
 class BattleEffectCompiler:
-    def __init__(self,disc,geometry=None):
+    def __init__(self,disc,geometry=None,*,clock_path=None,serial_actor_pool=False):
         self.disc=disc
         self.geometry=geometry or {}
+        self.clock_path=list(clock_path) if clock_path is not None else None
         self.sources={}
         self.sprites={}
+        self.models=[]
+        self.model_contexts={}
+        self.model_offsets={}
+        self.model_textures={}
+        self.frame_styles={}
+        self.directional_banks=set()
+        self.frame_view_counts={}
         self.actors=[]
         self.catalog=[]
         self.world={}
         self.roots=[]
+        self.audio_requests=set()
+        self.dynamic_controllers=set()
+        self.owner_by_actor={}
+        self.owner_by_identifier={}
+        self.cancellable_owners=set()
+        self.target_animations={}
+        self.interruptions={}
         self.next_actor=1000
+        self.actor_pool={} if serial_actor_pool else None
+        self.pool_ordinals={}
+        self.action_roots={}
 
     def source(self,bank):
         if bank not in self.sources:
@@ -39,14 +58,22 @@ class BattleEffectCompiler:
             if bank is None:
                 data=self.disc.file(self.disc.dirs[44])
                 atlas=self.disc.file(self.disc.dirs[44]-1)
+            elif isinstance(bank,str) and bank.startswith('ability.'):
+                ability=int(bank.split('.',1)[1])
+                if not 0<=ability<512:raise ValueError('Invalid original ability-effect selector.')
+                # setCurrentDirectory(0x0c,2), readFile(0x22+2*id).
+                data=self.disc.file(self.disc.dirs[14]+ability*2+0x20)
+                atlas=self.disc.file(self.disc.dirs[14]+ability*2+0x21)
             else:
                 parts=Rig.parts(Rig.parts(self.disc.file(self.disc.dirs[42]+bank-2))[1])
                 data,atlas=parts[0],parts[4]
             textures=Rig.__new__(Rig)
             textures.data1=[atlas]
             textures.relocate=False
+            textures.textures={}
             textures.vram=[0]*(512*1024)
             textures.load_textures()
+            self.model_contexts[bank]=textures
             self.sources[bank]=Rig.parts(data)[0]
             self.sprites[bank]=CharacterAssetImporter(data,textures.texture_words,(896,256),motion_hz=60)
         return self.sources[bank]
@@ -60,7 +87,7 @@ class BattleEffectCompiler:
         if animation>=count:raise ValueError('Missing original battle effect animation.')
         header=struct.unpack_from('<H',data,2+animation*2)[0]
         scale=int(record['scale']*int(rig.scale*4096))>>8
-        root=self.controller(identifier,bank,header,None,dict(color=[128,128,128],scale=2.0,velocity=[0,0,0],gravity=0.0),args,root_scale=scale/4096)
+        root=self.controller(identifier,bank,header,None,dict(color=[128,128,128],scale=2.0,velocity=[0,0,0],gravity=0.0),args,root_scale=scale/4096,task_owner='actor.'+str(args['actor']))
         root['enter_commands'].insert(0,dict(type='actor.attach',args=dict(actor=root['actor'],target=args['actor'],node='Bone'+str(record['bone']-1) if record['bone'] else 'Gear',offset=[record['offset'][0]/64,-record['offset'][1]/64,record['offset'][2]/64],follow=bool(record['flags']&1))))
         if record['placement']==1:root['enter_commands'].insert(1,dict(type='actor.ground',args=dict(actor=root['actor'])))
         elif record['placement']!=0:raise ValueError('Untranslated battle effect placement mode.')
@@ -70,153 +97,661 @@ class BattleEffectCompiler:
         self.roots.append(identifier)
         return root['request']
 
-    def controller(self,identifier,bank,header,parent,inherited,context,root_scale=None):
+    def party_death(self,character,actor,descriptor):
+        """Play the imported held death drawing and its source-timed voice."""
+        tick=descriptor.get('voice_tick');sample=descriptor.get('voice_sample');enabled=descriptor.get('voice_enabled')
+        if self.clock_path is None or character not in (0,2) or not 0<=actor<3 or not isinstance(tick,int) or tick<0 or not isinstance(sample,int) or sample<0 or not isinstance(enabled,bool):raise ValueError('Unverified party death playback binding.')
+        identifier=f'battle.party_death.{actor}.character.{character}';own=['battle_effects',identifier]
+        if identifier in self.world:raise ValueError('Duplicate party death playback binding.')
+        self.world[identifier]=dict(requested=0,running=0,completed=0,deadline=0,voice_at=0)
+        self.world.setdefault('_voices',dict(enabled=True,seen=0))
+        asset=f'battle.sprite.{sample}'
+        if enabled:self.audio_requests.add(('sprite_sound',sample,'sound/'+asset))
+        flow=dict(id=identifier,auto_start=True,repeatable=True,journal_transitions=False,cancel_wait_on_end=True,entry='begin',
+            when=dict(path=own+['requested'],op='gt',value_path=own+['completed']),
+            enter=[dict(op='copy',path=own+['running'],value_path=own+['requested']),dict(op='copy',path=own+['deadline'],value_path=self.clock_path,offset=1),dict(op='add',path=['presentation','effects_active'],value=1)],
+            on_end=[dict(op='copy',path=own+['completed'],value_path=own+['running']),dict(op='add',path=['presentation','effects_active'],value=-1)],
+            nodes={
+                'begin':dict(transitions=[dict(automatic=True,when=dict(path=self.clock_path,op='gte',value_path=own+['deadline']),effects=[dict(op='copy',path=own+['voice_at'],value_path=self.clock_path,offset=tick)],commands=[dict(type='actor.animation',args=dict(actor=str(actor),name='animation.21'))],to='voice')]),
+                'voice':dict(transitions=[dict(automatic=True,when=dict(path=self.clock_path,op='gte',value_path=own+['voice_at']),to='sound')]),
+                'sound':dict(transitions=([dict(automatic=True,when=dict(path=['battle_effects','_voices','enabled'],value=True),commands=[dict(type='sound.play',args=dict(asset=asset,channel=-1,channels=list(range(7))))],to='wait')] if enabled else [])+[dict(automatic=True,to='wait')]),
+                'wait':dict(transitions=[dict(automatic=True,commands=[dict(type='actor.animation_wait',args=dict(actor=str(actor)),**{'await':True})],to='finished')]),
+                'finished':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identifier]),end='complete')]),
+            })
+        self.catalog.append(flow);self.roots.append(identifier);self.dynamic_controllers.add(identifier)
+        return dict(flow=flow,request=own+['requested'])
+
+    def on_foot_action(self,character,actor,target,attack,damage_type,*,reaction=False,movement=False,destination_path=None,profile=None,dynamic_target=False):
+        """Compile an on-foot attack, reaction, enemy death or travel pose.
+
+        The serial actor pool must finish before another attack starts. This
+        installs drawing/effect playback and a supplied travel destination.
+        Route composition, reaction requests and turn rules belong to the
+        normal encounter linker. Serial attacks bind the live target once;
+        the queue retains that binding until the entire effect tree retires.
+        Interruptible reaction programs keep their own request envelopes.
+        """
+        death=reaction and attack==21 and damage_type==0 and character in ('enemy.1.0','enemy.1.1')
+        if movement:
+            if reaction or character not in self.sources or attack not in (2,3,4) or not isinstance(destination_path,(tuple,list)) or not destination_path:raise ValueError('Unverified on-foot movement program.')
+        elif damage_type not in (0,4,5,6) or (reaction and (character not in self.sources or (attack not in (8,9,10,12,15) and not death))) or (not reaction and not ((character in (0,2) and 0<=attack<7) or (isinstance(character,str) and character.startswith('enemy.') and character in self.sources and attack in (29,30,31,32)))):raise ValueError(f'Unverified on-foot sprite program: bank={character!r} actor={actor} target={target} animation={attack} damage={damage_type}.')
+        if destination_path is not None and (not isinstance(destination_path,(tuple,list)) or not destination_path):raise ValueError('Invalid original battle destination binding.')
+        if self.clock_path is None:raise ValueError('Basic attack playback requires the actor clock.')
+        self.world.setdefault('_voices',dict(enabled=True,seen=0))
+        actor,target=str(actor),str(target);bank=character if reaction or isinstance(character,str) else f'character.{character}'
+        shared_target=self.actor_pool is not None and (not reaction or dynamic_target)
+        action_key=(bank,actor,attack,damage_type,profile,tuple(destination_path or ()),dynamic_target)
+        if shared_target and action_key in self.action_roots:return self.action_roots[action_key]
+        if bank not in self.sources:
+            raw=self.disc.file(self.disc.dirs[45]+(16 if character==0 else 19))
+            self.sources[bank]=Rig.parts(raw)[0];self.sprites[bank]=CharacterAssetImporter(raw,motion_hz=60,view_axis='x')
+        data=self.sources[bank];header=struct.unpack_from('<H',data,2+attack*2)[0]
+        identifier=f'battle.{"movement" if movement else "reaction" if reaction else "playback"}.{actor}.{"target" if shared_target else target}.{attack}.{damage_type}'
+        if profile is not None:identifier+=f'.character.{profile}'
+        root=self.controller(identifier,bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(pool_group='reaction.'+actor if reaction else 'movement' if movement else 'attack',camera_mode='fit',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,looping_travel=movement and attack==2,source_scale_path=self.geometry.get(actor,{}).get('source_scale_path'),voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,context=dict(target=target,origin=actor),**(dict(target_path=['battle','attack_origin_actor' if reaction else 'attack_target_actor'],target_extent_path=['battle','attack_origin_extent' if reaction else 'attack_target_extent'],target_camera_path=['battle','attack_origin_camera_actors' if reaction else 'attack_camera_actors']) if shared_target else {})))
+        source_scale_path=self.geometry.get(actor,{}).get('source_scale_path')
+        if source_scale_path:
+            root['flow']['enter'].append(dict(op='set',path=list(source_scale_path),value=8192))
+            root['flow']['on_end'].append(dict(op='set',path=list(source_scale_path),value=8192))
+        if not reaction and not movement:root['flow']['enter'].append(dict(op='set',path=['battle_effects','_voices','seen'],value=0))
+        if reaction:
+            group=['battle_effects','_pool','reaction.'+actor]
+            self.world.setdefault('_pool',{}).setdefault('reaction.'+actor,{}).setdefault('generation',0)
+            self.world[identifier]['reaction_generation']=0
+            root['flow']['enter'].append(dict(op='copy',path=['battle_effects',identifier,'reaction_generation'],value_path=group+['generation']))
+            root['flow']['sustain']=dict(path=['battle_effects',identifier,'reaction_generation'],value_path=group+['generation'])
+        root['enter_commands'][:0]=[
+            dict(type='actor.attach',args=dict(actor=root['actor'],target=actor,follow=False,inherit_heading=True)),
+            dict(type='actor.physics',args=dict(actor=root['actor'],ground=True,collision=False)),
+            dict(type='sprite.style',args=dict(actor=root['actor'],facing_from_actor=actor,**(dict(facing_from_heading=True) if movement and bank in self.directional_banks else {})),args_from=dict(transform_mirror=['battle_slots',actor,'source_mirror'])),
+            dict(type='actor.visible',args=dict(actor=actor,visible=False)),
+            # Keep the logical target at its live pose while the original
+            # drawing is rendered by a pooled playback actor. Subsequent
+            # attacks and hit attachments must not aim at the formation home.
+            dict(type='actor.attach',args=dict(actor=actor,target=root['actor'],follow=True)),
+        ]
+        root['flow']['end_commands'][:0]=[
+            dict(type='actor.attach',args=dict(actor=actor,target=root['actor'],follow=False)),
+            dict(type='actor.detach',args=dict(actor=actor)),
+            dict(type='actor.visible',args=dict(actor=actor,visible=not death)),
+        ]+([] if death else [dict(type='actor.animation',args=dict(actor=actor,animation=1))])
+        if destination_path is not None:
+            root['enter_commands'].append(dict(type='actor.motion',args=dict(actor=root['actor'],capture_destination=True),args_from=dict(destination=list(destination_path))))
+        if movement:
+            root['enter_commands'].append(dict(type='actor.face_point',args=dict(actor=root['actor'],motion_destination=True)))
+            # Approach completion snaps to mA0 (battleAnimationCallback_2);
+            # return cleanup restores the formation (cancelJumpAnim).
+            root['flow']['end_commands'][:0]=[dict(type='actor.position',args=dict(actor=root['actor']),args_from=dict(position=list(destination_path))),dict(type='actor.ground',args=dict(actor=root['actor']))]
+        self.roots.append(identifier)
+        if shared_target:
+            root['target_bound']=True
+            self.action_roots[action_key]=root
+        return root
+
+    def controller(self,identifier,bank,header,parent,inherited,context,root_scale=None,task_owner=None):
         data=self.source(bank)
         flags,relative=struct.unpack_from('<2H',data,header)
         mode=((flags>>8)&7)+(8 if flags&0x4000 else 0)
-        if mode not in (0,4,5,9):raise ValueError(f'Untranslated battle effect render mode {mode}.')
-        actor=str(self.next_actor)
-        self.next_actor+=1
+        if mode==3 and parent is not None:mode=inherited.get('render_mode')
+        if mode not in (0,4,5,9,15):raise ValueError(f'Untranslated battle effect render mode {mode}.')
         sprite_bank='solid' if mode==9 else None if mode==5 else bank
-        self.source(sprite_bank)
-        self.actors.append(dict(id=int(actor),model=-1,sprite=True,position=[0,0,0],effect_asset='battle-effect.'+str(sprite_bank)))
+        if mode!=15:self.source(sprite_bank)
+        if self.actor_pool is not None:
+            if parent is None:self.pool_ordinals={}
+            ordinal=self.pool_ordinals.get(sprite_bank,0);self.pool_ordinals[sprite_bank]=ordinal+1
+            key=(context.get('pool_group','main'),sprite_bank,ordinal)
+            actor=self.actor_pool.setdefault(key,str(1000+len(self.actor_pool)))
+        else:actor=str(self.next_actor)
+        self.next_actor+=1
+        origin=context.get('context',{}).get('origin')
+        owner=self.owner_by_actor[parent] if parent is not None else task_owner or ('actor.'+str(origin) if origin is not None else 'root.'+identifier)
+        self.owner_by_actor[actor]=owner;self.owner_by_identifier[identifier]=owner
+        self.world.setdefault('_owners',{}).setdefault(owner,dict(generation=0))
+        generation=['battle_effects','_owners',owner,'generation']
+        if not any(item['id']==int(actor) for item in self.actors):
+            self.actors.append(dict(id=int(actor),model=-1,sprite=mode!=15,position=[0,0,0],**({} if mode==15 else dict(effect_asset='battle-effect.'+str(sprite_bank)))))
         own=['battle_effects',identifier]
-        self.world[identifier]=dict(requested=0,running=0,completed=0,position=dict(x=0,y=0,z=0),heading=0.0,pitch=0.0,radius=0.0,random=0,rotation=dict(x=0,y=0,z=0),scratch=0)
-        flow=dict(id=identifier,auto_start=True,repeatable=True,journal_transitions=False,entry='0',when=dict(path=own+['requested'],op='gt',value_path=own+['completed']),enter=[dict(op='copy',path=own+['running'],value_path=own+['requested']),dict(op='add',path=['presentation','effects_active'],value=1)],on_end=[dict(op='copy',path=own+['completed'],value_path=own+['running']),dict(op='add',path=['presentation','effects_active'],value=-1)],end_commands=[dict(type='actor.visible',args=dict(actor=actor,visible=False)),dict(type='actor.motion_reset',args=dict(actor=actor)),dict(type='actor.detach',args=dict(actor=actor))],nodes={})
+        self.world[identifier]=dict(requested=0,running=0,completed=0,position=dict(x=0,y=0,z=0),heading=0.0,pitch=0.0,radius=0.0,random=0,rotation=dict(x=0,y=0,z=0),scratch=0,move_speed=0,move_operand=0,motion_speed=0.0)
+        flow=dict(id=identifier,auto_start=True,repeatable=True,journal_transitions=False,cancel_wait_on_end=True,entry='0',when=dict(path=own+['requested'],op='gt',value_path=own+['completed']),enter=[dict(op='copy',path=own+['running'],value_path=own+['requested']),dict(op='add',path=['presentation','effects_active'],value=1)],on_end=[dict(op='copy',path=own+['completed'],value_path=own+['running']),dict(op='add',path=['presentation','effects_active'],value=-1)],end_commands=[dict(type='actor.retire',args=dict(actor=actor)),dict(type='actor.detach',args=dict(actor=actor))],nodes={})
+        if self.actor_pool is not None:
+            group=context.get('pool_group','main');pool=['battle_effects','_pool',group]
+            self.world.setdefault('_pool',{}).setdefault(group,dict(owner='',active=0))
+            flow['enter'].append(dict(op='add',path=pool+['active'],value=1))
+            flow['on_end'].append(dict(op='add',path=pool+['active'],value=-1))
+            if parent is None:
+                flow['when']={'all':[flow['when'],dict(path=pool+['owner'],value='')]}
+                flow['enter'].insert(0,dict(op='set',path=pool+['owner'],value=identifier))
+                self.catalog.append(dict(id=identifier+'.pool_release',auto_start=True,repeatable=True,journal_transitions=False,when={'all':[dict(path=pool+['owner'],value=identifier),dict(path=pool+['active'],value=0)]},entry='end',nodes={'end':dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=pool+['owner'],value='')],end='complete')])}))
+        if parent is not None or task_owner is not None:
+            self.world[identifier].update(generation=0,protected=False)
+            flow['enter'][1:1]=[dict(op='copy',path=own+['generation'],value_path=generation),dict(op='set',path=own+['protected'],value=False)]
+            flow['sustain']={'any':[dict(path=own+['protected'],value=True),dict(path=own+['generation'],value_path=generation)]}
+        if parent is None or not flags&0x800:flow['enter'].insert(1,dict(op='set',path=own+['move_speed'],value=0))
         self.catalog.append(flow)
-        enter_commands=[dict(type='actor.visible',args=dict(actor=actor,visible=mode!=9)),dict(type='actor.motion_reset',args=dict(actor=actor))]
+        enter_commands=[dict(type='actor.visible',args=dict(actor=actor,visible=mode not in (9,15))),dict(type='actor.motion_reset',args=dict(actor=actor))]
         if mode==9:enter_commands.append(dict(type='sprite.style',args=dict(actor=actor,scale=3)))
-        if parent is not None:enter_commands.append(dict(type='actor.attach',args=dict(actor=actor,target=parent,offset=[0,0,0],follow=False)))
+        if parent is not None:
+            enter_commands.append(dict(type='actor.attach',args=dict(actor=actor,target=parent,offset=[0,0,0],follow=False,inherit_heading=True)))
+            if flags&0x800:enter_commands.append(dict(type='actor.motion',args=dict(actor=actor,velocity_from_actor=parent,integration='explicit')))
+            enter_commands.append(dict(type='sprite.style',args=dict(actor=actor,facing_from_actor=parent,**(dict(angle_from_actor=parent) if mode!=9 and flags&0x1000 else dict(angle=0,angle_x=0,angle_y=0)))))
+        else:enter_commands.append(dict(type='sprite.style',args=dict(actor=actor,angle=0,angle_x=0,angle_y=0)))
         state=dict(inherited)
+        if inherited.get('dynamic_color'):raise ValueError('Untranslated inherited runtime battle sprite color.')
         state['color']=list(inherited['color'])
         state['velocity']=list(inherited['velocity'])
         state['opacity']=1.0
+        state.pop('data_window',None)
+        state['external_values']={}
+        state['render_mode']=mode
         enter_commands.append(dict(type='sprite.style',args=dict(actor=actor,blend='mix',color=[value/(255 if mode==9 else 128) for value in state['color']]+[1.0])))
-        if not flags&0x2000:state['scale']=2.0
+        if mode!=9 and not flags&0x2000:state['scale']=2.0
         if root_scale is not None:state['scale']=root_scale
+        state['axes_scale']=list(inherited.get('axes_scale',[state['scale']]*3)) if flags&0x2000 and parent is not None else [state['scale']]*3
         gravity=(flags>>2)&63
         if gravity&32:gravity-=64
         state['gravity']=-gravity*2048/(65536*64)*3600
-        if mode!=9:enter_commands.append(dict(type='sprite.style',args=dict(actor=actor,scale=state['scale'])))
+        if mode!=9:enter_commands.append(dict(type='sprite.style',args=dict(actor=actor,**(dict(scale_from_actor=parent) if parent is not None and flags&0x2000 else dict(scale=state['scale'])))))
         if state['gravity']:enter_commands.append(dict(type='actor.motion',args=dict(actor=actor,acceleration=[0,state['gravity'],0],integration='explicit')))
+        if mode==15:
+            for command in enter_commands:
+                if command['type']=='sprite.style':command['type']='model.style'
         nodes=flow['nodes']
         step=0
-        def emit(commands=None,effects=None,ticks=None):
+        def emit(commands=None,effects=None,ticks=None,ticks_from=None,barrier=None):
             nonlocal step
             key=str(step)
+            if mode==15:
+                for command in commands or []:
+                    if command['type']=='sprite.style' and command.get('args',{}).get('actor')==actor:command['type']='model.style'
             edge=dict(automatic=True,commands=commands or [],effects=effects or [],to=str(step+1))
-            if ticks is not None:
-                edge['commands'].append(dict(type='wait',args=dict(ticks=max(1,ticks)),**{'await':True}))
+            if parent is None and context.get('source_scale_path'):
+                for command in commands or []:
+                    if command['type']=='sprite.style' and 'scale' in command.get('args',{}):edge['effects'].append(dict(op='set',path=list(context['source_scale_path']),value=int(round(command['args']['scale']*4096))))
+
+            if ticks is not None or ticks_from is not None or barrier is not None:
+                if barrier is not None:edge['commands'].append(dict(barrier,**{'await':True}))
+                elif ticks_from is not None:
+                    if self.clock_path is None:raise ValueError('Dynamic battle sprite timing requires the actor clock.')
+                    self.dynamic_controllers.add(identifier)
+                    duration=own+['wait_duration'];self.world[identifier]['wait_duration']=0
+                    edge['effects'].append(dict(op='copy',path=duration,value_path=ticks_from,offset=2))
+                    edge['commands'].append(dict(type='wait',args={},args_from=dict(ticks=duration),**{'await':True}))
+                else:edge['commands'].append(dict(type='wait',args=dict(ticks=max(1,ticks)),**{'await':True}))
                 edge['to']=key+'.waiting'
-                nodes[edge['to']]=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identifier]),to=str(step+1))])
+                nodes[edge['to']]=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identifier]),effects=[],to=str(step+1))])
             nodes[key]=dict(transitions=[edge])
             step+=1
         emit(ticks=1)
         pc=header+2+relative
         stack=[]
-        frame=0
+        calls=[]
+        stack_pointer=16
+        stack_values=[None]*16
+        stack_maximum=[None]*16
+        frame=0;table_index=63;frame_views=None
+        frame_flip_x=False;frame_flip_y=False
         blend='mix'
+        pc_nodes={};approach=None
         for instruction in range(4096):
             if not 0<=pc<len(data):raise ValueError('Battle effect controller exceeds its bundle.')
             op=data[pc]
             start=pc
+            pc_nodes.setdefault(start,str(step))
             pc+=1
-            if op in (0x8e,0x8f,0x80,0x81):break
-            if op<0x80:
-                if op<0x10:frame=0 if mode==9 else frame+1
-                elif op<0x30:raise ValueError('Untranslated battle effect directional frame table.')
-                delay=(op&15)+1 if op<0x40 else 1
+            sound_operand=None
+            sound_primary=False
+            if op in (0xc8,0xe8) and data[pc] == (0xb9 if op==0xc8 else 0x4f):
+                sound_primary=op==0xe8
+                selector=data[pc+1]
+                address=state.get('data_window',-len(data)-128)+(selector&127)
+                if not selector&128 or not 0<=address<len(data):raise ValueError('Untranslated indexed battle sprite sound local.')
+                sound_operand=state['external_values'].get(address,data[address]);pc+=2;op=0xb9
+            if op==0x82 and context.get('looping_travel'):
+                if approach is not None or calls or stack_pointer!=16:raise ValueError('Unbalanced looping travel program.')
+                # Restart the original walk cycle as native drawing/motion
+                # nodes. The external travel callback ends it on horizontal
+                # overshoot, independently of the drawing-cycle boundary.
+                key=str(step);emit();nodes[key]['transitions'][0]['to']=pc_nodes[header+2+relative]
+                approach=dict(callback=None,first=0,monitor=identifier+'.approach',radius=0,watched=list(nodes),entry=str(step))
+                self.interruptions[identifier]=approach
+                flow['enter'].append(dict(op='set',path=own+['approach_watch'],value=1))
+                break
+            if op in (0x8e,0x8f,0x80,0x81):
+                if approach is not None and 'entry' not in approach:
+                    nodes[str(step)]=dict(transitions=[dict(automatic=True,end='complete')]);step+=1
+                    approach['watched']=[key for key in nodes if int(key.split('.')[0])>=approach['first']]
+                    approach['entry']=str(step);pc=approach['callback'];continue
+                break
+            if op<0x80 or op==0xbe:
+                if op==0xbe:
+                    packed=struct.unpack_from('<H',data,pc)[0];pc+=2
+                    if packed&0x8000:raise ValueError('Untranslated battle effect frame-table mapping.')
+                    frame_views=None
+                    frame=packed&511;frame_flip_x=bool(packed&0x200);frame_flip_y=bool(packed&0x400)
+                    delay=((packed>>11)&15)+1
+                else:
+                    if op<0x10:frame=0 if mode==9 else frame+1
+                    elif op<0x20:
+                        direction_mode=flags&3
+                        if direction_mode==3 or mode==9:raise ValueError('Untranslated battle sprite view-table mode.')
+                        table_index=(table_index+1)&63;frame_views=[]
+                        for direction in range(5):
+                            view=direction if direction_mode==2 else direction//2 if direction_mode==1 else 0
+                            pointer=header+4+view*2
+                            table=pointer+struct.unpack_from('<H',data,pointer)[0]
+                            packed_frame=struct.unpack_from('<H',data,table+table_index*2)[0]
+                            frame_views.append(dict(frame=packed_frame&511,ticks=1,flip_x=bool(packed_frame&0x200),flip_y=frame_flip_y))
+                        self.directional_banks.add(sprite_bank)
+                        frame=frame_views[0]['frame']
+                    elif op<0x30:frame=0 if mode==9 else frame-1
+                    if frame_views is not None and (op<0x10 or 0x20<=op<0x30):
+                        for sample in frame_views:sample['frame']+=1 if op<0x10 else -1
+                        frame=frame_views[0]['frame']
+                    delay=(op&15)+1 if op<0x40 else 1
                 commands=[]
                 if mode==9:commands.append(dict(type='actor.visible',args=dict(actor=actor,visible=frame==0)))
-                elif frame:
+                elif mode==15:pass # Model tasks have no sprite drawing transfer.
+                elif frame_views is not None:
+                    for sample in frame_views:
+                        if not 0<=sample['frame']<=self.sprites[sprite_bank].frame_count:sample['frame']=0
+                        self.sprites[sprite_bank].frame(sample['frame'])
+                    name=f'frame.views{flags&3}.'+'.'.join(str(sample['frame'])+('f' if sample['flip_x'] else '')+('v' if sample['flip_y'] else '') for sample in frame_views)
+                    self.frame_styles.setdefault(sprite_bank,{})[name]=[dict(sample) for sample in frame_views]
+                    self.frame_view_counts.setdefault(sprite_bank,{})[name]={0:2,1:4,2:8}[flags&3]
+                    commands.append(dict(type='actor.animation',args=dict(actor=actor,name=name)))
+                elif frame or op==0xbe:
                     self.sprites[sprite_bank].frame(frame)
-                    commands.append(dict(type='actor.animation',args=dict(actor=actor,name=f'frame.{frame}')))
+                    name=f'frame.{frame}'
+                    if frame_flip_x or frame_flip_y:
+                        name+=f'.flip{int(frame_flip_x)+2*int(frame_flip_y)}'
+                        self.frame_styles.setdefault(sprite_bank,{})[name]=dict(frame=frame,ticks=1,flip_x=frame_flip_x,flip_y=frame_flip_y)
+                    commands.append(dict(type='actor.animation',args=dict(actor=actor,name=name)))
                 emit(commands,ticks=delay)
-            elif op==0xbe:
-                packed=struct.unpack_from('<H',data,pc)[0]
-                pc+=2
-                if packed&0x8600:raise ValueError('Untranslated battle effect frame mapping or flip.')
-                frame=packed&511
-                if mode==9:commands=[dict(type='actor.visible',args=dict(actor=actor,visible=frame==0))]
+            elif op in (0xe0,0xbd):
+                if op==0xbd:
+                    # BD selects the common sprite bundle, whereas E0's
+                    # relative child header stays in its caller's bank.
+                    animation=data[pc];pc+=1;child_bank=None
+                    common=self.source(child_bank)
+                    count=struct.unpack_from('<H',common)[0]&63
+                    if animation>=count:raise ValueError('Missing common battle sprite child animation.')
+                    child_header=struct.unpack_from('<H',common,2+animation*2)[0]
                 else:
-                    self.sprites[sprite_bank].frame(frame)
-                    commands=[dict(type='actor.animation',args=dict(actor=actor,name=f'frame.{frame}'))]
-                emit(commands,ticks=((packed>>11)&15)+1)
-            elif op==0xe0:
-                child_header=pc+struct.unpack_from('<h',data,pc)[0]
-                pc+=2
-                child=self.controller(identifier+'.child.'+str(step),bank,child_header,actor,state,context)
+                    child_bank=bank
+                    child_header=pc+struct.unpack_from('<h',data,pc)[0];pc+=2
+                child=self.controller(identifier+'.child.'+str(step),child_bank,child_header,actor,state,context)
                 child['flow']['enter_commands']=child['enter_commands']
-                emit(effects=[dict(op='add',path=child['request'],value=1)])
-            elif op==0xb4:stack.append(data[pc]);pc+=1
+                emit(effects=([dict(op='set',path=child['request'][:-1]+['parent_actor'],value=actor)] if self.actor_pool is not None else [])+[dict(op='copy',path=child['request'][:-1]+['move_speed'],value_path=own+['move_speed']),dict(op='add',path=child['request'],value=1)])
+            elif op==0xf3 and mode==15:
+                if pc+3>len(data):raise ValueError('Truncated battle model binding.')
+                offset=int.from_bytes(data[pc:pc+3],'little',signed=True);target=pc+offset;pc+=3
+                if offset==0:
+                    emit([dict(type='actor.visible',args=dict(actor=actor,visible=False))]);continue
+                if not 0<=target<len(data):raise ValueError('Battle model binding exceeds its bundle.')
+                key=(bank,target)
+                if key not in self.model_offsets:
+                    self.model_offsets[key]=len(self.models)
+                    geometry=self.model_contexts[bank].tmd_model(data[target:],vertex_scale=1/64)
+                    for block in geometry['blocks']:
+                        for group in block['groups']:
+                            texture=group['texture'];name=f'battle-model.{bank}.{texture}'
+                            self.model_textures[name]=(bank,texture);group['texture']=name
+                    self.models.append(geometry)
+                index=self.model_offsets[key]
+                placement=next(item for item in self.actors if item['id']==int(actor))
+                if placement['model'] not in (-1,index):raise ValueError('A battle model swap requires prepared geometry banks.')
+                placement['model']=index
+                emit([dict(type='actor.visible',args=dict(actor=actor,visible=True))])
+            elif op==0xb3:
+                table_index=data[pc]&63;pc+=1
+            elif op==0xb4:
+                if stack_pointer==0:raise ValueError('Battle sprite loop stack overflow.')
+                stack_pointer-=1;stack_values[stack_pointer]=dict(value=data[pc])
+                stack_maximum[stack_pointer]=data[pc]
+                stack.append((stack_pointer,data[pc]));pc+=1
+                color_pc=pc+2 if pc+2<len(data) and data[pc]==0xa8 else pc
+                turn_after=color_pc+5<len(data) and data[color_pc+4]==0xa8
+                wait_pc=color_pc+(6 if turn_after else 4)
+                if not (color_pc!=pc and turn_after) and wait_pc+4<=len(data) and data[color_pc]==0xf2 and 0x30<=data[wait_pc]<0x40 and data[wait_pc+1]==0xe4 and wait_pc+1+struct.unpack_from('<h',data,wait_pc+2)[0]==pc:
+                    # The counted body changes only drawing tint (and an
+                    # optional fixed heading). Its source steps belong on the
+                    # shared animation clock, including random initial colours.
+                    count=data[pc-1]+1;hold=(data[wait_pc]&15)+1
+                    delta=[value-256 if value&128 else value for value in data[color_pc+1:color_pc+4]]
+                    angle=struct.unpack_from('<b',data,pc+1 if color_pc!=pc else color_pc+5)[0]*math.tau/256 if color_pc!=pc or turn_after else None
+                    samples=[dict(sample,ticks=count*hold) for sample in frame_views] if frame_views is not None else [dict(frame=0 if mode==9 else frame,ticks=count*hold,flip_x=frame_flip_x,flip_y=frame_flip_y)]
+                    events=[];denominator=255 if mode==9 else 128
+                    for index in range(count):
+                        tick=index*hold
+                        if angle is not None and not turn_after:events.append(dict(tick=tick,type='command',command=dict(type='actor.turn',args=dict(radians=angle))))
+                        events.append(dict(tick=tick,type='command',command=dict(type='sprite.style',args=dict(color_delta=[value/denominator for value in delta],color_bounds=[0,255/denominator]))))
+                        if turn_after:events.append(dict(tick=tick,type='command',command=dict(type='actor.turn',args=dict(radians=angle))))
+                        if mode==9:events.append(dict(tick=tick,type='command',command=dict(type='actor.visible',args=dict(visible=frame==0))))
+                    for sample in samples:
+                        self.sprites[sprite_bank].frame(sample['frame']);sample['events']=events
+                    name='fade.'+hashlib.sha256(json.dumps(samples,sort_keys=True,separators=(',',':')).encode()).hexdigest()[:20]
+                    self.frame_styles.setdefault(sprite_bank,{})[name]=samples if frame_views is not None else samples[0]
+                    if frame_views is not None:self.frame_view_counts.setdefault(sprite_bank,{})[name]={0:2,1:4,2:8}[flags&3]
+                    emit([dict(type='actor.animation',args=dict(actor=actor,name=name))],ticks=count*hold)
+                    # A cancelled clip must not run later visibility/style cues.
+                    reset=dict(type='actor.animation',args=dict(actor=actor,name='idle'))
+                    if reset not in flow['end_commands']:flow['end_commands'].append(reset)
+                    if state.get('dynamic_color'):
+                        paths=[own+['color_bytes',str(index)] for index in range(3)]
+                        effects=[dict(op='math',path=path,operator='add',value=value*count,minimum=0,maximum=255,bits=8,signed=False) for path,value in zip(paths,delta) if value]
+                        effects.extend(dict(op='copy',path=own+['display_color',str(index)],value_path=path,scale=1/denominator) for index,path in enumerate(paths))
+                        emit(effects=effects)
+                    else:state['color']=[max(0,min(255,value+change*count)) for value,change in zip(state['color'],delta)]
+                    stack.pop();stack_pointer+=1;pc=wait_pc+4
+                    continue
+            elif op in (0xe1,0xe2):
+                if op==0xe2:
+                    if len(calls)>=32:raise ValueError('Battle sprite call stack overflow.')
+                    # The retail interpreter pushes a three-byte return
+                    # address, not one abstract stack element as in Noah.
+                    if stack_pointer<3:raise ValueError('Battle sprite call stack overflow.')
+                    calls.append((pc+2,stack_pointer))
+                    stack_pointer-=3
+                    stack_values[stack_pointer:stack_pointer+3]=[None]*3
+                    stack_maximum[stack_pointer:stack_pointer+3]=[None]*3
+                destination=start+struct.unpack_from('<h',data,pc)[0]
+                if op==0xe1 and approach is not None and 'entry' not in approach and destination in pc_nodes:
+                    if calls:raise ValueError('Untranslated approach callback inside a sprite call.')
+                    key=str(step);emit();nodes[key]['transitions'][0]['to']=pc_nodes[destination]
+                    approach['watched']=[key for key in nodes if int(key.split('.')[0])>=approach['first']]
+                    approach['entry']=str(step);pc=approach['callback']
+                else:pc=destination
+            elif op==0x85:
+                if not calls:raise ValueError('Battle sprite return stack underflow.')
+                pc,caller_pointer=calls.pop()
+                if stack_pointer!=caller_pointer-3:raise ValueError('Unbalanced battle sprite subroutine locals.')
+                stack_pointer=caller_pointer
+            elif op==0xfb:
+                if self.clock_path is None or approach is not None:raise ValueError('Untranslated nested battle approach callback.')
+                callback=start+struct.unpack_from('<h',data,pc)[0];radius=data[pc+2]*2/64;pc+=3
+                if not 0<=callback<len(data):raise ValueError('Battle approach callback exceeds its bundle.')
+                monitor=identifier+'.approach'
+                emit(effects=[dict(op='set',path=own+['approach_watch'],value=1),dict(op='set',path=own+['approach_interrupt'],value=0)])
+                approach=dict(callback=callback,first=step,monitor=monitor,radius=radius);self.interruptions[identifier]=approach
+            elif op==0xf8:
+                damage=context.get('damage_type');kind=data[pc+2]&127
+                if not isinstance(damage,int) or kind not in (0,4,5):raise ValueError('Untranslated battle sprite result branch.')
+                # Retail800c19f4 groups damage kinds4 and7 in the same branch.
+                # The source's high bit inverts the selected predicate.
+                selected=damage in (4,7) if kind==4 else damage==kind
+                if data[pc+2]&128:selected=not selected
+                pc=start+struct.unpack_from('<h',data,pc)[0] if selected else pc+3
             elif op==0xe4:
                 if not stack:raise ValueError('Battle effect loop stack underflow.')
-                remaining=stack.pop()
+                address,remaining=stack.pop()
+                if stack_pointer!=address or stack_values[address]!=dict(value=remaining):raise ValueError('Dynamic battle sprite loop counter requires native branching.')
+                stack_pointer+=1
                 offset=struct.unpack_from('<h',data,pc)[0]
-                if remaining:stack.append(remaining-1);pc=start+offset
+                if remaining:
+                    stack_pointer-=1;stack_values[stack_pointer]=dict(value=remaining-1)
+                    stack_maximum[stack_pointer]=remaining-1
+                    stack.append((stack_pointer,remaining-1));pc=start+offset
                 else:pc+=2
             elif op==0xa7:
                 delay=data[pc];pc+=1
-                if delay&128:raise ValueError('Untranslated battle effect global cadence.')
-                emit(ticks=delay+2)
+                if delay&128:
+                    if self.clock_path is None:raise ValueError('Untranslated battle effect global cadence.')
+                    emit([dict(type='presentation.pause',args=dict(domain='actors',ticks=(delay&127)+1))],ticks=1)
+                else:emit(ticks=delay+2)
             elif op==0xb8:
-                if data[pc]!=1:raise ValueError('Untranslated battle effect local allocation.')
-                pc+=1
+                count=data[pc];pc+=1
+                if count>stack_pointer:raise ValueError('Battle sprite local stack overflow.')
+                stack_pointer-=count
             elif op==0xe5:
-                if data[pc]!=0:raise ValueError('Untranslated battle effect random local.')
-                emit(effects=[dict(op='random',path=own+['scratch'],seed_path=['random_seed'],maximum=255),dict(op='copy',path=own+['scratch'],value_path=own+['scratch'],scale=data[pc+1]/256,rounding='floor')])
+                selector=data[pc];address=stack_pointer+selector
+                if selector&128 or not 0<=address<16:raise ValueError('Untranslated battle effect random local.')
+                path=own+(['scratch'] if address==15 else ['locals',str(address)])
+                if address!=15:self.world[identifier].setdefault('locals',{}).setdefault(str(address),0)
+                stack_values[address]=dict(value_path=path)
+                stack_maximum[address]=max(0,data[pc+1]-1)
+                emit(effects=[dict(op='random',path=path,seed_path=['random_seed'],maximum=32767),dict(op='math',path=path,operator='bit_and',value=255,bits=32),dict(op='copy',path=path,value_path=path,scale=data[pc+1]/256,rounding='floor')])
                 pc+=2
-            elif op==0xc8:
-                # The verified US resident jump table at 800183d8 routes C8
-                # directly to 80021ab8 (return), consuming its two operands.
-                pc+=2
+            elif op in (0xa0,0xa5,0xae,0xc8):
+                indexed=op==0xc8;operation=data[pc] if indexed else op
+                if indexed:
+                    selector=data[pc+1]
+                    if selector&128:
+                        address=state.get('data_window',-len(data)-128)+(selector&127)
+                        if not 0<=address<len(data):raise ValueError('Missing battle sprite external local window.')
+                        operand=state['external_values'].get(address,data[address])
+                        effects=[dict(op='set',path=own+['move_operand'],value=operand)]
+                    elif 0<=stack_pointer+selector<16 and stack_values[stack_pointer+selector] is not None:
+                        operand=stack_values[stack_pointer+selector]
+                        effects=[dict(op='copy' if 'value_path' in operand else 'set',path=own+['move_operand'],**operand)]
+                    else:raise ValueError('Untranslated indexed battle effect operation.')
+                    pc+=2
+                    if operation==0xa7:
+                        # A7's high bit pauses the global actor queue. Random
+                        # waits used by the verified particles stay below128;
+                        # larger runtime values need their own native branch.
+                        if selector&128:
+                            if operand>=128:raise ValueError('Untranslated indexed global battle sprite pause.')
+                            emit(ticks=operand+2)
+                        elif 'value' in operand:
+                            if operand['value']>=128:raise ValueError('Untranslated indexed global battle sprite pause.')
+                            emit(ticks=operand['value']+2)
+                        else:
+                            if stack_maximum[stack_pointer+selector] is None or stack_maximum[stack_pointer+selector]>=128:raise ValueError('Untranslated indexed global battle sprite pause.')
+                            emit(effects=effects,ticks_from=own+['move_operand'])
+                        continue
+                    if operation==0xf1:
+                        if selector&128 or stack_pointer+selector+2>=16:raise ValueError('Untranslated indexed battle sprite color window.')
+                        operands=stack_values[stack_pointer+selector:stack_pointer+selector+3]
+                        if any(value is None for value in operands):raise ValueError('Uninitialized indexed battle sprite color.')
+                        state['dynamic_color']=True
+                        self.world[identifier].setdefault('color_bytes',{str(index):value for index,value in enumerate(state['color'])})
+                        self.world[identifier].setdefault('display_color',{str(index):value/(255 if mode==9 else 128) for index,value in enumerate(state['color'])})
+                        effects=[]
+                        for index,value in enumerate(operands):
+                            path=own+['color_bytes',str(index)]
+                            effects.append(dict(op='copy' if 'value_path' in value else 'set',path=path,**value))
+                            effects.append(dict(op='copy',path=own+['display_color',str(index)],value_path=path,scale=1/(255 if mode==9 else 128)))
+                        emit([dict(type='sprite.style',args=dict(actor=actor,opacity=state['opacity']),args_from={name:own+['display_color',str(index)] for index,name in enumerate(('red','green','blue'))})],effects)
+                        continue
+                    if operation not in (0xa0,0xa5,0xae):raise ValueError('Untranslated indexed battle effect operation.')
+                else:
+                    effects=[dict(op='set',path=own+['move_operand'],value=data[pc])];pc+=1
+                if operation==0xae:
+                    # Kernel 800214d4: signed byte <<4, mirrored Z rotation.
+                    # Reflecting source Y negates the native Z angle.
+                    effects += [dict(op='math',path=own+['move_operand'],operator='bit_and',value=255,bits=8,signed=True),dict(op='copy',path=own+['rotation','z'],value_path=own+['move_operand'],scale=-math.tau/256)]
+                    emit([dict(type='sprite.style',args=dict(actor=actor,mirror_angle=True),args_from=dict(angle_delta=own+['rotation','z']))],effects)
+                    continue
+                # Battle's C8 handler (800c1fc8) resolves the selected local and
+                # dispatches its generic operation. A0/A5 read that byte signed.
+                effects += [dict(op='math',path=own+['move_operand'],operator='bit_and',value=255,bits=8,signed=True),dict(op='math',path=own+['move_operand'],operator='mul',value=8192,bits=32,signed=True),dict(op='copy',path=own+['move_speed'],value_path=own+['move_operand']) if operation==0xa0 else dict(op='math',path=own+['move_speed'],operator='add',value_path=own+['move_operand'],bits=32,signed=True),dict(op='copy',path=own+['motion_speed'],value_path=own+['move_speed'],scale=60/(65536*64))]
+                emit([dict(type='actor.motion',args=dict(actor=actor,velocity_z=0,local=True,integration='explicit'),args_from=dict(velocity_x=own+['motion_speed']))],effects)
             elif op==0xcc:
                 # CC selects the external local-data window, not a texture or
                 # animation bundle. Only high-bit local operands dereference it.
                 state['data_window']=start+struct.unpack_from('<h',data,pc)[0]
                 pc+=2
+            elif op==0xdf:
+                selector,value=data[pc:pc+2];pc+=2
+                address=state.get('data_window',-len(data)-128)+(selector&127)
+                if not selector&128 or not 0<=address<len(data):raise ValueError('Untranslated battle sprite literal local write.')
+                state['external_values'][address]=value
+            elif op in (0xb0,0xb9):
+                if sound_operand is None:sound_operand=data[pc];pc+=1
+                sound=dict(kind='sprite_sound') if op==0xb0 else context.get('sound',{})
+                kind=sound.get('kind')
+                if kind=='character_sound' and sound.get('character') in (0,2):
+                    asset=f'character.{sound["character"]}.{sound_operand}';number=sound['character']*256+sound_operand
+                elif kind=='sprite_sound':asset=f'battle.sprite.{sound_operand}';number=sound_operand
+                else:raise ValueError('Untranslated battle sprite sound bank.')
+                self.audio_requests.add((kind,number,'sound/'+asset))
+                parameters=dict(asset=asset,channel=7 if sound_primary else -1)
+                if not sound_primary:parameters['channels']=list(range(7))
+                emit([dict(type='sound.play',args=parameters)])
             elif op==0xbc:
                 kind=data[pc];pc+=1
-                if kind!=0x94:raise ValueError('Untranslated battle effect target attachment.')
+                if kind in (0xa4,0xa5):
+                    if parent is None or 'protected' not in self.world[identifier]:raise ValueError('Battle sprite protection requires an owning task.')
+                    emit([dict(type='actor.attach',args=dict(actor=actor,target=parent,offset=[0,0,0],follow=False))],
+                         [dict(op='copy',path=own+['generation'],value_path=generation),dict(op='set',path=own+['protected'],value=kind==0xa4)])
+                    continue
+                if kind<128 and parent is not None:
+                    # The source reads the parent's subgroup translation, or
+                    # zero when its optional transform table is absent. CF and
+                    # other subgroup writers remain strict conversion errors.
+                    if inherited.get('render_mode') in (0,5):
+                        emit([dict(type='actor.attach',args=dict(actor=actor,target=parent,offset=[0,0,0],follow=False))])
+                    continue
+                if kind in (0x80,0xc0):
+                    target=context['context']['target']
+                    command=dict(type='actor.attach',args=dict(actor=actor,target=target,follow=False)) if kind==0x80 else dict(type='actor.motion',args=dict(actor=actor,destination_from_actor=target,capture_destination=True))
+                    if context.get('target_path'):
+                        argument='target' if kind==0x80 else 'destination_from_actor'
+                        del command['args'][argument];command['args_from']={argument:list(context['target_path'])}
+                    emit([command])
+                    continue
+                if kind!=0x94:raise ValueError(f'Untranslated battle effect target attachment {kind:#x} at {start:#x}.')
                 target=context['context']['target']
                 if target not in self.geometry:raise ValueError('Battle effect target dimensions were not supplied.')
-                half=int(self.geometry[target]['height']*64)//2
-                emit([dict(type='actor.attach',args=dict(actor=actor,target=target,offset=[0,(half-half//2)/64,0],follow=False))])
+                attachment=dict(type='actor.attach',args=dict(actor=actor,target=target,offset=[0,0,0],follow=False,position_quantum=1/64,position_rounding=['floor','ceil','floor']))
+                if context.get('target_path'):
+                    del attachment['args']['target'];attachment['args_from']=dict(target=list(context['target_path']))
+                # Retail80020578 subtracts the full unsigned core38 extent;
+                # Noah's half-extent transcription is incorrect. The target's
+                # signed integer XYZ words are read before adding this offset.
+                extent_path=context.get('target_extent_path') or self.geometry[target].get('extent_path')
+                if extent_path:
+                    self.world[identifier]['attachment_extent']=0;self.world[identifier]['attachment_y']=0
+                    self.dynamic_controllers.add(identifier)
+                    attachment.setdefault('args_from',{})['offset_y']=own+['attachment_y']
+                    emit([attachment],[dict(op='copy',path=own+['attachment_extent'],value_path=list(extent_path),rounding='floor',bits=16,signed=False),dict(op='copy',path=own+['attachment_y'],value_path=own+['attachment_extent'],scale=1/64)])
+                else:
+                    attachment['args']['offset'][1]=(int(self.geometry[target]['height']*64)//2)/64
+                    emit([attachment])
             elif op==0xbf:
                 size=data[pc];pc+=1
                 if mode!=9:raise ValueError('Untranslated battle effect primitive dimension.')
                 emit([dict(type='sprite.style',args=dict(actor=actor,scale=size))])
+            elif op==0x8b:
+                display=context.get('damage_display_path')
+                if not display:raise ValueError('Battle damage display host was not supplied.')
+                emit(effects=[dict(op='add',path=list(display),value=1)])
+            elif op in (0x86,0x87):
+                self.dynamic_controllers.add(identifier)
+                emit(barrier=dict(type='actor.motion_wait',args=dict(actor=actor,component='velocity_y' if op==0x86 else 'ground_clearance',comparison='lte',value=0)))
+            elif op==0xa1:
+                # Battle sprite actors use mx0=0, so the field-only trajectory
+                # override is bypassed. The native component update preserves XZ.
+                value=struct.unpack_from('<b',data,pc)[0];pc+=1
+                emit([dict(type='actor.motion',args=dict(actor=actor,velocity_y=-value*8192*60/(65536*64),integration='explicit'))])
+            elif op in (0x89,0xc2):
+                parameters=dict(actor=actor,ballistic=True,position_quantum=1/64,ground_destination=True,initial_vertical_step=True,integration='explicit')
+                commands=[]
+                if op==0xc2:
+                    value=struct.unpack_from('<b',data,pc)[0];pc+=1
+                    # Retail 800c1674 uses the target's Z (core +0a). Noah's
+                    # current transcription mistakenly repeats X here.
+                    offset=math.trunc(value*int(state['scale']*4096)/4096)/64
+                    parameters.update(destination_from_actor=context['context']['target'],destination_y=0,destination_offset=[-offset,0,0],mirror_destination_x=True)
+                    commands.extend([dict(type='actor.ground',args=dict(actor=actor)),dict(type='actor.offset',args=dict(actor=actor,offset=dict(x=0,y=1/64,z=0)))])
+                command=dict(type='actor.motion',args=parameters)
+                if op==0xc2 and context.get('target_path'):
+                    del parameters['destination_from_actor'];command['args_from']=dict(destination_from_actor=list(context['target_path']))
+                commands.append(command);emit(commands)
             elif op==0xa3:
                 value=struct.unpack_from('<b',data,pc)[0];pc+=1
                 gravity=-value*128/(65536*64)*3600
                 state['gravity']=gravity
                 emit([dict(type='actor.motion',args=dict(actor=actor,acceleration=[0,gravity,0],integration='explicit'))])
+            elif op==0x93:
+                # Refresh the current GPU transfer, copying subgroup transforms
+                # only if the parent has them. This converter rejects every
+                # subgroup mutation (including CF's subgroup selector), so its
+                # admitted graphs always have the source's null subgroup block.
+                # Native immutable frame textures already contain that transfer.
+                continue
             elif op in (0xbb,0x91):
                 # BB only biases PS1 ordering-table depth; 91 clears texture
                 # modulation bypass. Native sprites always apply their tint.
                 if op==0xbb:pc+=1
+            elif op==0x96:
+                self.cancellable_owners.add(owner)
+                emit(effects=[dict(op='add',path=generation,value=1)])
             elif op==0xba:
-                mode_value=data[pc];pc+=1
-                if mode_value not in (0,1,2,3):raise ValueError('Untranslated battle effect transparency.')
-                blend={0:'mix',1:'mix',2:'add',3:'subtract'}[mode_value]
+                mode_value=data[pc]&7;pc+=1
+                blend={0:'mix',1:'mix',2:'add',3:'subtract',4:'add',5:'mix',6:'add',7:'subtract'}[mode_value]
                 # PS1 ABR0 averages foreground and background. Treating this
                 # as an opaque native mix turns smoke into solid grey chunks.
-                state['opacity']=0.5 if mode_value==1 else 1.0
-                emit([dict(type='sprite.style',args=dict(actor=actor,blend=blend,color=[value/(255 if mode==9 else 128) for value in state['color']]+[state['opacity']]))])
+                state['opacity']=0.5 if mode_value in (1,5) else 0.25 if mode_value==4 else 1.0
+                if state.get('dynamic_color'):emit([dict(type='sprite.style',args=dict(actor=actor,blend=blend,opacity=state['opacity']),args_from={name:own+['display_color',str(index)] for index,name in enumerate(('red','green','blue'))})])
+                else:emit([dict(type='sprite.style',args=dict(actor=actor,blend=blend,color=[value/(255 if mode==9 else 128) for value in state['color']]+[state['opacity']]))])
+            elif op==0xad:
+                restitution=data[pc]/256;pc+=1
+                emit([dict(type='actor.physics',args=dict(actor=actor,restitution=restitution))])
+            elif op==0xa8:
+                angle=struct.unpack_from('<b',data,pc)[0]*math.tau/256;pc+=1
+                emit([dict(type='actor.turn',args=dict(actor=actor,radians=angle))])
+            elif op==0xa4:
+                animation=struct.unpack_from('<b',data,pc)[0];pc+=1
+                target=context.get('context',{}).get('target')
+                if target is None or animation<0:raise ValueError('Untranslated target animation bank change.')
+                self.target_animations.setdefault(str(target),set()).add(animation)
+                emit([dict(type='actor.animation',args=dict(animation=animation),args_from=dict(actor=list(context['target_path']))) if context.get('target_path') else dict(type='actor.animation',args=dict(actor=str(target),animation=animation))])
+            elif op in (0xcd,0xce,0xcf):
+                packed=struct.unpack_from('<H',data,pc)[0];pc+=2
+                if mode==9:continue # Rectangle tasks have no transform block.
+                if packed&0x0e00:raise ValueError('Untranslated battle sprite subgroup rotation.')
+                # Reflect source Y. Retail CD keeps X rotation's sign even
+                # when mirrored; CE/CF use the inherited facing bit. The
+                # bounded executable check covers this difference from Noah.
+                value=packed&511;value=value-512 if value&256 else value
+                axis={0xcd:'angle_x',0xce:'angle_y',0xcf:'angle'}[op]
+                emit([dict(type='sprite.style',args=dict(actor=actor,mirror_angle=op!=0xcd,**{axis if packed&0x1000 else axis+'_delta':value*math.tau/512*(1 if op==0xce else -1)}))])
+            elif op in (0xe9,0xea):
+                value=struct.unpack_from('<h',data,pc)[0];pc+=2
+                if mode==9:continue
+                axis=0 if op==0xe9 else 1
+                scale=(int(round(state['axes_scale'][axis]*4096))+value*2)&65535
+                if scale==0 or scale>=32768:raise ValueError('Nonpositive battle sprite axis scale requires explicit mirroring.')
+                delta=scale/4096-state['axes_scale'][axis]
+                state['axes_scale'][axis]=scale/4096
+                emit([dict(type='sprite.style',args=dict(actor=actor,**{'scale_x_delta' if op==0xe9 else 'scale_y_delta':delta}))])
             elif op in (0xb5,0xe7):
-                state['scale']=data[pc]/16 if op==0xb5 else state['scale']+struct.unpack_from('<h',data,pc)[0]/4096
+                value=struct.unpack_from('<b' if op==0xb5 else '<h',data,pc)[0]
                 pc+=1 if op==0xb5 else 2
+                if mode==9:continue
+                scale=value*256 if op==0xb5 else (int(round(state['scale']*4096))+value*2)&65535
+                if mode==15:scale=scale-65536 if scale>=32768 else scale
+                elif scale<=0 or scale>=32768:raise ValueError('Nonpositive battle sprite scale requires explicit mirroring.')
+                state['scale']=scale/4096;state['axes_scale']=[state['scale']]*3
                 emit([dict(type='sprite.style',args=dict(actor=actor,scale=state['scale']))])
             elif op in (0xf1,0xf2):
                 values=list(data[pc:pc+3]);pc+=3
+                if state.get('dynamic_color'):
+                    paths=[own+['color_bytes',str(index)] for index in range(3)]
+                    self.dynamic_controllers.add(identifier)
+                    effects=[]
+                    for path,value in zip(paths,values):
+                        if op==0xf1:
+                            effects.append(dict(op='set',path=path,value=value));continue
+                        delta=value-256 if value&128 else value
+                        if delta==0:continue
+                        # Saturation is one bounded arithmetic operation. The
+                        # source byte plus signed byte cannot overflow 32 bits;
+                        # clamp before narrowing to the stored unsigned channel.
+                        effects.append(dict(op='math',path=path,operator='add',value=delta,minimum=0,maximum=255,bits=8,signed=False))
+                    effects.extend(dict(op='copy',path=own+['display_color',str(index)],value_path=path,scale=1/(255 if mode==9 else 128)) for index,path in enumerate(paths))
+                    emit([dict(type='sprite.style',args=dict(actor=actor,opacity=state['opacity']),args_from={name:own+['display_color',str(index)] for index,name in enumerate(('red','green','blue'))})],effects)
+                    continue
                 if op==0xf2:
                     values=[value-256 if value&128 else value for value in values]
                     values=[max(0,min(255,old+delta)) for old,delta in zip(state['color'],values)]
                 state['color']=values
                 emit([dict(type='sprite.style',args=dict(actor=actor,color=[value/(255 if mode==9 else 128) for value in values]+[state['opacity']]))])
-            elif op==0xaa:
+            elif op in (0xa9,0xaa,0xab):
                 value=struct.unpack_from('<b',data,pc)[0];pc+=1
-                emit([dict(type='actor.offset',args=dict(actor=actor,offset=dict(x=0,y=-int(value*state['scale'])/64,z=0)))])
+                offset=dict(x=0,y=0,z=0);offset[{0xa9:'x',0xaa:'y',0xab:'z'}[op]]=int(value*state['scale'])/64*(-1 if op==0xaa else 1)
+                emit([dict(type='actor.offset',args=dict(actor=actor,offset=offset,**(dict(mirror_x=True) if op==0xa9 else {})))])
             elif op in (0xc0,0xc1):
                 magnitude=data[pc];pc+=1
                 effects=[]
@@ -228,33 +763,201 @@ class BattleEffectCompiler:
                 emit([dict(type='actor.offset',args=dict(actor=actor),args_from=dict(offset=own+['position']))],effects)
             elif op==0xc4:
                 spread=data[pc];pc+=1
-                effects=[dict(op='random',path=own+['random'],seed_path=['random_seed'],maximum=255),dict(op='copy',path=own+['rotation','z'],value_path=own+['random'],scale=spread*math.tau/(256*256),offset=-(spread//2)*math.tau/256)]
+                effects=[dict(op='random',path=own+['random'],seed_path=['random_seed'],maximum=32767),dict(op='math',path=own+['random'],operator='bit_and',value=255,bits=32),dict(op='copy',path=own+['random'],value_path=own+['random'],scale=spread/256,rounding='floor'),dict(op='copy',path=own+['rotation','z'],value_path=own+['random'],scale=math.tau/256,offset=-(spread//2)*math.tau/256)]
                 emit([dict(type='actor.motion',args=dict(actor=actor),args_from=dict(velocity_rotation=own+['rotation']))],effects)
             elif op==0xac:
                 spread=data[pc];pc+=1
-                effects=[dict(op='random',path=own+['random'],seed_path=['random_seed'],maximum=255),dict(op='copy',path=own+['random'],value_path=own+['random'],scale=spread/256,rounding='floor'),dict(op='copy',path=own+['heading'],value_path=own+['random'],scale=math.tau/256,offset=-(spread//2)*math.tau/256)]
+                effects=[dict(op='random',path=own+['random'],seed_path=['random_seed'],maximum=32767),dict(op='math',path=own+['random'],operator='bit_and',value=255,bits=32),dict(op='copy',path=own+['random'],value_path=own+['random'],scale=spread/256,rounding='floor'),dict(op='copy',path=own+['heading'],value_path=own+['random'],scale=math.tau/256,offset=-(spread//2)*math.tau/256)]
                 emit([dict(type='actor.turn',args=dict(actor=actor),args_from=dict(radians=own+['heading']))],effects)
-            elif op==0xa0:
-                speed=struct.unpack_from('<b',data,pc)[0]*60/(8*64);pc+=1
-                state['velocity']=[speed,0,0]
-                emit([dict(type='actor.motion',args=dict(actor=actor,velocity=state['velocity'],local=True,integration='explicit'))])
-            elif op==0x8a:emit([dict(type='actor.motion_reset',args=dict(actor=actor))])
+            elif op==0x8a:
+                emit([dict(type='actor.motion',args=dict(actor=actor,velocity_x=0,velocity_z=0))],
+                     [dict(op='set',path=own+['move_speed'],value=0),dict(op='set',path=own+['motion_speed'],value=0)])
             elif op==0xec and data[pc]==0x34:
                 value=struct.unpack_from('<b',data,pc+1)[0];pc+=2
                 gravity=-int(value*2*2)*32/(65536*64)*3600
                 state['gravity']=gravity
                 emit([dict(type='actor.motion',args=dict(actor=actor,acceleration=[0,gravity,0],integration='explicit'))])
+            elif op==0xc3 and data[pc]==0x07:
+                pc+=1
+                target=context.get('context',{}).get('target')
+                if isinstance(target,bool) or not isinstance(target,(int,str)) or str(target) not in tuple(map(str,range(11))):raise ValueError('Battle target camera requires an explicit source slot.')
+                if context.get('camera_mode')!='fit':raise ValueError('Battle target camera requires verified fitting mode.')
+                target=str(target)
+                from .battle_rules import BattleRulesCompiler
+                args=deepcopy(BattleRulesCompiler.CAMERA_FIT_COMMAND['args'])
+                if context.get('target_camera_path'):emit([dict(type='camera.fit',args=args,args_from=dict(actors=list(context['target_camera_path'])))])
+                else:
+                    args['actors']={target:int(target)};emit([dict(type='camera.fit',args=args)])
+            elif op==0xc3 and data[pc]==0x65:
+                pc+=1
+                if context.get('camera_mode')!='fit':raise ValueError('Battle group camera requires verified fitting mode.')
+                path=context.get('camera_actors_path')
+                if not isinstance(path,(list,tuple)) or not path or any(not isinstance(part,str) or not part for part in path):raise ValueError('Battle group camera requires an explicit live recipient path.')
+                from .battle_rules import BattleRulesCompiler
+                args=deepcopy(BattleRulesCompiler.CAMERA_FIT_COMMAND['args']);args['allow_empty']=True
+                emit([dict(type='camera.fit',args=args,args_from=dict(actors=list(path)))])
+            elif op==0xc3 and data[pc]==0x67:
+                pc+=1
+                if self.clock_path is None:raise ValueError('Battle camera wait requires the actor clock.')
+                if context.get('camera_mode')!='fit':raise ValueError('Battle camera wait requires verified fitting mode.')
+                self.dynamic_controllers.add(identifier)
+                emit(barrier=dict(type='camera.wait',args=dict(components=['eye','target'],fit_tolerance=4/64,clock='actors')))
+            elif op==0xc3 and data[pc]==0x56:
+                pc+=1
+                enabled=getattr(self.sprites.get(bank),'battle_attack_voice_enabled',None)
+                if enabled is False:continue
+                character=context.get('voice_character');slot=context.get('context',{}).get('origin')
+                if enabled is not True or not isinstance(character,int) or not 0<=character<=16 or slot is None or not 0<=int(slot)<11:raise ValueError('Battle attack voice requires an explicitly enabled character and source slot.')
+                from .battle_assets import BattleAssetImporter
+                number=BattleAssetImporter.BATTLE_VOICE_FILES[character];asset=f'battle.sprite.{number}'
+                self.audio_requests.add(('sprite_sound',number,'sound/'+asset))
+                voices=['battle_effects','_voices'];self.world.setdefault('_voices',dict(enabled=True,seen=0));bit=1<<int(slot)
+                self.dynamic_controllers.add(identifier)
+                key=str(step);emit()
+                nodes[key]['transitions']=[dict(automatic=True,when={'all':[dict(path=voices+['enabled'],value=True),{'not':dict(path=voices+['seen'],op='mask',value=bit)}]},effects=[dict(op='math',path=voices+['seen'],operator='bit_or',value=bit,bits=16,signed=False)],commands=[dict(type='sound.play',args=dict(asset=asset,channel=-1,channels=list(range(7))))],to=str(step)),dict(automatic=True,to=str(step))]
+            elif op==0xc3 and data[pc]==0x23:
+                pc+=1
+                emit([dict(type='actor.face_point',args=dict(actor=actor,motion_destination=True))])
             elif op==0xc3 and data[pc] in (0x0a,0x1f):
                 kind=data[pc];pc+=1
                 emit([dict(type='sprite.style',args=dict(actor=actor,align_velocity=True))] if kind==0x0a else [dict(type='actor.physics',args=dict(actor=actor,ground=True,collision=False))])
+            elif op==0xee:
+                value=struct.unpack_from('<h',data,pc)[0];pc+=2
+                offset=-math.trunc(value*int(state['scale']*4096)/4096)/64
+                emit([dict(type='actor.ground',args=dict(actor=actor)),dict(type='actor.offset',args=dict(actor=actor,offset=dict(x=0,y=offset,z=0)))])
             elif op==0xca:
                 offset=pc+struct.unpack_from('<h',data,pc)[0];pc+=2
                 red,green,blue,ticks,mode_value=data[offset:offset+5]
                 if mode_value not in (1,2,3,4):raise ValueError('Untranslated battle effect fader.')
-                emit([dict(type='screen.color_effect',args=dict(blend={1:'mix',2:'add',3:'subtract',4:'add'}[mode_value],color=[value/255*(0.25 if mode_value==4 else 1) for value in (red,green,blue)],opacity=0.5 if mode_value==1 else 1.0,ticks=max(1,ticks>>1)))])
+                emit([dict(type='screen.color_effect',args=dict(blend={1:'mix',2:'add',3:'subtract',4:'add'}[mode_value],color=[value/255*(0.25 if mode_value==4 else 1) for value in (red,green,blue)],opacity=0.5 if mode_value==1 else 1.0,ticks=max(1,ticks>>1),clock='actors' if self.clock_path is not None else 'presentation'))])
             else:raise ValueError(f'Untranslated battle effect opcode {op:02x} at {start:#x}.')
         else:raise ValueError('Unbounded battle effect program.')
         nodes[str(step)]=dict(transitions=[dict(automatic=True,end='complete')])
+        if parent is not None and mode not in (9,15) and approach is None:
+            # Literal drawing runs are character animations, not per-frame
+            # event controllers. Random setup, child spawns and variable waits
+            # remain at their original source boundaries outside the clip.
+            incoming={}
+            for name,node in nodes.items():
+                for transition in node['transitions']:
+                    if 'to' in transition:incoming.setdefault(transition['to'],set()).add(name)
+            for first in list(nodes):
+                if first not in nodes or first.endswith('.waiting'):continue
+                key=first;consumed=[];clock=0;drawings=None;frames=[[] for _ in range(5)];markers=[];deferred=[];frame_commands=0;terminal=None;destination=None;views=8
+                while key in nodes and key not in consumed:
+                    edge_list=nodes[key]['transitions']
+                    if len(edge_list)!=1:break
+                    edge=edge_list[0]
+                    if not edge.get('automatic') or edge.get('when'):break
+                    commands=edge.get('commands',[]);effects=edge.get('effects',[])
+                    if effects:
+                        # Private RGB bookkeeping can retire at the end of a
+                        # finite drawing run. Tint itself advances on the native
+                        # clip, including randomized initial colour and saturation.
+                        denominator=128
+                        copies=[dict(op='copy',path=own+['display_color',str(index)],value_path=own+['color_bytes',str(index)],scale=1/denominator) for index in range(3)]
+                        if effects[-3:]!=copies or len(commands)!=1:break
+                        command=commands[0]
+                        sources={name:own+['display_color',str(index)] for index,name in enumerate(('red','green','blue'))}
+                        if command.get('type')!='sprite.style' or command.get('args_from')!=sources or command.get('await') or set(command.get('args',{}))-{'actor','opacity'}:break
+                        updates=effects[:-3];channels={};operation=None
+                        for update in updates:
+                            path=update.get('path',[])
+                            if path[:-1]!=own+['color_bytes'] or path[-1] not in ('0','1','2') or path[-1] in channels or not isinstance(update.get('value'),int):operation=None;break
+                            kind=update['op']
+                            if kind=='math' and update==dict(op='math',path=path,operator='add',value=update['value'],minimum=0,maximum=255,bits=8,signed=False):kind='delta'
+                            elif kind!='set' or set(update)!={'op','path','value'}:operation=None;break
+                            if operation is not None and operation!=kind:operation=None;break
+                            operation=kind;channels[path[-1]]=update['value']
+                        if operation=='set' and len(channels)==3:
+                            style=dict(color=[channels[str(index)]/denominator for index in range(3)]+[command['args'].get('opacity',1)])
+                        elif operation=='delta' or not updates:
+                            style=dict(color_delta=[channels.get(str(index),0)/denominator for index in range(3)],color_bounds=[0,255/denominator],opacity=command['args'].get('opacity',1))
+                        else:break
+                        commands=[dict(type='sprite.style',args=dict(actor=actor,**style))]
+                    waits=[];accepted=True;next_drawings=drawings;next_markers=[];changes=0
+                    for command in commands:
+                        kind=command['type'];args=command.get('args',{})
+                        if kind=='wait' and command.get('await') and not command.get('args_from') and isinstance(args.get('ticks'),int):waits.append(command);continue
+                        if command.get('await') or command.get('args_from') or args.get('actor',actor)!=actor:accepted=False;break
+                        if kind=='actor.animation':
+                            name=args.get('name','')
+                            if not name.startswith('frame.'):accepted=False;break
+                            style=self.frame_styles.get(sprite_bank,{}).get(name)
+                            if style is None:
+                                if not name[6:].isdigit():accepted=False;break
+                                style=dict(frame=int(name[6:]),ticks=1)
+                            next_drawings=[dict(style[direction] if isinstance(style,list) else style) for direction in range(5)]
+                            if any('events' in drawing or 'sequence' in drawing for drawing in next_drawings):accepted=False;break
+                            views=self.frame_view_counts.get(sprite_bank,{}).get(name,views);changes+=1
+                        elif kind in ('sprite.style','actor.turn','actor.offset','actor.visible'):
+                            cue=deepcopy(command);cue['args'].pop('actor',None);next_markers.append(dict(tick=clock,type='command',command=cue))
+                        else:accepted=False;break
+                    if not accepted or len(waits)>1:break
+                    after=edge.get('to');receipt=None;hold=0
+                    if waits:
+                        if next_drawings is None or after not in nodes:break
+                        reply=nodes[after]['transitions']
+                        if len(reply)!=1 or reply[0].get('action')!='event.complete' or reply[0].get('effects'):break
+                        receipt=after;after=reply[0].get('to');hold=waits[0]['args']['ticks']
+                        if hold<1:break
+                    consumed.append(key)
+                    if receipt is not None:consumed.append(receipt)
+                    drawings=next_drawings;markers.extend(next_markers);deferred.extend(deepcopy(effects));frame_commands+=changes
+                    if hold:
+                        for direction in range(5):frames[direction].append(dict(drawings[direction],ticks=hold))
+                        clock+=hold
+                    if 'end' in edge:terminal=edge['end'];destination=None;break
+                    destination=after
+                    if after is None or incoming.get(after,set())-set(consumed):break
+                    key=after
+                if clock<2 or frame_commands<2 or any(not sequence for sequence in frames):continue
+                # Without a timed final hold, leave the immediate trailing
+                # commands outside the clip rather than delaying their output.
+                if markers and markers[-1]['tick']>clock:continue
+                payload=dict(sequence=frames,events=markers,view_count=views)
+                clip='drawing.'+hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(',',':')).encode()).hexdigest()[:20]
+                self.frame_styles.setdefault(sprite_bank,{})[clip]=[dict(sequence=sequence,events=markers) for sequence in frames]
+                self.frame_view_counts.setdefault(sprite_bank,{})[clip]=views
+                waiting=first+'.drawing_wait'
+                for old in consumed:
+                    if old!=first:del nodes[old]
+                nodes[first]=dict(transitions=[dict(automatic=True,commands=[dict(type='actor.animation',args=dict(actor=actor,name=clip)),dict(type='wait',args=dict(ticks=clock),**{'await':True})],to=waiting)])
+                completion=dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identifier]))
+                if terminal is not None or deferred:
+                    ending=first+'.drawing_end';ending_edge=dict(automatic=True,effects=deferred)
+                    if terminal is not None:ending_edge['end']=terminal
+                    else:ending_edge['to']=destination
+                    nodes[ending]=dict(transitions=[ending_edge]);completion['to']=ending
+                else:completion['to']=destination
+                nodes[waiting]=dict(transitions=[completion])
+                reset=dict(type='actor.animation',args=dict(actor=actor,name='idle'))
+                if reset not in flow['end_commands']:flow['end_commands'].append(reset)
+        if approach is not None:
+            self.dynamic_controllers.add(identifier)
+            self.world[identifier].update(approach_watch=0,approach_interrupt=0,approach_tick=0)
+            monitor=approach['monitor'];monitor_own=['battle_effects',monitor];self.world[monitor]=dict(completed=0)
+            self.catalog.append(dict(id=monitor,auto_start=True,repeatable=True,journal_transitions=False,cancel_wait_on_end=True,
+                when={'all':[dict(path=own+['approach_watch'],value=1),dict(path=own+['running'],op='ne',value_path=monitor_own+['completed'])]},
+                sustain={'all':[dict(path=own+['approach_watch'],value=1),dict(path=own+['requested'],op='gt',value_path=own+['completed'])]},
+                enter=[dict(op='copy',path=monitor_own+['completed'],value_path=own+['running'])],entry='wait',nodes={
+                    'wait':dict(transitions=[dict(automatic=True,commands=[dict(type='actor.distance_wait',args=dict(actor=actor,motion_destination=True,radius=approach['radius'],**(dict(axes='xz') if approach['callback'] is None else {}),comparison='lt',or_increasing=True,position_quantum=1/64),**{'await':True})],to='received')]),
+                    'received':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',monitor]),effects=[dict(op='set',path=own+['approach_interrupt'],value=1),dict(op='copy',path=own+['approach_tick'],value_path=self.clock_path,offset=1)],end='complete')]),
+                }))
+            flow['on_end'].append(dict(op='set',path=own+['approach_watch'],value=0))
+        if self.actor_pool is not None and parent is not None:
+            # A pooled particle's parent is a spawn-time binding. Its immutable
+            # native program can then be reused by other serialized attacks
+            # without retaining a different graph for every parent actor ID.
+            self.world[identifier]['parent_actor']=''
+            commands=enter_commands+flow['end_commands']
+            for node in nodes.values():
+                for edge in node['transitions']:commands.extend(edge.get('commands',[]))
+            for command in commands:
+                args=command.get('args',{})
+                for key in ('target','facing_from_actor','angle_from_actor','scale_from_actor','velocity_from_actor'):
+                    if args.get(key)==parent:
+                        command.setdefault('args_from',{})[key]=own+['parent_actor'];args.pop(key)
         flow['enter_commands']=enter_commands
         return dict(actor=actor,flow=flow,enter_commands=enter_commands,request=own+['requested'])
 
@@ -268,8 +971,44 @@ class BattleEffectCompiler:
         """
         from copy import deepcopy
         definitions={flow['id']:flow for flow in self.catalog}
-        linked=[]
+        linked=[];linked_ids=set()
         for root in self.roots:
+            family={root};pending=[root]
+            while pending:
+                identifier=pending.pop()
+                for node in definitions[identifier]['nodes'].values():
+                    for edge in node['transitions']:
+                        for operation in edge.get('effects',[]):
+                            path=operation.get('path',[])
+                            if operation['op']=='add' and path[:1]==['battle_effects'] and path[-1]=='requested' and path[1] not in family:
+                                family.add(path[1]);pending.append(path[1])
+            # Reusing drawing actors does not require independent controller
+            # graphs. Retain graph scheduling for actual dynamic/cancellation
+            # boundaries; pooled RNG must also retain its source task order.
+            pooled_boundary=self.actor_pool is not None and (definitions[root].get('sustain') or definitions[root].get('end_when') or any(operation.get('op')=='random' for identifier in family for operations in [definitions[identifier].get('enter',[]),definitions[identifier].get('on_end',[])]+[edge.get('effects',[]) for node in definitions[identifier]['nodes'].values() for edge in node['transitions']] for operation in operations))
+            if pooled_boundary or family&self.dynamic_controllers or self.owner_by_identifier.get(root) in self.cancellable_owners:
+                if self.clock_path is None:raise ValueError('Runtime-valued battle effects require the actor clock.')
+                # Random durations and color saturation are native graph
+                # branches, not fixed timeline offsets. Keep this finite tree
+                # as native flows and put every wait on the same actor clock.
+                for identifier in definitions:
+                    if identifier not in family or identifier in linked_ids:continue
+                    linked_ids.add(identifier)
+                    flow=deepcopy(definitions[identifier]);deadline=['battle_effects',identifier,'deadline']
+                    self.world[identifier]['deadline']=0
+                    for node in flow['nodes'].values():
+                        for edge in node['transitions']:
+                            waits=[command for command in edge.get('commands',[]) if command['type']=='wait' and command.get('await',False)]
+                            if not waits:continue
+                            if len(waits)!=1:raise ValueError('Multiple barriers at one retained sprite boundary.')
+                            wait=waits[0];edge['commands'].remove(wait)
+                            effects=edge.setdefault('effects',[])
+                            effects.append(dict(op='copy',path=deadline,value_path=self.clock_path,offset=wait['args'].get('ticks',0)))
+                            if wait.get('args_from'):
+                                effects.append(dict(op='math',path=deadline,operator='add',bits=32,signed=False,value_path=wait['args_from']['ticks']))
+                            flow['nodes'][edge['to']]['transitions']=[dict(automatic=True,when=dict(path=self.clock_path,op='gte',value_path=deadline),to=flow['nodes'][edge['to']]['transitions'][0]['to'])]
+                    linked.append(flow)
+                continue
             bins={}
             command_serial=0
             def schedule(identifier,clock,main=False):
@@ -354,28 +1093,84 @@ class BattleEffectCompiler:
             # The root counter is retired at its authored end above, while
             # this combined program waits for the last remaining child.
             flow['on_end']=[]
+            flow.pop('end_commands',None) # Already scheduled at the authored root end.
+            if self.clock_path is not None:
+                self.world[root].update(clock_start=0,deadline=0)
+                flow['enter'].append(dict(op='copy',path=['battle_effects',root,'clock_start'],value_path=self.clock_path))
             previous=0
             for index,(clock,bucket) in enumerate(sorted(bins.items())):
                 key=str(index)
                 emit=key+'.emit' if clock>previous else key
                 if clock>previous:
-                    flow['nodes'][key]=dict(transitions=[dict(automatic=True,commands=[dict(type='wait',args=dict(ticks=clock-previous),**{'await':True})],to=key+'.waiting')])
-                    flow['nodes'][key+'.waiting']=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',root]),to=emit)])
-                edge=dict(automatic=True,effects=bucket['effects'],commands=bucket['commands'])
+                    if self.clock_path is not None:
+                        flow['nodes'][key]=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=['battle_effects',root,'deadline'],value_path=['battle_effects',root,'clock_start'],offset=clock)],to=key+'.waiting')])
+                        flow['nodes'][key+'.waiting']=dict(transitions=[dict(automatic=True,when=dict(path=self.clock_path,op='gte',value_path=['battle_effects',root,'deadline']),to=emit)])
+                    else:
+                        flow['nodes'][key]=dict(transitions=[dict(automatic=True,commands=[dict(type='wait',args=dict(ticks=clock-previous),**{'await':True})],to=key+'.waiting')])
+                        flow['nodes'][key+'.waiting']=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',root]),to=emit)])
+                # Consecutive literal style writes share one source instant;
+                # only their final combined state can reach the renderer. Keep
+                # motion-derived angles and bound values as ordering barriers.
+                commands=[]
+                for command in bucket['commands']:
+                    plain=command['type']=='sprite.style' and not command.get('args_from') and set(command['args'])<={'actor','blend','color','scale','angle'}
+                    if plain and commands:
+                        prior=commands[-1]
+                        if prior['type']=='sprite.style' and not prior.get('args_from') and set(prior['args'])<={'actor','blend','color','scale','angle'} and prior['args']['actor']==command['args']['actor']:
+                            prior['args'].update(command['args'])
+                            continue
+                    commands.append(command)
+                edge=dict(automatic=True,effects=bucket['effects'],commands=commands)
                 if index+1<len(bins):edge['to']=str(index+1)
                 else:edge['end']='complete'
                 flow['nodes'][emit]=dict(transitions=[edge])
                 previous=clock
             linked.append(flow)
+        if self.actor_pool is not None:linked.extend(flow for flow in definitions.values() if flow['id'].endswith('.pool_release'))
+        for flow in linked:
+            interruption=self.interruptions.get(flow['id'])
+            if interruption is None:continue
+            own=['battle_effects',flow['id']]
+            flow.setdefault('interrupts',[]).append(dict(when={'all':[dict(path=own+['approach_watch'],value=1),dict(path=own+['approach_interrupt'],value=1),dict(path=self.clock_path,op='gte',value_path=own+['approach_tick'])]},effects=[dict(op='set',path=own+['approach_watch'],value=0)],to=interruption['entry']))
+        linked.extend(definitions[interruption['monitor']] for interruption in self.interruptions.values())
         self.catalog=linked
 
-    def prune_state(self,catalog):
-        """Drop controller storage made unreachable by timeline flattening.
+    def finalize(self,program,*,compact_identifiers=True,stable_identifiers=False):
+        """Prune private storage and publish compact native program identifiers.
 
         This pass runs offline. Random writes retain their seed effects, parent
         dictionary reads retain all child values, and unrecognized mutations
         remain intact. Completion receipts and global busy counters are untouched.
         """
+        symbols={}
+        def rename(value):
+            if isinstance(value,list):return [rename(item) for item in value]
+            if isinstance(value,dict):return {symbols.get(key,key):item if key=='message' else rename(item) for key,item in value.items()}
+            return symbols.get(value,value) if isinstance(value,str) else value
+        if self.actor_pool is not None:
+            # Serialized attacks/travel and their children can reuse an
+            # identical native program on the same pooled actor. Commands,
+            # initial data, owner, timing and descendant references must all
+            # match after self-ID rebinding. Reactions retain independent
+            # request envelopes: a new hit can interrupt a running reaction.
+            # Different live particle actors never share mutable storage.
+            aliases={};canonical={};discard=set()
+            for flow in reversed(program['catalog']):
+                identifier=flow['id']
+                if identifier not in self.world:continue
+                if identifier in self.roots and not identifier.startswith(('battle.movement.','battle.playback.')):continue
+                symbols=dict(aliases);symbols[identifier]='@self'
+                key=hashlib.sha256(json.dumps([rename(flow),rename(self.world[identifier])],sort_keys=True,separators=(',',':')).encode()).digest()
+                if key in canonical:
+                    aliases[identifier]=canonical[key];discard.add(identifier)
+                    if identifier in self.roots:discard.add(identifier+'.pool_release')
+                else:canonical[key]=identifier
+            symbols=aliases
+            program['catalog']=rename([flow for flow in program['catalog'] if flow['id'] not in discard])
+            self.world=rename({key:value for key,value in self.world.items() if key not in discard})
+            for section in ('actions','battle_reactions','battle_clips','cases'):
+                if section in program:program[section]=rename(program[section])
+        catalog=program['catalog']
         def predicates(condition):
             result=[]
             if 'all' in condition or 'any' in condition:
@@ -385,7 +1180,6 @@ class BattleEffectCompiler:
                 if condition.get('scope','world')=='world' and condition.get('path'):result.append(tuple(condition['path']))
                 if condition.get('value_path'):result.append(tuple(condition['value_path']))
             return result
-        def related(left,right):return left[:len(right)]==right or right[:len(left)]==left
         groups=[]
         commands=[]
         conditions=[]
@@ -394,6 +1188,8 @@ class BattleEffectCompiler:
             commands.extend(flow.get('enter_commands',[])+flow.get('end_commands',[]))
             conditions.extend((flow.get('when',{}),flow.get('pause_when',{}),flow.get('sustain',{})))
             conditions.extend(ending.get('when',{}) for ending in flow.get('end_when',[]))
+            conditions.extend(interrupt['when'] for interrupt in flow.get('interrupts',[]))
+            groups.extend(interrupt.get('effects',[]) for interrupt in flow.get('interrupts',[]))
             for node in flow['nodes'].values():
                 for edge in node['transitions']:
                     groups.append(edge.get('effects',[]))
@@ -408,12 +1204,13 @@ class BattleEffectCompiler:
                     for key in ('value_path','seed_path','origin_path','heading_path','pitch_path','distance_path'):
                         if key in operation and not (key=='value_path' and operation.get('scope','world')=='facts'):reads.add(tuple(operation[key]))
             private={path for path in reads if path[:1]==('battle_effects',)}
+            prefixes={path[:length] for path in private for length in range(len(path)+1)}
             removed=0
             for group in groups:
                 kept=[]
                 for operation in group:
                     path=tuple(operation.get('path',[]))
-                    if path[:1]==('battle_effects',) and operation['op'] in ('set','copy','add','math','orbit') and not any(related(path,read) for read in private):removed+=1
+                    if path[:1]==('battle_effects',) and operation['op'] in ('set','copy','add','math','orbit') and path not in prefixes and not any(path[:length] in private for length in range(len(path)+1)):removed+=1
                     else:kept.append(operation)
                 group[:]=kept
             if not removed:break
@@ -422,29 +1219,79 @@ class BattleEffectCompiler:
             for operation in group:
                 path=tuple(operation.get('path',[]))
                 if path[:1]==('battle_effects',):needed.add(path)
+        needed_prefixes={path[:length] for path in needed for length in range(len(path)+1)}
         def retain(value,path):
-            if any(path[:len(read)]==read for read in needed):return value
-            if isinstance(value,dict):return {key:retain(item,path+(key,)) for key,item in value.items() if any(related(path+(key,),read) for read in needed)}
+            if any(path[:length] in needed for length in range(len(path)+1)):return value
+            if isinstance(value,dict):return {key:retain(item,path+(key,)) for key,item in value.items() if path+(key,) in needed_prefixes or any((path+(key,))[:length] in needed for length in range(len(path)+2))}
             return value
         self.world=retain(self.world,('battle_effects',))
+        # Scratch fields have fixed typed owners. Pool reuse retains those
+        # records; pruning applies only to unused installed operands, never to
+        # a live object whose fields would need recreating at the next spawn.
+        program['world']['battle_effects']=self.world
+        if program.get('source',{}).get('native_combat'):
+            # Drawing programs are an immutable library. Record their exact
+            # transitive inputs so the campaign can bind only its live party's
+            # profiles, including the original pool-release/approach observers.
+            indexes={flow['id']:index for index,flow in enumerate(catalog)}
+            dependencies=[set() for _ in catalog]
+            for index,flow in enumerate(catalog):
+                pending=[flow]
+                while pending:
+                    value=pending.pop()
+                    if isinstance(value,dict):pending.extend(value.values())
+                    elif isinstance(value,list):pending.extend(value)
+                    elif isinstance(value,str) and value in indexes and indexes[value]!=index:dependencies[index].add(indexes[value])
+                for suffix in ('.pool_release','.approach'):
+                    companion=indexes.get(flow['id']+suffix)
+                    if companion is not None:dependencies[index].add(companion)
+            program['battle_dependencies']=[sorted(edges) for edges in dependencies]
+        if compact_identifiers:
+            # One bijection changes references, never graph behavior. Retain the
+            # readable source names in the developer symbol map. Shared library
+            # IDs must not change when another formation adds/removes a flow.
+            symbols={flow['id']:('b'+hashlib.sha256(flow['id'].encode()).hexdigest()[:16] if stable_identifiers else f'b{index}') for index,flow in enumerate(catalog)}
+            for identifier in self.world:
+                if identifier not in symbols and identifier not in ('_voices','_owners','_pool'):symbols[identifier]='p'+hashlib.sha256(identifier.encode()).hexdigest()[:16] if stable_identifiers else f'p{len(symbols)}'
+            if len(set(symbols.values()))!=len(symbols):raise ValueError('Native battle identifier collision.')
+            for key in ('catalog','actions','world','battle_reactions','battle_clips','cases'):
+                if key in program:program[key]=rename(program[key])
+            program.setdefault('source',{})['symbols']={short:original for original,short in symbols.items()}
 
-    def install(self,destination):
+
+    def install(self,destination,*,document=None):
         destination=Path(destination)
         assets={}
+        if self.models:
+            if document is None:raise ValueError('Modeled effects require their owning scene document.')
+            first=len(document['models']);document['models'].extend(self.models)
+            for actor in self.actors:
+                if not actor['sprite'] and actor['model']>=0:actor['model']+=first
+            for name,(bank,texture) in self.model_textures.items():
+                filename=name+'.png';self.model_contexts[bank].textures[texture].save(destination/filename)
+                key='graphics/'+name;assets[key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
+                document['textures'][name]=key
         for bank,sprite in self.sprites.items():
             name='battle-effect.'+str(bank)
             if bank!='solid':sprite.frame(0)
-            definition=dict(schema=1,pixel_size=1/64,frames={},animations={},loops={},motions={},events={})
+            definition=dict(schema=1,pixel_size=1/64,frames={},animations={},loops={},motions={},events={},view_counts=self.frame_view_counts.get(bank,{}),**(dict(view_axis='world',mirror_positive=False) if bank in self.directional_banks else {}))
             for number,(image,metadata) in sprite.images.items():
                 filename=f'{name}-frame-{number}.png'
                 image.save(destination/filename)
                 key='graphics/character.'+name+'.frame.'+str(number)
                 assets[key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
-                definition['frames'][str(number)]=dict(asset=key,size=metadata['size'],offset=metadata['offset'])
+                definition['frames'][str(number)]=dict(asset=key,size=metadata['size'],offset=metadata['offset'],**{key:metadata[key] for key in ('source_extent','source_height') if key in metadata})
                 for direction in range(5):
                     definition['animations'][f'frame.{number}.{direction}']=[dict(frame=number,ticks=1)]
                     definition['loops'][f'frame.{number}.{direction}']=True
             for direction in range(5):definition['animations'][f'idle.{direction}']=[dict(frame=0,ticks=1)]
+            for style_name,sample in self.frame_styles.get(bank,{}).items():
+                for direction in range(5):
+                    drawing=dict(sample[direction] if isinstance(sample,list) else sample)
+                    events=drawing.pop('events',None)
+                    definition['animations'][f'{style_name}.{direction}']=drawing.pop('sequence',[drawing])
+                    definition['loops'][f'{style_name}.{direction}']=events is None
+                    if events is not None:definition['events'][f'{style_name}.{direction}']=events
             filename='character-'+name+'.json'
             raw=(json.dumps(definition,separators=(',',':'))+'\n').encode()
             (destination/filename).write_bytes(raw)

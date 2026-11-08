@@ -14,15 +14,25 @@ from .rig_assets import RigAssetImporter
 
 
 class BattleAssetImporter(RigAssetImporter):
+    PARTY_SPRITE_FILES=(1,2,4,3,5,6,7,8,9,10,11)
+    BATTLE_VOICE_FILES=tuple({9:2,10:6,8:15}.get(character,character)+0x52 for character in range(17))
+
     def rig_importers(self):
+        if self.field!=2 or self.battle not in (1,2,3):raise ValueError('Only the original Lahan Gear rosters are enabled.')
         enemy=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2+1)
         definitions=[('battle-weltall',self.disc.file(self.disc.dirs[41]),self.disc.file(self.disc.dirs[41]+1),(2,))]
-        for index,auxiliary in ((0,()),(2,(220,226))):
+        count=enemy[0]
+        for index in sorted({value&127 for value in self.configuration[8:16] if value&127!=127}):
+            if index>=count:raise ValueError('Mounted enemy exceeds its original model roster.')
+            auxiliary=() if index==0 else (220,226)
             control,model=struct.unpack_from('<2I',enemy,8+index*12)
             definitions.append((f'battle-enemy{index}',enemy[model:],enemy[control:],auxiliary))
         # Bone poses use the retail 30 Hz sample clock inside the battle's
         # 60 Hz native event timeline. Do not compensate for PS1 slowdown here.
-        return {identifier:RigAssetImporter(self.disc,identifier,model_data=model,animation_data=control,poses_only=True,auxiliary_data={index:self.disc.file(self.disc.dirs[42]+index-2) for index in auxiliary},animation_rate=30,presentation_rate=60,model_yaw=math.pi if identifier=="battle-weltall" else math.pi/2) for identifier,model,control,auxiliary in definitions}
+        # Source OP43 faces the root using atan2(-dx,-dz): every Gear
+        # shares the native -Z forward convention. The native +Z heading
+        # therefore needs the same half-turn basis for allies and enemies.
+        return {identifier:RigAssetImporter(self.disc,identifier,model_data=model,animation_data=control,poses_only=True,auxiliary_data={index:self.disc.file(self.disc.dirs[42]+index-2) for index in auxiliary},animation_rate=30,presentation_rate=60,model_yaw=math.pi) for identifier,model,control,auxiliary in definitions}
 
     def event_context(self,rigs):
         actors={}
@@ -42,9 +52,566 @@ class BattleAssetImporter(RigAssetImporter):
             points.append(dict(x=x/64,y=-y/64,z=z/64))
         return dict(actors=actors,camera_points=points,camera_scale=struct.unpack_from('<h',self.config,0x344)[0]/4096,cinematic_without_damage_display=True)
 
-    def install(self,destination):
-        """Install native arena/rig resources; event playback is a separate layer."""
-        if (self.field,self.battle)!=(2,1):raise ValueError('Only the verified opening battle resources are enabled.')
+    def enemy_decisions(self):
+        """Convert this encounter's enemy turn routines, gated by live turn slot.
+
+        The battle host supplies battle_slots (live rows/status/visibility),
+        dispatches a selected turn, then consumes contexts when ready_slot is
+        published. This installs decisions, not damage or a battle scheduler.
+        """
+        from .battle_enemy import BattleEnemyCompiler
+        source=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2)
+        catalog=[];enemies={}
+        for index,value in enumerate(self.configuration[8:16]):
+            enemy_type=value&127
+            if enemy_type==127:continue
+            slot=index+3
+            for program,phase in ((0,'turn'),(2,'reaction'),(3,'end_turn')):
+                compiler=BattleEnemyCompiler.from_enemy_set(source,enemy_type,slot,program=program)
+                if compiler is None:continue
+                flow=compiler.compile()
+                flow.update(repeatable=True,when=dict(path=['battle_ai',phase+'_slot'],value=slot),
+                            on_end=[dict(op='set',path=['battle_ai',phase+'_slot'],value=-1),
+                                    dict(op='set',path=['battle_ai','ready_slot'],value=slot),
+                                    dict(op='set',path=['battle_ai','ready_program'],value=phase)])
+                catalog.append(flow)
+            enemies[str(slot)]=dict(bytes={str(i):0 for i in range(16)},words={str(i):0 for i in range(8)})
+        return dict(catalog=catalog,initial_world=dict(battle_ai=dict(turn_slot=-1,reaction_slot=-1,end_turn_slot=-1,ready_slot=-1,ready_program="",enemies=enemies)),
+                    configuration=dict(transition_budget=1024,journal_lifecycle=False),
+                    source=dict(enemy_set=self.configuration[0],sha256=hashlib.sha256(source).hexdigest()))
+
+    def native_combat(self,character_library=(0,2),*,mounted_party=()):
+        """Install native encounter records and decisions without damage/event graphs.
+
+        Party placement contains no stats. Runtime participants refer to the
+        campaign's active roster; only enemies have encounter-local records.
+        """
+        from .battle_rules import BattleRulesCompiler
+        from .xenogears_disc import unpack
+        if not character_library or len(set(character_library))!=len(character_library) or any(character not in (0,2) for character in character_library):
+            raise ValueError('Only verified on-foot Fei/Citan attack records are available.')
+        event_source={}
+        if self.configuration[1]&0x20:
+            from .battle_events import BattleEventCompiler
+            # Retail OP20 (801e746c) stops the whole event slice before actor1.
+            # The field owns the later request for the next scripted battle.
+            initial=BattleEventCompiler.from_disc(self.disc,self.field,self.battle,native_encounter=True)
+            event_source=dict(initial_event_halted=True,event_sha256=initial['source']['script_sha256'])
+        decisions=self.enemy_decisions()
+        original=self.battle_state((0,),mounted_party=mounted_party)
+        enemies=[]
+        for key,actor in original['battle_slots'].items():
+            slot=int(key)
+            if slot<3 or slot>=11 or not actor['filled']:continue
+            enemies.append(dict(slot=slot,type=actor['enemy'],row=actor['row'],hidden=actor['hidden'],
+                character={name:actor[name] for name in (*self.disc.CHARACTER_STATS,*self.disc.GEAR_STATS)},mounted=actor['mounted'],
+                entity_flags=actor['entity_flags'],stop_ticks=actor['stop_ticks'],status_timers=list(actor['status_timers'].values()),
+                exp=actor['exp_reward'],gold=actor['gold_reward'],
+                drops=[dict(category=actor[priority+'_drop_class'],item=actor[priority+'_drop_item'],chance=actor[priority+'_drop_chance']) for priority in ('primary','secondary')]))
+        banks=RigAssetImporter.parts(self.disc.file(self.disc.dirs[12]+1))
+        common=unpack(banks[3]);attack_ids=sorted({index for flow in decisions['catalog'] for index in flow['source']['attack_ids']})
+        if any(index>=len(common)//40 for index in attack_ids):raise ValueError('Enemy attack index exceeds the original common bank.')
+        enemy_attacks=[BattleRulesCompiler.attack_record(common[index*40:(index+1)*40]) if index in attack_ids else None for index in range(max(11,max(attack_ids,default=-1)+1))]
+        party_attacks=[]
+        for character in character_library:
+            gear=self.disc.initial_campaign_state()['assigned_gears'][str(character)] if character in mounted_party else -1
+            if gear<0 and character in mounted_party:raise ValueError('Mounted character has no assigned Gear.')
+            records=unpack(banks[16+gear if gear>=0 else 4+character])
+            party_attacks.append(dict(character=character,gear=gear,records=[BattleRulesCompiler.attack_record(records[index*40:(index+1)*40]) for index in range(7)]))
+        layout=original['battle_layout']
+        result_resource=unpack(RigAssetImporter.parts(self.disc.file(self.disc.dirs[18]))[0])
+        result_flags=struct.unpack_from('<H',self.disc.file(self.disc.dirs[16]+1),0x22b6)[0]
+        results=dict(BattleRulesCompiler.result_tables(result_resource,character_library),standard_progression=bool(result_flags&0x8000),advanced_deathblows=bool(result_flags&0x4000),silent_result=bool(self.configuration[1]&8),categories=list(self.disc.DROP_CATEGORIES))
+        controls=BattleRulesCompiler.control_tables(self.disc)
+        boot=self.disc.executable();boot_load=struct.unpack_from('<I',boot,24)[0]
+        controls['marker_colors']=[min(255,((struct.unpack_from('<h',boot,2048+0x800523f0-boot_load+phase*64*4)[0]+4096)>>6)+128) for phase in range(64)]
+        return dict(schema=1,field=self.field,formation=self.battle,
+            party_rows=list(self.configuration[4:7]),enemies=enemies,
+            positions=[layout['positions'][str(row)] for row in range(4)],gear_positions=[layout['gear_positions'][str(row)] for row in range(8)],
+            routes=[[layout['routes'][str(origin)][str(target)] for target in range(4)] for origin in range(4)],
+            accessible=[[layout['accessible'][str(origin)][str(target)] for target in range(4)] for origin in range(4)],
+            decisions=decisions['catalog'],enemy_attacks=enemy_attacks,party_attacks=party_attacks,attack_chain=BattleRulesCompiler.basic_chain(self.disc),
+            controls=controls,items=[list(unpack(banks[2])[index*16:(index+1)*16]) for index in range(48)],results=results,source=dict(decisions['source'],**event_source))
+
+    def battle_state(self,party,*,mounted_party=()):
+        """Decode source combatants and their on-foot or Gear placement.
+
+        Party stats originate in the kernel campaign records; the live host
+        replaces them with current campaign values on battle entry. Enemy base
+        records are copied from the selected encounter set, retaining current
+        HP separately from maximum HP. Slot11 is the source selector sentinel.
+        """
+        if not 1<=len(party)<=3 or len(set(party))!=len(party) or any(not isinstance(character,int) or not 0<=character<11 for character in party):raise ValueError('Invalid battle party.')
+        if any(character not in party for character in mounted_party):raise ValueError('Mounted party member is absent from the party.')
+        campaign=self.disc.initial_campaign_state()
+        enemies=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2)
+        if len(enemies)<0x32+8*0x170:raise ValueError('Truncated enemy combatant records.')
+        slots={};formations={str(i):dict(count=0,member_mask=0) for i in range(32)}
+        for slot in range(12):
+            enemy=self.configuration[8+slot-3] if 3<=slot<11 else 127
+            filled=slot<len(party) if slot<3 else slot<11 and enemy&127!=127
+            actor={name:0 for name in self.disc.CHARACTER_STATS};actor['ap_per_turn']=0
+            mounted=False;gear_stats={name:0 for name in self.disc.GEAR_STATS}
+            entity_flags=0;stop_ticks=0;status_timers={str(i):0 for i in range(13)};character=-1;enemy_type=-1;row=0;member=0
+            actor.update(exp_reward=0,gold_reward=0,reward_excluded=False,reward_visual_excluded=False,physical_exp_weight=1,ether_exp_weight=1,primary_drop_chance=0,secondary_drop_chance=0,primary_drop_item=0,secondary_drop_item=0,primary_drop_class=0,secondary_drop_class=0)
+            if filled:
+                if slot<3:
+                    character=party[slot];actor.update(campaign['character_stats'][str(character)])
+                    mounted=character in mounted_party
+                    gear_stats.update({name:actor.get(name,0) for name in self.disc.GEAR_STATS})
+                    layout=slot if mounted else self.configuration[4+slot]
+                else:
+                    enemy_type=enemy&127
+                    if enemy_type>=8:raise ValueError('Invalid encounter enemy type.')
+                    base=0x32+enemy_type*0x170
+                    actor.update({name:struct.unpack_from('<'+encoding,enemies,base+offset)[0] for name,(offset,encoding) in self.disc.CHARACTER_STATS.items()})
+                    entity_flags=enemies[base+0x15a];stop_ticks=enemies[base+0x15c];status_timers={str(i):value for i,value in enumerate(enemies[base+0x15d:base+0x16a])};layout=self.configuration[24+slot-3]
+                    mounted=bool(enemy&128)
+                    gear_stats.update({name:struct.unpack_from('<'+encoding,enemies,base+0xa4+offset)[0] for name,(offset,encoding) in self.disc.GEAR_STATS.items()})
+                    actor.update(exp_reward=struct.unpack_from('<I',enemies,base+0x14c)[0],gold_reward=struct.unpack_from('<H',enemies,base+0x156)[0],
+                                 **{f'{priority}_drop_{field}':enemies[base+offset] for priority,shift in (('primary',0),('secondary',1)) for field,offset in (('chance',0x150+shift),('item',0x152+shift),('class',0x154+shift))})
+                row=layout&127
+                if row>=(8 if mounted else 4):raise ValueError('Invalid battle formation row.')
+                formation=formations[str(row+(8 if slot>=3 else 0)+(16 if mounted else 0))];member=0 if mounted else formation['count']
+                if member>=(5 if slot>=3 else 3):raise ValueError('On-foot formation exceeds its capacity.')
+                formation['count']=1 if mounted else formation['count']+1;formation['member_mask']|=1<<member
+            actor.update(filled=bool(filled),mounted=mounted,hidden=bool(filled and slot>=3 and self.configuration[16+slot-3]&128),character=character,enemy=enemy_type,row=row,member=member,entity_flags=entity_flags,
+                         commands_default=actor['commands_enabled'],current_target=-1,action_modifier=0,source_mirror=False,source_scale=8192,
+                         fuel=gear_stats['gear_fuel'],max_fuel=gear_stats['gear_max_fuel'],**gear_stats,
+                         ap_stock=0,readiness=0,readiness_saved=0,readiness_half=0,readiness_ready=0,stop_ticks=stop_ticks,status_timers=status_timers)
+            slots[str(slot)]=actor
+        positions={str(row):[dict(x=struct.unpack_from('<h',self.config,4+row*32+member*4)[0]/64,y=0,z=struct.unpack_from('<h',self.config,6+row*32+member*4)[0]/64) for member in range(8)] for row in range(4)}
+        gear_positions={str(row):[dict(x=struct.unpack_from('<h',self.config,0x100+row*8+side*4)[0]/64,y=0,z=struct.unpack_from('<h',self.config,0x102+row*8+side*4)[0]/64) for side in range(2)] for row in range(8)}
+        routes={}
+        for origin in range(4):
+            routes[str(origin)]={}
+            for target in range(4):
+                route=[]
+                for selector in self.config[0x140+(origin*8+target)*8+1:0x140+(origin*8+target+1)*8] if any(actor['filled'] and not actor['mounted'] for actor in slots.values()) else ():
+                    if selector==255:break
+                    row=(selector&7)-1
+                    if not 0<=row<4:raise ValueError('Invalid on-foot battle route waypoint.')
+                    route.append(dict(position=dict(positions[str(row)][7]),animation=3 if selector&128 else 2))
+                routes[str(origin)][str(target)]=route
+        for slot,actor in slots.items():
+            if actor['filled']:actor['home']=dict(gear_positions[str(actor['row'])][int(int(slot)>=3)] if actor['mounted'] else positions[str(actor['row'])][actor['member']+(3 if int(slot)>=3 else 0)])
+        return dict(battle_frames={str(slot):dict(frame_extent_scale=8192,frame_header_extent=0,frame_extent=0,frame_header_height=0,frame_height=0) for slot in range(12)},battle_slots=slots,battle_formations=formations,battle_layout=dict(positions=positions,gear_positions=gear_positions,routes=routes,accessible={str(origin):{str(target):self.config[0x140+(origin*8+target)*8]==0 for target in range(4)} for origin in range(4)}),character_stats=campaign['character_stats'])
+
+    def install_party_sprites(self,destination,party,animation_ids=None,*,battle_attack_voice_enabled=None,effects=None):
+        """Install source-mapped human battle sprites, including directory file1."""
+        from .character_assets import CharacterAssetImporter
+        destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
+        animation_ids=None if animation_ids is None else tuple(animation_ids)
+        # Noah battleSpriteLoader.cpp: character0 is file1, not file2.
+        # The disc directory base points at file2; Citan's file4 remains +2.
+        assets={}
+        for character in sorted(set(party)):
+            if not isinstance(character,int) or not 0<=character<len(self.PARTY_SPRITE_FILES):raise ValueError('Invalid human battle character.')
+            raw=self.disc.file(self.disc.dirs[45]+self.PARTY_SPRITE_FILES[character]-2)
+            identifier={0:'battle-fei',2:'battle-citan'}.get(character,f'battle-character-{character}')
+            # The authored party drawing faces right; keep its visual basis
+            # separate from the source-space movement/facing bit.
+            character_sprite=CharacterAssetImporter(raw,battle_attack_voice_enabled=battle_attack_voice_enabled,motion_hz=60,view_axis="x",mirror_positive=True)
+            character_sprite.battle_voice_character=character
+            if effects is not None:
+                bank=f'party.base.{character}';effects.sources[bank]=self.parts(raw)[0];effects.sprites[bank]=character_sprite
+            assets.update(character_sprite.install(destination,identifier,animation_ids))
+            assets['character.'+identifier]['source']=dict(character=character,directory=45,file_number=self.PARTY_SPRITE_FILES[character],sha256=hashlib.sha256(raw).hexdigest())
+            definition=json.loads((destination/assets['character.'+identifier]['file']).read_text())
+            if 'animation.21.0' in definition['animations']:
+                voices=[[(entry['tick'],entry['name']) for entry in definition['events'].get(f'animation.21.{direction}',[]) if entry.get('type')=='marker' and entry.get('name','').startswith('battle.voice.')] for direction in range(5)]
+                if len(voices[0])!=1 or any(voice!=voices[0] for voice in voices):raise ValueError('Unverified party death voice timing.')
+                assets['character.'+identifier]['source']['death']=dict(voice_tick=voices[0][0][0],voice_sample=self.BATTLE_VOICE_FILES[character],voice_enabled=battle_attack_voice_enabled)
+
+        return assets
+
+    def install_enemy_sprites(self,destination,animation_ids=None,*,effects=None):
+        """Convert the selected on-foot encounter roster from its original atlases.
+
+        This prepares character assets only. Normal battle rules and arena
+        presentation remain separately gated until their source is translated.
+        """
+        from .character_assets import CharacterAssetImporter
+        destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
+        animation_ids=None if animation_ids is None else tuple(animation_ids)
+        enemy_set=self.configuration[0]
+        data=self.disc.file(self.disc.dirs[13]+enemy_set*2+1)
+        if len(data)<8:raise ValueError('Truncated battle sprite roster.')
+        count,start_page=struct.unpack_from('<2B',data)
+        if not 1<=count<=8 or 8+count*12>len(data):raise ValueError('Invalid battle sprite roster.')
+        vram=np.zeros((512,1024),dtype=np.uint16);origins=[];entries=[];x=start_page*64+320
+        for index in range(count):
+            control,atlas,gear=struct.unpack_from('<2IB',data,8+index*12)
+            if gear:raise ValueError('Mixed Gear/sprite enemy rosters require conversion.')
+            if not 8+count*12<=control<len(data):raise ValueError('Invalid enemy sprite control offset.')
+            if atlas>7:
+                if not 8+count*12<=atlas<=len(data)-4:raise ValueError('Invalid enemy sprite atlas offset.')
+                strips=struct.unpack_from('<I',data,atlas)[0]
+                if not 1<=strips<=16 or atlas+4+strips*4>len(data):raise ValueError('Invalid enemy atlas strip table.')
+                origin=(x,256)
+                for strip in range(strips):
+                    offset=atlas+struct.unpack_from('<I',data,atlas+4+strip*4)[0]
+                    if not atlas+4+strips*4<=offset<=len(data)-4:raise ValueError('Invalid enemy atlas strip offset.')
+                    width,height=struct.unpack_from('<2H',data,offset);left=x+strip*64
+                    if not width or not height or left<0 or left+width>1024 or height>256 or offset+4+width*height*2>len(data):raise ValueError('Enemy atlas strip exceeds its texture page.')
+                    vram[256:256+height,left:left+width]=np.frombuffer(data,dtype='<u2',count=width*height,offset=offset+4).reshape(height,width)
+                origins.append(origin);x+=strips*64
+                if x>704:x=0
+            else:
+                if atlas>=len(origins):raise ValueError('Enemy atlas alias does not reference a loaded page.')
+                origin=origins[atlas]
+            entries.append((control,origin))
+        assets={}
+        for selected in sorted(set(value&127 for value in self.configuration[8:16] if value&127!=127)):
+            if selected>=len(entries):raise ValueError('Encounter enemy exceeds its sprite roster.')
+            if any(value&128 for value in self.configuration[8:16] if value&127==selected):raise ValueError('Gear combatant cannot use an on-foot sprite.')
+            control,origin=entries[selected]
+            # Native profile calibration: this bank's blue enemy artwork
+            # faces right; the other verified mountain enemy faces left.
+            # Retain the original pixels and keep their bases separate.
+            character=CharacterAssetImporter(data[control:],vram,origin,motion_hz=60,view_axis="x",mirror_positive=(enemy_set,selected)==(1,0))
+            identifier=f'enemy-{enemy_set}-{selected}'
+            if effects is not None:
+                bank=f'enemy.{enemy_set}.{selected}';effects.sources[bank]=self.parts(data[control:])[0];effects.sprites[bank]=character
+            assets.update(character.install(destination,identifier,animation_ids))
+            assets['character.'+identifier]['source']=dict(enemy_set=enemy_set,enemy=selected,roster_sha256=hashlib.sha256(data).hexdigest(),default_animation=data[8+selected*12+11],animation_ids=None if animation_ids is None else list(animation_ids))
+        return assets
+
+    def install_interface(self,destination,*,include_names=False,result_screen=False):
+        """Install the original battle glyph quads and their exact texture crops.
+
+        Glyph IDs include complete words, bars and borders as well as digits.
+        Keep source offsets, UVs and flips for native UI and damage playback.
+        Like arena export this consumes the importer's texture workspace.
+        """
+        from .xenogears_disc import unpack
+        destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
+        banks=self.parts(self.disc.file(self.disc.dirs[18] if result_screen else self.disc.dirs[12]+1))
+        font,sprites=(unpack(banks[1]),unpack(banks[2])) if result_screen else (unpack(banks[0]),unpack(banks[1]))
+        count=struct.unpack_from('<I',font)[0]
+        if not 1<=count<=1024 or len(font)<4+2*count or struct.unpack_from('<H',font,4)[0]!=4+2*count:raise ValueError('Invalid battle interface glyph table.')
+        self.vram=[0]*(512*1024);self.textures={};self.load_textures(sprites)
+        glyphs={}
+        for identifier in range(count):
+            offset=struct.unpack_from('<H',font,4+identifier*2)[0]
+            if offset<4+2*count or offset+4>len(font):raise ValueError('Invalid battle interface glyph offset.')
+            polygons,reserved=struct.unpack_from('<2H',font,offset)
+            if polygons>1024 or offset+4+28*polygons>len(font):raise ValueError('Truncated battle interface glyph quads.')
+            quads=[]
+            for index in range(polygons):
+                u,v,width,height,x,y,flags,reserved_poly,depth,cx,cy,tx,ty,flip_x,flip_y=struct.unpack_from('<6h7H2B',font,offset+4+28*index)
+                if depth not in (0,1,2) or cx%16 or flip_x not in (0,1) or flip_y not in (0,1) or width<0 or height<0:raise ValueError('Unsupported battle interface quad.')
+                status=(tx//64&15)|((ty//256&1)<<4)|(depth<<7)
+                clut=(cy<<6)|(cx//16)
+                quad=dict(uv=[u,v],size=[width,height],offset=[x,y],flip_x=bool(flip_x),flip_y=bool(flip_y),flags=flags,reserved=reserved_poly,tpage=[tx,ty],clut=[cx,cy],depth=depth)
+                if width and height:quad['texture']=self.texture(status,clut,(u,v,width,height))
+                quads.append(quad)
+            glyphs[str(identifier)]=dict(quads=quads,reserved=reserved)
+        assets={}
+        for name,image in self.textures.items():
+            prefix='battle-result-ui-' if result_screen else 'battle-ui-';key='graphics/battle.result.ui.' if result_screen else 'graphics/battle.ui.'
+            filename=prefix+name+'.png';image.convert('RGBA').save(destination/filename)
+            assets[key+name]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
+        for glyph in glyphs.values():
+            for quad in glyph['quads']:
+                if 'texture' in quad:quad['texture']=('graphics/battle.result.ui.' if result_screen else 'graphics/battle.ui.')+quad['texture']
+        if result_screen:
+            overlay=unpack(self.disc.file(self.disc.dirs[1]+14));base=0x8006faf0
+            digest=hashlib.sha256(overlay).hexdigest()
+            if digest!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':raise ValueError('Unverified Result layout implementation.')
+            labels=[dict(glyph=overlay[0x800c3268-base+index],position=[struct.unpack_from('<h',overlay,0x800c327c-base+index*2)[0],struct.unpack_from('<H',overlay,0x800c32a0-base+index*2)[0]]) for index in range(18)]
+            portraits={};portrait_data=unpack(banks[3])
+            for character in range(11):
+                blob=portrait_data[character*0x460:(character+1)*0x460]
+                if len(blob)!=0x460 or struct.unpack_from('<2I',blob)!=(16,9):raise ValueError('Invalid Result party portrait TIM.')
+                # The retail loader uploads the selected member's 24x24 TIM
+                # over the slot glyph. Export identities, never slot defaults.
+                self.textures={};self.load_textures(struct.pack('<2I',1,8)+blob)
+                name=self.texture(128,480<<6,(0,0,24,24));filename=f'battle-result-portrait-{character}.png';self.textures[name].convert('RGBA').save(destination/filename)
+                key=f'graphics/battle.result.portrait.{character}';assets[key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
+                portraits[str(character)]=dict(texture=key,size=[24,24])
+            result_overlay=self.disc.file(self.disc.dirs[16]+2);result_digest=hashlib.sha256(result_overlay+bytes(26624-len(result_overlay))).hexdigest()
+            if result_digest!='c0ae90d4db9f81edfe4b856ac234308614c12dd3a9dd7212be92cb4c5b9d14e8':raise ValueError('Unverified Result presentation implementation.')
+            progress_labels=[]
+            for index,glyph in enumerate((21,40,57,40,47,30,51,237)):
+                progress_labels.append(dict(glyph=glyph,position=[56+index*8 if index<5 else 104+(index-5)*8,128],color=[1,.5,.5,1]))
+            for y,first in ((128,17),(136,14)):
+                progress_labels += [dict(glyph=glyph,position=[136+index*8,y],color=[1,1,1,1]) for index,glyph in enumerate((first,25,48,36,59))]
+            progress_labels += [dict(glyph=glyph,position=[88,144+index*8],color=([1,1,1,1] if index%2==0 else [.5,.5,.5,1])) for index,glyph in enumerate((222,223,224,225,226,228,235))]
+            bars={}
+            for kind,top in enumerate(((255,128,128),(128,255,128),(255,0,0),(0,0,255))):
+                image=Image.new('RGBA',(1,6));image.putdata([tuple(value*(6-row)//6 for value in top)+(255,) for row in range(6)])
+                filename=f'battle-result-bar-{kind}.png';image.save(destination/filename);key=f'graphics/battle.result.bar.{kind}'
+                assets[key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest());bars[str(kind)]=key
+            document=dict(schema=1,glyphs=glyphs,summary_labels=labels,portraits=portraits,progress_labels=progress_labels,progress_bars=bars,source=dict(font_sha256=hashlib.sha256(font).hexdigest(),texture_sha256=hashlib.sha256(sprites).hexdigest(),portraits_sha256=hashlib.sha256(portrait_data).hexdigest(),layout_overlay_sha256=digest,result_overlay_sha256=result_digest))
+        else:
+            overlay=unpack(self.disc.file(self.disc.dirs[1]+14));base=0x8006faf0
+            digest=hashlib.sha256(overlay).hexdigest()
+            if digest!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':raise ValueError('Unverified battle menu layout implementation.')
+            layouts={}
+            for index,pointer in enumerate(struct.unpack_from('<19I',overlay,0x800c2f4c-base)):
+                rows=[];offset=pointer-base
+                if not 0<=offset<len(overlay):raise ValueError('Battle menu layout pointer exceeds its overlay.')
+                for row in range(128):
+                    glyph,x,y,flags=struct.unpack_from('<4h',overlay,offset+row*8)
+                    if glyph==-1:break
+                    if glyph>=0x4000:
+                        if glyph-0x4000 not in (*range(16),16,17,18,20,21,22,24,25,26):raise ValueError('Unverified battle command glyph selector.')
+                    elif str(glyph) not in glyphs:raise ValueError('Battle menu references a missing glyph.')
+                    rows.append(dict(glyph=glyph,position=[x,y],flags=flags))
+                else:raise ValueError('Unterminated battle menu layout.')
+                layouts[str(index)]=rows
+            templates=[]
+            for pointer in struct.unpack_from('<19I',overlay,0x800c20f0-base):
+                offset=pointer-base
+                if not 0<=offset<=len(overlay)-8:raise ValueError('Battle command template exceeds its overlay.')
+                template=list(overlay[offset:offset+8])
+                if any(glyph!=255 and str(glyph) not in glyphs for glyph in template):raise ValueError('Battle command template references a missing glyph.')
+                templates.append(template)
+            menus=dict(states=[dict(batches=list(overlay[0x800c2f98-base+index*4:0x800c2f98-base+index*4+2]),layouts=list(overlay[0x800c2f98-base+index*4+2:0x800c2f98-base+index*4+4])) for index in range(26)],layouts=layouts,command_loadouts=templates[:16],alternatives=templates[16:])
+            document=dict(schema=1,glyphs=glyphs,menus=menus,source=dict(font_sha256=hashlib.sha256(font).hexdigest(),texture_sha256=hashlib.sha256(sprites).hexdigest(),menu_overlay_sha256=digest))
+        if include_names or result_screen:
+            from .text import DialogueFontImporter
+            labels={}
+            if result_screen:
+                bundle=unpack(self.disc.file(self.disc.dirs[1]+5));name_banks=self.parts(bundle)
+                # Result drop classes and Field inventory categories differ.
+                # These are the original system-name bundles for encoded IDs.
+                references={}
+                for category,member in ((0,22),(1,23),(2,17),(3,50),(4,51)):
+                    count=struct.unpack_from('<I',name_banks[member])[0]+1
+                    references.update({str(category*256+identifier):(member,identifier) for identifier in range(1,min(count,256))})
+                for character in (0,2):
+                    count=struct.unpack_from('<I',name_banks[character])[0]+1
+                    references.update({f'ability.0.{character}.{bit}':(character,bit) for bit in range(min(count,16))})
+                    references.update({f'ability.1.{character}.{bit}':(20,character*16+bit) for bit in range(16)})
+                references.update({name:(18,identifier) for name,identifier in (('heading.items',20),('heading.gold',21),('heading.learned',24))})
+                for name,(member,identifier) in references.items():
+                    names=name_banks[member];count=struct.unpack_from('<I',names)[0]+1
+                    if not 1<=count<=512 or not 0<=identifier<count or len(names)<4+count*2:raise ValueError('Invalid Result name table.')
+                    offset=struct.unpack_from('<H',names,4+identifier*2)[0]
+                    if not 4+count*2<=offset<len(names):raise ValueError('Invalid Result name offset.')
+                    end=names.find(b'\0',offset)
+                    if end<0:raise ValueError('Unterminated Result name.')
+                    encoded=names[offset:end]
+                    if encoded in (b'',b'\x01'):continue # Unassigned retail entries.
+                    labels[name]=encoded
+                labels.update({f'quantity.{quantity}':bytes([22+quantity]) for quantity in range(1,9)})
+                document['reward_headings']=[dict(name='heading.items',position=[32,32]),dict(name='heading.gold',position=[184,64])]
+                # Retail initial-state setup 8001bb74..8001bb98, also read by
+                # Battle window setup 80077454. ABR 2 subtracts the fill color.
+                document['window_style']=dict(color=[136/255,118/255,84/255,1],blend='subtract')
+            else:
+                source=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2)
+                start=struct.unpack_from('<H',source,0x30)[0];bundle=source[start:]
+                count=struct.unpack_from('<I',bundle)[0]+1
+                if not 1<=count<=256 or len(bundle)<4+count*2:raise ValueError('Invalid encounter name table.')
+                for index,offset in enumerate(struct.unpack_from(f'<{count}H',bundle,4)):
+                    if not 4+count*2<=offset<len(bundle):raise ValueError('Invalid encounter name offset.')
+                    end=bundle.find(b'\0',offset)
+                    if end<0:raise ValueError('Unterminated encounter name.')
+                    labels[str(index)]=bundle[offset:end]
+                # Battle loader 801e56cc relocates bundle member 15 into
+                # 800d329c; Item header 8009070c indexes that description
+                # table. It is not one of the system-name banks.
+                system=self.parts(unpack(self.disc.file(self.disc.dirs[1]+5)))
+                descriptions=unpack(banks[15]);records=unpack(banks[2])
+                for kind,source,identifiers in (('name',system[22],range(1,48)),('description',descriptions,range(1,48)),('label',system[18],(*range(10),17,18,19,22,23,31))):
+                    count=struct.unpack_from('<I',source)[0]+1
+                    if not 1<=count<=512 or len(source)<4+count*2:raise ValueError('Invalid Item label table.')
+                    for identifier in identifiers:
+                        if identifier>=count:raise ValueError('Missing Item label.')
+                        offset=struct.unpack_from('<H',source,4+identifier*2)[0]
+                        if not 4+count*2<=offset<len(source):raise ValueError('Invalid Item label offset.')
+                        end=source.find(b'\0',offset)
+                        if end<0:raise ValueError('Unterminated Item label.')
+                        encoded=source[offset:end]
+                        if encoded in (b'',b'\x01'):continue
+                        labels[f'item.{kind}.{identifier}']=encoded
+                if len(records)<48*16:raise ValueError('Truncated Item descriptors.')
+                document['items']=dict(descriptors=[struct.unpack_from('<H',records,index*16+4)[0] for index in range(48)])
+                document['window_style']=dict(color=[136/255,118/255,84/255,1],blend='subtract')
+                document['source']['item_descriptions_sha256']=hashlib.sha256(descriptions).hexdigest()
+                document['source']['item_names_sha256']=hashlib.sha256(system[22]).hexdigest()
+                document['source']['item_labels_sha256']=hashlib.sha256(system[18]).hexdigest()
+                # The spinning selection marker is a custom F3/G3 packet
+                # buffer embedded in the boot executable, outside the FAT.
+                # Read it from the supplied disc, never Noah's binary copy.
+                marker=self.disc.executable()[0xcf6c:0xcf6c+368]
+                digest=hashlib.sha256(marker).hexdigest()
+                if digest!='831bfa067137aed3fed17327ed7738e768e499dca076162f99c67c02dac5d7b3':raise ValueError('Unverified original target-marker mesh.')
+                if struct.unpack_from('<I',marker,8)[0]!=1:raise ValueError('Unsupported target-marker subbuffers.')
+                vertex_offset,vertex_count=struct.unpack_from('<2I',marker,12)
+                packet_offset,packet_count=struct.unpack_from('<2I',marker,28)
+                points=[struct.unpack_from('<3h',marker,12+vertex_offset+index*8) for index in range(vertex_count)]
+                group=dict(texture='',blend='opaque',unshaded=True,cull='back',vertices=[],uv=[],colors=[])
+                cursor=12+packet_offset
+                for index in range(packet_count):
+                    words,_,flags,code=struct.unpack_from('<4B',marker,cursor)
+                    kind=(code&0x1c)|(((flags^1)&1)<<8)
+                    if (kind,words) not in ((0,4),(0x10,6)) or cursor+words*4>len(marker):raise ValueError('Unsupported target-marker polygon.')
+                    indices=struct.unpack_from('<3H',marker,cursor+(8 if kind==0 else 16))
+                    for corner,vertex in enumerate(indices):
+                        if vertex>=vertex_count:raise ValueError('Invalid target-marker vertex.')
+                        x,y,z=points[vertex];color=cursor+4+(corner*4 if kind==0x10 else 0)
+                        group['vertices'].append([x/64,-y/64,z/64]);group['uv'].append([0,0]);group['colors'].append([component/255 for component in marker[color:color+3]]+[1])
+                    cursor+=words*4
+                document['target_marker']=dict(model=dict(blocks=[dict(flags=0,groups=[group])]),screen_scale=dict(pixels_per_unit=32,reference_size=[320,224],depth_quantum=1/64,focal_quantum=1,inverse_quantum=1/2048,scale_quantum=1/4096),source_sha256=digest,vertex_count=vertex_count,triangle_count=packet_count)
+            label_folder='battle-result-names' if result_screen else 'battle-names';folder=destination/label_folder
+            label_prefix='graphics/battle.result.names.' if result_screen else f'graphics/battle.names.{self.configuration[0]}.'
+            raster=DialogueFontImporter.export(self.disc,folder,labels=labels)
+            document['names']={}
+            for identifier,label in raster['labels'].items():
+                filename=label_folder+'/'+label['file'];key=label_prefix+identifier
+                # 80090a18 samples a 96-pixel-wide name strip. Preserve the
+                # source clip instead of squeezing long names into the column.
+                if identifier.startswith('item.name.') and label['width']>96:
+                    with Image.open(destination/filename) as image:image.crop((0,0,96,13)).save(destination/filename)
+                    label['width']=96
+                assets[key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
+                document['names'][identifier]=dict(texture=key,size=[label['width'],label['height']])
+            document['source']['names_sha256']=hashlib.sha256(bundle).hexdigest()
+            document['source']['dialogue_font_sha256']=raster['source_sha256']
+        interface='battle.result_interface' if result_screen else 'battle.interface'+('.'+str(self.configuration[0]) if include_names else '')
+        raw=(json.dumps(document,separators=(',',':'))+'\n').encode();filename=interface.replace('.','-')+'.json';(destination/filename).write_bytes(raw)
+        assets[interface]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=document['source'])
+        return assets
+
+    def install(self,destination,*,audio_cache=None,encounters=None):
+        """Install native battle data and its shared asset/program library.
+
+        Original formations retain their own placements, AI and initial state.
+        Identical native flows and original audiovisual assets are stored once;
+        formation documents contain references to those installed definitions.
+        """
+        if self.field==15:
+            import shutil
+            import tempfile
+            from copy import deepcopy
+            from .battle_effects import BattleEffectCompiler
+            from .battle_rules import BattleRulesCompiler
+            from .audio_assets import AudioAssetImporter
+            library=(0,2)
+            selected=(self.battle,) if encounters is None else tuple(encounters)
+            if len(self.encounter_weights)!=16 or not selected or len(set(selected))!=len(selected) or any(isinstance(battle,bool) or not isinstance(battle,int) or battle not in range(16) or not self.encounter_weights[battle] for battle in selected):
+                raise ValueError('Only active original mountain formations can be installed.')
+            destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
+            namespace=f'normal-{self.field}';installed={};shared_definitions={};shared_records={}
+            if audio_cache is None:audio_cache={}
+            with tempfile.TemporaryDirectory(prefix='xeno-battle-library-') as temporary:
+                for battle in selected:
+                    importer=type(self)(self.disc,self.field,battle)
+                    folder=Path(temporary)/str(battle);folder.mkdir()
+                    document=importer.export(folder)
+                    combat=importer.native_combat()
+                    enemies=tuple(enemy['slot'] for enemy in combat['enemies']);party_slots=tuple(range(3));actors=party_slots+enemies
+                    effects=BattleEffectCompiler(importer.disc,{str(slot):dict(extent_path=['battle_frames',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) for slot in actors},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+                    assets=importer.install_enemy_sprites(folder,(0,1),effects=effects)
+                    assets.update(importer.install_party_sprites(folder,library,(0,1,21),effects=effects,battle_attack_voice_enabled=True))
+                    assets.update(importer.install_interface(folder,include_names=True))
+                    assets.update(importer.install_interface(folder,result_screen=True))
+                    interface=json.loads((folder/assets['battle.interface.'+str(importer.configuration[0])]['file']).read_text())
+                    marker=interface['target_marker'];marker_model=len(document['models']);document['models'].append(marker['model'])
+                    document['target_markers']=[dict(actor=str(9000+slot),screen_scale=marker['screen_scale']) for slot in actors]
+                    document['objects'].extend(dict(id=9000+slot,model=marker_model,position=[0,0,0]) for slot in actors)
+                    clips=[];reactions=[]
+                    for actor in actors:
+                        target=enemies[0] if actor<3 else 0
+                        enemy=next((enemy for enemy in combat['enemies'] if enemy['slot']==actor),None)
+                        for profile in library if actor<3 else (-1,):
+                            bank=f'party.base.{profile}' if actor<3 else f'enemy.{importer.configuration[0]}.{enemy["type"]}'
+                            for animation in (2,3,4):
+                                clip=effects.on_foot_action(bank,actor,target,animation,0,movement=True,destination_path=['battle','movement_goal'],profile=profile if actor<3 else None)
+                                clips.append(dict(actor=actor,character=profile,animation=animation,damage=0,kind='movement',request=clip['request']))
+                            for animation in (8,9,10,12,15) if actor<3 else (8,9,10,12):
+                                clip=effects.on_foot_action(bank,actor,target,animation,0,reaction=True,profile=profile if actor<3 else None,dynamic_target=True)
+                                reactions.append(dict(actor=actor,character=profile,animation=animation,origin=-1,request=clip['request']))
+                            if actor<3:
+                                descriptor=assets['character.'+({0:'battle-fei',2:'battle-citan'}[profile])]['source']['death']
+                                clip=effects.party_death(profile,actor,descriptor)
+                            else:clip=effects.on_foot_action(bank,actor,target,21,0,reaction=True,dynamic_target=True)
+                            clips.append(dict(actor=actor,character=profile,animation=21,damage=0,kind='death',request=clip['request']))
+                            animations=range(7) if actor<3 else sorted({operation['value'] for decision in combat['decisions'] if decision['source']['slot']==actor for node in decision['nodes'].values() for edge in node['transitions'] for operation in edge.get('effects',[]) if operation.get('op')=='set' and operation.get('path',[])[:2]==['battle_ai','contexts'] and operation['path'][-1]=='2'})
+                            if not animations:raise ValueError('No original enemy attack drawing is referenced.')
+                            for animation in animations:
+                                for damage in (0,4,5) if actor<3 else (0,4,5,6):
+                                    clip=effects.on_foot_action(profile if actor<3 else bank,actor,target,animation,damage,profile=profile if actor<3 else None,destination_path=['battle','movement_goal'])
+                                    clips.append(dict(actor=actor,character=profile,animation=animation,damage=damage,kind='attack',request=clip['request']))
+                    effects.link_timelines();assets.update(effects.install(folder,document=document))
+                    starters=[]
+                    for index,clip in enumerate(clips):
+                        identifier=f'battle.drawing.request.{index}';clip['starter']=identifier
+                        starters.append(dict(id=identifier,repeatable=True,entry='start',nodes={'start':dict(transitions=[dict(automatic=True,effects=[dict(op='add',path=clip['request'],value=1)],end='complete')])}))
+                    program=dict(presentation_hz=60,catalog=effects.catalog+starters,world=dict(vars={},entities={},requests={},battle_drawing=list(actors),battle_effects=effects.world,presentation=dict(effects_active=0)),battle_reactions=reactions,battle_clips=clips,interactions={},source=dict(native_combat=True,battle=importer.battle,field=importer.field,variable_signed={}))
+                    program['battle_camera']=deepcopy(BattleRulesCompiler.CAMERA_FIT_COMMAND)
+                    program['battle_camera']['args_from']=dict(actors=['battle','action_camera_mask'])
+                    program['battle_camera']['args']['allow_empty']=True
+                    effects.finalize(program,stable_identifiers=True)
+                    indexes={flow['id']:index for index,flow in enumerate(program['catalog'])}
+                    for clip in program['battle_clips']:clip['starter']=indexes[clip['starter']]
+                    for reaction in program['battle_reactions']:reaction['program']=indexes[reaction['request'][1]]
+                    program['source'].pop('symbols',None)
+                    assets.update(AudioAssetImporter.install(importer.disc,folder,sorted(effects.audio_requests),cache=audio_cache))
+                    document.update(presentation_hz=60,combatants=[],interface='battle.interface.'+str(importer.configuration[0]),result_interface='battle.result_interface',effect_actors=effects.actors)
+                    document['characters']=[dict(id=slot,roster_slot=slot,assets={'0':'battle-fei','2':'battle-citan'},position=document['party_slots'][slot]['position']) for slot in party_slots]+document['enemy_characters']
+                    document['objects'].extend(dict(id=item['id'],model=-1,sprite=True,position=item['position']) for item in document['characters']);document['objects'].extend(effects.actors)
+                    for name,filename in list(document['textures'].items()):
+                        if filename in assets:continue
+                        key=f'graphics/battle.{importer.field}.{importer.battle}.{name}';assets[key]=dict(file=filename);document['textures'][name]=key
+                    renames={key:('/'.join((key.split('/',1)[0],namespace+'.'+key.split('/',1)[1])) if '/' in key else key.split('.',1)[0]+'.'+namespace+'.'+key.split('.',1)[1]) for key in assets}
+                    renames.update({key[len('character.'):]:renames[key][len('character.'):] for key in assets if key.startswith('character.')})
+                    renames.update({key[len('sound/'):]:renames[key][len('sound/'):] for key in assets if key.startswith('sound/')})
+                    documents=[document,program]
+                    for record in assets.values():
+                        path=folder/record['file']
+                        if path.suffix=='.json':documents.append(json.loads(path.read_text()))
+                        else:documents.append(None)
+                    for entry in documents:
+                        pending=[entry]
+                        while pending:
+                            item=pending.pop()
+                            if isinstance(item,dict):
+                                for key,value in list(item.items()):
+                                    mapped=renames.get(key,key)
+                                    if mapped!=key:del item[key]
+                                    item[mapped]=renames.get(value,value) if isinstance(value,str) else value
+                                    if isinstance(value,(dict,list)):pending.append(value)
+                            elif isinstance(item,list):
+                                for index,value in enumerate(item):
+                                    if isinstance(value,str):item[index]=renames.get(value,value)
+                                    elif isinstance(value,(dict,list)):pending.append(value)
+                    for (key,record),entry in zip(assets.items(),documents[2:]):
+                        key=renames[key];path=folder/record['file']
+                        if entry is not None:
+                            if key not in shared_definitions:
+                                shared_definitions[key]=entry;shared_records[key]=record
+                            else:
+                                if not key.startswith('character.') and shared_definitions[key]!=entry:raise ValueError('Conflicting shared battle definition: '+key)
+                                pending=[(shared_definitions[key],entry)]
+                                while pending:
+                                    existing,addition=pending.pop()
+                                    for name,value in addition.items():
+                                        if name not in existing:existing[name]=value
+                                        elif isinstance(existing[name],dict) and isinstance(value,dict):pending.append((existing[name],value))
+                                        elif existing[name]!=value:raise ValueError('Conflicting shared battle animation/frame: '+key+': '+name)
+                        else:
+                            raw=path.read_bytes();digest=hashlib.sha256(raw).hexdigest()
+                            filename='battle-library/assets/'+digest+path.suffix
+                            if key in installed and installed[key]['sha256']!=digest:raise ValueError('Conflicting shared battle asset: '+key)
+                            target=destination/filename;target.parent.mkdir(parents=True,exist_ok=True)
+                            if not target.exists():shutil.copyfile(path,target)
+                            installed[key]=dict(record,file=filename,sha256=digest)
+                    for suffix,entry in (('',document),('.cinematic',program),('.combat',combat)):
+                        filename=f'battle-{importer.field}-{importer.battle}'+('-events' if suffix=='.cinematic' else '-combat' if suffix=='.combat' else '')+'.json'
+                        raw=(json.dumps(entry,separators=(',',':'))+'\n').encode();(destination/filename).write_bytes(raw)
+                        installed[f'battle.{importer.field}.{importer.battle}'+suffix]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=entry['source'])
+            for key,entry in shared_definitions.items():
+                raw=(json.dumps(entry,sort_keys=True,separators=(',',':'))+'\n').encode();digest=hashlib.sha256(raw).hexdigest()
+                filename='battle-library/assets/'+digest+'.json';(destination/filename).write_bytes(raw)
+                installed[key]=dict(shared_records[key],file=filename,sha256=digest)
+            return installed
+        if encounters is not None:raise ValueError('Opening battles do not use normal encounter formation data.')
+        if (self.field,self.battle)!=(2,1):raise ValueError('Only the verified opening and mountain encounter resources are enabled.')
         import tempfile
         destination = Path(destination)
         destination.mkdir(parents=True,exist_ok=True)
@@ -52,11 +619,7 @@ class BattleAssetImporter(RigAssetImporter):
         with tempfile.TemporaryDirectory(prefix='xeno-battle-') as temporary:
             temporary = Path(temporary)
             document = self.export(temporary)
-            from .character_assets import CharacterAssetImporter
-            # Battle party mapping[2]={4,0x15}; file4 is an uncompressed
-            # battle sprite, distinct from Citan's field animation bank.
-            citan=CharacterAssetImporter(self.disc.file(self.disc.dirs[45]+2),battle_attack_voice_enabled=False,motion_hz=60)
-            assets.update(citan.install(destination,'battle-citan',(0,1,11,17,20)))
+            assets.update(self.install_party_sprites(destination,[2],(0,1,11,17,20),battle_attack_voice_enabled=False))
             layout=self.configuration[5]&127
             if layout>=4:raise ValueError('Invalid on-foot party formation.')
             x,z=struct.unpack_from('<2h',self.config,4+layout*32)
@@ -86,8 +649,8 @@ class BattleAssetImporter(RigAssetImporter):
             assets[document['events']]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=events['source'])
             from .battle_cinematic import BattleCinematicCompiler
             cinematic=BattleCinematicCompiler(self.disc)
-            program=cinematic.compile()
-            assets.update(cinematic.effects.install(destination))
+            program=cinematic.compile(document.pop('ambient_particles',()))
+            assets.update(cinematic.effects.install(destination,document=document))
             raw=(json.dumps(program,separators=(',',':'))+'\n').encode()
             filename=f'battle-{self.field}-{self.battle}-cinematic.json'
             (destination/filename).write_bytes(raw)
@@ -102,6 +665,7 @@ class BattleAssetImporter(RigAssetImporter):
                 rig = 'battle-weltall' if slot==0 else f'battle-enemy{self.configuration[slot+5]&127}'
                 document['combatants'].append(dict(id=slot,rig=rig,position=[x/64,0,z/64],target=int(program['world']['rig_resources'][str(slot)]['target'])))
                 document['objects'].append(dict(id=slot,model=-1,position=[x/64,0,z/64],sprite=True))
+            assets.update(self.install_interface(destination));document['interface']='battle.interface'
             filename = f'battle-{self.field}-{self.battle}.json'
             raw = (json.dumps(document,separators=(',',':'))+'\n').encode()
             (destination/filename).write_bytes(raw)
@@ -114,8 +678,8 @@ class BattleAssetImporter(RigAssetImporter):
         from .xenogears_disc import unpack
         encounters = unpack(bundle[struct.unpack_from('<I',bundle,0x148)[0]:])
         if not 0<=battle<16 or len(encounters)<512:raise ValueError('Invalid battle configuration.')
+        self.encounter_weights=tuple(encounters[0x200:0x210])
         self.configuration = encounters[battle*32:(battle+1)*32]
-        if not self.configuration[1]&32:raise ValueError('This battle is not a scripted event.')
         self.arena = self.configuration[2]
         self.raw_model = disc.file(disc.dirs[15]+4+self.arena*2)
         self.raw_config = disc.file(disc.dirs[15]+5+self.arena*2)
@@ -135,17 +699,20 @@ class BattleAssetImporter(RigAssetImporter):
         models,objects,variants = [],[],{}
         smoke_emitters=[]
         smoke_shapes={}
-        # Native smoke reconstruction uses puffs from the original cloud atlas.
-        # Rising, expanding, fading particles replace the rigid column cards;
-        # this is an audiovisual enhancement, not recovered PS1 effect code.
-        geometry_smoke=geometry['blocks'][0]['groups'][0]
-        cloud=self.textures[geometry_smoke['texture']].convert('RGBA').crop((8,102,52,144))
-        pixels=np.asarray(cloud).copy()
-        alpha=np.clip(pixels[:,:,:3].max(axis=2).astype(float)*4,0,255).astype(np.uint8)
-        pixels[:,:,:3]=72
-        pixels[:,:,3]=alpha
-        self.textures['smoke-puff']=Image.fromarray(pixels)
-        smoke_shapes['smoke']=dict(texture='smoke-puff',size=[1,1],offset=[0,0],filter='linear')
+        opening=(self.field,self.battle)==(2,1)
+        if opening:
+            # Native smoke reconstruction uses puffs from the original cloud atlas.
+            # Rising, expanding, fading particles replace the rigid column cards;
+            # this is an audiovisual enhancement, not recovered PS1 effect code.
+            geometry_smoke=geometry['blocks'][0]['groups'][0]
+            _,page,palette,*_=geometry_smoke['texture'].split('-')
+            cloud=self.textures[self.texture(int(page,16),int(palette,16),(8,102,44,42))].convert('RGBA')
+            pixels=np.asarray(cloud).copy()
+            alpha=np.clip(pixels[:,:,:3].max(axis=2).astype(float)*4,0,255).astype(np.uint8)
+            pixels[:,:,:3]=72
+            pixels[:,:,3]=alpha
+            self.textures['smoke-puff']=Image.fromarray(pixels)
+            smoke_shapes['smoke']=dict(texture='smoke-puff',size=[1,1],offset=[0,0],filter='linear')
         for offset in range(0,len(self.data1[2]),4):
             model,parent = struct.unpack_from('<2h',self.data1[2],offset)
             if model==-2:break
@@ -162,7 +729,7 @@ class BattleAssetImporter(RigAssetImporter):
                     group['vertices'] = [[coordinate*scale for coordinate in vertex] for vertex in group['vertices']]
                 models.append(dict(blocks=[block]))
             identifier=100+offset//4
-            smoke=model in (0,1,2) and mode==1
+            smoke=opening and model in (0,1,2) and mode==1
             objects.append(dict(id=identifier,model=-1 if smoke else variants[variant],position=[x/64,-y/64,z/64],rotation_radians=[0,0,0],sprite=smoke,depth_mode=mode))
             if smoke:
                 height=max(v[1] for b in models[variants[variant]]['blocks'] for g in b['groups'] for v in g['vertices'])
@@ -185,20 +752,60 @@ class BattleAssetImporter(RigAssetImporter):
                 triangles.append(dict(vertices=[a,b,c],neighbours=[n0,n1,n2],flags=flags,walkable=True))
             walkmeshes.append(dict(vertices=vertices,triangles=triangles))
         document = dict(particle_shapes=smoke_shapes,ambient_particles=smoke_emitters,schema=1,models=models,objects=objects,walkmeshes=walkmeshes,entries=[],textures={},camera=dict(target=[points[0]/64,-points[1]/64,points[2]/64],eye=[points[3]/64,-points[4]/64,points[5]/64]),source=dict(field=self.field,battle=self.battle,arena=self.arena,event=self.configuration[3],model_sha256=hashlib.sha256(self.raw_model).hexdigest(),configuration_sha256=hashlib.sha256(self.raw_config).hexdigest()))
+        if not opening:
+            document['party_slots']=[];document['enemy_characters']=[]
+            roster=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2+1)
+            for side in ('party','enemy'):
+                counts={}
+                for index in range(3 if side=='party' else 8):
+                    value=self.configuration[4+index] if side=='party' else self.configuration[8+index]
+                    if value&127==127:continue
+                    if value&128:raise ValueError('Gear placement requires its formation table.')
+                    layout=value&127 if side=='party' else self.configuration[24+index]&127
+                    member=counts.get(layout,0);counts[layout]=member+1
+                    if layout>=4 or member>=(3 if side=='party' else 5):raise ValueError('Unsupported on-foot formation.')
+                    x,z=struct.unpack_from('<2h',self.config,4+layout*32+(member+(0 if side=='party' else 3))*4)
+                    if side=='party':document['party_slots'].append(dict(slot=index,position=[x/64,0,z/64]))
+                    else:document['enemy_characters'].append(dict(id=3+index,enemy=value&127,animation=roster[8+(value&127)*12+11],asset=f'enemy-{self.configuration[0]}-{value&127}',position=[x/64,0,z/64]))
         document['background_layers'] = []
         # Retail loader 801e7580: six 40-byte environment descriptors.
         for index in range(6):
             base = 0x360+index*40
             kind = struct.unpack_from('<H',self.config,base+24)[0]
             if kind==0:continue
-            if kind!=1:raise ValueError('Unconverted battle background layer type.')
             anchor=struct.unpack_from('<3i',self.config,base)
+            if kind==3:
+                x,y,tile,altitude,_,cx,cy,spacing,_,_,_,_=struct.unpack_from('<12H',self.config,base+16)
+                if not tile or tile>256 or tile&(tile-1) or not spacing or x%64 or y%256:raise ValueError('Unsupported cloud-plane texture layout.')
+                texture=self.texture((x//64)|((y//256)<<4),cy*64+cx//16)
+                name=f'clouds-{index}';self.textures[name]=self.textures[texture].crop((0,0,tile,tile))
+                colors=[[channel/255 for channel in self.config[0x458+band*4:0x45b+band*4]] for band in range(3)]
+                u,v=struct.unpack_from('<2h',self.config,0x454)
+                pitch_gain=struct.unpack_from('<h',self.config,0x452)[0]
+                tilt_curve=[]
+                for step in range(65):
+                    pitch=-math.pi/2+step*math.pi/64
+                    source_pitch=round(-pitch*4096/math.tau)
+                    angle=math.trunc((source_pitch-256)*pitch_gain/512)
+                    angle=math.trunc(angle*(1024-abs(source_pitch))/1024)
+                    tilt_curve.append([pitch,-angle*math.tau/4096])
+                document['background_layers'].extend([
+                    dict(mode='gradient',colors=colors,reference_size=[320,224],height=-anchor[1]/64,distance=anchor[2]/64,band_width=64,priority=-128),
+                    dict(mode='plane',texture=name,height=altitude/64,camera_height_scale=0.25,world_period=spacing*2/64,uv_velocity=[u*60/(16*tile),v*60/(16*tile)],pitch_tilt_curve=tilt_curve,priority=-127)])
+                document['source']['sky_projection']='Native plane with sampled source pitch warp; colour-band and retail pixel parity remain unverified.'
+                continue
+            if kind!=1:raise ValueError('Unconverted battle background layer type.')
             x,y,width,height,_,cx,cy,depth,turns,_,_,_=struct.unpack_from('<12H',self.config,base+16)
             if depth!=1 or x%64 or y%256:raise ValueError('Unsupported battle panorama texture placement.')
-            texture=self.texture((x//64)|((y//256)<<4)|(depth<<7),cy*64+cx//16)
-            name=f'panorama-{index}'
-            self.textures[name]=self.textures[texture].crop((0,0,width,height))
-            document['background_layers'].append(dict(texture=name,pixel_size=[width,height],reference_size=[320,224],height=-anchor[1]/64,distance=anchor[2]/64,turns=turns))
+            if not width or not 0<height<=256 or x+width//2>1024:raise ValueError('Invalid battle panorama extent.')
+            name=f'panorama-{index}';panorama=Image.new('RGBA',(width,height))
+            for left in range(0,width,256):
+                texture=self.texture(((x+left//2)//64)|((y//256)<<4)|(depth<<7),cy*64+cx//16)
+                panorama.paste(self.textures[texture].convert('RGBA').crop((0,0,min(256,width-left),height)),(left,0))
+            self.textures[name]=panorama
+            layer=dict(texture=name,pixel_size=[width,height],reference_size=[320,224],height=-anchor[1]/64,distance=anchor[2]/64,turns=turns,fill_background=opening)
+            if not opening:layer['priority']=-126
+            document['background_layers'].append(layer)
         for name,picture in self.textures.items():
             picture.save(destination/(name+'.png'))
             document['textures'][name] = name+'.png'

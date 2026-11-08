@@ -35,6 +35,10 @@ namespaces for field integration; they only take effect when the corresponding
 consumer requests that logical asset. Adding a music file does not invent a
 music event in a scene which has none. Model replacement is not implemented yet.
 
+Saved pack selection is read by the asset owner before its initial load. The
+first title, movie and audio bindings therefore use the selected priority order
+without loading and verifying the entire installation a second time.
+
 Images use PNG; videos use Ogg/Theora, with Vorbis audio where applicable; music
 and effects use Ogg/Vorbis. Music replacements loop from zero by default; sound
 replacements play once. An audio record can specify `loop_start` in sample frames

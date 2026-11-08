@@ -1,0 +1,919 @@
+using System;
+using Wol.Engine.Combat;
+
+namespace Xeno.Combat;
+
+/// <summary>Retail integer arithmetic over the campaign's actual character records.</summary>
+public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, CombatCommand>
+{
+    public CommandResult Execute(XenoWorld world, in CombatCommand arguments, CommandExecutor<XenoWorld, CombatCommand> executor)
+    {
+        var battle = world.Battle;
+        if (battle == null) return new(false, "No encounter is active.");
+        if (arguments.Operation is CombatOperation.ItemEffect or CombatOperation.ConsumeItem or CombatOperation.SelectAbilityTargets or CombatOperation.BuildItemInventory or CombatOperation.ItemTransaction) return ExecuteItem(world,arguments,executor);
+        if (arguments.Operation == CombatOperation.ApplyLevels)
+        {
+            var results = battle.Rewards; if (results.LevelsApplied) return CommandResult.Success;
+            uint seed = world.RandomSeed; int advances = 0;
+            for (int character = 0; character < results.Gains.Length; character++)
+            {
+                var gain = results.Gains[character]; if (!gain.Eligible || !world.Roster.TryGet(character, out var actor)) continue;
+                if ((uint)actor.CommandLoadout >= results.GrowthProfiles.Length) return new(false, "Missing character growth profile.");
+                var profile = results.GrowthProfiles[actor.CommandLoadout];
+                for (int track = 0; track < 2; track++)
+                {
+                    uint award = track == 0 ? gain.Physical : gain.Ether; int level = track == 0 ? actor.Level : actor.EtherLevel;
+                    if (track == 0) actor.PhysicalExp = unchecked(actor.PhysicalExp + award); else actor.EtherExp = unchecked(actor.EtherExp + award);
+                    int remaining = unchecked((int)((long)(track == 0 ? actor.PhysicalExpRemaining : actor.EtherExpRemaining) - (level == 99 ? 0 : award)));
+                    if (track == 0) actor.PhysicalExpRemaining = remaining; else actor.EtherExpRemaining = remaining;
+                    while (remaining <= 0)
+                    {
+                        if (++advances > 32768) return new(false, "Result level progression exceeds its execution bound.");
+                        int previousLevel=level;
+                        level = (level + 1) & 255; if (level >= 100 && results.StandardProgression) level = (level - 1) & 255;
+                        if ((uint)level >= results.Thresholds.Length) return new(false, "Missing level experience threshold.");
+                        if (track == 0) { actor.Level = level;results.Growth[character].PhysicalLevels+=level-previousLevel; } else { actor.EtherLevel = level;results.Growth[character].EtherLevels+=level-previousLevel; }
+                        remaining = unchecked(remaining + results.Thresholds[level]);
+                        if (track == 0) actor.PhysicalExpRemaining = remaining; else actor.EtherExpRemaining = remaining;
+                        for (int stat = track == 0 ? 0 : 5; stat < (track == 0 ? 5 : 8); stat++)
+                        {
+                            bool below = level < 100;
+                            int current = stat switch { 0 => unchecked((int)actor.MaxHp), 1 => actor.Attack, 2 => actor.Defence, 3 => actor.Hit, 4 => actor.Evade, 5 => unchecked((int)actor.MaxEp), 6 => actor.Ether, _ => actor.EtherDefence };
+                            int previousStat=current;
+                            var targets = below ? profile.Below : profile.Above;
+                            int target = stat switch { 0 => targets.MaxHp, 1 => targets.Attack, 2 => targets.Defence, 3 => targets.Hit, 4 => targets.Evade, 5 => targets.MaxEp, 6 => targets.Ether, _ => targets.EtherDefence };
+                            int denominator = (below ? stat == 5 ? 99 : 100 : stat == 0 ? 201 : 200) - level;
+                            seed = unchecked(seed * 1103515245u + 12345u); world.RandomSeed = seed;
+                            int roll = (int)((seed >> 16) & 32767) % 100;
+                            int score = unchecked(target - current + (stat == 0 && below ? 99 - level : 0));
+                            if (stat == 0)
+                            {
+                                denominator = unchecked(denominator * 100); if (denominator == 0) return new(false, "Integer division by zero.");
+                                score = below ? unchecked(score * roll) / denominator : unchecked(score / denominator * roll * 2);
+                                score = unchecked((short)(score + 2)); if (score >= 0) current = unchecked((ushort)(current + score));
+                            }
+                            else
+                            {
+                                score = unchecked(score * 100); score = denominator == 0 ? score < 0 ? 1 : -1 : score / denominator;
+                                score = unchecked((short)(score - 50 + roll)); if (score >= 50) current = (current + 1) & 255;
+                            }
+                            current = Math.Min(current, stat == 0 ? 999 : stat == 5 ? 99 : 200);
+                            ref var growth=ref results.Growth[character];int delta=current-previousStat;
+                            switch (stat) { case 0:growth.MaxHp+=delta;break;case 1:growth.Attack+=delta;break;case 2:growth.Defence+=delta;break;case 3:growth.Hit+=delta;break;case 4:growth.Evade+=delta;break;case 5:growth.MaxEp+=delta;break;case 6:growth.Ether+=delta;break;default:growth.EtherDefence+=delta;break; }
+                            switch (stat) { case 0: actor.MaxHp = current; break; case 1: actor.Attack = current; break; case 2: actor.Defence = current; break; case 3: actor.Hit = current; break; case 4: actor.Evade = current; break; case 5: actor.MaxEp = current; break; case 6: actor.Ether = current; break; default: actor.EtherDefence = current; break; }
+                        }
+                    }
+                }
+            }
+            results.LevelsApplied = true; return CommandResult.Success;
+        }
+        if (arguments.Operation == CombatOperation.ApplyApLevels)
+        {
+            var results = battle.Rewards; if (results.ApLevelsApplied) return CommandResult.Success;
+            for (int character = 0; character < 11; character++)
+            {
+                if (!world.Roster.TryGet(character, out var actor)) continue;
+                int current = actor.ApPerTurn;
+                if (current < 3 || current > 6 || current == 6 && !results.AdvancedDeathblows) continue;
+                if ((uint)character >= results.ApThresholds.Length || results.ApThresholds[character].Length <= current - 3) return new(false, "Missing AP progression threshold.");
+                if (actor.Level >= results.ApThresholds[character][current - 3]) actor.ApPerTurn = current + 1;
+            }
+            results.ApLevelsApplied = true; return CommandResult.Success;
+        }
+        if (arguments.Operation == CombatOperation.ApplyUnlocks)
+        {
+            var results = battle.Rewards; if (results.UnlocksApplied) return CommandResult.Success;
+            foreach (int slot in battle.Cycle.Party)
+            {
+                var participant = battle[slot]; if (!participant.Filled || (participant.Character.Status7c & 0x8000) != 0) continue;
+                var actor = participant.Character; int character = actor.Id;
+                if ((uint)character >= results.UnlockProfiles.Length || results.UnlockProfiles[character] is not { } profile) continue;
+                ref var notice = ref results.Unlocks[slot]; int level = actor.Level, physical = actor.Abilities0, ether = actor.Abilities1;
+                for (int candidate = 0; candidate < 13; candidate++)
+                {
+                    if (candidate == 7 && !results.AdvancedDeathblows) break;
+                    int mask = 0x8000 >> candidate; if ((physical & mask) != 0) continue;
+                    if (level < profile.Levels[candidate]) break;
+                    var required = profile.Primary[candidate]; bool learned = true;
+                    for (int practice = 0; practice < 7; practice++) if (actor.Proficiency[practice] < required[practice]) { learned = false; break; }
+                    if (learned)
+                    {
+                        physical |= mask; actor.Abilities0 = physical; notice.Physical = candidate;
+                        results.Notices.Add(new(slot, 0, candidate, character)); break;
+                    }
+                }
+                for (int candidate = 0; candidate < 12; candidate++)
+                {
+                    int required = profile.Secondary[candidate]; if (required == 255) break;
+                    int mask = 0x8000 >> candidate;
+                    if (level >= required && (ether & mask) == 0)
+                    {
+                        ether |= mask; actor.Abilities1 = ether; notice.Ether = candidate + 1;
+                        results.Notices.Add(new(slot, 1, candidate, character)); break;
+                    }
+                }
+                for (int category = 0; category < 2; category++)
+                {
+                    var mappings = category == 0 ? profile.DerivedPhysical : profile.DerivedEther;
+                    int flags = category == 0 ? actor.Abilities2 : actor.Abilities3;
+                    for (int index = 0; index < mappings.Length; index++)
+                    {
+                        int mapping = mappings[index]; if (mapping == (category == 0 ? 255 : 0)) break;
+                        if (((category == 0 ? physical : ether) & (0x8000 >> ((mapping - 1) & 31))) != 0) flags |= 0x8000 >> (index + (category == 0 ? 3 : 0));
+                    }
+                    if (category == 0) actor.Abilities2 = flags & 0xffff; else actor.Abilities3 = flags & 0xffff;
+                }
+            }
+            foreach (int slot in battle.Cycle.Party)
+            {
+                var participant = battle[slot]; if (!participant.Filled) continue; var actor = participant.Character;
+                int level = actor.Level, flags = actor.Abilities2;
+                if (level >= 50) flags |= 8; if (level >= 60) flags |= 4; if (level >= 70) flags |= 2; actor.Abilities2 = flags & 0xffff;
+            }
+            results.UnlocksApplied = true; return CommandResult.Success;
+        }
+        if (arguments.Operation is CombatOperation.AwardResults or CombatOperation.PublishNotices or CombatOperation.CommitRewardGold or CombatOperation.RollDrops or CombatOperation.DeliverResults or CombatOperation.FinalizeResults)
+        {
+            var results = battle.Rewards;
+            if (arguments.Operation == CombatOperation.PublishNotices) { results.NoticesReady = true; return CommandResult.Success; }
+            if (arguments.Operation == CombatOperation.FinalizeResults)
+            {
+                if (results.Finalized) return CommandResult.Success;
+                foreach (int slot in battle.Cycle.Party)
+                {
+                    var participant = battle[slot]; if (!participant.Filled) continue; var actor = participant.Character;
+                    actor.Hp = Math.Min(actor.Hp, actor.MaxHp); actor.Ep = Math.Min(actor.Ep, actor.MaxEp);
+                    if ((actor.Status7c & 0xc000) != 0) actor.Hp = 1;
+                    // Retire the character's encounter effects. No entry-condition snapshot is restored.
+                    actor.EndEncounter();
+                }
+                results.Finalized = true; return CommandResult.Success;
+            }
+            if (arguments.Operation == CombatOperation.RollDrops)
+            {
+                if (results.DropsReady) return CommandResult.Success;
+                bool trader = results.TraderCard;
+                foreach (int slot in battle.Cycle.Party) if (battle[slot].Filled && (battle[slot].Character.Status32 & 0x800) != 0) trader = true;
+                results.TraderCard = trader; uint seed = world.RandomSeed;
+                foreach (int slot in battle.Cycle.Enemies)
+                {
+                    if ((results.EnemyMask & (1 << (slot - 3))) == 0) continue;
+                    var enemy = battle[slot];
+                    for (int priority = 0; priority < 2; priority++)
+                    {
+                        seed = unchecked(seed * 1103515245u + 12345u); int fullRoll = (int)((seed >> 16) & 32767), roll = fullRoll % 100;
+                        world.RandomSeed = seed; results.DropRoll = roll; results.DropQuotient = fullRoll - roll;
+                        var drop = priority == 0 ? enemy.PrimaryDrop : enemy.SecondaryDrop;
+                        if (roll >= drop.Chance && !(priority == 0 && trader)) continue;
+                        results.Drops[slot - 3] = drop; break;
+                    }
+                }
+                results.DropsReady = true; return CommandResult.Success;
+            }
+            int code = results.ResultCode;
+            bool eligible = (code & 0xc0) == 0 && code != 0x21 && !results.Cancelled && results.ExitMode != 3;
+            if (arguments.Operation==CombatOperation.CommitRewardGold)
+            {
+                if (eligible && !results.GoldCommitted) { world.Gold=results.GoldAfter;results.GoldCommitted=true; }
+                return CommandResult.Success;
+            }
+            if (arguments.Operation == CombatOperation.DeliverResults)
+            {
+                if (results.Delivered) return CommandResult.Success;
+                if (eligible)
+                {
+                    var committed=executor.ExecuteChild(world,new CombatCommand(CombatOperation.CommitRewardGold));if (!committed.Succeeded) return committed;
+                    if (!results.SilentResult)
+                    {
+                        if (arguments.Categories == null) return new(false, "Missing reward inventory categories.");
+                        for (int lane = 0; lane < results.Drops.Length; lane++)
+                        {
+                            var drop = results.Drops[lane]; if (drop.Item <= 0 || (uint)drop.Class >= arguments.Categories.Length) continue;
+                            int category = arguments.Categories[drop.Class], row = -1;
+                            if ((uint)category >= world.Inventory.Categories.Length) return new(false, "Invalid reward inventory category.");
+                            for (int index = 0; index < results.Items.Count; index++)
+                                if (results.Items[index].Category == category && results.Items[index].Item == drop.Item) { row = index; break; }
+                            if (row < 0) results.Items.Add(new(category, drop.Item, 1));
+                            else results.Items[row] = results.Items[row] with { Quantity = results.Items[row].Quantity + 1 };
+                            world.Inventory.Add(category, drop.Item, 1);
+                        }
+                    }
+                }
+                results.Delivered = true; return CommandResult.Success;
+            }
+            if (results.Ready) return CommandResult.Success;
+            if (eligible)
+            {
+                uint exp = results.Exp, gold = results.Gold; int mask = results.EnemyMask;
+                foreach (int slot in battle.Cycle.Enemies)
+                {
+                    var enemy = battle[slot];
+                    if (!enemy.Filled || enemy.RewardExcluded || enemy.RewardVisualExcluded || (enemy.Character.Status7c & 0x8000) == 0) continue;
+                    exp = unchecked(exp + enemy.ExpReward); gold = unchecked(gold + enemy.GoldReward); mask |= 1 << (slot - 3);
+                }
+                results.Exp = exp; results.Gold = gold; results.EnemyMask = mask; results.GoldAfter = Math.Min(9999999u, unchecked(world.Gold + gold));
+                int adjustment = unchecked((int)(exp / 4) * results.QuarterStep); uint adjusted = unchecked(exp - (uint)adjustment); int survivors = results.Survivors;
+                foreach (int slot in battle.Cycle.Party) if (battle[slot].Filled && (battle[slot].Character.Status7c & 0xc000) == 0) survivors++;
+                results.Adjustment = adjustment; results.AdjustedExp = adjusted; results.Survivors = survivors;
+                if (survivors > 0)
+                {
+                    uint share = adjusted / (uint)survivors, bench = adjusted / 3 * 3 / 4; results.ActiveShare = share; results.BenchShare = bench;
+                    for (int character = 0; character < results.Gains.Length; character++)
+                    {
+                        BattleParticipant? active = null;
+                        foreach (int slot in battle.Cycle.Party)
+                            if (battle[slot].Filled && battle[slot].Character.Id == character) { active = battle[slot]; break; }
+                        ref var gain = ref results.Gains[character];
+                        if (active == null) { gain.Eligible = true; gain.Physical = gain.Ether = bench; continue; }
+                        var member = active.Character; if ((member.Status7c & 0xc000) != 0) continue;
+                        gain.Eligible = true; uint physicalWeight = Math.Max(1u, active.PhysicalExpWeight), etherWeight = Math.Max(1u, active.EtherExpWeight);
+                        uint physical = unchecked(share * physicalWeight) / (physicalWeight + etherWeight), ether = unchecked(share * etherWeight) / (physicalWeight + etherWeight);
+                        if (results.StandardProgression) physical = ether = share;
+                        physical = Math.Max(1u, physical); ether = Math.Max(1u, ether);
+                        int status = member.Status32; if ((status & 0x2000) != 0) { physical = unchecked(physical + physical / 2); ether = unchecked(ether + ether / 2); }
+                        if ((status & 0x1000) != 0) ether = unchecked(ether + ether / 2);
+                        gain.Physical = physical; gain.Ether = ether;
+                    }
+                }
+            }
+            results.Ready = true; return CommandResult.Success;
+        }
+        if (arguments.Operation is CombatOperation.BeginSequence or CombatOperation.AdvanceSequence or CombatOperation.FinishSequence)
+        {
+            var queue = battle.Queue;
+            if (arguments.Operation == CombatOperation.FinishSequence)
+            {
+                if (queue.Playback.Phase != SequencePhase.Complete) return new(false, "The action sequence has not completed playback.");
+                queue.Completed = queue.Running; queue.NameNext = true; return CommandResult.Success;
+            }
+            if (arguments.Operation == CombatOperation.BeginSequence)
+            {
+                var actor = arguments.Attacker;
+                if (actor == null || !ReferenceEquals(battle[actor.Slot], actor) || !actor.Filled) return new(false, "Invalid sequence actor.");
+                if (actor.Slot < 3) queue.Playback.Begin(ref battle.PlayerPlan); else queue.Playback.Begin(ref battle.Decisions.Plan);
+                queue.Running = queue.Requested; queue.Actor = actor; queue.Program = queue.ExpectedProgram;
+                queue.PlanRequested = checked(queue.PlanRequested + 1); return CommandResult.Success;
+            }
+            if (queue.PlanCompleted != queue.PlanRequested) return new(false, "The action sequence has not been calculated.");
+            queue.Playback.Advance(); return CommandResult.Success;
+        }
+        if (arguments.Operation == CombatOperation.CalculatePlan)
+        {
+            var queue = battle.Queue; var participant = arguments.Attacker;
+            if (participant == null || !ReferenceEquals(battle[participant.Slot], participant) || !participant.Filled || arguments.Profiles == null || arguments.Targets == null) return new(false, "Invalid combat action plan.");
+            if (queue.Playback.Phase!=SequencePhase.Prepared || queue.PlanRequested<=0 || queue.Running!=queue.Requested || !ReferenceEquals(queue.Actor,participant)) return new(false,"The calculation has no prepared sequence owner.");
+            if (queue.PlanCompleted==queue.PlanRequested) return CommandResult.Success;
+            var actor = participant.Character; AttackProfile? profile = null;
+            foreach (var candidate in arguments.Profiles)
+                if (candidate.Character == -1) { profile = candidate; break; } else if (candidate.Character == actor.Id && candidate.Gear == (participant.Mounted ? actor.Gear.Id : -1)) profile = candidate;
+            if (profile == null) return new(false, "Missing combatant command profile.");
+            int supportedMask = 0;
+            foreach (var target in arguments.Targets)
+            {
+                if (!ReferenceEquals(battle[target.Slot], target)) return new(false, "Target belongs to another encounter.");
+                supportedMask |= 1 << target.Slot;
+            }
+            Span<DamagePacket> aggregate = stackalloc DamagePacket[BattleState.SlotCount];
+            foreach (ref var action in queue.Playback.Preparation)
+            {
+                if (action.Kind is BattleActionKind.Approach or BattleActionKind.Relocate)
+                {
+                    BattleParticipant? target = null;
+                    foreach (var candidate in arguments.Targets) if (action.TargetMask == 0 || (action.TargetMask & (1 << candidate.Slot)) != 0) { target = candidate; break; }
+                    if (target == null) return new(false, "Unsupported combat approach target.");
+                    int row = participant.Row, targetRow = target.Row;
+                    action.Target = target.Slot; action.StartHome = participant.Home; action.Route = battle.Routes[row][targetRow];
+                    if (row != targetRow && action.Delay != 1 && !(participant.Slot < 3 && action.Kind == BattleActionKind.Approach))
+                    {
+                        int offset = participant.Slot >= 3 ? 8 : 0;
+                        ref var oldRow = ref battle.Formations[row + offset]; ref var newRow = ref battle.Formations[targetRow + offset];
+                        if (newRow.Count < 4)
+                        {
+                            int bits = newRow.MemberMask, member = 0; while (member < 4 && (bits & (1 << member)) != 0) member++;
+                            if (member == 4) return new(false, "Invalid combat formation capacity.");
+                            oldRow.MemberMask = oldRow.MemberMask & ~(1 << (participant.Member & 31)) & 255;
+                            oldRow.Count = (oldRow.Count - 1) & 255; newRow.MemberMask = bits | (1 << member); newRow.Count = (newRow.Count + 1) & 255;
+                            participant.Row = targetRow; participant.Member = member;
+                            participant.Home = battle.RowPositions[targetRow][member + (participant.Slot >= 3 ? 3 : 0)];
+                        }
+                    }
+                    action.Home = participant.Home; continue;
+                }
+                if (action.Kind==BattleActionKind.Item)
+                {
+                    var use=executor.ExecuteChild(world,new CombatCommand(CombatOperation.ItemTransaction,participant,Target:battle[action.Target],Mask:action.TargetMask,Variable:action.Argument,ModifierTarget:battle[action.Target],Item:action.Item));
+                    if (!use.Succeeded) return use;
+                    for (int slot=0;slot<BattleState.SlotCount;slot++) action.Impact[slot]=battle.Damage[slot];
+                    continue;
+                }
+                if (action.Kind != BattleActionKind.Attack) continue;
+                if ((action.TargetMask & (65535 ^ supportedMask)) != 0) return new(false, "Unsupported combat packet target.");
+                if ((uint)action.DamageRecord >= profile.Records.Length || profile.Records[action.DamageRecord] is not { } recipients) return new(false, "Unsupported combat packet record.");
+                for (int targetSlot=0;targetSlot<11;targetSlot++) if ((action.TargetMask&(1<<targetSlot))!=0) { action.Target=targetSlot;break; }
+                aggregate.Clear(); for (int i = 0; i < aggregate.Length; i++) aggregate[i].Type = -1;
+                foreach (var target in arguments.Targets)
+                {
+                    if ((action.TargetMask & (1 << target.Slot)) == 0) continue;
+                    if ((uint)target.Slot >= recipients.Length || recipients[target.Slot] is not { } steps) return new(false, "Missing combat target command profile.");
+                    var result = executor.ExecuteSteps(world, steps); if (!result.Succeeded) return result;
+                    for (int slot = 0; slot < BattleState.SlotCount; slot++) if (battle.Damage[slot].Type != -1) aggregate[slot] = battle.Damage[slot];
+                }
+                aggregate.CopyTo(battle.Damage);
+                var apply = new CombatCommand(CombatOperation.ApplyDamage);
+                var application = Execute(world, apply, executor); if (!application.Succeeded) return application;
+                for (int slot = 0; slot < BattleState.SlotCount; slot++)
+                {
+                    action.Impact[slot]=aggregate[slot];
+                    if (aggregate[slot].Type!=-1 && battle[slot].Filled && battle[slot].Hp<=0) action.DefeatedMask|=(ushort)(1<<slot);
+                }
+                if (participant.Slot < 3 && !participant.Mounted && action.DamageRecord < 7 && actor.Proficiency[action.DamageRecord] < 65000)
+                    actor.Proficiency[action.DamageRecord] = (actor.Proficiency[action.DamageRecord] + actor.LearningRate + actor.LearningModifier) & 0xffff;
+            }
+            queue.PlanCompleted = queue.PlanRequested; return CommandResult.Success;
+        }
+        if (arguments.Operation == CombatOperation.AdvanceTurn)
+        {
+            var cycle = battle.Cycle; var timing = battle.Timing; var queue = battle.Queue;
+            for (int transitions = 0; transitions < 128; transitions++)
+            {
+                int slot = cycle.Slot;
+                if (cycle.Stage == TurnStage.Start)
+                {
+                    battle.Phase = BattlePhase.Initializing; timing.Enabled = false;
+                    timing.InitializeRequested = checked(timing.InitializeRequested + 1); cycle.Stage = TurnStage.Initialized; return CommandResult.Success;
+                }
+                if (cycle.Stage == TurnStage.Initialized)
+                {
+                    if (timing.InitializeCompleted != timing.InitializeRequested) return CommandResult.Success;
+                    cycle.Stage = TurnStage.Check; continue;
+                }
+                if (cycle.Stage == TurnStage.Check)
+                {
+                    for (int side = 0; side < 2; side++)
+                    {
+                        bool alive = false;
+                        foreach (int candidate in side == 0 ? cycle.Party : cycle.Enemies)
+                            if (battle[candidate].Filled && !battle[candidate].Hidden && battle[candidate].Hp > 0 && ((candidate<3 || !battle[candidate].Mounted ? battle[candidate].Character.Status7c : battle[candidate].Character.Gear.Status7c)&0xc000)==0) { alive = true; break; }
+                        if (alive) continue;
+                        var outcome = side == 0 ? BattlePhase.Defeat : BattlePhase.Victory;
+                    if(outcome==BattlePhase.Defeat)battle.Rewards.ResultCode=0x81;
+                        battle.Phase = outcome; timing.Enabled = false; cycle.Result = outcome; cycle.Stage = TurnStage.Finished; return CommandResult.Success;
+                    }
+                    battle.Phase = BattlePhase.Waiting; timing.Enabled = true;
+                    cycle.TimeSeen = timing.Completed; cycle.Stage = TurnStage.Time; return CommandResult.Success;
+                }
+                if (cycle.Stage == TurnStage.Time)
+                {
+                    if (timing.Completed <= cycle.TimeSeen) return CommandResult.Success;
+                    timing.Enabled = false; timing.SelectRequested = checked(timing.SelectRequested + 1); cycle.Stage = TurnStage.Selected; return CommandResult.Success;
+                }
+                if (cycle.Stage == TurnStage.Selected)
+                {
+                    if (timing.SelectCompleted != timing.SelectRequested) return CommandResult.Success;
+                    slot = timing.ActiveSlot;
+                    if (slot < 0) { cycle.Stage = TurnStage.Check; continue; }
+                    if ((uint)slot >= BattleState.SlotCount) return new(false, "Invalid active combat participant.");
+                    var selected = battle[slot];
+                    if (!selected.Filled || selected.Hp <= 0) { selected.ReadinessReady = -1; cycle.Stage = TurnStage.Check; continue; }
+                    battle.StatusExpiration.Target = selected; battle.StatusExpiration.Requested = checked(battle.StatusExpiration.Requested + 1);
+                    cycle.Slot = slot; cycle.Stage = TurnStage.Status; return CommandResult.Success;
+                }
+                if (cycle.Stage == TurnStage.Finished) return CommandResult.Success;
+                if ((uint)slot >= BattleState.SlotCount) return new(false, "Invalid active combat participant.");
+                var participant = battle[slot];
+                if (cycle.Stage == TurnStage.Status)
+                {
+                    if (battle.StatusExpiration.Completed != battle.StatusExpiration.Requested) return CommandResult.Success;
+                    battle.Phase = slot < 3 ? BattlePhase.Player : BattlePhase.Enemy; cycle.Requested = checked(cycle.Requested + 1);
+                    var actor = participant.Character; actor.EntityFlags &= 254;
+                    if (slot < 3) { battle.RemainingAp = actor.ApPerTurn; battle.Chain = 0; battle.PlayerHitMask = 0; battle.FormationCommitted = false; }
+                    else
+                    {
+                        battle.Decisions.ReadySlot = -1; battle.Decisions.TurnSlot = slot;
+                        queue.ExpectedActor = participant; queue.ExpectedProgram = BattleProgram.Turn; queue.Requested = checked(queue.Requested + 1);
+                    }
+                    cycle.Stage = TurnStage.Active; return CommandResult.Success;
+                }
+                if (cycle.Stage == TurnStage.Active)
+                {
+                    if (slot >= 3)
+                    {
+                        if (queue.Completed != queue.Requested) return CommandResult.Success;
+                        cycle.Completed = cycle.Requested; cycle.Stage = TurnStage.Finish; continue;
+                    }
+                    if (cycle.Completed != cycle.Requested) return CommandResult.Success;
+                    if (battle.FormationCommitted) participant.Character.ApStock = Math.Min(28, (participant.Character.ApStock + battle.RemainingAp) & 255);
+                    cycle.PostIndex = 0; cycle.Stage = TurnStage.Post; continue;
+                }
+                if (cycle.Stage == TurnStage.PostWait)
+                {
+                    if (queue.Completed != queue.Requested) return CommandResult.Success;
+                    cycle.Stage = TurnStage.Post; continue;
+                }
+                if (cycle.Stage == TurnStage.Post)
+                {
+                    if (cycle.PostIndex >= cycle.EndTurn.Length) { cycle.Stage = TurnStage.Finish; continue; }
+                    int enemy = cycle.EndTurn[cycle.PostIndex++]; var target = battle[enemy];
+                    if ((battle.PlayerHitMask & (1 << enemy)) == 0 || !target.Filled || target.Hp <= 0 && (target.Character.Status34 & 0x800) == 0) continue;
+                    battle.Phase = BattlePhase.PlayerEnd; battle.Decisions.ReadySlot = -1; battle.Decisions.ReadyProgram = BattleProgram.None; battle.Decisions.EndTurnSlot = enemy;
+                    queue.ExpectedActor = target; queue.ExpectedProgram = BattleProgram.EndTurn; queue.Requested = checked(queue.Requested + 1);
+                    cycle.Stage = TurnStage.PostWait; return CommandResult.Success;
+                }
+                if (cycle.Stage == TurnStage.Finish)
+                {
+                    if (!participant.Filled || participant.Hp <= 0) { participant.ReadinessReady = -1; cycle.Stage = TurnStage.Check; continue; }
+                    timing.ReloadCompletedSlot = -1; timing.ReloadTarget = participant; cycle.Stage = TurnStage.Reloaded; return CommandResult.Success;
+                }
+                if (cycle.Stage == TurnStage.Reloaded)
+                {
+                    if (timing.ReloadCompletedSlot != slot) return CommandResult.Success;
+                    participant.Readiness = participant.ReadinessSaved = timing.ReloadValue; participant.ReadinessReady = 0;
+                    cycle.Stage = TurnStage.Check; continue;
+                }
+                return new(false, "Invalid combat turn stage.");
+            }
+            return new(false, "Combat turn progression exceeds its execution bound.");
+        }
+        if (arguments.Operation==CombatOperation.AttemptEscape)
+        {
+            var actor=arguments.Attacker;var cycle=battle.Cycle;
+            if (actor==null || actor.Slot is <0 or >2 || !ReferenceEquals(battle[actor.Slot],actor) || cycle.Slot!=actor.Slot || battle.Phase!=BattlePhase.Player || cycle.Stage!=TurnStage.Active || cycle.Requested==cycle.Completed || battle.Queue.Requested!=battle.Queue.Completed || battle.FormationCommitted || !actor.Filled || actor.Mounted || actor.Hp<=0 || (actor.Character.Status7c&0x8000)!=0 || (actor.Character.CommandsEnabled&0x80)!=0) return new(false,"The current player cannot attempt escape.");
+            uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;
+            battle.EscapeRoll=(int)((seed>>16)&32767)%100;battle.EscapeSucceeded=battle.EscapeRoll<50;battle.Timing.Enabled=false;
+            if (battle.EscapeSucceeded) { battle.Phase=cycle.Result=BattlePhase.Escaped;cycle.Stage=TurnStage.Finished;battle.Rewards.ResultCode=0x40; }
+            else cycle.Completed=cycle.Requested;
+            return CommandResult.Success;
+        }
+        if (arguments.Operation == CombatOperation.BeginDecision)
+        {
+            Array.Clear(battle.Decisions.Contexts); battle.Decisions.Plan.Clear(); return CommandResult.Success;
+        }
+        if (arguments.Operation == CombatOperation.AppendAction)
+        {
+            int cursor = arguments.Cursor;
+            if ((uint)cursor >= 32 || cursor != battle.Decisions.Plan.Count) return new(false, "Invalid enemy action cursor.");
+            if (arguments.ActionKind == BattleActionKind.End) return CommandResult.Success;
+            var row = battle.Decisions.Contexts;
+            battle.Decisions.Plan.Add(new(arguments.ActionKind, row[cursor,1], unchecked((sbyte)row[cursor,2]), row[cursor,3], unchecked((short)(row[cursor,4] | row[cursor,5] << 8)), row[cursor,6] | row[cursor,7] << 8, row[cursor,4]));
+            return CommandResult.Success;
+        }
+        if (arguments.Operation is CombatOperation.ChooseTarget or CombatOperation.CountRow)
+        {
+            var participant = arguments.Attacker;
+            if (participant == null || participant.Slot < 3 || !ReferenceEquals(battle[participant.Slot], participant) || !participant.Filled) return new(false, "Invalid enemy participant.");
+            var memory = battle.Decisions.Enemies[participant.Slot - 3];
+            if (arguments.Operation == CombatOperation.ChooseTarget)
+            {
+                if ((uint)arguments.Variable >= memory.Words.Length) return new(false, "Invalid enemy word variable.");
+                int row = participant.Row, eligible = 0, tested = 0, selected = 0;
+                for (int slot = 0; slot < 3; slot++)
+                {
+                    var target = battle[slot]; if (!target.Filled) continue; var actor = target.Character;
+                    if (target.Hidden || (actor.Status7c & 0xc002) != 0 || target.Mounted != arguments.Mounted || !arguments.AllowProtected && (actor.Status84 & 0x20) != 0) continue;
+                    if (arguments.TargetRow == TargetRow.Same && target.Row != row || arguments.TargetRow == TargetRow.Other && target.Row == row) continue;
+                    eligible |= 1 << slot;
+                }
+                uint seed = world.RandomSeed;
+                for (int draws = 0; ; draws++)
+                {
+                    if (draws >= 4096) return new(false, "Enemy target selection exceeds its draw bound.");
+                    seed = unchecked(seed * 1103515245u + 12345u); world.RandomSeed = seed; int bit = 1 << ((int)((seed >> 16) & 255) % 3);
+                    if ((eligible & bit) != 0) { selected = bit; break; }
+                    tested |= bit; if (tested == 7) break;
+                }
+                memory.Words[arguments.Variable] = unchecked((ushort)selected); return CommandResult.Success;
+            }
+            // CountRow reads a word mask and writes a byte. Their source addresses are distinct.
+            if ((uint)arguments.WordVariable >= memory.Words.Length || (uint)arguments.Variable >= memory.Bytes.Length) return new(false, "Invalid enemy variable.");
+            int mask = memory.Words[arguments.WordVariable], first = 11, count = 0;
+            for (int slot = 0; slot < BattleState.SlotCount; slot++) if ((mask & (1 << slot)) != 0) { first = slot; break; }
+            int selectedRow = first == 11 ? battle.SentinelRow : battle[first].Row;
+            for (int slot = 3; slot < BattleState.SlotCount; slot++)
+            {
+                var target = battle[slot]; if (!target.Filled) continue; var actor = target.Character;
+                if (!target.Hidden && (actor.Status7c & 0xc002) == 0 && (actor.Status84 & 0x20) == 0 && target.Row == selectedRow) count++;
+            }
+            memory.Bytes[arguments.Variable] = unchecked((byte)count); return CommandResult.Success;
+        }
+        if (arguments.Operation == CombatOperation.NavigateTarget)
+        {
+            var state = battle.Navigation;
+            int current = state.Current, direction = state.Direction, selected = current, best = 0xffffff;
+            if ((uint)current >= BattleState.SlotCount || (uint)direction > 3) return new(false, "Invalid target navigation input.");
+            var origin = battle[current].Position;
+            int ox = unchecked((ushort)(long)Math.Floor(origin.X * 64)), oz = unchecked((ushort)(long)Math.Floor(origin.Z * 64));
+            for (int index = 0; index < BattleState.SlotCount; index++)
+            {
+                int candidate = state.Order[index]; if (candidate < 0 || candidate == current) continue;
+                if (candidate >= BattleState.SlotCount) return new(false, "Invalid target navigation participant.");
+                var position = battle[candidate].Position;
+                int dx = unchecked((ushort)(long)Math.Floor(position.X * 64)) - ox, dz = unchecked((ushort)(long)Math.Floor(position.Z * 64)) - oz;
+                int ax = Math.Abs(dx), az = Math.Abs(dz); bool below = az * 1024 < ax * 1023, above = ax * 1024 < az * 1023, zero = dx == 0 && dz == 0;
+                bool sector = direction switch
+                {
+                    0 => zero || dx >= 0 && dz >= 0 && below || dx >= 0 && dz < 0 && !above,
+                    1 => dx >= 0 && dz < 0 && above || dx < 0 && dz < 0 && !below,
+                    2 => dx < 0 && dz >= 0 && !above || dx < 0 && dz < 0 && below,
+                    3 => dx >= 0 && dz >= 0 && !below && !zero || dx < 0 && dz >= 0 && above,
+                    _ => false
+                };
+                if (!sector) continue;
+                int distance = unchecked(dx * dx + dz * dz);
+                if (distance < best) { best = distance; selected = candidate; }
+            }
+            state.Selected = selected; state.Completed = state.Requested; return CommandResult.Success;
+        }
+        if (arguments.Operation == CombatOperation.PrioritizeTargets)
+        {
+            var participant = arguments.Attacker;
+            if (participant == null || !ReferenceEquals(battle[participant.Slot], participant) || !participant.Filled || arguments.Targets == null) return new(false, "Invalid priority participants.");
+            int row = participant.Row; var state = battle.Priority;
+            Span<int> order = stackalloc int[12]; Span<int> hp = stackalloc int[12]; Span<bool> same = stackalloc bool[12]; int count = 0;
+            order.Fill(-1); same.Clear();
+            for (int pass = 0; pass < 2; pass++) foreach (var target in arguments.Targets)
+            {
+                if (!ReferenceEquals(battle[target.Slot], target)) return new(false, "Target belongs to another encounter.");
+                int targetRow = target.Row; bool matchesRow = targetRow == row;
+                if (matchesRow != (pass == 0) || !target.Filled || target.Hidden || target.Hp <= 0 || ((target.Mounted?target.Character.Gear.Status7c:target.Character.Status7c) & 0xc001) != 0) continue;
+                if (!target.Mounted && (row < 0 || row > 3 || targetRow < 0 || targetRow > 3 || !battle.AccessibleRows[row, targetRow])) continue;
+                if (count == order.Length) return new(false, "Target priority exceeds the retail slot capacity.");
+                order[count] = target.Slot; hp[count] = unchecked((int)target.Hp); same[count++] = matchesRow;
+            }
+            // Preserve the retail ID swaps without moving the row-priority flags.
+            for (int index = 1; index < count; index++)
+                if ((!same[0] || same[index]) && hp[index] < hp[0])
+                { (order[0], order[index]) = (order[index], order[0]); (hp[0], hp[index]) = (hp[index], hp[0]); }
+            order.CopyTo(state.Entries); same.CopyTo(state.SameRows);
+            state.Count = count; state.Default = order[0]; state.Completed = state.Requested;
+            return CommandResult.Success;
+        }
+        if (arguments.Operation == CombatOperation.TickReadiness)
+        {
+            if (battle.Timing.Enabled)
+                for (int slot = 0; slot < BattleState.SlotCount; slot++)
+                {
+                    var participant = battle[slot]; if (!participant.Filled || participant.ReadinessReady != 0) continue;
+                    var actor = participant.Character;
+                    int step = ((actor.Status84 | actor.Status86) & 0x8000) != 0 ? 2 : 1;
+                    int status = actor.Status7c;
+                    if ((status & 0x1000) != 0)
+                    {
+                        int half = participant.ReadinessHalf ^ 1; participant.ReadinessHalf = half & 0xffff;
+                        if (half != 0) continue;
+                    }
+                    if ((status & 0x2000) != 0)
+                    {
+                        int stop = (actor.StopTicks - step) & 255; actor.StopTicks = stop;
+                        if (stop == 0) actor.Status7c = status & 0xdfff;
+                        continue;
+                    }
+                    if ((status & 0x80) != 0 || (actor.Status80 & 0x1000) != 0) continue;
+                    int remaining = unchecked((short)(participant.Readiness - step));
+                    participant.Readiness = Math.Max(0, remaining);
+                    if (remaining <= 0) participant.ReadinessReady = 1;
+                }
+            battle.Timing.Completed = battle.Timing.Requested; return CommandResult.Success;
+        }
+        if (arguments.Operation == CombatOperation.SelectReady)
+        {
+            var timing = battle.Timing; int cursor = timing.Cursor;
+            if ((uint)cursor >= BattleState.SlotCount) return new(false, "Invalid battle turn cursor.");
+            for (int i = 0; i < BattleState.SlotCount; i++) if ((uint)timing.Order[i] >= BattleState.SlotCount) return new(false, "Invalid battle turn participant.");
+            timing.ActiveSlot = -1;
+            for (int offset = 0; offset < BattleState.SlotCount; offset++)
+            {
+                int index = (cursor + offset) % BattleState.SlotCount, slot = timing.Order[index];
+                if (battle[slot].ReadinessReady != 1) continue;
+                timing.ActiveSlot = slot; timing.Cursor = (index + 1) % BattleState.SlotCount; break;
+            }
+            timing.SelectCompleted = timing.SelectRequested; return CommandResult.Success;
+        }
+        if (arguments.Operation == CombatOperation.ReloadReadiness)
+        {
+            var participant = arguments.Target;
+            if (participant == null || !ReferenceEquals(battle[participant.Slot], participant) || !participant.Filled) return new(false, "Invalid battle turn participant.");
+            var actor = participant.Character; int slot = participant.Slot;
+            int score = slot < 3 && participant.Mounted ? actor.Gear.Agility : actor.Agility;
+            if (slot < 3) score = unchecked(score - participant.ActionModifier);
+            score = slot < 3 && score <= 0 ? 9 : unchecked(score * 9);
+            if (score > 165) score = 160;
+            uint seed = unchecked(world.RandomSeed * 1103515245u + 12345u); world.RandomSeed = seed;
+            battle.Timing.ReloadValue = (165 - score - ((int)((seed >> 16) & 7) - 4)) & 255;
+            battle.Timing.ReloadCompletedSlot = slot; battle.Timing.ReloadTarget = null; return CommandResult.Success;
+        }
+        if (arguments.Operation == CombatOperation.InitializeReadiness)
+        {
+            var timing = battle.Timing; timing.Enabled = false; timing.Cursor = 0;
+            for (int slot = 0; slot < BattleState.SlotCount; slot++)
+            {
+                var participant = battle[slot]; participant.ReadinessReady = 0; participant.ReadinessHalf = 0; int delay = 255;
+                if (participant.Filled)
+                {
+                    var reload = new CombatCommand(CombatOperation.ReloadReadiness, Target: participant);
+                    var result = Execute(world, reload, executor); if (!result.Succeeded) return result;
+                    delay = timing.ReloadValue;
+                }
+                participant.Readiness = delay; participant.ReadinessSaved = delay;
+            }
+            uint seed = world.RandomSeed; int used = 0, draws = 0, count = 0;
+            while (count < BattleState.SlotCount)
+            {
+                if (++draws > 32768) return new(false, "Battle turn permutation exceeds its execution bound.");
+                seed = unchecked(seed * 1103515245u + 12345u); int slot = (int)((seed >> 16) & 255) % BattleState.SlotCount;
+                if ((used & (1 << slot)) != 0) continue;
+                used |= 1 << slot; timing.Order[count++] = slot;
+            }
+            world.RandomSeed = seed; int minimum = 65535;
+            for (int slot = 0; slot < BattleState.SlotCount; slot++)
+            {
+                var participant = battle[slot]; if (!participant.Filled) continue;
+                if (slot >= 3 && (participant.Character.Status34 & 0x200) != 0) participant.Readiness = participant.ReadinessSaved = 1;
+                minimum = Math.Min(minimum, participant.Readiness);
+            }
+            for (int slot = 0; slot < BattleState.SlotCount; slot++)
+                if (battle[slot].Filled) battle[slot].Readiness = (battle[slot].Readiness - minimum + 1) & 0xffff;
+            timing.InitializeCompleted = timing.InitializeRequested; return CommandResult.Success;
+        }
+        if (arguments.Operation == CombatOperation.StatusDuration)
+        {
+            var caster = arguments.Attacker; var recipient = arguments.Target;
+            if (caster == null || recipient == null || !ReferenceEquals(battle[caster.Slot], caster) || !ReferenceEquals(battle[recipient.Slot], recipient) || !caster.Filled || !recipient.Filled)
+                return new(false, "Invalid status participant.");
+            int index = (arguments.Group, arguments.Mask) switch { (0,0x2000) => 0, (0,0x1000) => 1, (2,0x1000) => 2, (2,0x800) => 3, (5,0x8000) => 4, (5,0x4000) => 5, (7,0x8000) => 9, (7,0x4000) => 10, (7,0x1000) => 11, (9,0x1000 or 0x2000 or 0x4000 or 0x8000) => 12, (9,0x100 or 0x200 or 0x400 or 0x800) => 13, _ => -1 };
+            if (index >= 0)
+            {
+                int duration = arguments.Duration;
+                if ((caster.Character.Status8a & 0x2000) != 0) duration = duration * 2 & 255;
+                if (arguments.Group is 5 or 7 or 9)
+                {
+                    var modifier = arguments.ModifierTarget;
+                    if (modifier == null || !ReferenceEquals(battle[modifier.Slot], modifier) || !modifier.Filled) return new(false, "Invalid status modifier participant.");
+                    int tiers = modifier.Character.Status88 | modifier.Character.Status8a;
+                    if ((tiers & 5) != 0) duration = duration * 2 & 255;
+                    if ((tiers & 10) != 0) duration /= 2;
+                    if ((recipient.Character.Status32 & 0x40) != 0) duration = duration * 2 & 255;
+                }
+                if (index == 0) recipient.Character.StopTicks = duration;
+                else recipient.Character.StatusTimers[index - 1] = duration;
+            }
+            if (arguments.Completion != null) arguments.Completion.Completed = arguments.Completion.Requested;
+            return CommandResult.Success;
+        }
+        if (arguments.Operation == CombatOperation.ExpireStatus)
+        {
+            var participant = arguments.Target;
+            if (participant == null || !ReferenceEquals(battle[participant.Slot], participant) || !participant.Filled) return new(false, "Invalid status participant.");
+            var actor = participant.Character; int expired = 0;
+            for (int index = 1; index <= 13; index++)
+            {
+                int active = index == 1 ? actor.Status7c : index <= 3 ? actor.Status80 : index <= 8 ? actor.Status84 : index <= 11 ? actor.Status88 : actor.Status8c;
+                int mask = index switch { 1 or 2 or 7 or 11 => 0x1000, 3 or 8 => 0x800, 4 or 9 => 0x8000, 5 or 10 => 0x4000, 6 => 0x2000, 12 => 0xf000, _ => 0xf00 };
+                int passive = index <= 3 ? 0 : index <= 8 ? actor.Status86 : index <= 11 ? actor.Status8a : actor.Status8e;
+                if ((active & mask) == 0 || (passive & mask) != 0) continue;
+                int remaining = (actor.StatusTimers[index - 1] - 1) & 255; actor.StatusTimers[index - 1] = remaining;
+                if (remaining != 0) continue;
+                active &= 65535 ^ mask;
+                if (index == 1) actor.Status7c = active;
+                else if (index <= 3) actor.Status80 = active;
+                else if (index <= 8) actor.Status84 = active;
+                else if (index <= 11) actor.Status88 = active;
+                else actor.Status8c = active;
+                expired |= 1 << (15 - index);
+                if (index == 3) actor.CommandsEnabled &= 0xffdf;
+            }
+            battle.StatusExpiration.ExpiredMask = expired; battle.StatusExpiration.Completed = battle.StatusExpiration.Requested;
+            return CommandResult.Success;
+        }
+        if (arguments.Operation == CombatOperation.Physical)
+        {
+            var attacker = arguments.Attacker; var target = arguments.Target;
+            if (attacker == null || target == null || (uint)attacker.Slot >= BattleState.SlotCount || (uint)target.Slot >= BattleState.SlotCount || !ReferenceEquals(battle[attacker.Slot], attacker) || !ReferenceEquals(battle[target.Slot], target) || !attacker.Filled || !target.Filled)
+                return new(false, "Invalid combat participant.");
+            int actorSlot = attacker.Slot, targetSlot = target.Slot;
+            var a = attacker.Character; var t = target.Character;
+            ref var packet = ref battle.Damage[targetSlot];
+            foreach (ref var result in battle.Damage.AsSpan()) { result.Type = -1; result.Amount = 0; }
+            if ((t.Status34 & 0x8000) != 0) { packet.Type = 0; return CommandResult.Success; }
+            int aAccuracy = a.Status84 | a.Status86, tAccuracy = t.Status84 | t.Status86;
+            int aPower = a.Status88 | a.Status8a, tPower = t.Status88 | t.Status8a;
+            int aElement = a.Status8c | a.Status8e, tElement = t.Status8c | t.Status8e;
+            int aStatus = a.Status7c, tStatus = t.Status7c;
+            uint seed = world.RandomSeed; int hit;
+            if ((tAccuracy & 0x100) != 0) hit = 3;
+            else if ((tStatus & 0x2000) != 0 || (t.Status80 & 0x1000) != 0) hit = 1;
+            else
+            {
+                int difference = a.Hit + arguments.HitModifier - t.Evade;
+                int modifier = ((aStatus & 0x400) != 0 ? -50 : 0) + ((aAccuracy & 0x1000) != 0 ? 30 : 0);
+                int avoid = (tAccuracy & 0x800) != 0 ? 50 : 0;
+                seed = unchecked(seed * 1103515245u + 12345u); world.RandomSeed = seed;
+                int roll = (int)((seed >> 16) & 32767) % 100, delta = unchecked((short)(roll - difference));
+                if ((t.EntityFlags & 1) != 0) hit = roll > 94 ? 1 : 2;
+                else if ((tAccuracy & 0x20) != 0) hit = delta < 50 ? 1 : 3;
+                else if ((tAccuracy & 0x40) != 0) hit = delta < 50 ? 1 : 2;
+                else
+                {
+                    int threshold = unchecked((short)(modifier - avoid + 90));
+                    if (delta >= threshold) hit = 3;
+                    else
+                    {
+                        seed = unchecked(seed * 1103515245u + 12345u); world.RandomSeed = seed;
+                        roll = (int)((seed >> 16) & 32767) % 100; delta = unchecked((short)(roll - difference));
+                        threshold = unchecked((short)(threshold - 5)); hit = delta >= threshold ? 2 : 1;
+                    }
+                }
+            }
+            int factor = 4 + ((aAccuracy & 0x2000) != 0 ? 1 : 0) - ((aStatus & 0x200) != 0 ? 1 : 0);
+            if (!attacker.Mounted && (aAccuracy & 0x400) != 0)
+            {
+                int divisor = unchecked((int)a.MaxHp) / 10;
+                if (divisor == 0) return new(false, "Integer division by zero.");
+                factor += 10 - unchecked((int)a.Hp) / divisor;
+            }
+            // Retail 80096fbc: mounted power comes from the same pilot-owned Gear,
+            // without applying the on-foot attack/desperation multiplier.
+            var gear = a.Gear;
+            int offence = attacker.Mounted
+                ? gear.EngineOutput * (gear.PowerScale + (((gear.Status80 | gear.Status82) & 0x1000) != 0 ? 2 : 0))
+                : a.Attack * (factor & 255) / 4;
+            int components = arguments.PowerComponents, componentPower = 0;
+            if (components != 0)
+            {
+                if (!attacker.Mounted) return new(false, "Unconverted on-foot weapon component power.");
+                if ((components & 0x80) != 0) componentPower += gear.PowerTrait0;
+                if ((components & 0x40) != 0) componentPower += gear.PowerTrait1;
+                if ((components & 0x20) != 0) componentPower += gear.PowerTrait2;
+                if ((aElement & 1) != 0) componentPower += componentPower / 2;
+            }
+            offence = unchecked((ushort)(arguments.PowerMode == 2 ? (offence + componentPower) * arguments.Power / 20 : offence + componentPower));
+            if (arguments.Party && a.CommandLoadout == 10) offence = unchecked((ushort)(offence + offence / 5));
+            int defence = target.Mounted ? t.Gear.Armour : t.Defence + t.Armour;
+            if (!target.Mounted && (tAccuracy & 0x100) != 0) defence = t.Defence * 3 / 2 + t.Armour;
+            defence = unchecked((ushort)defence);
+            int dead = 0;
+            for (int slot = 0; slot < 3; slot++) if (battle[slot].Filled && (battle[slot].Character.Status7c & 0x8000) != 0) dead++;
+            int traits = t.Status32;
+            if (!target.Mounted && dead > 0)
+            {
+                if ((traits & 4) != 0) defence = unchecked((ushort)(defence * (4 - dead) / 4));
+                if ((traits & 2) != 0) defence = unchecked((ushort)(defence * (dead + 2) / 2));
+                if ((traits & 1) != 0) defence = unchecked((ushort)(defence * (dead + 2) / 2));
+            }
+            if ((aPower & 8) != 0) offence = unchecked((ushort)(offence + offence / 5));
+            if ((aPower & 2) != 0) offence = unchecked((ushort)(offence + offence / 10));
+            if ((aPower & 4) != 0) offence = unchecked((ushort)(offence - offence / 5));
+            if ((aPower & 1) != 0) offence = unchecked((ushort)(offence - offence / 10));
+            if ((tPower & 4) != 0) defence = unchecked((ushort)(defence + defence / 5));
+            if ((tPower & 1) != 0) defence = unchecked((ushort)(defence + defence / 10));
+            if ((tPower & 8) != 0) defence = unchecked((ushort)(defence - defence / 5));
+            if ((tPower & 2) != 0) defence = unchecked((ushort)(defence - defence / 10));
+            int tStatus80 = t.Status80, aStatus80 = a.Status80;
+            if ((tStatus80 & 0x40) != 0) { defence = unchecked((ushort)(defence - defence / 4)); t.Status80 = tStatus80 & 0xffbf; }
+            if ((aStatus80 & 0x80) != 0) { offence = unchecked((ushort)(offence - offence / 4)); a.Status80 = aStatus80 & 0xff7f; }
+            int attackElements = attacker.Mounted ? a.Gear.Status84 | a.Gear.Status86 : aElement;
+            int targetElements = target.Mounted ? t.Gear.Status84 | t.Gear.Status86 : tElement;
+            int element = attackElements >> 12, resistance = (targetElements >> 8) & 15;
+            int weak = t.Status38 & element & 63; int elementFactor = weak != 0 ? ((t.Status38 & 0x40) != 0 ? 20 : 17) : 10;
+            if ((resistance & element) != 0 && (targetElements & 2) != 0)
+            {
+                elementFactor -= 3; if ((targetElements & 4) != 0) elementFactor -= 3; if ((targetElements & 8) != 0) hit = 4;
+            }
+            if (element == 2 && (resistance & 1) != 0 || element == 1 && (resistance & 2) != 0 || element == 4 && (resistance & 8) != 0 || element == 8 && (resistance & 4) != 0) elementFactor += 3;
+            offence = unchecked((ushort)(offence * Math.Max(1, elementFactor) / 10));
+            if ((a.Status32 & 16) != 0) offence = unchecked((ushort)(offence + offence / 5));
+            if ((traits & 16) != 0) defence = unchecked((ushort)(defence + defence / 5));
+            int amount = unchecked((offence * 4 - defence * 3) * (arguments.PowerMode == 2 || (arguments.AttackFlags & 0x400) != 0 ? 20 : arguments.Power)) / 20;
+            if (amount < 1) amount = 0;
+            else
+            {
+                int spread = amount < 10 ? 2 : amount / 10 + 2;
+                seed = unchecked(seed * 1103515245u + 12345u); world.RandomSeed = seed;
+                amount = unchecked(amount + (int)((seed >> 16) & 32767) % spread);
+            }
+            if (hit == 1) { amount = Math.Max(1, amount); packet.Type = 0; }
+            else if (hit == 2) { amount /= 2; packet.Type = 5; }
+            else if (hit == 3) { amount = 0; packet.Type = 4; }
+            else packet.Type = 2;
+            packet.Amount = Math.Min(9999, amount);
+            return CommandResult.Success;
+        }
+        if (arguments.Operation is CombatOperation.Drain or CombatOperation.PostAttack)
+        {
+            var attacker = arguments.Attacker; var target = arguments.Target;
+            if (attacker == null || target == null || (uint)attacker.Slot >= BattleState.SlotCount || (uint)target.Slot >= BattleState.SlotCount || !ReferenceEquals(battle[attacker.Slot], attacker) || !ReferenceEquals(battle[target.Slot], target) || !attacker.Filled || !target.Filled)
+                return new(false, "Invalid combat participant.");
+            int actorSlot = attacker.Slot, targetSlot = target.Slot;
+            var a = attacker.Character; var t = target.Character;
+            ref var packet = ref battle.Damage[targetSlot];
+            ref var self = ref battle.Damage[actorSlot];
+            uint seed = world.RandomSeed;
+            if (arguments.Operation == CombatOperation.Drain)
+            {
+                foreach (ref var result in battle.Damage.AsSpan()) { result.Type = -1; result.Amount = 0; }
+                seed = unchecked(seed * 1103515245u + 12345u); world.RandomSeed = seed;
+                int roll = (int)((seed >> 16) & 32767) % 100, mode = arguments.StatSelector;
+                int accuracy = arguments.AccuracyMode == 0 ? a.SpecialAccuracy : arguments.Accuracy;
+                if (roll > accuracy || mode is 2 or 3 && ((t.Status88 | t.Status8a) & 0x200) != 0) { packet.Type = 6; return CommandResult.Success; }
+                uint amount;
+                if (mode == 5) amount = unchecked((uint)(t.Hp - 1));
+                else
+                {
+                    var owner = mode is 0 or 2 ? a : t;
+                    amount = unchecked((uint)((mode is 2 or 3 ? owner.MaxEp : owner.MaxHp) * arguments.Power)) / 20;
+                }
+                amount &= 0xffff;
+                self.Type = mode is 2 or 3 ? 3 : 2; self.Amount = amount;
+                packet.Type = mode is 2 or 3 ? 1 : 0; packet.Amount = amount;
+                return CommandResult.Success;
+            }
+            if (packet.Type == 0)
+            {
+                uint amount = unchecked((uint)packet.Amount);
+                if (arguments.Party && amount == t.Hp)
+                {
+                    int tracker = (a.KillTracker + 1) & 0xffff;
+                    if (tracker <= 65000) a.KillTracker = tracker;
+                }
+                int status80 = t.Status80 & 0xefff;
+                if ((status80 & 0x2000) != 0)
+                {
+                    seed = unchecked(seed * 1103515245u + 12345u); world.RandomSeed = seed;
+                    if (((seed >> 16) & 32767) % 100 < 70) status80 &= 0xdfff;
+                }
+                t.Status80 = status80;
+                if ((t.Status32 & 0x80) != 0)
+                {
+                    seed = unchecked(seed * 1103515245u + 12345u); world.RandomSeed = seed;
+                    int threshold = t.CommandLoadout == 0 ? 80 : 60;
+                    amount = ((seed >> 16) & 32767) % 100 < threshold ? amount / 2 : unchecked(amount + amount / 2);
+                    packet.Amount = amount;
+                }
+                if ((t.Status32 & 0x20) != 0) { self.Type = 0; self.Amount = amount; }
+                if (arguments.Party && arguments.Distinct && (t.Status7c & 2) != 0)
+                {
+                    t.Status7c = t.Status7c & 0xfffd; t.CommandsEnabled = t.CommandsDefault;
+                }
+                if (t.CommandLoadout == 3 && t.Hp <= amount)
+                    for (int slot = 3; slot < BattleState.SlotCount; slot++) if (battle[slot].Filled) battle[slot].Character.Status80 &= 0xffdf;
+            }
+            int kind = packet.Type;
+            if ((t.Status36 & 0x8000) != 0)
+            {
+                if (kind == 2) packet.Type = 0;
+                else if (kind is 0 or 5) packet.Type = 2;
+            }
+            kind = packet.Type;
+            if ((t.Status86 & 0x80) != 0 && kind == 2) packet.Amount = unchecked((uint)(packet.Amount * 2));
+            if ((t.Status8a & 0x200) != 0 && kind == 1) packet.Amount = 0;
+            return CommandResult.Success;
+        }
+        if (arguments.Operation != CombatOperation.ApplyDamage) return new(false, "Unsupported combat operation.");
+        int resultMask = 0;
+        bool healBase = battle.HealBaseStats;
+        for (int slot = 0; slot < BattleState.SlotCount; slot++)
+        {
+            var participant = battle[slot]; if (!participant.Filled) continue;
+            var actor = participant.Character;
+            if ((actor.Status7c & 0x8000) != 0) { resultMask |= 1 << slot; continue; }
+            ref var packet = ref battle.Damage[slot];
+            int kind = packet.Type; long amount = packet.Amount;
+            bool mounted = participant.Mounted, hpChanged = false;
+            if (kind is 0 or 5 or 7 or 8)
+            {
+                long current = mounted ? unchecked((int)actor.Gear.Hp) : unchecked((short)actor.Hp);
+                long incoming = mounted ? unchecked((ushort)amount) : unchecked((short)amount);
+                long remaining = Math.Max(0, unchecked((int)(current - incoming)));
+                if (mounted) actor.Gear.Hp = unchecked((uint)remaining); else actor.Hp = unchecked((ushort)remaining);
+                if (remaining == 0)
+                {
+                    resultMask |= 1 << slot;
+                    actor.Status7c = (actor.Status7c | 0x8000) & 0xffff;
+                    if (mounted) actor.Gear.Status7c = (actor.Gear.Status7c | 0x8000) & 0xffff;
+                    if (slot > 2)
+                    {
+                        int row = participant.Row + 8 + (mounted ? 16 : 0);
+                        ref var formation = ref battle.Formations[row];
+                        formation.Count = (formation.Count - 1) & 0xff;
+                        formation.MemberMask = formation.MemberMask & ~(1 << (participant.Member & 31)) & 0xff;
+                    }
+                }
+                hpChanged = true;
+            }
+            else if (kind is 1 or 9)
+                actor.Ep = unchecked((ushort)Math.Max(0, unchecked((short)actor.Ep) - unchecked((short)amount)));
+            else if (kind == 2)
+            {
+                if (!mounted || healBase) actor.Hp = Math.Min(unchecked((ushort)(actor.Hp + amount)), actor.MaxHp);
+                else actor.Gear.Hp = Math.Min(unchecked((uint)(actor.Gear.Hp + amount)), actor.Gear.MaxHp);
+                hpChanged = true;
+            }
+            else if (kind == 3 && (!mounted || healBase))
+                actor.Ep = Math.Min(unchecked((ushort)(actor.Ep + amount)), actor.MaxEp);
+            else if (kind == 10) { actor.Gear.Fuel = unchecked((ushort)Math.Max(0, actor.Gear.Fuel - amount)); hpChanged = true; }
+            else if (kind == 11) { actor.Gear.Fuel = Math.Min(unchecked((ushort)(actor.Gear.Fuel + amount)), actor.Gear.MaxFuel); hpChanged = true; }
+            if (hpChanged) battle.HpChanged[slot] = true;
+        }
+        battle.DamageResultMask = resultMask;
+        return CommandResult.Success;
+    }
+}

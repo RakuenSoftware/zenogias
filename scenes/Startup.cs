@@ -25,6 +25,7 @@ public partial class Startup : Control
         if (!FileAccess.FileExists(disc1) || !FileAccess.FileExists(disc2)) { GetNode<Label>("Message").Text = "Choose both Xenogears disc images."; return; }
         GetNode<Button>("Installer/Install").Disabled = true; GetNode<Button>("Installer/Disc1/Choose").Disabled = true; GetNode<Button>("Installer/Disc2/Choose").Disabled = true; GetNode<Label>("Message").Text = "Installing disc content and preparing events. This may take a few minutes…";
         string script = ProjectSettings.GlobalizePath("res://import_assets.py"); if (!FileAccess.FileExists(script)) script = OS.GetExecutablePath().GetBaseDir().PathJoin("import_assets.py");
+        OS.SetEnvironment("GODOT_BIN", OS.GetExecutablePath());
         string destination = ProjectSettings.GlobalizePath(InstallRoot); _worker = Task.Run(() => Install(script, disc1, disc2, destination));
     }
     private (int Code, string Output) Install(string script, string disc1, string disc2, string destination)

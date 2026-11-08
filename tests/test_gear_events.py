@@ -21,6 +21,46 @@ class GearEventsTests(unittest.TestCase):
         compiler.poses,compiler.extra = [bytes(pose)],None
         return compiler
 
+    def test_zero_holds_for_callbacks_and_counted_loops_use_typed_counters(self):
+        compiler=self.compiler(bytes.fromhex('37 01 06 00 00 00 30 05 00 00 01 00 02 00 31 00 f8 ff 02 00'))
+        program=compiler.compile();flow=program['catalog'][-1]
+        self.assertEqual(flow['nodes']['pc.0004']['transitions'][0]['when'],{'not':{}})
+        self.assertEqual(program['callback_targets']['ground'],[6])
+        self.assertEqual(program['world']['gear_instances'][compiler.id]['loop_counters'],[0])
+        edge=flow['nodes']['pc.000e']['transitions'][0]
+        self.assertEqual(edge['when'],dict(path=['gear_instances',compiler.id,'loop_counters','0'],op='lt',value=4))
+        self.assertEqual(edge['to'],'pc.000a')
+        callback=program['catalog'][0]['enter_commands'][0]
+        self.assertEqual(callback['type'],'actor.motion_wait');self.assertEqual(callback['args']['sample_period'],2)
+
+    def test_explicit_root_translation_preserves_world_units_and_relative_mode(self):
+        for mode,relative in ((1,False),(0x61,True)):
+            compiler=self.compiler(bytes([0x62,mode])+struct.pack('<4h',0,64,128,-192)+bytes.fromhex('02 00'))
+            command=compiler.compile()['catalog'][-1]['nodes']['pc.0000']['transitions'][0]['commands'][0]
+            self.assertEqual(command,dict(type='actor.position',args=dict(actor='4',position=dict(x=1,y=-2,z=-3),relative=relative)))
+
+    def test_native_damage_result_branch_normalizes_the_retail_packet_kinds(self):
+        for kind,normalized in ((0,0),(1,0),(2,5),(3,5),(4,4),(5,5),(6,4),(7,4)):
+            for selector in (0,4,5):
+                compiler=self.compiler(bytes([0x3e,selector,6,0,2,0,2,0]));compiler.context={'damage_type':kind}
+                program=compiler.compile();edge=program['catalog'][-1]['nodes']['pc.0000']['transitions'][0]
+                self.assertEqual(edge['to'],'pc.0006' if normalized==selector else 'pc.0004')
+        compiler=self.compiler(bytes.fromhex('3f 00 02 00'));compiler.context={'damage_type':0}
+        edge=compiler.compile()['catalog'][-1]['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['effects'],[dict(op='add',path=['battle','display','requested'],value=1)])
+
+    def test_native_defeat_branch_uses_the_current_actions_actual_mask(self):
+        compiler=self.compiler(bytes.fromhex('3b 00 06 00 02 00 02 00'));compiler.context={'damage_type':0}
+        edges=compiler.compile()['catalog'][-1]['nodes']['pc.0000']['transitions']
+        self.assertEqual(edges[0]['when'],dict(path=['battle','action_defeated_mask'],op='mask',value=16))
+        self.assertEqual(edges[0]['to'],'pc.0006');self.assertEqual(edges[1]['to'],'pc.0004')
+
+    def test_terrain_altitude_mode_uses_the_native_actor_grounding_owner(self):
+        program=self.compiler(bytes.fromhex('48 00 02 00')).compile()
+        self.assertEqual(program['catalog'][-1]['nodes']['pc.0000']['transitions'][0]['commands'],[dict(type='rig.terrain_follow',args=dict(actor='4',enabled=True))])
+        free=self.compiler(bytes.fromhex('48 01 02 00')).compile()['catalog'][-1]['nodes']['pc.0000']['transitions'][0]['commands']
+        self.assertEqual(free,[dict(type='rig.terrain_follow',args=dict(actor='4',enabled=False))])
+
     def test_target_tracking_is_an_angular_rate_not_a_fixed_duration(self):
         compiler=self.compiler(bytes.fromhex('39 10 40 20 02 00'))
         compiler.rig.ANIMATION_RATE=30
@@ -36,7 +76,7 @@ class GearEventsTests(unittest.TestCase):
     def test_pose_blend_and_wait_use_the_native_animation_barrier(self):
         program = self.compiler(bytes.fromhex('13 00 00 00 00 04 21 00 02 00')).compile()
         nodes = program['catalog'][0]['nodes']
-        self.assertEqual(nodes['pc.0000']['transitions'][0]['commands'],[dict(type='rig.animation',args=dict(actor='4',clips=['frame_0'],loop=True,blend_ticks=8))])
+        self.assertEqual(nodes['pc.0000']['transitions'][0]['commands'],[dict(type='rig.animation',args=dict(actor='4',clips=['frame_0'],loop=True,blend_ticks=8,pose_transition=True,rotation_order='xyz'))])
         self.assertEqual(nodes['pc.0006']['transitions'][0]['commands'],[dict(type='rig.wait',args=dict(actor='4'),args_from=dict(mode=['rig_resources','4','wait_mode']),**{'await':True})])
         self.assertEqual(nodes['pc.0006.waiting']['transitions'][0]['action'],'event.complete')
 
@@ -69,6 +109,26 @@ class GearEventsTests(unittest.TestCase):
         self.assertEqual(nodes['pc.0000']['transitions'][0]['commands'][0]['args']['velocity'],[3.75,3.75,7.5])
         self.assertEqual(nodes['pc.0008']['transitions'][0]['commands'][0]['args']['acceleration'],[0,0,-1.7578125])
         self.assertEqual(nodes['pc.0010']['transitions'][0]['commands'][0]['args']['ticks'],8)
+
+    def test_world_ribbon_active_and_stop_records_have_different_source_lengths(self):
+        active=struct.pack('<h6B6B6h2B',0,4,2,1,1,1,8,64,32,223,0,0,0,-64,128,192,64,-128,-192,1,0)
+        stopped=struct.pack('<h4B',3,4,2,0,0)
+        records,end=GearEventCompiler.timed_events(active+stopped,0,2)
+        self.assertEqual(end,34)
+        self.assertEqual(records[0]['start'],[-64,128,192])
+        self.assertEqual(records[0]['initial_color'],[64,32,223])
+        self.assertFalse(records[1]['enabled'])
+        rig=SimpleNamespace(data1=[b'',b'',bytes(8)],ANIMATION_RATE=30)
+        program=GearEventCompiler.timeline_program(rig,records,10,'4',sound_variant=0,identifier='ribbon.test')
+        start=program['catalog'][0]['nodes']['record.0']['transitions'][0]['commands'][0]
+        stop=program['catalog'][0]['nodes']['record.1.emit']['transitions'][0]['commands'][0]
+        self.assertEqual(start['type'],'rig.ribbon')
+        self.assertEqual(start['args']['start'],[-1,-2,3])
+        self.assertEqual(start['args']['end'],[1,2,-3])
+        self.assertEqual((start['args']['slot'],start['args']['anchor'],start['args']['period'],start['args']['fade_period'],start['args']['color_fraction_bits']),(2,'Bone0',1,2,6))
+        self.assertEqual(stop,dict(type='rig.ribbon',args=dict(actor='4',slot=2,enabled=False)))
+        for cut in (active[:5],active[:-1]):
+            with self.assertRaises(ValueError):GearEventCompiler.timed_events(cut,0,1)
 
     def test_timed_records_preserve_same_frame_order_and_exact_boundaries(self):
         data=bytes.fromhex('0000 0700 1e01 0000 0501 0c02 0202 0b00 0800 000c 0c08 0901')
@@ -155,7 +215,7 @@ class GearEventsTests(unittest.TestCase):
         masked=bytearray(data)
         masked[40]=12
         rig.data2=[[[bytes(masked)]],b'']
-        branches=GearEventCompiler.pose_program(rig,0,0,loop=True,sound_variant=0)['catalog'][0]['nodes']['record.1.emit']['transitions'][1:]
+        branches=GearEventCompiler.pose_program(rig,0,0,loop=True,sound_variant=0)['catalog'][0]['nodes']['record.1.emit']['transitions']
         self.assertEqual(branches[0]['when'],{'all':[dict(path=['pose','hit_type'],op='lt',value=6),{'not':dict(path=['pose','hit_type'],op='in',value=[2,3,4])}]})
         self.assertEqual(branches[1]['when'],{'not':branches[0]['when']})
 
@@ -197,6 +257,10 @@ class GearEventsTests(unittest.TestCase):
         observer,main=program['catalog']
         self.assertEqual(observer['enter_commands'][0]['args_from']['ticks'],['rig_resources','4','callbacks','timer','ticks'])
         self.assertTrue(observer['enter_commands'][0]['await'])
-        callback=next(edge for edge in main['nodes']['pc.0006.waiting']['transitions'] if edge.get('cancel_wait'))
+        callback=main['interrupts'][0]
         self.assertEqual(callback['to'],'pc.000a')
-        self.assertEqual(callback['commands'][0]['type'],'presentation.cancel_wait')
+        self.assertEqual(callback['effects'],[dict(op='copy',path=['rig_resources','4','callbacks','timer','consumed'],value_path=['rig_resources','4','callbacks','timer','ready'])])
+        self.assertEqual(observer['end_when'][0]['reason'],'cancelled')
+        self.assertNotIn('cancelled',program['world']['callback_instances'][observer['id']])
+        self.assertNotIn('cancelled_wait',program['world']['rig_resources']['4'])
+        self.assertTrue(all(not edge.get('cancel_wait') for node in main['nodes'].values() for edge in node['transitions']))
