@@ -29,6 +29,7 @@
     <Compile Include="../../runtime/InventoryState.cs" />
     <Compile Include="../../runtime/ShopState.cs" />
     <Compile Include="../../runtime/combat/BattleState.cs" />
+    <Compile Include="../../runtime/combat/BattleDrawings.cs" />
     <Compile Include="../../runtime/combat/BattleControls.cs" />
     <Compile Include="../../runtime/combat/BattleItems.cs" />
     <Compile Include="../../runtime/combat/BattleDamageDisplays.cs" />
@@ -48,6 +49,7 @@
     <Compile Include="EntryContracts.cs" />
     <Compile Include="EnemyDecisionContracts.cs" />
     <Compile Include="EncounterContracts.cs" />
+    <Compile Include="MixedEncounterContracts.cs" />
     <Compile Include="EscapeContracts.cs" />
     <Compile Include="MenuContracts.cs" />
     <Compile Include="TargetMarkerContracts.cs" />

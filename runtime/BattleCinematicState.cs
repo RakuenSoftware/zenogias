@@ -7,6 +7,8 @@ namespace Xeno;
 /// <summary>Source cutscene scheduling and Gear animation ownership. Party statistics remain on XenoWorld.Roster.</summary>
 public sealed class BattleCinematicState
 {
+    public readonly short[] Variables=new short[512];
+    public FieldDestination? ReturnDestination;
     public CinematicActorState[] Actors = [];
     public long Tick, Phase = -1, Quotient, GearTicket;
     public long[] ActorSteps = [], ChoreographyRequests = [];

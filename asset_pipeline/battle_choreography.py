@@ -112,6 +112,6 @@ class BattleChoreographyCompiler:
         return dict(schema=1,catalog=catalog,actions=actions,world=dict(choreography=dict(requests={str(clip):0 for clip in range(count)},instances=instances)),configuration=dict(journal_lifecycle=False),source=dict(bundle_sha256=hashlib.sha256(self.data).hexdigest(),clips=count))
 
     @classmethod
-    def from_disc(cls,disc):
-        data = unpack(RigAssetImporter.parts(disc.file(disc.dirs[32]+1))[0])
+    def from_disc(cls,disc,bundle=0):
+        data = unpack(RigAssetImporter.parts(disc.file(disc.dirs[32]+1))[bundle])
         return cls(data).compile()

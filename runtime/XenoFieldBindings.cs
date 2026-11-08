@@ -111,6 +111,7 @@ public partial class XenoFieldBindings<TPresentation> : FlowStateSchema<XenoWorl
     public XenoWorld CreateCampaign(JsonElement program)
     {
         var source = program.GetProperty("world"); var world = new XenoWorld();
+        if(source.TryGetProperty("party_frame_mask",out var frameMask))world.PartyFrameMask=frameMask.GetUInt32();
         foreach (var character in source.GetProperty("character_stats").EnumerateObject())
         {
             int id = int.Parse(character.Name, NumberStyles.None, CultureInfo.InvariantCulture);

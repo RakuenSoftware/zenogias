@@ -95,6 +95,8 @@ class FieldAssetImporter:
             for asset,args in sorted(movies.items()):
                 assets[asset]=disc.install_movie(destination/(asset.replace('/','-')+'.ogv'),args['file_number'],
                     first_frame=args.get('first_frame',1),final_frame=args.get('frames') or None,sector_offset=args.get('sector_offset',0))
+            assets.update(BattleAssetImporter(disc,2,2).install(destination,audio_cache=audio_cache))
+            assets.update(BattleAssetImporter(disc,2,3).install(destination,audio_cache=audio_cache))
             mountain_battles=BattleAssetImporter(disc,15,0)
             assets.update(mountain_battles.install(destination,audio_cache=audio_cache,encounters=tuple(index for index,weight in enumerate(mountain_battles.encounter_weights) if weight)))
             cinematic=json.loads((destination/assets['battle.2.1.cinematic']['file']).read_text())

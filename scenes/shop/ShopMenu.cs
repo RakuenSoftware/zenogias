@@ -51,7 +51,7 @@ public partial class ShopMenu : Node
     public Error Press(int button)
     {
         if (_owner?.ScriptState is not { Shop:{ } state } fieldState || (uint)button>5) return Error.InvalidParameter;
-        state.Press(button,fieldState.PartyFrameMask);
+        state.Press(button,state.Campaign!.PartyFrameMask);
         if (state.Page==ShopPage.Closed) { Close();return Error.Ok; }
         var result=Show(_owner.Field,state,_sourceTick);_renderedCursorFrame=(_sourceTick+1)/6%5;return result;
     }

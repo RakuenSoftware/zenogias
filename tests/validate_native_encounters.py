@@ -72,6 +72,19 @@ def main():
         gear=BattleAssetImporter(disc,2,2).native_combat((0,),mounted_party=(0,))
         campaign=disc.initial_campaign_state()
         fixture_data=dict(encounters=packages,targets=targets,gear_targets=gear_targets,gear_wins=wins,gear_encounters=[dict(encounter=gear,character=campaign['character_stats']['0'],gear=campaign['assigned_gears']['0'])])
+        from copy import deepcopy
+        mixed=BattleAssetImporter(disc,2,2).native_combat((0,2),mounted_party=(0,))
+        normal=packages[0]
+        for key in ('positions','routes','accessible'):mixed[key]=deepcopy(normal[key])
+        foot=deepcopy(next(enemy for enemy in normal['enemies'] if enemy['slot']==3))
+        mounted=deepcopy(next(enemy for enemy in gear['enemies'] if enemy['slot']==4))
+        mixed['gear_positions'][7][1]=deepcopy(gear['gear_positions'][mounted['row']][1])
+        mounted['row']=7;mounted['hidden']=False
+        mixed['enemies']=[foot,mounted]
+        mixed['decisions']=[deepcopy(flow) for source in (normal,gear) for flow in source['decisions'] if flow['source']['slot']==(3 if source is normal else 4)]
+        mixed['enemy_attacks']=[next((source['enemy_attacks'][index] for source in (normal,gear) if index<len(source['enemy_attacks']) and source['enemy_attacks'][index] is not None),None) for index in range(max(len(normal['enemy_attacks']),len(gear['enemy_attacks'])))]
+        fixture_data.update(mixed_encounter=mixed,mixed_characters={character:campaign['character_stats'][character] for character in ('0','2')})
+
     if len(packages) != 8:
         raise AssertionError('The verified US mountain table must have eight active formations.')
     if args.export:

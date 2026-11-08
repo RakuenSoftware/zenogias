@@ -25,9 +25,9 @@ class GearEventCompiler:
         for _ in range(count):
             if offset<0 or offset+3>len(data):raise ValueError('Truncated timed Gear event.')
             frame,kind = struct.unpack_from('<hB',data,offset)
-            length = {1:20,4:28,5:8,7:6,8:10}.get(kind)
+            length = {1:20,2:18,4:28,5:8,6:4,7:6,8:10}.get(kind)
             if length is None:raise ValueError(f'Untranslated timed Gear event type {kind}.')
-            if kind==4:
+            if kind in (2,4):
                 if offset+6>len(data):raise ValueError('Truncated timed Gear ribbon event.')
                 if not data[offset+4]:length=6
             if offset+length>len(data):raise ValueError('Truncated timed Gear event.')
@@ -35,7 +35,11 @@ class GearEventCompiler:
             previous = frame
             raw = data[offset:offset+length]
             event = dict(frame=frame,type=kind,source=dict(offset=offset,bytes=raw.hex()))
-            if kind==4:
+            if kind==2:
+                event.update(slot=raw[3],enabled=bool(raw[4]))
+                if event['enabled']:event.update(detached=bool(raw[5]),bone=raw[6],color=list(raw[7:10]),offset=list(struct.unpack_from('<3h',raw,10)),radius=struct.unpack_from('<H',raw,16)[0])
+            elif kind==6:pass # Retail 800aeaa4 publishes hit displays, then advances four bytes.
+            elif kind==4:
                 event.update(slot=raw[3],enabled=bool(raw[4]))
                 if event['enabled']:event.update(bone=raw[5],interval=raw[6],lifetime=raw[7],initial_color=list(raw[8:11]),end_color=list(raw[11:14]),start=list(struct.unpack_from('<3h',raw,14)),end=list(struct.unpack_from('<3h',raw,20)),semitransparent=bool(raw[26]))
             elif kind==7:event.update(bone=raw[4],visible=bool(raw[5]&1))
@@ -110,7 +114,18 @@ class GearEventCompiler:
             frame=record['frame']
             commands=[]
             branches=None
-            if record['type']==7:
+            if record['type']==2:
+                if record['slot']>1:raise ValueError('Invalid original Gear light slot.')
+                light=str(99000+record['slot'])
+                if record['enabled']:
+                    if record['detached']:raise ValueError('Untranslated detached Gear light.')
+                    commands.append(dict(type='actor.attach',args=dict(actor=light,target=actor,node='Bone'+str(record['bone']-1) if record['bone'] else 'Gear',offset=[record['offset'][0]/64,-record['offset'][1]/64,record['offset'][2]/64],follow=True)))
+                commands.append(dict(type='light.point',args=dict(actor=light,enabled=record['enabled'],color=[v/255 for v in record.get('color',[0,0,0])],radius=record.get('radius',0)/64)))
+            elif record['type']==6:
+                if context is None or 'damage_type' not in context:raise ValueError('Unresolved timed Gear hit display.')
+                nodes[key]=dict(transitions=[dict(automatic=True,effects=[dict(op='add',path=['battle','display','requested'],value=1)],to=following)])
+                continue
+            elif record['type']==7:
                 bone=record['bone']
                 if bone*4>len(links):raise ValueError('Timed Gear visibility references an absent bone.')
                 if bone and struct.unpack_from('<h',links,(bone-1)*4)[0]>=0:
@@ -409,24 +424,24 @@ class GearEventCompiler:
                 after=f'pc.{pc:04x}.facing'
                 nodes[after]=dict(transitions=[dict(automatic=True,when=dict(path=resource+['facing'],value=True),to=f'pc.{pc+offset:04x}'),dict(automatic=True,to=f'pc.{pc+length:04x}')])
                 pending.append((pc+offset,self.bank,False))
-            elif op in (0x4b,0x4d):
+            elif op in (0x4b,0x4c,0x4d):
                 length=8
                 if pc+length>len(self.code):raise ValueError('Truncated Gear translation vector.')
                 if arg:raise ValueError('Untranslated Gear translation vector options.')
                 vector=struct.unpack_from('<3h',self.code,pc+2)
                 rate=2*getattr(self.rig,'ANIMATION_RATE',30)
-                factor=self.rig.scale/64*(rate if op==0x4b else rate*rate)
+                factor=self.rig.scale/64*(rate if op in (0x4b,0x4c) else rate*rate)
                 # Retail yaw faces negative Z; the native rig root includes
                 # its 180-degree basis conversion, so local motion needs the
                 # same basis while actor headings face their native target.
                 value=[vector[0]*factor,-vector[1]*factor,vector[2]*factor]
-                commands.append(dict(type='actor.motion',args=dict(actor=self.actor,local=True,heading_offset=getattr(self.rig,"model_yaw",math.pi),**{'velocity' if op==0x4b else 'acceleration':value})))
+                commands.append(dict(type='actor.motion',args=dict(actor=self.actor,local=True,heading_offset=getattr(self.rig,"model_yaw",math.pi),**{'velocity' if op==0x4b else 'velocity_delta' if op==0x4c else 'acceleration':value})))
             elif op==0x14:
                 length=4
                 packed=struct.unpack_from('<H',self.code,pc+2)[0]
                 destination=self.actor if arg==0xfd else self.target if arg==0xff else origin if arg==0xfe else str(arg)
                 if destination is None or packed&255 not in (0xfd,0xff):raise ValueError('Unresolved Gear invocation source.')
-                commands.append(dict(type='compiler.gear_request',args=dict(actor=destination,origin=origin,target=self.target,action=packed>>8,tail=arg==0xfd)))
+                commands.append(dict(type='compiler.gear_request',args=dict(actor=destination,origin=origin,target=self.target,action=packed>>8,tail=arg==0xfd,**(dict(bank=self.bank) if destination==self.actor and packed>>8>=80 and self.bank is not None else {}))))
                 terminal=arg==0xfd
             elif op in (0x2e,0x36,0x37):
                 kind={0x2e:'distance',0x36:'timer',0x37:'ground'}[op]
@@ -464,6 +479,14 @@ class GearEventCompiler:
                     condition=dict(path=['battle','action_defeated_mask'],op='mask',value=1<<int(self.actor))
                     branches=[(pc+offset,condition,False),(pc+length,{'not':condition},False)]
                 else:raise ValueError('Unresolved Gear defeated-participant branch.')
+            elif op==0x3c:
+                length=4
+                sound,ticks=struct.unpack_from('<2B',self.code,pc+2)
+                if arg!=1:raise ValueError('Untranslated Gear sound fade bank.')
+                model={'battle-weltall':0,'battle-enemy0':1,'battle-enemy2':2,'battle-enemy1':3}.get(self.rig.resource)
+                if model is None:raise ValueError('Unverified Gear sound fade owner.')
+                asset=f'gear.base.{self.rig.resource}.{sound}';audio_requests.add(('gear_base_sound',model*256+sound,'sound/'+asset))
+                commands.append(dict(type='sound.volume',args=dict(asset=asset,volume=0,ticks=ticks)))
             elif op==0x3d:
                 commands.append(dict(type='compiler.gear_flush_if',args=dict(actor=self.actor,action=arg)))
             elif op==0x3f:
@@ -565,7 +588,10 @@ class GearEventCompiler:
                 if pc+length>len(self.code):raise ValueError('Truncated Gear target wait.')
                 if arg!=0xff or self.target is None:raise ValueError('Unresolved Gear target wait selector.')
                 value=struct.unpack_from('<H',self.code,pc+2)[0]
-                guard=dict(path=['rig_resources',self.target,'busy'],op='ne',value=bool(value&1))
+                # A sprite recipient owns no mecha busy flag (retail null root).
+                if geometry.get(self.target,{}).get('rig',True):
+                    guard=dict(path=['rig_resources',self.target,'busy'],op='ne',value=bool(value&1))
+                elif not value&1:raise ValueError('A sprite cannot satisfy a Gear-busy wait.')
             elif op==0x6d:
                 effects.append(dict(op='set',path=['rig_resources',self.actor,'busy'],value=bool(arg&1)))
             else:raise ValueError(f'Gear action {self.action}: unsupported opcode {op:02x} at {pc:#06x}')

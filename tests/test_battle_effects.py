@@ -8,6 +8,27 @@ from asset_pipeline.battle_cinematic import BattleCinematicCompiler
 
 
 class BattleEffectsTests(unittest.TestCase):
+    def test_serial_pool_keeps_sprite_and_model_bodies_distinct(self):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        compiler.sources[None]=struct.pack('<2H',0,6)+struct.pack('<2H',0x4700,2)+b'\x8e'
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        inherited=dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0)
+        sprite=compiler.controller('sprite',None,0,None,inherited,dict(context=dict(origin='0')))
+        model=compiler.controller('model',None,4,None,inherited,dict(context=dict(origin='0')))
+        again=compiler.controller('sprite-again',None,0,None,inherited,dict(context=dict(origin='0')))
+        self.assertNotEqual(sprite['actor'],model['actor'])
+        self.assertEqual(sprite['actor'],again['actor'])
+        self.assertEqual([actor['sprite'] for actor in compiler.actors],[True,False])
+
+    def test_mixed_reaction_selects_result_before_target_drawing(self):
+        compiler=BattleCinematicCompiler.__new__(BattleCinematicCompiler)
+        compiler.context=dict(actors={'1':dict(rig=None,reaction_animations={1:1,8:8,9:9,10:12})})
+        for damage,expected in ((0,12),(1,12),(2,None),(3,None),(4,9),(5,8)):
+            command=dict(type='compiler.gear_reaction',args=dict(record=dict(animated=False,reactions=[10,11,8,9,1]),context=dict(target='1',origin='0',damage_type=damage)))
+            edge=dict(automatic=True,commands=[command],end='complete');flow=dict(id='reaction',nodes=dict(start=dict(transitions=[edge])))
+            compiler.link_flow(flow)
+            self.assertEqual(edge['commands'],[] if expected is None else [dict(type='actor.animation',args=dict(actor='1',animation=expected))])
+
     def test_model_controller_keeps_signed_scale_and_indexed_rotation_without_sprite_drawings(self):
         compiler=BattleEffectCompiler(None)
         compiler.sources[None]=struct.pack('<2H',0x4700,2)+bytes.fromhex('b8 01 e5 00 0a c8 ae 00 b5 00 e7 feff 30 8e')

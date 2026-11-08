@@ -300,11 +300,23 @@ public partial class ValidateMountain : Node
             }
             if(burningStory)
             {
+                GD.Print($"XENO_BURNING_PARTY count={loop.Campaign!.Roster.Active.Count}");
+                foreach(var member in loop.Campaign.Roster.Active)GD.Print($"XENO_BURNING_MEMBER id={member.Id} mounted={member.Mounted} gear={member.Gear.Id}");
+                bool savedBattleWorld=false;
                 bool finished=false;ulong started=Time.GetTicksMsec();
                 for(int tick=0;tick<18000;tick++)
                 {
                     if(loop.Failure!="")throw new InvalidOperationException(loop.Failure);
+                    if(loop.FieldId<0)throw new InvalidOperationException("The burning-Lahan battle returned to title after defeat.");
                     if(Time.GetTicksMsec()-started>180000)throw new InvalidOperationException("The burning-Lahan story exceeded its real-time movie/scene budget.");
+                    if(!savedBattleWorld && loop.NativeBattle!=null && loop.Campaign?.Battle==null)
+                    {
+                        foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--battle-world-out="))
+                        {
+                            using var output=System.IO.File.Create(argument[19..]);using var writer=new System.Text.Json.Utf8JsonWriter(output);loop.Campaign!.WriteSave(writer);
+                        }
+                        savedBattleWorld=true;
+                    }
                     if(loop.Paused)
                     {
                         // Original FMVs decode on their own real-time clock.
@@ -314,6 +326,14 @@ public partial class ValidateMountain : Node
                     if(IsInstanceValid(loop.FieldView))
                     {
                         var current=loop.FieldView!.Field;current.SetPhysicsProcess(false);current.AdvanceDialogue();
+                        if(loop.NativeBattle!=null && loop.FieldView.Encounter is { } encounter)
+                        {
+                            int buttons=0;
+                            if((tick&1)==0 && encounter.PlayerCanAct)buttons=0x20;
+                            else if(encounter.State.Phase==Xeno.Combat.BattlePhase.Victory && tick%10==0)buttons=0x20;
+                            loop.FieldView.SetSourceInput(buttons);
+                            if(tick%300==0)GD.Print($"XENO_BURNING_BATTLE_PROGRESS formation={loop.NativeBattle.Value.Formation} phase={encounter.State.Phase} turn={encounter.State.Cycle.Slot} fuel={loop.Campaign!.Roster.Get(0).Gear.Fuel} gear_hp={loop.Campaign.Roster.Get(0).Gear.Hp}");
+                        }
                     }
                     loop._PhysicsProcess(1d/loop.SceneTickHz);
                     if(tick%8==0 || loop.Paused)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);

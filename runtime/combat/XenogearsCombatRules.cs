@@ -281,6 +281,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     BattleParticipant? target = null;
                     foreach (var candidate in arguments.Targets) if (action.TargetMask == 0 || (action.TargetMask & (1 << candidate.Slot)) != 0) { target = candidate; break; }
                     if (target == null) return new(false, "Unsupported combat approach target.");
+                    participant.CurrentTarget=target.Slot;
+                    if(participant.Mounted || target.Mounted) { action.Target=target.Slot;action.Home=participant.Home;continue; }
                     int row = participant.Row, targetRow = target.Row;
                     action.Target = target.Slot; action.StartHome = participant.Home; action.Route = battle.Routes[row][targetRow];
                     if (row != targetRow && action.Delay != 1 && !(participant.Slot < 3 && action.Kind == BattleActionKind.Approach))
@@ -310,6 +312,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 if ((action.TargetMask & (65535 ^ supportedMask)) != 0) return new(false, "Unsupported combat packet target.");
                 if ((uint)action.DamageRecord >= profile.Records.Length || profile.Records[action.DamageRecord] is not { } recipients) return new(false, "Unsupported combat packet record.");
                 for (int targetSlot=0;targetSlot<11;targetSlot++) if ((action.TargetMask&(1<<targetSlot))!=0) { action.Target=targetSlot;break; }
+                if(action.TargetMask!=0)participant.CurrentTarget=action.Target;
                 aggregate.Clear(); for (int i = 0; i < aggregate.Length; i++) aggregate[i].Type = -1;
                 foreach (var target in arguments.Targets)
                 {
@@ -437,7 +440,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         if (arguments.Operation==CombatOperation.AttemptEscape)
         {
             var actor=arguments.Attacker;var cycle=battle.Cycle;
-            if (actor==null || actor.Slot is <0 or >2 || !ReferenceEquals(battle[actor.Slot],actor) || cycle.Slot!=actor.Slot || battle.Phase!=BattlePhase.Player || cycle.Stage!=TurnStage.Active || cycle.Requested==cycle.Completed || battle.Queue.Requested!=battle.Queue.Completed || battle.FormationCommitted || !actor.Filled || actor.Mounted || actor.Hp<=0 || (actor.Character.Status7c&0x8000)!=0 || (actor.Character.CommandsEnabled&0x80)!=0) return new(false,"The current player cannot attempt escape.");
+            if (actor==null || actor.Slot is <0 or >2 || !ReferenceEquals(battle[actor.Slot],actor) || cycle.Slot!=actor.Slot || battle.Phase!=BattlePhase.Player || cycle.Stage!=TurnStage.Active || cycle.Requested==cycle.Completed || battle.Queue.Requested!=battle.Queue.Completed || battle.FormationCommitted || !actor.Filled || actor.Hp<=0 || (actor.Status7c&0x8000)!=0 || (actor.Character.CommandsEnabled&0x80)!=0) return new(false,"The current player cannot attempt escape.");
             uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;
             battle.EscapeRoll=(int)((seed>>16)&32767)%100;battle.EscapeSucceeded=battle.EscapeRoll<50;battle.Timing.Enabled=false;
             if (battle.EscapeSucceeded) { battle.Phase=cycle.Result=BattlePhase.Escaped;cycle.Stage=TurnStage.Finished;battle.Rewards.ResultCode=0x40; }
@@ -535,7 +538,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 if (!ReferenceEquals(battle[target.Slot], target)) return new(false, "Target belongs to another encounter.");
                 int targetRow = target.Row; bool matchesRow = targetRow == row;
                 if (matchesRow != (pass == 0) || !target.Filled || target.Hidden || target.Hp <= 0 || ((target.Mounted?target.Character.Gear.Status7c:target.Character.Status7c) & 0xc001) != 0) continue;
-                if (!target.Mounted && (row < 0 || row > 3 || targetRow < 0 || targetRow > 3 || !battle.AccessibleRows[row, targetRow])) continue;
+                if (!participant.Mounted && !target.Mounted && (row < 0 || row > 3 || targetRow < 0 || targetRow > 3 || !battle.AccessibleRows[row, targetRow])) continue;
                 if (count == order.Length) return new(false, "Target priority exceeds the retail slot capacity.");
                 order[count] = target.Slot; hp[count] = unchecked((int)target.Hp); same[count++] = matchesRow;
             }

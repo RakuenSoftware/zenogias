@@ -40,8 +40,9 @@ public partial class TitleLoop
         {
             if (state.Cinematic.ReturnToTitle) { _startupAction="title.return"; ReturnToTitle(); return; }
             if (NativeBattle is not { } battle) throw new InvalidOperationException("A native battle return has no owning field invocation.");
-            if (battle.Resume) { Paused=true; _=ResumeCampaignField(); return; }
-            var destination=battle.Return??throw new InvalidOperationException("The battle has no terminal destination.");
+            var explicitDestination=state.Cinematic.ReturnDestination;
+            if (!explicitDestination.HasValue && battle.Resume) { Paused=true; _=ResumeCampaignField(); return; }
+            var destination=explicitDestination??battle.Return??throw new InvalidOperationException("The battle has no terminal destination.");
             ChangeField(destination.WorldMap.HasValue?destination.Field&0x3fff:destination.Field,destination.Entry,destination.WorldMap); return;
         }
         if (state.BattleHandoff.Active is { } request)

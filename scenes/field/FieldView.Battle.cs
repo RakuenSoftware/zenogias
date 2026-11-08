@@ -14,7 +14,8 @@ public partial class FieldView
     public bool BattleReturnToTitle { get; private set; }
     private BattleInterface? _battleInterface,_resultInterface;
     private XenoPresentation? _battleCameraCommand;
-    private int[,,,]? _battleClips;
+    private BattleDrawings? _battleDrawings;
+    private int _playingClip=-1;
     private readonly string?[] _battleMarkerActors=new string?[11];
     private readonly SpriteStyle _battleHighlight=new();
     private readonly string[] _damageKeys=["battle.damage.0","battle.damage.1","battle.damage.2","battle.damage.3","battle.damage.4","battle.damage.5","battle.damage.6","battle.damage.7","battle.damage.8","battle.damage.9","battle.damage.10"];
@@ -31,18 +32,7 @@ public partial class FieldView
         Encounter=new(campaign,combat,new(new XenogearsCombatRules()));
         try
         {
-            _battleClips=new int[3,11,33,7];
-            for (int kind=0;kind<3;kind++) for (int actor=0;actor<11;actor++) for (int animation=0;animation<33;animation++) for (int damage=0;damage<7;damage++) _battleClips[kind,actor,animation,damage]=-1;
-            foreach (var clip in program.GetProperty("battle_clips").EnumerateArray())
-            {
-                int actor=clip.GetProperty("actor").GetInt32(),character=clip.GetProperty("character").GetInt32();
-                if ((uint)actor>=11) throw new ArgumentException("Invalid original drawing owner.");
-                if (!Encounter.State[actor].Filled || character>=0 && Encounter.State[actor].Character.Id!=character) continue;
-                int kind=clip.GetProperty("kind").GetString() switch { "attack"=>0,"movement"=>1,"death"=>2,_=>throw new ArgumentException("Unknown drawing purpose.") };
-                int animation=clip.GetProperty("animation").GetInt32(),damage=clip.GetProperty("damage").GetInt32(),starter=clip.GetProperty("starter").GetInt32();
-                if ((uint)animation>=33 || (uint)damage>=7 || (uint)starter>=program.GetProperty("catalog").GetArrayLength() || _battleClips[kind,actor,animation,damage]>=0) throw new ArgumentException("Invalid or duplicate original drawing selector.");
-                _battleClips[kind,actor,animation,damage]=starter;
-            }
+            _battleDrawings=new(program,Encounter.State);
             for (int slot=0;slot<11;slot++)
             {
                 var participant=Encounter.State[slot];if (!participant.Filled) continue;
@@ -62,11 +52,11 @@ public partial class FieldView
             // presentation bindings. Source addresses are remapped once.
             int count=program.GetProperty("catalog").GetArrayLength();
             var selected=new bool[count];var pending=new int[count];int read=0,write=0;
-            foreach(int starter in _battleClips) if(starter>=0 && !selected[starter]) {selected[starter]=true;pending[write++]=starter;}
+            foreach(int starter in _battleDrawings.Controllers)if(!selected[starter]) {selected[starter]=true;pending[write++]=starter;}
+            foreach(var drawing in _battleDrawings.Entries) {int starter=drawing.Program; if(starter>=0 && !selected[starter]) {selected[starter]=true;pending[write++]=starter;} }
             foreach(var reaction in program.GetProperty("battle_reactions").EnumerateArray())
             {
-                int actor=reaction.GetProperty("actor").GetInt32(),character=reaction.GetProperty("character").GetInt32();
-                if((uint)actor>=11 || !Encounter.State[actor].Filled || character>=0 && Encounter.State[actor].Character.Id!=character)continue;
+                if(!BattleDrawings.MatchesProfile(reaction,Encounter.State))continue;
                 int starter=reaction.GetProperty("program").GetInt32();
                 if((uint)starter>=count)throw new ArgumentException("Invalid original reaction program.");
                 if(!selected[starter]) {selected[starter]=true;pending[write++]=starter;}
@@ -80,8 +70,7 @@ public partial class FieldView
             }
             var slots=new int[write];var addresses=new int[count];Array.Fill(addresses,-1);int bound=0;
             for(int source=0;source<count;source++)if(selected[source]) {slots[bound]=source;addresses[source]=bound++;}
-            for(int kind=0;kind<3;kind++)for(int actor=0;actor<11;actor++)for(int animation=0;animation<33;animation++)for(int damage=0;damage<7;damage++)
-                if(_battleClips[kind,actor,animation,damage]>=0)_battleClips[kind,actor,animation,damage]=addresses[_battleClips[kind,actor,animation,damage]];
+            _battleDrawings.Remap(addresses);
             LoadTypedEvents(program,campaign,programSlots:slots);
             // The item selector is enabled after its native audiovisual programs are installed.
             Encounter.State.Controls.ItemsEnabled=false;
@@ -122,7 +111,7 @@ public partial class FieldView
                 {
                     var prepared=encounter.PrepareResults();if (!prepared.Succeeded) throw new InvalidOperationException(prepared.Error);
                     state.Rewards.BeginExperienceDisplay(state);
-                    for (int slot=0;slot<encounter.World.Roster.Active.Count;slot++)
+                    for (int slot=0;slot<state.Cycle.Party.Length;slot++)
                     {
                         var actor=state[slot].Character;
                         if (_resultInterface!.DrawSummary(_summaryKeys[slot],slot,actor,unchecked(actor.PhysicalExp-state.Rewards.PhysicalRemaining[slot]),state.Rewards.PhysicalRemaining[slot],state.Rewards.Growth[actor.Id])!=Error.Ok) throw new InvalidOperationException("Cannot draw the original result summary.");
@@ -132,7 +121,7 @@ public partial class FieldView
                 if(_battleResultStage==1 && state.Rewards.CountingExperience)
                 {
                     state.Rewards.AdvanceExperienceDisplay(state,(ScriptState!.Input.Pressed&0xb0)!=0);ScriptState.Input.Pressed=0;
-                    for(int slot=0;slot<encounter.World.Roster.Active.Count;slot++)
+                    for(int slot=0;slot<state.Cycle.Party.Length;slot++)
                     {
                         var actor=state[slot].Character;
                         if(_resultInterface!.DrawSummary(_summaryKeys[slot],slot,actor,unchecked(actor.PhysicalExp-state.Rewards.PhysicalRemaining[slot]),state.Rewards.PhysicalRemaining[slot],state.Rewards.Growth[actor.Id],settled:!state.Rewards.CountingExperience)!=Error.Ok)throw new InvalidOperationException("Cannot draw the original EXP counter.");
@@ -143,7 +132,7 @@ public partial class FieldView
                 ScriptState.Input.Pressed=0;
                 if (_battleResultStage==1)
                 {
-                    while (_battleResultSlot<encounter.World.Roster.Active.Count)
+                    while (_battleResultSlot<state.Cycle.Party.Length)
                     {
                         int slot=_battleResultSlot++;var actor=state[slot].Character;var growth=state.Rewards.Growth[actor.Id];
                         if (growth.PhysicalLevels==0 && growth.EtherLevels==0) continue;
@@ -182,29 +171,33 @@ public partial class FieldView
                     Field.AimActor(actor.ActorId,new(ActorAimKind.Actor,Target:target.ActorId));Field.AimActor(target.ActorId,new(ActorAimKind.Actor,Target:actor.ActorId));
                 }
             }
-            if (_battleClipWaiting && ScriptState!.Effects.Active!=0) return;
+            if (_battleClipWaiting && (ScriptState!.Effects.Active!=0 || _playingClip>=0 && ScriptEvents!.Status(_playingClip)!=Wol.Engine.Flow.FlowStatus.Complete)) return;
             _battleClipWaiting=false;
             int starter=-1;
             switch (action.Kind)
             {
                 case BattleActionKind.Approach:
+                    int approach=_battleDrawings!.Find(BattleDrawingKind.Approach,actor.Slot,2,target:action.Target);
+                    if(approach>=0) {if(!_battleDrawingStarted) {_battleDrawingStarted=true;starter=approach;}break;}
                     if (action.Route is { } route && _battleRouteIndex<route.Length)
                     {
-                        var waypoint=route[_battleRouteIndex++];ScriptState!.Effects.Destination=waypoint.Position;starter=_battleClips![1,actor.Slot,waypoint.Animation,0];
+                        var waypoint=route[_battleRouteIndex++];ScriptState!.Effects.Destination=waypoint.Position;starter=_battleDrawings!.Find(BattleDrawingKind.Movement,actor.Slot,waypoint.Animation);
                         if(starter<0)throw new InvalidOperationException("Missing original approach drawing.");
                     }
                     else if (!_battleTravelFinal)
                     {
                         _battleTravelFinal=true;var target=state[action.Target].Position;var position=actor.Position;
                         var goal=new System.Numerics.Vector3((float)(Math.Floor(target.X*64)/64)+(position.X<target.X?-1.25f:1.25f),0,(float)(Math.Floor(target.Z*64)/64));
-                        if (Math.Abs(position.X-goal.X)>1f/64 || Math.Abs(position.Z-goal.Z)>1f/64) { ScriptState!.Effects.Destination=goal;starter=_battleClips![1,actor.Slot,3,0];if(starter<0)throw new InvalidOperationException("Missing original jump drawing."); }
+                        if (Math.Abs(position.X-goal.X)>1f/64 || Math.Abs(position.Z-goal.Z)>1f/64) { ScriptState!.Effects.Destination=goal;starter=_battleDrawings!.Find(BattleDrawingKind.Movement,actor.Slot,3);if(starter<0)throw new InvalidOperationException("Missing original jump drawing."); }
                     }
                     break;
                 case BattleActionKind.Return:
+                    int returning=_battleDrawings!.Find(BattleDrawingKind.Return,actor.Slot,4,target:action.Target);
+                    if(returning>=0) {if(!_battleDrawingStarted) {_battleDrawingStarted=true;starter=returning;}break;}
                     if (!_battleDrawingStarted)
                     {
                         _battleDrawingStarted=true;var position=actor.Position;
-                        if (Math.Abs(position.X-action.Home.X)>1f/64 || Math.Abs(position.Z-action.Home.Z)>1f/64) { ScriptState!.Effects.Destination=action.Home;starter=_battleClips![1,actor.Slot,4,0];if(starter<0)throw new InvalidOperationException("Missing original return drawing."); }
+                        if (Math.Abs(position.X-action.Home.X)>1f/64 || Math.Abs(position.Z-action.Home.Z)>1f/64) { ScriptState!.Effects.Destination=action.Home;starter=_battleDrawings!.Find(BattleDrawingKind.Movement,actor.Slot,4);if(starter<0)throw new InvalidOperationException("Missing original return drawing."); }
                     }
                     break;
                 case BattleActionKind.Attack:
@@ -212,9 +205,8 @@ public partial class FieldView
                     {
                         _battleDrawingStarted=true;ScriptState!.Effects.Destination=actor.Position;
                         int damage=action.Impact[action.Target].Type;
-                        if ((uint)damage>=7 || (uint)action.Animation>=33) throw new InvalidOperationException("An unconverted original attack reached playback.");
-                        starter=_battleClips![0,actor.Slot,action.Animation,damage];
-                        if (starter<0) throw new InvalidOperationException("Missing original attack drawing.");
+                        starter=_battleDrawings!.Find(BattleDrawingKind.Attack,actor.Slot,action.Animation,damage,action.Target);
+                        if (starter<0) throw new InvalidOperationException($"Missing original attack drawing: actor={actor.Slot} animation={action.Animation} target={action.Target} damage={damage} mask={action.TargetMask}.");
                     }
                     else
                     {
@@ -223,7 +215,7 @@ public partial class FieldView
                         {
                             int slot=_battleDeathCursor++;
                             if ((action.DefeatedMask&(1<<slot))==0 || (_battleDeadShown&(1<<slot))!=0) continue;
-                            _battleDeadShown|=(ushort)(1<<slot);starter=_battleClips![2,slot,21,0];
+                            _battleDeadShown|=(ushort)(1<<slot);if(_battleDrawings!.DeathInAttack(slot))continue;starter=_battleDrawings.Find(BattleDrawingKind.Death,slot,21);
                             if (starter<0) throw new InvalidOperationException("Missing original death drawing.");
                             ScriptEvents!.Start(starter);deathsStarted=true;
                         }
@@ -250,7 +242,7 @@ public partial class FieldView
             }
             if (starter>=0)
             {
-                ScriptEvents!.Start(starter);ScriptEvents.Drain();_battleClipWaiting=true;return;
+                _playingClip=starter;ScriptEvents!.Start(starter);ScriptEvents.Drain();_battleClipWaiting=true;return;
             }
             if (!encounter.CompletePlayback(playback.Requested)) throw new InvalidOperationException("The drawing no longer owns this playback receipt.");
         }
@@ -287,11 +279,11 @@ public partial class FieldView
         {
             if (_battleMarkerActors[slot] is not { } identity) continue;
             var actor=state[slot];var drawing=Field.GetPresentedActorDrawing(actor.ActorId);
-            int height=drawing is { } frame?unchecked((ushort)(unchecked(((frame.SourceHeight??0)&255)*actor.SourceScale)/4096)):0;
-            if (!controls.AdvanceMarker(slot,actor.Filled && drawing!=null && (selected&(1<<slot))!=0,height,Field.ActorPresentationTick)) continue;
+            int height=drawing is { } frame?unchecked((ushort)(unchecked(((frame.SourceHeight??0)&255)*actor.SourceScale)/4096)):_battleDrawings!.Heights[slot];
+            if (!controls.AdvanceMarker(slot,actor.Filled && Field.Actors[actor.ActorId].Visible && (drawing!=null || Field.Rigs.ContainsKey(actor.ActorId)) && (selected&(1<<slot))!=0,height,Field.ActorPresentationTick)) continue;
             ref readonly var marker=ref controls.Markers[slot];Field.Actors[identity].Visible=marker.Visible;
             _battleHighlight.Red=_battleHighlight.Green=_battleHighlight.Blue=marker.Brightness;
-            if (Field.ApplySpriteStyle(actor.ActorId,_battleHighlight)!=Error.Ok) throw new InvalidOperationException("Cannot highlight the original target.");
+            if (Field.CharacterDefinitions.ContainsKey(actor.ActorId) && Field.ApplySpriteStyle(actor.ActorId,_battleHighlight)!=Error.Ok) throw new InvalidOperationException("Cannot highlight the original target.");
             if (!marker.Visible) continue;
             var point=Field.Actors[actor.ActorId].Position;
             Field.SetActorPosition(identity,new((float)(Math.Floor(point.X*64)/64),(float)(Math.Ceiling(point.Y*64)/64+marker.Height),(float)(Math.Floor(point.Z*64)/64)));
@@ -301,7 +293,7 @@ public partial class FieldView
 
     private void RetireBattle()
     {
-        _battleInterface?.Dispose();_resultInterface?.Dispose();_battleInterface=null;_resultInterface=null;_battleClips=null;_battleCameraCommand=null;
+        _battleInterface?.Dispose();_resultInterface?.Dispose();_battleInterface=null;_resultInterface=null;_battleDrawings=null;_battleCameraCommand=null;
         if (Encounter is { } encounter && ReferenceEquals(encounter.World.Battle,encounter.State)) encounter.World.EndBattle();
         Encounter=null;
     }

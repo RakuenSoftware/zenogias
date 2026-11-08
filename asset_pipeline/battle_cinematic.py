@@ -13,15 +13,19 @@ from .gear_events import GearEventCompiler
 
 
 class BattleCinematicCompiler:
-    def __init__(self,disc,field=2,battle=1,*,compact_identifiers=True,native_encounter=False,transition=0):
+    def __init__(self,disc,field=2,battle=1,*,compact_identifiers=True,native_encounter=False,transition=0,actors=None):
         self.disc=disc
         self.compact_identifiers=compact_identifiers
         self.arena=BattleAssetImporter(disc,field,battle)
         self.rigs=self.arena.rig_importers()
         self.context=self.arena.event_context(self.rigs)
+        if actors is not None:self.context['actors']=deepcopy(actors)
         self.context['cinematic_without_damage_display']=not native_encounter
         self.context['transition']=transition
         self.program=BattleEventCompiler.from_disc(disc,field,battle,compact_invocations=True,native_encounter=native_encounter)
+        bundles={command['args']['asset'] for flow in self.program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='battle.choreography_bind'}
+        if len(bundles)>1:raise ValueError('Unconverted choreography bank replacement.')
+        self.choreography_bundle=next(iter(bundles),0)
         self.program['source']['gear_playback_rate']=self.rigs['battle-weltall'].ANIMATION_RATE
         self.program['configuration']['batch_clock_completions']=True
         self.variants={}
@@ -34,13 +38,22 @@ class BattleCinematicCompiler:
         for actor,geometry in self.context['actors'].items():
             world['gear_positions'][actor]=deepcopy(geometry['position'])
             world['gear_home'][actor]=deepcopy(geometry['position'])
-            world['gear_timelines'][actor]=dict(key='',serial=0,active=False,hit_type=0,volume=1.0)
+            if geometry.get('rig'):world['gear_timelines'][actor]=dict(key='',serial=0,active=False,hit_type=0,volume=1.0)
 
-    def variant(self,actor,origin,target,action,damage_type=None):
+    def variant(self,actor,origin,target,action,damage_type=None,bank=None):
         actor,origin,target=str(actor),str(origin),str(target)
-        bank=(226 if action>=80 else 220 if actor!='0' else 2) if action in (32,33,34,85) else None
+        selected_bank=bank
+        bank=bank if bank is not None else 226 if action==85 else self.rigs[self.context['actors'][actor]['rig']].basic_attack_bank if action in (32,33,34) else None
+        if bank is None and action>=80:
+            rig=self.rigs[self.context['actors'][actor]['rig']]
+            candidates=[]
+            for resource,data in rig.auxiliary_data.items():
+                actions=rig.parts(rig.parts(data)[0]);index=action-80+1
+                if index<len(actions) and actions[index]:candidates.append(resource)
+            if len(candidates)!=1:raise ValueError('Gear auxiliary action has no unambiguous installed resource.')
+            bank=candidates[0]
         if damage_type is not None and damage_type not in (0,1,2,3,4,5,6,7):raise ValueError('Invalid native Gear damage result.')
-        identity=f'gear.{actor}.from.{origin}.to.{target}.action.{action}'+('' if damage_type is None else f'.damage.{damage_type}')
+        identity=f'gear.{actor}.from.{origin}.to.{target}.action.{action}'+('' if damage_type is None else f'.damage.{damage_type}')+('' if selected_bank is None else f'.bank.{selected_bank}')
         if identity not in self.variants:
             self.variants[identity]=(actor,origin,target,action,bank,damage_type)
             self.pending.append(identity)
@@ -51,7 +64,7 @@ class BattleCinematicCompiler:
         nodes=flow['nodes']
         actor=str(args['actor'])
         path=['rig_resources',actor]
-        identity=self.variant(actor,args.get('origin',actor),args['target'],args.get('action',args.get('animation')),args.get('damage_type',flow.get('source',{}).get('damage_type')))
+        identity=self.variant(actor,args.get('origin',actor),args['target'],args.get('action',args.get('animation')),args.get('damage_type',flow.get('source',{}).get('damage_type')),args.get('bank'))
         tail=bool(args.get('tail',False))
         prefix=key+f'.invoke.{index}'
         suffix=prefix+'.continue'
@@ -93,9 +106,9 @@ class BattleCinematicCompiler:
             # graph must not publish a second completion for the new action.
             remaining['tail_transfer']=True
 
-    def compile(self, ambient_emitters=()):
+    def compile(self, ambient_emitters=(), *, effects=None):
         self.program['presentation_hz']=60
-        choreography=BattleChoreographyCompiler.from_disc(self.disc)
+        choreography=BattleChoreographyCompiler.from_disc(self.disc,self.choreography_bundle)
         self.program['catalog']=choreography['catalog']+self.program['catalog']
         self.program['world'].update(deepcopy(choreography['world']))
         for flow in list(self.program['catalog']):
@@ -106,11 +119,16 @@ class BattleCinematicCompiler:
                             self.request(flow,key,edge,index,command['args'],command.get('await',False))
                             break
             self.link_flow(flow)
+        for actor in self.context['actors']:
+            if self.context['actors'][actor].get('rig') and not any(variant[0]==actor for variant in self.variants.values()):self.variant(actor,actor,'0',10,0)
         while self.pending:
             identity=self.pending.pop(0)
             actor,origin,target,action,bank,damage_type=self.variants[identity]
             rig=self.rigs[self.context['actors'][actor]['rig']]
-            program=GearEventCompiler(rig,action,actor,bank,target,origin=origin,context=dict(self.context,**(dict(damage_type=damage_type) if damage_type is not None else {})),identity=identity).compile()
+            try:
+                program=GearEventCompiler(rig,action,actor,bank,target,origin=origin,context=dict(self.context,**(dict(damage_type=damage_type) if damage_type is not None else {})),identity=identity).compile()
+            except ValueError as error:
+                raise ValueError(f'{identity}: {error}') from error
             self.audio_requests.update(program['audio_requests'])
             resource=['rig_resources',actor]
             own=['gear_instances',identity]
@@ -144,14 +162,14 @@ class BattleCinematicCompiler:
             for timeline_id,timeline in program['timelines'].items():self.timeline(actor,timeline_id,timeline)
         for actor in self.program['world']['rig_resources']:self.director(actor)
         # Gear positions bind the actual native actor roots; the clock transports no position table.
-        for actor in self.context['actors']:
+        for actor in self.program['world']['rig_resources']:
             resource=['rig_resources',actor]
             choices=[]
             for target in self.context['actors']:
                 choices.append(dict(automatic=True,when={'all':[dict(path=resource+['anchor_actor'],value=target),dict(path=resource+['anchor'],op='ne',value_path=['gear_positions',target])]},effects=[dict(op='copy',path=resource+['anchor'],value_path=['gear_positions',target])],to='sample'))
             self.program['catalog'].insert(0,dict(id='gear.anchor.'+actor,auto_start=True,journal_transitions=False,entry='sample',nodes={'sample':dict(transitions=choices)}))
         from .battle_effects import BattleEffectCompiler
-        self.effects=BattleEffectCompiler(self.disc,self.context['actors'])
+        self.effects=effects if effects is not None else BattleEffectCompiler(self.disc,self.context['actors'])
         effect_paths={identifier:self.effects.compile(identifier,args,self.rigs[self.context['actors'][args['actor']]['rig']]) for identifier,args in self.effect_requests.items()}
         self.effects.link_timelines()
         for flow in self.program['catalog']:
@@ -163,6 +181,8 @@ class BattleCinematicCompiler:
                             edge['commands'].remove(command)
         self.program['catalog'].extend(self.effects.catalog)
         self.program['effect_actors']=self.effects.actors
+        lights={command['args']['actor'] for flow in self.program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='light.point'}
+        self.effects.actors.extend(dict(id=int(actor),model=-1,sprite=False,position=[0,0,0]) for actor in sorted(lights))
         for flow in self.program['catalog']:
             for node in flow['nodes'].values():
                 for edge in node['transitions']:
@@ -353,9 +373,30 @@ class BattleCinematicCompiler:
                             record=args['record']
                             if record['animated']:raise ValueError('Untranslated animated Gear reaction dispatch.')
                             recipient=str(args['context']['target'])
-                            rig=self.rigs[self.context['actors'][recipient]['rig']]
-                            flags=struct.unpack_from('<H',rig.parts(rig.data1[3])[0],12)[0]
-                            args=dict(actor=recipient,origin=recipient,target=str(args['context']['origin']),action=record['reactions'][1 if flags&2 else 0])
+                            rig_id=self.context['actors'][recipient].get('rig')
+                            damage=args['context'].get('damage_type',0)
+                            # Retail800aeb78..800aebfc selects the original reaction
+                            # by damage result before dispatching its drawing.
+                            choice=4 if damage in (2,3) else 3 if damage==4 else 2 if damage==5 else 0
+                            if rig_id:
+                                rig=self.rigs[rig_id]
+                                flags=struct.unpack_from('<H',rig.parts(rig.data1[3])[0],12)[0]
+                                if choice==0 and flags&2:choice=1
+                            animation=record['reactions'][choice]
+                            if not rig_id:
+                                translations=self.context['actors'][recipient].get('reaction_animations',{})
+                                if animation not in translations:raise ValueError('A mixed target needs its authored reaction drawing.')
+                                animation=translations[animation]
+                                if animation<=1:edge['commands'].remove(command)
+                                else:command.update(type='actor.animation',args=dict(actor=recipient,animation=animation))
+                                continue
+                            args=dict(actor=recipient,origin=recipient,target=str(args['context']['origin']),action=animation)
+                        if not self.context['actors'][str(args['actor'])].get('rig'):
+                            # OP14 dispatches only to an installed mecha root.
+                            # Its preparation request (25) has no sprite work.
+                            if args['action']!=25:raise ValueError('Unbound sprite recipient of a Gear request.')
+                            edge['commands'].remove(command)
+                            continue
                         self.request(flow,key,edge,edge['commands'].index(command),args)
                         pending.extend(name for name in flow['nodes'] if name.startswith(key+'.invoke.') and name not in pending)
                         break
@@ -380,7 +421,7 @@ class BattleCinematicCompiler:
                         edge.setdefault('effects',[]).append(dict(op='add',path=['choreography','requests',str(args['clip'])],value=1))
                         edge['commands'].remove(command)
                     elif kind=='battle.choreography_bind':
-                        if args['asset']!=0:raise ValueError('Unconverted battle choreography bundle.')
+                        if args['asset']!=self.choreography_bundle:raise ValueError('Unconverted battle choreography bundle.')
                         edge['commands'].remove(command)
                     elif kind=='battle.choreography_remove':
                         if args.get('reset_camera',False):command.update(type='camera.restore',args={})

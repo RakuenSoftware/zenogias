@@ -436,16 +436,41 @@ sixteen local registers, including after an invocation is lowered to motion data
 This focused check supplies a successful-hit presentation context and suppresses
 combat damage-display dispatch. It does not qualify player controls, fuel use,
 calculated damage, complete encounters or pixel-identical PlayStation blending.
-New Gear playback is not published into the default installed campaign yet.
+The installed player-controlled field-2/formation-2 encounter now uses the same
+input, turn, action queue, target selection, drawing selection, results and field
+handoff as on-foot encounters. Input choices bind AP/fuel costs and animation
+records per participant. A mixed encounter does not select a global combat mode.
+Rebuild installed assets after changing these import schemas.
+
+For complete Gear and mixed-form scene checks, first build the .NET project and
+export local fixtures from the owned disc:
+
+```sh
+python tests/validate_native_encounters.py disc1.bin --export=.cache/native-encounters.json
+dotnet run --project tests/domain/XenoDomainContracts.csproj -- --encounters=.cache/native-encounters.json
+python tests/validate_gear_encounter.py disc1.bin --export=.cache/gear-encounter
+python tests/validate_mixed_encounter.py disc1.bin --encounters=.cache/native-encounters.json --export=.cache/mixed-encounter
+```
+
+Run `res://tests/validate_gear_encounter.tscn` on an isolated virtual display with
+`-- --assets=.cache/gear-encounter/assets.json`. Run the same scene with
+`-- --mixed --assets=.cache/mixed-encounter/assets.json` for the mixed fixture.
+An optional `--capture=.cache/mixed-encounter/scene.png` records its command menu.
+The mixed arrangement is an authored regression fixture using imported combatants
+and original drawing programs, not a recovered retail story battle. It exercises
+mounted Fei, on-foot Citan, an on-foot enemy and a Gear enemy, including all four
+cross-form attack directions, canonical resources, original reactions, death,
+results and return to the retained field. The player defends while both enemies
+exercise their targets, then wins using actual attack inputs. No damage, victory
+or playback completion is injected by the scene check.
 
 The remaining work includes ordinary Item audiovisual playback, Chi/Ether and the
-complete combat HUD and main menu, the playable Gear battle and following scripted
-battle in burning Lahan, the post-battle field and Blackmoon Forest, field Gear
+complete combat HUD and main menu, the following scripted battle in burning Lahan, the post-battle field and Blackmoon Forest, field Gear
 timed audio/effect cues, and further cold-loading memory and installation-time
 work. The continuous mountain check reaches the original burning-village entrance;
-`--burning-story` additionally attempts its complete story and currently exposes
-the uninstalled battle at field 2, formation 2. Passing the entrance check does
-not qualify those battles or the rest of the area. No partial
+`--burning-story` additionally attempts its complete story. The focused native
+Gear encounter check does not qualify the following scripted battle or the rest
+of the area. No partial
 initializer, combat-only test or save-point test qualifies a complete area.
 
 ## Display and graphics

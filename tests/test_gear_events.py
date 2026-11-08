@@ -49,6 +49,17 @@ class GearEventsTests(unittest.TestCase):
         edge=compiler.compile()['catalog'][-1]['nodes']['pc.0000']['transitions'][0]
         self.assertEqual(edge['effects'],[dict(op='add',path=['battle','display','requested'],value=1)])
 
+    def test_timed_hit_cue_preserves_record_boundary_and_native_display_owner(self):
+        source=struct.pack('<hBB',7,6,15)+struct.pack('<hBBBB',8,7,0,0,1)
+        records,end=GearEventCompiler.timed_events(source,0,2)
+        self.assertEqual(end,len(source));self.assertEqual([r['type'] for r in records],[6,7])
+        rig=SimpleNamespace(data1=[b'',b'',b''])
+        program=GearEventCompiler.timeline_program(rig,records,10,'4',sound_variant=0,context={'damage_type':0},identifier='test.hit')
+        edge=program['catalog'][0]['nodes']['record.0.emit']['transitions'][0]
+        self.assertEqual(edge['effects'],[dict(op='add',path=['battle','display','requested'],value=1)])
+        with self.assertRaisesRegex(ValueError,'hit display'):
+            GearEventCompiler.timeline_program(rig,records,10,'4',sound_variant=0,identifier='test.hit')
+
     def test_native_defeat_branch_uses_the_current_actions_actual_mask(self):
         compiler=self.compiler(bytes.fromhex('3b 00 06 00 02 00 02 00'));compiler.context={'damage_type':0}
         edges=compiler.compile()['catalog'][-1]['nodes']['pc.0000']['transitions']
@@ -169,6 +180,13 @@ class GearEventsTests(unittest.TestCase):
         self.assertEqual(program['catalog'][0]['nodes']['pc.0000.branch.0.waiting']['transitions'][0]['to'],'pc.000a')
         self.assertEqual(branches[0]['when']['value'],'5')
         self.assertEqual(branches[1]['when'],{'not':branches[0]['when']})
+
+    def test_sprite_target_needs_no_mecha_busy_owner(self):
+        compiler=self.compiler(bytes.fromhex('6eff 0100 0200'))
+        compiler.target='5';compiler.context=dict(actors={'5':dict(rig=None,position=dict(x=0,y=0,z=0))})
+        edge=compiler.compile()['catalog'][-1]['nodes']['pc.0000']['transitions'][0]
+        self.assertNotIn('when',edge)
+        self.assertNotIn('5',compiler.compile()['world']['rig_resources'])
 
     def test_target_busy_wait_is_a_native_guard_instead_of_a_timer(self):
         compiler=self.compiler(bytes.fromhex('6eff 0100 0200'))

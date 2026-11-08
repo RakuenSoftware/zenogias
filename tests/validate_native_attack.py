@@ -75,6 +75,7 @@ def main():
         source_world=dict(vars={},entities={},requests={},battle_drawing=[0,1,3],battle_effects=effects.world,presentation=dict(effects_active=0))
         starters=[dict(id=f'native.attack.request.{index}',repeatable=True,entry='start',nodes=dict(start=dict(transitions=[dict(automatic=True,effects=[dict(op='add',path=case['request'],value=1)],end='complete')])) ) for index,case in enumerate(cases)]
         for index,case in enumerate(cases):case['starter']=starters[index]['id']
+        for reaction in reactions:reaction['generation']=['battle_effects','_pool','reaction.'+str(reaction['actor']),'generation']
         program=dict(cases=cases,battle_reactions=reactions,world=source_world,catalog=effects.catalog+starters,source=dict(native_combat=True,battle=0,variable_signed={}),interactions={})
         effects.finalize(program,stable_identifiers=True)
         indexes={flow['id']:index for index,flow in enumerate(program['catalog'])}

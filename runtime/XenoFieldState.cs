@@ -140,7 +140,6 @@ public sealed class XenoFieldState
     public readonly int FieldId;
     public IFlowControl<XenoWorld>? Events;
     public int InitializedCount, RequestOrder, MenuMode;
-    public uint PartyFrameMask;
     public bool FirstTick, MenuOpen, PauseDisabled, EncountersEnabled = true, BattlePending;
     public int Notifications { get; private set; }
 
@@ -181,7 +180,6 @@ public sealed class XenoFieldState
         if (world.TryGetProperty("request_order", out var order)) RequestOrder = order.GetInt32();
         if (world.TryGetProperty("menu_mode", out var menu)) MenuMode = menu.GetInt32();
         if (world.TryGetProperty("menu_open", out var open)) MenuOpen = open.GetBoolean();
-        if (world.TryGetProperty("party_frame_mask", out var mask)) PartyFrameMask = mask.GetUInt32();
         if (world.TryGetProperty("encounters_enabled", out var enabled)) EncountersEnabled = enabled.GetBoolean();
         if (world.TryGetProperty("battle_transition", out var battle)) BattlePending = battle.GetProperty("pending").GetBoolean();
         if (world.TryGetProperty("input", out var input))

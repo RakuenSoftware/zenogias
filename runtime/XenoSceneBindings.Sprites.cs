@@ -14,27 +14,9 @@ public sealed partial class XenoSceneBindings
         var style=SpriteStyle.Load(args);
         bool modeled=command.GetProperty("type").GetString()=="model.style";
         ModelInstance? model=null;
-        Func<bool>? modelMirror=null; Func<Vector3>? modelScale=null, modelAngles=null;
-        if (modeled)
-        {
-            if (scene.PrepareModelStyle(actor,out model)!=Error.Ok) throw new ArgumentException("No installed model style actor: "+actor);
-            if (style.FacingFromActor is { } facing)
-            {
-                if (scene.SpriteStates.ContainsKey(facing)) modelMirror=()=>scene.SpriteStates[facing].MirroredTransform;
-                else { if(scene.PrepareModelStyle(facing,out var parent)!=Error.Ok)throw new ArgumentException("No model facing source."); modelMirror=()=>parent!.Mirrored; }
-            }
-            if (style.ScaleFromActor is { } scaled)
-            {
-                if (scene.Actors.TryGetValue(scaled,out var sourceActor) && sourceActor.GetNodeOrNull<AnimatedSprite3D>("Sprite") is { } sprite) modelScale=()=>sprite.Scale;
-                else { if(scene.PrepareModelStyle(scaled,out var parent)!=Error.Ok)throw new ArgumentException("No model scale source."); modelScale=()=>parent!.Scale; }
-            }
-            if (style.AngleFromActor is { } angled)
-            {
-                if (scene.SpriteStates.TryGetValue(angled,out var sprite)) modelAngles=()=>new(sprite.Tilt.X,sprite.Tilt.Y,sprite.Angle);
-                else { if(scene.PrepareModelStyle(angled,out var parent)!=Error.Ok)throw new ArgumentException("No model angle source."); modelAngles=()=>parent!.Angles; }
-            }
-        }
-        else if (scene.PrepareSpriteStyles(actor)!=Error.Ok) throw new ArgumentException("No installed sprite style actor: "+actor);
+        if(modeled)
+        {if(scene.PrepareModelStyle(actor,out model)!=Error.Ok)throw new ArgumentException("No installed model style actor: "+actor);}
+        else if(scene.PrepareSpriteStyles(actor)!=Error.Ok)throw new ArgumentException("No installed sprite style actor: "+actor);
         Func<XenoWorld,double>? angle=null;
         Func<XenoWorld,double>? angleDelta=null;
         Func<XenoWorld,double>? angleX=null;
@@ -60,7 +42,6 @@ public sealed partial class XenoSceneBindings
         if (command.TryGetProperty("args_from",out var operands)) foreach (var property in operands.EnumerateObject())
             switch (property.Name)
             {
-                case "facing_from_actor" or "scale_from_actor" or "angle_from_actor" when modeled: throw new ArgumentException("Model appearance sources must bind to installed actors.");
                 case "facing_from_actor": facingFromActor=TextPath(property.Value); break;
                 case "scale_from_actor": scaleFromActor=TextPath(property.Value); break;
                 case "angle_from_actor": angleFromActor=TextPath(property.Value); break;
@@ -109,7 +90,7 @@ public sealed partial class XenoSceneBindings
             if (angleXDelta!=null) style.AngleXDelta=(float)angleXDelta(world);
             if (angleY!=null) style.AngleY=(float)angleY(world);
             if (angleYDelta!=null) style.AngleYDelta=(float)angleYDelta(world);
-            return modeled ? scene.ApplyModelStyle(model!,style,modelMirror?.Invoke(),modelScale?.Invoke(),modelAngles?.Invoke()) : scene.ApplySpriteStyle(actor,style);
+            return modeled ? scene.ApplyModelStyle(model!,style) : scene.ApplySpriteStyle(actor,style);
         });
         return _=>prepared;
     }

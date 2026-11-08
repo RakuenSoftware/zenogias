@@ -245,6 +245,23 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         if (type == "game.menu") return BindFieldMenu(command);
         if (type == "movie.play") return BindMovie(command);
         if (type == "battle.play") return BindBattleHandoff(command);
+        if(type=="battle.return_destination")
+        {
+            var cinematic=Field.Cinematic??throw new ArgumentException("A battle destination needs its cinematic owner.");
+            foreach(var property in args.EnumerateObject())if(property.Name is not ("field" or "entry" or "mode" or "camera_yaw"))throw new ArgumentException("Unbound battle destination argument: "+property.Name);
+            int field=args.GetProperty("field").GetInt32(),entry=args.GetProperty("entry").GetInt32(),mode=args.GetProperty("mode").GetInt32(),yaw=args.GetProperty("camera_yaw").GetInt32();
+            if((uint)field>65535 || (uint)entry>65535 || (uint)mode>65535 || (uint)yaw>65535)throw new ArgumentException("Invalid original battle destination.");
+            var destination=new FieldDestination(field,entry,mode,WorldMap:(field&0x4000)!=0?new WorldMapArrival(yaw,mode):null);
+            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{cinematic.ReturnDestination=destination;return Error.Ok;});return _=>prepared;
+        }
+        if(type=="light.point")
+        {
+            foreach(var property in args.EnumerateObject())if(property.Name is not ("actor" or "enabled" or "color" or "radius"))throw new ArgumentException("Unbound point-light argument: "+property.Name);
+            string actor=args.GetProperty("actor").GetString()!;bool enabled=args.GetProperty("enabled").GetBoolean();var source=args.GetProperty("color");
+            var color=new Color(source[0].GetSingle(),source[1].GetSingle(),source[2].GetSingle());float radius=args.GetProperty("radius").GetSingle();
+            if(_scene.PreparePointLight(actor)!=Error.Ok)throw new ArgumentException("Missing original point-light actor.");var scene=_scene;
+            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>scene.SetPointLight(actor,enabled,color,radius));return _=>prepared;
+        }
         if (type == "battle.script_return")
         {
             var cinematic=Field.Cinematic??throw new ArgumentException("A scripted battle exit needs its actual scene owner.");
@@ -535,7 +552,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                 {
                     "sound.play" => property.Name is "asset" or "channel" or "channels" or "volume" or "pan" or "loop" or "actor",
                     "sound.stop" => property.Name == "channel", "sound.pan" => property.Name is "channel" or "pan",
-                    "sound.volume" => property.Name is "channel" or "volume" or "ticks", "sound.wait" => property.Name == "channels",
+                    "sound.volume" => property.Name is "asset" or "channel" or "volume" or "ticks", "sound.wait" => property.Name == "channels",
                     "music.play" => property.Name is "asset" or "key" or "volume", "music.stop" => false,
                     "music.fade" => property.Name is "volume" or "ticks", "music.tempo" => property.Name is "scale" or "ticks", _ => false
                 };
@@ -565,8 +582,9 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             {
                 case "sound.play":
                 case "music.play":
+                case "sound.volume" when args.TryGetProperty("asset",out _):
                     var identifier = args.GetProperty("asset"); string id = identifier.ValueKind == JsonValueKind.String ? identifier.GetString()! : identifier.GetInt32().ToString(CultureInfo.InvariantCulture);
-                    string family = type == "sound.play" ? "sound" : "music";
+                    string family = type == "music.play" ? "music" : "sound";
                     if (!_streams.TryGetValue((family, id), out var stream))
                     {
                         stream = _loadAudio(family, id) ?? throw new ArgumentException("Missing installed " + family + " " + id);
@@ -574,6 +592,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                         _streams.Add((family, id), stream);
                     }
                     if (type == "music.play") { string key = args.TryGetProperty("key", out var explicitKey) ? explicitKey.GetString()! : id; apply = (XenoWorld world, in PresentationReceipt _) => audio.PlayMusic(stream, key, checked((float)volume(world))); }
+                    else if(type=="sound.volume")apply=(XenoWorld world,in PresentationReceipt _)=>audio.FadeSound(stream,(float)volume(world),checked((int)ticks(world)));
                     else
                     {
                         int[] pool = [];
