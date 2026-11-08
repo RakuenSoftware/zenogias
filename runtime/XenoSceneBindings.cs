@@ -583,7 +583,23 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                             int index = 0; foreach (var item in channels.EnumerateArray()) { int candidate = item.GetInt32(); if ((uint)candidate >= 8) throw new ArgumentException("Invalid sound channel in pool."); pool[index++] = candidate; }
                         }
                         bool loop = args.TryGetProperty("loop", out var looping) && looping.GetBoolean();
-                        apply = (XenoWorld world, in PresentationReceipt _) => audio.PlaySound(stream, checked((int)channel(world)), pool, (float)volume(world), (float)pan(world), loop);
+                        Node3D? emitter=null;
+                        if(args.TryGetProperty("actor",out var soundActor))
+                        {
+                            string actor=soundActor.GetString()!;
+                            if(!_scene.Actors.TryGetValue(actor,out emitter))throw new ArgumentException("Missing positioned sound actor: "+actor);
+                        }
+                        // The mill uses an invisible actor as its positional emitter.
+                        // Keep its source cadence, with a restrained ambience level.
+                        bool windmill=Field.FieldId==1 && args.TryGetProperty("actor",out var origin) && origin.GetString()=="19" && id is "14" or "15" or "16" or "17" or "18";
+                        var scene=_scene;
+                        apply = (XenoWorld world, in PresentationReceipt _) =>
+                        {
+                            var source=emitter;
+                            if(source==null)return audio.PlaySound(stream,checked((int)channel(world)),pool,(float)volume(world),(float)pan(world),loop);
+                            var ear=scene.Actors.TryGetValue(scene.PlayerId,out var player)?player.GlobalPosition:scene.CameraTarget;
+                            return audio.PlaySound(stream,checked((int)channel(world)),pool,(float)volume(world)*(windmill?.4f:1),(float)pan(world),loop,source.GlobalPosition,ear,scene.Camera.GlobalBasis.X);
+                        };
                     }
                     break;
                 case "music.stop": apply = (XenoWorld _, in PresentationReceipt _) => { audio.StopMusic(); return Error.Ok; }; break;

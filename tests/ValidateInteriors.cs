@@ -35,6 +35,8 @@ public partial class ValidateInteriors : Node
                     foreach (var entry in manifest.RootElement.EnumerateObject()) assets.ResolvedAssets[entry.Name]=System.IO.Path.Combine(folder,entry.Value.GetProperty("file").GetString()!);
                 }
             }
+            // These routes exercise the peaceful village at story progress 7.
+            if(assets.ResolvedAssets.TryGetValue("field.1.events.7",out var village))assets.ResolvedAssets["field.1.events"]=village;
             foreach(var route in new[]{(Door:57,Room:10,Exit:12,Entrance:5),(Door:51,Room:11,Exit:13,Entrance:6)})
             {
                 _loop.ChangeField(1,7);await Pump(180);
@@ -51,7 +53,7 @@ public partial class ValidateInteriors : Node
                 for(int tick=0;tick<300;tick++){if(field.Dialogues.Count>0){dialogue=true;if(tick%15==0)field.AdvanceDialogue();}await Pump(1);}
                 var request=_loop.FieldView!.ScriptState!.Requests[9*32+2];if(!dialogue||request.Requested!=request.Completed)throw new InvalidOperationException("Original conversation failed.");
                 _loop.FieldView!.RequestScriptInteraction(route.Room==10?"10":"11",false);await Pump(180);_loop.FieldView!.RequestScriptInteraction(route.Exit.ToString(),false);await Pump(240);
-                if(_loop.FieldId!=1||_loop.FieldEntry!=route.Entrance||_loop.Campaign!.Variables.Read(0,false)!=7||!_loop.FieldView!.Field.ControlEnabled)throw new InvalidOperationException("Room exit lost the original village entrance.");
+                if(_loop.FieldId!=1||_loop.FieldEntry!=route.Entrance||_loop.Campaign!.Variables.Read(0,false)!=7||!_loop.FieldView!.Field.ControlEnabled)throw new InvalidOperationException($"Room {route.Room} exit lost the original village entrance: field={_loop.FieldId}, entry={_loop.FieldEntry}, progress={_loop.Campaign!.Variables.Read(0,false)}, control={_loop.FieldView?.Field.ControlEnabled}.");
                 GD.Print($"LAHAN_INTERIOR_PASS field={route.Room} entrance={route.Entrance}");
             }
             _loop.Paused=true;await GetNode<SceneManager>("/root/SceneManager").RetireRenderedNode(GetTree().CurrentScene);GD.Print("XENO_CSHARP_INTERIORS_PASS doors=2 conversations=2 secondary_interactions=2 returns=2");GetTree().Quit();
