@@ -502,7 +502,7 @@ a grey clear color. Villagers use the original default four source units per
 30 Hz field tick (1.875 world units/second), with authored time scales retained.
 Menu smoothing remains independent.
 
-Lahan's selected static roof and wall meshes receive two bounded subdivision
+Lahan's selected exterior and interior wall/roof meshes receive two bounded subdivision
 passes when the field loads. The shared engine builds a separate display mesh,
 welding geometric seams while retaining per-corner UVs and original materials.
 Open boundaries and structural creases stay fixed; doors, props, characters,
@@ -510,6 +510,22 @@ Gears, collision and event origins keep their authored geometry. This is a newly
 authored presentation enhancement. It does not rewrite disc conversions, texture
 files or installed manifests. Prepared meshes are shared by instances and reused
 until the field retires; no geometry work runs on gameplay ticks.
+Round props use a separate circle-preserving mode in that same mesh owner. It
+recognizes regular planar rims/caps, including doubled faces and overlapping
+spokes, then refines six-sided rims to 48 segments at their original radius.
+Sides joining parallel rims follow a circular or tapered profile throughout.
+Rectangular furniture, entrances and floor footprints retain their geometry.
+The policy covers village props and Lahan interiors (fields 5–14), using the
+original materials and texture coordinates.
+
+Lahan's windmill controller still triggers its original creaking and puffing
+samples (14–18), now at a quieter level from actor 19 with distance attenuation
+and stereo placement. Distant machinery no longer plays throughout the village.
+Authored actor-positioned sounds bind to their actual emitter instead of
+discarding the actor. Explicit global cues keep their original mix.
+`validate_lahan_details.tscn` checks real cart wheels, bucket rims, all ten
+interior loads, source preservation and actual near/far windmill events;
+`-- --output=/tmp/xeno-lahan-details` captures comparisons.
 `validate_architecture.tscn` checks source bytes/buffers, materials, caching,
 collision and doorway positions. On an isolated display, pass
 `-- --output=/tmp/xeno-architecture` for original/rounded comparison views.

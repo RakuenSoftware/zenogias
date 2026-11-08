@@ -139,6 +139,7 @@ public partial class XenogearsAssets : Node
         if (family is not ("music" or "sound")) return null;
         string key = family + "/" + id, path = ResolvedAssets.GetValueOrDefault(key, ""); if (path == "") return null;
         var stream = AudioStreamOggVorbis.LoadFromFile(path); if (stream == null) return null;
+        stream.ResourceName=key;
         var metadata = AssetMetadata.GetValueOrDefault(key);
         stream.Loop = metadata.Mode == AudioLoopMode.Default ? family == "music" : metadata.Mode == AudioLoopMode.Samples;
         stream.LoopOffset = metadata.Mode == AudioLoopMode.Samples ? metadata.StartSample / metadata.SampleRate : 0; return stream;
