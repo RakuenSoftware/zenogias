@@ -64,7 +64,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
             int actor = int.Parse(interaction.Name, System.Globalization.CultureInfo.InvariantCulture);
             bool contact = interaction.Value.TryGetProperty("contact", out var touch) && touch.GetBoolean(), interact = interaction.Value.TryGetProperty("interact", out var confirm) && confirm.GetBoolean();
             var state = ScriptState;
-            Field.InteractionTargets.Add(interaction.Name, new(contact, interact, () => state.Entities[actor].Enabled));
+            Field.InteractionTargets.Add(interaction.Name, new(contact, interact, () => state.Entities[actor].Enabled, () => (state.Entities[actor].Flags0&0x2000)==0 || (state.Entities[actor].Flags4&0x40000)!=0 ? 699*Mathf.Tau/4096 : null));
         }
         _loop.Audio.CommandCompleted += TypedAudioCompleted;
         Field.InteractionRequested += RequestScriptInteraction;
@@ -116,7 +116,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
     }
     public virtual void Cancel(in PresentationReceipt receipt)
     {
-        _loop.Audio.Cancel(receipt); Field.CancelDialogueWait(receipt); Field.CancelActorTravel(receipt); Field.CancelActorAnimationWait(receipt); Field.CancelActorRotation(receipt); Field.CancelCameraTrack(receipt); Field.CancelCameraWait(receipt); Field.CancelActorCondition(receipt); Field.CancelRigWait(receipt); Field.CancelScreenDistortionWait(receipt); ScriptState?.Transition.Cancel(receipt); if (ScriptState?.Movie.Cancel(receipt)==true) _loop.CancelFieldMovie(this,receipt); if (ScriptState?.Menu.Cancel(receipt)==true) { _writeMenuOpen!(ScriptEvents!.World,false); _loop.CancelFieldMenu(this,receipt); } if (ScriptState?.Shop?.Cancel(receipt)==true) { _writeMenuOpen!(ScriptEvents!.World,false); _loop.Shop.Cancel(this,receipt); } ScriptState?.BattleHandoff.Cancel(receipt); ScriptState?.Cinematic?.CancelReturn(receipt);
+        _loop.Audio.Cancel(receipt); Field.CancelDialogueWait(receipt); Field.CancelActorTravel(receipt); Field.CancelActorAnimationWait(receipt); Field.CancelActorRotation(receipt); Field.CancelCameraTrack(receipt); Field.CancelCameraWait(receipt); Field.CancelActorCondition(receipt); Field.CancelRigWait(receipt); Field.CancelScreenDistortionWait(receipt); ScriptState?.Transition.Cancel(receipt); if (ScriptState?.Movie.Cancel(receipt)==true) _loop.CancelFieldMovie(this,receipt); if (ScriptState?.Menu.Cancel(receipt)==true) { _writeMenuOpen!(ScriptEvents!.World,false); _loop.CancelFieldMenu(this,receipt); } if (ScriptState?.Shop?.Cancel(receipt)==true) { _writeMenuOpen!(ScriptEvents!.World,false); _loop.Shop.Cancel(this,receipt); } if(ScriptState?.GearShop?.Cancel(receipt)==true) { _writeMenuOpen!(ScriptEvents!.World,false); _loop.GearShop.Cancel(this,receipt); } ScriptState?.BattleHandoff.Cancel(receipt); ScriptState?.Cinematic?.CancelReturn(receipt);
     }
     private void TypedAudioCompleted(PresentationReceipt receipt, bool interrupted) => ScriptEvents?.Complete(receipt);
     public void RequestScriptInteraction(string actor,bool contact=false)

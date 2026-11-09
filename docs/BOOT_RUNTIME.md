@@ -548,7 +548,7 @@ exercise their targets, then wins using actual attack inputs. No damage, victory
 or playback completion is injected by the scene check.
 
 The remaining work includes the other Item audiovisual families, the complete
-combat HUD and main menu, and cave exploration beyond the Fei/Bart landing toward Aveh and Nisan.
+combat HUD and main menu, and the cave’s Sand Sensor route and subsequent Aveh/Nisan sections.
 The continuous mountain check reaches the burning-village entrance;
 `--burning-story` continues through its original battles, aftermath and exile.
 The earned forest campaign then supplies the entrance/camp and morning/exit
@@ -592,6 +592,29 @@ checks Bart’s discovery, follower movement and both pilots dismounting before
 the shelter entrance. `--cave-pose-check` defends until a native Gear enemy
 queues pose27, then resumes normal attack input and requires battle completion.
 Queued poses bind their source argument word independently of attack animations.
+
+Continue from the earned shelter entrance save with `res://tests/validate_cave_workshop.tscn`
+on an isolated display and `--assets-root=<production-install> --world=<earned-71-world>`.
+It runs Balthasar’s original legend and Sand Sensor briefing, reaches his Gear shop
+through normal movement and dialogue, buys Fei’s G6 engine with the existing money
+and original trade-in price, also opens/closes the character-item shop with keyboard
+input, then walks the original exit back to field66 entry3.
+`--world-out=<return-world>` and `--capture=<shop-image>` retain local evidence.
+The shop uses a native keyboard/controller screen with imported part names and
+explanations; its layout is newly written and is not a reproduction of the original artwork.
+Upgrades, inventory purchases/sales and HP/fuel servicing edit the existing roster
+and inventory records. Old saves recover original part identities on the first shop visit.
+
+`python tests/validate_gear_equipment.py disc1.bin` executes all five original
+Gear recalculation routines against the typed implementation, including accessory
+and multi-weapon effects, active/inactive roster ownership and save round trips.
+It separately executes the original service function and price presenters; only
+UI/audio/allocation boundaries are supplied for those presentation functions.
+`python tests/validate_field_interactions.py disc1.bin` checks all original facing
+angles and the optional rectangular-target constraint. The shared engine’s field
+surface check verifies that a closer target behind the player cannot steal a
+facing interaction and that live changes to the constraint take effect.
+
 Field62 uses its progress43
 profile, excluding only bone parents of models provably hidden and disabled before
 the first draw. The later progress96 profile retains those parents.

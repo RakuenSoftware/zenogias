@@ -60,6 +60,11 @@ public partial class TitleLoop
             if (!Shop.IsOpen && Shop.Open(view)!=Error.Ok) throw new InvalidOperationException("Cannot present the original merchant invocation.");
             return;
         }
+        if(state.GearShop is { IsOpen:true })
+        {
+            if(!GearShop.IsOpen && GearShop.Open(view)!=Error.Ok)throw new InvalidOperationException("Cannot present the Gear merchant invocation.");
+            return;
+        }
         if (state.Menu.Receipt.HasValue)
         {
             if (state.Menu.Mode!=1) throw new InvalidOperationException("Unbound source game menu mode: "+state.Menu.Mode);
@@ -100,6 +105,17 @@ public partial class TitleLoop
             if (Failure=="") { Paused=false;ApplyCampaignHandoff(); }
         }
         catch (Exception error) { FieldFailed("Native merchant completion failed: "+error); }
+    }
+
+    public void FieldGearShopFinished(FieldView owner,in PresentationReceipt receipt)
+    {
+        if(FieldView!=owner || owner.ScriptEvents is not { } events || owner.ScriptState?.GearShop is not { } shop || shop.Receipt!=receipt)return;
+        try
+        {
+            if(!shop.Finish(events,receipt))return;
+            _scenes.RestorePresentationPoses();events.Drain();if(Failure==""){Paused=false;ApplyCampaignHandoff();}
+        }
+        catch(Exception error){FieldFailed("Gear merchant completion failed: "+error);}
     }
 
     public void CancelFieldMovie(FieldView owner,in PresentationReceipt receipt)

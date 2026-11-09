@@ -12,6 +12,16 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_gear_merchant_awaits_the_source_menu_before_continuing(self):
+        flow=FieldEventCompiler(bundle(bytes.fromhex('fe5a0280fe8700')),field=71).compile()['flow']
+        edge=flow['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='gear_shop.open',args=dict(merchant=2),**{'await':True})])
+        self.assertIn(dict(op='set',path=['menu_mode'],value=5),edge['effects'])
+        self.assertIn(dict(op='set',path=['menu_open'],value=True),edge['effects'])
+        self.assertEqual(edge['source']['bytes'],'fe5a0280')
+        self.assertTrue(any(effect.get('path')==['menu_open'] and effect.get('value') is False for node in flow['nodes'].values() for transition in node['transitions'] for effect in transition.get('effects',[])))
+        with self.assertRaisesRegex(ValueError,'Gear merchant'):FieldEventCompiler(bundle(bytes.fromhex('fe5a1e8000')),field=71).compile()
+
     def test_scripted_dismount_uses_a_bound_party_slot(self):
         for slot in range(3):
             edge=FieldEventCompiler(bundle(bytes((0xfe,0x20,slot,0))),field=66).compile()['flow']['nodes']['pc.0000']['transitions'][0]

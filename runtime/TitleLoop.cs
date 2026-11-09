@@ -26,6 +26,7 @@ public partial class TitleLoop : Node
     public FieldView? FieldView;
     public AudioDirector Audio = null!;
     public ShopMenu Shop = null!;
+    public GearShopMenu GearShop = null!;
     public AcceptDialog? FailureDialog;
     public CanvasLayer? MovieOverlay;
     public double SceneTickAccumulator;
@@ -110,7 +111,7 @@ public partial class TitleLoop : Node
 
     public override void _Ready()
     {
-        _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); _scenes = GetNode<SceneManager>("/root/SceneManager"); Audio = new AudioDirector(); AddChild(Audio); Shop = new ShopMenu(); AddChild(Shop);
+        _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); _scenes = GetNode<SceneManager>("/root/SceneManager"); Audio = new AudioDirector(); AddChild(Audio); Shop = new ShopMenu(); AddChild(Shop); GearShop = new GearShopMenu(); AddChild(GearShop);
         using var config = new ConfigFile(); if (config.Load(Preferences) == Error.Ok)
         {
             _assets.EnhanceSprites = config.GetValue("xeno", "enhance_sprites", true).AsBool();

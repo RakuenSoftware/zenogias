@@ -57,7 +57,7 @@ class FieldEventCompiler:
         if len(script) < 0x84:
             raise ValueError('Truncated field script header.')
         self.actors = struct.unpack_from('<I', script, 0x80)[0]
-        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 72, 278, 280, 281, 287, 515) or (field == 490 and self.actors != 1):
+        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 71, 72, 278, 280, 281, 287, 515) or (field == 490 and self.actors != 1):
             raise ValueError('This field is outside the verified campaign conversion route.')
         self.code = script[0x84 + self.actors * 0x40:]
         self.actor, self.slot = actor, slot
@@ -567,7 +567,7 @@ class FieldEventCompiler:
                 effects.append(dict(op='math',path=['entities',str(self.actor),bank],operator='bit_and' if mode&4 else 'bit_or',value=~value if mode&4 else value,bits=32,signed=False))
                 if bank=='flags0' and value==0x2000:command('actor.bounds',dict(actor=str(self.actor),shape='capsule' if mode&4 else 'box'))
                 elif bank=='flags4' and value==0x80:command('actor.collision_surface',dict(actor=str(self.actor),enabled=not bool(mode&4)))
-                elif bank=='flags4' and value==0x40000:command('actor.interaction',dict(actor=str(self.actor),facing_radians=math.tau*700/4096 if not mode&4 else math.pi))
+                elif bank=='flags4' and value==0x40000:pass  # The live flag owns the original box-facing constraint.
                 else:raise ValueError(f'Untranslated field flag behavior {bank}/{value:#x} at {pc:#x}')
             elif op in (0xcd,0xce):
                 length=1
@@ -1564,6 +1564,12 @@ class FieldEventCompiler:
                 set_value(['menu_open'],True)
                 command('shop.open',dict(merchant=merchant),True)
                 completion_mutations.append(dict(op='set',path=['menu_open'],value=False))
+            elif op==0xfe and ex==0x5a:
+                length=4;merchant=immediate(2)&255
+                if merchant>=30:raise ValueError('Invalid original Gear merchant stock selector.')
+                set_value(['menu_mode'],5);set_value(['menu_open'],True)
+                command('gear_shop.open',dict(merchant=merchant),True)
+                completion_mutations.append(dict(op='set',path=['menu_open'],value=False))
             elif op==0xfe and ex==0x87 and not self.title:
                 length=2
                 join_condition=dict(path=['menu_open'],value=False)
@@ -2217,6 +2223,10 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     if merchants:
         from .shop_catalog import ShopCatalogImporter
         shop_world=dict(shop_catalog=[ShopCatalogImporter(disc,merchant).export_catalog() for merchant in merchants])
+    gear_merchants=sorted({command['args']['merchant'] for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='gear_shop.open'})
+    if gear_merchants:
+        from .gear_equipment import GearEquipmentImporter,GearMerchantImporter
+        shop_world.update(gear_equipment=GearEquipmentImporter(disc).export_catalog(),gear_shop_catalog=[GearMerchantImporter(disc,merchant).export_catalog() for merchant in gear_merchants])
     encounters=dict(period=0,count=0,reset_requested=False)
     if any(effect.get('path')==['encounters','period'] for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[])):
         encounter_data=unpack(bundle[struct.unpack_from('<I',bundle,0x148)[0]:])

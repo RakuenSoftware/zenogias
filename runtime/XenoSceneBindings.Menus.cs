@@ -18,6 +18,17 @@ public sealed partial class XenoSceneBindings
         var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt receipt)=>shop.Request(world,receipt,merchant)?Error.Ok:Error.Busy,OwnsCompletion:true);return _=>prepared;
     }
 
+    private Func<XenoWorld,XenoPresentation> BindGearShop(JsonElement command)
+    {
+        if(!command.TryGetProperty("await",out var wait) || !wait.GetBoolean())throw new ArgumentException("A Gear merchant needs an owned source invocation.");
+        if(command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext())throw new ArgumentException("Gear merchant identities bind at installation.");
+        var args=command.GetProperty("args");foreach(var property in args.EnumerateObject())if(property.Name!="merchant")throw new ArgumentException("Unbound Gear merchant argument: "+property.Name);
+        var shop=Field.GearShop??throw new ArgumentException("Missing original Gear merchant catalog.");int merchant=args.GetProperty("merchant").GetInt32();
+        bool installed=false;foreach(var catalog in shop.Merchants)installed|=catalog.Merchant==merchant;
+        if(!installed)throw new ArgumentException("The source selects an uninstalled Gear merchant.");
+        var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt receipt)=>shop.Request(world,receipt,merchant)?Error.Ok:Error.Busy,OwnsCompletion:true);return _=>prepared;
+    }
+
     private Func<XenoWorld,XenoPresentation> BindFieldMenu(JsonElement command)
     {
         if (!command.TryGetProperty("await",out var awaited) || !awaited.GetBoolean()) throw new ArgumentException("A field menu requires an owned source invocation.");

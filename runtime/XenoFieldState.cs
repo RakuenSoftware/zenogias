@@ -151,6 +151,7 @@ public sealed class XenoFieldState
     public readonly FieldCheckpointState Checkpoint;
     public readonly FieldMenuState Menu = new();
     public readonly ShopState? Shop;
+    public readonly GearShopState? GearShop;
     public readonly FieldEncounterState Encounters = new();
     public readonly FieldTransitionState Transition = new();
     public readonly FieldMovieState Movie = new();
@@ -187,6 +188,12 @@ public sealed class XenoFieldState
             var catalogs=new ShopCatalog[merchant.ValueKind==JsonValueKind.Array?merchant.GetArrayLength():1];
             if(merchant.ValueKind==JsonValueKind.Array){int index=0;foreach(var entry in merchant.EnumerateArray())catalogs[index++]=new(entry);}else catalogs[0]=new(merchant);
             Shop=new(catalogs);
+        }
+        if(world.TryGetProperty("gear_shop_catalog",out var gearMerchants))
+        {
+            var catalogs=new GearMerchantCatalog[gearMerchants.GetArrayLength()];int index=0;
+            foreach(var entry in gearMerchants.EnumerateArray())catalogs[index++]=new(entry);
+            GearShop=new(new GearEquipmentCatalog(world.GetProperty("gear_equipment")),catalogs);
         }
         if (world.TryGetProperty("entities", out var entities))
             foreach (var entity in entities.EnumerateObject()) count = Math.Max(count, int.Parse(entity.Name, CultureInfo.InvariantCulture) + 1);

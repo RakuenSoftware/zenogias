@@ -217,6 +217,10 @@ def main():
                 for slot in (actor,target):
                     state['battle_slots'][str(slot)].update(mounted=True,gear_engine_output=4,gear_power_scale=10,gear_armour=30,gear_status84=0,gear_status86=0)
                 add(f'gear_post_{index}_{actor}',record,state,retail_physical(overlay,record,state,actor,target,post=True),actor=actor,target=target,index=index,post=True)
+        for bonus in (1,2,10,127,255):
+            record=gear_records[:40];state=battle_world()
+            for slot in (0,3):state['battle_slots'][str(slot)].update(mounted=True,gear_engine_output=4,gear_power_scale=10,gear_power_bonus=bonus,gear_armour=30,gear_armour_bonus=bonus,gear_accuracy_bonus=bonus,gear_ether_defence=20,gear_ether_defence_bonus=bonus)
+            add(f'gear_equipment_modifiers_{bonus}',record,state,retail_physical(overlay,record,state,0,3),actor=0,target=3,index=0)
         for index in (51,52):
             record=records[index*40:(index+1)*40]
             for seed in range(16):

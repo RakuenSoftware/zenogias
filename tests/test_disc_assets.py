@@ -56,7 +56,7 @@ class DiscAssetTests(unittest.TestCase):
         self.assertEqual(state['assigned_gears']['2'],3)
         self.assertEqual(state['assigned_gears']['1'],-1)
         self.assertEqual({key:state['character_stats']['2'][key] for key in XenogearsDisc.GEAR_STATS},
-                         dict(gear_hp=70000,gear_max_hp=100000,gear_fuel=40000,gear_max_fuel=65000,gear_status7c=0x8123,gear_agility=255,
+                         dict.fromkeys(XenogearsDisc.GEAR_STATS,0)|dict(gear_hp=70000,gear_max_hp=100000,gear_fuel=40000,gear_max_fuel=65000,gear_status7c=0x8123,gear_agility=255,
                               gear_engine_output=255,gear_power_scale=129,gear_armour=65000,gear_power_trait0=1,gear_power_trait1=128,gear_power_trait2=255,gear_status80=0x8001,gear_status82=0x1000,gear_status84=0x1234,gear_status86=0xfedc))
         self.assertTrue(all(key not in state['character_stats']['1'] for key in XenogearsDisc.GEAR_STATS))
         self.assertEqual(state['gold'],1234)
@@ -64,6 +64,7 @@ class DiscAssetTests(unittest.TestCase):
         expected.update(hp=7,max_hp=50,ep=3,max_ep=10,weight_base=50,weight_extra=3,attack=255,defence=12,agility=129,status84=0x8001,ap_per_turn=3)
         expected.update(weapon_id=7,accessory_0=1,accessory_1=0,accessory_2=149)
         expected.update({f'abilities_{word}':0 for word in range(4)})
+        expected['gear_command_flags']=0
         expected['party_locked']=False
         self.assertEqual(state['character_stats']['0'],expected)
         self.assertEqual(len(state['character_stats']),11)

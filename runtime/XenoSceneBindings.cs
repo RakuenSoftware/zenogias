@@ -248,6 +248,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             // All referenced streams are prepared while this catalog binds; execution has no pending disc load.
             var ready=new XenoPresentation(static (XenoWorld _,in PresentationReceipt __)=>Error.Ok); return _=>ready;
         }
+        if (type == "gear_shop.open") return BindGearShop(command);
         if (type == "game.menu") return BindFieldMenu(command);
         if (type == "movie.play") return BindMovie(command);
         if (type == "battle.play") return BindBattleHandoff(command);
@@ -563,7 +564,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         {
             string actorId = args.GetProperty("actor").GetString()!;
             ActorBoundsShape? shape = null; bool? enabled = null;
-            Func<XenoWorld, double>? width = null, depth = null, height = null, radius = null, facing = null;
+            Func<XenoWorld, double>? width = null, depth = null, height = null, radius = null;
             foreach (var property in args.EnumerateObject())
                 switch (property.Name)
                 {
@@ -574,7 +575,6 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                     case "height" when type == "actor.bounds": height = NumberLiteral(property.Value); break;
                     case "radius" when type == "actor.bounds": radius = NumberLiteral(property.Value); break;
                     case "enabled" when type == "actor.interaction": enabled = property.Value.GetBoolean(); break;
-                    case "facing_radians" when type == "actor.interaction": facing = NumberLiteral(property.Value); break;
                     default: throw new ArgumentException("Unbound " + type + " argument: " + property.Name);
                 }
             if (command.TryGetProperty("args_from", out var boundArguments))
@@ -585,13 +585,12 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                         case "depth" when type == "actor.bounds": depth = NumberPath(property.Value); break;
                         case "height" when type == "actor.bounds": height = NumberPath(property.Value); break;
                         case "radius" when type == "actor.bounds": radius = NumberPath(property.Value); break;
-                        case "facing_radians" when type == "actor.interaction": facing = NumberPath(property.Value); break;
                         default: throw new ArgumentException("Unbound " + type + " operand: " + property.Name);
                     }
             var scene = _scene;
             XenoPresentationAction apply = type == "actor.bounds"
                 ? (XenoWorld world, in PresentationReceipt _) => scene.SetActorBounds(actorId, shape, width == null ? null : (float)width(world), depth == null ? null : (float)depth(world), height == null ? null : (float)height(world), radius == null ? null : (float)radius(world))
-                : (XenoWorld world, in PresentationReceipt _) => scene.SetActorInteraction(actorId, enabled, facing == null ? null : (float)facing(world));
+                : (XenoWorld world, in PresentationReceipt _) => scene.SetActorInteraction(actorId, enabled);
             var instruction = new XenoPresentation(apply); return _ => instruction;
         }
         if (type is "actor.heading" or "dialogue.wait") return BindPresentation(command, default);
