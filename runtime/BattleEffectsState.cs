@@ -21,6 +21,8 @@ public class BattleEffectMotion
     public string ParentActor="";
     public int TargetSlot;
     public long[] Locals=[];
+    public long[] ColorBytes=[];
+    public double[] DisplayColor=[];
     public Vector3 Position,Rotation;
     public double Heading,Pitch,Radius,MotionSpeed,AttachmentY;
     public long Random,Scratch,MoveSpeed,MoveOperand,AttachmentExtent,AttachmentHeight,CameraRatio;
@@ -29,8 +31,6 @@ public sealed class BattleEffectInvocation : BattleEffectMotion
 {
     public long Requested,Running,Completed,Generation,ReactionGeneration,ClockStart,Deadline,VoiceAt,WaitDuration,ApproachWatch,ApproachInterrupt,ApproachTick;
     public bool Protected;
-    public long[] ColorBytes=[];
-    public double[] DisplayColor=[];
     public BattleEffectOperands[] Bound=[];
 }
-public sealed class BattleEffectOperands { public double VelocityX,Radians,SpeedTowardDestination;public long Actors; }
+public sealed class BattleEffectOperands { public double VelocityX,Radians,SpeedTowardDestination;public long Actors,Ticks; }

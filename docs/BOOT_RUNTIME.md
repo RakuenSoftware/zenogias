@@ -575,14 +575,18 @@ Run `res://tests/validate_transport.tscn` on an isolated display with
 `--world-out=<next-world>` / `--capture=<image>`. Use no stage flag for the first
 flyover, then `--dream`, `--cain`, `--observer`, `--attack`, `--surface`,
 `--desert`, `--second-attack`, `--cell`, `--deck`, `--hold`, `--escape`,
-`--launch`, `--duel`, `--cave-fall` and `--cave-landing` in that order.
+`--launch`, `--duel`, `--cave-fall`, `--cave-landing`, `--cave-entrance`
+and `--cave-passage` in that order.
 Each stage consumes the previous stage’s earned output. Deck and hold checks
 walk through shared walkmesh edges, jump between the original deck layers,
 interact and fight using normal player command input, including healing items.
 The escape check avoids the source’s slipping surfaces. The duel requires an actual
 victory before progress45 and captures both Gears with the ordinary command camera.
 The fall/landing require the same Fei and Bart roster records and the packed Gear
-field drawing mode; saves retain that drawing mode. Field62 uses its progress43
+field drawing mode; saves retain that drawing mode. Bart rejoins during field64;
+the two exploration checks walk original exits64→67→65, finish natural encounters
+and require input for both mounted pilots. Formation1 retains its Gear plus four
+on-foot enemies. Field62 uses its progress43
 profile, excluding only bone parents of models provably hidden and disabled before
 the first draw. The later progress96 profile retains those parents.
 The dream stage approaches Citan, talks and confirms the original rest option through normal

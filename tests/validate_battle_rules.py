@@ -36,7 +36,7 @@ def apply_reference(state):
         if actor['status7c']&32768:battle['damage_result_mask']|=1<<slot;continue
         if kind in (0,5,7,8):
             stat='gear_hp' if mounted else 'hp'
-            actor[stat]=max(0,(actor[stat] if mounted else signed16(actor[stat]))-(amount if mounted else signed16(amount)))& (0xffffffff if mounted else 65535);changed=True
+            actor[stat]=max(0,(actor[stat] if mounted else signed16(actor[stat]))-((amount&65535) if mounted else signed16(amount)))& (0xffffffff if mounted else 65535);changed=True
             if actor[stat]==0:
                 battle['damage_result_mask']|=1<<slot;actor['status7c']|=32768
                 if mounted:actor['gear_status7c']|=32768

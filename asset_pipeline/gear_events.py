@@ -160,7 +160,7 @@ class GearEventCompiler:
                     elif selector==1:
                         model=getattr(rig,'base_sound_source',{'battle-weltall':0,'battle-enemy0':1,'battle-enemy2':2,'battle-enemy1':3}.get(rig.resource))
                         if model is None:raise ValueError('Unverified timed Gear base sound source.')
-                        asset,kind,resource=f'gear.base.{getattr(rig,"base_sound_name",rig.resource)}.{sound}','gear_base_sound',model*256+sound
+                        asset,kind,resource=f'gear.base.{getattr(rig,"base_sound_name",rig.resource)}.{sound}',getattr(rig,'base_sound_kind','gear_base_sound'),model*256+sound
                     elif selector==2 and bank is not None:asset,kind,resource=f'gear.aux.{bank}.{sound}','gear_sound',bank*256+sound
                     else:raise ValueError('Unresolved timed Gear sound bank.')
                     requests.add((kind,resource,'sound/'+asset))
@@ -549,7 +549,7 @@ class GearEventCompiler:
                 elif arg==1:
                     model=getattr(self.rig,'base_sound_source',{'battle-weltall':0,'battle-enemy0':1,'battle-enemy2':2,'battle-enemy1':3}.get(self.rig.resource))
                     if model is None:raise ValueError('Unverified Gear sound fade owner.')
-                    asset,kind,sound_resource=f'gear.base.{getattr(self.rig,"base_sound_name",self.rig.resource)}.{sound}','gear_base_sound',model*256+sound
+                    asset,kind,sound_resource=f'gear.base.{getattr(self.rig,"base_sound_name",self.rig.resource)}.{sound}',getattr(self.rig,'base_sound_kind','gear_base_sound'),model*256+sound
                 elif arg==2 and self.bank is not None:asset,kind,sound_resource=f'gear.aux.{self.bank}.{sound}','gear_sound',self.bank*256+sound
                 else:raise ValueError('Untranslated Gear sound fade bank.')
                 audio_requests.add((kind,sound_resource,'sound/'+asset))

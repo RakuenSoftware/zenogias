@@ -295,6 +295,14 @@ class BattleEffectsTests(unittest.TestCase):
         child=next(flow for flow in compiler.catalog if flow['id'].startswith('attack.child.'))
         self.assertNotEqual(child['enter_commands'][0]['args']['actor'],root['actor'])
 
+    def test_child_retains_parent_drawing_bank_with_independent_code(self):
+        compiler=BattleEffectCompiler(None)
+        data=bytearray(26);struct.pack_into('<3H',data,0,0x500,4,0);data[6:10]=bytes.fromhex('e00900 8e');struct.pack_into('<3H',data,16,0,4,0);data[22:26]=bytes.fromhex('be0100 8e')
+        compiler.sources['aux']=bytes(data);compiler.sources[None]=bytes(data);common=[];aux=[]
+        compiler.sprites['aux']=SimpleNamespace(frame=aux.append);compiler.sprites[None]=SimpleNamespace(frame=common.append)
+        compiler.controller('effect','aux',0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        self.assertEqual(common,[1]);self.assertEqual(aux,[])
+
     def test_target_drawing_replacement_uses_enemy_bank_and_static_recipient(self):
         compiler=BattleEffectCompiler(None,{'0':{'rig':'weltall'},'4':{'drawing_bank':'enemy.11.0'}},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
         data=struct.pack('<3H',0x500,4,0)+bytes.fromhex('e30a00 8e')+bytes(6)+struct.pack('<3H',0,4,0)+bytes.fromhex('8e')

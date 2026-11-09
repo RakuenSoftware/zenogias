@@ -61,7 +61,7 @@ class AudioAssetImporter:
             folder = Path(temporary)
             jobs,provenance = [],[]
             for request_index,(kind,identifier,destination) in enumerate(requests):
-                if kind not in ('music','sound','field_sound','gear_sound','gear_base_sound','battle_sound','character_sound','sprite_sound','ability_sound'):raise ValueError('Unknown audio asset family.')
+                if kind not in ('music','sound','field_sound','gear_sound','gear_base_sound','party_gear_sound','battle_sound','character_sound','sprite_sound','ability_sound'):raise ValueError('Unknown audio asset family.')
                 sound_id=identifier;additional_banks=[]
                 if kind in ('sound','field_sound'):
                     bank = self.disc.file(24)
@@ -124,10 +124,17 @@ class AudioAssetImporter:
                     if len(sequence)<24 or sequence[:4]!=b'seds' or len(bank)<34 or (embedded is not None and len(embedded)<34) or bank[:4]!=b'wds ' or (embedded is not None and embedded[:4]!=b'wds ') or struct.unpack_from('<H',sequence,22)[0]!=struct.unpack_from('<H',bank,32)[0] or (embedded is not None and struct.unpack_from('<H',embedded,32)[0]==struct.unpack_from('<H',bank,32)[0]):raise ValueError('Sprite attack banks do not match the resident-plus-fragment layout.')
                     additional_banks=[] if embedded is None else [embedded]
                     sound_id|=struct.unpack_from('<H',sequence,20)[0]<<16
-                elif kind=='gear_base_sound':
+                elif kind in ('gear_base_sound','party_gear_sound'):
                     from .rig_assets import RigAssetImporter
                     model,sound_id=divmod(identifier,256)
-                    if model==0:control=self.disc.file(self.disc.dirs[41]+1)
+                    if kind=='party_gear_sound':
+                        from .xenogears_disc import unpack
+                        overlay=unpack(self.disc.file(38))
+                        if hashlib.sha256(overlay).hexdigest()!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':raise ValueError('Unverified party Gear audio table.')
+                        start=overlay[0x800c3508-0x8006faf0+model*2]
+                        if not start:raise ValueError('Party Gear sound references an absent original model.')
+                        control=self.disc.file(self.disc.dirs[41]+start)
+                    elif model==0:control=self.disc.file(self.disc.dirs[41]+1)
                     elif model in (1,2,3):
                         # Verified opening enemy set: models 0 and 2. Its model and
                         # control pointers are independent within the battle bundle.
@@ -175,13 +182,13 @@ class AudioAssetImporter:
                     resident=self.disc.file(24)
                     if resident[:4]!=b'wds ' or struct.unpack_from('<H',resident,32)[0]!=0:raise ValueError('Missing resident music sample bank.')
                     if bank_id!=0:additional_banks=[resident]
-                if kind in ('gear_sound','gear_base_sound','battle_sound','sprite_sound','character_sound','ability_sound'):
+                if kind in ('gear_sound','gear_base_sound','party_gear_sound','battle_sound','sprite_sound','character_sound','ability_sound'):
                     # Sequences can select another bank with FC/7C while playing;
                     # the header's initial bank0 does not describe all instruments.
                     # Directory2C files5/6 supply the battle banks2/1. Leaving them
                     # absent makes the retail driver fall back to bank0's UI tones.
                     battle_banks=[]
-                    for offset,expected in ((4,1),)+(((3,2),) if kind in ('gear_sound','gear_base_sound','battle_sound') else ()):
+                    for offset,expected in ((4,1),)+(((3,2),) if kind in ('gear_sound','gear_base_sound','party_gear_sound','battle_sound') else ()):
                         battle_bank=self.disc.file(self.disc.dirs[44]+offset)
                         if battle_bank[:4]!=b'wds ' or len(battle_bank)<34 or struct.unpack_from('<H',battle_bank,32)[0]!=expected:raise ValueError('Missing original battle sample bank '+str(expected))
                         battle_banks.append(battle_bank)

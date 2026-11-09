@@ -57,7 +57,7 @@ class FieldEventCompiler:
         if len(script) < 0x84:
             raise ValueError('Truncated field script header.')
         self.actors = struct.unpack_from('<I', script, 0x80)[0]
-        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 72, 278, 280, 281, 287, 515) or (field == 490 and self.actors != 1):
+        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 67, 72, 278, 280, 281, 287, 515) or (field == 490 and self.actors != 1):
             raise ValueError('This field is outside the verified campaign conversion route.')
         self.code = script[0x84 + self.actors * 0x40:]
         self.actor, self.slot = actor, slot
@@ -1087,6 +1087,11 @@ class FieldEventCompiler:
                 for character in self.gear_owners:
                     for current,maximum in (('gear_hp','gear_max_hp'),('gear_fuel','gear_max_fuel')):
                         effects.append(dict(op='copy',path=['character_stats',str(character),current],value_path=['character_stats',str(character),maximum]))
+            elif op==0xfe and ex==0xa6:
+                # US800888a4 allocates an alternate eight-byte VRAM upload
+                # descriptor and stores original/new texture-page locations.
+                # Decoded immutable atlases have independent image storage.
+                length=6
             elif op==0xfe and ex==0xa7:
                 # US800889bc replaces the two VRAM animation upload buffers.
                 # Immutable decoded character banks have independent image

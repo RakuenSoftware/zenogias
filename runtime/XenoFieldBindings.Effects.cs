@@ -112,6 +112,22 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
                             int axis=index;Number(prefix+"rotation/"+"xyz"[axis],_=>registers.Rotation[axis],(_,value)=>{ var point=registers.Rotation;point[axis]=(float)value;registers.Rotation=point; });
                         }
                         Record(prefix+"rotation",_=>registers.Rotation,(_,value)=>registers.Rotation=value,static value=>new Vector3(value.GetProperty("x").GetSingle(),value.GetProperty("y").GetSingle(),value.GetProperty("z").GetSingle()),prefix+"rotation/x",prefix+"rotation/y",prefix+"rotation/z");break;
+                    case "color_bytes":
+                        var integers=registers.ColorBytes=new long[3];
+                        foreach (var entry in field.Value.EnumerateObject())
+                        {
+                            int index=int.Parse(entry.Name,CultureInfo.InvariantCulture);if ((uint)index>=integers.Length) throw new ArgumentException("Invalid effect local register.");
+                            integers[index]=entry.Value.GetInt64();Integer(prefix+field.Name+"/"+entry.Name,_=>integers[index],(_,value)=>integers[index]=value);
+                        }
+                        break;
+                    case "display_color":
+                        var colors=registers.DisplayColor=new double[3];
+                        foreach (var entry in field.Value.EnumerateObject())
+                        {
+                            int index=int.Parse(entry.Name,CultureInfo.InvariantCulture);if ((uint)index>=3) throw new ArgumentException("Invalid effect color component.");
+                            colors[index]=entry.Value.GetDouble();Number(prefix+"display_color/"+entry.Name,_=>colors[index],(_,value)=>colors[index]=value);
+                        }
+                        break;
                     default:
                         if (effect==null) throw new ArgumentException("Unknown effect motion register: "+field.Name);
                         switch (field.Name)
@@ -139,25 +155,10 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
                                         case "velocity_x":operands.VelocityX=operand.Value.GetDouble();Number(prefix+"bound/"+point.Name+"/velocity_x",_=>operands.VelocityX,(_,value)=>operands.VelocityX=value);break;
                                         case "speed_toward_destination":operands.SpeedTowardDestination=operand.Value.GetDouble();Number(prefix+"bound/"+point.Name+"/speed_toward_destination",_=>operands.SpeedTowardDestination,(_,value)=>operands.SpeedTowardDestination=value);break;
                                         case "radians":operands.Radians=operand.Value.GetDouble();Number(prefix+"bound/"+point.Name+"/radians",_=>operands.Radians,(_,value)=>operands.Radians=value);break;
+                                        case "ticks":operands.Ticks=operand.Value.GetInt64();Integer(prefix+"bound/"+point.Name+"/ticks",_=>operands.Ticks,(_,value)=>operands.Ticks=value);break;
                                         case "actors":operands.Actors=operand.Value.GetInt64();Integer(prefix+"bound/"+point.Name+"/actors",_=>operands.Actors,(_,value)=>operands.Actors=value);break;
                                         default:throw new ArgumentException("Unknown captured drawing operand: "+operand.Name);
                                     }
-                                }
-                                break;
-                            case "color_bytes":
-                                var integers=effect.ColorBytes=new long[3];
-                                foreach (var entry in field.Value.EnumerateObject())
-                                {
-                                    int index=int.Parse(entry.Name,CultureInfo.InvariantCulture);if ((uint)index>=integers.Length) throw new ArgumentException("Invalid effect local register.");
-                                    integers[index]=entry.Value.GetInt64();Integer(prefix+field.Name+"/"+entry.Name,_=>integers[index],(_,value)=>integers[index]=value);
-                                }
-                                break;
-                            case "display_color":
-                                var colors=effect.DisplayColor=new double[3];
-                                foreach (var entry in field.Value.EnumerateObject())
-                                {
-                                    int index=int.Parse(entry.Name,CultureInfo.InvariantCulture);if ((uint)index>=3) throw new ArgumentException("Invalid effect color component.");
-                                    colors[index]=entry.Value.GetDouble();Number(prefix+"display_color/"+entry.Name,_=>colors[index],(_,value)=>colors[index]=value);
                                 }
                                 break;
                             default:throw new ArgumentException("Unknown effect invocation register: "+field.Name);

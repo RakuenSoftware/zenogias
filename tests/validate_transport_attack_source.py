@@ -122,6 +122,20 @@ def main():
             cpu.emu_start(0x800977a4,0x80097d98,count=10000)
             assert tuple(cpu.reg_read(reg) for reg in (UC_MIPS_REG_S5,UC_MIPS_REG_S3,UC_MIPS_REG_S4))==tuple((a+b)&0xffffffff for a,b in zip(origin,delta))
         cpu.hook_del(square_hook);cpu.hook_del(leading_hook)
+        alternate_uploads=0
+        for packed,vertical in ((14,0),(0x2f,17),(0x10,255)):
+            native=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);native.mem_map(0,0x200000)
+            native.mem_write(load&0x1fffffff,executable[2048:2048+struct.unpack_from('<I',executable,28)[0]]);native.mem_write(0x6faf0,overlay);native.reg_write(UC_MIPS_REG_GP,struct.unpack_from('<I',executable,20)[0])
+            native.mem_write(0xafb10,struct.pack('<I',0x80110000));native.mem_write(0x110004,struct.pack('<I',0x80120000));native.mem_write(0x12007c,struct.pack('<I',0x80130000));native.mem_write(0x120024,struct.pack('<I',0x80131000));native.mem_write(0x131004,struct.pack('<2H',256,128))
+            native.mem_write(0xb0078,struct.pack('<I',0x80140000));native.mem_write(0xadc00,struct.pack('<I',0x80150000));native.mem_write(0x150000,bytes((0xa6,))+struct.pack('<2H',0x8000|packed,0x8000|vertical));allocated=[]
+            def allocate(machine,*_):
+                allocated.append(machine.reg_read(UC_MIPS_REG_A0));machine.reg_write(UC_MIPS_REG_V0,0x80160000);machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+            native.hook_add(UC_HOOK_CODE,allocate,begin=0x80031bdc,end=0x80031bdc);native.reg_write(UC_MIPS_REG_SP,0x801ff000);native.reg_write(UC_MIPS_REG_RA,0x801fff00)
+            native.emu_start(0x800888a4,0x801fff00,count=10000)
+            assert allocated==[8] and struct.unpack('<4H',native.mem_read(0x160000,8))==(256,128,(packed&15)*64,(packed>>4)*256+vertical),(packed,vertical,allocated,struct.unpack('<4H',native.mem_read(0x160000,8)))
+            assert struct.unpack('<H',native.mem_read(0x1400cc,2))[0]==5
+            alternate_uploads+=1
+        print(f'XENO_ALTERNATE_SPRITE_UPLOAD_PASS cases={alternate_uploads} original_addresses=1 independent_decoded_atlases=1')
         print('XENO_CAVE_SOURCE_PASS parked_gear_signals=12 computed_branches=5 relative_3d_destinations=2 original_handlers=1')
         cpu.mem_write(0xb2384,bytes(4));offsets=(-10,0,-20,1,-30,2,-40,3)
         for opcode,handler,first in ((0xc8,0x80088cf8,0),(0xc9,0x80088d18,4)):

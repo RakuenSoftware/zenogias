@@ -624,6 +624,12 @@ class FieldEventsTests(unittest.TestCase):
             self.assertEqual(edge['to'],target)
         with self.assertRaises(ValueError):FieldEventCompiler(bundle(bytes.fromhex('fe743e')),field=16).compile()
 
+    def test_alternate_texture_upload_retains_decoded_drawing_and_next_instruction(self):
+        flow=FieldEventCompiler(bundle(bytes.fromhex('fea6 0e80 0080 00')),field=65).compile()['flow']
+        edge=flow['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge.get('commands',[]),[]);self.assertEqual(edge.get('effects',[]),[]);self.assertEqual(edge['to'],'pc.0006')
+        with self.assertRaises(ValueError):FieldEventCompiler(bundle(bytes.fromhex('fea6 0e80 00')),field=65).compile()
+
     def test_dialog_activation_commands_disable_and_restore_manual_interaction(self):
         flow=FieldEventCompiler(bundle(bytes.fromhex('2a2b00')),field=17).compile()['flow']
         for key,enabled in (('pc.0000',False),('pc.0001',True)):

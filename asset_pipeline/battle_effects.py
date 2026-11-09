@@ -455,7 +455,9 @@ class BattleEffectCompiler:
                 else:
                     child_bank=bank
                     child_header=pc+struct.unpack_from('<h',data,pc)[0];pc+=2
-                child_context=dict(context) if child_bank==bank else {key:value for key,value in context.items() if key!='drawing_bank'}
+                # Child code can remain in an auxiliary bank while its source
+                # drawing pointer follows the parent (including mode5's atlas).
+                child_context=dict(context,drawing_bank=sprite_bank)
                 child_context.update(parent_completed=own+['completed'],parent_requested=own+['requested'])
                 child_identifier=identifier+'.child.'+str(step);child_path=['battle_effects',child_identifier]
                 captured=[]
@@ -1079,7 +1081,6 @@ class BattleEffectCompiler:
                     emit([dict(type='camera.fit',args=args)])
             elif op==0xc3 and data[pc]==0x48:
                 # 800b433c changes the object matrix from S*R to R*S.
-                if mode==15:raise ValueError('Untranslated model matrix scale order.')
                 pc+=1
                 emit([dict(type='sprite.style',args=dict(actor=actor,scale_before_rotation=True))])
             elif op==0xc3 and data[pc]==0x08:

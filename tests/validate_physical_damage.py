@@ -14,7 +14,7 @@ from asset_pipeline.battle_rules import BattleRulesCompiler
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 from asset_pipeline.rig_assets import RigAssetImporter
 from asset_pipeline.battle_assets import BattleAssetImporter
-from tests.validate_battle_rules import world,apply_reference
+from tests.validate_battle_rules import world,apply_reference,retail_apply
 
 
 def battle_world():
@@ -146,7 +146,7 @@ def main():
                         catalog=[dict(id='battle.rules.physical.3.0.64',parameters=dict(operation='Recovery',power=power,hit_modifier=0,party=False))]
                         add(f'recovery_{mounted}_{loadout}_{maximum}_{power}',bytes(record),state,expected,index=64,catalog=catalog)
                         cases[-1]['expected'] += [dict(path=['battle_slots','0',field],value=expected['battle_slots']['0'][field]) for field in ('status84','status88','status8c')]+[dict(path=['battle','recovery_mask'],value=1)]
-        for kind,index,handler in (('healing',69,0x80095690),('maximum_hp_damage',30,0x80096018)):
+        for kind,index,handler in (('healing',69,0x80095690),('resource_damage',30,0x80096018)):
             record=records[index*40:(index+1)*40]
             decoded=BattleRulesCompiler.attack_record(record)
             for mounted in (False,True):
@@ -156,10 +156,32 @@ def main():
                             state=battle_world();state['random_seed']=seed
                             state['battle_slots']['3'].update(ether=ether,status8a=0x2000,special_accuracy=35)
                             state['battle_slots']['0'].update(mounted=mounted,status8c=traits,max_hp=65000,gear_max_hp=99999)
-                            parameters=dict(decoded,operation='Healing' if kind=='healing' else 'MaximumHpDamage',party=False,hit_modifier=0)
+                            parameters=dict(decoded,operation='Healing' if kind=='healing' else 'ResourceDamage',party=False,hit_modifier=0)
                             catalog=[dict(id='battle.rules.physical.3.0.'+str(index),parameters=parameters)]
                             expected=retail_physical(overlay,record,state,3,0,handler=handler)
                             add(f'{kind}_{int(mounted)}_{ether}_{traits}_{seed}',record,state,expected,index=index,catalog=catalog)
+        for mounted in (False,True):
+            for seed in (0,1,7,31):
+                for status in (0,0x2000):
+                    record=bytes.fromhex('00000000000000000000001000000000001400000000000000000000000000000200000000000000')
+                    state=battle_world();state['random_seed']=seed;state['battle_slots']['0'].update(mounted=mounted,status7c=status)
+                    add(f'cave_forced_miss_{mounted}_{seed}_{status}',record,state,retail_physical(overlay,record,state,3,0,post=True),post=True)
+                for divisor in (1,2,3,255):
+                    record=bytearray(40);record[0x16]=4;record[0x11]=divisor;record=bytes(record)
+                    decoded=BattleRulesCompiler.attack_record(record);state=battle_world();state['random_seed']=seed
+                    state['battle_slots']['3']['special_accuracy']=60;state['battle_slots']['0'].update(mounted=mounted,hp=399,gear_hp=75001)
+                    catalog=[dict(id='battle.rules.physical.3.0.1',parameters=dict(decoded,operation='ResourceDamage',party=False,hit_modifier=0))]
+                    expected=retail_physical(overlay,record,state,3,0,handler=0x80096018)
+                    native_application=retail_apply(overlay,expected);reference_application=apply_reference(expected)
+                    assert native_application['battle_slots']['0']['gear_hp']==reference_application['battle_slots']['0']['gear_hp']
+                    add(f'cave_resource_damage_{mounted}_{seed}_{divisor}',record,state,expected,catalog=catalog)
+        for mounted in (False,True):
+            for power in (0,1,4,255):
+                for maximum in (1800,99999,0xffffffff):
+                    record=bytearray(40);record[0x16]=7;record[0x11]=power;record=bytes(record)
+                    decoded=BattleRulesCompiler.attack_record(record);state=battle_world();state['battle_slots']['0'].update(mounted=mounted,gear_hp=100,gear_max_hp=maximum)
+                    catalog=[dict(id='battle.rules.physical.3.0.1',parameters=dict(decoded,operation='GearRepair',party=False,hit_modifier=0))]
+                    add(f'cave_gear_repair_{mounted}_{power}_{maximum}',record,state,retail_physical(overlay,record,state,3,0,handler=0x8009bd94),catalog=catalog)
         for index in range(7):
             record=gear_records[index*40:(index+1)*40]
             for actor,target in ((0,3),(3,0)):

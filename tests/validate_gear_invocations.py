@@ -5,7 +5,7 @@ import struct
 import sys
 from types import SimpleNamespace
 from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
-from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_A3,UC_MIPS_REG_FP,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_S0,UC_MIPS_REG_S3,UC_MIPS_REG_S4,UC_MIPS_REG_S6
+from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_A3,UC_MIPS_REG_FP,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_S0,UC_MIPS_REG_S3,UC_MIPS_REG_S4,UC_MIPS_REG_S6,UC_MIPS_REG_V1,UC_MIPS_REG_V0
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
@@ -39,6 +39,15 @@ def main():
             machine.emu_start(0x800aa934,0x801ff000,count=1000)
             assert bytes(machine.mem_read(0x120000,len(before)))==before
             null_cases+=1
+    party_model_cases=0
+    for gear,expected in ((0,1),(4,15)):
+        machine=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);machine.mem_map(0,0x200000);machine.mem_write(0x6faf0,overlay)
+        machine.hook_add(UC_HOOK_CODE,lambda m,*_:(m.reg_write(UC_MIPS_REG_V0,0x80160000),m.reg_write(UC_MIPS_REG_PC,m.reg_read(UC_MIPS_REG_RA))),begin=0x80031bdc,end=0x80031bdc)
+        for register,value in ((UC_MIPS_REG_SP,0x801fc000),(UC_MIPS_REG_V1,gear),(UC_MIPS_REG_S4,0)):machine.reg_write(register,value)
+        machine.emu_start(0x800a95b0,0x800a95f8,count=1000)
+        assert machine.reg_read(UC_MIPS_REG_S0)==expected
+        assert overlay[0x800c3508-0x8006faf0+gear*2]==expected
+        party_model_cases+=1
     fade_cases=0
     for bank in range(3):
         machine=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);machine.mem_map(0,0x200000);machine.mem_write(0x6faf0,overlay)
@@ -135,7 +144,7 @@ def main():
             assert len(camera_calls)==1 and camera_calls[0][0]==(0 if opcode==0x67 else opcode-0x5e),camera_calls
             assert cpu.mem_read(0xc3df8,1)==bytes((enabled,))
             camera_cases+=1
-    print(f'XENO_RETAIL_GEAR_INVOCATIONS_PASS cases={cases} independent_script_sources={source_cases} mesh_loading_modes={mode_cases} null_mecha_requests={null_cases} sound_fade_banks={fade_cases} original_selector=1 original_recipient_loop=1 independent_targets=1 tail_handoff=1 empty_recipient_masks={empty_cases} reaction_masks={reaction_cases} inactive_camera_commands={camera_cases}')
+    print(f'XENO_RETAIL_GEAR_INVOCATIONS_PASS cases={cases} independent_script_sources={source_cases} mesh_loading_modes={mode_cases} null_mecha_requests={null_cases} sound_fade_banks={fade_cases} party_gear_model_banks={party_model_cases} original_selector=1 original_recipient_loop=1 independent_targets=1 tail_handoff=1 empty_recipient_masks={empty_cases} reaction_masks={reaction_cases} inactive_camera_commands={camera_cases}')
 
 
 if __name__=='__main__':main()

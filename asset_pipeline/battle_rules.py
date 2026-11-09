@@ -664,7 +664,7 @@ class BattleRulesCompiler:
         ap={str(character):[resource[character*0x110+offset] for offset in (0xcc,0xcd,0xce)]+[50] for character in range(11)}
         unlocks={}
         for character in character_library:
-            if character not in (0,1,2):raise ValueError('This Result linker verifies Fei, Elly and Citan unlocks.')
+            if character not in (0,1,2,3):raise ValueError('This Result linker requires an installed campaign character.')
             base=character*0x110
             unlocks[str(character)]=dict(primary=[[struct.unpack_from('<H',resource,base+candidate*14+i*2)[0] for i in range(7)] for candidate in range(13)],
                 levels=list(resource[base+0x100:base+0x10d]),secondary=list(resource[base+0xf0:base+0xfc]),derived_physical=list(resource[base+0xd0:base+0xd9]),derived_ether=list(resource[base+0xe0:base+0xed]))
@@ -1362,7 +1362,7 @@ class BattleRulesCompiler:
         if attack[0x16]==0:
             if flags&0x100 and (attack[0x1a]!=1 or attack[0x1b]!=1):raise ValueError('Unconverted ether power or defence selector.')
             if not flags&0x100 and (attack[0x1a]==1 or attack[0x1b] or attack[0x22]):raise ValueError('Unverified physical stat or element selector.')
-            if flags&~0x8d01 or attack[0x10]&~0xf0 or attack[0x1a] not in (0,1,2) or attack[0x1b] not in (0,1) or attack[0x22]&~0x3f:
+            if flags&~0x9d01 or attack[0x10]&~0xf0 or attack[0x1a] not in (0,1,2) or attack[0x1b] not in (0,1) or attack[0x22]&~0x3f:
                 raise ValueError('Physical record requires another weapon, element or damage handler.')
             return dict(operation='physical',power=attack[0x11],hit_modifier=struct.unpack_from('<b',attack,0x15)[0],
                         **(dict(attack_flags=flags) if flags else {}),**(dict(power_components=attack[0x10]) if attack[0x10] else {}),
@@ -1378,8 +1378,10 @@ class BattleRulesCompiler:
             return dict(operation='healing',power=attack[0x11])
         if attack[0x16]==6 and not flags:
             return dict(operation='recovery',power=attack[0x11])
-        if attack[0x16]==4 and attack[0x1a]==6 and attack[0x18] in (0,1):
-            return dict(operation='maximum_hp_damage',power=0,accuracy=attack[0x1c],accuracy_mode=attack[0x18])
+        if attack[0x16]==7 and not flags:
+            return dict(operation='gear_repair',power=attack[0x11])
+        if attack[0x16]==4 and attack[0x1a] in (0,6) and attack[0x18] in (0,1) and (attack[0x1a]==6 or attack[0x11]>0):
+            return dict(operation='resource_damage',power=attack[0x11],stat_selector=attack[0x1a],accuracy=attack[0x1c],accuracy_mode=attack[0x18])
         raise ValueError(f'Unconverted attack result kind {attack[0x16]}.')
 
     @staticmethod

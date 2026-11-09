@@ -741,7 +741,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             if(!applied)battle.Damage[target.Slot].Type=6;
             return CommandResult.Success;
         }
-        if(arguments.Operation is CombatOperation.Healing or CombatOperation.MaximumHpDamage or CombatOperation.Recovery)
+        if(arguments.Operation is CombatOperation.Healing or CombatOperation.ResourceDamage or CombatOperation.Recovery or CombatOperation.GearRepair)
         {
             var attacker=arguments.Attacker;var target=arguments.Target;
             if(attacker==null || target==null || !ReferenceEquals(battle[attacker.Slot],attacker) || !ReferenceEquals(battle[target.Slot],target) || !attacker.Filled || !target.Filled)return new(false,"Invalid combat participant.");
@@ -754,6 +754,12 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 t.Status7c=t.Status80=t.Status84=t.Status88=t.Status8c=0;
                 packet.Type=2;packet.Amount=unchecked((ushort)t.MaxHp)*arguments.Power/10;
                 battle.RecoveryMask|=1<<target.Slot;
+            }
+            else if(arguments.Operation==CombatOperation.GearRepair)
+            {
+                // Retail8009bd94 uses the target Gear maximum even on foot;
+                // its multiplication wraps to an unsigned word before division.
+                packet.Type=2;packet.Amount=unchecked((uint)(arguments.Power*t.Gear.MaxHp))/20;
             }
             else if(arguments.Operation==CombatOperation.Healing)
             {
@@ -768,15 +774,17 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             }
             else
             {
-                // Retail 80096018, selector6: publish the old maximum before
-                // capping the authoritative maximum resource to 9999.
+                // Retail 80096018: selector0 divides the current resource;
+                // selector6 publishes the maximum before capping it to 9999.
                 int accuracy=arguments.AccuracyMode==0?a.SpecialAccuracy:arguments.Accuracy;
                 uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;
                 if((int)((seed>>16)&32767)%100>accuracy)packet.Type=6;
                 else
                 {
-                    packet.Type=0;packet.Amount=unchecked((int)target.MaxHp);
-                    if(target.Mounted)t.Gear.MaxHp=Math.Min(t.Gear.MaxHp,9999);else t.MaxHp=Math.Min(t.MaxHp,9999);
+                    if(arguments.StatSelector==0 && arguments.Power<=0)return new(false,"Resource damage requires a positive divisor.");
+                    if(arguments.StatSelector is not (0 or 6))return new(false,"Unsupported resource damage selector.");
+                    packet.Type=0;packet.Amount=arguments.StatSelector==0?unchecked((int)(target.Hp/(uint)arguments.Power)):unchecked((int)target.MaxHp);
+                    if(arguments.StatSelector==6){if(target.Mounted)t.Gear.MaxHp=Math.Min(t.Gear.MaxHp,9999);else t.MaxHp=Math.Min(t.MaxHp,9999);}
                 }
             }
             return CommandResult.Success;
@@ -797,7 +805,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             int aElement = a.Status8c | a.Status8e, tElement = t.Status8c | t.Status8e;
             int aStatus = a.Status7c, tStatus = t.Status7c;
             uint seed = world.RandomSeed; int hit;
-            if ((tAccuracy & 0x100) != 0) hit = 3;
+            if ((arguments.AttackFlags&0x1000)!=0 || (tAccuracy & 0x100) != 0) hit = 3;
             else if ((tStatus & 0x2000) != 0 || (t.Status80 & 0x1000) != 0 || (arguments.AttackFlags&0x8000)!=0) hit = 1;
             else
             {

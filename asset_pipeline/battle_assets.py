@@ -18,10 +18,19 @@ class BattleAssetImporter(RigAssetImporter):
     BATTLE_VOICE_FILES=tuple({9:2,10:6,8:15}.get(character,character)+0x52 for character in range(17))
 
     def rig_importers(self):
-        campaign=(self.field,self.battle) in ((24,15),(54,0),(55,1),(62,2)) or self.field==64 and 1<=self.battle<=5
+        campaign=(self.field,self.battle) in ((24,15),(54,0),(55,1),(62,2)) or self.field in (64,67) and 1<=self.battle<=5
         if not campaign and (self.field!=2 or self.battle not in (1,2,3)):raise ValueError('This Gear roster is outside the verified campaign route.')
         enemy=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2+1)
-        definitions=[('battle-weltall',self.disc.file(self.disc.dirs[41]),self.disc.file(self.disc.dirs[41]+1),(2,))]
+        from .xenogears_disc import unpack
+        overlay=unpack(self.disc.file(self.disc.dirs[1]+0x10-2))
+        if hashlib.sha256(overlay).hexdigest()!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':raise ValueError('Unverified Battle party Gear table.')
+        campaign_state=self.disc.initial_campaign_state();definitions=[]
+        for character in self.party_characters:
+            gear=campaign_state['assigned_gears'][str(character)]
+            start=overlay[0x800c3508-0x8006faf0+gear*2]
+            if not start:raise ValueError('The assigned party Gear has no original model bank.')
+            identifier='battle-weltall' if gear==0 else f'battle-gear{gear}'
+            definitions.append((identifier,self.disc.file(self.disc.dirs[41]+start-1),self.disc.file(self.disc.dirs[41]+start),(2,) if gear==0 else ()))
         count=enemy[0]
         for index in sorted({value&127 for value in self.configuration[8:16] if value&127!=127 and value&128}):
             if index>=count:raise ValueError('Mounted enemy exceeds its original model roster.')
@@ -33,9 +42,6 @@ class BattleAssetImporter(RigAssetImporter):
         # Source OP43 faces the root using atan2(-dx,-dz): every Gear
         # shares the native -Z forward convention. The native +Z heading
         # therefore needs the same half-turn basis for allies and enemies.
-        from .xenogears_disc import unpack
-        overlay=unpack(self.disc.file(self.disc.dirs[1]+0x10-2))
-        if hashlib.sha256(overlay).hexdigest()!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':raise ValueError('Unverified Battle auxiliary-resource table.')
         rigs={}
         for identifier,model,control,auxiliary in definitions:
             resource=self.rig_namespace+identifier.removeprefix('battle')
@@ -43,7 +49,9 @@ class BattleAssetImporter(RigAssetImporter):
             # The native attack loader runs action26 before the approach. Its
             # OP04 selects the basic attack bank independently of event85.
             rig.base_sound_source={'battle-weltall':0,'battle-enemy0':1,'battle-enemy2':2,'battle-enemy1':3}.get(identifier)
-            if campaign and identifier!='battle-weltall':
+            if identifier.startswith('battle-gear'):
+                rig.base_sound_source=int(identifier.removeprefix('battle-gear'));rig.base_sound_name=identifier;rig.base_sound_kind='party_gear_sound'
+            if campaign and identifier.startswith('battle-enemy'):
                 rig.base_sound_source=4+self.configuration[0]*8+int(identifier.removeprefix('battle-enemy'))
                 rig.base_sound_name=f'enemy{self.configuration[0]}.'+identifier
             actions=rig.parts(rig.data2[-2]);setup=actions[27]
@@ -69,12 +77,13 @@ class BattleAssetImporter(RigAssetImporter):
 
     def event_context(self,rigs):
         actors={}
-        slots=(0,)+tuple(slot for slot in range(3,11) if self.configuration[slot+5]&127!=127)
+        slots=tuple(range(len(self.party_characters)))+tuple(slot for slot in range(3,11) if self.configuration[slot+5]&127!=127)
         for slot in slots:
-            layout=0 if slot==0 else self.configuration[24+slot-3]&127
+            layout=slot if slot<3 else self.configuration[24+slot-3]&127
             px,pz,ex,ez=struct.unpack_from('<4h',self.config,0x100+layout*8)
-            x,z=(px,pz) if slot==0 else (ex,ez)
-            rig=self.rig_namespace+('-weltall' if slot==0 else f'-enemy{self.configuration[slot+5]&127}')
+            x,z=(px,pz) if slot<3 else (ex,ez)
+            gear=self.disc.initial_campaign_state()['assigned_gears'][str(self.party_characters[slot])] if slot<3 else -1
+            rig=self.rig_namespace+(('-weltall' if gear==0 else f'-gear{gear}') if slot<3 else f'-enemy{self.configuration[slot+5]&127}')
             if rig not in rigs:
                 actors[str(slot)]=dict(rig=None,position=dict(x=x/64,y=0,z=z/64),layout=layout,center=dict(x=(px+ex)/128,y=0,z=(pz+ez)/128),radius=0,height=0)
                 continue
@@ -125,8 +134,8 @@ class BattleAssetImporter(RigAssetImporter):
         """
         from .battle_rules import BattleRulesCompiler
         from .xenogears_disc import unpack
-        if not character_library or len(set(character_library))!=len(character_library) or any(character not in (0,1,2) for character in character_library):
-            raise ValueError('Only verified on-foot Fei/Elly/Citan attack records are available.')
+        if not character_library or len(set(character_library))!=len(character_library) or any(character not in (0,1,2,3) for character in character_library):
+            raise ValueError('Attack records are outside the installed campaign roster.')
         event_source={}
         if self.configuration[1]&0x20 and not combat_events:
             from .battle_events import BattleEventCompiler
@@ -135,7 +144,7 @@ class BattleAssetImporter(RigAssetImporter):
             initial=BattleEventCompiler.from_disc(self.disc,self.field,self.battle,native_encounter=True)
             event_source=dict(initial_event_halted=True,event_sha256=initial['source']['script_sha256'])
         decisions=self.enemy_decisions()
-        original=self.battle_state((0,),mounted_party=mounted_party)
+        original=self.battle_state(character_library,mounted_party=mounted_party)
         enemies=[]
         for key,actor in original['battle_slots'].items():
             slot=int(key)
@@ -740,7 +749,7 @@ class BattleAssetImporter(RigAssetImporter):
                 filename='battle-2-3'+suffix+'.json';raw=(json.dumps(value,separators=(',',':'))+'\n').encode();(destination/filename).write_bytes(raw)
                 assets['battle.2.3'+suffix]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest())
             return assets
-        if (self.field,self.battle) in ((2,2),(24,15),(54,0),(55,1),(62,2)) or self.field==64 and 1<=self.battle<=5:
+        if (self.field,self.battle) in ((2,2),(24,15),(54,0),(55,1),(62,2)) or self.field in (64,67) and 1<=self.battle<=5:
             from copy import deepcopy
             from .battle_cinematic import BattleCinematicCompiler
             from .battle_rules import BattleRulesCompiler
@@ -748,7 +757,7 @@ class BattleAssetImporter(RigAssetImporter):
             from .battle_effects import BattleEffectCompiler
             interactive=(self.field,self.battle)==(24,15)
             destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
-            document=self.export(destination);combat=self.native_combat((0,),mounted_party=() if interactive else (0,),both_forms=(0,) if interactive else (),combat_events=interactive)
+            document=self.export(destination);combat=self.native_combat(self.party_characters,mounted_party=() if interactive else self.party_characters,both_forms=(0,) if interactive else (),combat_events=interactive)
             context=self.event_context(self.rig_importers())
             document['combatants']=[dict(id=int(actor),rig=record['rig'],position=list(record['position'].values())) for actor,record in context['actors'].items() if record.get('rig')]
             cinematic=BattleCinematicCompiler(self.disc,self.field,self.battle,compact_identifiers=False,native_encounter=not interactive,combat_events=interactive)
@@ -756,11 +765,11 @@ class BattleAssetImporter(RigAssetImporter):
             if interactive:cinematic.context['actors']['0']['mixed']=True
             cinematic.program['source']['native_combat']=True
             cinematic.program['source']['variable_signed']={}
-            cinematic.program['world'].update(vars={},entities={},requests={},battle_drawing=[0]+[enemy['slot'] for enemy in combat['enemies']])
+            cinematic.program['world'].update(vars={},entities={},requests={},battle_drawing=list(range(len(self.party_characters)))+[enemy['slot'] for enemy in combat['enemies']])
             clips=[];reactions=[];assets={};effects=None
             foot_enemies=[enemy for enemy in combat['enemies'] if not enemy['mounted'] and enemy['character']['max_hp']>0]
             if foot_enemies and not interactive:
-                geometry={str(slot):dict(height_path=['battle_frames',str(slot),'frame_height'],extent_path=['battle_frames',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale'],**{key:context['actors'][str(slot)][key] for key in ('rig',) if key in context['actors'][str(slot)]}) for slot in (0,)+tuple(enemy['slot'] for enemy in combat['enemies'])}
+                geometry={str(slot):dict(height_path=['battle_frames',str(slot),'frame_height'],extent_path=['battle_frames',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale'],**{key:context['actors'][str(slot)][key] for key in ('rig',) if key in context['actors'][str(slot)]}) for slot in tuple(range(len(self.party_characters)))+tuple(enemy['slot'] for enemy in combat['enemies'])}
                 effects=BattleEffectCompiler(self.disc,geometry,asset_namespace=f'{self.field}.{self.battle}',clock_path=['presentation','actor_tick'],serial_actor_pool=True)
                 assets.update(self.install_enemy_sprites(destination,(0,1),effects=effects))
             for enemy in foot_enemies:
@@ -813,10 +822,10 @@ class BattleAssetImporter(RigAssetImporter):
                 cinematic.program['catalog'].append(dict(id=identifier,repeatable=True,entry='start',nodes=dict(
                     start=dict(transitions=[dict(automatic=True,commands=[dict(type='battle.rig_action',args=dict(actor=str(actor),origin=str(actor),target=str(target),action=animation,damage_type=damage,**(dict(ability=ability) if ability is not None else {})),**{'await':True})],to='finished')]),
                     finished=dict(transitions=[dict(action='event.complete',end='complete')]))))
-                clips.append(dict(kind=kind,actor=actor,character=0 if actor==0 else -1,gear=0 if actor==0 else -1,target=-1 if kind=='death' else target,animation=animation,damage=damage,starter=identifier))
-            for actor in (0,)+tuple(enemy['slot'] for enemy in combat['enemies']):
-                if actor==0:
-                    profile=next(profile for profile in combat['party_attacks'] if profile['gear']>=0)
+                clips.append(dict(kind=kind,actor=actor,character=self.party_characters[actor] if actor<3 else -1,gear=self.disc.initial_campaign_state()['assigned_gears'][str(self.party_characters[actor])] if actor<3 else -1,target=-1 if kind=='death' else target,animation=animation,damage=damage,starter=identifier))
+            for actor in tuple(range(len(self.party_characters)))+tuple(enemy['slot'] for enemy in combat['enemies']):
+                if actor<3:
+                    profile=next(profile for profile in combat['party_attacks'] if profile['character']==self.party_characters[actor] and profile['gear']>=0)
                     animations=[entry['animation'] for entry in profile['inputs'][0]]+[entry['animation'] for entry in profile.get('techniques',[])]
                     targets=[enemy['slot'] for enemy in combat['enemies'] if context['actors'][str(enemy['slot'])].get('rig') or context['actors'][str(enemy['slot'])].get('reaction_animations')]
                 else:
@@ -827,12 +836,12 @@ class BattleAssetImporter(RigAssetImporter):
                 if len(preloaded)>1 or any(ability>=512 for ability in preloaded):raise ValueError('Multiple queued ability resources need explicit original preparation branches.')
                 ability=next(iter(preloaded),None)
                 if not animations:cinematic.variant(str(actor),str(actor),'0',10,0)
-                if actor==0:drawing(actor,actor,21,0,'death')
+                if actor<3:drawing(actor,actor,21,0,'death')
                 for target in targets:
                     if animations:
                         drawing(actor,target,2,0,'approach');drawing(actor,target,4,0,'return')
                     for animation in animations:
-                        for damage in (0,2,4,5) if actor==0 else (-1,0,2,4,5,6):drawing(actor,target,animation,damage,'attack',ability=ability)
+                        for damage in (0,2,4,5) if actor<3 else (-1,0,2,4,5,6):drawing(actor,target,animation,damage,'attack',ability=ability)
             cinematic.program.update(battle_clips=clips,battle_reactions=reactions)
             program=cinematic.compile(effects=effects);clips=program['battle_clips'];reactions=program['battle_reactions'];indexes={flow['id']:index for index,flow in enumerate(program['catalog'])}
             for clip in clips:clip['starter']=indexes[clip['starter']]
@@ -927,6 +936,7 @@ class BattleAssetImporter(RigAssetImporter):
 
     def __init__(self,disc,field=2,battle=1):
         self.disc,self.field,self.battle = disc,field,battle
+        self.party_characters=(0,3) if field in (64,67) else (0,)
         self.rig_namespace=f'battle-{field}-{battle}'
         bundle = disc.field(field)
         from .xenogears_disc import unpack
