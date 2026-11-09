@@ -145,6 +145,10 @@ internal static class XenoDomainContracts
                 if(gear.Hp!=hp.GetInt64() || gear.MaxHp!=stats.GetProperty("gear_max_hp").GetInt64() || gear.Fuel!=stats.GetProperty("gear_fuel").GetInt64() || gear.MaxFuel!=stats.GetProperty("gear_max_fuel").GetInt64() || gear.Status7c!=stats.GetProperty("gear_status7c").GetInt32() || gear.Agility!=stats.GetProperty("gear_agility").GetInt32())throw new Exception("Owned kernel Gear import changed source resources or readiness.");
                 foreach(var stat in stats.EnumerateObject())
                 {
+                    if(stat.Name.StartsWith("gear_accessory_",StringComparison.Ordinal) && int.TryParse(stat.Name[15..],out int accessorySlot))
+                    {if(gear.Accessories[accessorySlot]!=stat.Value.GetInt32())throw new Exception("Kernel import changed Gear accessory identity.");continue;}
+                    if(stat.Name.StartsWith("gear_status_duration_",StringComparison.Ordinal))
+                    {if(gear.StatusDurations[int.Parse(stat.Name[21..])]!=stat.Value.GetInt32())throw new Exception("Kernel import changed Gear condition duration.");continue;}
                     if(stat.Name=="gear_command_flags")
                     {if(imported.Roster.Get(int.Parse(character.Name)).GearCommandFlags!=stat.Value.GetInt32())throw new Exception("Kernel import changed pilot Gear command flags.");continue;}
                     if(!stat.Name.StartsWith("gear_",StringComparison.Ordinal))continue;
@@ -240,6 +244,8 @@ internal static class XenoDomainContracts
                     foreach(var gearField in source.EnumerateObject())
                     {
                         if(!gearField.Name.StartsWith("gear_",StringComparison.Ordinal))continue;
+                        if(gearField.Name.StartsWith("gear_accessory_",StringComparison.Ordinal) && int.TryParse(gearField.Name[15..],out int gearAccessory)){actor.Gear.Accessories[gearAccessory]=gearField.Value.GetInt32();continue;}
+                        if(gearField.Name.StartsWith("gear_status_duration_",StringComparison.Ordinal)){actor.Gear.StatusDurations[int.Parse(gearField.Name[21..])]=gearField.Value.GetInt32();continue;}
                         string gearName=string.Concat(gearField.Name[5..].Split('_').Select(static word=>char.ToUpperInvariant(word[0])+word[1..]));
                         if(typeof(GearState).GetField(gearName) is { FieldType: var type } gearMember && type==typeof(int)) gearMember.SetValue(actor.Gear,gearField.Value.GetInt32());
                         else if(typeof(GearState).GetProperty(gearName) is {CanWrite:true,PropertyType:var propertyType} gearProperty && propertyType==typeof(int))gearProperty.SetValue(actor.Gear,gearField.Value.GetInt32());
