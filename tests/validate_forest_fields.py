@@ -128,15 +128,16 @@ def main():
         compiled['flow']['nodes']['pc.0000.launch']=dict(transitions=[dict(automatic=True,end='launched')])
         del compiled['flow']['nodes']['pc.0000.waiting']
         cases.append(dict(name=f'jump_{current}_{target}_{height}',catalog=[compiled['flow']],variables=compiled['variables'],positions=[dict(x=0,y=-current/64,z=0)],expected=[dict(path=['entities','0','destination_ticks'],value=expected)]))
-    for current_x,current_z,target_x,target_z,speed in ((0,0,100,200,16),(100,200,100,200,16),(-100,-200,100,200,15),(99.5,200.25,100,200,1),(0,0,30000,30000,100),(0,0,-30000,-30000,100)):
-        code=bytes((0x57,1))+struct.pack('<hhhhB',target_x,target_z,0,speed,0xf0)+bytes.fromhex('578f00')
-        compiled=FieldEventCompiler(bytes(header)+code,field=22).compile()
-        cpu.mem_write(0x140000,code);cpu.mem_write(0x1500cc,bytes(2));cpu.mem_write(0x150020,struct.pack('<3i',int(current_x*65536),0,int(current_z*65536)))
-        cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(0x80099214,0x801ff000,count=20000)
-        expected=struct.unpack('<h',cpu.mem_read(0x1500e0,2))[0]
-        assert struct.unpack('<H',cpu.mem_read(0x1500cc,2))[0]==11
-        compiled['flow']['nodes']['pc.0000.launch']=dict(transitions=[dict(automatic=True,end='launched')]);del compiled['flow']['nodes']['pc.0000.waiting']
-        cases.append(dict(name=f'speed_jump_{current_x}_{current_z}_{speed}',catalog=[compiled['flow']],variables=compiled['variables'],positions=[dict(x=current_x/64,y=0,z=current_z/64)],expected=[dict(path=['entities','0','destination_ticks'],value=expected)]))
+    for jump_mode in (1,0x81):
+        for current_x,current_z,target_x,target_z,speed in ((0,0,100,200,16),(100,200,100,200,16),(-100,-200,100,200,15),(99.5,200.25,100,200,1),(0,0,30000,30000,100),(0,0,-30000,-30000,100)):
+            code=bytes((0x57,jump_mode))+struct.pack('<hhhhB',target_x,target_z,0,speed,0xf0)+bytes.fromhex('578f00')
+            compiled=FieldEventCompiler(bytes(header)+code,field=22).compile()
+            cpu.mem_write(0x140000,code);cpu.mem_write(0x1500cc,bytes(2));cpu.mem_write(0x150020,struct.pack('<3i',int(current_x*65536),0,int(current_z*65536)))
+            cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(0x80099214,0x801ff000,count=20000)
+            expected=struct.unpack('<h',cpu.mem_read(0x1500e0,2))[0]
+            assert struct.unpack('<H',cpu.mem_read(0x1500cc,2))[0]==11
+            compiled['flow']['nodes']['pc.0000.launch']=dict(transitions=[dict(automatic=True,end='launched')]);del compiled['flow']['nodes']['pc.0000.waiting']
+            cases.append(dict(name=f'speed_jump_{jump_mode}_{current_x}_{current_z}_{speed}',catalog=[compiled['flow']],variables=compiled['variables'],positions=[dict(x=current_x/64,y=0,z=current_z/64)],expected=[dict(path=['entities','0','destination_ticks'],value=expected)]))
     for name,code in (('absolute_3d',bytes.fromhex('4c4000c000e080ff00')),('interpolated_3d',bytes.fromhex('10004000c00080ffe0100100'))):
         compiled=FieldEventCompiler(bytes(header)+code,field=22).compile()
         cases.append(dict(name=name,catalog=[compiled['flow']],positions=[dict(x=0,y=0,z=0)],ticks=120,expected=[dict(path=['actor_position','0',axis],value=value) for axis,value in zip('xyz',(64,128,192))]))
@@ -231,7 +232,7 @@ def main():
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(Path(__file__).resolve().parents[1]),'res://tests/native_field_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=60)
         assert result.returncode==0 and 'XENO_NATIVE_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
         print(result.stdout.strip())
-    print(f'XENO_FOREST_SOURCE_VALUES_PASS sqrt_cases={len(values)} distance_cases=10 jump_cases=14 original_sdk_table=1 original_operand_readers=1 clear_slots_cases=4 bound_3d_destinations=2 heading_modes=3 procedural_tracks=4 root_motion_samples=36 gear_anchor_tracks=6 sound_fades={len(sound_fades)} axis_rotations={len(rotation_cases)} viewport_branches={visibility_cases} gradient_anchors={gradient_cases} live_camera_queries={camera_queries} native_typed_flows=1')
+    print(f'XENO_FOREST_SOURCE_VALUES_PASS sqrt_cases={len(values)} distance_cases=10 jump_cases=20 original_sdk_table=1 original_operand_readers=1 clear_slots_cases=4 bound_3d_destinations=2 heading_modes=3 procedural_tracks=4 root_motion_samples=36 gear_anchor_tracks=6 sound_fades={len(sound_fades)} axis_rotations={len(rotation_cases)} viewport_branches={visibility_cases} gradient_anchors={gradient_cases} live_camera_queries={camera_queries} native_typed_flows=1')
 
 
 if __name__=='__main__':main()

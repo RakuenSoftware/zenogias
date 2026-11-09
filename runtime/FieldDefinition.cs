@@ -13,6 +13,7 @@ public sealed class FieldDefinition
 {
     public FieldSpawn[] Entries { get; }
     public string[] CharacterAssets { get; }=new string[11];
+    public System.Collections.Generic.Dictionary<int,string> GearAssets { get; }=new();
     public string[] EffectActors { get; }
     public string[] EffectSpriteActors { get; }
     public string[] TargetMarkerActors { get; }
@@ -36,6 +37,12 @@ public sealed class FieldDefinition
         {
             int id=int.Parse(entry.Key.AsString(),CultureInfo.InvariantCulture);string asset=entry.Value.AsString();
             if ((uint)id>=11 || asset.Length==0) throw new ArgumentException("Invalid original party drawing bank.");CharacterAssets[id]=asset;
+        }
+        using var gears=source.GetValueOrDefault("gear_assets",new GDictionary()).AsGodotDictionary();
+        foreach(var entry in gears)
+        {
+            int id=int.Parse(entry.Key.AsString(),CultureInfo.InvariantCulture);string asset=entry.Value.AsString();
+            if(id<0 || asset.Length==0)throw new ArgumentException("Invalid original Gear drawing bank.");GearAssets.Add(id,asset);
         }
         using var effects=source.GetValueOrDefault("effect_actors",new GArray()).AsGodotArray();var sprites=new System.Collections.Generic.List<string>();var actors=new System.Collections.Generic.List<string>();
         foreach(var entry in effects) {using var effect=entry.AsGodotDictionary();string id=effect["id"].AsInt32().ToString(CultureInfo.InvariantCulture);actors.Add(id);if(effect.ContainsKey("effect_asset"))sprites.Add(id);}

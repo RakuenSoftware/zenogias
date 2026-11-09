@@ -143,6 +143,7 @@ public sealed partial class XenoSceneBindings
             bool accepted = type switch
             {
                 "camera.point" => property.Name is "component" or "role" or "position",
+                "camera.view_rotation" => property.Name is "x" or "y" or "z",
                 "camera.capture" => property.Name is "target" or "position", "camera.script" => property.Name == "enabled",
                 "camera.frustum_offset"=>property.Name=="offset",
                 "camera.hold"=>property.Name=="component",
@@ -155,13 +156,22 @@ public sealed partial class XenoSceneBindings
         {
             bool accepted = type switch
             {
-                "camera.point" => property.Name == "position", "camera.follow" => property.Name == "ticks",
+                "camera.point" => property.Name == "position", "camera.view_rotation" => property.Name is "x" or "y" or "z", "camera.follow" => property.Name == "ticks",
                 "camera.geometry" => property.Name is "distance" or "vertical_fov" or "azimuth" or "pitch" or "sprite_near", _ => false
             };
             if (!accepted) throw new ArgumentException("Unbound " + type + " operand: " + property.Name);
         }
         XenoPresentationAction apply;
-        if(type=="camera.hold")
+        if(type=="camera.view_rotation")
+        {
+            double x=args.TryGetProperty("x",out var literalX)?literalX.GetDouble():0,y=args.TryGetProperty("y",out var literalY)?literalY.GetDouble():0,z=args.TryGetProperty("z",out var literalZ)?literalZ.GetDouble():0;
+            Func<XenoWorld,double> rx=_=>x,ry=_=>y,rz=_=>z;
+            if(bound && operands.TryGetProperty("x",out var pathX))rx=NumberPath(pathX);
+            if(bound && operands.TryGetProperty("y",out var pathY))ry=NumberPath(pathY);
+            if(bound && operands.TryGetProperty("z",out var pathZ))rz=NumberPath(pathZ);
+            apply=(XenoWorld world,in PresentationReceipt _)=>scene.SetCameraViewRotation((new Quaternion(Vector3.Back,(float)rz(world))*new Quaternion(Vector3.Up,(float)ry(world))*new Quaternion(Vector3.Right,(float)rx(world))).Normalized());
+        }
+        else if(type=="camera.hold")
         {
             CameraPart component=args.GetProperty("component").GetString() switch {"eye"=>CameraPart.Eye,"target"=>CameraPart.Target,_=>throw new ArgumentException("Invalid camera hold component.")};
             apply=(XenoWorld _,in PresentationReceipt _)=>scene.SnapCamera(component,component==CameraPart.Eye?scene.CameraEye:scene.CameraTarget);

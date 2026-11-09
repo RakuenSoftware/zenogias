@@ -556,7 +556,7 @@ class BattleAssetImporter(RigAssetImporter):
         Identical native flows and original audiovisual assets are stored once;
         formation documents contain references to those installed definitions.
         """
-        if self.field in (15,22,23,24,53) and not self.configuration[1]&0x20:
+        if self.field in (15,22,23,24,53,57,58) and not self.configuration[1]&0x20:
             import shutil
             import tempfile
             from copy import deepcopy

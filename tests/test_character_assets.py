@@ -43,6 +43,17 @@ class CharacterAssetsTests(unittest.TestCase):
         importer.frame_aliases=()
         return importer
 
+    def test_native_back_edge_retains_the_intro_before_its_repeated_drawing(self):
+        importer=self.importer(bytes.fromhex('be010030be020030e1fcff'))
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            document=importer.export(folder,[0])
+        self.assertEqual([sample['frame'] for sample in document['animations']['idle.0']],[1,1,2,2,2])
+        self.assertEqual(document['loop_starts']['idle.0'],3)
+        self.assertTrue(document['loops']['idle.0'])
+        importer=self.importer(bytes.fromhex('e10000'))
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'),self.assertRaisesRegex(ValueError,'no drawing duration'):
+            importer.export(folder,[0])
+
     def test_modeled_children_become_native_tracks_and_zero_time_spawn_cues(self):
         importer=self.importer(bytes.fromhex('96 e0 0a00 81'))
         data=bytearray(importer.data);data.extend(bytes(128-len(data)))

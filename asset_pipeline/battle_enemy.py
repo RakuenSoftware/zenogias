@@ -119,6 +119,22 @@ class BattleEnemyCompiler:
             elif op==0x70:
                 # Retail 8007e7c0 writes the live event's halfword bank.
                 effects += [set_(['battle_event_variables',str(a)],b),set_(['battle_script','combat_active'],False)]
+            elif op==0x72:
+                # Retail8007e8ac changes the first byte of a formation route;
+                # zero reopens access between these two on-foot rows.
+                if a>=4 or b>=4:raise ValueError('Unverified enemy formation route.')
+                effects.append(set_(['battle_layout','accessible',str(a),str(b)],c==0))
+            elif op in (0x59,0x65,0x66):
+                output=self.variable('bytes' if op==0x59 else 'words',a)
+                candidates=range(3,11) if op in (0x59,0x66) else range(3)
+                begin=name+'.select';self.nodes[name]=dict(transitions=[dict(automatic=True,effects=[set_(output,0)],to=begin)])
+                for candidate in candidates:
+                    node=begin if candidate==candidates.start else name+f'.select.{candidate}'
+                    following=name+f'.select.{candidate+1}' if candidate+1<candidates.stop else key(target,cursor)
+                    conditions=[dict(path=['battle_slots',str(candidate),'filled'],value=True),dict(path=['battle_slots',str(candidate),'hidden'],value=False),{'not':dict(path=['battle_slots',str(candidate),'status7c'],op='mask',value=0xc000)}]
+                    if op in (0x65,0x66) and b in (1,2):conditions.append(dict(path=['battle_slots',str(candidate),'mounted'],value=b==1))
+                    self.nodes[node]=dict(transitions=[dict(automatic=True,when={'all':conditions},effects=[math(output,'add',1) if op==0x59 else math(output,'set_bit',candidate,bits=16)],to=following),dict(automatic=True,to=following)])
+                pending.append((target,cursor));continue
             elif op == 8:
                 # Retail 8007a9d0 adds in an integer and saturates before storing.
                 output=self.variable('bytes',a);temporary=self.scratch+['quotient']

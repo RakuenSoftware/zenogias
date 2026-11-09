@@ -13,6 +13,7 @@ public sealed partial class CharacterState
         foreach (var stat in fields.EnumerateObject())
                     switch (stat.Name)
                     {
+                        case "party_locked": schema.Boolean(prefix+stat.Name,world=>resolve(world).PartyLocked,(world,value)=>resolve(world).PartyLocked=value);break;
                         case "gear_hp": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.Hp,(world,value)=>resolve(world).Gear.Hp=value);break;
                         case "gear_max_hp": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.MaxHp,(world,value)=>resolve(world).Gear.MaxHp=value);break;
                         case "gear_fuel": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.Fuel,(world,value)=>resolve(world).Gear.Fuel=value);break;

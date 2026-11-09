@@ -18,7 +18,7 @@ public sealed partial class BattleEncounter
     private CommandResult InitializePlayerControls()
     {
         var cycle=State.Cycle;var controls=State.Controls;var actor=State[cycle.Slot];
-        var priority=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.PrioritizeTargets,actor,Targets:_calculate[cycle.Slot].Targets));if (!priority.Succeeded) return priority;
+        var priority=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.PrioritizeTargets,actor,Targets:_opponents[cycle.Slot]));if (!priority.Succeeded) return priority;
         State.Selection.Stage=BattleSelectionStage.Idle;State.Navigation.Order=State.Priority.Entries;
         controls.TurnSeen=cycle.Requested;controls.Ready=true;controls.NavigationArmed=0;
         controls.Menu=(actor.Status7c&2)!=0?2:(actor.Character.CommandsEnabled&0x40)!=0?4:1;

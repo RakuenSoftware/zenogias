@@ -547,9 +547,9 @@ results and return to the retained field. The player defends while both enemies
 exercise their targets, then wins using actual attack inputs. No damage, victory
 or playback completion is injected by the scene check.
 
-The remaining work includes the other Item audiovisual families, player Chi/Ether,
-the complete combat HUD and main menu, and the campaign beyond Dazil and the
-desert bike sequence and first Gear ambush.
+The remaining work includes the other Item audiovisual families, the complete
+combat HUD and main menu, and the campaign beyond the transport escape toward
+Aveh and Nisan.
 The continuous mountain check reaches the burning-village entrance;
 `--burning-story` continues through its original battles, aftermath and exile.
 The earned forest campaign then supplies the entrance/camp and morning/exit
@@ -561,14 +561,23 @@ initializer, combat-only test or save-point test qualifies a complete area.
 The transport qualifier follows the earned Wyrm exit through the original
 flyover (63 → 56), dream movies and Citan’s rest conversation (56 → 515),
 the first Emperor/Citan scene (515 → 56), then the wake-up and two observer
-passes into Bart’s attack (56 → 63 → 63 → 287). It retains the same campaign
-and roster and never sets story variables to bypass a scene.
+passes into Bart’s attack (56 → 63 → 63 → 287). The first attack pass returns
+to the captive cabin, the alarm reaches the surfacing cruiser (280), and the
+pirate scene (278) temporarily places mounted Bart beside on-foot Citan. The
+second bridge pass leads to the cell escape (60), deck (58) and hold (57),
+then their original exit into field 59. These are separate chronological visits
+to reused resources. The qualifier retains the same campaign and canonical
+roster records and never sets story variables to bypass a scene.
 
 Run `res://tests/validate_transport.tscn` on an isolated display with
 `--assets-root=.cache/transport-production --world=<earned-world>` and optional
 `--world-out=<next-world>` / `--capture=<image>`. Use no stage flag for the first
-flyover, then `--dream`, `--cain` and `--observer` in that order. The dream stage
-approaches Citan, talks and confirms the original rest option through normal
+flyover, then `--dream`, `--cain`, `--observer`, `--attack`, `--surface`,
+`--desert`, `--second-attack`, `--cell`, `--deck` and `--hold` in that order.
+Each stage consumes the previous stage’s earned output. Deck and hold checks
+walk through shared walkmesh edges, jump between the original deck layers,
+interact and fight using normal player command input, including healing items.
+The dream stage approaches Citan, talks and confirms the original rest option through normal
 field controls. `--skip-movies` is for repeat debugging after movie playback has
 been verified; full qualification leaves it off. `--trace` prints active source
 flow positions when diagnosing a stalled event.
@@ -579,6 +588,19 @@ field sound retention and talk/contact priorities is:
 ```sh
 .venv/bin/python tests/validate_transport_source.py /path/to/owned/disc1.bin
 ```
+
+`tests/validate_transport_attack_source.py` checks camera turns, dialog byte
+rectangles, sprite clipping registers, party locks, texture UV shifts and source
+sprite upload allocation against the owned executable. The shared renderer
+retains sprite loop prefixes, horizontal cuts and prepared per-instance UV
+translation. Unsupported combined clipping colors and UV seams remain explicit
+conversion or presentation errors.
+
+`tests/validate_field_gears.py` uses an explicit non-story fixture with installed
+field Gear banks to check normal interaction, boarding, stable player addresses
+and a mixed mounted/on-foot party. Loading Gear drawing resources alone does
+not mount the characters. Combat uses the same pilot record in both forms;
+self/ally enemy effects and opposing targets share the same calculation path.
 
 Talk and contact requests use the original priorities 3 and 4. A higher-priority
 scene request can interrupt a waiting conversation; treating all interactions

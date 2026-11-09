@@ -46,6 +46,13 @@ public partial class ValidateNativeFieldValues:FieldView
                 }
                 int ticks=test.TryGetProperty("ticks",out var requestedTicks)?requestedTicks.GetInt32():8;
                 for(int tick=0;tick<ticks;tick++)AdvanceSourceTick();
+                if(test.TryGetProperty("expected_camera_basis",out var cameraBasis))
+                {
+                    var actual=Field.Camera.Basis;
+                    for(int row=0;row<3;row++)for(int column=0;column<3;column++)
+                        if(Math.Abs(actual[column][row]-cameraBasis[row*3+column].GetSingle())>.002f)throw new InvalidOperationException("The camera view rotation changed the source matrix order or coordinate reflection.");
+                    assertions+=9;
+                }
                 if(test.TryGetProperty("expected_command_counts",out var commands))foreach(var command in commands.EnumerateObject())
                 {
                     int active=command.Name switch { "battle.play"=>ScriptState!.BattleHandoff.Active.HasValue?1:0,"field.change"=>ScriptState!.Transition.Phase==FieldTransitionPhase.Ready?1:0,_=>throw new InvalidOperationException("Unbound native invocation assertion.") };

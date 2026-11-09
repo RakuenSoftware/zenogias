@@ -377,6 +377,8 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         if (type=="shop.open") return BindShop(command);
         if (type=="actor.update") return BindActorControl(command);
         if (type.StartsWith("particles.",StringComparison.Ordinal)) return BindParticles(command);
+        if(type=="sprite.clip")return BindSpriteClip(command);
+        if(type=="model.uv_shift")return BindModelTextureShift(command);
         if (type is "sprite.style" or "model.style") return BindSpriteStyle(command);
         if (type is "screen.distortion" or "screen.distortion_stop" or "screen.distortion_wait") return BindScreenDistortion(command);
         if (type.StartsWith("background.",StringComparison.Ordinal) || type=="compass.visible") return BindBackground(command);
@@ -425,7 +427,14 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             string actor = args.GetProperty("actor").GetString()!, prefix = args.GetProperty("prefix").GetString()!; var scene = _scene;
             var instruction = new XenoPresentation((XenoWorld _, in PresentationReceipt _) => scene.RemoveActorAnimationBank(actor, prefix)); return _ => instruction;
         }
-        if (type is "actor.character" or "actor.sprite" or "actor.special_animation")
+        if(type=="party.graphics")
+        {
+            foreach(var property in args.EnumerateObject())if(property.Name is not ("gears" or "shadow_scale"))throw new ArgumentException("Unbound party graphics argument: "+property.Name);
+            if(command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext())throw new ArgumentException("Party graphics require an installed configuration.");
+            bool gears=args.GetProperty("gears").GetBoolean();int scale=args.GetProperty("shadow_scale").GetInt32();var state=Field;
+            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt _) => {state.GearGraphics=gears;state.GearShadowScale=scale;return Error.Ok;});return _=>prepared;
+        }
+        if (type is "actor.character" or "actor.sprite" or "actor.special_animation" or "actor.gear" or "actor.board")
         {
             var prepared = (_bindCharacter ?? throw new ArgumentException("No installed field character loader is bound."))(command);
             return _ => prepared;
@@ -441,7 +450,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             var instruction = new XenoPresentation((XenoWorld _, in PresentationReceipt receipt) => scene.WaitForActorAnimation(actor, receipt, completed), OwnsCompletion: true);
             return _ => instruction;
         }
-        if (type is "camera.point" or "camera.capture" or "camera.script" or "camera.frustum_offset" or "camera.hold" or "camera.follow" or "camera.geometry") return BindCamera(command);
+        if (type is "camera.point" or "camera.capture" or "camera.script" or "camera.frustum_offset" or "camera.view_rotation" or "camera.hold" or "camera.follow" or "camera.geometry") return BindCamera(command);
         if (type is "actor.motion" or "actor.motion_reset" or "actor.motion_step" or "actor.motion_steer") return BindActorMotion(command);
         if (type is "actor.move" or "actor.jump" or "actor.follow" or "actor.walk_heading" or "actor.stop") return BindActorTravel(command);
         if (type is "party.move" or "party.face") return BindPartyTravel(command);

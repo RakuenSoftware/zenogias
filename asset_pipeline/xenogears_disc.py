@@ -150,6 +150,8 @@ class XenogearsDisc:
         available = struct.unpack_from('<H',data,0x1d30)[0]
         gears={str(i):struct.unpack_from('<b',data,0x26c+i*0xa4+0xa0)[0] for i in range(11)}
         characters={str(i):dict({name:struct.unpack_from('<'+encoding,data,0x26c+i*0xa4+offset)[0] for name,(offset,encoding) in self.CHARACTER_STATS.items()},ap_per_turn=data[0x16c0+i*0x20+0x17],**{f'abilities_{word}':struct.unpack_from('<H',data,0x16c0+i*0x20+word*2)[0] for word in range(4)}) for i in range(11)}
+        locked=struct.unpack_from('<H',data,0x2318)[0]
+        for character,stats in characters.items():stats['party_locked']=bool(locked&(1<<int(character)))
         for character,gear in gears.items():
             if gear not in range(-1,20):raise ValueError('Invalid initial Gear assignment.')
             if gear>=0:characters[character].update({name:struct.unpack_from('<'+encoding,data,0x978+gear*0xa4+offset)[0] for name,(offset,encoding) in self.GEAR_STATS.items()})

@@ -21,6 +21,7 @@ public sealed partial class BattleEncounter
     private readonly BattlePlayerAttack[,,,] _playerAttacks=new BattlePlayerAttack[3,2,8,3];
     private readonly BattleTechnique?[][][] _techniques=[[new BattleTechnique?[16],new BattleTechnique?[16]],[new BattleTechnique?[16],new BattleTechnique?[16]],[new BattleTechnique?[16],new BattleTechnique?[16]]];
     private readonly CombatCommand[] _calculate=new CombatCommand[BattleState.SlotCount];
+    private readonly BattleParticipant[][] _opponents=new BattleParticipant[BattleState.SlotCount][];
 
     public BattleEncounter(XenoWorld world,JsonElement source,CommandExecutor<XenoWorld,CombatCommand> commands)
     {
@@ -148,6 +149,9 @@ public sealed partial class BattleEncounter
             var party=new BattleParticipant[partyCount];var enemies=new BattleParticipant[enemyCount];var endTurns=new int[endCount];
             int next=0,last=0;for (int slot=3;slot<11;slot++) if (State[slot].Filled) { enemies[next++]=State[slot];if (_decisions[2,slot]!=null) endTurns[last++]=slot; }
             for (int slot=0;slot<partyCount;slot++) party[slot]=State[slot];
+            var recipients=new BattleParticipant[partyCount+enemyCount];
+            for(int index=0;index<partyCount;index++)recipients[index]=party[index];
+            for(int index=0;index<enemyCount;index++)recipients[partyCount+index]=enemies[index];
             var partySlots=new int[partyCount];var enemySlots=new int[enemyCount];for (int index=0;index<partyCount;index++) partySlots[index]=party[index].Slot;for (int index=0;index<enemyCount;index++) enemySlots[index]=enemies[index].Slot;
             State.Cycle=new() { Party=partySlots,Enemies=enemySlots,EndTurn=endTurns };
             var partyProfiles=source.GetProperty("party_attacks");
@@ -184,17 +188,18 @@ public sealed partial class BattleEncounter
                                 }
                             }
                         }
-                        profiles[index++]=AttackProfile.Import(profile.GetProperty("records"),actor,enemies,character,gear);
+                        profiles[index++]=AttackProfile.Import(profile.GetProperty("records"),actor,recipients,character,gear);
                     }
                     if (!supported) throw new ArgumentException($"The active character has no imported attack records: character={actor.Character.Id}, mounted={actor.Mounted}, gear={actor.Character.Gear.Id}.");
                 }
-                else profiles=[AttackProfile.Import(source.GetProperty("enemy_attacks"),actor,party)];
-                _calculate[slot]=new(CombatOperation.CalculatePlan,actor,Targets:slot<3?enemies:party,Profiles:profiles);
+                else profiles=[AttackProfile.Import(source.GetProperty("enemy_attacks"),actor,recipients)];
+                _calculate[slot]=new(CombatOperation.CalculatePlan,actor,Targets:recipients,Profiles:profiles);
+                _opponents[slot]=slot<3?enemies:party;
             }
             for(int slot=0;slot<BattleState.SlotCount;slot++)
             {
                 var actor=State[slot];if(!actor.Filled)continue;
-                var selected=commands.ExecuteImmediate(world,new CombatCommand(CombatOperation.PrioritizeTargets,actor,Targets:_calculate[slot].Targets));
+                var selected=commands.ExecuteImmediate(world,new CombatCommand(CombatOperation.PrioritizeTargets,actor,Targets:_opponents[slot]));
                 if(!selected.Succeeded)throw new ArgumentException(selected.Error);
                 actor.CurrentTarget=State.Priority.Default;
             }

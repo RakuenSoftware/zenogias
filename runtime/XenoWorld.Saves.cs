@@ -94,6 +94,7 @@ public sealed partial class CharacterState
         writer.WriteNumber(nameof(CommandsEnabled),CommandsEnabled);
         writer.WriteBoolean(nameof(Mounted),Mounted);
         writer.WriteBoolean(nameof(Available),Available);
+        writer.WriteBoolean(nameof(PartyLocked),PartyLocked);
         writer.WriteStartArray(nameof(Accessories)); foreach (int value in Accessories) writer.WriteNumberValue(value); writer.WriteEndArray();
         writer.WriteStartArray(nameof(Proficiency)); foreach (int value in Proficiency) writer.WriteNumberValue(value); writer.WriteEndArray();
         writer.WriteStartArray(nameof(StatusTimers)); foreach (int value in StatusTimers) writer.WriteNumberValue(value); writer.WriteEndArray();
@@ -158,6 +159,7 @@ public sealed partial class CharacterState
             Mounted=source.GetProperty(nameof(Mounted)).GetBoolean(),
             Available=source.GetProperty(nameof(Available)).GetBoolean(),
         };
+        if(source.TryGetProperty(nameof(PartyLocked),out var partyLocked))character.PartyLocked=partyLocked.GetBoolean();
         if (character.Hp<0 || character.MaxHp<0 || character.Hp>character.MaxHp || character.Ep<0 || character.MaxEp<0 || character.Ep>character.MaxEp) throw new ArgumentException("The saved character has invalid HP or EP.");
         var accessories=source.GetProperty(nameof(Accessories));
         if (accessories.GetArrayLength()!=3) throw new ArgumentException("The saved Accessories bank has the wrong source size.");

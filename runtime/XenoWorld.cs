@@ -57,7 +57,7 @@ public sealed partial class CharacterState(int id)
     public int Attack, Defence, Armour, Hit, Evade, SpecialAccuracy, Agility, Ether, EtherDefence;
     public int WeaponId, WeightBase, WeightExtra;
     public int PowerTrait0,PowerTrait1,PowerTrait2,PowerTrait3;
-    public bool Mounted, Available;
+    public bool Mounted, Available, PartyLocked;
     public int[] Accessories { get; } = new int[3];
     public int Level, EtherLevel, Abilities0, Abilities1, Abilities2, Abilities3;
     public uint PhysicalExp, EtherExp;

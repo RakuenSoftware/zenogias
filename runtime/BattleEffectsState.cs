@@ -33,4 +33,4 @@ public sealed class BattleEffectInvocation : BattleEffectMotion
     public double[] DisplayColor=[];
     public BattleEffectOperands[] Bound=[];
 }
-public sealed class BattleEffectOperands { public double VelocityX,Radians;public long Actors; }
+public sealed class BattleEffectOperands { public double VelocityX,Radians,SpeedTowardDestination;public long Actors; }

@@ -24,10 +24,10 @@ public sealed partial class XenoSceneBindings
         if (type == "actor.motion_step")
         {
             foreach (var property in args.EnumerateObject()) if (property.Name is not ("actor" or "ticks")) throw new ArgumentException("Unbound motion step argument: " + property.Name);
-            if (bound && operands.EnumerateObject().MoveNext()) throw new ArgumentException("Motion stepping has no dynamic arguments.");
-            int stepTicks = args.GetProperty("ticks").GetInt32();
-            if ((uint)stepTicks > 255) throw new ArgumentException("Invalid motion step count.");
-            var step = new XenoPresentation((XenoWorld _, in PresentationReceipt _) => scene.AdvanceActorMotion(actor, stepTicks)); return _ => step;
+            Func<XenoWorld,long>? stepTicks=args.TryGetProperty("ticks",out var ticksSource)?IntegerLiteral(ticksSource):null;
+            if(bound)foreach(var property in operands.EnumerateObject())if(property.Name=="ticks")stepTicks=IntegerPath(property.Value);else throw new ArgumentException("Unbound motion step operand.");
+            if(stepTicks==null)throw new ArgumentException("Motion stepping needs a bound tick count.");
+            var step=new XenoPresentation((XenoWorld world,in PresentationReceipt _) => {long ticks=stepTicks(world);return ticks is <0 or >255?Error.InvalidData:scene.AdvanceActorMotion(actor,(int)ticks);});return _=>step;
         }
         if (type == "actor.motion_reset")
         {

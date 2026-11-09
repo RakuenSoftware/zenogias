@@ -56,6 +56,21 @@ public sealed partial class XenoSceneBindings
             int axis=index;Number("battle/movement_goal/"+"xyz"[axis],_=>movement.Destination[axis],(_,value)=>{ var point=movement.Destination;point[axis]=(float)value;movement.Destination=point; });
         }
         Record("battle/movement_goal",_=>movement.Destination,(_,value)=>movement.Destination=value,static value=>new System.Numerics.Vector3(value.GetProperty("x").GetSingle(),value.GetProperty("y").GetSingle(),value.GetProperty("z").GetSingle()),"battle/movement_goal/x","battle/movement_goal/y","battle/movement_goal/z");
+        for(int index=0;index<3;index++)
+        {
+            int axis=index;string address="battle/attack_target_center/"+"xyz"[axis];
+            Number(address,world=>
+            {
+                int mask=world.Battle!.Queue.Playback.Current.TargetMask,sum=0,count=0;double scale=axis==1?-64:64;
+                for(int slot=0;slot<Combat.BattleState.SlotCount;slot++)if((mask&(1<<slot))!=0)
+                {
+                    if(!scene.Actors.TryGetValue(world.Battle[slot].ActorId,out var actor))throw new InvalidOperationException("An action target has no installed drawing origin.");
+                    sum=unchecked(sum+(int)(actor.Position[axis]*scale*65536));count++;
+                }
+                if(count==0)throw new InvalidOperationException("An effect target center requires the action's target list.");
+                return unchecked((short)((sum/count)>>16))/scale;
+            },(_,_)=>throw new InvalidOperationException("An effect target center is a read-only drawing address."));ReadDependency(address,"_event_clock");
+        }
         Integer("battle/display/requested",static world=>world.Battle!.Displays.Requested,static (world,value)=>world.Battle!.Displays.Requested=value);
         ReadOnlyInteger("battle/action_defeated_mask",static world=>world.Battle!.Queue.Playback.Current.DefeatedMask);
         ReadOnlyInteger("battle/action_camera_mask",static world=>world.Battle!.Queue.Playback.Current.TargetMask);

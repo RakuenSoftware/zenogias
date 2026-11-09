@@ -143,18 +143,19 @@ def main():
         facing=[];retail_movement(executable,overlay,0,0,False,bytes.fromhex('c30f8e'),facing_result=facing)
         assert facing==[0,0,0],facing
     prewarm_cases=0
-    for ticks in (0,1,2,40,255):
-        for velocity,gravity in (((65536,-32768,131072),0),((-65536,32768,-131072),2048)):
-            fields={0xc:struct.pack('<3i',*velocity),0x1c:struct.pack('<i',gravity),0x3c:struct.pack('<I',1<<26)};observed=[]
-            expected=[ticks*velocity[0],ticks*velocity[1]+gravity*ticks*(ticks-1)//2,ticks*velocity[2]]
-            if executable is not None:
-                retail_movement(executable,overlay,0,0,False,bytes((0xc5,ticks,0x8e)),parent_fields=fields,position_result=observed)
-                assert observed==expected,(ticks,velocity,gravity,observed,expected)
-            compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes((0xc5,ticks,0x8e));compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
-            compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
-            identity=f'prewarm_{prewarm_cases}';catalogs[identity]=compiler.catalog
-            state=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world))
-            cases.append(dict(name=identity,catalog_id=identity,world=state,ticks=0,expected=[],motion_step=dict(ticks=ticks,velocity=[velocity[0]*60/(65536*64),-velocity[1]*60/(65536*64),velocity[2]*60/(65536*64)],gravity=-gravity*3600/(65536*64)),expected_actor_position=[expected[0]/(65536*64),-expected[1]/(65536*64),expected[2]/(65536*64)]));prewarm_cases+=1
+    for indexed_prewarm in (False,True):
+        for ticks in (0,1,2,40,255):
+            for velocity,gravity in (((65536,-32768,131072),0),((-65536,32768,-131072),2048)):
+                fields={0xc:struct.pack('<3i',*velocity),0x1c:struct.pack('<i',gravity),0x3c:struct.pack('<I',1<<26)};observed=[]
+                expected=[ticks*velocity[0],ticks*velocity[1]+gravity*ticks*(ticks-1)//2,ticks*velocity[2]]
+                if executable is not None:
+                    retail_movement(executable,overlay,0,0,False,(bytes.fromhex('cc0800c8c5808e00')+bytes([ticks]) if indexed_prewarm else bytes((0xc5,ticks,0x8e))),parent_fields=fields,position_result=observed)
+                    assert observed==expected,(ticks,velocity,gravity,observed,expected)
+                compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+(bytes.fromhex('cc0800c8c5808e00')+bytes([ticks]) if indexed_prewarm else bytes((0xc5,ticks,0x8e)));compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+                compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+                identity=f'prewarm_{prewarm_cases}';catalogs[identity]=compiler.catalog
+                state=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world))
+                cases.append(dict(name=identity,catalog_id=identity,world=state,ticks=0,expected=[],motion_step=dict(ticks=ticks,velocity=[velocity[0]*60/(65536*64),-velocity[1]*60/(65536*64),velocity[2]*60/(65536*64)],gravity=-gravity*3600/(65536*64)),expected_actor_position=[expected[0]/(65536*64),-expected[1]/(65536*64),expected[2]/(65536*64)]));prewarm_cases+=1
     for ticks,weight in ((1,0),(1,18),(120,18),(255,32)):
         code=bytes.fromhex('f93a03008e')+bytes((0,0,0,ticks,4,weight));observed=[]
         if executable is not None:
@@ -206,12 +207,30 @@ def main():
             identity='origin_position' if opcode==0x81 else 'origin_destination';catalogs[identity]=compiler.catalog
             state=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world));state['battle_effects']['effect']['requested']=1
             cases.append(dict(name=f'origin_{opcode}_{origin_positions}',catalog_id=identity,world=state,ticks=1,expected=[],actors=[dict(id=0,position=[source[0]/65536/64,-source[1]/65536/64,source[2]/65536/64],sprite=True),dict(id=3,position=[1,2,3],sprite=True),dict(id=1000,position=[0,0,0],sprite=True)],**{'expected_actor_position' if opcode==0x81 else 'expected_motion_destination':expected}));origin_positions+=1
+    group_positions=0
+    if executable is not None:
+        for points in (((123*65536+32768,-456*65536-32768,789*65536+32768),),((3*65536,-5*65536,7*65536),(-2*65536,-2*65536,11*65536)),((65535,-65535,32768),(-32768,32768,-65535),(123456,-234567,345678))):
+            fields={0xd363c-0x120000+index*4:struct.pack('<I',0x80170000+index*0x20) for index in range(len(points))}
+            fields[0xd363c-0x120000+len(points)*4]=bytes(4)
+            fields.update({0x50000+index*0x20:struct.pack('<3i',*point) for index,point in enumerate(points)})
+            attached=[];retail_movement(executable,overlay,0,0,False,bytes.fromhex('bc828e'),attachment_result=attached,parent_fields=fields)
+            expected=[]
+            for axis in range(3):
+                total=((sum(point[axis] for point in points)+0x80000000)&0xffffffff)-0x80000000
+                whole=__import__('math').trunc(total/len(points))>>16;whole=((whole+32768)&65535)-32768;expected.append(whole*65536)
+            assert attached==expected,(points,attached,expected);group_positions+=1
     compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick']);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('ac10 c010 40 8e');compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
     compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(origin='0',target='3')));compiler.roots.append('effect');compiler.link_timelines()
     linked=dict(catalog=compiler.catalog,world=dict(battle_effects=compiler.world));compiler.finalize(linked,compact_identifiers=False)
     assert any('radians' in point for point in compiler.world['effect']['bound'].values())
     catalogs['captured_heading']=linked['catalog'];state=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world));state['battle_effects']['effect']['requested']=1
     cases.append(dict(name='captured_heading',catalog_id='captured_heading',world=state,ticks=2,expected=[],expected_actor_heading=-__import__('math').pi/16,configuration=dict(transition_budget=1024)))
+    compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick']);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('bcc0 a010 c31c a000 40 8e');compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+    compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(origin='0',target='3')));compiler.roots.append('effect');compiler.link_timelines()
+    linked=dict(catalog=compiler.catalog,world=dict(battle_effects=compiler.world));compiler.finalize(linked,compact_identifiers=False)
+    assert any('speed_toward_destination' in point for point in compiler.world['effect']['bound'].values())
+    catalogs['captured_projectile_speed']=linked['catalog'];state=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world));state['battle_effects']['effect']['requested']=1
+    cases.append(dict(name='captured_projectile_speed',catalog_id='captured_projectile_speed',world=state,ticks=2,expected=[],expected_captured_speed=1.875,configuration=dict(transition_budget=1024)))
     for extent in (0,1,2,3,22,44,255,510):
         attached=[]
         if executable is not None:
@@ -234,6 +253,7 @@ def main():
             identity='target_height' if opcode==0x92 else 'target_center';catalogs[identity]=compiler.catalog
             state=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world),battle_slots={'3':dict(extent=extent)});state['battle_effects']['effect']['requested']=1
             cases.append(dict(name=f'target_attachment_{opcode}_{height}_{extent}',catalog_id=identity,world=state,target_height=height,ticks=8,expected=[dict(path=['battle_effects','effect','attachment_y'],value=offset/64)],expected_command_counts={'actor.attach':1},expected_command_args={'actor.attach':dict(target='3',offset_y=offset/64,position_quantum=1/64,position_rounding=['floor','ceil','floor'])},configuration=dict(transition_budget=1024)))
+    if executable is not None:print(f'XENO_EFFECT_TARGET_CENTER_SOURCE_PASS cases={group_positions} signed_fixed_sum=1 signed_division=1 quantized_origins=1')
     for character in (0,2,8,9,10,16):
         for slot in (0,2,7):
             for enabled in (False,True):

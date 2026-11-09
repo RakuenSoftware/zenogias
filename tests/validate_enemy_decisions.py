@@ -110,6 +110,27 @@ def main():
                 assert struct.unpack('<I',cpu.mem_read(0xccce8+3*0x170+0xa4+offset,4))[0]==480
             cpu.mem_write(0xd3278,struct.pack('<I',0x80120000));cpu.mem_write(0x100100,bytes.fromhex('70000100'));cpu.reg_write(UC_MIPS_REG_A0,0x80100000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(0x8007e7c0,0x801ff000,count=1000)
             assert struct.unpack('<h',cpu.mem_read(0x120394,2))[0]==1
+            for origin,target,value in ((0,0,0),(2,3,0),(3,2,1),(1,3,255)):
+                cpu.mem_write(0xd3364,struct.pack('<I',0x80130000));cpu.mem_write(0x100100,bytes((0x72,origin,target,value)));cpu.reg_write(UC_MIPS_REG_A0,0x80100000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+                cpu.emu_start(0x8007e8ac,0x801ff000,count=1000)
+                assert cpu.mem_read(0x130140+origin*64+target*8,1)==bytes([value])
+                code=bytes((0x72,origin,target,value,253,255,255,255))
+                case(f'formation_access_{origin}_{target}_{value}',BattleEnemyCompiler(code,0,len(code),3),world(),[(['battle_layout','accessible',str(origin),str(target)],int(value==0))])
+            for opcode,handler in ((0x59,0x8007d610),(0x65,0x8007e234),(0x66,0x8007e334)):
+                for body_filter in (0,1,2,255):
+                    state=world();selected=[]
+                    cpu.mem_write(0x100100,bytes((opcode,0,body_filter,0)));cpu.reg_write(UC_MIPS_REG_A0,0x80100000);cpu.reg_write(UC_MIPS_REG_A1,0);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.reg_write(UC_MIPS_REG_SP,0x801fe000)
+                    for slot in range(11):
+                        filled=slot in (0,1,2,3,4,5,8);hidden=slot==3;status=0x8000 if slot==1 else 0x4000 if slot==4 else 2 if slot==2 else 0;mounted=slot in (0,5)
+                        state['battle_slots'][str(slot)].update(filled=filled,hidden=hidden,status7c=status,mounted=mounted)
+                        cpu.mem_write(0xd2dcc+slot,bytes([int(filled)]));cpu.mem_write(0xc3eb7+slot*28,bytes([128 if hidden else 0]));cpu.mem_write(0xccd64+slot*0x170,struct.pack('<H',status));cpu.mem_write(0xd32a1+slot*8,bytes([int(mounted)]))
+                        if filled and not hidden and status&0xc000==0 and (opcode==0x59 or body_filter not in (1,2) or mounted==(body_filter==1)):selected.append(slot)
+                    candidates=range(3) if opcode==0x65 else range(3,11);selected=[slot for slot in selected if slot in candidates]
+                    cpu.emu_start(handler,0x801ff000,count=10000)
+                    expected=len(selected) if opcode==0x59 else sum(1<<slot for slot in selected)
+                    actual=cpu.mem_read(0xd3430 if opcode==0x59 else 0xd3420,1 if opcode==0x59 else 2);assert int.from_bytes(actual,'little')==expected,(opcode,body_filter,actual,expected)
+                    code=bytes((opcode,0,body_filter,0,253,255,255,255))
+                    case(f'visible_participants_{opcode}_{body_filter}',BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','enemies','3','bytes' if opcode==0x59 else 'words','0'],expected)])
             # Source context3 publishes animation -4 and the default-pose word.
             # Execute its real queue handler and finalizer without substitutes.
             for pose in (0,1,6,255):

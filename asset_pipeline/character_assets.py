@@ -172,7 +172,7 @@ class CharacterAssetImporter:
     def export(self, destination, animation_ids=(0,1)):
         destination = Path(destination)
         destination.mkdir(parents=True, exist_ok=True)
-        animations,loops,motions,events,locomotion,physics,completion = {},{},{},{},{},{},{}
+        animations,loops,motions,events,locomotion,physics,completion,loop_starts = {},{},{},{},{},{},{},{}
         instant = []
         context = getattr(self,"model_context",None); saved_words = saved_textures = None
         self.model_textures = {}; model_effects = dict(models=[],textures={},children={}); model_indices = {}; queued_children = set(); uploaded = set()
@@ -217,11 +217,12 @@ class CharacterAssetImporter:
                             vy+=gravity
                             if not model_child and y>=0 and vy>0:y=0;vy=0
                 for instruction in range(262144 if model_child else 8192):
-                    if model_child:
-                        state=(cursor,frame,table_index,mirror,flip_y,y,vy,tuple(stack),tuple(calls),tuple(v%4096 for v in rotation),model_offset,drawing_scale,model_scale)
-                        if state in visited:
-                            loop_from=visited[state];op=0x82;break
-                        visited[state]=len(motion)
+                    state=(cursor,frame,table_index,mirror,flip_y,y,vy,tuple(stack),tuple(calls),tuple(v%4096 for v in rotation),model_offset,drawing_scale,model_scale)
+                    if state in visited:
+                        loop_from=visited[state]
+                        if loop_from==len(motion):raise ValueError('Sprite animation loop has no drawing duration.')
+                        op=0x82;break
+                    visited[state]=len(motion)
                     instruction_start = cursor
                     op = self.data[cursor]
                     cursor += 1
@@ -418,6 +419,9 @@ class CharacterAssetImporter:
                     model_effects['children'][f'{child_header:04x}']=dict(model=model_indices[model_offset],protection_frames=protection_frames,inherit_heading=inherit_heading,
                         track=dict(hz=60,loop_from=loop_from,hide_on_end=op==0x8e,positions=positions,rotations=[RigAssetImporter.rotation(value) for value in rotations],scales=model_scales+[model_scales[loop_from] if loop_from>=0 else model_scales[-1]]))
                     continue
+                if loop_from>=0:
+                    loop_starts[f'{name}.{direction}']=loop_from
+                    loop_starts[f'animation.{animation_id}.{direction}']=loop_from
                 completion[f'{name}.{direction}']='hold' if op==0x81 else 'release'
                 completion[f'animation.{animation_id}.{direction}']=completion[f'{name}.{direction}']
                 animations[f'{name}.{direction}'] = sequence
@@ -437,4 +441,4 @@ class CharacterAssetImporter:
         for number, (image, metadata) in self.images.items():
             image.save(destination / metadata['file'])
             frames[str(number)] = metadata
-        return dict(**(dict(view_axis=self.view_axis) if getattr(self,"view_axis","camera")!="camera" else {}),schema=1,frames=frames,animations=animations,loops=loops,motions=motions,events=events,completion=completion,instant_animations=instant,**(dict(model_effects=model_effects) if model_effects['children'] else {}),locomotion=locomotion,physics=physics,animation_hz=60,pixel_size=1/32,mirror_positive=getattr(self,"mirror_positive",False))
+        return dict(**(dict(view_axis=self.view_axis) if getattr(self,"view_axis","camera")!="camera" else {}),schema=1,frames=frames,animations=animations,loops=loops,loop_starts=loop_starts,motions=motions,events=events,completion=completion,instant_animations=instant,**(dict(model_effects=model_effects) if model_effects['children'] else {}),locomotion=locomotion,physics=physics,animation_hz=60,pixel_size=1/32,mirror_positive=getattr(self,"mirror_positive",False))

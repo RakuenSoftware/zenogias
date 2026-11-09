@@ -18,6 +18,7 @@ public partial class FieldView : Node3D, IScenePresentation
     private readonly Dictionary<string, CharacterAsset> _characterAssets = new();
     public FieldDefinition Definition { get; protected set; } = null!;
     public readonly Dictionary<int, string> PartyActors = new();
+    public readonly Dictionary<int, string> GearActors = new();
     private readonly Dictionary<string, int> _effectModelPackages = new();
     private TitleLoop _loop = null!;
     private XenogearsAssets _assets = null!;

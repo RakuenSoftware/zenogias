@@ -575,7 +575,7 @@ class BattleEffectCompiler:
                 stack_maximum[address]=max(0,data[pc+1]-1)
                 emit(effects=[dict(op='random',path=path,seed_path=['random_seed'],maximum=32767),dict(op='math',path=path,operator='bit_and',value=255,bits=32),dict(op='copy',path=path,value_path=path,scale=data[pc+1]/256,rounding='floor')])
                 pc+=2
-            elif op in (0xa0,0xa5,0xae,0xc8):
+            elif op in (0xa0,0xa5,0xae,0xc5,0xc8):
                 indexed=op==0xc8;operation=data[pc] if indexed else op
                 if indexed:
                     selector=data[pc+1]
@@ -589,7 +589,7 @@ class BattleEffectCompiler:
                     elif 0<=stack_pointer+selector<16 and stack_values[stack_pointer+selector] is not None:
                         operand=stack_values[stack_pointer+selector]
                         effects=[dict(op='copy' if 'value_path' in operand else 'set',path=own+['move_operand'],**operand)]
-                    else:raise ValueError('Untranslated indexed battle effect operation.')
+                    else:raise ValueError(f'Untranslated indexed battle effect operation {operation:#x} at {start:#x}: owner={identifier}.')
                     pc+=2
                     if operation==0xa7:
                         # A7's high bit pauses the global actor queue. Random
@@ -628,9 +628,12 @@ class BattleEffectCompiler:
                             effects.append(dict(op='copy',path=own+['display_color',str(index)],value_path=path,scale=1/(255 if mode==9 or state.get('motion_line') else 128)))
                         emit([dict(type='sprite.style',args=dict(actor=actor,opacity=state['opacity']),args_from={name:own+['display_color',str(index)] for index,name in enumerate(('red','green','blue'))})],effects)
                         continue
-                    if operation not in (0xa0,0xa5,0xae):raise ValueError('Untranslated indexed battle effect operation.')
+                    if operation not in (0xa0,0xa5,0xae,0xc5):raise ValueError(f'Untranslated indexed battle effect operation {operation:#x} at {start:#x}: owner={identifier}.')
                 else:
                     effects=[dict(op='set',path=own+['move_operand'],value=data[pc])];pc+=1
+                if operation==0xc5:
+                    emit([dict(type='actor.motion_step',args=dict(actor=actor),args_from=dict(ticks=own+['move_operand']))],effects)
+                    continue
                 if operation==0xae:
                     # Kernel 800214d4: signed byte <<4, mirrored Z rotation.
                     # Reflecting source Y negates the native Z angle.
@@ -733,6 +736,11 @@ class BattleEffectCompiler:
                     # other subgroup writers remain strict conversion errors.
                     if inherited.get('render_mode') in (0,5):
                         emit([dict(type='actor.attach',args=dict(actor=actor,target=parent,offset=[0,0,0],follow=False))])
+                    continue
+                if kind==0x82:
+                    # Retail8002076c averages the current action's target-core
+                    # positions in signed 16.16, then stores signed integers.
+                    emit([dict(type='actor.position',args=dict(actor=actor),args_from=dict(position=['battle','attack_target_center']))])
                     continue
                 if kind in (0x80,0x81,0xc0,0xc1):
                     origin_position=kind in (0x81,0xc1);destination_position=bool(kind&0x40)
@@ -937,9 +945,6 @@ class BattleEffectCompiler:
                 effects.append(dict(op='set',path=own+['position'],value=dict(x=0,y=0,z=0)))
                 effects.append(dict(op='orbit',path=own+['position'],origin_path=own+['position'],heading_path=own+['heading'],pitch_path=own+['pitch'],distance_path=own+['radius']))
                 emit([dict(type='actor.offset',args=dict(actor=actor),args_from=dict(offset=own+['position']))],effects)
-            elif op==0xc5:
-                ticks=data[pc];pc+=1
-                emit([dict(type="actor.motion_step",args=dict(actor=actor,ticks=ticks))])
             elif op==0xc4:
                 spread=data[pc];pc+=1
                 effects=[dict(op='random',path=own+['random'],seed_path=['random_seed'],maximum=32767),dict(op='math',path=own+['random'],operator='bit_and',value=255,bits=32),dict(op='copy',path=own+['random'],value_path=own+['random'],scale=spread/256,rounding='floor'),dict(op='copy',path=own+['rotation','z'],value_path=own+['random'],scale=math.tau/256,offset=-(spread//2)*math.tau/256)]

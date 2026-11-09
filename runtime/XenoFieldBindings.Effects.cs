@@ -136,6 +136,7 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
                                     foreach(var operand in point.Value.EnumerateObject())switch(operand.Name)
                                     {
                                         case "velocity_x":operands.VelocityX=operand.Value.GetDouble();Number(prefix+"bound/"+point.Name+"/velocity_x",_=>operands.VelocityX,(_,value)=>operands.VelocityX=value);break;
+                                        case "speed_toward_destination":operands.SpeedTowardDestination=operand.Value.GetDouble();Number(prefix+"bound/"+point.Name+"/speed_toward_destination",_=>operands.SpeedTowardDestination,(_,value)=>operands.SpeedTowardDestination=value);break;
                                         case "radians":operands.Radians=operand.Value.GetDouble();Number(prefix+"bound/"+point.Name+"/radians",_=>operands.Radians,(_,value)=>operands.Radians=value);break;
                                         case "actors":operands.Actors=operand.Value.GetInt64();Integer(prefix+"bound/"+point.Name+"/actors",_=>operands.Actors,(_,value)=>operands.Actors=value);break;
                                         default:throw new ArgumentException("Unknown captured drawing operand: "+operand.Name);

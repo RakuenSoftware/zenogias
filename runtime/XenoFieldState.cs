@@ -125,6 +125,8 @@ public sealed class FieldEncounterState
 /// <summary>One scene owns its actual script requests and flags. Campaign stats and source words stay on XenoWorld.</summary>
 public sealed class XenoFieldState
 {
+    public bool GearGraphics;
+    public int GearShadowScale;
     public int AudioBank=-1;
     public int AudioKeepMask;
     private readonly short[] _squareRoots=[];

@@ -154,6 +154,7 @@ internal static class EnemyDecisionContracts
     {
         string root=path[0].GetString()!;if (root=="random_seed") return world.RandomSeed;
         var battle=world.Battle!;var ai=battle.Decisions;
+        if(root=="battle_layout")return battle.AccessibleRows[int.Parse(path[2].GetString()!),int.Parse(path[3].GetString()!)]?1:0;
         if(root=="battle_event_variables")return battle.Script!.Variables[int.Parse(path[1].GetString()!)];
         if(root=="battle_script")return battle.Script!.CombatActive?1:0;
         if (root=="battle_slots")

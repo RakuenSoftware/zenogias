@@ -57,7 +57,7 @@ class FieldEventCompiler:
         if len(script) < 0x84:
             raise ValueError('Truncated field script header.')
         self.actors = struct.unpack_from('<I', script, 0x80)[0]
-        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 63, 515) or (field == 490 and self.actors != 1):
+        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 60, 63, 278, 280, 287, 515) or (field == 490 and self.actors != 1):
             raise ValueError('This field is outside the verified campaign conversion route.')
         self.code = script[0x84 + self.actors * 0x40:]
         self.actor, self.slot = actor, slot
@@ -480,6 +480,19 @@ class FieldEventCompiler:
                     self.nodes[key]['transitions'] = [self.nodes[key]['transitions'][1]]
                 else:queue.append((pc + length, stack))
                 continue
+            elif op==0xfe and ex==0x1e:
+                length=3
+                command('party.graphics',dict(gears=True,shadow_scale=self.code[pc+2]))
+            elif op==0x5c:
+                length=3;operand=self.word(pc+1)
+                if operand&0x8000:command('actor.gear',dict(actor=str(self.actor),slot=min(operand&0x7fff,2)))
+                else:
+                    source=dict(field=self.field,actor=self.actor,pc=pc,callers=list(stack),bytes=self.code[pc:pc+length].hex())
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=variable(operand),value=slot) if slot<2 else {},commands=[dict(type='actor.gear',args=dict(actor=str(self.actor),slot=slot))],to=self.node_name(pc+length,stack),source=source) for slot in range(3)])
+                    queue.append((pc+length,stack));continue
+            elif op==0xfe and ex==0x1f:
+                length=2
+                command('actor.board',dict(actor=str(self.actor)))
             elif op == 0x0b:
                 length = 3
                 value = self.word(pc+1)
@@ -1010,6 +1023,13 @@ class FieldEventCompiler:
                     slot=selected-0xfd;selected=self.party[slot] if self.party is not None and slot<len(self.party) else 255
                 if selected not in (*range(11),255):raise ValueError('Invalid party-frame character selector.')
                 if selected!=255:effects.append(dict(op='math',path=['party_frame_mask'],operator='set_bit' if ex==0x3a else 'clear_bit',value=selected,bits=16,signed=False))
+            elif op==0xfe and ex==0x9f:
+                length=5;selected=immediate(3)
+                if self.code[pc+2] not in (0,1):raise ValueError("Unverified party lock mode.")
+                if selected in (0xfd,0xfe,0xff):
+                    slot=selected-0xfd;selected=self.party[slot] if self.party is not None and slot<len(self.party) else 255
+                if selected not in (*range(11),255):raise ValueError('Invalid party-lock character selector.')
+                if selected!=255:set_value(['character_stats',str(selected),'party_locked'],self.code[pc+2]==0)
             elif op==0xfe and ex==0xa4:
                 length=2
                 if self.gear_owners is None:raise ValueError('Gear restoration needs the installed roster assignments.')
@@ -1019,6 +1039,28 @@ class FieldEventCompiler:
                 for character in self.gear_owners:
                     for current,maximum in (('gear_hp','gear_max_hp'),('gear_fuel','gear_max_fuel')):
                         effects.append(dict(op='copy',path=['character_stats',str(character),current],value_path=['character_stats',str(character),maximum]))
+            elif op==0xfe and ex==0xa7:
+                # US800889bc replaces the two VRAM animation upload buffers.
+                # Immutable decoded character banks have independent image
+                # resources; they do not share console upload addresses.
+                length=10
+            elif op==0xfe and ex==0x1b:
+                # US8008b5d4 adds signed byte-wrapped UV deltas to model
+                # triangles. Prepared full texture pages preserve those deltas.
+                length=6
+                u,v=struct.unpack_from('<2h',self.code,pc+2)
+                command('model.uv_shift',dict(actor=str(self.actor),delta=[u/256,v/256]))
+            elif op==0xfe and ex==0x48:
+                length=9;flags=self.code[pc+8];args={};bindings={}
+                # Native Rx*Ry*Rz premultiplies the view matrix. In Godot
+                # camera-local coordinates its inverse is Rz*Ry*Rx.
+                for axis,offset,mask,sign,component in (('x',2,0x80,-1,'r'),('z',4,0x40,1,'b'),('y',6,0x20,1,'g')):
+                    scale=sign*math.tau/4096
+                    if flags&mask:args[axis]=struct.unpack_from('<h',self.code,pc+offset)[0]*scale
+                    else:
+                        path=['entities',str(self.actor),'query_color',component]
+                        effects.append(dict(op='copy',path=path,value_path=variable(self.word(pc+offset)),scale=scale));bindings[axis]=path
+                command('camera.view_rotation',args,bindings=bindings or None)
             elif op==0xfe and ex==0x1a:
                 length=2
                 if self.slot!=0:raise ValueError('Post-initialization party loading needs actor reinitialization.')
@@ -1169,21 +1211,29 @@ class FieldEventCompiler:
                     else:effects.append(dict(op='copy',path=path+[axis],value_path=variable(self.word(pc+offset)),scale=scale))
                 commands.append(dict(type='actor.move',args=dict(actor=str(self.actor),speed=1.875,has_height=True,follow_surface=False,**(dict(max_ticks=immediate(11)) if op==0x11 else {})),args_from=dict(destination=path),**{'await':True}))
                 wait = True
+            elif op==0xdd:
+                length=6;flags=self.code[pc+5];args=dict(actor=str(self.actor));bindings={}
+                for name,offset,mask in (('side',1,0x80),('height',3,0x40)):
+                    if flags&mask:
+                        args[name]=self.word(pc+offset) if name=='side' else struct.unpack_from('<h',self.code,pc+offset)[0]
+                        if name=='side' and args[name]&3==3:raise ValueError('Combined sprite clipping colors require conversion.')
+                    else:bindings[name]=variable(self.word(pc+offset))
+                command('sprite.clip',args,bindings=bindings or None)
             elif op == 0x57:
                 mode = self.code[pc+1]
                 if mode==15:
                     length = 2
                     command('actor.ground',dict(actor=str(self.actor)))
-                elif mode in (0,1,2,0x80) and self.code[pc+11:pc+13]==bytes.fromhex('578f'):
+                elif mode in (0,1,2,0x80,0x81) and self.code[pc+11:pc+13]==bytes.fromhex('578f'):
                     length = 13
                     flags = self.code[pc+10]
                     path = ['entities',str(self.actor),'destination']
                     for offset,name,mask,scale in [(2,'x',0x80,1/64),(4,'z',0x40,1/64),(6,'y',0x20,-1/64),(8,'ticks',0x10,1)]:
                         if flags&mask:set_value(path+[name],struct.unpack_from('<h',self.code,pc+offset)[0]*scale)
                         else:effects.append(dict(op='copy',path=path+[name],value_path=variable(self.word(pc+offset)),scale=scale))
-                    if mode in (1,2):
+                    if mode&0x7f in (1,2):
                         own=['entities',str(self.actor)];value=own+['query_value'];coordinate=own+['query_coordinate']
-                        if mode==1:
+                        if mode&0x7f==1:
                             # US80099474 derives duration from horizontal source
                             # distance divided by the authored units per tick.
                             second=own+['query_target_coordinate']
@@ -1210,11 +1260,11 @@ class FieldEventCompiler:
                         self.nodes[key]=dict(transitions=[dict(automatic=True,effects=effects,to=absolute,source=dict(field=self.field,actor=self.actor,pc=pc,bytes=self.code[pc:pc+length].hex()))])
                         self.nodes[absolute]=dict(transitions=[dict(automatic=True,when=dict(path=value,op='lt',value=0),effects=[dict(op='math',path=value,operator='mul',value=-1,bits=32,signed=True)],to=duration),dict(automatic=True,to=duration)])
                         duration_effects=[dict(op='copy',path=coordinate,value_path=own+['query_root'])]
-                        if mode==1:duration_effects.append(dict(op='math',path=coordinate,operator='div',value_path=path+['ticks'],bits=32,signed=True))
+                        if mode&0x7f==1:duration_effects.append(dict(op='math',path=coordinate,operator='div',value_path=path+['ticks'],bits=32,signed=True))
                         duration_effects.append(dict(op='copy',path=path+['ticks'],value_path=coordinate))
                         self.nodes[duration]=dict(transitions=[dict(automatic=True,effects=duration_effects,to=normalise)])
                         self.nodes[normalise]=dict(transitions=[dict(automatic=True,when=dict(path=path+['ticks'],value=0),effects=[dict(op='set',path=path+['ticks'],value=1)],to=launch),dict(automatic=True,to=launch)])
-                        self.nodes[launch]=dict(transitions=[dict(automatic=True,commands=[dict(type='actor.jump',args=dict(actor=str(self.actor)),args_from=dict(destination=path,ticks=path+['ticks']),**{'await':True})],to=waiting)])
+                        self.nodes[launch]=dict(transitions=[dict(automatic=True,commands=[dict(type='actor.jump',args=dict(actor=str(self.actor),**(dict(ground_layer=self.word(pc+6) if flags&0x20 else 0) if mode&0x80 else {})),args_from=dict(destination=path,ticks=path+['ticks']),**{'await':True})],to=waiting)])
                         self.nodes[waiting]=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',self.id]),to=self.node_name(pc+length,stack))])
                         queue.append((pc+length,stack))
                         continue
@@ -1373,10 +1423,13 @@ class FieldEventCompiler:
             elif op == 0x9d:
                 length = 4
                 command('camera.scale', dict(value=immediate(1)/4096, ticks=self.code[pc + 3]))
+            elif op==0xcf:
+                length=5
+                for name,value in zip(('x','y','width','height'),(self.code[pc+1]*2,self.code[pc+2],(self.code[pc+3]*3)&255,self.code[pc+4])):set_value(['entities',str(self.actor),'dialogue_style',name],value)
             elif op == 0xd0:
                 length = 11
                 values = [immediate(i) for i in (1,3,5,7,9)]
-                values[2]*=3
+                values[2]=(values[2]*3)&255;values[3]&=255
                 set_value(['entities',str(self.actor),'dialogue_style'],dict(zip(['x','y','width','height','flags'],values)))
             elif op == 0xf4:
                 length = 2

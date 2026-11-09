@@ -31,12 +31,19 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
             int row=cursor,column=component;
             Integer("battle_ai/contexts/"+row+"/"+column,world=>world.Battle!.Decisions.Contexts[row,column],(world,value)=>world.Battle!.Decisions.Contexts[row,column]=unchecked((byte)value));
         }
+        for(int origin=0;origin<4;origin++)for(int target=0;target<4;target++)
+        {
+            int from=origin,to=target;Boolean("battle_layout/accessible/"+from+"/"+to,world=>world.Battle!.AccessibleRows[from,to],(world,value)=>world.Battle!.AccessibleRows[from,to]=value);
+        }
         for (int slot=0;slot<BattleState.SlotCount;slot++)
         {
             int selected=slot;
             ReadOnlyInteger("battle_slots/"+selected+"/hp",world=>world.Battle![selected].Filled?world.Battle[selected].Character.Hp:0);
-            if (slot<3) continue;
+            ReadOnlyBoolean("battle_slots/"+selected+"/filled",world=>world.Battle![selected].Filled);
             ReadOnlyBoolean("battle_slots/"+selected+"/hidden",world=>world.Battle![selected].Hidden);
+            ReadOnlyBoolean("battle_slots/"+selected+"/mounted",world=>world.Battle![selected].Filled && world.Battle[selected].Mounted);
+            ReadOnlyInteger("battle_slots/"+selected+"/status7c",world=>world.Battle![selected].Filled?world.Battle[selected].Status7c:0);
+            if (slot<3) continue;
             int index=slot-3;string prefix="battle_ai/enemies/"+slot+"/";
             for (int variable=0;variable<16;variable++)
             {

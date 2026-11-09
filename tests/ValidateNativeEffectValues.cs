@@ -97,6 +97,10 @@ public partial class ValidateNativeEffectValues:Node3D,IFlowPresentation<XenoPre
                 {
                     if(Math.Abs(Mathf.AngleDifference(scene.ActorHeadings["1000"],heading.GetSingle()))>.00001f)throw new Exception("A linked effect used a later angle instead of its captured turn operand.");assertions++;
                 }
+                if(test.TryGetProperty("expected_captured_speed",out var capturedSpeed))
+                {
+                    if(!Array.Exists(effect.Bound,operand=>Math.Abs(operand.SpeedTowardDestination-capturedSpeed.GetDouble())<.00001))throw new Exception("A linked projectile overwrote its captured movement speed.");assertions++;
+                }
                 if(test.TryGetProperty("expected_motion_destination",out var destination))
                 {
                     var required=new Vector3(destination[0].GetSingle(),destination[1].GetSingle(),destination[2].GetSingle());
