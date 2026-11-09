@@ -741,13 +741,21 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             if(!applied)battle.Damage[target.Slot].Type=6;
             return CommandResult.Success;
         }
-        if(arguments.Operation is CombatOperation.Healing or CombatOperation.MaximumHpDamage)
+        if(arguments.Operation is CombatOperation.Healing or CombatOperation.MaximumHpDamage or CombatOperation.Recovery)
         {
             var attacker=arguments.Attacker;var target=arguments.Target;
             if(attacker==null || target==null || !ReferenceEquals(battle[attacker.Slot],attacker) || !ReferenceEquals(battle[target.Slot],target) || !attacker.Filled || !target.Filled)return new(false,"Invalid combat participant.");
             foreach(ref var damage in battle.Damage.AsSpan()) {damage.Type=-1;damage.Amount=0;}
             ref var packet=ref battle.Damage[target.Slot];var a=attacker.Character;var t=target.Character;
-            if(arguments.Operation==CombatOperation.Healing)
+            if(arguments.Operation==CombatOperation.Recovery)
+            {
+                // Retail800957d8: clear the five active pilot status banks;
+                // its amount uses the pilot maximum even for a mounted target.
+                t.Status7c=t.Status80=t.Status84=t.Status88=t.Status8c=0;
+                packet.Type=2;packet.Amount=unchecked((ushort)t.MaxHp)*arguments.Power/10;
+                battle.RecoveryMask|=1<<target.Slot;
+            }
+            else if(arguments.Operation==CombatOperation.Healing)
             {
                 // Retail 80095690: every intermediate is a signed halfword;
                 // mounted targets receive the same healing result with zero amount.

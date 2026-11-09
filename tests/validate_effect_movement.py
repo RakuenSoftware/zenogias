@@ -15,7 +15,7 @@ from asset_pipeline.battle_effects import BattleEffectCompiler
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 
 
-def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None,attachment_result=None,stack_result=None,child_result=None,mirrored=False,parent_fields=None,transform_result=None,frame_result=None,motion_result=None,wait_result=None,jump_result=None,color_result=None,voice_state=None,gravity_result=None,facing_result=None,fader_result=None,fader_mode=None,shake_result=None,camera_result=None):
+def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None,attachment_result=None,stack_result=None,child_result=None,mirrored=False,parent_fields=None,transform_result=None,frame_result=None,motion_result=None,wait_result=None,jump_result=None,color_result=None,voice_state=None,gravity_result=None,facing_result=None,fader_result=None,fader_mode=None,shake_result=None,camera_result=None,destination_result=None):
     from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
     from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_A3,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_GP
     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
@@ -97,6 +97,7 @@ def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_res
     if stack_result is not None:stack_result.extend(cpu.mem_read(0x12008c,18))
     if wait_result is not None:wait_result.append(cpu.mem_read(0x12009e,1)[0])
     if gravity_result is not None:gravity_result.append(struct.unpack('<i',cpu.mem_read(0x12001c,4))[0])
+    if destination_result is not None:destination_result.extend(struct.unpack('<3h',cpu.mem_read(0x1200a0,6)))
     if motion_result is not None:motion_result.extend(struct.unpack('<3i',cpu.mem_read(0x12000c,12)))
     if frame_result is not None:frame_result.append(struct.unpack('<h',cpu.mem_read(0x120034,2))[0])
     if transform_result is not None:
@@ -122,6 +123,25 @@ def main():
     if executable is not None:
         facing=[];retail_movement(executable,overlay,0,0,False,bytes.fromhex('c30f8e'),facing_result=facing)
         assert facing==[0,0,0],facing
+    origin_positions=0
+    for opcode in (0x81,0xc1):
+        for source in ((123*65536+32768,-456*65536-32768,789*65536+32768),(-32768*65536,32767*65536,65535)):
+            expected=[source[0]//65536/64,-(source[1]//65536)/64,source[2]//65536/64]
+            if executable is not None:
+                actual=[];fields={0xc3e1c-0x120000:struct.pack('<I',0x80170000),0x50000:struct.pack('<3i',*source)}
+                retail_movement(executable,overlay,0,0,False,bytes((0xbc,opcode,0x8e)),parent_fields=fields,**{'attachment_result' if opcode==0x81 else 'destination_result':actual})
+                assert actual==[value//65536*(65536 if opcode==0x81 else 1) for value in source],(opcode,source,actual)
+            compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes((0xbc,opcode,0x40,0x8e));compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+            compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(origin='0',target='3')))
+            identity='origin_position' if opcode==0x81 else 'origin_destination';catalogs[identity]=compiler.catalog
+            state=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world));state['battle_effects']['effect']['requested']=1
+            cases.append(dict(name=f'origin_{opcode}_{origin_positions}',catalog_id=identity,world=state,ticks=1,expected=[],actors=[dict(id=0,position=[source[0]/65536/64,-source[1]/65536/64,source[2]/65536/64],sprite=True),dict(id=3,position=[1,2,3],sprite=True),dict(id=1000,position=[0,0,0],sprite=True)],**{'expected_actor_position' if opcode==0x81 else 'expected_motion_destination':expected}));origin_positions+=1
+    compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick']);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('ac10 c010 40 8e');compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+    compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(origin='0',target='3')));compiler.roots.append('effect');compiler.link_timelines()
+    linked=dict(catalog=compiler.catalog,world=dict(battle_effects=compiler.world));compiler.finalize(linked,compact_identifiers=False)
+    assert any('radians' in point for point in compiler.world['effect']['bound'].values())
+    catalogs['captured_heading']=linked['catalog'];state=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world));state['battle_effects']['effect']['requested']=1
+    cases.append(dict(name='captured_heading',catalog_id='captured_heading',world=state,ticks=2,expected=[],expected_actor_heading=-__import__('math').pi/16,configuration=dict(transition_budget=1024)))
     for extent in (0,1,2,3,22,44,255,510):
         attached=[]
         if executable is not None:

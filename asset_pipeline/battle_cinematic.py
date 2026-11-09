@@ -43,7 +43,7 @@ class BattleCinematicCompiler:
     def variant(self,actor,origin,target,action,damage_type=None,bank=None):
         actor,origin,target=str(actor),str(origin),str(target)
         selected_bank=bank
-        bank=bank if bank is not None else 226 if action==85 else self.rigs[self.context['actors'][actor]['rig']].basic_attack_bank if action in (32,33,34,35,36) else None
+        bank=bank if bank is not None else 226 if action==85 else self.rigs[self.context['actors'][actor]['rig']].basic_attack_bank if 32<=action<48 else None
         if bank is None and action>=80:
             rig=self.rigs[self.context['actors'][actor]['rig']]
             candidates=[]
@@ -52,7 +52,7 @@ class BattleCinematicCompiler:
                 if index<len(actions) and actions[index]:candidates.append(resource)
             if len(candidates)!=1:raise ValueError('Gear auxiliary action has no unambiguous installed resource.')
             bank=candidates[0]
-        if damage_type is not None and damage_type not in (0,1,2,3,4,5,6,7):raise ValueError('Invalid native Gear damage result.')
+        if damage_type is not None and damage_type not in (-1,0,1,2,3,4,5,6,7):raise ValueError('Invalid native Gear damage result.')
         identity=f'gear.{actor}.from.{origin}.to.{target}.action.{action}'+('' if damage_type is None else f'.damage.{damage_type}')+('' if selected_bank is None else f'.bank.{selected_bank}')
         if identity not in self.variants:
             self.variants[identity]=(actor,origin,target,action,bank,damage_type)
@@ -373,6 +373,9 @@ class BattleCinematicCompiler:
                     elif kind in ('compiler.gear_request','compiler.gear_reaction'):
                         if kind=='compiler.gear_reaction':
                             record=args['record']
+                            if args['context'].get('damage_type') in (-1,6,7):
+                                edge['commands'].remove(command)
+                                continue
                             if record['animated']:raise ValueError('Untranslated animated Gear reaction dispatch.')
                             recipient=str(args['context']['target'])
                             rig_id=self.context['actors'][recipient].get('rig')

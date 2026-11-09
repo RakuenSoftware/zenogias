@@ -67,6 +67,10 @@ def retail_physical(overlay,record,state,attacker,target,*,post=False,handler=0x
         for offset,key in ((0x4e,'max_hp'),(0x80,'status80'),(0x7c,'status7c'),(0x7a,'commands_enabled'),(0x3a,'kill_tracker')):
             result['battle_slots'][str(slot)][key]=struct.unpack('<H',read(0x800ccce8+slot*0x170+offset,2))[0]
         result['battle_slots'][str(slot)]['gear_max_hp']=struct.unpack('<I',read(0x800ccce8+slot*0x170+0xa4+0x64,4))[0]
+    if handler==0x800957d8:
+        result['battle']['recovery_mask']=struct.unpack('<H',read(0x800d2c9e,2))[0]
+        for field in ('status84','status88','status8c'):
+            result['battle_slots'][str(target)][field]=struct.unpack('<H',read(0x800ccce8+target*0x170+int(field[6:],16),2))[0]
     return result
 
 
@@ -122,6 +126,18 @@ def main():
                     for path,value in changes.items():
                         side,field=path.split('.');state['battle_slots']['3' if side=='a' else '0'][field]=value
                     add(f'desert_ether_{mounted}_{seed}_{variant}',record,state,retail_physical(overlay,record,state,3,0,post=True),index=13,post=True)
+        recovery=records[64*40:65*40];assert BattleRulesCompiler.attack_record(recovery)==dict(operation='recovery',power=1)
+        for mounted in (False,True):
+            for loadout in (0,2):
+                for maximum in (1,99,65000):
+                    for power in (1,10,255):
+                        record=bytearray(recovery);record[0x11]=power;state=battle_world()
+                        state['battle_slots']['0'].update(mounted=mounted,command_loadout=loadout,max_hp=maximum,status7c=0x8000,status80=0x1234,status84=0x5678,status88=0x9abc,status8c=0xdef0)
+                        expected=retail_physical(overlay,bytes(record),state,3,0,handler=0x800957d8)
+                        assert expected['battle']['recovery_mask']==1
+                        catalog=[dict(id='battle.rules.physical.3.0.64',parameters=dict(operation='Recovery',power=power,hit_modifier=0,party=False))]
+                        add(f'recovery_{mounted}_{loadout}_{maximum}_{power}',bytes(record),state,expected,index=64,catalog=catalog)
+                        cases[-1]['expected'] += [dict(path=['battle_slots','0',field],value=expected['battle_slots']['0'][field]) for field in ('status84','status88','status8c')]+[dict(path=['battle','recovery_mask'],value=1)]
         for kind,index,handler in (('healing',69,0x80095690),('maximum_hp_damage',30,0x80096018)):
             record=records[index*40:(index+1)*40]
             decoded=BattleRulesCompiler.attack_record(record)

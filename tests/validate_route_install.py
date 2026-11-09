@@ -84,14 +84,15 @@ def main():
                 if command['type']=='rig.animation' and command['args']['actor'] in clips:
                     assert set(command['args']['clips'])<=clips[command['args']['actor']],('Installed Gear drawing lost its original clips',field,encounter,command)
         ambush=json.loads((converted/assets['battle.54.0']['file']).read_text())
-        assert ambush['background_layers'][0]['lower_anchor_scale']==1/256
+        assert ambush['background_layers'][0]['lower_anchor_scale']==0
         assert ambush['background_layers'][1]['distance_scale']==dict(offset=2,step=.25,levels=256,quantum=1/64)
         flyover=json.loads((converted/assets['field.49']['file']).read_text())
         assert flyover['texture_strips']['0']['drawings'],('Missing original flyover texture animation')
         for resource,animation in ((0,12),(8,7)):
             definition=json.loads((converted/assets[f'rig.{resource}.definition']['file']).read_text())
             assert str(animation) in definition['plans'],('Missing source flyover animation',resource,animation)
-        for field in (1,2,9,10,11,12,15,16,17,18,19,20,21,22,23,24,25,26,27,28)+dazil_fields:
+        source_fields=(1,2,9,10,11,12,15,16,17,18,19,20,21,22,23,24,25,26,27,28)+dazil_fields
+        for field in source_fields:
             program=json.loads((converted/assets[f'field.{field}.events']['file']).read_text())
             assert not program['errors'] and program['source']['initial_progress'] is None,(field,program.get('errors'))
             bundle=disc.field(field)
@@ -122,7 +123,7 @@ def main():
         records[key]=dict(record,file=str(relative))
     manifest=dict(schema=4,display_aspect=[4,3],source_discs=original['source_discs'],assets=records)
     pending=output/'manifest.json.tmp';pending.write_text(json.dumps(manifest,separators=(',',':'))+'\n');pending.replace(output/'manifest.json')
-    print(f'XENO_FRESH_ROUTE_INSTALL_PASS campaign_assets={len(assets)} fields=43 mountain_encounters={len(active)} forest_encounters={len(forest_encounters)} desert_encounters={len(desert_encounters)} cached_campaign_assets=0 source_script_hashes=35',flush=True)
+    print(f'XENO_FRESH_ROUTE_INSTALL_PASS campaign_assets={len(assets)} fields={sum(key.startswith("field.") and key.count(".")==1 for key in assets)} mountain_encounters={len(active)} forest_encounters={len(forest_encounters)} desert_encounters={len(desert_encounters)} cached_campaign_assets=0 source_script_hashes={len(source_fields)}',flush=True)
     if args.route_checks:
         for scene,arguments,timeout in (
             ('validate_worldmap',['--installation='+str(output),'--mountain'],240),

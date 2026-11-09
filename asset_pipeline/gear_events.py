@@ -99,7 +99,7 @@ class GearEventCompiler:
         if sound_variant!=0:raise ValueError('Untranslated Gear pose sound context.')
         actor=str(actor)
         sample_ticks=60//getattr(rig,'ANIMATION_RATE',30)
-        if any(record['frame']>=final_frame for record in records):raise ValueError('A Gear event lies outside its pose timeline.')
+        if any(record['frame']>final_frame or loop and record['frame']==final_frame for record in records):raise ValueError(f'A Gear event lies outside its pose timeline: {identifier} final={final_frame} frames={[record["frame"] for record in records]}.')
         nodes={}
         requests=set()
         links=rig.data1[2]
@@ -151,7 +151,7 @@ class GearEventCompiler:
                 # Retail 800b12d0 permits all states for mask zero. A nonzero
                 # mask permits only source result types 0..5, excluding each
                 # type whose dispatch bit is present in the record.
-                allowed={'all':[dict(path=['pose','hit_type'],op='lt',value=6),{'not':dict(path=['pose','hit_type'],op='in',value=excluded)}]} if record['filter_flags'] else {}
+                allowed={'all':[dict(path=['pose','hit_type'],op='gte',value=0),dict(path=['pose','hit_type'],op='lt',value=6),{'not':dict(path=['pose','hit_type'],op='in',value=excluded)}]} if record['filter_flags'] else {}
                 branches=[]
                 sounds=[]
                 for sound in [record['sound']]+([record['secondary_sound']] if record['secondary_sound'] else []):
@@ -169,17 +169,20 @@ class GearEventCompiler:
                 if record['filter_flags']:branches.append(dict(automatic=True,when={'not':allowed},to=following))
             elif record['type'] in (1,8) and context is not None:
                 excluded=[state for state,bit in enumerate((1,1,8,8,4,2)) if record['filter_flags']&bit]
-                allowed={'all':[dict(path=['pose','hit_type'],op='lt',value=6),{'not':dict(path=['pose','hit_type'],op='in',value=excluded)}]} if record['filter_flags'] else {}
+                allowed={'all':[dict(path=['pose','hit_type'],op='gte',value=0),dict(path=['pose','hit_type'],op='lt',value=6),{'not':dict(path=['pose','hit_type'],op='in',value=excluded)}]} if record['filter_flags'] else {}
                 command=dict(type='compiler.gear_effect' if record['type']==1 else 'compiler.gear_reaction',args=dict(actor=actor,bank=bank,record=record,context=context))
                 branches=[dict(automatic=True,when=allowed,commands=[command],to=following)]
                 if record['filter_flags']:branches.append(dict(automatic=True,when={'not':allowed},to=following))
             else:raise ValueError(f"Untranslated timed Gear pose effect type {record['type']}.")
             nodes[key]=dict(transitions=branches if branches is not None else [dict(automatic=True,commands=commands,to=following)])
         entry='record.0' if records else 'finish'
-        nodes['finish']=dict(transitions=[dict(automatic=True,commands=[dict(type='wait',args=dict(ticks=(final_frame-frame)*sample_ticks),**{'await':True})],to='finish.waiting')])
-        ending=dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identifier]))
-        ending.update(dict(to=entry) if loop else dict(end='complete'))
-        nodes['finish.waiting']=dict(transitions=[ending])
+        if final_frame==frame:
+            nodes['finish']=dict(transitions=[dict(automatic=True,**(dict(to=entry) if loop else dict(end='complete')))])
+        else:
+            nodes['finish']=dict(transitions=[dict(automatic=True,commands=[dict(type='wait',args=dict(ticks=(final_frame-frame)*sample_ticks),**{'await':True})],to='finish.waiting')])
+            ending=dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identifier]))
+            ending.update(dict(to=entry) if loop else dict(end='complete'))
+            nodes['finish.waiting']=dict(transitions=[ending])
         flow=dict(id=identifier,**(dict(source=dict(damage_type=context['damage_type'])) if context is not None and 'damage_type' in context else {}),start_action='pose.start',repeatable=True,entry=entry,journal_transitions=False,nodes=nodes,
             end_when=[dict(when=dict(path=['pose','active'],value=False),reason='stopped')],end_commands=[dict(type='rig.stop',args=dict(actor=actor))])
         return dict(schema=1,catalog=[flow],actions={'pose.start':dict(effects=[dict(op='set',path=['pose','active'],value=True)]),'pose.stop':dict(effects=[dict(op='set',path=['pose','active'],value=False)])},world=dict(pose=dict(active=False,hit_type=0,volume=1.0)),configuration=dict(journal_lifecycle=False),audio_requests=sorted(requests))
@@ -472,8 +475,16 @@ class GearEventCompiler:
                 length=4
                 packed=struct.unpack_from('<H',self.code,pc+2)[0]
                 destination=self.actor if arg==0xfd else self.target if arg==0xff else origin if arg==0xfe else str(arg)
-                if destination is None or packed&255 not in (0xfd,0xff):raise ValueError('Unresolved Gear invocation source.')
-                commands.append(dict(type='compiler.gear_request',args=dict(actor=destination,origin=origin,target=self.target,action=packed>>8,tail=arg==0xfd,**(dict(bank=self.bank) if destination==self.actor and packed>>8>=80 and self.bank is not None else {}))))
+                selector=packed&255
+                # Retail800ab778 resolves the target separately from the
+                # recipient. SelectorFF is special here: each requested body
+                # receives itself as its new target (800ab808..800ab82c).
+                target=destination if selector==0xff else self.actor if selector==0xfd else origin if selector==0xfe else str(selector) if selector<13 else None
+                if destination is None or target is None:raise ValueError('Unresolved Gear invocation source.')
+                # Animation-only packets carry no recipient bits. Retail's
+                # FF loop makes no calls for that empty attack mask.
+                if arg!=0xff or context.get('damage_type')!=-1:
+                    commands.append(dict(type='compiler.gear_request',args=dict(actor=destination,origin=origin,target=target,action=packed>>8,tail=arg==0xfd,**(dict(bank=self.bank) if destination==self.actor and packed>>8>=80 and self.bank is not None else {}))))
                 terminal=arg==0xfd
             elif op in (0x2e,0x36,0x37):
                 kind={0x2e:'distance',0x36:'timer',0x37:'ground'}[op]

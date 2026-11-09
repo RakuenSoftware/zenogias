@@ -233,7 +233,7 @@ public partial class FieldView
                             int slot=_battleDeathCursor++;
                             if ((action.DefeatedMask&(1<<slot))==0 || (_battleDeadShown&(1<<slot))!=0) continue;
                             _battleDeadShown|=(ushort)(1<<slot);if(_battleDrawings!.DeathInAttack(slot))continue;starter=_battleDrawings.Find(BattleDrawingKind.Death,slot,21);
-                            if (starter<0) throw new InvalidOperationException("Missing original death drawing.");
+                            if (starter<0) throw new InvalidOperationException($"Missing original death drawing: actor={slot} mounted={state[slot].Mounted}.");
                             ScriptEvents!.Start(starter);deathsStarted=true;
                         }
                         if(deathsStarted) { ScriptEvents!.Drain();_battleClipWaiting=true;return; }

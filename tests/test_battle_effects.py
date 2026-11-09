@@ -47,7 +47,7 @@ class BattleEffectsTests(unittest.TestCase):
     def test_mixed_reaction_selects_result_before_target_drawing(self):
         compiler=BattleCinematicCompiler.__new__(BattleCinematicCompiler)
         compiler.context=dict(actors={'1':dict(rig=None,reaction_animations={1:1,8:8,9:9,10:12})})
-        for damage,expected in ((0,12),(1,12),(2,None),(3,None),(4,9),(5,8)):
+        for damage,expected in ((-1,None),(0,12),(1,12),(2,None),(3,None),(4,9),(5,8),(6,None),(7,None)):
             command=dict(type='compiler.gear_reaction',args=dict(record=dict(animated=False,reactions=[10,11,8,9,1]),context=dict(target='1',origin='0',damage_type=damage)))
             edge=dict(automatic=True,commands=[command],end='complete');flow=dict(id='reaction',nodes=dict(start=dict(transitions=[edge])))
             compiler.link_flow(flow)

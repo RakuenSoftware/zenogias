@@ -61,6 +61,20 @@ public partial class ValidateNativeEffectValues:Node3D,IFlowPresentation<XenoPre
                 }
                 for(int tick=0;tick<test.GetProperty("ticks").GetInt32();tick++) { _events.AdvanceTick();scene.AdvancePresentation(); }
                 var state=bindings.Field.Effects;var effect=state.Invocations[0];
+                if(test.TryGetProperty("expected_actor_heading",out var heading))
+                {
+                    if(Math.Abs(Mathf.AngleDifference(scene.ActorHeadings["1000"],heading.GetSingle()))>.00001f)throw new Exception("A linked effect used a later angle instead of its captured turn operand.");assertions++;
+                }
+                if(test.TryGetProperty("expected_motion_destination",out var destination))
+                {
+                    var required=new Vector3(destination[0].GetSingle(),destination[1].GetSingle(),destination[2].GetSingle());
+                    if(scene.ActorMotion["1000"].Destination!.Value.DistanceTo(required)>.00001f)throw new Exception("The effect captured another actor's destination or lost source coordinate rounding.");assertions+=3;
+                }
+                if(test.TryGetProperty("expected_actor_position",out var position))
+                {
+                    var required=new Vector3(position[0].GetSingle(),position[1].GetSingle(),position[2].GetSingle());
+                    if(scene.Actors["1000"].Position.DistanceTo(required)>.00001f)throw new Exception($"{test.GetProperty("name")}: effect position {scene.Actors["1000"].Position}, expected {required}.");assertions+=3;
+                }
                 if(test.TryGetProperty("expected_screen_effect",out var screen))
                 {
                     var channels=screen.GetProperty("color");var actual=scene.ScreenEffect.Color;

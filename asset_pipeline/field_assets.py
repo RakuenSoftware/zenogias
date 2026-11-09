@@ -512,10 +512,11 @@ class FieldAssetImporter:
                 x, z, layer, camera, facing = struct.unpack_from('<hh3B', code, 1 + index * 7)
                 entries.append(dict(position=[x / 64, 0, z / 64], layer=layer, camera=camera, facing=facing))
         document = dict(schema=1, field=self.field, models=models, objects=objects, entries=entries, walkmeshes=self.walkmesh(), source=dict(bundle_sha256=hashlib.sha256(self.bundle).hexdigest()))
-        from .field_events import FieldEventCompiler
-        from .text import messages
-        initializer=FieldEventCompiler(script,field=self.field,actor=0,slot=0,dialogs=messages(self.component(0x14c)),party=[0],gear_owners=tuple(map(int,self.disc.initial_campaign_state()['assigned_gears']))).compile()['flow']
-        program=dict(catalog=[initializer])
+        from .field_events import compile_disc_field
+        # Background resources can first be selected by a conversation or a
+        # requested script. Geometry export discovers every reachable converted
+        # flow; campaign installation separately requires an error-free program.
+        program=compile_disc_field(self.disc,self.field,party=[0],reachable_only=True,tolerate_unsupported=True)
         panoramas={command['args']['asset']:command['args'] for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='background.texture'}
         if panoramas:
             document['background_layers']=[]

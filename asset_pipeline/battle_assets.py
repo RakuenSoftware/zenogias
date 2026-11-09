@@ -18,7 +18,7 @@ class BattleAssetImporter(RigAssetImporter):
     BATTLE_VOICE_FILES=tuple({9:2,10:6,8:15}.get(character,character)+0x52 for character in range(17))
 
     def rig_importers(self):
-        campaign=(self.field,self.battle) in ((24,15),(54,0))
+        campaign=(self.field,self.battle) in ((24,15),(54,0),(55,1))
         if not campaign and (self.field!=2 or self.battle not in (1,2,3)):raise ValueError('This Gear roster is outside the verified campaign route.')
         enemy=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2+1)
         definitions=[('battle-weltall',self.disc.file(self.disc.dirs[41]),self.disc.file(self.disc.dirs[41]+1),(2,))]
@@ -698,7 +698,7 @@ class BattleAssetImporter(RigAssetImporter):
                 filename='battle-2-3'+suffix+'.json';raw=(json.dumps(value,separators=(',',':'))+'\n').encode();(destination/filename).write_bytes(raw)
                 assets['battle.2.3'+suffix]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest())
             return assets
-        if (self.field,self.battle) in ((2,2),(24,15),(54,0)):
+        if (self.field,self.battle) in ((2,2),(24,15),(54,0),(55,1)):
             from copy import deepcopy
             from .battle_cinematic import BattleCinematicCompiler
             from .battle_rules import BattleRulesCompiler
@@ -761,7 +761,7 @@ class BattleAssetImporter(RigAssetImporter):
                     if animations:
                         drawing(actor,target,2,0,'approach');drawing(actor,target,4,0,'return')
                     for animation in animations:
-                        for damage in (0,2,4,5) if actor==0 else (0,2,4,5,6):drawing(actor,target,animation,damage,'attack')
+                        for damage in (0,2,4,5) if actor==0 else (-1,0,2,4,5,6):drawing(actor,target,animation,damage,'attack')
             cinematic.program.update(battle_clips=clips,battle_reactions=reactions)
             program=cinematic.compile(effects=effects);clips=program['battle_clips'];reactions=program['battle_reactions'];indexes={flow['id']:index for index,flow in enumerate(program['catalog'])}
             for clip in clips:clip['starter']=indexes[clip['starter']]

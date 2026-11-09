@@ -286,13 +286,14 @@ internal static class XenoDomainContracts
                         else
                         {
                             var actor = participant.Character;
-                            actual = path[2].GetString() switch { "max_hp"=>actor.MaxHp,"gear_max_hp"=>actor.Gear.MaxHp,"gear_hp"=>actor.Gear.Hp, "hp" => actor.Hp, "status7c" => actor.Status7c, "status80" => actor.Status80, "commands_enabled" => actor.CommandsEnabled, "kill_tracker" => actor.KillTracker, _ => throw new Exception("Unhandled arithmetic assertion.") };
+                            actual = path[2].GetString() switch { "max_hp"=>actor.MaxHp,"gear_max_hp"=>actor.Gear.MaxHp,"gear_hp"=>actor.Gear.Hp, "hp" => actor.Hp, "status7c" => actor.Status7c, "status80" => actor.Status80,"status84"=>actor.Status84,"status88"=>actor.Status88,"status8c"=>actor.Status8c, "commands_enabled" => actor.CommandsEnabled, "kill_tracker" => actor.KillTracker, _ => throw new Exception("Unhandled arithmetic assertion.") };
                         }
                     }
                     else if (section == "battle" && path[1].GetString() == "damage")
                     {
                         var packet = encounter.Damage[int.Parse(path[2].GetString()!)]; actual = path[3].GetString() == "type" ? packet.Type : packet.Amount;
                     }
+                    else if(section=="battle" && path[1].GetString()=="recovery_mask")actual=encounter.RecoveryMask;
                     else continue; // Event lifecycle is verified by the shared scheduler contracts.
                     long value = expected.GetProperty("value").GetInt64();
                     if (actual != value) throw new Exception($"{test.GetProperty("name").GetString()} {path}: expected {value}, actual {actual}, physical={physical}, post={post}.");

@@ -686,11 +686,12 @@ class BattleEffectCompiler:
                     if inherited.get('render_mode') in (0,5):
                         emit([dict(type='actor.attach',args=dict(actor=actor,target=parent,offset=[0,0,0],follow=False))])
                     continue
-                if kind in (0x80,0xc0):
-                    target=context['context']['target']
-                    command=dict(type='actor.attach',args=dict(actor=actor,target=target,follow=False)) if kind==0x80 else dict(type='actor.motion',args=dict(actor=actor,destination_from_actor=target,capture_destination=True))
-                    if context.get('target_path'):
-                        argument='target' if kind==0x80 else 'destination_from_actor'
+                if kind in (0x80,0x81,0xc0,0xc1):
+                    origin_position=kind in (0x81,0xc1);destination_position=bool(kind&0x40)
+                    target=context['context']['origin' if origin_position else 'target']
+                    command=dict(type='actor.motion',args=dict(actor=actor,destination_from_actor=target,capture_destination=True,position_quantum=1/64)) if destination_position else dict(type='actor.attach',args=dict(actor=actor,target=target,follow=False,position_quantum=1/64,position_rounding=['floor','ceil','floor']))
+                    if not origin_position and context.get('target_path'):
+                        argument='destination_from_actor' if destination_position else 'target'
                         del command['args'][argument];command['args_from']={argument:list(context['target_path'])}
                     emit([command])
                     continue
