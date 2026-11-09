@@ -83,6 +83,13 @@ public partial class XenoFieldBindings<TPresentation> : FlowStateSchema<XenoWorl
         {
             var member = world.Roster.Get(checked((int)id)); bool changed = member.Available; member.Available = false; return changed;
         });
+        if (program.GetProperty("world").TryGetProperty("script_tables",out var scriptTables))
+            foreach (var table in scriptTables.EnumerateObject())
+            {
+                // Constant original script data for opcode 49; bound once as an immutable typed sequence.
+                var words=new ushort[table.Value.GetArrayLength()];int offset=0;foreach(var word in table.Value.EnumerateArray())words[offset++]=word.GetUInt16();
+                IntegerSequence("script_tables/"+table.Name,_=>words.Length,(_,index)=>words[index]);
+            }
         if (program.GetProperty("world").TryGetProperty("assigned_gears",out var gearAssignments))
             foreach (var assignment in gearAssignments.EnumerateObject())
             {

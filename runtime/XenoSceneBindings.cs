@@ -683,13 +683,17 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                         // The mill uses an invisible actor as its positional emitter.
                         // Keep its source cadence, with a restrained ambience level.
                         bool windmill=Field.FieldId==1 && args.TryGetProperty("actor",out var origin) && origin.GetString()=="19" && id is "14" or "15" or "16" or "17" or "18";
-                        var scene=_scene;
+                        var scene=_scene;var fieldState=Field;
                         apply = (XenoWorld world, in PresentationReceipt _) =>
                         {
                             var source=emitter;
                             if(source==null)return audio.PlaySound(stream,checked((int)channel(world)),pool,(float)volume(world),(float)pan(world),loop);
-                            var ear=scene.Actors.TryGetValue(scene.PlayerId,out var player)?player.GlobalPosition:scene.CameraTarget;
-                            return audio.PlaySound(stream,checked((int)channel(world)),pool,(float)volume(world)*(windmill?.4f:1),(float)pan(world),loop,source.GlobalPosition,ear,scene.Camera.GlobalBasis.X);
+                            var ear=fieldState.SoundListener switch {1=>scene.Camera.GlobalPosition,2=>scene.CameraTarget,_=>scene.Actors.TryGetValue(scene.PlayerId,out var player)?player.GlobalPosition:scene.CameraTarget};
+                            float gain=(float)volume(world)*(windmill?.4f:1);
+                            // Without an authored fe 98 radius, keep the shared renderer's tuned ambience radius.
+                            return fieldState.SoundRadius is int radius
+                                ?audio.PlaySound(stream,checked((int)channel(world)),pool,gain,(float)pan(world),loop,source.GlobalPosition,ear,scene.Camera.GlobalBasis.X,radius/64f)
+                                :audio.PlaySound(stream,checked((int)channel(world)),pool,gain,(float)pan(world),loop,source.GlobalPosition,ear,scene.Camera.GlobalBasis.X);
                         };
                     }
                     break;

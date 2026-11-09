@@ -643,6 +643,18 @@ The original event disables encounters during the on-foot trip and restores
 them after boarding. Run `--cave-power --capture=...` on an isolated display
 to inspect the powered console. The remaining cave and Calamity are unfinished.
 
+Beyond main power, the cave continues 69 → 70 → 73 (the exit overlooking
+Bledavik) → 293, with field 68 joining 64 and 65. The converter now lowers the
+original positional-sound listener (fe 8a: Fei, camera eye or camera target) and
+radius (fe 98), variable emitter volumes (fe 13/14), the five script registers
+at `[8005a39c]+182c..1834` (fe ba/bc store, fe b9/bb load; saved as
+`script_registers`), a character's Gear query (fe c7) and opcode 49 script-data
+tables, which are published once as read-only typed sequences. Fields without an
+authored fe 98 keep the shared renderer's tuned ambience radius, which preserves Lahan's local
+windmill. Fields 68 and 73 convert completely. Field 70 still needs opcode CA
+(the PsyQ `ratan2` table at `80057030`), which requires a shared flow operator;
+these fields are not yet installed or route-qualified.
+
 `python tests/validate_field_gears.py disc1.bin --installation=... --field-assets=...`
 checks boarding and dismounting with installed art, beginning both on foot and
 already mounted. It requires distinct pilot/Gear drawings through repeated

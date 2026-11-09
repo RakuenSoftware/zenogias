@@ -97,6 +97,38 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(edge['commands'][0]['args'],dict(ticks=0))
         self.assertEqual(edge['effects'],[dict(op='copy',path=['entities','0','query_color','r'],value_path=['vars','1040'],scale=1/112)])
 
+    def edge(self,code):
+        return FieldEventCompiler(bundle(code+b'\0'),field=69).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+
+    def test_positional_sound_listener_and_radius_are_typed_field_state(self):
+        self.assertEqual(self.edge(bytes.fromhex('fe8a0180'))['effects'],[dict(op='set',path=['presentation','sound_listener'],value=1)])
+        self.assertEqual(self.edge(bytes.fromhex('fe989001'))['effects'],[dict(op='copy',path=['presentation','sound_radius'],value_path=['vars','400'])])
+        self.assertEqual(self.edge(bytes.fromhex('fe98ff83'))['effects'],[dict(op='set',path=['presentation','sound_radius'],value=0x3ff)])
+
+    def test_emitter_volume_may_come_from_a_script_variable(self):
+        edge=self.edge(bytes.fromhex('fe13c5805404'))
+        self.assertEqual(edge['effects'],[dict(op='copy',path=['entities','0','query_color','g'],value_path=['vars','1108'],scale=1/127)])
+        self.assertEqual(edge['commands'],[dict(type='sound.play',args=dict(asset=0xc5,pan=0.0,channel=0,actor='0'),args_from=dict(volume=['entities','0','query_color','g']),**{'await':False})])
+
+    def test_script_registers_store_immediates_or_variables_and_load_back(self):
+        stored=self.edge(bytes.fromhex('feba0056000400320000b0'))['effects']
+        self.assertEqual(stored,[dict(op='set',path=['script_registers','0'],value=0x5600),dict(op='copy',path=['script_registers','1'],value_path=['vars','1024'],bits=16,signed=False),
+                                 dict(op='set',path=['script_registers','2'],value=0x3200),dict(op='set',path=['script_registers','3'],value=0)])
+        self.assertEqual(self.edge(bytes.fromhex('febc016080'))['effects'],[dict(op='set',path=['script_registers','4'],value=0x6001)])
+        self.assertEqual(self.edge(bytes.fromhex('febb0004'))['effects'],[dict(op='copy',path=['vars','1024'],value_path=['script_registers','4'],rounding='floor',bits=16,signed=True)])
+        self.assertEqual([e['path'] for e in self.edge(bytes.fromhex('feb90004020404040604'))['effects']],[['vars',str(v)] for v in (0x400,0x402,0x404,0x406)])
+
+    def test_gear_query_reads_the_character_assignment(self):
+        self.assertEqual(self.edge(bytes.fromhex('fec703800004'))['effects'],[dict(op='copy',path=['vars','1024'],value_path=['assigned_gears','3'],rounding='floor',bits=16,signed=True),dict(op='math',path=['vars','1024'],operator='bit_and',value=0xff,bits=16,signed=False)])
+        self.assertEqual(self.edge(bytes.fromhex('fec7fc800004'))['effects'],[dict(op='set',path=['vars','1024'],value=0xff)])
+        self.assertEqual(self.edge(bytes.fromhex('fec703800480'))['effects'],[])
+        with self.assertRaisesRegex(ValueError,'Gear query character'):self.edge(bytes.fromhex('fec7ff800004'))
+
+    def test_script_tables_read_constant_or_indexed_source_halfwords(self):
+        table=b'\0\0'+struct.pack('<hh',-2,7)  # terminator, padding, then the table at 0x0a
+        self.assertEqual(self.edge(bytes.fromhex('490a000004028001')+table)['effects'],[dict(op='set',path=['vars','1024'],value=7)])
+        self.assertEqual(self.edge(bytes.fromhex('490a000004020401')+table)['effects'],[dict(op='copy',path=['vars','1024'],value_path=['script_tables','a'],index_path=['vars','1026'],rounding='floor',bits=16,signed=True)])
+
     def test_panorama_distance_parameters_include_the_zero_reset(self):
         for step,offset in ((32,0),(0,0),(16,128)):
             code=bytes.fromhex('fe82')+struct.pack('<12H',*([0x8000]*10+[step|0x8000,offset|0x8000]))+bytes(1)
