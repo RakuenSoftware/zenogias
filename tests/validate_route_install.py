@@ -22,6 +22,7 @@ def main():
     parser.add_argument('--base-install',type=Path,default=repository/'assets/local/xenogears')
     parser.add_argument('--output',type=Path,default=repository/'.cache/fresh-route-install')
     parser.add_argument('--converted-assets',type=Path,help='Reuse a completed production conversion; no assets from the old campaign are retained.')
+    parser.add_argument('--audio-cache-manifest',type=Path,help='Reuse hash-verified original audio streams only; fields, battles and rules are rebuilt.')
     parser.add_argument('--route-checks',action='store_true',help='Run world-map, ascent/story, interior and descent checks against this installation.')
     args=parser.parse_args()
     output=args.output.resolve();output.mkdir(parents=True,exist_ok=True)
@@ -32,15 +33,34 @@ def main():
         mountain=disc.field(15);encounter_data=unpack(mountain[struct.unpack_from('<I',mountain,0x148)[0]:])
         active=tuple(index for index,weight in enumerate(encounter_data[0x200:0x210]) if weight)
         assert active==tuple(range(8)),('Original mountain formation table changed',active)
+        audio_cache={}
+        if args.audio_cache_manifest:
+            cache_manifest=args.audio_cache_manifest.resolve();cached=json.loads(cache_manifest.read_text());cached=cached.get('assets',cached)
+            original_executable=hashlib.sha256(disc.executable()).hexdigest()
+            requests={(key.split('/')[0],int(key.split('/')[1]),key) for key in cached if key.startswith(('music/','sound/')) and key.split('/')[1].isdigit()}
+            programs={cache_manifest.parent/metadata['file'] for key,metadata in cached.items() if key.endswith('.cinematic') or key.startswith('field.') and '.events' in key}
+            for file in programs:
+                for request in json.loads(file.read_text()).get('audio_requests',[]):
+                    kind,number=request[:2];requests.add((kind,number,request[2] if len(request)==3 else f'{kind}/{number}'))
+            for kind,number,alias in requests:
+                if alias not in cached:continue
+                metadata=cached[alias];file=cache_manifest.parent/metadata['file'];key=(disc,kind,number)
+                if file.suffix!='.ogg' or key in audio_cache:continue
+                payload=file.read_bytes()
+                assert hashlib.sha256(payload).hexdigest()==metadata['sha256'],file
+                assert metadata['source']['executable_sha256']==original_executable,file
+                audio_cache[key]=(payload,metadata)
+            print(f'XENO_ROUTE_AUDIO_CACHE verified_original_streams={len(audio_cache)} cached_fields=0 cached_battles=0 cached_rules=0',flush=True)
         if args.converted_assets:assets=json.loads((converted/'assets.json').read_text())
         else:
-            assets=FieldAssetImporter.install_intro(disc,converted)
+            assets=FieldAssetImporter.install_intro(disc,converted,audio_cache=audio_cache)
             (converted/'assets.json').write_text(json.dumps(assets))
-        aveh_fields=(29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57)
+        aveh_fields=(29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,72,281)
         required={f'field.{field}' for field in (1,5,6,7,8,9,10,11,12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,1024)+aveh_fields}
         required.update(f'field.{field}.events' for field in (1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,23,24,25,26,27,28,1024))
         required.update(f'field.{field}.events' for field in aveh_fields)
-        required.update(f'battle.{field}.{battle}{suffix}' for field,battle in ((54,0),(55,1)) for suffix in ('','.cinematic','.combat'))
+        required.update(('field.62','field.62.events.43'))
+        required.update(f'battle.{field}.{battle}{suffix}' for field,battle in ((54,0),(55,1),(62,2)) for suffix in ('','.cinematic','.combat'))
         desert=BattleAssetImporter(disc,53,0);desert_encounters=tuple(index for index,weight in enumerate(desert.encounter_weights) if weight)
         assert desert_encounters==(0,1,2,3)
         required.update(f'battle.53.{encounter}{suffix}' for encounter in desert_encounters for suffix in ('','.cinematic','.combat'))
@@ -68,7 +88,7 @@ def main():
             identities=[(decision['source']['slot'],decision['source']['program']) for decision in combat['decisions']]
             assert len(identities)==len(set(identities)),('Duplicate original enemy decision owner',encounter)
         gear_resources=set()
-        for field,encounter in ((2,1),(2,2),(2,3),(24,15),(54,0),(55,1)):
+        for field,encounter in ((2,1),(2,2),(2,3),(24,15),(54,0),(55,1),(62,2)):
             document=json.loads((converted/assets[f'battle.{field}.{encounter}']['file']).read_text())
             drawing=json.loads((converted/assets[f'battle.{field}.{encounter}.cinematic']['file']).read_text())
             owners={str(actor['id']):actor['rig'] for actor in document['combatants']}
@@ -135,7 +155,8 @@ def main():
         records[key]=dict(record,file=str(relative))
     manifest=dict(schema=4,display_aspect=[4,3],source_discs=original['source_discs'],assets=records)
     pending=output/'manifest.json.tmp';pending.write_text(json.dumps(manifest,separators=(',',':'))+'\n');pending.replace(output/'manifest.json')
-    print(f'XENO_FRESH_ROUTE_INSTALL_PASS campaign_assets={len(assets)} fields={sum(key.startswith("field.") and key.count(".")==1 for key in assets)} mountain_encounters={len(active)} forest_encounters={len(forest_encounters)} desert_encounters={len(desert_encounters)} cached_campaign_assets=0 source_script_hashes={len(source_fields)}',flush=True)
+    qualification='XENO_ROUTE_INSTALL_PASS' if args.audio_cache_manifest or args.converted_assets else 'XENO_FRESH_ROUTE_INSTALL_PASS'
+    print(f'{qualification} reused_original_audio={len(audio_cache) if args.audio_cache_manifest else 0} reused_conversion={int(args.converted_assets is not None)} campaign_assets={len(assets)} fields={sum(key.startswith("field.") and key.count(".")==1 for key in assets)} mountain_encounters={len(active)} forest_encounters={len(forest_encounters)} desert_encounters={len(desert_encounters)} cached_campaign_assets=0 source_script_hashes={len(source_fields)}',flush=True)
     if args.route_checks:
         for scene,arguments,timeout in (
             ('validate_worldmap',['--installation='+str(output),'--mountain'],240),

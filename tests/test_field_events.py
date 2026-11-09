@@ -12,6 +12,28 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_disabled_model_parent_is_removed_only_without_future_observers(self):
+        from unittest.mock import patch
+        from asset_pipeline.field_events import compile_disc_field
+        header=bytearray(0x84+2*64);struct.pack_into('<I',header,0x80,2)
+        struct.pack_into('<H',header,0x84,1);struct.pack_into('<2H',header,0xc4,10,14)
+        script=bytes(header)+bytes.fromhex('00 fec500800180 2900 00 93008000 00')
+        raw=bytearray(0x200);struct.pack_into('<I',raw,0x144,len(raw));struct.pack_into('<I',raw,0x14c,len(raw)+len(script));struct.pack_into('<I',raw,0x150,len(raw)+len(script));raw.extend(script)
+        class Disc:
+            def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0,inventory={},inventory_slots={})
+            def field(self,number):return bytes(raw)
+        original=FieldEventCompiler.compile
+        for observer in (False,True):
+            def compile_actor(compiler):
+                result=original(compiler)
+                if observer and compiler.actor==1 and compiler.slot==1:result['flow']['when']=dict(path=['entities','0','position','x'],value=0)
+                return result
+            with self.subTest(observer=observer),patch.object(FieldEventCompiler,'compile',compile_actor),patch('asset_pipeline.field_events.unpack',side_effect=lambda data:data),patch('asset_pipeline.text.messages',return_value=[]):
+                program=compile_disc_field(Disc(),62,party=[0],initial_progress=43,reachable_only=True)
+                parents=[command for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.parent']
+                self.assertEqual(len(parents),int(observer))
+                if observer:self.assertEqual(parents[0]['args'],dict(actor='0',target='1',node='Bone0'))
+
     def test_dynamic_transport_camera_operands_bind_concrete_components(self):
         edge=FieldEventCompiler(bundle(bytes.fromhex('f2028002801e04058000')),field=56).compile()['flow']['nodes']['pc.0000']['transitions'][0]
         self.assertEqual(edge['commands'][0]['args'],dict(amplitude=[2/64,0,2/64],ticks=5))
@@ -50,6 +72,20 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(commands[0]['args'],dict(actor='0',follow_surface=True))
         self.assertEqual(commands[1]['args'],dict(actor='0',follow_surface=True,max_ticks=8))
         self.assertTrue(commands[0]['await'])
+
+    def test_relative_3d_walk_keeps_source_height_and_native_limit(self):
+        for opcode in (0x50,0x51):
+            code=bytes((opcode,))+struct.pack('<2hBh',32,-24,0xe0,16)+(struct.pack('<H',0x8008) if opcode==0x51 else b'')+bytes(1)
+            edge=FieldEventCompiler(bundle(code),field=64).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+            self.assertEqual([effect['value'] for effect in edge['effects'] if effect['op']=='math'],[32,-24,-16])
+            self.assertEqual(edge['commands'][0]['args'],dict(actor='0',follow_surface=False,has_height=True,**(dict(max_ticks=8) if opcode==0x51 else {})))
+
+    def test_animation_signal_table_is_finite_and_out_of_range_fails(self):
+        code=bytes.fromhex('a60004 010900 010a00 00 00')
+        flow=FieldEventCompiler(bundle(code),field=64).compile()['flow'];edges=flow['nodes']['pc.0000']['transitions']
+        self.assertEqual([edge['to'] for edge in edges[:-1]],['pc.0003','pc.0006'])
+        self.assertEqual(edges[-1]['effects'][0]['maximum'],1)
+        self.assertEqual(edges[-1]['effects'][0]['path'],['vars','1024'])
 
     def test_interpolated_walks_share_height_and_optional_native_limit(self):
         commands=[];effects=[]

@@ -31,6 +31,33 @@ def main():
         converted=GearEventCompiler(own,action,'0',target='5',script_rig=source)
         assert converted.code==b'source' and converted.target=='5' and converted.poses==[]
         source_cases+=1
+    null_cases=0
+    for recipient,source in ((0,0x80120000),(0x80120000,0),(0,0)):
+        for action in (0,25,38,67):
+            machine=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);machine.mem_map(0,0x200000);machine.mem_write(0x6faf0,overlay);before=bytes([0xa5])*0x200;machine.mem_write(0x120000,before)
+            for register,value in ((UC_MIPS_REG_A0,recipient),(UC_MIPS_REG_A1,source),(UC_MIPS_REG_A2,0),(UC_MIPS_REG_A3,action),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):machine.reg_write(register,value)
+            machine.emu_start(0x800aa934,0x801ff000,count=1000)
+            assert bytes(machine.mem_read(0x120000,len(before)))==before
+            null_cases+=1
+    fade_cases=0
+    for bank in range(3):
+        machine=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);machine.mem_map(0,0x200000);machine.mem_write(0x6faf0,overlay)
+        machine.mem_write(0x5919c,struct.pack('<I',0x80150000));machine.mem_write(0x1200b0,struct.pack('<I',0x80151000));machine.mem_write(0x1200b4,struct.pack('<I',0x80152000))
+        for pointer in (0x151000,0x152000):machine.mem_write(pointer+8,struct.pack('<I',0x80150000))
+        machine.mem_write(0x150014,struct.pack('<H',19));machine.mem_write(0x140000,bytes((7,23)));calls=[]
+        def fade(m,*_):
+            calls.append(tuple(m.reg_read(r) for r in (UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2)));m.reg_write(UC_MIPS_REG_PC,m.reg_read(UC_MIPS_REG_RA))
+        machine.hook_add(UC_HOOK_CODE,fade,begin=0x8003a3b8,end=0x8003a3b8)
+        for register,value in ((UC_MIPS_REG_SP,0x801fc000),(UC_MIPS_REG_S3,0x80140000),(UC_MIPS_REG_S4,0x80120000),(UC_MIPS_REG_S6,bank)):machine.reg_write(register,value)
+        machine.emu_start(0x800aca04,0x800adebc,count=1000)
+        assert calls==[(19<<16|7,0,23)],(bank,calls)
+        compiler=GearEventCompiler.__new__(GearEventCompiler);compiler.code=bytes((0x3c,bank,7,23,2,0));compiler.rig=SimpleNamespace(default_pose=0,scale=.125,data1=[b'',b'',bytes(4)],resource='enemy',base_sound_source=2,base_sound_name='enemy',auxiliary_data={9:b''},parts=lambda data:[b''])
+        compiler.action=85;compiler.actor='4';compiler.origin='3';compiler.target='0';compiler.bank=compiler.initial_bank=9;compiler.poses=[];compiler.extra=None;compiler.id='fade';compiler.context={}
+        program=compiler.compile();command=program['catalog'][-1]['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        kind,number,asset=(('sound',7,'resident.7'),('gear_base_sound',519,'gear.base.enemy.7'),('gear_sound',2311,'gear.aux.9.7'))[bank]
+        assert command==dict(type='sound.volume',args=dict(asset=asset,volume=0,ticks=23))
+        assert (kind,number,'sound/'+asset) in program['audio_requests']
+        fade_cases+=1
     mode_cases=0
     for mode in (0,1):
         cpu.mem_write(0x120022,bytes((mode,)));cpu.mem_write(0x140000,bytes.fromhex('1000'))
@@ -108,7 +135,7 @@ def main():
             assert len(camera_calls)==1 and camera_calls[0][0]==(0 if opcode==0x67 else opcode-0x5e),camera_calls
             assert cpu.mem_read(0xc3df8,1)==bytes((enabled,))
             camera_cases+=1
-    print(f'XENO_RETAIL_GEAR_INVOCATIONS_PASS cases={cases} independent_script_sources={source_cases} mesh_loading_modes={mode_cases} original_selector=1 original_recipient_loop=1 independent_targets=1 tail_handoff=1 empty_recipient_masks={empty_cases} reaction_masks={reaction_cases} inactive_camera_commands={camera_cases}')
+    print(f'XENO_RETAIL_GEAR_INVOCATIONS_PASS cases={cases} independent_script_sources={source_cases} mesh_loading_modes={mode_cases} null_mecha_requests={null_cases} sound_fade_banks={fade_cases} original_selector=1 original_recipient_loop=1 independent_targets=1 tail_handoff=1 empty_recipient_masks={empty_cases} reaction_masks={reaction_cases} inactive_camera_commands={camera_cases}')
 
 
 if __name__=='__main__':main()

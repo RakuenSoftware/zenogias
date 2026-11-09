@@ -44,6 +44,15 @@ class BattleEffectsTests(unittest.TestCase):
         self.assertEqual(sprite['actor'],again['actor'])
         self.assertEqual([actor['sprite'] for actor in compiler.actors],[True,False])
 
+    def test_gear_requests_ignore_either_missing_native_mecha_pointer(self):
+        compiler=BattleCinematicCompiler.__new__(BattleCinematicCompiler)
+        compiler.context=dict(actors={'0':dict(rig=None),'3':dict(rig='gear')})
+        for actor,source in (('0','3'),('3','0'),('0','0')):
+            for animation in (0,25,38,67):
+                command=dict(type='compiler.gear_request',args=dict(actor=actor,script_actor=source,action=animation))
+                edge=dict(automatic=True,commands=[command],end='complete');flow=dict(id='request',nodes=dict(start=dict(transitions=[edge])))
+                compiler.link_flow(flow);self.assertEqual(edge['commands'],[])
+
     def test_mixed_reaction_selects_result_before_target_drawing(self):
         compiler=BattleCinematicCompiler.__new__(BattleCinematicCompiler)
         compiler.context=dict(actors={'1':dict(rig=None,reaction_animations={1:1,8:8,9:9,10:12})})
@@ -226,6 +235,13 @@ class BattleEffectsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'linked enemy death'):
             BattleCinematicCompiler.link_on_foot_queue(program,None,{(0,3,0,0):{}})
 
+    def test_party_death_keeps_its_own_clock_and_voice_without_camera_registers(self):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
+        request=compiler.party_death(0,0,dict(voice_tick=5,voice_sample=34,voice_enabled=True))
+        self.assertEqual(request['flow']['id'],'battle.party_death.0.character.0')
+        self.assertNotIn('camera_ratio',compiler.world['battle.party_death.0.character.0'])
+        self.assertIn(('sprite_sound',34,'sound/battle.sprite.34'),compiler.audio_requests)
+
     def test_enemy_queue_requires_a_party_death_program_for_its_target(self):
         program=dict(world=dict(battle=dict(deaths={})))
         with self.assertRaisesRegex(ValueError,'linked party death'):
@@ -269,7 +285,7 @@ class BattleEffectsTests(unittest.TestCase):
         self.assertEqual(transitions[1]['commands'][0]['args']['position_actor'],'0')
 
     def test_nested_reaction_compilation_preserves_parent_pool_ordinals(self):
-        compiler=BattleEffectCompiler(None,{'0':{},'3':{}},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        compiler=BattleEffectCompiler(None,{'0':{},'3':{'drawing_bank':'enemy.11.0'}},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
         data=bytearray(struct.pack('<3H',0x500,4,0)+bytes.fromhex('e30a00 bd00 8e')+bytes(4)+struct.pack('<3H',0,4,0)+bytes.fromhex('8e'))
         compiler.sources['enemy.11.0']=bytes(data)
         compiler.sources['party.base.0']=bytes(data)
@@ -278,6 +294,19 @@ class BattleEffectsTests(unittest.TestCase):
         root=compiler.controller('attack','enemy.11.0',0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(pool_group='attack',camera_mode='fit',context=dict(origin='3',target='0'),target_path=['battle','attack_target_actor']))
         child=next(flow for flow in compiler.catalog if flow['id'].startswith('attack.child.'))
         self.assertNotEqual(child['enter_commands'][0]['args']['actor'],root['actor'])
+
+    def test_target_drawing_replacement_uses_enemy_bank_and_static_recipient(self):
+        compiler=BattleEffectCompiler(None,{'0':{'rig':'weltall'},'4':{'drawing_bank':'enemy.11.0'}},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        data=struct.pack('<3H',0x500,4,0)+bytes.fromhex('e30a00 8e')+bytes(6)+struct.pack('<3H',0,4,0)+bytes.fromhex('8e')
+        compiler.sources['ability']=data;compiler.sources['enemy.11.0']=data
+        compiler.sources[None]=struct.pack('<2H',1,4)+struct.pack('<3H',0x500,4,0)+bytes.fromhex('8e')
+        for bank in compiler.sources:compiler.sprites[bank]=SimpleNamespace(frame=lambda number:None,frame_count=1)
+        root=compiler.controller('attack','ability',0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(pool_group='attack',camera_mode='fit',context=dict(origin='0',target='4')))
+        replacement=next(root for root in compiler.action_roots.values() if root['flow']['id'].startswith('battle.reaction.4.'))
+        self.assertEqual(replacement['enter_commands'][0]['args']['target'],'4')
+        branches=[edge for node in root['flow']['nodes'].values() for edge in node['transitions'] if edge.get('when')]
+        self.assertIn({'all':[dict(path=['battle_slots','4','mounted'],value=False)]},[edge['when'] for edge in branches])
+        self.assertFalse(any('character_id' in repr(edge) for edge in branches))
 
     def test_directional_frame_tables_keep_every_view_and_table_cursor(self):
         compiler=BattleEffectCompiler(None)

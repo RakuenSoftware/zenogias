@@ -91,8 +91,10 @@ class BattleCinematicCompiler:
         if tail:ticket=[] # Original awaited owner follows the recovery tail.
         activation=[dict(op='set',path=path+['owner'],value=identity),dict(op='add',path=path+['generation'],value=1)]+ticket
         choices=[dict(automatic=True,when={} if tail else dict(path=path+['defer'],value=False),effects=activation,to=prefix+'.initialized')]
-        if self.context['actors'][actor].get('mixed'):
-            choices.insert(0,dict(automatic=True,when=dict(path=['battle_slots',actor,'mounted'],value=False),effects=[dict(op='copy',path=path+['completed_ticket'],value_path=local)] if awaited else [],to=suffix))
+        mixed_roots={actor}|({str(args['script_actor'])} if 'script_actor' in args else set())
+        absent=[dict(path=['battle_slots',root,'mounted'],value=False) for root in sorted(mixed_roots) if self.context['actors'][root].get('mixed')]
+        if absent:
+            choices.insert(0,dict(automatic=True,when={'any':absent},effects=[dict(op='copy',path=path+['completed_ticket'],value_path=local)] if awaited else [],to=suffix))
         if not tail:
             for slot in range(4):
                 queue=path+['queue',str(slot)]
@@ -396,16 +398,16 @@ class BattleCinematicCompiler:
                             animation=record['reactions'][choice]
                             if not rig_id:
                                 translations=self.context['actors'][recipient].get('reaction_animations',{})
-                                if animation not in translations:raise ValueError('A mixed target needs its authored reaction drawing.')
+                                if animation not in translations:raise ValueError(f'A mixed target needs its authored reaction drawing: actor={recipient}, animation={animation}.')
                                 animation=translations[animation]
                                 if animation<=1:edge['commands'].remove(command)
                                 else:command.update(type='actor.animation',args=dict(actor=recipient,animation=animation))
                                 continue
                             args=dict(actor=recipient,origin=recipient,target=str(args['context']['origin']),action=animation)
-                        if not self.context['actors'][str(args['actor'])].get('rig'):
-                            # OP14 dispatches only to an installed mecha root.
-                            # Its preparation request (25) has no sprite work.
-                            if args['action']!=25:raise ValueError('Unbound sprite recipient of a Gear request.')
+                        if not self.context['actors'][str(args['actor'])].get('rig') or 'script_actor' in args and not self.context['actors'][str(args['script_actor'])].get('rig'):
+                            # US800aa934 returns for either null mecha pointer,
+                            # regardless of action. On-foot reactions are linked
+                            # separately above, using their actual sprite data.
                             edge['commands'].remove(command)
                             continue
                         self.request(flow,key,edge,edge['commands'].index(command),args)

@@ -57,7 +57,7 @@ class FieldEventCompiler:
         if len(script) < 0x84:
             raise ValueError('Truncated field script header.')
         self.actors = struct.unpack_from('<I', script, 0x80)[0]
-        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 60, 63, 278, 280, 287, 515) or (field == 490 and self.actors != 1):
+        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 72, 278, 280, 281, 287, 515) or (field == 490 and self.actors != 1):
             raise ValueError('This field is outside the verified campaign conversion route.')
         self.code = script[0x84 + self.actors * 0x40:]
         self.actor, self.slot = actor, slot
@@ -405,6 +405,21 @@ class FieldEventCompiler:
                 if (self.slot==0 or self.constant_progress) and self.initial_progress is not None:
                     passed = {'lt':self.initial_progress < immediate(1), 'gt':self.initial_progress > immediate(1), 'eq':self.initial_progress == immediate(1)}[comparator]
                     branches = [(pc + length if passed else self.word(pc + 3), {})]
+            elif op==0xa6:
+                # US80097410 selects one of the following three-byte jumps.
+                # Resolve this finite source table into ordinary flow branches.
+                length=3;operand=self.word(pc+1);targets=[]
+                while pc+3+len(targets)*3+3<=len(self.code) and self.code[pc+3+len(targets)*3]==1:
+                    targets.append(pc+3+len(targets)*3)
+                if not targets:raise ValueError('A computed branch has no bounded original jump table.')
+                if operand&0x8000:
+                    index=operand&0x7fff
+                    if index>=len(targets):raise ValueError('A computed branch exceeds its original jump table.')
+                    branches=[(targets[index],{})]
+                else:
+                    selected=variable(operand)
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=selected,value=index),to=self.node_name(target,stack)) for index,target in enumerate(targets)]+[dict(automatic=True,effects=[dict(op='require',path=selected,minimum=0,maximum=len(targets)-1,message='The animation signal exceeds its original jump table.')],end='invalid_source_branch')])
+                    queue.extend((target,stack) for target in targets);continue
             elif op == 0x87:
                 length = 3
                 set_value(variable(0), immediate(1))
@@ -476,7 +491,7 @@ class FieldEventCompiler:
                     self.nodes[key]['transitions'][0].pop('commands')
                     self.nodes[key]['transitions'][0]['to']=selection
                     self.nodes[selection]=dict(transitions=[dict(automatic=True,when=dict(path=selected,value=identity),commands=[dict(type='actor.character',args=dict(actor=str(self.actor),asset=identity))],to=self.node_name(pc+length,stack),source=source) for identity in range(11)])
-                if self.field not in (3,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,44,45,49,50,53,54,55) and character is not None and self.party is not None and character not in self.party:
+                if self.field in (490,4,2,14,13,1,5,6,7,8,9,10,11,12) and character is not None and self.party is not None and character not in self.party:
                     self.nodes[key]['transitions'] = [self.nodes[key]['transitions'][1]]
                 else:queue.append((pc + length, stack))
                 continue
@@ -627,17 +642,19 @@ class FieldEventCompiler:
                 target = self.code[pc+1 if op==0x6f else pc+3]
                 target = self.actor if target==0xfb else self.player_actor if target==0xff else target
                 command('actor.face_actor',dict(actor=str(actor),target=str(target)))
-            elif op in (0x4e,0x4f):
-                # US80098274 +80099bf8: relative X/Z from the invocation origin,
+            elif op in (0x4e,0x4f,0x50,0x51):
+                # US80098274/800977a4: relative coordinates from the invocation origin,
                 # with the same bounded walk as the absolute movement command.
-                length=6 if op==0x4e else 8;flags=self.code[pc+5];destination=['entities',str(self.actor),'destination'];temporary=['entities',str(self.actor),'query_coordinate']
-                for axis,offset,mask in (('x',1,0x80),('z',3,0x40)):
+                length={0x4e:6,0x4f:8,0x50:8,0x51:10}[op];flags=self.code[pc+5];destination=['entities',str(self.actor),'destination'];temporary=['entities',str(self.actor),'query_coordinate']
+                for axis,offset,mask in [('x',1,0x80),('z',3,0x40)]+([('y',6,0x20)] if op in (0x50,0x51) else []):
                     effects.append(dict(op='copy',path=temporary,value_path=['entities',str(self.actor),'position',axis],scale=64,rounding='floor',bits=32,signed=True))
                     effect=dict(op='math',path=temporary,operator='add',bits=32,signed=True)
-                    if flags&mask:effect['value']=struct.unpack_from('<h',self.code,pc+offset)[0]
-                    else:effect['value_path']=variable(self.word(pc+offset))
+                    if flags&mask:effect['value']=struct.unpack_from('<h',self.code,pc+offset)[0]*(-1 if axis=='y' else 1)
+                    else:
+                        effect['value_path']=variable(self.word(pc+offset))
+                        if axis=='y':effect['operator']='sub'
                     effects.extend([effect,dict(op='copy',path=destination+[axis],value_path=temporary,scale=1/64)])
-                command('actor.move',dict(actor=str(self.actor),follow_surface=True,**(dict(max_ticks=immediate(6)) if op==0x4f else {})),True,bindings=dict(destination=destination))
+                command('actor.move',dict(actor=str(self.actor),follow_surface=op in (0x4e,0x4f),**(dict(has_height=True) if op in (0x50,0x51) else {}),**(dict(max_ticks=immediate(6 if op==0x4f else 8)) if op in (0x4f,0x51) else {})),True,bindings=dict(destination=destination))
             elif op in (0x4a,0x4b,0x4c,0x4d):
                 length = {0x4a:6,0x4b:8,0x4c:8,0x4d:10}[op]
                 flags = self.code[pc+5]
@@ -1003,6 +1020,37 @@ class FieldEventCompiler:
                 # the shared renderer's ordinary depth-sorted scene. There is
                 # no fixed-size GPU packet table to link at runtime.
                 if immediate(2)!=4095:raise ValueError('A partial field ordering table needs its authored visibility boundary.')
+            elif op==0xfe and ex in (0xc8,0xc9):
+                length=19
+                if self.code[pc+18]!=255:raise ValueError('Dynamic particle view offsets need prepared value bindings.')
+                command('particles.views',dict(actor=str(self.actor),first=0 if ex==0xc8 else 4,offsets=[[struct.unpack_from('<h',self.code,pc+2+index*4+axis*2)[0]/64 for axis in range(2)] for index in range(4)]))
+            elif op==0xfe and ex==0xc2:
+                length=10;operand=self.word(pc+2);mode,rig,bone=(immediate(offset) for offset in (4,6,8))
+                if operand&0x8000:
+                    target=operand&0x7fff;target=0 if target==255 else target
+                    if target>=self.actors:raise ValueError('A particle attachment exceeds this field actor bank.')
+                    command('particles.reset',dict(actor=str(self.actor),attachment=str(target),mode=mode,rig=rig,bone=bone))
+                else:
+                    selected=variable(operand);following=self.node_name(pc+length,stack)
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=selected,value=target),commands=[dict(type='particles.reset',args=dict(actor=str(self.actor),attachment=str(0 if target==255 else target),mode=mode,rig=rig,bone=bone),**{'await':False})],to=following) for target in list(range(min(self.actors,255)))+[255]]+[dict(automatic=True,effects=[dict(op='require',path=selected,minimum=0,maximum=self.actors-1,message='A particle attachment exceeds this field actor bank.')],end='invalid_particle_attachment')])
+                    queue.append((pc+length,stack));continue
+            elif op==0xfe and ex==0xc1:
+                # US80088508 reads the parked Gear's sprite signal and actor
+                # address; signal1 remains latched, while other signals clear.
+                length=8;slot=immediate(6)
+                if slot>=3:raise ValueError('A Gear signal needs an installed party slot.')
+                own=['entities',str(self.actor)];read=key+'.signal';following=self.node_name(pc+length,stack)
+                self.nodes[key]=dict(transitions=[dict(automatic=True,commands=[dict(type='actor.gear_signal',args=dict(actor=str(self.actor),slot=slot),**{'await':False})],to=read,source=dict(field=self.field,actor=self.actor,pc=pc,bytes=self.code[pc:pc+length].hex()))])
+                self.nodes[read]=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=variable(self.word(pc+2)),value_path=own+['query_value']),dict(op='copy',path=variable(self.word(pc+4)),value_path=own+['query_target_coordinate'])],to=following)])
+                queue.append((pc+length,stack));continue
+            elif op==0xfe and ex==0xc5:
+                # US80086f7c stores the packed Gear slot/bone for the model
+                # matrix composition in US80074c18. Native bone0 is the root.
+                length=6
+                if not self.word(pc+2)&self.word(pc+4)&0x8000:raise ValueError('Dynamic Gear bone parenting requires prepared target branches.')
+                packed=((immediate(2)<<12)|immediate(4))&0xffff
+                if packed==0xffff:command('actor.parent',dict(actor=str(self.actor),target=''))
+                else:command('actor.rig_parent',dict(actor=str(self.actor),slot=packed>>12,bone=packed&0xfff))
             elif op == 0xfe and ex==0x5c:
                 mode = self.code[pc+2]
                 if mode==0:
@@ -1084,9 +1132,11 @@ class FieldEventCompiler:
                 for slot in range(3):
                     selector=['entities',str(self.actor),'party_slot_index']
                     effects.extend([dict(op='set',path=selector,value=slot),dict(op='copy',path=variable(0x3e+slot*2),value_path=['party'],index_path=selector,default=255)])
-            elif op == 0xbb:
+            elif op in (0xba,0xbb):
                 length = 2
-                effects.append(dict(op='array_remove',path=['available_party'],value=self.code[pc+1]))
+                character=self.code[pc+1]&31
+                if character>=11:raise ValueError('An availability bit has no installed character record.')
+                effects.append(dict(op='array_add',path=['available_party'],value=character,unique=True) if op==0xba else dict(op='array_remove',path=['available_party'],value=character))
             elif op == 0xee:
                 length = 3
                 slots = [('target','start'),('target','end'),('eye','start'),('eye','end')]
@@ -1949,6 +1999,50 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                 for command in edge.get('commands',[]):
                     if command['type']=='movie.play' and command['args']['asset'].startswith('fmv/'):
                         command['args']['asset']='fmv/'+disc.identifier.lower()+'.'+command['args']['asset'][4:]
+    # Some reused fields retain bone-parent words for models which this
+    # visit disables before the first draw. Their dormant references are never
+    # dereferenced by retail rendering. Remove only provably unobserved parents:
+    # every initializer path hides/disables the model, its other scripts are
+    # empty, and no other controller can read or reactivate the actor.
+    for initializer in catalog:
+        if not initializer['id'].endswith('.script.0'):continue
+        actor=initializer['id'].split('.')[3]
+        if not any(command['type']=='actor.rig_parent' for node in initializer['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])):continue
+        pending=[(initializer['entry'],False,False,frozenset())];unobserved=True
+        while pending and unobserved:
+            at,hidden,disabled,parent_visited=pending.pop()
+            if at in parent_visited:unobserved=False;break
+            parent_visited=parent_visited|{at}
+            if not initializer['nodes'][at]['transitions']:unobserved=False;break
+            for edge in initializer['nodes'][at]['transitions']:
+                if not edge.get('automatic') or any(command.get('await') or command['args'].get('actor')!=actor or command['type'] not in ('actor.rig_parent','actor.visible','actor.interaction','actor.stop') or command['type']=='actor.visible' and command['args']['visible'] or command['type']=='actor.interaction' and command['args']['enabled'] for command in edge.get('commands',[])):
+                    unobserved=False;break
+                invisible=hidden or any(command['type']=='actor.visible' and not command['args']['visible'] for command in edge.get('commands',[]))
+                stopped=disabled
+                for effect in edge.get('effects',[]):
+                    if effect.get('path')==['entities',actor,'enabled']:stopped=effect['op']=='set' and effect.get('value') is False
+                if 'to' in edge:pending.append((edge['to'],invisible,stopped,parent_visited))
+                elif not (invisible and stopped):unobserved=False;break
+        if not unobserved:continue
+        for flow in catalog:
+            if flow is initializer:continue
+            own=flow['id'].startswith(f'field.{field}.actor.{actor}.')
+            for node in flow['nodes'].values():
+                for edge in node['transitions']:
+                    if own and (edge.get('commands') or edge.get('effects')):unobserved=False
+            if own:continue
+            inspection=[flow]
+            while inspection:
+                value=inspection.pop()
+                if isinstance(value,dict):
+                    if 'type' in value and any(value.get('args',{}).get(name)==actor or name in value.get('args_from',{}) for name in ('actor','target','position_actor')):unobserved=False
+                    inspection.extend(value.values())
+                elif isinstance(value,list):
+                    if value[:2]==['entities',actor] or value[:1]==['requests'] and len(value)>1 and isinstance(value[1],str) and value[1].startswith(actor+'.'):unobserved=False
+                    inspection.extend(value)
+        if unobserved:
+            for node in initializer['nodes'].values():
+                for edge in node['transitions']:edge['commands']=[command for command in edge.get('commands',[]) if command['type']!='actor.rig_parent']
     rig_actors = sorted({int(command['args']['actor']) for flow in catalog if flow['id'].endswith('.script.0') for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.rig'})
     from .rig_assets import RigAssetImporter
     rig_programs={}
@@ -1996,14 +2090,20 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
         for node in flow['nodes'].values():
             for edge in node['transitions']:
                 for command in edge.get('commands',[]):
+                    if command['type']=='actor.rig_parent':
+                        args=command['args'];slot=args.pop('slot');bone=args.pop('bone')
+                        if slot>=len(rig_actors):raise ValueError('A model parent references an unbound Gear slot.')
+                        command['type']='actor.parent';args.update(target=str(rig_actors[slot]),node='Bone'+str(bone-1) if bone else 'Gear')
+                        continue
                     if command['type']=='particles.reset':
                         args=command['args']; mode=args.pop('mode'); rig=args.pop('rig'); bone=args.pop('bone')
                         if mode==0:
                             args.update(space='heading',heading_offset=-math.pi/2)
                         elif mode==1:
                             if rig>=len(rig_actors):raise ValueError('A particle anchor references an unbound rig slot.')
-                            args.update(space='anchor',attachment=str(rig_actors[rig]),anchor='Bone'+str(bone),start_origin=True)
+                            args.update(space='anchor',attachment=str(rig_actors[rig]),anchor='Bone'+str(bone-1) if bone else 'Gear',start_origin=True)
                         elif mode==2:args.update(space='model',start_origin=True)
+                        elif mode==3:args.update(space='sprite',heading_offset=-math.pi/2)
                         else:raise ValueError('Unverified particle attachment mode: '+str(mode))
                         continue
                     if command['type']=='actor.animation' and int(command['args']['actor']) in rig_actors:

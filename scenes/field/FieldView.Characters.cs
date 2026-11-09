@@ -14,7 +14,7 @@ public partial class FieldView
     private XenoPresentation BindCharacter(JsonElement command)
     {
         string type = command.GetProperty("type").GetString()!; var args = command.GetProperty("args");
-        if(type is "actor.gear" or "actor.board")return BindFieldGear(command);
+        if(type is "actor.gear" or "actor.board" or "actor.gear_signal")return BindFieldGear(command);
         foreach (var property in args.EnumerateObject()) if (!(property.Name is "actor" or "asset" || type == "actor.sprite" && property.Name == "variant")) throw new ArgumentException("Unbound character asset argument: " + property.Name);
         if (command.TryGetProperty("args_from", out var operands) && operands.EnumerateObject().MoveNext()) throw new ArgumentException("A field character requires an installed bank identity.");
         string actor = args.GetProperty("actor").GetString()!; int asset = args.GetProperty("asset").GetInt32(); string identifier;
@@ -140,7 +140,7 @@ public partial class FieldView
     private XenoPresentation BindFieldGear(JsonElement command)
     {
         string type=command.GetProperty("type").GetString()!;var args=command.GetProperty("args");string actor=args.GetProperty("actor").GetString()!;
-        foreach(var property in args.EnumerateObject())if(property.Name!="actor" && !(type=="actor.gear" && property.Name=="slot"))throw new ArgumentException("Unbound field Gear argument: "+property.Name);
+        foreach(var property in args.EnumerateObject())if(property.Name!="actor" && !(type is "actor.gear" or "actor.gear_signal" && property.Name=="slot"))throw new ArgumentException("Unbound field Gear argument: "+property.Name);
         if(command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext())throw new ArgumentException("A field Gear needs a prepared party slot.");
         if(!Field.Actors.ContainsKey(actor))throw new ArgumentException("A field Gear needs an installed actor.");
         var field=Field;var gears=GearActors;var pilots=PartyActors;
@@ -160,10 +160,21 @@ public partial class FieldView
             });
         }
         int slot=args.GetProperty("slot").GetInt32();if((uint)slot>=3)throw new ArgumentException("Invalid prepared Gear party slot.");
+        if(type=="actor.gear_signal")return new((XenoWorld _,in PresentationReceipt _) =>
+        {
+            var entity=(ScriptEntityState)field.ActorPhysics[actor];string? target=GearSlotActors[slot];
+            entity.QueryValue=0;entity.QueryTargetCoordinate=0;
+            if(target==null)return Error.Ok;
+            entity.QueryTargetCoordinate=int.Parse(target,CultureInfo.InvariantCulture);
+            if(!field.SpriteStates.TryGetValue(target,out var sprite))return Error.Ok;
+            if(byte.TryParse(sprite.LastMarker,NumberStyles.None,CultureInfo.InvariantCulture,out byte signal))entity.QueryValue=signal;
+            if(entity.QueryValue!=1)sprite.LastMarker="";
+            return Error.Ok;
+        });
         var banks=new System.Collections.Generic.Dictionary<int,CharacterAsset>();foreach(var gear in Definition.GearAssets)banks.Add(gear.Key,LoadCharacterBank(actor,gear.Value,""));gears.EnsureCapacity(11);
         return new((XenoWorld world,in PresentationReceipt _) =>
         {
-            int selected=(int)Math.Min(slot,2);if(selected<0)return Error.InvalidData;
+            GearSlotActors[slot]=actor;int selected=slot;
             var entity=(ScriptEntityState)field.ActorPhysics[actor];
             if(selected>=world.Roster.Active.Count || world.Roster.Active[selected].Gear.Id is <0 or 255){entity.Enabled=false;field.Actors[actor].Visible=false;return Error.Ok;}
             var character=world.Roster.Active[selected];if(!banks.TryGetValue(character.Gear.Id,out var bank))return Error.DoesNotExist;

@@ -73,7 +73,7 @@ public sealed partial class XenoSceneBindings
         }
         Integer("battle/display/requested",static world=>world.Battle!.Displays.Requested,static (world,value)=>world.Battle!.Displays.Requested=value);
         ReadOnlyInteger("battle/action_defeated_mask",static world=>world.Battle!.Queue.Playback.Current.DefeatedMask);
-        ReadOnlyInteger("battle/action_camera_mask",static world=>world.Battle!.Queue.Playback.Current.TargetMask);
+        ReadOnlyInteger("battle/action_camera_mask",static world=>world.Battle!.Queue.Playback.AwaitingPlayback?world.Battle.Queue.Playback.Current.TargetMask:world.Battle.Controls.CameraMask);
         ReadOnlyInteger("battle/living_camera_mask",static world=>
         {
             int mask=0;for(int slot=0;slot<Combat.BattleState.SlotCount;slot++)

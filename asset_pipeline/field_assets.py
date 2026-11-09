@@ -15,7 +15,7 @@ from .xenogears_disc import unpack
 
 class FieldAssetImporter:
     @classmethod
-    def install_intro(cls, disc, destination):
+    def install_intro(cls, disc, destination, *, audio_cache=None):
         """Install the opening through Blackmoon Forest and Dazil privately.
 
         Publish native catalogs for the opening, scripted Gear battle and verified
@@ -31,7 +31,7 @@ class FieldAssetImporter:
         from .audio_assets import AudioAssetImporter
         destination = Path(destination)
         destination.mkdir(parents=True, exist_ok=True)
-        assets = {}; audio_cache = {}
+        assets = {}; audio_cache = {} if audio_cache is None else audio_cache
         font = DialogueFontImporter.export(disc,destination)
         assets.update(DialoguePortraitImporter.install(disc,destination))
         assets.update(ShopAssetImporter(disc).install(destination))
@@ -39,7 +39,7 @@ class FieldAssetImporter:
             assets[key] = dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
         with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:
             temporary = Path(temporary)
-            assets.update(cls.install_fields(disc,destination,(4,2,3,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26,29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57)))
+            assets.update(cls.install_fields(disc,destination,(4,2,3,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26,29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,62,72,281)))
             # Retail playable-character batches address directory 4 at character+5 (one-based files).
             for character in range(11):
                 identifier='fei' if character==0 else 'citan' if character==2 else f'party-{character}'
@@ -53,7 +53,8 @@ class FieldAssetImporter:
             # native room scripts for persistent story progress on this route.
             initial_party=disc.initial_campaign_state()['party']
             programs += [compile_disc_field(disc,field,party=initial_party if field==3 else [0],reachable_only=True) for field in (1,2,3,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26)]
-            programs += [compile_disc_field(disc,field,party=[0,2],reachable_only=True) for field in (29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57)]
+            programs += [compile_disc_field(disc,field,party=[0,2],reachable_only=True) for field in (29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,72,281)]
+            programs.append(compile_disc_field(disc,62,initial_progress=43,party=[0,2],reachable_only=True))
             special_resources={command['args']['asset'] for program in programs for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.special_animation'}
             for resource in sorted(special_resources):
                 assets.update(CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+resource-2)).install(destination,f'special-{resource}'))
@@ -115,6 +116,7 @@ class FieldAssetImporter:
             assets.update(desert_battles.install(destination,audio_cache=audio_cache,encounters=tuple(index for index,weight in enumerate(desert_battles.encounter_weights) if weight)))
             for field,encounters in ((58,(0,1,2)),(57,(0,1,2,3))):
                 assets.update(BattleAssetImporter(disc,field,0).install(destination,audio_cache=audio_cache,encounters=encounters))
+            assets.update(BattleAssetImporter(disc,62,2).install(destination,audio_cache=audio_cache))
             cinematic=json.loads((destination/assets['battle.2.1.cinematic']['file']).read_text())
             requests.update(tuple(request) for request in cinematic['audio_requests'])
             assets.update(AudioAssetImporter.install(disc,destination,requests,cache=audio_cache))
@@ -283,32 +285,37 @@ class FieldAssetImporter:
                 output_words,input_words,primitive_flags,mode=struct.unpack_from('<4B',data,cursor)
                 end=cursor+4+input_words*4
                 if end>len(data):raise ValueError('Truncated TMD primitive.')
-                # Original auxiliary geometry uses unlit textured triangles
-                # and quads. PSX quads use a strip with triangles012 and132.
-                quad=mode&~3==0x2c
-                corners=4 if quad else 3
-                if (output_words,input_words)!=((9,7) if quad else (7,6)):raise ValueError('Invalid TMD textured primitive word counts.')
-                if primitive_flags!=1 or mode&~3 not in (0x24,0x2c):raise ValueError(f'Unsupported TMD primitive flags/mode: {primitive_flags:#x}/{mode:#x}.')
+                # Unlit textured and Gouraud-coloured primitives share the
+                # native strip diagonal; colour-only geometry has no UV bank.
+                quad=bool(mode&8);textured=bool(mode&4);corners=4 if quad else 3
+                expected=((9,7) if quad else (7,6)) if textured else ((8,6) if quad else (6,5))
+                if (output_words,input_words)!=expected:raise ValueError('Invalid TMD primitive word counts.')
+                if primitive_flags!=1 or mode&~3 not in (0x24,0x2c,0x30,0x38):raise ValueError(f'Unsupported TMD primitive flags/mode: {primitive_flags:#x}/{mode:#x}.')
+                if not textured and mode&2:raise ValueError('Untextured TMD blending needs its original draw-mode page.')
                 raw=data[cursor+4:end]
-                uv=[tuple(raw[index*4:index*4+2]) for index in range(corners)]
-                clut=struct.unpack_from('<H',raw,2)[0];page=struct.unpack_from('<H',raw,6)[0]
-                indices=struct.unpack_from('<'+str(corners)+'H',raw,corners*4+4)
+                indices=struct.unpack_from('<'+str(corners)+'H',raw,corners*4+(4 if textured else 0))
                 if any(index>=vertices_count for index in indices):raise ValueError('TMD vertex index exceeds its table.')
-                left=min(p[0] for p in uv);top=min(p[1] for p in uv)
-                width=max(p[0] for p in uv)-left+1;height=max(p[1] for p in uv)-top+1
-                texture=self.texture(page,clut,(left,top,width,height))
+                texture='';page=0;uv=[(0,0)]*corners;left=top=0;width=height=1
+                if textured:
+                    uv=[tuple(raw[index*4:index*4+2]) for index in range(corners)]
+                    clut=struct.unpack_from('<H',raw,2)[0];page=struct.unpack_from('<H',raw,6)[0]
+                    left=min(p[0] for p in uv);top=min(p[1] for p in uv);width=max(p[0] for p in uv)-left+1;height=max(p[1] for p in uv)-top+1
+                    texture=self.texture(page,clut,(left,top,width,height))
                 blend_mode=(page>>5)&3 if mode&2 else -1
                 blend={-1:'opaque',0:'mix',1:'add',2:'subtract',3:'add'}[blend_mode]
                 opacity=.5 if blend_mode==0 else 1.0;gain=.25 if blend_mode==3 else 1.0
-                color=[gain,gain,gain,1] if mode&1 else [channel/128*gain for channel in raw[corners*4:corners*4+3]]+[1]
+                if textured:
+                    color=[gain,gain,gain,1] if mode&1 else [channel/128*gain for channel in raw[corners*4:corners*4+3]]+[1]
+                    colors=[color]*corners
+                else:colors=[[channel/255 for channel in raw[corner*4:corner*4+3]]+[1] for corner in range(corners)]
                 group=groups.setdefault((texture,blend,opacity),dict(texture=texture,blend=blend,opacity=opacity,unshaded=True,vertices=[],normals=[],uv=[],colors=[],morphs=[]))
                 points=[[vertices[index][0]*vertex_scale,-vertices[index][1]*vertex_scale,vertices[index][2]*vertex_scale] for index in indices]
                 a=[points[1][axis]-points[0][axis] for axis in range(3)];b=[points[2][axis]-points[0][axis] for axis in range(3)]
                 normal=[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];length=math.sqrt(sum(v*v for v in normal))
                 normal=[v/length for v in normal] if length else [0,1,0]
                 for corner in ((0,1,2,1,3,2) if quad else (0,1,2)):
-                    group['vertices'].append(points[corner]);group['normals'].append(list(normal));group['colors'].append(list(color))
-                    group['uv'].append([(uv[corner][0]-left+.5)/width,(uv[corner][1]-top+.5)/height])
+                    group['vertices'].append(points[corner]);group['normals'].append(list(normal));group['colors'].append(list(colors[corner]))
+                    group['uv'].append([(uv[corner][0]-left+.5)/width,(uv[corner][1]-top+.5)/height] if textured else [0,0])
                 cursor=end
             blocks.append(dict(groups=list(groups.values())));scales.append(scale)
         return dict(blocks=blocks,source=dict(format='tmd',object_scales=scales,vertex_scale=vertex_scale))

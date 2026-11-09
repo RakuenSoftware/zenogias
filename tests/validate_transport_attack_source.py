@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
-from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_GP,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP
+from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_GP,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_S3,UC_MIPS_REG_S4,UC_MIPS_REG_S5,UC_MIPS_REG_V0
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
@@ -78,12 +78,71 @@ def main():
             x,y,width,height=position;code=bytes((0xcf,x,y,width,height,0));cpu.mem_write(0x140000,code);cpu.mem_write(0x1200cc,bytes(2));cpu.reg_write(UC_MIPS_REG_SP,0x801ff000);cpu.reg_write(UC_MIPS_REG_RA,0x801fff00)
             handler=struct.unpack_from('<I',overlay,0x800ae2a0-0x8006faf0+0xcf*4)[0];cpu.emu_start(handler,0x801fff00,count=1000)
             assert struct.unpack('<2h',cpu.mem_read(0x120088,4))==(x*2,y) and tuple(cpu.mem_read(0x120082,2))==((width*3)&255,height),(position,bytes(cpu.mem_read(0x120080,18)).hex())
+        for character in (0,3,10):
+            for old in (0,1<<character,65535):
+                cpu.mem_write(0x151d30,struct.pack('<H',old));cpu.mem_write(0x140000,bytes((0xba,character)));cpu.mem_write(0x1200cc,bytes(2));cpu.reg_write(UC_MIPS_REG_SP,0x801ff000);cpu.reg_write(UC_MIPS_REG_RA,0x801fff00)
+                handler=struct.unpack_from('<I',overlay,0x800ae2a0-0x8006faf0+0xba*4)[0];cpu.emu_start(handler,0x801fff00,count=1000)
+                assert struct.unpack('<H',cpu.mem_read(0x151d30,2))[0]==old|(1<<character)
+                assert struct.unpack('<H',cpu.mem_read(0x1200cc,2))[0]==2
+        print('XENO_PARTY_AVAILABILITY_SOURCE_PASS cases=9 idempotent=1 preserves_other_members=1')
+        for slot,bone in ((0,0),(1,54),(2,52),(7,4095),(15,4095)):
+            code=bytes.fromhex('fec5')+struct.pack('<2H',slot|0x8000,bone|0x8000)+bytes(1)
+            cpu.mem_write(0x140000,code);cpu.mem_write(0x1200cc,struct.pack('<H',1));cpu.mem_write(0x120128,struct.pack('<H',0xffff));cpu.reg_write(UC_MIPS_REG_SP,0x801ff000);cpu.reg_write(UC_MIPS_REG_RA,0x801fff00)
+            cpu.emu_start(0x80086f7c,0x801fff00,count=1000);packed=struct.unpack('<H',cpu.mem_read(0x120128,2))[0]
+            assert packed==((slot<<12)|bone)&65535 and struct.unpack('<H',cpu.mem_read(0x1200cc,2))[0]==6
+            header=bytearray(196);struct.pack_into('<I',header,128,1);compiled=FieldEventCompiler(bytes(header)+code,62).compile()['flow']['nodes']['pc.0000']['transitions'][0]['commands']
+            assert compiled==[dict(type='actor.parent',args=dict(actor='0',target=''),**{'await':False})] if packed==65535 else compiled==[dict(type='actor.rig_parent',args=dict(actor='0',slot=packed>>12,bone=packed&4095),**{'await':False})]
+        cpu.mem_write(0xafb10,struct.pack('<I',0x80110000));cpu.mem_write(0x5a444,struct.pack('<3I',6,7,255))
+        for actor in (6,7):cpu.mem_write(0x110000+actor*92+4,struct.pack('<I',0x80160000))
+        cpu.mem_write(0x16007c,struct.pack('<I',0x80161000));writes=[]
+        def capture_write(machine,*_):
+            writes.append((machine.reg_read(UC_MIPS_REG_A0),machine.reg_read(UC_MIPS_REG_A1)));machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+        write_hook=cpu.hook_add(UC_HOOK_CODE,capture_write,begin=0x800a3074,end=0x800a3074)
+        for slot in (0,1,2):
+            for signal in (0,1,2,255):
+                writes.clear();cpu.mem_write(0x16100c,struct.pack('<H',signal));cpu.mem_write(0x140000,bytes.fromhex('fec1')+struct.pack('<3H',0x400,0x402,slot|0x8000));cpu.mem_write(0x1200cc,struct.pack('<H',1));cpu.reg_write(UC_MIPS_REG_SP,0x801ff000);cpu.reg_write(UC_MIPS_REG_RA,0x801fff00)
+                cpu.emu_start(0x80088508,0x801fff00,count=10000)
+                assert writes==[(0x400,signal if slot<2 else 0),(0x402,(6,7,0)[slot])],writes
+                assert struct.unpack('<H',cpu.mem_read(0x16100c,2))[0]==(signal if slot==2 or signal==1 else 0)
+        cpu.hook_del(write_hook)
+        for index in (0,1,2,10,255):
+            cpu.mem_write(0x140000,bytes((0xa6,))+struct.pack('<H',index|0x8000));cpu.mem_write(0x1200cc,bytes(2));cpu.reg_write(UC_MIPS_REG_SP,0x801ff000);cpu.reg_write(UC_MIPS_REG_RA,0x801fff00)
+            cpu.emu_start(0x80097410,0x801fff00,count=1000);assert struct.unpack('<H',cpu.mem_read(0x1200cc,2))[0]==3+index*3
+        cpu.mem_write(0x110004,struct.pack('<I',0x80160000));cpu.mem_write(0x11004c,struct.pack('<I',0x80120000));cpu.mem_write(0xafd1c,bytes(4));cpu.mem_write(0x120004,bytes(4));cpu.mem_write(0x120076,struct.pack('<H',128));cpu.mem_write(0x1200ce,bytes(1))
+        def square_vector(machine,*_):
+            source=machine.reg_read(UC_MIPS_REG_A0)&0x1fffffff;target=machine.reg_read(UC_MIPS_REG_A1)&0x1fffffff
+            values=struct.unpack('<3i',machine.mem_read(source,12));machine.mem_write(target,struct.pack('<3I',*[(((value+32768)&65535)-32768)**2 for value in values]));machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+        def leading_bits(machine,*_):
+            value=machine.reg_read(UC_MIPS_REG_A0)&0xffffffff
+            if value&0x80000000:value^=0xffffffff
+            machine.reg_write(UC_MIPS_REG_V0,32-value.bit_length());machine.reg_write(UC_MIPS_REG_PC,0x80048c5c)
+        square_hook=cpu.hook_add(UC_HOOK_CODE,square_vector,begin=0x8004a414,end=0x8004a414);leading_hook=cpu.hook_add(UC_HOOK_CODE,leading_bits,begin=0x80048c4c,end=0x80048c4c)
+        for origin,delta in (((64,-128,192),(32,16,-24)),((-64,128,-192),(-32,-16,24))):
+            cpu.mem_write(0x120020,struct.pack('<3i',*[v<<16 for v in origin]));cpu.mem_write(0x120090,bytes(4));cpu.mem_write(0x1200cc,bytes(2));cpu.mem_write(0x140000,bytes((0x50,))+struct.pack('<2hBh',delta[0],delta[2],0xe0,delta[1]));cpu.reg_write(UC_MIPS_REG_SP,0x801ff000);cpu.reg_write(UC_MIPS_REG_RA,0x801fff00)
+            cpu.emu_start(0x800977a4,0x80097d98,count=10000)
+            assert tuple(cpu.reg_read(reg) for reg in (UC_MIPS_REG_S5,UC_MIPS_REG_S3,UC_MIPS_REG_S4))==tuple((a+b)&0xffffffff for a,b in zip(origin,delta))
+        cpu.hook_del(square_hook);cpu.hook_del(leading_hook)
+        print('XENO_CAVE_SOURCE_PASS parked_gear_signals=12 computed_branches=5 relative_3d_destinations=2 original_handlers=1')
+        cpu.mem_write(0xb2384,bytes(4));offsets=(-10,0,-20,1,-30,2,-40,3)
+        for opcode,handler,first in ((0xc8,0x80088cf8,0),(0xc9,0x80088d18,4)):
+            cpu.mem_write(0x140000,bytes((0xfe,opcode))+struct.pack('<8hB',*offsets,255));cpu.mem_write(0x1200cc,struct.pack('<H',1));cpu.reg_write(UC_MIPS_REG_SP,0x801ff000);cpu.reg_write(UC_MIPS_REG_RA,0x801fff00)
+            cpu.emu_start(handler,0x801fff00,count=10000)
+            assert bytes(cpu.mem_read(0xb02fc+first*4,16))==struct.pack('<8h',*offsets)
+        cpu.mem_write(0x140000,bytes.fromhex('fe900080018000800080'));cpu.mem_write(0x1200cc,struct.pack('<H',1));cpu.reg_write(UC_MIPS_REG_SP,0x801ff000);cpu.reg_write(UC_MIPS_REG_RA,0x801fff00)
+        handler=struct.unpack_from('<I',overlay,0x800ae6a0-0x8006faf0+0x90*4)[0];cpu.emu_start(handler,0x801fff00,count=10000)
+        assert bytes(cpu.mem_read(0xb02fc,32))==bytes(32)
+        print('XENO_PARTICLE_VIEW_SOURCE_PASS original_offset_banks=2 original_bank_reset=1')
+        for progress,expected in ((None,6),(43,0),(96,6)):
+            revisit=compile_disc_field(disc,62,initial_progress=progress,party=[0,2],reachable_only=True)
+            parents=[command for flow in revisit['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.parent']
+            assert len(parents)==expected,(progress,parents)
+        print('XENO_TRANSPORT_REVISIT_MODELS_PASS disabled_at_43=6 retained_at_96=6 retained_without_profile=6')
         with tempfile.TemporaryDirectory(prefix='xeno-attack-camera-') as temporary:
             fixture=Path(temporary)/'cases.json';fixture.write_text(json.dumps(cases))
             result=subprocess.run([os.environ.get('GODOT_BIN',str(root/'addons/wol_engine/.dependencies/godot-api/editor/Godot_v4.7.2-stable_mono_linux.x86_64')),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/native_field_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=60)
             assert result.returncode==0 and 'XENO_NATIVE_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
             print(result.stdout.strip())
-        print(f'XENO_TRANSPORT_ATTACK_SOURCE_PASS camera_matrices=6 dialog_rectangles=3 local_sprite_clips=5 party_locks=2 model_uv_cases={uv_cases} sprite_upload_addresses=1 original_us_handlers=1')
+        print(f'XENO_TRANSPORT_ATTACK_SOURCE_PASS camera_matrices=6 dialog_rectangles=3 local_sprite_clips=5 party_locks=2 model_uv_cases={uv_cases} sprite_upload_addresses=1 bone_parent_operands=5 original_us_handlers=1')
 
 
 if __name__=='__main__':main()

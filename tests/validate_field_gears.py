@@ -21,6 +21,8 @@ def main():
     commands.extend(dict(type='actor.character',args=dict(actor=actor,asset=identity)) for actor,identity in (('4',0),('5',2)))
     commands.extend(dict(type='actor.gear',args=dict(actor=actor,slot=slot)) for slot,actor in enumerate(('1','2')))
     program['catalog']=[dict(id='fixture.initialize',auto_start=True,entry='start',nodes=dict(start=dict(transitions=[dict(automatic=True,commands=commands,end='complete')]))),dict(id='fixture.board',start_action='field.interact.1.2',repeatable=True,entry='start',nodes=dict(start=dict(transitions=[dict(automatic=True,commands=[dict(type='actor.board',args=dict(actor='1'))],end='complete')])))]
+    for slot in (0,2):
+        program['catalog'].append(dict(id=f'fixture.signal.{slot}',repeatable=True,entry='query',nodes=dict(query=dict(transitions=[dict(automatic=True,commands=[dict(type='actor.gear_signal',args=dict(actor='4',slot=slot))],to='read')]),read=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=['vars','1024'],value_path=['entities','4','query_value']),dict(op='copy',path=['vars','1026'],value_path=['entities','4','query_target_coordinate'])],end='complete')]))))
     program['interactions']={'1':dict(contact=False,interact=True)};program['actions']={};program['source']['player_actor']=4
     for slot,x in enumerate((128,256)):
         for offset,value in ((0x2a+slot*6,278),(0x2c+slot*6,x),(0x2e+slot*6,100)):

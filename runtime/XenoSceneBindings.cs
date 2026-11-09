@@ -329,7 +329,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         if (type == "camera.response") return BindCameraResponse(command);
         if (type == "camera.wait") return BindCameraWait(command);
         if (type is "camera.fit" or "camera.frame" or "camera.restore" or "camera.bind" or "camera.channel" or "camera.hold_channels") return BindCameraFraming(command);
-        if (type is "camera.scale" or "camera.projection" or "camera.orbit" or "camera.orbit_by" or "camera.pitch" or "camera.interpolate" or "camera.snap" or "camera.motion") return BindCameraTrack(command);
+        if (type is "camera.scale" or "camera.projection" or "camera.orbit" or "camera.orbit_by" or "camera.pitch" or "camera.interpolate" or "camera.snap" or "camera.motion" or "camera.radial") return BindCameraTrack(command);
         if (type == "actor.shadow")
         {
             foreach (var property in args.EnumerateObject()) if (property.Name is not ("actor" or "visible")) throw new ArgumentException("Unbound shadow argument: "+property.Name);
@@ -434,7 +434,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             bool gears=args.GetProperty("gears").GetBoolean();int scale=args.GetProperty("shadow_scale").GetInt32();var state=Field;
             var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt _) => {state.GearGraphics=gears;state.GearShadowScale=scale;return Error.Ok;});return _=>prepared;
         }
-        if (type is "actor.character" or "actor.sprite" or "actor.special_animation" or "actor.gear" or "actor.board")
+        if (type is "actor.character" or "actor.sprite" or "actor.special_animation" or "actor.gear" or "actor.board" or "actor.gear_signal")
         {
             var prepared = (_bindCharacter ?? throw new ArgumentException("No installed field character loader is bound."))(command);
             return _ => prepared;

@@ -69,6 +69,15 @@ def main():
     mecha=disc.file(disc.dirs[4]+0x6b9-2)
     assert hashlib.sha256(mecha).hexdigest()=='18d35e7640a0763cdea5feaf485b8865854d0831bbf28fb3d86d0d1996f1756f'
     cpu.mem_write(0x1dc000,mecha)
+    for selected in (0,1,2):
+        for flags in (0,1,128,129):
+            cpu.mem_write(0x150004,struct.pack('<I',0x80160000));cpu.mem_write(0x160000,bytes(6*0x7c));cpu.mem_write(0x16000a,struct.pack('<H',6))
+            for bone,parent in enumerate((-1,-1,1,2,-1,1)):
+                cpu.mem_write(0x160000+bone*0x7c,struct.pack('<I',0 if parent<0 else 0x80160000+parent*0x7c));cpu.mem_write(0x160007+bone*0x7c,bytes([1-(flags&1)]))
+            for register,value in ((UC_MIPS_REG_A0,0x80150000),(UC_MIPS_REG_A1,0x80160000+selected*0x7c),(UC_MIPS_REG_A2,flags),(UC_MIPS_REG_SP,0x801fc000),(UC_MIPS_REG_RA,0x801ff000)):cpu.reg_write(register,value)
+            cpu.emu_start(0x801e6d94,0x801ff000,count=10000)
+            changed=({1,2,3,5} if selected==1 else {2,3} if selected==2 else {0}) if flags&128 else {selected}
+            assert [cpu.mem_read(0x160007+bone*0x7c,1)[0] for bone in range(6)]==[flags&1 if bone in changed else 1-(flags&1) for bone in range(6)]
     def allocate_track(machine,address,size,data):
         machine.reg_write(UC_MIPS_REG_V0,0x80180000);machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
     cpu.hook_add(UC_HOOK_CODE,allocate_track,begin=0x801df6f0,end=0x801df6f0)
@@ -232,7 +241,7 @@ def main():
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(Path(__file__).resolve().parents[1]),'res://tests/native_field_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=60)
         assert result.returncode==0 and 'XENO_NATIVE_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
         print(result.stdout.strip())
-    print(f'XENO_FOREST_SOURCE_VALUES_PASS sqrt_cases={len(values)} distance_cases=10 jump_cases=20 original_sdk_table=1 original_operand_readers=1 clear_slots_cases=4 bound_3d_destinations=2 heading_modes=3 procedural_tracks=4 root_motion_samples=36 gear_anchor_tracks=6 sound_fades={len(sound_fades)} axis_rotations={len(rotation_cases)} viewport_branches={visibility_cases} gradient_anchors={gradient_cases} live_camera_queries={camera_queries} native_typed_flows=1')
+    print(f'XENO_FOREST_SOURCE_VALUES_PASS sqrt_cases={len(values)} distance_cases=10 jump_cases=20 original_sdk_table=1 original_operand_readers=1 clear_slots_cases=4 bound_3d_destinations=2 heading_modes=3 procedural_tracks=4 root_motion_samples=36 gear_anchor_tracks=6 recursive_visibility=12 sound_fades={len(sound_fades)} axis_rotations={len(rotation_cases)} viewport_branches={visibility_cases} gradient_anchors={gradient_cases} live_camera_queries={camera_queries} native_typed_flows=1')
 
 
 if __name__=='__main__':main()

@@ -33,6 +33,16 @@ public partial class ValidateNativeEffectValues:Node3D,IFlowPresentation<XenoPre
                 if(test.TryGetProperty("target_height",out var height))definition["frames"].AsGodotDictionary()["0"].AsGodotDictionary()["source_height"]=height.GetInt32();
                 using var atlas=new Godot.Collections.Dictionary { ["0"]=texture };
                 foreach(string actor in scene.Actors.Keys)if(scene.SetCharacter(actor,definition,atlas)!=Error.Ok)throw new Exception("Cannot bind native drawing fixture.");
+                if(test.TryGetProperty("camera_pose",out var cameraPose))
+                {
+                    var eye=cameraPose.GetProperty("eye");var at=cameraPose.GetProperty("target");
+                    scene.Camera.Fov=(float)(Math.Atan(112d/cameraPose.GetProperty("projection").GetDouble())*360/Math.PI);
+                    if(cameraPose.TryGetProperty("frustum",out var frustum) && frustum.GetBoolean())
+                    {
+                        scene.Camera.Fov=75;scene.Camera.SetFrustum((float)(224*.05/cameraPose.GetProperty("projection").GetDouble()),new Vector2(0,(float)(52*.05/cameraPose.GetProperty("projection").GetDouble())),.05f,2000);
+                    }
+                    scene.SnapCamera(CameraPart.Eye,new(eye[0].GetSingle(),eye[1].GetSingle(),eye[2].GetSingle()));scene.SnapCamera(CameraPart.Target,new(at[0].GetSingle(),at[1].GetSingle(),at[2].GetSingle()));
+                }
                 var world=new XenoWorld { RandomSeed=test.GetProperty("world").GetProperty("random_seed").GetUInt32() };
                 if(test.TryGetProperty("target_extent",out _))
                 {
@@ -96,6 +106,11 @@ public partial class ValidateNativeEffectValues:Node3D,IFlowPresentation<XenoPre
                 if(test.TryGetProperty("expected_actor_heading",out var heading))
                 {
                     if(Math.Abs(Mathf.AngleDifference(scene.ActorHeadings["1000"],heading.GetSingle()))>.00001f)throw new Exception("A linked effect used a later angle instead of its captured turn operand.");assertions++;
+                }
+                if(test.TryGetProperty("expected_camera_eye",out var cameraEye))
+                {
+                    var required=new Vector3(cameraEye[0].GetSingle(),cameraEye[1].GetSingle(),cameraEye[2].GetSingle());
+                    if(scene.CameraEye.DistanceTo(required)>1f/64)throw new Exception($"{test.GetProperty("name")}: radial camera {scene.CameraEye}, native {required}.");assertions+=3;
                 }
                 if(test.TryGetProperty("expected_captured_speed",out var capturedSpeed))
                 {

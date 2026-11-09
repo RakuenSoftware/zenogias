@@ -16,6 +16,7 @@ public partial class TitleLoop : Node
     private static readonly StringName AcceptAction = "ui_accept", CancelAction = "ui_cancel", JumpAction = "field_jump", MediumAction = "battle_medium", UpAction = "ui_up", RightAction = "ui_right", DownAction = "ui_down", LeftAction = "ui_left";
     public bool Paused, TitleConfirmConsumed, PresentationPrepared;
     public int SoundMode, FieldId = -1, FieldEntry, SceneTickHz = 60;
+    public bool FieldGearGraphics { get; private set; }
     // Retail world-map configuration changes when the exile scene sets progress24.
     public int WorldMapConfiguration => (Campaign?.Variables.Read(0,false)??0)>=24 ? 1 : 0;
     public float Volume = 1;
@@ -51,7 +52,7 @@ public partial class TitleLoop : Node
 
         for (int channel = 0; channel < 8; channel++) Audio.StopSound(channel);
         Audio.StopMusic();
-        FieldId = -1; FieldEntry = 0; FieldView = null; Failure = ""; Paused = false; TitleConfirmConsumed = false; SceneTickAccumulator = 0;
+        FieldId = -1; FieldGearGraphics=false; FieldEntry = 0; FieldView = null; Failure = ""; Paused = false; TitleConfirmConsumed = false; SceneTickAccumulator = 0;
         if (MovieOverlay != null) { MovieOverlay.QueueFree(); MovieOverlay = null; }
         _ = _scenes.ChangeScene("res://scenes/startup.tscn", 0);
     }
@@ -60,7 +61,7 @@ public partial class TitleLoop : Node
         RetireTitle();
         if (IsInstanceValid(FieldView)) FieldView!.RetireTypedEvents();
         if(_nativeSuspendedField is { } retained) {retained.View.RetireTypedEvents();_nativeSuspendedField=null;}
-        _worldMapArrival=worldMap; NativeBattle=null; FieldId=id; FieldEntry=entry; FieldView=null; PresentationPrepared=false;
+        _worldMapArrival=worldMap; NativeBattle=null; FieldGearGraphics=(id&0xc000)!=0; FieldId=id&0x3fff; FieldEntry=entry; FieldView=null; PresentationPrepared=false;
         SceneTickAccumulator=0; Paused=true;
         _ = _scenes.ChangeScene("res://scenes/field/field.tscn",0);
     }

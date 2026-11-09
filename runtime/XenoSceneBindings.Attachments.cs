@@ -14,7 +14,7 @@ public sealed partial class XenoSceneBindings
         string actor = args.GetProperty("actor").GetString()!;
         if (scene.PrepareActorPresentation(actor) != Error.Ok) throw new ArgumentException("Missing installed attachment actor: " + actor);
         foreach (var property in args.EnumerateObject())
-            if (!(property.Name == "actor" || type=="actor.parent" && property.Name=="target" || type == "actor.attach" && property.Name is "target" or "position_actor" or "node" or "offset" or "offset_x" or "offset_y" or "offset_z" or "axes" or "follow" or "inherit_heading" or "position_quantum" or "position_rounding" or "target_drawing_anchor" or "subject_drawing_anchor")) throw new ArgumentException("Unbound attachment argument: " + property.Name);
+            if (!(property.Name == "actor" || type=="actor.parent" && property.Name is "target" or "node" || type == "actor.attach" && property.Name is "target" or "position_actor" or "node" or "offset" or "offset_x" or "offset_y" or "offset_z" or "axes" or "follow" or "inherit_heading" or "position_quantum" or "position_rounding" or "target_drawing_anchor" or "subject_drawing_anchor")) throw new ArgumentException("Unbound attachment argument: " + property.Name);
         bool bound = command.TryGetProperty("args_from", out var operands);
         if (bound) foreach (var property in operands.EnumerateObject())
             if (type != "actor.attach" || property.Name is not ("target" or "offset" or "offset_x" or "offset_y" or "offset_z")) throw new ArgumentException("Unbound attachment operand: " + property.Name);
@@ -24,7 +24,9 @@ public sealed partial class XenoSceneBindings
         else if(type=="actor.parent")
         {
             string parent=args.GetProperty("target").GetString()!;
-            apply=(XenoWorld _,in PresentationReceipt _)=>scene.ParentActor(actor,parent);
+            string node=args.TryGetProperty("node",out var parentNode)?parentNode.GetString()!:"";
+            if(node!="" && scene.BindAttachmentAnchor(parent,node,out _)!=Error.Ok)throw new ArgumentException("Missing installed parent anchor: "+node);
+            apply=(XenoWorld _,in PresentationReceipt _)=>scene.ParentActor(actor,parent,node);
         }
         else
         {

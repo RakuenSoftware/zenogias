@@ -24,6 +24,7 @@ class BattleEnemyCompiler:
         self.attack_ids = set()
         self.animation_ids = set()
         self.context_types = set()
+        self.ability_ids = set()
 
     @classmethod
     def from_enemy_set(cls, source, enemy_type, slot, *, program=0):
@@ -96,8 +97,11 @@ class BattleEnemyCompiler:
                     # Lower committed source contexts to semantic action records
                     # during conversion. The host consumes named fields; it
                     # never needs to dispatch source context byte offsets.
-                    kind={0:'end',1:'attack',2:'approach',3:'default_animation',4:'animation',7:'copy_enemy',12:'show_name',14:'delay',15:'camera',16:'hide_name'}.get(b)
+                    kind={0:'end',1:'attack',2:'approach',3:'default_animation',4:'animation',7:'copy_enemy',12:'show_name',13:'prepare_ability',14:'delay',15:'camera',16:'hide_name'}.get(b)
                     if kind is None:raise ValueError(f'Untranslated enemy action context {b} at {pc:#x}.')
+                    if b==13:
+                        if pc<self.entry+4 or self.source[pc-4:pc-2]!=bytes((0x3d,4)):raise ValueError('A queued ability needs its authored literal argument.')
+                        self.ability_ids.add(struct.unpack_from('<H',self.source,pc-2)[0])
                     effects.append(dict(op='combat',path=['battle_ai'],command='xenogears.ai.append_action',arguments=dict(cursor=cursor,kind=kind)))
             elif op == 4:
                 effects.append(set_(self.variable('bytes',a),b))
@@ -172,11 +176,11 @@ class BattleEnemyCompiler:
                     effects += [dict(op='random',path=path,maximum=32767,seed_path=['random_seed']),math(path,'bit_and',255)]
                     if b<255: effects += remainder(path,b+1)
             elif op == 0x52:
-                if a!=6: raise ValueError('Unsupported enemy context word destination.')
+                if a>6:raise ValueError('An enemy context word must fit its eight-byte packet.')
                 if cursor>=32: raise ValueError('Enemy decision context overflow.')
                 word=self.variable('words',b)
                 temporary=self.scratch+['quotient']
-                for offset,operator,operand in ((6,'bit_and',255),(7,'shift_right',8)):
+                for offset,operator,operand in ((a,'bit_and',255),(a+1,'shift_right',8)):
                     path=self.contexts+[str(cursor),str(offset)]
                     effects += [copy(temporary,word),math(temporary,operator,operand),copy(path,temporary)]
             elif op==0x67:
@@ -261,4 +265,4 @@ class BattleEnemyCompiler:
                             elif not incoming.get(at):default_animations.add(0)
                             else:pending.extend(incoming[at])
         return dict(id=f'battle.enemy.{self.slot}'+({2:'.reaction',3:'.end_turn'}.get(self.program,'')),auto_start=True,entry='start',nodes=self.nodes,journal_transitions=False,
-                    source=dict(format='enemy-decision',sha256=hashlib.sha256(self.source).hexdigest(),entry=self.entry,limit=self.limit,slot=self.slot,program=self.program,attack_ids=sorted(self.attack_ids),animation_ids=sorted(self.animation_ids),default_animation_ids=sorted(default_animations),context_types=sorted(self.context_types),semantic_plan=True))
+                    source=dict(format='enemy-decision',sha256=hashlib.sha256(self.source).hexdigest(),entry=self.entry,limit=self.limit,slot=self.slot,program=self.program,attack_ids=sorted(self.attack_ids),animation_ids=sorted(self.animation_ids),default_animation_ids=sorted(default_animations),context_types=sorted(self.context_types),ability_ids=sorted(self.ability_ids),semantic_plan=True))

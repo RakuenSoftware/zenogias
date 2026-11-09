@@ -176,6 +176,13 @@ class GearEventsTests(unittest.TestCase):
         self.assertEqual(nodes['pc.0000']['transitions'][0]['commands'],[dict(type='rig.part_visible',args=dict(actor='4',part='Part0',visible=False))])
         self.assertEqual(nodes['pc.0004']['transitions'][0]['commands'],[],'A bone without geometry has no visible part')
 
+    def test_recursive_visibility_follows_bones_without_hiding_other_roots(self):
+        for flags,visible in ((0x80,False),(0x81,True)):
+            compiler=self.compiler(bytes((0x23,flags,1,0,2,0)))
+            compiler.rig.data1[2]=struct.pack('<10h',0,-1,-1,0,1,1,2,-1,3,0)
+            commands=compiler.compile()['catalog'][-1]['nodes']['pc.0000']['transitions'][0]['commands']
+            self.assertEqual(commands,[dict(type='rig.part_visible',args=dict(actor='4',part='Part'+str(part),visible=visible)) for part in (0,2,4)])
+
     def test_timed_records_reject_unknown_truncated_and_reordered_input(self):
         for data,count in [(bytes.fromhex('0000 0a00'),1),(bytes.fromhex('0000 0100'),1),(bytes.fromhex('0200 0700 0101 0100 0700 0100'),2)]:
             with self.assertRaises(ValueError):GearEventCompiler.timed_events(data,0,count)

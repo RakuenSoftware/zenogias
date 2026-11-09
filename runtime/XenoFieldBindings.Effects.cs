@@ -87,6 +87,7 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
                     case "attachment_y":registers.AttachmentY=field.Value.GetDouble();Number(prefix+"attachment_y",_=>registers.AttachmentY,(_,value)=>registers.AttachmentY=value);break;
                     case "heading":registers.Heading=field.Value.GetDouble();Number(prefix+"heading",_=>registers.Heading,(_,value)=>registers.Heading=value);break;
                     case "pitch":registers.Pitch=field.Value.GetDouble();Number(prefix+"pitch",_=>registers.Pitch,(_,value)=>registers.Pitch=value);break;
+                    case "camera_ratio":registers.CameraRatio=field.Value.GetInt64();Integer(prefix+"camera_ratio",_=>registers.CameraRatio,(_,value)=>registers.CameraRatio=value);break;
                     case "radius":registers.Radius=field.Value.GetDouble();Number(prefix+"radius",_=>registers.Radius,(_,value)=>registers.Radius=value);break;
                     case "motion_speed":registers.MotionSpeed=field.Value.GetDouble();Number(prefix+"motion_speed",_=>registers.MotionSpeed,(_,value)=>registers.MotionSpeed=value);break;
                     case "position":

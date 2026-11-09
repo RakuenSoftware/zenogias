@@ -100,7 +100,7 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
                 operation=CombatOperation.AppendAction;cursor=arguments.GetProperty("cursor").GetInt32();
                 kind=arguments.GetProperty("kind").GetString() switch
                 {
-                    "end"=>BattleActionKind.End,"attack"=>BattleActionKind.Attack,"approach"=>BattleActionKind.Approach,"animation"=>BattleActionKind.Animation,"copy_enemy"=>BattleActionKind.CopyEnemy,"show_name"=>BattleActionKind.ShowName,"delay"=>BattleActionKind.Delay,"camera"=>BattleActionKind.Camera,"hide_name"=>BattleActionKind.HideName,"default_animation"=>BattleActionKind.DefaultAnimation,_=>throw new ArgumentException("Unknown original enemy action context.")
+                    "end"=>BattleActionKind.End,"attack"=>BattleActionKind.Attack,"approach"=>BattleActionKind.Approach,"animation"=>BattleActionKind.Animation,"copy_enemy"=>BattleActionKind.CopyEnemy,"show_name"=>BattleActionKind.ShowName,"prepare_ability"=>BattleActionKind.PrepareAbility,"delay"=>BattleActionKind.Delay,"camera"=>BattleActionKind.Camera,"hide_name"=>BattleActionKind.HideName,"default_animation"=>BattleActionKind.DefaultAnimation,_=>throw new ArgumentException("Unknown original enemy action context.")
                 };
                 if ((uint)cursor>=32) throw new ArgumentException("Enemy action context exceeds the original capacity.");break;
             case "xenogears.ai.choose_target":

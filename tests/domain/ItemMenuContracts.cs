@@ -106,7 +106,7 @@ internal static class ItemMenuContracts
             if(test.TryGetProperty("expected_command_args",out var commands) && commands.TryGetProperty("camera.fit",out var camera) && name.Contains("_camera.",StringComparison.Ordinal))
             {
                 int expected=0;foreach(var actor in camera.GetProperty("actors").EnumerateObject())expected|=1<<actor.Value.GetInt32();
-                int actual=controls.CameraActor<0?controls.TargetMask:(1<<controls.CameraActor)|(1<<controls.CameraTarget);
+                int actual=controls.CameraMask;
                 if(actual!=expected)throw new Exception("Original selector camera mask differs: "+name);assertions++;
             }
             cases++;

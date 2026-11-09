@@ -167,7 +167,7 @@ class BattleEffectCompiler:
         script_bank=bank
         if custom_program is not None:
             script_bank,header=custom_program
-            if not reaction or not bank.startswith('party.base.') or script_bank not in self.sources or not 0<=header<len(self.sources[script_bank])-4:raise ValueError('Invalid installed target drawing program.')
+            if not reaction or not bank.startswith(('party.base.','enemy.')) or script_bank not in self.sources or not 0<=header<len(self.sources[script_bank])-4:raise ValueError('Invalid installed target drawing program.')
         identifier=f'battle.{"movement" if movement else "reaction" if reaction else "playback"}.{actor}.{"target" if shared_target else target}.{attack}.{damage_type}'
         if profile is not None:identifier+=f'.character.{profile}'
         if custom_program is not None:identifier+=f'.script.{script_bank}.{header}'+('.grapple.'+'.'.join(map(str,grapple)) if grapple is not None else '')
@@ -223,7 +223,7 @@ class BattleEffectCompiler:
         camera_commands=None
         if mode in (10,11):
             from .battle_choreography import BattleChoreographyCompiler
-            _,camera_commands=BattleChoreographyCompiler(None,animation=data).controller(header)
+            _,camera_commands=BattleChoreographyCompiler(None,animation=data).controller(header,linked_effects=True)
             self.dynamic_controllers.add(identifier)
         if mode not in (0,4,5,9,10,11,15):raise ValueError(f'Untranslated battle effect render mode {mode}.')
         sprite_bank='solid' if mode==9 else None if mode==5 else context.get('drawing_bank',bank)
@@ -245,6 +245,7 @@ class BattleEffectCompiler:
             self.actors.append(dict(id=int(actor),model=-1,sprite=mode!=15,position=[0,0,0],**({} if mode==15 else dict(effect_asset='battle-effect.'+self.asset_namespace+str(sprite_bank)))))
         own=['battle_effects',identifier]
         self.world[identifier]=dict(requested=0,running=0,completed=0,position=dict(x=0,y=0,z=0),heading=0.0,pitch=0.0,radius=0.0,random=0,rotation=dict(x=0,y=0,z=0),scratch=0,move_speed=0,move_operand=0,motion_speed=0.0)
+        if mode in (10,11):self.world[identifier]['camera_ratio']=0
         flow=dict(id=identifier,auto_start=True,repeatable=True,journal_transitions=False,cancel_wait_on_end=True,entry='0',when=dict(path=own+['requested'],op='gt',value_path=own+['completed']),enter=[dict(op='copy',path=own+['running'],value_path=own+['requested']),dict(op='add',path=['presentation','effects_active'],value=1)],on_end=[dict(op='copy',path=own+['completed'],value_path=own+['running']),dict(op='add',path=['presentation','effects_active'],value=-1)],end_commands=[dict(type='actor.retire',args=dict(actor=actor)),dict(type='actor.detach',args=dict(actor=actor))],nodes={})
         if self.actor_pool is not None:
             group=context.get('pool_group','main');pool=['battle_effects','_pool',group]
@@ -297,6 +298,8 @@ class BattleEffectCompiler:
             if mode==15:
                 for command in commands or []:
                     if command['type']=='sprite.style' and command.get('args',{}).get('actor')==actor:command['type']='model.style'
+            if camera_commands is not None and any(command['type'] in ('actor.attach','actor.position') and command.get('args',{}).get('actor')==actor for command in commands or []):
+                commands=list(commands)+[dict(type='camera.snap',args=dict(component='eye' if mode==10 else 'target',destination_actor=actor))]
             edge=dict(automatic=True,commands=commands or [],effects=effects or [],to=str(step+1))
             if parent is None and context.get('source_scale_path'):
                 for command in commands or []:
@@ -326,17 +329,43 @@ class BattleEffectCompiler:
         frame_flip_x=False;frame_flip_y=False
         blend='mix'
         pc_nodes={};approach=None
+        camera_cursor=0
         for instruction in range(4096):
             if camera_commands is not None:
-                for command in camera_commands:
+                if camera_cursor>=len(camera_commands):break
+                command=camera_commands[camera_cursor];camera_cursor+=1
+                if command['type']=='compiler.camera_instruction':pc=command['args']['pc']
+                else:
                     if command.get('await'):emit(barrier=command)
                     else:emit([command])
-                break
+                    continue
             if not 0<=pc<len(data):raise ValueError('Battle effect controller exceeds its bundle.')
             op=data[pc]
             start=pc
             pc_nodes.setdefault(start,str(step))
             pc+=1
+            if camera_commands is not None and op in (0x99,0x9a,0x9b,0x9c,0xce,0xe7):
+                if mode!=10:raise ValueError('Radial target-camera controllers require their original origin policy.')
+                live=['presentation','camera','live']
+                if op==0x9b:emit(effects=[dict(op='copy',path=own+['camera_ratio'],value_path=live+['ratio'])])
+                elif op==0x99:emit(effects=[dict(op='copy',path=own+['rotation',axis],value_path=live+['rotation',axis]) for axis in 'xyz'])
+                elif op==0xe7:
+                    value=struct.unpack_from('<h',data,pc)[0]
+                    emit(effects=[dict(op='math',path=own+['camera_ratio'],operator='add',value=value*2,bits=16,signed=True)])
+                elif op==0xce:
+                    packed=struct.unpack_from('<H',data,pc)[0]
+                    if packed&0x1e00:raise ValueError('Radial camera rotation needs a relative whole-root turn.')
+                    value=packed&511;value=value-512 if value&256 else value
+                    emit(effects=[dict(op='add',path=own+['rotation','y'],value=value*math.tau/512)])
+                else:
+                    updates=[dict(op='copy',path=own+['radius'],value_path=live+['distance'])]
+                    if op==0x9c:updates=[dict(op='copy',path=own+['radius'],value_path=live+['projection']),dict(op='math',path=own+['radius'],operator='mul',value=4096,bits=32,signed=True),dict(op='math',path=own+['radius'],operator='div',value_path=own+['camera_ratio'],bits=32,signed=True)]
+                    emit([dict(type='camera.radial',args={},args_from=dict(rotation=live+['rotation'] if op==0x9c else own+['rotation'],distance=own+['radius']))],updates)
+                continue
+            if camera_commands is not None and op==0x98:
+                if parent is not None:
+                    key=str(step);emit();nodes[key]['transitions'][0]['when']=dict(path=context['parent_completed'],value_path=context['parent_requested'])
+                continue
             sound_operand=None
             sound_primary=False
             if op in (0xc8,0xe8) and data[pc] == (0xb9 if op==0xc8 else 0x4f):
@@ -427,6 +456,7 @@ class BattleEffectCompiler:
                     child_bank=bank
                     child_header=pc+struct.unpack_from('<h',data,pc)[0];pc+=2
                 child_context=dict(context) if child_bank==bank else {key:value for key,value in context.items() if key!='drawing_bank'}
+                child_context.update(parent_completed=own+['completed'],parent_requested=own+['requested'])
                 child_identifier=identifier+'.child.'+str(step);child_path=['battle_effects',child_identifier]
                 captured=[]
                 if context.get('target_slot_path'):
@@ -450,7 +480,9 @@ class BattleEffectCompiler:
                     geometry=self.model_contexts[bank].tmd_model(data[target:],vertex_scale=1/64)
                     for block in geometry['blocks']:
                         for group in block['groups']:
-                            texture=group['texture'];name=f'battle-model.{bank}.{texture}'
+                            texture=group['texture']
+                            if not texture:continue
+                            name=f'battle-model.{bank}.{texture}'
                             self.model_textures[name]=(bank,texture);group['texture']=name
                     self.models.append(geometry)
                 index=self.model_offsets[key]
@@ -699,10 +731,17 @@ class BattleEffectCompiler:
                     destination=start+struct.unpack_from('<h',data,pc+1)[0];pc+=3
                     # The original polling loop yields one actor tick, then
                     # branches back until the child sets the shared byte.
-                    if destination!=pc+4 or data[pc:pc+2]!=bytes((0x30,0xe1)) or pc+1+struct.unpack_from('<h',data,pc+2)[0]!=start:raise ValueError('Unconverted shared sprite local branch layout.')
-                    key=str(step);emit();wait=str(step);emit(ticks=1)
-                    nodes[wait+'.waiting']['transitions'][0]['to']=key
-                    nodes[key]['transitions']=[dict(automatic=True,when=dict(path=path,op='ne',value=0),to=str(step)),dict(automatic=True,to=wait)]
+                    if destination==pc+4 and data[pc:pc+2]==bytes((0x30,0xe1)) and pc+1+struct.unpack_from('<h',data,pc+2)[0]==start:
+                        key=str(step);emit();wait=str(step);emit(ticks=1)
+                        nodes[wait+'.waiting']['transitions'][0]['to']=key
+                        nodes[key]['transitions']=[dict(automatic=True,when=dict(path=path,op='ne',value=0),to=str(step)),dict(automatic=True,to=wait)]
+                    elif destination==pc+3 and data[pc]==0xe1 and pc+struct.unpack_from('<h',data,pc+1)[0] in pc_nodes:
+                        # Some reactions repeat their authored movement and
+                        # frame waits while another controller owns this byte.
+                        loop=pc_nodes[pc+struct.unpack_from('<h',data,pc+1)[0]]
+                        key=str(step);emit()
+                        nodes[key]['transitions']=[dict(automatic=True,when=dict(path=path,op='ne',value=0),to=str(step)),dict(automatic=True,to=loop)]
+                    else:raise ValueError('Unconverted shared sprite local branch layout.')
                     pc=destination
                 self.dynamic_controllers.add(identifier)
 
@@ -999,17 +1038,21 @@ class BattleEffectCompiler:
                 recipient=str(context.get('context',{}).get('target',''))
                 # Gear bodies use their mecha controller, not the retired
                 # on-foot sprite VM. E3 only replaces that sprite header.
-                if not context.get('target_path') and self.geometry.get(recipient,{}).get('rig') and not self.geometry[recipient].get('mixed'):continue
+                recipients=[candidate for candidate,body in self.geometry.items() if not body.get('rig') or body.get('mixed')] if context.get('target_path') else [recipient] if not self.geometry.get(recipient,{}).get('rig') or self.geometry[recipient].get('mixed') else []
+                if not recipients:continue
                 profiles=[int(key.rsplit('.',1)[1]) for key in self.sources if isinstance(key,str) and key.startswith('party.base.')]
-                if not profiles:raise ValueError('Target drawing replacement requires installed party sprite banks.')
                 key=str(step);emit();transitions=[]
-                for candidate in self.geometry:
-                    if int(candidate)>=3:continue
-                    for profile in profiles:
-                        replacement=self.on_foot_action(f'party.base.{profile}',candidate,context['context']['origin'],0,0,reaction=True,profile=profile,dynamic_target=True,custom_program=(bank,target_header),grapple=(actor,*state['grapple']) if 'grapple' in state else None)
+                for candidate in recipients:
+                    banks=[(f'party.base.{profile}',profile) for profile in profiles] if int(candidate)<3 else [(self.geometry[candidate].get('drawing_bank'),None)]
+                    if not banks or any(drawing_bank not in self.sources for drawing_bank,profile in banks):raise ValueError('Target drawing replacement requires its installed sprite bank.')
+                    for drawing_bank,profile in banks:
+                        replacement=self.on_foot_action(drawing_bank,candidate,context['context']['origin'],0,0,reaction=True,profile=profile,dynamic_target=True,custom_program=(bank,target_header),grapple=(actor,*state['grapple']) if 'grapple' in state else None)
                         if 'grapple' in state:state.setdefault('grapple_roots',{}).setdefault(candidate,set()).add(replacement['actor'])
                         generation=['battle_effects','_pool','reaction.'+candidate,'generation']
-                        transitions.append(dict(automatic=True,when={'all':[dict(path=list(context['target_path']),value=candidate),dict(path=['battle_slots',candidate,'character_id'],value=profile),dict(path=['battle_slots',candidate,'mounted'],value=False)]},effects=[dict(op='add',path=generation,value=1),dict(op='add',path=replacement['request'],value=1)],to=str(step)))
+                        conditions=[dict(path=['battle_slots',candidate,'mounted'],value=False)]
+                        if context.get('target_path'):conditions.append(dict(path=list(context['target_path']),value=candidate))
+                        if profile is not None:conditions.append(dict(path=['battle_slots',candidate,'character_id'],value=profile))
+                        transitions.append(dict(automatic=True,when={'all':conditions},effects=[dict(op='add',path=generation,value=1),dict(op='add',path=replacement['request'],value=1)],to=str(step)))
                 transitions.append(dict(automatic=True,to=str(step)))
                 nodes[key]['transitions']=transitions;self.dynamic_controllers.add(identifier)
             elif op==0xec and data[pc]==0x40:
@@ -1088,6 +1131,11 @@ class BattleEffectCompiler:
             elif op==0xc3 and data[pc]==0x1c:
                 pc+=1
                 emit([dict(type='actor.motion',args=dict(actor=actor,local=False,position_quantum=1/64),args_from=dict(speed_toward_destination=own+['motion_speed']))])
+            elif op==0xc3 and data[pc]==0x2c:
+                if mode!=15:raise ValueError('The ordinary model draw callback requires a model task.')
+                # US800b6438 installs draw callback80025a88. The prepared F3
+                # model already uses the shared world-space model renderer.
+                pc+=1
             elif op==0xc3 and data[pc]==0x25:
                 if bank!='ability.6':raise ValueError('Unconverted custom drawing module.')
                 # Retail module3, 801fc6fc: sixteen repetitions of the

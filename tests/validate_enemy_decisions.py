@@ -32,6 +32,9 @@ def main():
     case('scripted_gear_resources_and_event_resume',BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','enemies','3','fixed','0'],480),(['battle_slots','3','gear_hp'],480),(['battle_slots','3','gear_max_hp'],480),(['battle_event_variables','0'],1),(['battle_script','combat_active'],0)])
     code=bytes.fromhex('3d 04 fe ff 3d 06 80 10 01 01 09 00 01 02 ff 00 01 03 0b 00 01 00 01 00 fd ff ff ff')
     case('semantic_signed_animation_and_argument',BattleEnemyCompiler(code,0,len(code),3),world(),[(['battle_ai','plan_length'],1),(['battle_ai','plan','0','kind'],'attack'),(['battle_ai','plan','0','damage_record'],9),(['battle_ai','plan','0','animation'],-1),(['battle_ai','plan','0','argument'],-2),(['battle_ai','plan','0','target_mask'],0x1080),(['battle_ai','plan','0','name'],11)])
+    code=bytes.fromhex('3d 04 4e 00 01 00 0d 00 fd ff ff ff')
+    compiler=BattleEnemyCompiler(code,0,len(code),3)
+    case('semantic_queued_ability',compiler,world(),[(['battle_ai','plan_length'],1),(['battle_ai','plan','0','kind'],'prepareability'),(['battle_ai','plan','0','argument'],78)])
     code=bytes.fromhex('3d 04 ff 01 01 00 0e 00 fd ff ff ff')
     case('semantic_delay_uses_low_argument_byte',BattleEnemyCompiler(code,0,len(code),3),world(),[(['battle_ai','plan','0','kind'],'delay'),(['battle_ai','plan','0','argument'],511),(['battle_ai','plan','0','delay'],255)])
     code=bytes.fromhex('3e 00 ff 00 0c 00 04 00 64 00 00 00 52 06 00 00 01 04 08 00 01 00 04 00 fd ff ff ff')
@@ -97,12 +100,21 @@ def main():
             # Independent retail handlers for Gear enemy condition9B and word-OR26.
             import struct
             from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
-            from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_PC
+            from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_A3,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_PC
             overlay=unpack(disc.file(disc.dirs[1]+14))
             cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay)
             cpu.mem_write(0x100000,struct.pack('<I',0x80100100));cpu.mem_write(0x100100,bytes.fromhex('06001e00'));cpu.reg_write(UC_MIPS_REG_A0,0x80100000);cpu.reg_write(UC_MIPS_REG_A1,3);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
             cpu.emu_start(0x8007a968,0x801ff000,count=1000)
             assert struct.unpack('<I',cpu.mem_read(0xd3410+3*64,4))[0]==480
+            for offset in range(7):
+                cpu.mem_write(0xd3420+3*64+4,struct.pack('<H',0x7f23));cpu.mem_write(0x180000,bytes(256));cpu.mem_write(0x100100,bytes((0x52,offset,2,0)))
+                for register,value in ((UC_MIPS_REG_A0,0x80100000),(UC_MIPS_REG_A1,0x80180000),(UC_MIPS_REG_A2,3),(UC_MIPS_REG_A3,0),(UC_MIPS_REG_RA,0x801ff000)):cpu.reg_write(register,value)
+                cpu.emu_start(0x8007d148,0x801ff000,count=1000)
+                assert bytes(cpu.mem_read(0x180000+offset,2))==bytes((0x23,0x7f))
+                state=world();state['battle_ai']['enemies']['3']['words']['2']=0x7f23
+                code=bytes((0x52,offset,2,0,253,255,255,255))
+                case(f'context_word_destination_{offset}',BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','contexts','0',str(offset)],0x23),(['battle_ai','contexts','0',str(offset+1)],0x7f)])
+            print('XENO_ENEMY_CONTEXT_WORD_SOURCE_PASS destinations=7 original_byte_writes=1')
             cpu.mem_write(0xd3420+3*64,struct.pack('<H',8))
             for selector,offset in ((1,0x60),(0,0x64)):
                 cpu.mem_write(0x100100,bytes((0x2f,0,selector,0)));cpu.reg_write(UC_MIPS_REG_A0,0x80100000);cpu.reg_write(UC_MIPS_REG_A1,3);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.reg_write(UC_MIPS_REG_SP,0x801fe000)
@@ -131,6 +143,12 @@ def main():
                     actual=cpu.mem_read(0xd3430 if opcode==0x59 else 0xd3420,1 if opcode==0x59 else 2);assert int.from_bytes(actual,'little')==expected,(opcode,body_filter,actual,expected)
                     code=bytes((opcode,0,body_filter,0,253,255,255,255))
                     case(f'visible_participants_{opcode}_{body_filter}',BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','enemies','3','bytes' if opcode==0x59 else 'words','0'],expected)])
+            for ability in (0,78,511):
+                cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay)
+                cpu.mem_write(0xc3eac,struct.pack('<I',0x80100000));cpu.mem_write(0xd2e60+2*8,struct.pack('<H',ability))
+                cpu.reg_write(UC_MIPS_REG_A0,3);cpu.reg_write(UC_MIPS_REG_A1,2);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.reg_write(UC_MIPS_REG_SP,0x801fe000)
+                cpu.emu_start(0x800791fc,0x801ff000,count=1000)
+                assert cpu.mem_read(0xc402f,1)==bytes([244]) and cpu.mem_read(0xc400b,1)==bytes([3]) and struct.unpack('<H',cpu.mem_read(0xc4022,2))[0]==ability and cpu.mem_read(0x1002da,1)==bytes([1])
             # Source context3 publishes animation -4 and the default-pose word.
             # Execute its real queue handler and finalizer without substitutes.
             for pose in (0,1,6,255):

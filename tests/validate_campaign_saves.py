@@ -17,6 +17,7 @@ def main():
     parser.add_argument('--assets-root',type=Path)
     parser.add_argument('--disc',type=Path,default=root/'disc1.bin')
     parser.add_argument('--field',type=int,choices=(5,15),default=15)
+    parser.add_argument('--gear-graphics',action='store_true')
     parser.add_argument('--legacy',action='store_true')
     parser.add_argument('--legacy-equipment',action='store_true')
     parser.add_argument('--field-assets',type=Path,action='append',default=[])
@@ -27,6 +28,7 @@ def main():
         field=folder/'field.json';field.write_text(json.dumps(program));title=folder/'title.json';title.write_text(json.dumps(compile_disc_title(disc)))
         godot=os.environ.get('GODOT_BIN',str(root/'addons/wol_engine/.dependencies/godot-api/editor/Godot_v4.7.2-stable_mono_linux.x86_64'))
         command=['gamescope','--backend','headless','-w','960','-h','672','-W','960','-H','672','--',godot,'--display-driver','x11','--audio-driver','Dummy','--rendering-method','gl_compatibility','--path',str(root),'res://tests/native_saves.tscn','--',f'--field={args.field}',f'--event=field.{args.field}.events={field}',f'--event=field.{args.field}.events.{progress}={field}','--event=title_events='+str(title)]
+        if args.gear_graphics:command.append('--gear-graphics')
         if args.assets_root:command.append('--installation='+str(args.assets_root.resolve()))
         if args.legacy_equipment:command.append('--legacy-no-equipment')
         elif args.legacy:command.append('--legacy')

@@ -11,6 +11,7 @@ public sealed class BattleControls
     public long TurnSeen,PreviewReset;
     public bool Ready=true,ItemsEnabled;
     public int CameraActor=-1,CameraTarget=-1;
+    public ushort CameraMask => (ushort)(CameraActor<0?TargetMask:(1<<CameraActor)|((uint)CameraTarget<11?1<<CameraTarget:0));
     public readonly BattleTargetMarker[] Markers=new BattleTargetMarker[BattleState.SlotCount];
     public byte[] MarkerColors=[];
     /// <summary>Original source-clocked target cursor, including the first visible tick and captured drawing height.</summary>

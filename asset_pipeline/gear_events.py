@@ -374,12 +374,20 @@ class GearEventCompiler:
             elif op==0x23:
                 length=4
                 if pc+length>len(self.code):raise ValueError('Truncated Gear part visibility instruction.')
-                if arg&~1:raise ValueError('Untranslated recursive Gear part visibility.')
-                bone=struct.unpack_from('<H',self.code,pc+2)[0]
-                links=self.rig.data1[2]
+                if arg&~0x81:raise ValueError('Unverified Gear part visibility flags.')
+                bone=struct.unpack_from('<H',self.code,pc+2)[0];links=self.rig.data1[2]
                 if bone*4>len(links):raise ValueError('Gear visibility references an absent bone.')
-                if bone and struct.unpack_from('<h',links,(bone-1)*4)[0]>=0:
-                    commands.append(dict(type='rig.part_visible',args=dict(actor=self.actor,part=f'Part{bone-1}',visible=bool(arg))))
+                pending_bones=[bone];visited_bones=set()
+                while pending_bones:
+                    selected=pending_bones.pop()
+                    if selected in visited_bones:raise ValueError('Cyclic Gear part hierarchy.')
+                    visited_bones.add(selected)
+                    if selected and struct.unpack_from('<h',links,(selected-1)*4)[0]>=0:
+                        commands.append(dict(type='rig.part_visible',args=dict(actor=self.actor,part=f'Part{selected-1}',visible=bool(arg&1))))
+                    if arg&0x80 and selected:
+                        for child in range(len(links)//4,0,-1):
+                            parent=struct.unpack_from('<h',links,(child-1)*4+2)[0]
+                            if parent>=0 and parent+1==selected:pending_bones.append(child)
             elif op in (0x58,0x51):
                 selected=self.target if arg==0xff else origin if arg==0xfe else self.actor if arg in (0xfd,0xf9) else str(arg)
                 if selected is None:raise ValueError('Unresolved Gear target binding.')
@@ -537,10 +545,14 @@ class GearEventCompiler:
             elif op==0x3c:
                 length=4
                 sound,ticks=struct.unpack_from('<2B',self.code,pc+2)
-                if arg!=1:raise ValueError('Untranslated Gear sound fade bank.')
-                model=getattr(self.rig,'base_sound_source',{'battle-weltall':0,'battle-enemy0':1,'battle-enemy2':2,'battle-enemy1':3}.get(self.rig.resource))
-                if model is None:raise ValueError('Unverified Gear sound fade owner.')
-                asset=f'gear.base.{getattr(self.rig,"base_sound_name",self.rig.resource)}.{sound}';audio_requests.add(('gear_base_sound',model*256+sound,'sound/'+asset))
+                if arg==0:asset,kind,sound_resource=f'resident.{sound}','sound',sound
+                elif arg==1:
+                    model=getattr(self.rig,'base_sound_source',{'battle-weltall':0,'battle-enemy0':1,'battle-enemy2':2,'battle-enemy1':3}.get(self.rig.resource))
+                    if model is None:raise ValueError('Unverified Gear sound fade owner.')
+                    asset,kind,sound_resource=f'gear.base.{getattr(self.rig,"base_sound_name",self.rig.resource)}.{sound}','gear_base_sound',model*256+sound
+                elif arg==2 and self.bank is not None:asset,kind,sound_resource=f'gear.aux.{self.bank}.{sound}','gear_sound',self.bank*256+sound
+                else:raise ValueError('Untranslated Gear sound fade bank.')
+                audio_requests.add((kind,sound_resource,'sound/'+asset))
                 commands.append(dict(type='sound.volume',args=dict(asset=asset,volume=0,ticks=ticks)))
             elif op==0x3d:
                 commands.append(dict(type='compiler.gear_flush_if',args=dict(actor=self.actor,action=arg)))

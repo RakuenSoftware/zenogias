@@ -548,8 +548,7 @@ exercise their targets, then wins using actual attack inputs. No damage, victory
 or playback completion is injected by the scene check.
 
 The remaining work includes the other Item audiovisual families, the complete
-combat HUD and main menu, and the campaign beyond the transport escape toward
-Aveh and Nisan.
+combat HUD and main menu, and cave exploration beyond the Fei/Bart landing toward Aveh and Nisan.
 The continuous mountain check reaches the burning-village entrance;
 `--burning-story` continues through its original battles, aftermath and exile.
 The earned forest campaign then supplies the entrance/camp and morning/exit
@@ -565,7 +564,9 @@ passes into Bart’s attack (56 → 63 → 63 → 287). The first attack pass re
 to the captive cabin, the alarm reaches the surfacing cruiser (280), and the
 pirate scene (278) temporarily places mounted Bart beside on-foot Citan. The
 second bridge pass leads to the cell escape (60), deck (58) and hold (57),
-then their original exit into field 59. These are separate chronological visits
+then their original exit into field 59. The sinking cruiser leads through departure (61),
+the player-controlled Gear duel (62), the fall (72) and the landing conversation (281),
+ending at the Gear exploration entrance (64). These are separate chronological visits
 to reused resources. The qualifier retains the same campaign and canonical
 roster records and never sets story variables to bypass a scene.
 
@@ -573,10 +574,17 @@ Run `res://tests/validate_transport.tscn` on an isolated display with
 `--assets-root=.cache/transport-production --world=<earned-world>` and optional
 `--world-out=<next-world>` / `--capture=<image>`. Use no stage flag for the first
 flyover, then `--dream`, `--cain`, `--observer`, `--attack`, `--surface`,
-`--desert`, `--second-attack`, `--cell`, `--deck` and `--hold` in that order.
+`--desert`, `--second-attack`, `--cell`, `--deck`, `--hold`, `--escape`,
+`--launch`, `--duel`, `--cave-fall` and `--cave-landing` in that order.
 Each stage consumes the previous stage’s earned output. Deck and hold checks
 walk through shared walkmesh edges, jump between the original deck layers,
 interact and fight using normal player command input, including healing items.
+The escape check avoids the source’s slipping surfaces. The duel requires an actual
+victory before progress45 and captures both Gears with the ordinary command camera.
+The fall/landing require the same Fei and Bart roster records and the packed Gear
+field drawing mode; saves retain that drawing mode. Field62 uses its progress43
+profile, excluding only bone parents of models provably hidden and disabled before
+the first draw. The later progress96 profile retains those parents.
 The dream stage approaches Citan, talks and confirms the original rest option through normal
 field controls. `--skip-movies` is for repeat debugging after movie playback has
 been verified; full qualification leaves it off. `--trace` prints active source
@@ -589,9 +597,16 @@ field sound retention and talk/contact priorities is:
 .venv/bin/python tests/validate_transport_source.py /path/to/owned/disc1.bin
 ```
 
+For converter iteration, `tests/validate_route_install.py` accepts
+`--audio-cache-manifest=<prior conversion assets.json>`. It verifies the original
+executable identity and every reused Ogg hash, then rebuilds fields, battles and
+rules. This mode reports `XENO_ROUTE_INSTALL_PASS` and the reused stream count;
+an uncached run reports `XENO_FRESH_ROUTE_INSTALL_PASS`.
+
 `tests/validate_transport_attack_source.py` checks camera turns, dialog byte
 rectangles, sprite clipping registers, party locks, texture UV shifts and source
-sprite upload allocation against the owned executable. The shared renderer
+sprite upload allocation and party availability against the owned executable. It also
+checks that dormant model parents are removed at progress43 and retained at progress96. The shared renderer
 retains sprite loop prefixes, horizontal cuts and prepared per-instance UV
 translation. Unsupported combined clipping colors and UV seams remain explicit
 conversion or presentation errors.

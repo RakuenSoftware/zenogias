@@ -76,7 +76,7 @@ public partial class TitleLoop
             using var payload=new MemoryStream();
             using (var writer=new Utf8JsonWriter(payload))
             {
-                writer.WriteStartObject(); writer.WriteNumber("schema",2); writer.WriteString("game","xeno"); writer.WriteNumber("field",FieldId); writer.WriteNumber("entry",FieldEntry);
+                writer.WriteStartObject(); writer.WriteNumber("schema",2); writer.WriteString("game","xeno"); writer.WriteNumber("field",FieldId); writer.WriteNumber("entry",FieldEntry); writer.WriteBoolean("gear_graphics",FieldView!.ScriptState!.GearGraphics);
                 writer.WritePropertyName("world"); Campaign.WriteSave(writer);
                 writer.WriteStartObject("checkpoint"); writer.WriteStartArray("position"); var point=actor.Position;
                 writer.WriteNumberValue(point.X); writer.WriteNumberValue(point.Y); writer.WriteNumberValue(point.Z); writer.WriteEndArray();
@@ -105,13 +105,14 @@ public partial class TitleLoop
             if (info.Length>1024*1024) return "Save file is too large.";
             using var envelope=JsonDocument.Parse(System.IO.File.ReadAllBytes(path)); var root=envelope.RootElement;
             string? encoding=root.GetProperty("encoding").GetString();
-            XenoWorld restored; FieldCheckpointState checkpoint; int field,entry;
+            XenoWorld restored; FieldCheckpointState checkpoint; int field,entry;bool gearGraphics=false;
             if (encoding=="xeno-json-v2")
             {
                 var payload=root.GetProperty("payload"); var encoded=Encoding.UTF8.GetBytes(payload.GetRawText());
                 if (!string.Equals(Convert.ToHexStringLower(SHA256.HashData(encoded)),root.GetProperty("sha256").GetString(),StringComparison.Ordinal)) return "Save checksum does not match.";
                 if (payload.GetProperty("schema").GetInt32()!=2 || payload.GetProperty("game").GetString()!="xeno") return "Unsupported save format.";
                 field=payload.GetProperty("field").GetInt32(); entry=payload.GetProperty("entry").GetInt32();
+                gearGraphics=payload.TryGetProperty("gear_graphics",out var mode) && mode.GetBoolean();
                 restored=XenoWorld.ReadSave(payload.GetProperty("world")); checkpoint=FieldCheckpointState.ReadSave(payload.GetProperty("checkpoint"));
             }
             else if (encoding=="godot-variant-v1")
@@ -124,6 +125,7 @@ public partial class TitleLoop
                 using var legacy=JsonDocument.Parse(Json.Stringify(decoded)); var payload=legacy.RootElement;
                 if (payload.GetProperty("schema").GetInt32()!=1 || payload.GetProperty("game").GetString()!="xeno") return "Unsupported legacy save format.";
                 field=payload.GetProperty("field").GetInt32(); entry=payload.GetProperty("entry").GetInt32();
+                gearGraphics=payload.TryGetProperty("gear_graphics",out var mode) && mode.GetBoolean();
                 int story=(int)payload.GetProperty("world").GetProperty("vars").GetProperty("0").GetDouble();
                 string legacyCatalog=$"field.{field}.events"; if (field==1024 && story>=24) legacyCatalog+=".1"; if (_assets.ResolvedAssets.ContainsKey(legacyCatalog+"."+story)) legacyCatalog+="."+story;
                 if (!_assets.ResolvedAssets.TryGetValue(legacyCatalog,out var programPath)) return "The legacy saved field is not installed.";
@@ -151,7 +153,7 @@ public partial class TitleLoop
             if (!surface.Ok || surface.Position.DistanceTo(new(checkpoint.Position.X,checkpoint.Position.Y,checkpoint.Position.Z))>.01f) return "Save location has no walkable surface.";
             // Only validated storage replaces the current campaign. Restored records become the actual roster owners.
             CloseSaveSlots(); Campaign=restored; Campaign.Variables.Write(70,2); _loadedCheckpoint=checkpoint;
-            ChangeField(field,entry); return "";
+            ChangeField(field|(gearGraphics?0x4000:0),entry); return "";
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidOperationException or KeyNotFoundException or OverflowException or FormatException)
         { return "Could not read save: "+error.Message; }

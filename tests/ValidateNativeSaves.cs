@@ -40,7 +40,8 @@ public partial class ValidateNativeSaves : Node
             int selectedField=5;foreach(string argument in OS.GetCmdlineUserArgs()) if(argument.StartsWith("--field=")) selectedField=int.Parse(argument[8..]);
             if(selectedField is not (5 or 15)) throw new ArgumentException("Only the original Lahan or Mountain Path save point is qualified here.");
             string saveActor=selectedField==5?"15":"60";
-            loop.ChangeField(selectedField);
+            bool gearGraphics=Array.Exists(OS.GetCmdlineUserArgs(),static argument=>argument=="--gear-graphics");
+            loop.ChangeField(selectedField|(gearGraphics?0x4000:0));
             FieldView? originalView=null;
             for (int tick=0;tick<3000;tick++)
             {
@@ -174,12 +175,13 @@ public partial class ValidateNativeSaves : Node
                         GetNode<SceneManager>("/root/SceneManager").RestorePresentationPoses(); var restored=loop.Campaign!; var restoredFei=restored.Roster.Get(0);
                         if (ReferenceEquals(restored,campaign) || restoredFei.Hp!=7 || restoredFei.Ep!=3 || restored.Gold!=12345 || restored.Inventory.Quantity(61)!=expectedItem || restored.Variables.Read(1022,false)!=0xfedc) throw new InvalidOperationException("A successful save load lost persistent campaign data.");
                         if (!ReferenceEquals(restoredFei,restored.Roster.Active[0]) || view.Field.Actors["1"].Position.DistanceTo(point)>.01f || Math.Abs(view.Field.ActorHeadings["1"]-heading)>.001 || Math.Abs(Mathf.Wrap(view.Field.OrbitHeading-camera,-Mathf.Pi,Mathf.Pi))>.001) throw new InvalidOperationException("The native checkpoint lost its canonical character, position or fractional angles.");
+                        if(loop.FieldGearGraphics!=gearGraphics || view.ScriptState.GearGraphics!=gearGraphics)throw new InvalidOperationException("Save/Continue lost the native field drawing mode.");
                         view.RequestScriptInteraction(saveActor);
                         for (int wait=0;wait<180 && !GetTree().Paused;wait++) loop._PhysicsProcess(1d/30);
                         if (view.ScriptState!.Menu.Receipt is not { } pendingMenu) throw new InvalidOperationException("The restored save point could not reopen.");
                         view.ScriptEvents!.Cancel(pendingMenu.Slot);
                         if (GetTree().Paused || loop.Paused || view.ScriptState.MenuOpen || view.ScriptState.Menu.Receipt.HasValue || view.ScriptState.Menu.Finish(view.ScriptEvents,pendingMenu)) throw new InvalidOperationException("Cancelling the actual source save invocation retained the UI, input gate or a stale receipt.");
-                        GD.Print("XENO_NATIVE_SAVEPOINT_PASS field=",selectedField," source_cube=",saveActor," legacy_input=",legacyFormat?1:0," legacy_equipment_fallback=",oldEquipment?1:0," actual_slot_button=1 title_continue_button=1 actual_load_button=1 checksum=1 invalid_preserves_live_campaign=1 reload=1 resources=1 inventory=1 full_global_words=1 position=1 fractional_heading=1 camera=1 cancellation_retires_ui=1 no_state_snapshot=1");
+                        GD.Print("XENO_NATIVE_SAVEPOINT_PASS field=",selectedField," source_cube=",saveActor," legacy_input=",legacyFormat?1:0," legacy_equipment_fallback=",oldEquipment?1:0," actual_slot_button=1 title_continue_button=1 actual_load_button=1 checksum=1 invalid_preserves_live_campaign=1 reload=1 resources=1 inventory=1 full_global_words=1 position=1 fractional_heading=1 camera=1 drawing_mode=1 cancellation_retires_ui=1 no_state_snapshot=1");
                         loop.Paused=true; view.RetireTypedEvents(); GetNode<SceneManager>("/root/SceneManager")._Notification((int)NotificationWMCloseRequest); return;
                     }
                 }

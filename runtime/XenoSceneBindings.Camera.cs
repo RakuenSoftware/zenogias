@@ -12,6 +12,27 @@ public sealed partial class XenoSceneBindings
     private void RegisterCameraState(JsonElement program)
     {
         var scene = _scene; var orbit=Field.CameraOrbit;
+        ReadOnlyInteger("presentation/camera/live/projection",_=>checked((int)Math.Round(112*scene.Camera.GetCameraProjection().Y.Y)));
+        ReadOnlyInteger("presentation/camera/live/distance",_=>
+        {
+            var delta=scene.CameraTarget-scene.CameraEye;long x=(long)Math.Floor(delta.X*64),y=(long)Math.Floor(-delta.Y*64),z=(long)Math.Floor(delta.Z*64);
+            return (long)Math.Sqrt(x*x+y*y+z*z);
+        });
+        ReadOnlyInteger("presentation/camera/live/ratio",_=>
+        {
+            var delta=scene.CameraTarget-scene.CameraEye;long x=(long)Math.Floor(delta.X*64),y=(long)Math.Floor(-delta.Y*64),z=(long)Math.Floor(delta.Z*64),distance=(long)Math.Sqrt(x*x+y*y+z*z);
+            if(distance==0)throw new InvalidOperationException("A radial camera needs a nonzero view distance.");
+            long projection=(long)Math.Round(112*scene.Camera.GetCameraProjection().Y.Y);return unchecked((short)((projection<<12)/distance));
+        });
+        for(int index=0;index<3;index++)
+        {
+            int axis=index;string address="presentation/camera/live/rotation/"+"xyz"[axis];
+            Number(address,_=>
+            {
+                var delta=scene.CameraTarget-scene.CameraEye;double x=Math.Floor(delta.X*64),y=Math.Floor(-delta.Y*64),z=Math.Floor(delta.Z*64);
+                return axis==0?-Math.Atan2(y,Math.Sqrt(x*x+z*z)):axis==1?-Math.Atan2(z,x):0;
+            },(_,_)=>throw new InvalidOperationException("The live camera orientation is read-only."));ReadDependency(address,"_event_clock");
+        }
         Number("presentation/orbit/heading",_=>orbit.Heading,(_,value)=>orbit.Heading=value);
         Number("presentation/orbit/pitch",_=>orbit.Pitch,(_,value)=>orbit.Pitch=value);
         Number("presentation/orbit/distance",_=>orbit.Distance,(_,value)=>orbit.Distance=value);

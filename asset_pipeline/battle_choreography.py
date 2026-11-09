@@ -21,14 +21,16 @@ class BattleChoreographyCompiler:
         flags,relative = struct.unpack_from('<2H',self.animation,offset)
         return ((flags>>8)&7)+(8 if flags&0x4000 else 0),offset+2+relative
 
-    def controller(self,header):
+    def controller(self,header,*,linked_effects=False):
         mode,pc = self.header(header)
         if mode not in (4,10,11):raise ValueError('Untranslated choreography controller type.')
         component = 'eye' if mode==10 else 'target'
-        commands,goal,speed,moving,timeout,branch,radius = [],None,0,False,0,None,0
+        commands,goal,speed,moving,timeout,branch,radius = [],None,0,False,0,None,0;loops=[]
         for instruction in range(512):
             if not 0<=pc<len(self.animation):raise ValueError('Choreography controller exceeds its resource.')
             op = self.animation[pc]
+            if linked_effects and op==0x98:
+                commands.append(dict(type='compiler.camera_instruction',args=dict(pc=pc)));pc+=1;continue
             if op in (0x8e,0x98):
                 if moving:raise ValueError('An unfinished camera controller has no stop condition.')
                 if op==0x98 and self.animation[pc+1]!=0x8e:raise ValueError('Untranslated camera parent barrier continuation.')
@@ -39,6 +41,20 @@ class BattleChoreographyCompiler:
                 if moving:timeout+=ticks
                 else:commands.append(dict(type='wait',args=dict(ticks=ticks),**{'await':True}))
                 pc+=2 if op==0xa7 else 1
+            elif linked_effects and op==0xb4:
+                loops.append([pc+2,self.animation[pc+1]+1]);pc+=2
+            elif linked_effects and op==0xe4:
+                target=pc+struct.unpack_from('<h',self.animation,pc+1)[0]
+                if not loops or loops[-1][0]!=target:raise ValueError('Unbalanced camera controller loop.')
+                loops[-1][1]-=1
+                if loops[-1][1]:pc=target
+                else:loops.pop();pc+=3
+            elif linked_effects and op in (0x99,0x9a,0x9b,0x9c,0xce,0xe7):
+                commands.append(dict(type='compiler.camera_instruction',args=dict(pc=pc)))
+                pc+=3 if op in (0xce,0xe7) else 1
+            elif linked_effects and op in (0xe0,0xbc,0xca):
+                commands.append(dict(type='compiler.camera_instruction',args=dict(pc=pc)))
+                pc+=3 if op in (0xe0,0xca) else 2
             elif op==0xf9 and self.animation[pc+1] in (0x2d,0x2e):
                 offset = pc+2+struct.unpack_from('<h',self.animation,pc+2)[0]
                 point = struct.unpack_from('<3h',self.animation,offset)

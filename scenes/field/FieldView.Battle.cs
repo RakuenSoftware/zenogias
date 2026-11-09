@@ -247,6 +247,11 @@ public partial class FieldView
                         starter=-1;
                     }
                     break;
+                case BattleActionKind.PrepareAbility:
+                    // Native context13 only loads the immutable FX resource for
+                    // a Gear. Its OP73 starts playback later in the action.
+                    if(!actor.Mounted)throw new InvalidOperationException("On-foot ability preparation needs its original casting animation.");
+                    break;
                 case BattleActionKind.Delay:if (Field.ActorPresentationTick<_battleDeadline) return;break;
                 case BattleActionKind.DefaultAnimation:
                     if((action.Argument&~255)!=0)throw new InvalidOperationException("Unconverted default-animation flags.");
@@ -285,6 +290,10 @@ public partial class FieldView
         else
         {
         Field.HideScreenQuads("battle.items");
+        if(encounter.PlayerCanAct && Field.CameraFit?.SelectionMask!=state.Controls.CameraMask)
+        {
+            if(_battleCameraCommand is not { } camera || camera.Execute(encounter.World,default)!=Error.Ok)throw new InvalidOperationException("Cannot frame the player's current command targets.");
+        }
         if (encounter.PlayerCanAct && state.Selection.Stage==BattleSelectionStage.Idle)
         {
             if (_battleInterface!.DrawMenu("battle.menu",state.Controls.Menu,encounter.CommandMapping,state[state.Cycle.Slot].Character.CommandsEnabled)!=Error.Ok) throw new InvalidOperationException("Cannot draw the original command ring.");

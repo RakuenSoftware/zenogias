@@ -19,7 +19,8 @@ public sealed partial class XenoSceneBindings
                 "camera.scale" => property.Name is "value" or "ticks", "camera.projection" => property.Name is "value" or "ticks", "camera.orbit" => property.Name is "sector" or "ticks",
                 "camera.orbit_by" => property.Name is "radians" or "ticks", "camera.pitch" => property.Name is "degrees" or "ticks",
                 "camera.interpolate" => property.Name is "component" or "ticks" or "snap_start",
-                "camera.snap" => property.Name is "component" or "destination",
+                "camera.radial" => false,
+                "camera.snap" => property.Name is "component" or "destination" or "destination_actor",
                 "camera.motion" => property.Name is "component" or "destination" or "speed" or "max_ticks" or "stop_distance", _ => false
             };
             if (!accepted) throw new ArgumentException("Unbound " + type + " argument: " + property.Name);
@@ -30,6 +31,7 @@ public sealed partial class XenoSceneBindings
             {
                 "camera.scale" => property.Name is "value" or "ticks", "camera.projection" => property.Name is "value" or "ticks", "camera.orbit" => property.Name is "sector" or "ticks",
                 "camera.orbit_by" => property.Name is "radians" or "ticks", "camera.pitch" => property.Name is "degrees" or "ticks",
+                "camera.radial" => property.Name is "rotation" or "distance",
                 "camera.interpolate" => property.Name == "ticks", "camera.snap" => property.Name == "destination",
                 "camera.motion" => property.Name is "destination" or "speed" or "max_ticks" or "stop_distance", _ => false
             };
@@ -38,7 +40,21 @@ public sealed partial class XenoSceneBindings
         bool awaited = command.TryGetProperty("await", out var wait) && wait.GetBoolean();
         CameraCompletion? completed = awaited ? (in PresentationReceipt receipt, bool _) => field.Events?.Complete(receipt) : null;
         XenoPresentationAction apply;
-        if (type is "camera.snap" or "camera.motion" or "camera.interpolate")
+        if(type=="camera.radial")
+        {
+            if(!bound || !operands.TryGetProperty("rotation",out var rotation) || !operands.TryGetProperty("distance",out var distance))throw new ArgumentException("A radial camera needs prepared orientation and distance.");
+            var pitch=NumberPath(rotation,component:"x");var yaw=NumberPath(rotation,component:"y");var roll=NumberPath(rotation,component:"z");var radius=NumberPath(distance);
+            apply=(XenoWorld world,in PresentationReceipt _) =>
+            {
+                double x=pitch(world),y=yaw(world),z=roll(world),r=radius(world);
+                if(!double.IsFinite(x) || !double.IsFinite(y) || z!=0 || !double.IsFinite(r) || r<=0 || r>32767)return Error.InvalidParameter;
+                int sx=(int)Math.Round(Math.Sin(x)*4096),cx=(int)Math.Round(Math.Cos(x)*4096),sy=(int)Math.Round(Math.Sin(y)*4096),cy=(int)Math.Round(Math.Cos(y)*4096),units=(int)r;
+                var at=scene.CameraTarget;
+                var point=new Vector3(((int)Math.Floor(at.X*64)-((cy*units)>>12))/64f,((int)Math.Ceiling(at.Y*64)+(((sx*sy)>>12)*units>>12))/64f,((int)Math.Floor(at.Z*64)-(((-cx*sy)>>12)*units>>12))/64f);
+                return scene.SnapCamera(CameraPart.Eye,point);
+            };
+        }
+        else if (type is "camera.snap" or "camera.motion" or "camera.interpolate")
         {
             CameraPart component = args.GetProperty("component").GetString() switch { "eye" => CameraPart.Eye, "target" => CameraPart.Target, _ => throw new ArgumentException("Invalid camera position component.") };
             if (type == "camera.interpolate")
@@ -53,6 +69,12 @@ public sealed partial class XenoSceneBindings
                 Func<XenoWorld, double>? x = null, y = null, z = null;
                 if (args.TryGetProperty("destination", out var point)) { x = NumberLiteral(point.GetProperty("x")); y = NumberLiteral(point.GetProperty("y")); z = NumberLiteral(point.GetProperty("z")); }
                 if (bound && operands.TryGetProperty("destination", out var path)) { x = NumberPath(path, component: "x"); y = NumberPath(path, component: "y"); z = NumberPath(path, component: "z"); }
+                if(type=="camera.snap" && args.TryGetProperty("destination_actor",out var sourceActor))
+                {
+                    if(x!=null || y!=null || z!=null)throw new ArgumentException("A camera snap needs one destination owner.");
+                    if(!scene.Actors.TryGetValue(sourceActor.GetString()!,out var actor))throw new ArgumentException("A camera snap needs an installed drawing actor.");
+                    x=_=>actor.Position.X;y=_=>actor.Position.Y;z=_=>actor.Position.Z;
+                }
                 if (x == null || y == null || z == null) throw new ArgumentException("A camera move needs bound coordinates.");
                 if (type == "camera.snap") apply = (XenoWorld world, in PresentationReceipt _) => scene.SnapCamera(component, new((float)x(world), (float)y(world), (float)z(world)));
                 else
