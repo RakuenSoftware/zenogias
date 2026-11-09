@@ -190,14 +190,19 @@ public partial class FieldView
             if(entity.QueryValue!=1)sprite.LastMarker="";
             return Error.Ok;
         });
-        var banks=new System.Collections.Generic.Dictionary<int,CharacterAsset>();foreach(var gear in Definition.GearAssets)banks.Add(gear.Key,LoadCharacterBank(actor,gear.Value,""));gears.EnsureCapacity(11);
+        var banks=new System.Collections.Generic.Dictionary<int,CharacterAsset>();foreach(var gear in Definition.GearAssets)banks.Add(gear.Key,LoadCharacterBank(actor,gear.Value,""));
+        var footBanks=new CharacterAsset[11];for(int character=0;character<footBanks.Length;character++)footBanks[character]=LoadCharacterBank(actor,Definition.CharacterAssets[character],"");
+        gears.EnsureCapacity(11);
         return new((XenoWorld world,in PresentationReceipt _) =>
         {
             GearSlotActors[slot]=actor;int selected=slot;
             var entity=(ScriptEntityState)field.ActorPhysics[actor];
             if(selected>=world.Roster.Active.Count || world.Roster.Active[selected].Gear.Id is <0 or 255){entity.Enabled=false;field.Actors[actor].Visible=false;return Error.Ok;}
             var character=world.Roster.Active[selected];if(!banks.TryGetValue(character.Gear.Id,out var bank))return Error.DoesNotExist;
-            var result=field.SetCharacter(actor,bank);if(result!=Error.Ok)return result;
+            // Native OP16 exchanges the loaded Gear with this standby body
+            // when the pilot enters mounted. Keep the complementary drawing
+            // here so later FE20/boarding exchanges preserve both forms.
+            var result=field.SetCharacter(actor,character.Mounted?footBanks[character.Id]:bank);if(result!=Error.Ok)return result;
             gears[character.Id]=actor;entity.Character=character;entity.Flags0=(entity.Flags0&~0x300u)|0x20400u;entity.Flags4|=0xc00u;
             int packed=world.Variables.Read(0x2a+selected*6,false),layer=(packed>>14)&3;bool same=(packed&0x3fff)==(_loop.FieldId&0xfff);
             if(!same || layer>=field.WalkmeshLayers.Length)layer=0;

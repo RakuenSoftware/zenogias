@@ -632,6 +632,24 @@ isolated display; `--capture` retains the barrier cutscene locally.
 Field backgrounds use their own shared-engine environment; original depth fog
 affects geometry without filling an empty cave background with the fog color.
 
+Continue from the earned progress52 shelter exit with
+`validate_transport.tscn --cave-generator`, then pass its output to
+`--cave-power`. The checks walk66→69, take the original gondola to the main
+power console, select “Turn on main power”, return across the gondola and
+walk69→66. Both pilots dismount and board their own Gears through the original
+scripts. The check requires the power acknowledgement, saved bit192.6, both
+mounted pilots on return and the on-foot drawing while Fei uses the console.
+The original event disables encounters during the on-foot trip and restores
+them after boarding. Run `--cave-power --capture=...` on an isolated display
+to inspect the powered console. The remaining cave and Calamity are unfinished.
+
+`python tests/validate_field_gears.py disc1.bin --installation=... --field-assets=...`
+checks boarding and dismounting with installed art, beginning both on foot and
+already mounted. It requires distinct pilot/Gear drawings through repeated
+exchanges and retains the same canonical records and resources. Its native
+oracle executes the original dismount handler, including body exchange, flags
+and saved parked coordinates.
+
 `python tests/validate_gear_equipment.py disc1.bin` executes all five original
 Gear recalculation routines against the typed implementation, including accessory
 and multi-weapon effects, active/inactive roster ownership and save round trips.

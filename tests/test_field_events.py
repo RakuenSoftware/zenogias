@@ -12,6 +12,34 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_visibility_resolves_party_addresses_and_self(self):
+        for opcode,visible in ((0x24,True),(0x25,False)):
+            for operand,slot in ((0xff,'0'),(0xfe,'1'),(0xfd,'2')):
+                flow=FieldEventCompiler(bundle(bytes((opcode,operand,0))),field=69).compile()['flow']
+                edges=flow['nodes']['pc.0000']['transitions']
+                self.assertEqual(edges[0]['when'],dict(path=['party_actors',slot],value=0))
+                self.assertEqual(edges[0]['commands'],[dict(type='actor.visible',args=dict(actor='0',visible=visible),**{'await':False})])
+                self.assertEqual(edges[-1],dict(automatic=True,to='pc.0002'))
+            flow=FieldEventCompiler(bundle(bytes((opcode,0xfb,0))),field=69).compile()['flow']
+            self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args'],dict(actor='0',visible=visible))
+
+    def test_scripted_party_follow_mode_uses_shared_commands(self):
+        for opcode,immediate in ((0x43,True),(0x44,False)):
+            flow=FieldEventCompiler(bundle(bytes((0xfe,opcode,0))),field=69).compile()['flow']
+            self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'],[dict(type='party.follow_mode',args=dict(immediate=immediate),**{'await':False})])
+
+    def test_party_script_recipients_resolve_live_field_addresses(self):
+        for opcode,joined in ((7,None),(8,'running'),(9,'completed')):
+            for operand,slot in ((0xfe,'1'),(0xfd,'2')):
+                source=bytearray(bundle(bytes((opcode,operand,0x63,0))));struct.pack_into('<H',source,0x84+3*2,3)
+                flow=FieldEventCompiler(bytes(source),field=69).compile()['flow']
+                dispatch=flow['nodes']['pc.0000']['transitions']
+                self.assertEqual(dispatch[0]['when'],dict(path=['party_actors',slot],value=0))
+                request=flow['nodes'][dispatch[0]['to']]['transitions'][0]
+                self.assertIn(dict(op='add',path=['requests','0.3','requested'],value=1),request['effects'])
+                if joined:self.assertEqual(flow['nodes'][request['to']]['transitions'][0]['when']['path'],['requests','0.3',joined])
+                self.assertEqual(dispatch[-1]['to'],'pc.0003')
+
     def test_gear_merchant_awaits_the_source_menu_before_continuing(self):
         flow=FieldEventCompiler(bundle(bytes.fromhex('fe5a0280fe8700')),field=71).compile()['flow']
         edge=flow['nodes']['pc.0000']['transitions'][0]

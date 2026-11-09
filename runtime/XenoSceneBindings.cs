@@ -25,6 +25,13 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
     public XenoSceneBindings(JsonElement program, FieldScene scene, AudioDirector audio, Func<string, string, AudioStream?> loadAudio, Func<int, bool, Texture2D?>? loadPortrait = null, Func<JsonElement, XenoPresentation>? bindCharacter = null, Func<JsonElement, XenoPresentation>? bindRig = null,FieldCheckpointState? checkpoint=null,IReadOnlyDictionary<int,string>? partyActors=null,XenoWorld? campaign=null) : base(program,checkpoint:checkpoint)
     {
         _partyActors=partyActors;
+        for(int slot=0;slot<3;slot++)
+        {
+            int selected=slot;string address="party_actors/"+slot;
+            ReadOnlyInteger(address,world=>selected<world.Roster.Active.Count && partyActors!=null && partyActors.TryGetValue(world.Roster.Active[selected].Id,out string? actor)?int.Parse(actor,CultureInfo.InvariantCulture):255);
+            ReadDependency(address,"party");ReadDependency(address,"_event_clock");
+        }
+
         _scene = scene; _audio = audio; _loadAudio = loadAudio; _loadPortrait = loadPortrait; _bindCharacter = bindCharacter; _bindRig = bindRig;
         ReadOnlyText("player/id",_=>scene.PlayerId);
         Number("player/position/x",_=>scene.Actors.TryGetValue(scene.PlayerId,out var player)?player.Position.X:0,(_,value)=>{if(scene.Actors.TryGetValue(scene.PlayerId,out var player)){var point=player.Position;point.X=(float)value;player.Position=point;}});
@@ -383,6 +390,12 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         if (type is "sprite.style" or "model.style") return BindSpriteStyle(command);
         if (type is "screen.distortion" or "screen.distortion_stop" or "screen.distortion_wait") return BindScreenDistortion(command);
         if (type.StartsWith("background.",StringComparison.Ordinal) || type=="compass.visible") return BindBackground(command);
+        if(type=="party.follow_mode")
+        {
+            foreach(var property in args.EnumerateObject())if(property.Name!="immediate")throw new ArgumentException("Unknown party follow argument: "+property.Name);
+            bool immediate=args.GetProperty("immediate").GetBoolean();var scene=_scene;
+            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{scene.SetPartyFollowMode(immediate);return Error.Ok;});return _=>prepared;
+        }
         if (type is "screen.fade" or "screen.background" or "screen.color_effect" or "screen.prompt" or "screen.overlay") return BindScreen(command);
         if (type == "actor.rig" || type == "rig.animation" && !args.TryGetProperty("clips",out _))
         {

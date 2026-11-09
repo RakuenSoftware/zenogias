@@ -65,10 +65,13 @@ def main():
         for offset,value in ((0x2a+slot*6,278),(0x2c+slot*6,x),(0x2e+slot*6,100)):
             program['world']['vars'][str(offset)]=value;program['source']['variable_signed'][str(offset)]=offset!=0x2a+slot*6
     with tempfile.TemporaryDirectory(prefix='xeno-field-gears-') as temporary:
-        fixture=Path(temporary)/'fixture.json';fixture.write_text(json.dumps(program))
-        result=subprocess.run([str(root/'addons/wol_engine/.dependencies/godot-api/editor/Godot_v4.7.2-stable_mono_linux.x86_64'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_gears.tscn','--','--assets-root='+str(args.installation),'--assets='+str(args.field_assets),'--fixture='+str(fixture)],capture_output=True,text=True,timeout=90)
-        assert result.returncode==0 and 'XENO_FIELD_GEARS_PASS' in result.stdout,result.stdout+result.stderr
-        print(result.stdout.strip())
+        for mounted in (False,True):
+            program['world']['mounted']['0']=mounted
+            fixture=Path(temporary)/'fixture.json';fixture.write_text(json.dumps(program))
+            result=subprocess.run([str(root/'addons/wol_engine/.dependencies/godot-api/editor/Godot_v4.7.2-stable_mono_linux.x86_64'),'--headless','--audio-driver','Dummy','--path',str(root),'res://tests/validate_field_gears.tscn','--','--assets-root='+str(args.installation),'--assets='+str(args.field_assets),'--fixture='+str(fixture),*(['--initially-mounted'] if mounted else [])],capture_output=True,text=True,timeout=90)
+            assert result.returncode==0 and 'XENO_FIELD_GEARS_PASS' in result.stdout,result.stdout+result.stderr
+            print('INITIAL_MOUNTED',int(mounted),result.stdout.strip(),flush=True)
+
 
 
 if __name__=='__main__':main()

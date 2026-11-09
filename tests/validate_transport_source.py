@@ -80,8 +80,29 @@ def main():
             cpu.emu_start(0x80083ff0,0x80084014,count=20)
             flags=struct.unpack('<I',cpu.mem_read(0x120090,4))[0]
             assert (flags>>18)&15==priority
-            expected=next(effect['value'] for effect in program['actions'][f'field.interact.4.{slot}']['effects'] if effect.get('path')==['requests',f'4.{slot}','priority'])
+            action=program['actions'].get(f'field.interact.4.{slot}')
+            if action is None:
+                field=disc.field(56);script=unpack(field[struct.unpack_from('<I',field,0x144)[0]:]);actors=struct.unpack_from('<I',script,0x80)[0]
+                entry=struct.unpack_from('<H',script,0x84+4*64+slot*2)[0]
+                assert entry==0 or script[0x84+actors*64+entry]==0
+                expected=slot+1
+            else:expected=next(effect['value'] for effect in action['effects'] if effect.get('path')==['requests',f'4.{slot}','priority'])
             assert expected==priority and priority>1
+        # Source actor aliases use the live field-party address table, not
+        # character IDs. The FE43/44 handlers control and reset that party trail.
+        for address,value in ((0xb0078,0x80120000),(0xadc00,0x80130000),(0xafb10,0x80110000),(0x110004,0x80140000),(0x11004c,0x80120000),(0xb226c,0),(0xafd1c,7)):
+            cpu.mem_write(address,struct.pack('<I',value))
+        cpu.mem_write(0x5a444,struct.pack('<3I',4,5,255))
+        for selector,expected in ((0,0),(0xfb,7),(0xfd,255),(0xfe,5),(0xff,4)):
+            cpu.mem_write(0x130000,bytes((7,selector,0)));cpu.mem_write(0x1200cc,bytes(2))
+            cpu.reg_write(UC_MIPS_REG_A0,1);cpu.reg_write(UC_MIPS_REG_SP,0x801ff000);cpu.reg_write(UC_MIPS_REG_RA,0x801fff00)
+            cpu.emu_start(0x8009cdb4,0x801fff00,count=1000)
+            assert cpu.reg_read(UC_MIPS_REG_PC)==0x801fff00 and cpu.reg_read(UC_MIPS_REG_V0)==expected
+        for entry,expected in ((0x8009b15c,1),(0x8009b184,0)):
+            cpu.mem_write(0x1200cc,struct.pack('<H',1));cpu.reg_write(UC_MIPS_REG_SP,0x801ff000);cpu.reg_write(UC_MIPS_REG_RA,0x801fff00)
+            cpu.emu_start(entry,0x801fff00,count=10000)
+            assert cpu.reg_read(UC_MIPS_REG_PC)==0x801fff00 and cpu.mem_read(0xb21cf,1)[0]==expected and struct.unpack('<H',cpu.mem_read(0x1200cc,2))[0]==2
+        print('XENO_FIELD_PARTY_SOURCE_PASS actor_selectors=5 immediate_follow=1 reset_follow=1 original_handlers=1')
         print(f'XENO_TRANSPORT_SOURCE_PASS observer_quads=109 model_drift_cases={drift_cases} sound_retirement_masks=16 dynamic_sound_cases=2 interaction_priority_cases=4 original_us_handlers=1')
 
 

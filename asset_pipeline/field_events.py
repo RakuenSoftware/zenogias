@@ -57,7 +57,7 @@ class FieldEventCompiler:
         if len(script) < 0x84:
             raise ValueError('Truncated field script header.')
         self.actors = struct.unpack_from('<I', script, 0x80)[0]
-        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 71, 72, 278, 280, 281, 287, 515) or (field == 490 and self.actors != 1):
+        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 69, 71, 72, 278, 280, 281, 287, 515) or (field == 490 and self.actors != 1):
             raise ValueError('This field is outside the verified campaign conversion route.')
         self.code = script[0x84 + self.actors * 0x40:]
         self.actor, self.slot = actor, slot
@@ -100,7 +100,6 @@ class FieldEventCompiler:
             wait = False
             terminal = False
             join_condition = None
-            recipient = None
             def set_value(path, value):
                 effects.append(dict(op='set', path=path, value=value))
             def immediate(offset):
@@ -177,21 +176,28 @@ class FieldEventCompiler:
                 packed=self.word(pc+2)
                 effects.append(dict(op='math',path=variable((packed>>4)&~1),operator='set_bit' if ex==0x0a else 'clear_bit',value=packed&15,bits=16,signed=False))
             elif op in (0x07, 0x08, 0x09):
-                length = 3
-                actor = self.code[pc + 1]
-                actor = self.actor if actor == 0xfb else self.player_actor if actor == 0xff else actor
-                if actor >= self.actors:raise ValueError(f'Unresolved script recipient {actor} at {pc:#x}')
-                recipient = ['entities', str(actor), 'enabled']
-                slot = self.code[pc + 2] & 31
-                name = f'{actor}.{slot}'
-                effects.append(dict(op='add',path=['request_order'],value=1))
-                effects.append(dict(op='copy',path=['requests',name,'order'],value_path=['request_order']))
-                set_value(['requests',name,'priority'],self.code[pc+2]>>5)
-                effects.append(dict(op='add', path=['requests', name, 'requested'], value=1))
-                if op != 0x07:
-                    # 08 joins until the recipient has STARTED, 09 until it ENDS.
-                    # Intro camera workers intentionally keep running indefinitely.
-                    join_condition = dict(path=['requests', name, 'running' if op == 0x08 else 'completed'], value_path=['requests', name, 'requested'])
+                length=3;operand=self.code[pc+1];selected=['party_actors',str(0xff-operand)] if operand in (0xfd,0xfe) else None
+                actor=self.actor if operand==0xfb else self.player_actor if operand==0xff else operand
+                if selected is None and actor>=self.actors:raise ValueError(f'Unresolved script recipient {actor} at {pc:#x}')
+                requested_slot=self.code[pc+2]&31
+                targets=tuple(target for target in range(self.actors) if struct.unpack_from('<H',self.source,0x84+target*64+requested_slot*2)[0]) if selected is not None else (actor,)
+                following=self.node_name(pc+length,stack);source=dict(field=self.field,actor=self.actor,pc=pc,callers=list(stack),bytes=self.code[pc:pc+length].hex())
+                dispatch=[]
+                for actor in targets:
+                    call=key+'.recipient.'+str(actor) if selected is not None else key
+                    slot=self.code[pc+2]&31;name=f'{actor}.{slot}'
+                    ordered=[dict(op='add',path=['request_order'],value=1),dict(op='copy',path=['requests',name,'order'],value_path=['request_order']),dict(op='set',path=['requests',name,'priority'],value=self.code[pc+2]>>5),dict(op='add',path=['requests',name,'requested'],value=1)]
+                    guard={'all':[dict(path=['entities',str(actor),'enabled'],value=True),dict(path=['requests',name,'requested'],value_path=['requests',name,'completed'])]}
+                    target=following
+                    if op!=0x07:
+                        target=call+'.joining'
+                        self.nodes[target]=dict(transitions=[dict(automatic=True,when=dict(path=['requests',name,'running' if op==0x08 else 'completed'],value_path=['requests',name,'requested']),to=following)])
+                    self.nodes[call]=dict(transitions=[dict(automatic=True,when=guard,effects=ordered,commands=[],source=source,to=target),dict(automatic=True,to=following,source=source)])
+                    if selected is not None:dispatch.append(dict(automatic=True,when=dict(path=selected,value=actor),to=call))
+                if selected is not None:self.nodes[key]=dict(transitions=dispatch+[dict(automatic=True,to=following)])
+                queue.append((pc+length,stack));continue
+            elif op==0xfe and ex in (0x43,0x44):
+                length=2;command('party.follow_mode',dict(immediate=ex==0x43))
             elif op in (0x60, 0x64, 0xab):
                 length = 1
                 command('camera.capture', dict(target=op != 0x64, position=op != 0x60),True)
@@ -755,8 +761,12 @@ class FieldEventCompiler:
                         effects.append(dict(op='copy',path=path,value_path=variable(operand),scale=scale,offset=bias));bindings[name]=path
                 command('sound.play',args,bindings=bindings or None)
             elif op in (0x24,0x25):
-                length = 2
-                command('actor.visible',dict(actor=str(self.code[pc+1]),visible=op==0x24))
+                length=2;operand=self.code[pc+1]
+                if operand in (0xfd,0xfe,0xff):
+                    following=self.node_name(pc+length,stack)
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=['party_actors',str(0xff-operand)],value=target),commands=[dict(type='actor.visible',args=dict(actor=str(target),visible=op==0x24),**{'await':False})],to=following) for target in range(self.actors)]+[dict(automatic=True,to=following)])
+                    queue.append((pc+length,stack));continue
+                command('actor.visible',dict(actor=str(self.actor if operand==0xfb else operand),visible=op==0x24))
             elif op in (0x5d,):
                 length = 2
                 value = self.code[pc+1]
@@ -1767,7 +1777,6 @@ class FieldEventCompiler:
             edges = []
             source = dict(field=self.field, actor=self.actor, pc=pc, callers=list(stack), bytes=self.code[pc:pc + length].hex())
             for branch_index, (target, condition) in enumerate(branches):
-                if recipient is not None:condition = {'all':[dict(path=recipient,value=True),dict(path=['requests',name,'requested'],value_path=['requests',name,'completed'])]}
                 branch_commands = commands
                 if '_prompt_visible' in condition:
                     visible = condition.pop('_prompt_visible')
@@ -1804,9 +1813,6 @@ class FieldEventCompiler:
                     edge['to'] = self.node_name(target, out_stack)
                     queue.append((target, out_stack))
                 edges.append(edge)
-            if recipient is not None:
-                edges.append(dict(automatic=True,to=self.node_name(pc + length,stack),source=source))
-                queue.append((pc + length, stack))
             self.nodes[key] = dict(transitions=edges)
         if not self.title:
             self.schedule_cycles()
