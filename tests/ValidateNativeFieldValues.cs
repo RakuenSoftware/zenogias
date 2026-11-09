@@ -22,6 +22,12 @@ public partial class ValidateNativeFieldValues:FieldView
                 using var textures=new Godot.Collections.Dictionary();Field=new FieldScene();AddChild(Field);Field.SetPhysicsProcess(false);Definition=new(document);
                 if(Field.LoadField(document,textures)!=Error.Ok)throw new InvalidOperationException("Cannot load the numeric field fixture.");
                 LoadTypedEvents(test);var world=ScriptEvents!.World;
+                if(test.TryGetProperty("camera_pose",out var camera))
+                {
+                    var eye=camera.GetProperty("eye");var target=camera.GetProperty("target");
+                    Field.CameraEye=new(eye.GetProperty("x").GetSingle(),eye.GetProperty("y").GetSingle(),eye.GetProperty("z").GetSingle());
+                    Field.CameraTarget=new(target.GetProperty("x").GetSingle(),target.GetProperty("y").GetSingle(),target.GetProperty("z").GetSingle());
+                }
                 if(test.GetProperty("world").TryGetProperty("encounters",out var encounters))
                 {
                     Field.PlayerId=encounters.GetProperty("controlled_actor").GetString()!;Field.SetControlEnabled(Field.PlayerId!="");
@@ -40,6 +46,13 @@ public partial class ValidateNativeFieldValues:FieldView
                 }
                 int ticks=test.TryGetProperty("ticks",out var requestedTicks)?requestedTicks.GetInt32():8;
                 for(int tick=0;tick<ticks;tick++)AdvanceSourceTick();
+                if(test.TryGetProperty("expected_camera_basis",out var cameraBasis))
+                {
+                    var actual=Field.Camera.Basis;
+                    for(int row=0;row<3;row++)for(int column=0;column<3;column++)
+                        if(Math.Abs(actual[column][row]-cameraBasis[row*3+column].GetSingle())>.002f)throw new InvalidOperationException("The camera view rotation changed the source matrix order or coordinate reflection.");
+                    assertions+=9;
+                }
                 if(test.TryGetProperty("expected_command_counts",out var commands))foreach(var command in commands.EnumerateObject())
                 {
                     int active=command.Name switch { "battle.play"=>ScriptState!.BattleHandoff.Active.HasValue?1:0,"field.change"=>ScriptState!.Transition.Phase==FieldTransitionPhase.Ready?1:0,_=>throw new InvalidOperationException("Unbound native invocation assertion.") };
@@ -74,12 +87,15 @@ public partial class ValidateNativeFieldValues:FieldView
                             foreach(var member in world.Roster.Active)if(member.Available && seen++==index)actual=member.Id;
                             foreach(var member in world.Roster.Inactive)if(member.Available && seen++==index)actual=member.Id;
                             break;
+                        case "actor_position":
+                            var position=Field.Actors[address[1].GetString()!].Position;int axis=address[2].GetString() switch {"x"=>0,"y"=>1,"z"=>2,_=>throw new InvalidOperationException("Unbound actor coordinate assertion.")};actual=(long)Math.Round(position[axis]*64);break;
                         case "entities":
-                            var entity=ScriptState!.Entities[int.Parse(address[1].GetString()!)];actual=address[2].GetString() switch {"flags0"=>entity.Flags0,"flags4"=>entity.Flags4,_=>throw new InvalidOperationException("Unbound field entity assertion.")};break;
+                            var entity=ScriptState!.Entities[int.Parse(address[1].GetString()!)];actual=address[2].GetString() switch {"flags0"=>entity.Flags0,"flags4"=>entity.Flags4,"script_generation"=>entity.ScriptGeneration,"query_root"=>ScriptState.SquareRoot(entity.QueryValue),"destination_ticks"=>entity.DestinationTicks,_=>throw new InvalidOperationException("Unbound field entity assertion.")};break;
                         case "character_stats":
                             var actor=world.Roster.Get(int.Parse(address[1].GetString()!));actual=address[2].GetString() switch
                             {
                                 "hp"=>actor.Hp,"max_hp"=>actor.MaxHp,"ep"=>actor.Ep,"max_ep"=>actor.MaxEp,"weight_base"=>actor.WeightBase,"weight_extra"=>actor.WeightExtra,
+                                "gear_hp"=>actor.Gear.Hp,"gear_max_hp"=>actor.Gear.MaxHp,"gear_fuel"=>actor.Gear.Fuel,"gear_max_fuel"=>actor.Gear.MaxFuel,
                                 _=>throw new InvalidOperationException("Unbound canonical character assertion.")
                             };break;
                         default:throw new InvalidOperationException("Unbound original numeric field assertion.");

@@ -26,6 +26,7 @@ def main():
         equipment_raw=disc.file(disc.dirs[16]);equipment_bundle=RigAssetImporter.parts(equipment_raw);equipment_records={1:unpack(equipment_bundle[1]),2:unpack(equipment_bundle[2])}
         bundle=disc.field(6);script=unpack(bundle[struct.unpack_from('<I',bundle,0x144)[0]:]);actors=struct.unpack_from('<I',script,0x80)[0];code=script[0x84+actors*64:]
         compiler=ShopCatalogImporter(disc)
+        catalogs=[ShopCatalogImporter(disc,merchant) for merchant in range(40)]
         # Deliberate menu inputs. Execution uses ShopState, not a merchant flow graph.
         package=dict(actions={},catalog=[],configuration={},world=dict(shop=dict(
             open=False,merchant=1,busy=False,page='main',selection=2,confirmation=False,close_requested=False,
@@ -34,7 +35,7 @@ def main():
             details_cursor=-1,stored_count=0,detail_item=0,equipped_members=[],equipped_cursor=0,equipped_owner=-1,
         )))
         field_package=compile_disc_field(disc,6,initial_progress=6)
-        assert not field_package['errors'] and field_package['world']['shop_catalog']==compiler.export_catalog()
+        assert not field_package['errors'] and field_package['world']['shop_catalog']==[compiler.export_catalog()]
         shop_edges=[edge for flow in field_package['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] if any(command['type']=='shop.open' for command in edge.get('commands',[]))]
         assert len(shop_edges)==1 and shop_edges[0]['source']['pc']==0xb2 and shop_edges[0]['source']['bytes']=='fe590180'
         with tempfile.TemporaryDirectory(prefix='xeno-shop-interface-') as folder:
@@ -154,6 +155,10 @@ def main():
         assert struct.unpack('<I',cpu.mem_read(0x1d1f50,4))[0]==len(expected)
         assert list(cpu.mem_read(0x101e30,len(expected)))==[item for item,_ in expected]
         assert list(cpu.mem_read(0x101e60,len(expected)))==[category for _,category in expected]
+        imported=catalogs[merchant]
+        assert [row['item'] for row in imported.stock]==[((category+1)%3)*256+item for item,category in expected]
+        for row in imported.stock:
+            assert str(row['item']) in interface['prices'] and str(row['item']) in interface['descriptions'],('Missing original merchant drawing',merchant,row['item'])
         if merchant==1:assert expected==[(1,2),(6,2),(49,2),(50,2)]
     cpu.mem_write(0x100330,struct.pack('<I',0x80110000));cpu.mem_write(0x11001c,struct.pack('<I',0x80130000));cpu.mem_write(0x130000,items)
     for item,expected_price in ((1,20),(6,100),(49,50),(50,150)):
@@ -300,6 +305,12 @@ def main():
         assert (source_cursor,source_pending,source_cost)==(expected_cursor,expected_pending,expected_pending*20),(button,cursor,pending,owned,gold,source_cursor,source_pending,source_cost)
         assert cpu.reg_read(UC_MIPS_REG_S2)==0 and cpu.reg_read(UC_MIPS_REG_S5)==gold-source_cost
         buy_source.append((button,cursor,pending,owned,gold,source_cursor,source_pending,source_cost))
+    for button,cursor,scroll,count,expected_cursor,expected_scroll in ((1,7,0,9,7,1),(1,7,1,9,7,1),(3,0,1,9,0,0),(3,0,0,9,0,0),(1,7,0,90,7,1)):
+        cpu.mem_write(0x100325,bytes((button,)));cpu.mem_write(0x1d1f50,struct.pack('<I',count))
+        for register,value in ((UC_MIPS_REG_S1,1),(UC_MIPS_REG_S2,scroll),(UC_MIPS_REG_S3,cursor),(UC_MIPS_REG_S4,0),(UC_MIPS_REG_S5,1000),(UC_MIPS_REG_SP,0x801fe000)):cpu.reg_write(register,value)
+        cpu.emu_start(0x801cfaac,0x801ff000,count=10000)
+        assert (cpu.reg_read(UC_MIPS_REG_S3),cpu.reg_read(UC_MIPS_REG_S2))==(expected_cursor,expected_scroll)
+    cpu.mem_write(0x1d1f50,struct.pack('<I',4))
     cases=[];purchases=0
     for name,slots,quantities,basket,gold in (
         ('new_basket',[-1]*150,{},[2,0,1,1],2000),

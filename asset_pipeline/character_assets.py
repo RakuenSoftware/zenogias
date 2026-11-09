@@ -53,6 +53,9 @@ class CharacterAssetImporter:
         if self.count < 3:
             raise ValueError('Invalid sprite bundle.')
         self.anim, self.frames, self.palette = struct.unpack_from('<3I', data, 4)
+        animation_count=struct.unpack_from('<H',data,self.anim)[0]&63
+        first_header=min(struct.unpack_from('<'+str(animation_count)+'H',data,self.anim+2),default=(animation_count+1)*2)
+        self.frame_aliases=tuple(data[self.anim+(animation_count+1)*2:self.anim+first_header])
         self.frame_count = struct.unpack_from('<H', data, self.frames)[0] & 0x1ff
         self.prebacked = bool(struct.unpack_from('<H',data,self.frames)[0]&0x8000)
         self.vram, self.origin = vram, origin
@@ -162,14 +165,14 @@ class CharacterAssetImporter:
         bottom = max(y + im.height for x, y, im in pieces)
         result = Image.new('RGBA', (right - left, bottom - top))
         for x, y, image in pieces:result.alpha_composite(image, (x - left, y - top))
-        metadata = dict(file=f'frame-{number:03d}.png', size=list(result.size), offset=[left + result.width / 2, -top - result.height / 2],source_extent=self.data[base+1],source_height=self.data[base+3])
+        metadata = dict(file=f'frame-{number:03d}.png', size=list(result.size), offset=[left + result.width / 2, -top - result.height / 2],source_extent=self.data[base+1],source_height=self.data[base+3],anchors=[[x/64,-y/64] for x,y,_ in groups.values()],anchor_quantum=1/64)
         self.images[number] = result, metadata
         return result, metadata
 
     def export(self, destination, animation_ids=(0,1)):
         destination = Path(destination)
         destination.mkdir(parents=True, exist_ok=True)
-        animations,loops,motions,events,locomotion,physics,completion = {},{},{},{},{},{},{}
+        animations,loops,motions,events,locomotion,physics,completion,loop_starts = {},{},{},{},{},{},{},{}
         instant = []
         context = getattr(self,"model_context",None); saved_words = saved_textures = None
         self.model_textures = {}; model_effects = dict(models=[],textures={},children={}); model_indices = {}; queued_children = set(); uploaded = set()
@@ -189,7 +192,7 @@ class CharacterAssetImporter:
                 cursor = start + 2 + struct.unpack_from('<H', self.data, start + 2)[0]
                 sequence, frame, table_index, stack = [], 0, 63, []
                 mirror,flip_y = False,False
-                drawing_scale=None
+                drawing_scale=None;data_window=None
                 y,vy = 0,0
                 calls = []
                 gravity = (struct.unpack_from('<H',self.data,start)[0]>>2)&63
@@ -214,11 +217,12 @@ class CharacterAssetImporter:
                             vy+=gravity
                             if not model_child and y>=0 and vy>0:y=0;vy=0
                 for instruction in range(262144 if model_child else 8192):
-                    if model_child:
-                        state=(cursor,frame,table_index,mirror,flip_y,y,vy,tuple(stack),tuple(calls),tuple(v%4096 for v in rotation),model_offset,drawing_scale,model_scale)
-                        if state in visited:
-                            loop_from=visited[state];op=0x82;break
-                        visited[state]=len(motion)
+                    state=(cursor,frame,table_index,mirror,flip_y,y,vy,tuple(stack),tuple(calls),tuple(v%4096 for v in rotation),model_offset,drawing_scale,model_scale)
+                    if state in visited:
+                        loop_from=visited[state]
+                        if loop_from==len(motion):raise ValueError('Sprite animation loop has no drawing duration.')
+                        op=0x82;break
+                    visited[state]=len(motion)
                     instruction_start = cursor
                     op = self.data[cursor]
                     cursor += 1
@@ -299,6 +303,12 @@ class CharacterAssetImporter:
                         continue
                     if op == 0x84:continue  # Reserved, no effect in the released field VM.
                     if op==0x8a:continue  # Stop horizontal locomotion; poses have no implicit X/Z motion.
+                    if op==0xc3 and self.data[cursor]==0x0f and motion_hz==60:
+                        # Battle 800b4b44 clears the facing/frame mirror flags
+                        # and resets source direction through 80021fe0.
+                        mirror=False;cursor+=1
+                        markers.extend([dict(tick=len(motion),type='command',command=dict(type='sprite.style',args=dict(transform_mirror=False))),dict(tick=len(motion),type='command',command=dict(type='actor.face',args=dict(radians=0)))])
+                        continue
                     if op==0xc3 and self.data[cursor]==0x56 and animation_id==21 and isinstance(getattr(self,'battle_voice_character',None),int) and isinstance(getattr(self,'battle_attack_voice_enabled',None),bool):
                         from .battle_assets import BattleAssetImporter
                         character=self.battle_voice_character
@@ -328,16 +338,28 @@ class CharacterAssetImporter:
                         if animation_id==3 and direction==0 and vy<0 and gravity>0:
                             locomotion['jump']=dict(animation='animation.3',hz=motion_hz,takeoff_ticks=len(motion)/steps,velocity_per_tick=-vy/(65536*64),gravity_per_tick=gravity/(65536*64))
                         continue
+                    if op==0xcc:
+                        # Select the original external local-data window. Frame
+                        # aliases belong to the animation bank, independently.
+                        data_window=instruction_start+struct.unpack_from('<h',self.data,cursor)[0];cursor+=2
+                        if not 0<=data_window<len(self.data):raise ValueError('Sprite external local-data window exceeds its bank.')
+                        continue
                     if op==0xbe:
                         packed=struct.unpack_from('<H',self.data,cursor)[0];cursor+=2
-                        if packed&0x8000:raise ValueError('Packed sprite frame lookup requires its original external table.')
                         frame=packed&0x1ff
+                        if packed&0x8000 and frame:
+                            if frame>len(self.frame_aliases):raise ValueError('Mapped sprite frame exceeds its original external table.')
+                            frame=self.frame_aliases[frame-1]
                         mirror,flip_y=bool(packed&0x200),bool(packed&0x400)
                         ticks=((packed>>11)&15)+1
                         sequence.append(dict(frame=frame,ticks=ticks,flip_x=mirror,flip_y=flip_y))
                         if drawing_scale is not None:sequence[-1]['scale']=drawing_scale
                         advance_motion(ticks)
                         self.frame(frame)
+                        continue
+                    if op==0xee:
+                        value=struct.unpack_from('<h',self.data,cursor)[0];cursor+=2
+                        y=math.trunc(value*(2 if drawing_scale is None else drawing_scale))*65536
                         continue
                     if op in (0x86,0x87):
                         count=0
@@ -397,6 +419,9 @@ class CharacterAssetImporter:
                     model_effects['children'][f'{child_header:04x}']=dict(model=model_indices[model_offset],protection_frames=protection_frames,inherit_heading=inherit_heading,
                         track=dict(hz=60,loop_from=loop_from,hide_on_end=op==0x8e,positions=positions,rotations=[RigAssetImporter.rotation(value) for value in rotations],scales=model_scales+[model_scales[loop_from] if loop_from>=0 else model_scales[-1]]))
                     continue
+                if loop_from>=0:
+                    loop_starts[f'{name}.{direction}']=loop_from
+                    loop_starts[f'animation.{animation_id}.{direction}']=loop_from
                 completion[f'{name}.{direction}']='hold' if op==0x81 else 'release'
                 completion[f'animation.{animation_id}.{direction}']=completion[f'{name}.{direction}']
                 animations[f'{name}.{direction}'] = sequence
@@ -416,4 +441,4 @@ class CharacterAssetImporter:
         for number, (image, metadata) in self.images.items():
             image.save(destination / metadata['file'])
             frames[str(number)] = metadata
-        return dict(**(dict(view_axis=self.view_axis) if getattr(self,"view_axis","camera")!="camera" else {}),schema=1,frames=frames,animations=animations,loops=loops,motions=motions,events=events,completion=completion,instant_animations=instant,**(dict(model_effects=model_effects) if model_effects['children'] else {}),locomotion=locomotion,physics=physics,animation_hz=60,pixel_size=1/32,mirror_positive=getattr(self,"mirror_positive",False))
+        return dict(**(dict(view_axis=self.view_axis) if getattr(self,"view_axis","camera")!="camera" else {}),schema=1,frames=frames,animations=animations,loops=loops,loop_starts=loop_starts,motions=motions,events=events,completion=completion,instant_animations=instant,**(dict(model_effects=model_effects) if model_effects['children'] else {}),locomotion=locomotion,physics=physics,animation_hz=60,pixel_size=1/32,mirror_positive=getattr(self,"mirror_positive",False))

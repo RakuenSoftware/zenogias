@@ -55,6 +55,29 @@ def main():
             effect=edge['effects'][0];assert effect['operator']==('bit_or' if opcode==0xcd else 'bit_and')
             assert (before|effect['value'] if opcode==0xcd else before&effect['value'])&0xffffffff==expected
             flag_cases+=1
+    packed_cases=0
+    for packed in (0x0800,0x081f,0x0983,0x0fff,0x7fff):
+        address=(packed>>4)&~1;mask=1<<(packed&15)
+        for before in (0,65535,0x8000):
+            for opcode in (0x0a,0x0b,0xfb):
+                source=(bytes((0xfb,))+struct.pack('<HH',packed,6)+bytes((0,0))) if opcode==0xfb else bytes((0xfe,opcode))+struct.pack('<H',packed)+bytes((0,))
+                compiled=FieldEventCompiler(bytes(header)+source,field=1).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+                table_address=table if opcode==0xfb else 0x800ae6a0
+                entry=struct.unpack_from('<I',overlay,table_address-base+opcode*4)[0]
+                cpu.mem_write(0xc3a68+address,struct.pack('<H',before));cpu.mem_write(0x1500cc,struct.pack('<H',0 if opcode==0xfb else 1));cpu.mem_write(0x140000,source)
+                cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(entry,0x801ff000,count=1000)
+                assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+                after=struct.unpack('<H',cpu.mem_read(0xc3a68+address,2))[0]
+                pc=struct.unpack('<H',cpu.mem_read(0x1500cc,2))[0]
+                if opcode==0xfb:
+                    assert after==before and pc==(5 if before&mask else 6)
+                    assert compiled['when']==dict(path=['vars',str(address)],op='mask',value=mask)
+                else:
+                    assert after==((before|mask) if opcode==0x0a else (before&~mask)) and pc==4
+                    effect=compiled['effects'][0]
+                    assert effect==dict(op='math',path=['vars',str(address)],operator='set_bit' if opcode==0x0a else 'clear_bit',value=packed&15,bits=16,signed=False)
+                packed_cases+=1
+    print(f'XENO_RETAIL_PACKED_FLAGS_PASS cases={packed_cases} real_operand_reader=1 real_word_bank=1 branch_set_clear=1 odd_word_address_alias=1')
     print(f'XENO_RETAIL_SURFACE_FLAG_PASS cases={flag_cases} source_mask=1 no_guessed_physics_command=1')
     print(f'XENO_RETAIL_ACTOR_FLAGS_PASS handler={handler:08x} cases={count} actual_converter=1 no_physics_guesses=1 exact_mask=1 reserved_input_ignored=1 unrelated_flags_preserved=1')
 

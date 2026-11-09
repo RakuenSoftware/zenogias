@@ -56,6 +56,14 @@ public sealed partial class XenoSceneBindings
                 apply = (XenoWorld _, in PresentationReceipt _) => ribbon.Start(anchor, start, end, initialColor, endColor, interval, lifetime, period, colorFractionBits, fadePeriod);
             }
         }
+        else if(type=="rig.heading")
+        {
+            if(awaited)throw new ArgumentException("A heading ownership change does not own a wait.");
+            foreach(var property in args.EnumerateObject())if(property.Name is not ("actor" or "anchor" or "offset" or "enabled"))throw new ArgumentException("Unbound rig heading argument: "+property.Name);
+            string anchor=args.GetProperty("anchor").GetString()!;float offset=args.GetProperty("offset").GetSingle();bool enabled=args.GetProperty("enabled").GetBoolean();
+            if(scene.BindAttachmentAnchor(actor,anchor,out _)!=Error.Ok)throw new ArgumentException("Missing installed rig heading root.");
+            apply=(XenoWorld _,in PresentationReceipt _)=>scene.SetRigHeadingFromAnimation(actor,anchor,offset,enabled);
+        }
         else if(type=="rig.terrain_follow")
         {
             foreach(var property in args.EnumerateObject())if(property.Name is not ("actor" or "enabled"))throw new ArgumentException("Unbound rig altitude argument: "+property.Name);

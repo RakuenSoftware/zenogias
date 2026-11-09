@@ -10,6 +10,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
 {
     public FlowRuntime<XenoWorld, XenoPresentation>? ScriptEvents { get; private set; }
     public XenoFieldState? ScriptState { get; private set; }
+    private string[] _scriptProgramNames=[];
     private Wol.Engine.SceneManager _sceneManager=null!;
     private Action<XenoWorld,int>? _inputButtons;
     private Action<XenoWorld>? _clearInputEdges;
@@ -23,10 +24,13 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         _sceneManager=GetNode<Wol.Engine.SceneManager>("/root/SceneManager"); _interactionPrograms.Clear();
         PrepareRigAssets(program);
         var bindings = new XenoSceneBindings(program, Field, _loop.Audio, _assets.AudioAsset, _assets.PortraitAsset, BindCharacter, BindRig,checkpoint,PartyActors,campaign);
+        if(Encounter==null)bindings.Field.GearGraphics=_loop.FieldGearGraphics;
         var catalog = program.GetProperty("catalog"); var programs = new FlowProgram<XenoWorld, XenoPresentation>[programSlots.IsEmpty?catalog.GetArrayLength():programSlots.Length]; int slot = 0;
+        _scriptProgramNames=new string[programs.Length];
         while(slot<programs.Length)
         {
             var authored=catalog[programSlots.IsEmpty?slot:programSlots[slot]];
+            _scriptProgramNames[slot]=authored.GetProperty("id").GetString()!;
             try { programs[slot] = FlowProgram<XenoWorld, XenoPresentation>.Compile(authored, bindings, waitSignal: slot, observerSlot: slot); }
             catch (Exception error) { throw new ArgumentException("Cannot bind installed field controller " + authored.GetProperty("id").GetString(), error); }
             slot++;
@@ -52,6 +56,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         if (campaign==null) campaign=bindings.CreateCampaign(program);
         bindings.ReleaseAuthoring();
         ScriptEvents = new(campaign, programs, this, bindings.ClockObservers); ScriptState = bindings.Field; ScriptState.Events = ScriptEvents;
+        if(Encounter!=null)Encounter.State.Script=ScriptState.Cinematic;
         if (ScriptState.Shop!=null) _loop.Shop.Prepare(Field);
         Field.InteractionTargets.Clear();
         if (interactions.ValueKind==JsonValueKind.Object) foreach (var interaction in interactions.EnumerateObject())
@@ -59,7 +64,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
             int actor = int.Parse(interaction.Name, System.Globalization.CultureInfo.InvariantCulture);
             bool contact = interaction.Value.TryGetProperty("contact", out var touch) && touch.GetBoolean(), interact = interaction.Value.TryGetProperty("interact", out var confirm) && confirm.GetBoolean();
             var state = ScriptState;
-            Field.InteractionTargets.Add(interaction.Name, new(contact, interact, () => state.Entities[actor].Enabled));
+            Field.InteractionTargets.Add(interaction.Name, new(contact, interact, () => state.Entities[actor].Enabled, () => (state.Entities[actor].Flags0&0x2000)==0 || (state.Entities[actor].Flags4&0x40000)!=0 ? 699*Mathf.Tau/4096 : null));
         }
         _loop.Audio.CommandCompleted += TypedAudioCompleted;
         Field.InteractionRequested += RequestScriptInteraction;
@@ -76,10 +81,11 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         finally
         {
             _loop.Audio.CommandCompleted -= TypedAudioCompleted;
+            for(int channel=0;channel<4;channel++)if((ScriptState!.AudioKeepMask&(1<<channel))==0)_loop.Audio.StopSound(channel);
             Field.InteractionRequested -= RequestScriptInteraction; _interactionPrograms.Clear();
             Field.InteractionTargets.Clear();
             RetireBattle();
-            ScriptState!.Events = null; ScriptEvents = null; ScriptState = null; _inputButtons=null; _clearInputEdges=null; _writeMenuOpen=null;
+            _scriptProgramNames=[];ScriptState!.Events = null; ScriptEvents = null; ScriptState = null; _inputButtons=null; _clearInputEdges=null; _writeMenuOpen=null;
         }
         if (failure != null) throw new InvalidOperationException("Field retirement completed with a presentation cancellation failure.", failure);
     }
@@ -100,16 +106,17 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         if (Encounter!=null) PresentBattleHits();
         _clearInputEdges!(events.World);
     }
+    public System.Collections.Generic.IReadOnlyList<string> ScriptProgramNames => _scriptProgramNames;
     public virtual void Present(in PresentationReceipt receipt, in XenoPresentation command)
     {
         var events = ScriptEvents ?? throw new InvalidOperationException("The field no longer owns an event program.");
         Error error = command.Execute(events.World, receipt);
-        if (error != Error.Ok) throw new InvalidOperationException("Installed field presentation failed: " + error + $" (program {receipt.Slot}, instruction {ScriptEvents?.Instruction(receipt.Slot)}, command {receipt.Command})");
+        if (error != Error.Ok) throw new InvalidOperationException("Installed field presentation failed: " + error + $" ({command.Execute.Method.DeclaringType?.FullName}.{command.Execute.Method.Name}, program {receipt.Slot} {_scriptProgramNames[receipt.Slot]}, instruction {ScriptEvents?.Instruction(receipt.Slot)}, command {receipt.Command})");
         if (receipt.Awaited && !command.OwnsCompletion) events.Complete(receipt);
     }
     public virtual void Cancel(in PresentationReceipt receipt)
     {
-        _loop.Audio.Cancel(receipt); Field.CancelDialogueWait(receipt); Field.CancelActorTravel(receipt); Field.CancelActorAnimationWait(receipt); Field.CancelActorRotation(receipt); Field.CancelCameraTrack(receipt); Field.CancelCameraWait(receipt); Field.CancelActorCondition(receipt); Field.CancelRigWait(receipt); Field.CancelScreenDistortionWait(receipt); ScriptState?.Transition.Cancel(receipt); if (ScriptState?.Movie.Cancel(receipt)==true) _loop.CancelFieldMovie(this,receipt); if (ScriptState?.Menu.Cancel(receipt)==true) { _writeMenuOpen!(ScriptEvents!.World,false); _loop.CancelFieldMenu(this,receipt); } if (ScriptState?.Shop?.Cancel(receipt)==true) { _writeMenuOpen!(ScriptEvents!.World,false); _loop.Shop.Cancel(this,receipt); } ScriptState?.BattleHandoff.Cancel(receipt); ScriptState?.Cinematic?.CancelReturn(receipt);
+        _loop.Audio.Cancel(receipt); Field.CancelDialogueWait(receipt); Field.CancelActorTravel(receipt); Field.CancelActorAnimationWait(receipt); Field.CancelActorRotation(receipt); Field.CancelCameraTrack(receipt); Field.CancelCameraWait(receipt); Field.CancelActorCondition(receipt); Field.CancelRigWait(receipt); Field.CancelScreenDistortionWait(receipt); ScriptState?.Transition.Cancel(receipt); if (ScriptState?.Movie.Cancel(receipt)==true) _loop.CancelFieldMovie(this,receipt); if (ScriptState?.Menu.Cancel(receipt)==true) { _writeMenuOpen!(ScriptEvents!.World,false); _loop.CancelFieldMenu(this,receipt); } if (ScriptState?.Shop?.Cancel(receipt)==true) { _writeMenuOpen!(ScriptEvents!.World,false); _loop.Shop.Cancel(this,receipt); } if(ScriptState?.GearShop?.Cancel(receipt)==true) { _writeMenuOpen!(ScriptEvents!.World,false); _loop.GearShop.Cancel(this,receipt); } ScriptState?.BattleHandoff.Cancel(receipt); ScriptState?.Cinematic?.CancelReturn(receipt);
     }
     private void TypedAudioCompleted(PresentationReceipt receipt, bool interrupted) => ScriptEvents?.Complete(receipt);
     public void RequestScriptInteraction(string actor,bool contact=false)

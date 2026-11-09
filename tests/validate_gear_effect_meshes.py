@@ -51,6 +51,14 @@ def main():
         assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
         packet_bytes=cpu.reg_read(UC_MIPS_REG_V0)
         assert packet_bytes==128 and packet_bytes==vertices//3*32
+        coloured=effects.source('ability.78')[0x438:];colour_textures=Textures();colour_geometry=FieldAssetImporter.tmd_model(colour_textures,coloured,vertex_scale=1/64)
+        assert colour_textures.references==[]
+        assert sum(len(group['vertices']) for block in colour_geometry['blocks'] for group in block['groups'])==180
+        cpu.mem_write(0x110000,coloured)
+        for register,value in ((UC_MIPS_REG_A0,0x80110000),(UC_MIPS_REG_A1,0),(UC_MIPS_REG_RA,0x801ff000)):cpu.reg_write(register,value)
+        cpu.emu_start(0x800b168c,0x801ff000,count=100);cpu.reg_write(UC_MIPS_REG_A0,cpu.reg_read(UC_MIPS_REG_V0));cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(0x800b16a4,0x801ff000,count=1000)
+        assert cpu.reg_read(UC_MIPS_REG_V0)==1200
+        print('XENO_GOURAUD_TMD_SOURCE_PASS triangles=60 textured=0 quad_packets=24 triangle_packets=12 retail_packet_bytes=1200 original_allocator=1')
         if args.export is not None:
             context=FieldAssetImporter.__new__(FieldAssetImporter)
             context.texture_words=np.asarray(effects.sprites[2].vram,dtype=np.uint16).reshape(512,1024);context.textures={}

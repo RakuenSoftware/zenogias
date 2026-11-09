@@ -13,8 +13,20 @@ public sealed partial class XenoSceneBindings
         if (command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext()) throw new ArgumentException("Merchant identities bind at installation.");
         var args=command.GetProperty("args");foreach (var property in args.EnumerateObject()) if (property.Name!="merchant") throw new ArgumentException("Unbound merchant argument: "+property.Name);
         var shop=Field.Shop??throw new ArgumentException("The original merchant price catalog is missing.");
-        if (args.GetProperty("merchant").GetInt32()!=shop.Catalog.Merchant) throw new ArgumentException("The source invocation selects a different merchant.");
-        var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt receipt)=>shop.Request(world,receipt)?Error.Ok:Error.Busy,OwnsCompletion:true);return _=>prepared;
+        int merchant=args.GetProperty("merchant").GetInt32();bool installed=false;foreach(var catalog in shop.Catalogs)installed|=catalog.Merchant==merchant;
+        if (!installed) throw new ArgumentException("The source invocation selects an uninstalled merchant.");
+        var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt receipt)=>shop.Request(world,receipt,merchant)?Error.Ok:Error.Busy,OwnsCompletion:true);return _=>prepared;
+    }
+
+    private Func<XenoWorld,XenoPresentation> BindGearShop(JsonElement command)
+    {
+        if(!command.TryGetProperty("await",out var wait) || !wait.GetBoolean())throw new ArgumentException("A Gear merchant needs an owned source invocation.");
+        if(command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext())throw new ArgumentException("Gear merchant identities bind at installation.");
+        var args=command.GetProperty("args");foreach(var property in args.EnumerateObject())if(property.Name!="merchant")throw new ArgumentException("Unbound Gear merchant argument: "+property.Name);
+        var shop=Field.GearShop??throw new ArgumentException("Missing original Gear merchant catalog.");int merchant=args.GetProperty("merchant").GetInt32();
+        bool installed=false;foreach(var catalog in shop.Merchants)installed|=catalog.Merchant==merchant;
+        if(!installed)throw new ArgumentException("The source selects an uninstalled Gear merchant.");
+        var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt receipt)=>shop.Request(world,receipt,merchant)?Error.Ok:Error.Busy,OwnsCompletion:true);return _=>prepared;
     }
 
     private Func<XenoWorld,XenoPresentation> BindFieldMenu(JsonElement command)

@@ -33,6 +33,7 @@ class XenogearsDisc:
         'hp':(0x4c,'H'),'max_hp':(0x4e,'H'),'ep':(0x50,'H'),'max_ep':(0x52,'H'),
         'armour':(0x2d,'B'),'command_loadout':(0x56,'B'),
         'weapon_id':(0x6a,'B'),**{f'accessory_{slot}':(0x74+slot,'B') for slot in range(3)},
+        **{f'power_trait{slot}':(4+slot*8,'B') for slot in range(4)},
         'attack':(0x58,'B'),'defence':(0x59,'B'),'agility':(0x5a,'B'),
         'ether':(0x5b,'B'),'ether_defence':(0x5c,'B'),'hit':(0x5e,'B'),'evade':(0x5f,'B'),'special_accuracy':(0x60,'B'),
         'learning_rate':(0x55,'B'),'learning_modifier':(0xa1,'B'),
@@ -52,6 +53,57 @@ class XenogearsDisc:
                 'gear_engine_output':(0x3c,'B'),'gear_power_scale':(0x3f,'B'),'gear_armour':(0x70,'H'),
                 'gear_power_trait0':(0x12,'B'),'gear_power_trait1':(0x1a,'B'),'gear_power_trait2':(0x22,'B'),
                 'gear_status80':(0x80,'H'),'gear_status82':(0x82,'H'),'gear_status84':(0x84,'H'),'gear_status86':(0x86,'H')}
+    GEAR_STATS.update({
+        'gear_frame_id':(0x2,'B'),
+        'gear_engine_id':(0x3,'B'),
+        'gear_primary_weapon_id':(0x4,'B'),
+        'gear_secondary_weapon_id':(0x5,'B'),
+        'gear_tertiary_weapon_id':(0x7,'B'),
+        'gear_armour_id':(0x8,'B'),
+        'gear_weapon_id':(0xc,'B'),
+        'gear_engine_scale':(0x3d,'B'),
+        'gear_engine_response':(0x3e,'B'),
+        'gear_armour_bonus':(0x40,'H'),
+        'gear_ether_defence_bonus':(0x42,'H'),
+        'gear_accessory_weight':(0x44,'H'),
+        'gear_ability_flags':(0x48,'H'),
+        'gear_weight_penalty':(0x4a,'B'),
+        'gear_accuracy_bonus':(0x4c,'B'),
+        'gear_power_bonus':(0x4d,'B'),
+        'gear_attribute4e':(0x4e,'B'),
+        'gear_special_options':(0x4f,'B'),
+        'gear_element_fire':(0x50,'B'),
+        'gear_element_water':(0x51,'B'),
+        'gear_element_wind':(0x52,'B'),
+        'gear_element_earth':(0x53,'B'),
+        'gear_attribute54':(0x54,'B'),
+        'gear_attribute55':(0x55,'B'),
+        'gear_attribute56':(0x56,'B'),
+        'gear_attribute57':(0x57,'B'),
+        'gear_weapon_flags0':(0x5c,'B'),
+        'gear_weapon_flags1':(0x5d,'B'),
+        'gear_weapon_flags2':(0x5e,'B'),
+        'gear_weapon_flags3':(0x5f,'B'),
+        'gear_weight':(0x68,'H'),
+        'gear_ailment_mask':(0x6e,'H'),
+        'gear_ether_defence':(0x72,'H'),
+        'gear_weight_capacity':(0x75,'B'),
+        'gear_status7e':(0x7e,'H'),
+        'gear_frame_attribute9d':(0x9d,'B'),
+        'gear_frame_attribute9e':(0x9e,'B'),
+        'gear_frame_attribute9f':(0x9f,'B'),
+        'gear_weapon_status_mask0':(0x10,'H'),
+        'gear_weapon_accuracy0':(0x13,'B'),
+        'gear_weapon_status_chance0':(0x14,'B'),
+        'gear_weapon_status_mask1':(0x18,'H'),
+        'gear_weapon_accuracy1':(0x1b,'B'),
+        'gear_weapon_status_chance1':(0x1c,'B'),
+        'gear_weapon_status_mask2':(0x20,'H'),
+        'gear_weapon_accuracy2':(0x23,'B'),
+        'gear_weapon_status_chance2':(0x24,'B'),
+        **{f'gear_accessory_{slot}':(0x9+slot,'B') for slot in range(3)},
+        **{f'gear_status_duration_{slot}':(0x88+slot,'B') for slot in range(16)},
+    })
     def __init__(self, path):
         self.path = Path(path)
         if self.path.suffix.lower() == '.cue':
@@ -148,7 +200,9 @@ class XenogearsDisc:
         if not party or any(member>10 for member in party):raise ValueError('Invalid initial party.')
         available = struct.unpack_from('<H',data,0x1d30)[0]
         gears={str(i):struct.unpack_from('<b',data,0x26c+i*0xa4+0xa0)[0] for i in range(11)}
-        characters={str(i):dict({name:struct.unpack_from('<'+encoding,data,0x26c+i*0xa4+offset)[0] for name,(offset,encoding) in self.CHARACTER_STATS.items()},ap_per_turn=data[0x16c0+i*0x20+0x17],**{f'abilities_{word}':struct.unpack_from('<H',data,0x16c0+i*0x20+word*2)[0] for word in range(4)}) for i in range(11)}
+        characters={str(i):dict({name:struct.unpack_from('<'+encoding,data,0x26c+i*0xa4+offset)[0] for name,(offset,encoding) in self.CHARACTER_STATS.items()},ap_per_turn=data[0x16c0+i*0x20+0x17],gear_command_flags=struct.unpack_from('<H',data,0x16da+i*0x20)[0],**{f'abilities_{word}':struct.unpack_from('<H',data,0x16c0+i*0x20+word*2)[0] for word in range(4)}) for i in range(11)}
+        locked=struct.unpack_from('<H',data,0x2318)[0]
+        for character,stats in characters.items():stats['party_locked']=bool(locked&(1<<int(character)))
         for character,gear in gears.items():
             if gear not in range(-1,20):raise ValueError('Invalid initial Gear assignment.')
             if gear>=0:characters[character].update({name:struct.unpack_from('<'+encoding,data,0x978+gear*0xa4+offset)[0] for name,(offset,encoding) in self.GEAR_STATS.items()})

@@ -25,15 +25,21 @@ internal static class XenoDomainContracts
         foreach (string argument in args.Where(static item => item.StartsWith("--menu-cases=", StringComparison.Ordinal))) MenuContracts.Run(argument[13..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--item-cases=", StringComparison.Ordinal))) ItemContracts.Run(argument[13..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--marker-cases=", StringComparison.Ordinal))) TargetMarkerContracts.Run(argument[15..]);
+        foreach(string argument in args.Where(static item=>item.StartsWith("--effect-program=",StringComparison.Ordinal)))
+        {
+            using var program=JsonDocument.Parse(File.ReadAllText(argument[17..]));
+            var bindings=new XenoFieldBindings<int>(program.RootElement);bindings.Seal();
+            Console.WriteLine($"XENO_TYPED_EFFECT_PROGRAM_PASS file={Path.GetFileName(argument[17..])} invocations={bindings.Field.Effects.Invocations.Length} motions={bindings.Field.Effects.Motions.Length}");
+        }
         SaveContracts.Run();
         ShopContracts.Run();
         foreach (string argument in args.Where(static item => item.StartsWith("--title-program=", StringComparison.Ordinal))) Xeno.Tests.TitleSequenceContracts.Run(argument[16..]);
         {
-            Action<XenoWorld> increment; BattleEffectMotion motion;
-            using(var source=JsonDocument.Parse("""{"world":{"vars":{},"character_stats":{},"battle_effects":{"motion":{"locals":{"0":7,"15":11}}}},"source":{"variable_signed":{}}}"""))
+            Action<XenoWorld> increment; BattleEffectMotion motion;BattleEffectOperands captured;
+            using(var source=JsonDocument.Parse("""{"world":{"vars":{},"character_stats":{},"battle_effects":{"motion":{"locals":{"0":7,"15":11},"color_bytes":{"0":128,"1":64,"2":32},"display_color":{"0":1,"1":0.5,"2":0.25}},"capture":{"requested":0,"bound":{"0":{"ticks":17}}}}},"source":{"variable_signed":{}}}"""))
             using(var operation=JsonDocument.Parse("""{"op":"add","path":["battle_effects","motion","locals","0"],"value":1}"""))
             {
-                var bindings=new XenoFieldBindings<int>(source.RootElement);motion=bindings.Field.Effects.Motions[0];increment=bindings.BindEffect(operation.RootElement);bindings.Seal();
+                var bindings=new XenoFieldBindings<int>(source.RootElement);motion=bindings.Field.Effects.Motions[0];captured=bindings.Field.Effects.Invocations[0].Bound[0];increment=bindings.BindEffect(operation.RootElement);bindings.Seal();
             }
             var effectWorld=new XenoWorld();for(int warm=0;warm<64;warm++)increment(effectWorld);
             long motionBytes=0;
@@ -42,7 +48,7 @@ internal static class XenoDomainContracts
                 long before=GC.GetAllocatedBytesForCurrentThread();for(int tick=0;tick<10000;tick++)increment(effectWorld);
                 motionBytes=GC.GetAllocatedBytesForCurrentThread()-before;
             }
-            if(motionBytes!=0 || motion.Locals.Length!=16 || motion.Locals[0]!=20071 || motion.Locals[15]!=11)throw new Exception("Effect motion locals lost their typed owner or allocate: "+motionBytes);
+            if(motion.ColorBytes[0]!=128 || motion.DisplayColor[2]!=.25 || captured.Ticks!=17 || motionBytes!=0 || motion.Locals.Length!=16 || motion.Locals[0]!=20071 || motion.Locals[15]!=11)throw new Exception("Effect motion locals lost their typed owner or allocate: "+motionBytes);
             Console.WriteLine("XENO_TYPED_EFFECT_MOTION_LOCALS_PASS source_slots=16 actual_owner=1 released_json=1 runtime_bytes=0");
         }
         var variables = new ScriptVariables(); variables.Write(0, 65535); variables.Write(2046, 0x8000);
@@ -139,9 +145,15 @@ internal static class XenoDomainContracts
                 if(gear.Hp!=hp.GetInt64() || gear.MaxHp!=stats.GetProperty("gear_max_hp").GetInt64() || gear.Fuel!=stats.GetProperty("gear_fuel").GetInt64() || gear.MaxFuel!=stats.GetProperty("gear_max_fuel").GetInt64() || gear.Status7c!=stats.GetProperty("gear_status7c").GetInt32() || gear.Agility!=stats.GetProperty("gear_agility").GetInt32())throw new Exception("Owned kernel Gear import changed source resources or readiness.");
                 foreach(var stat in stats.EnumerateObject())
                 {
+                    if(stat.Name.StartsWith("gear_accessory_",StringComparison.Ordinal) && int.TryParse(stat.Name[15..],out int accessorySlot))
+                    {if(gear.Accessories[accessorySlot]!=stat.Value.GetInt32())throw new Exception("Kernel import changed Gear accessory identity.");continue;}
+                    if(stat.Name.StartsWith("gear_status_duration_",StringComparison.Ordinal))
+                    {if(gear.StatusDurations[int.Parse(stat.Name[21..])]!=stat.Value.GetInt32())throw new Exception("Kernel import changed Gear condition duration.");continue;}
+                    if(stat.Name=="gear_command_flags")
+                    {if(imported.Roster.Get(int.Parse(character.Name)).GearCommandFlags!=stat.Value.GetInt32())throw new Exception("Kernel import changed pilot Gear command flags.");continue;}
                     if(!stat.Name.StartsWith("gear_",StringComparison.Ordinal))continue;
                     string member=string.Concat(stat.Name[5..].Split('_').Select(static word=>char.ToUpperInvariant(word[0])+word[1..]));
-                    if(Convert.ToInt64(typeof(GearState).GetField(member)?.GetValue(gear)??throw new Exception("Unknown imported Gear field: "+member))!=stat.Value.GetInt64())throw new Exception("Kernel import changed Gear combat field: "+stat.Name);
+                    if(Convert.ToInt64(typeof(GearState).GetField(member)?.GetValue(gear)??typeof(GearState).GetProperty(member)?.GetValue(gear)??throw new Exception("Unknown imported Gear field: "+member))!=stat.Value.GetInt64())throw new Exception("Kernel import changed Gear combat field: "+stat.Name);
                 }
                 importedGears++;
             }
@@ -206,7 +218,8 @@ internal static class XenoDomainContracts
 
         foreach (string file in args)
         {
-            if (file.StartsWith("--turn-cases=", StringComparison.Ordinal) || file.StartsWith("--shop-cases=", StringComparison.Ordinal) || file.StartsWith("--item-menu-cases=", StringComparison.Ordinal) || file.StartsWith("--entry-cases=", StringComparison.Ordinal) || file.StartsWith("--damage-application-cases=", StringComparison.Ordinal) || file.StartsWith("--navigation-cases=", StringComparison.Ordinal) || file.StartsWith("--status-cases=", StringComparison.Ordinal) || file.StartsWith("--marker-cases=", StringComparison.Ordinal) || file.StartsWith("--item-cases=", StringComparison.Ordinal) || file.StartsWith("--menu-cases=", StringComparison.Ordinal) || file.StartsWith("--damage-cases=", StringComparison.Ordinal) || file.StartsWith("--escape-cases=", StringComparison.Ordinal) || file.StartsWith("--encounters=", StringComparison.Ordinal) || file.StartsWith("--enemy-cases=", StringComparison.Ordinal) || file.StartsWith("--field-program=", StringComparison.Ordinal) || file.StartsWith("--title-program=", StringComparison.Ordinal)) continue;
+            if(file.StartsWith("--gear-equipment=",StringComparison.Ordinal)) { GearEquipmentContracts.Run(file[17..]);continue; }
+            if (file.StartsWith("--effect-program=",StringComparison.Ordinal) || file.StartsWith("--turn-cases=", StringComparison.Ordinal) || file.StartsWith("--shop-cases=", StringComparison.Ordinal) || file.StartsWith("--item-menu-cases=", StringComparison.Ordinal) || file.StartsWith("--entry-cases=", StringComparison.Ordinal) || file.StartsWith("--damage-application-cases=", StringComparison.Ordinal) || file.StartsWith("--navigation-cases=", StringComparison.Ordinal) || file.StartsWith("--status-cases=", StringComparison.Ordinal) || file.StartsWith("--marker-cases=", StringComparison.Ordinal) || file.StartsWith("--item-cases=", StringComparison.Ordinal) || file.StartsWith("--menu-cases=", StringComparison.Ordinal) || file.StartsWith("--damage-cases=", StringComparison.Ordinal) || file.StartsWith("--escape-cases=", StringComparison.Ordinal) || file.StartsWith("--encounters=", StringComparison.Ordinal) || file.StartsWith("--enemy-cases=", StringComparison.Ordinal) || file.StartsWith("--field-program=", StringComparison.Ordinal) || file.StartsWith("--title-program=", StringComparison.Ordinal)) continue;
             if (Path.GetFileName(file).StartsWith("readiness", StringComparison.Ordinal)) { ReadinessContracts.Run(file); continue; }
             if (Path.GetFileName(file).StartsWith("result", StringComparison.Ordinal)) { RewardContracts.Run(file); continue; }
             using var fixture = JsonDocument.Parse(File.ReadAllText(file)); int cases = 0, assertions = 0; long physicalBytes=0;
@@ -231,8 +244,11 @@ internal static class XenoDomainContracts
                     foreach(var gearField in source.EnumerateObject())
                     {
                         if(!gearField.Name.StartsWith("gear_",StringComparison.Ordinal))continue;
+                        if(gearField.Name.StartsWith("gear_accessory_",StringComparison.Ordinal) && int.TryParse(gearField.Name[15..],out int gearAccessory)){actor.Gear.Accessories[gearAccessory]=gearField.Value.GetInt32();continue;}
+                        if(gearField.Name.StartsWith("gear_status_duration_",StringComparison.Ordinal)){actor.Gear.StatusDurations[int.Parse(gearField.Name[21..])]=gearField.Value.GetInt32();continue;}
                         string gearName=string.Concat(gearField.Name[5..].Split('_').Select(static word=>char.ToUpperInvariant(word[0])+word[1..]));
                         if(typeof(GearState).GetField(gearName) is { FieldType: var type } gearMember && type==typeof(int)) gearMember.SetValue(actor.Gear,gearField.Value.GetInt32());
+                        else if(typeof(GearState).GetProperty(gearName) is {CanWrite:true,PropertyType:var propertyType} gearProperty && propertyType==typeof(int))gearProperty.SetValue(actor.Gear,gearField.Value.GetInt32());
                     }
                     actor.Gear.Hp = source.GetProperty("gear_hp").GetInt64(); actor.Gear.MaxHp = source.GetProperty("gear_max_hp").GetInt64();
                     actor.Gear.Status7c = source.GetProperty("gear_status7c").GetInt32(); actor.Gear.Fuel = source.GetProperty("fuel").GetInt64(); actor.Gear.MaxFuel = source.GetProperty("max_fuel").GetInt64();
@@ -258,7 +274,7 @@ internal static class XenoDomainContracts
                     if (id != identity && id != identity + ".character." + character) continue;
                     if (encounter[attacker].Character.CommandLoadout is 4 or 7) break;
                     var parameters = flow.GetProperty("parameters");
-                    var command = new CombatCommand(CombatOperation.Physical, encounter[attacker], encounter[targetSlot], Power: parameters.GetProperty("power").GetInt32(), HitModifier: parameters.GetProperty("hit_modifier").GetInt32(), Party: parameters.GetProperty("party").GetBoolean(),AttackFlags:parameters.TryGetProperty("attack_flags",out var flags)?flags.GetInt32():0,PowerComponents:parameters.TryGetProperty("power_components",out var components)?components.GetInt32():0,PowerMode:parameters.TryGetProperty("power_mode",out var powerMode)?powerMode.GetInt32():0);
+                    var command = new CombatCommand(parameters.TryGetProperty("operation",out var operation)?Enum.Parse<CombatOperation>(operation.GetString()!):CombatOperation.Physical, encounter[attacker], encounter[targetSlot], Accuracy:parameters.TryGetProperty("accuracy",out var accuracy)?accuracy.GetInt32():0, AccuracyMode:parameters.TryGetProperty("accuracy_mode",out var accuracyMode)?accuracyMode.GetInt32():0,StatSelector:parameters.TryGetProperty("stat_selector",out var statSelector)?statSelector.GetInt32():0, Power: parameters.GetProperty("power").GetInt32(), HitModifier: parameters.GetProperty("hit_modifier").GetInt32(), Party: parameters.GetProperty("party").GetBoolean(),AttackFlags:parameters.TryGetProperty("attack_flags",out var flags)?flags.GetInt32():0,PowerComponents:parameters.TryGetProperty("power_components",out var components)?components.GetInt32():0,PowerMode:parameters.TryGetProperty("power_mode",out var powerMode)?powerMode.GetInt32():0,DefenceMode:parameters.TryGetProperty("defence_mode",out var defenceMode)?defenceMode.GetInt32():0,Element:parameters.TryGetProperty("element",out var element)?element.GetInt32():0);
                     long beforePhysical=GC.GetAllocatedBytesForCurrentThread();
                     var result = executor.ExecuteImmediate(state, command);physicalBytes+=GC.GetAllocatedBytesForCurrentThread()-beforePhysical; if (!result.Succeeded) throw new Exception(result.Error);
                     physical = true; break;
@@ -286,13 +302,14 @@ internal static class XenoDomainContracts
                         else
                         {
                             var actor = participant.Character;
-                            actual = path[2].GetString() switch { "gear_hp"=>actor.Gear.Hp, "hp" => actor.Hp, "status7c" => actor.Status7c, "status80" => actor.Status80, "commands_enabled" => actor.CommandsEnabled, "kill_tracker" => actor.KillTracker, _ => throw new Exception("Unhandled arithmetic assertion.") };
+                            actual = path[2].GetString() switch { "max_hp"=>actor.MaxHp,"gear_max_hp"=>actor.Gear.MaxHp,"gear_hp"=>actor.Gear.Hp, "hp" => actor.Hp, "status7c" => actor.Status7c, "status80" => actor.Status80,"status84"=>actor.Status84,"status88"=>actor.Status88,"status8c"=>actor.Status8c, "commands_enabled" => actor.CommandsEnabled, "kill_tracker" => actor.KillTracker, _ => throw new Exception("Unhandled arithmetic assertion.") };
                         }
                     }
                     else if (section == "battle" && path[1].GetString() == "damage")
                     {
                         var packet = encounter.Damage[int.Parse(path[2].GetString()!)]; actual = path[3].GetString() == "type" ? packet.Type : packet.Amount;
                     }
+                    else if(section=="battle" && path[1].GetString()=="recovery_mask")actual=encounter.RecoveryMask;
                     else continue; // Event lifecycle is verified by the shared scheduler contracts.
                     long value = expected.GetProperty("value").GetInt64();
                     if (actual != value) throw new Exception($"{test.GetProperty("name").GetString()} {path}: expected {value}, actual {actual}, physical={physical}, post={post}.");

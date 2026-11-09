@@ -7,7 +7,7 @@ using Wol.Engine.World;
 
 namespace Xeno;
 
-public struct ScriptRequestState { public int Requested, Running, Completed, Priority, Order; }
+public struct ScriptRequestState { public int Requested, Running, Completed, Priority, Order, Generation; }
 public record struct FieldDialogueStyle
 {
     public double X, Y, Width, Height; public uint Flags;
@@ -34,6 +34,11 @@ public sealed class ScriptEntityState : ActorPhysicsState
         get => (Flags0&0x81)==0;
         set { if (value.HasValue) Flags0=value.Value?Flags0&~0x80u:Flags0|0x80u; }
     }
+    public override bool FollowPlayer
+    {
+        get => Character!=null && (Flags0&0x01000001)==0x01000000;
+        set => Flags0=value?Flags0|0x01000000u:Flags0&~0x01000000u;
+    }
     private float _fixedFacing;
     public override float? FixedFacing
     {
@@ -47,7 +52,11 @@ public sealed class ScriptEntityState : ActorPhysicsState
         set => Flags0=value?Flags0&~1u:Flags0|1u;
     }
     public long UpdateTick;
+    public int ScriptGeneration;
     public int InventorySlot, InventoryFree, ItemQuery, ItemCount, GoldOperand, PartySlotIndex;
+    public Vector3 QueryColor;
+    public int QueryMaterial;
+    public int QueryCoordinate, QueryTargetCoordinate, QueryValue;
     private uint _flags0;
     public uint Flags0
     {
@@ -121,6 +130,18 @@ public sealed class FieldEncounterState
 /// <summary>One scene owns its actual script requests and flags. Campaign stats and source words stay on XenoWorld.</summary>
 public sealed class XenoFieldState
 {
+    public bool GearGraphics;
+    public int GearShadowScale;
+    public int AudioBank=-1;
+    public int AudioKeepMask;
+    private readonly short[] _squareRoots=[];
+    public int SquareRoot(int value)
+    {
+        if(value==0)return 0;
+        int leading=System.Numerics.BitOperations.LeadingZeroCount(value<0?~(uint)value:(uint)value)&~1;
+        int normalized=leading<24?value>>(24-leading):value<<(leading-24);
+        return (int)((uint)(_squareRoots[normalized-64]<<((31-leading)/2))>>12);
+    }
     public readonly ScriptVariables Variables = new(0x400,0x400);
     public readonly ScriptEntityState[] Entities;
     public readonly ScriptRequestState[] Requests;
@@ -130,6 +151,7 @@ public sealed class XenoFieldState
     public readonly FieldCheckpointState Checkpoint;
     public readonly FieldMenuState Menu = new();
     public readonly ShopState? Shop;
+    public readonly GearShopState? GearShop;
     public readonly FieldEncounterState Encounters = new();
     public readonly FieldTransitionState Transition = new();
     public readonly FieldMovieState Movie = new();
@@ -140,11 +162,17 @@ public sealed class XenoFieldState
     public readonly int FieldId;
     public IFlowControl<XenoWorld>? Events;
     public int InitializedCount, RequestOrder, MenuMode;
+    public int ScreenTransitionRequested,ScreenTransitionRunning,ScreenTransitionCompleted,ScreenTransitionTicks=1;
     public bool FirstTick, MenuOpen, PauseDisabled, EncountersEnabled = true, BattlePending;
     public int Notifications { get; private set; }
 
     public XenoFieldState(JsonElement program,FieldCheckpointState? checkpoint=null)
     {
+        if(program.TryGetProperty("field_rules",out var rules) && rules.TryGetProperty("square_roots",out var roots))
+        {
+            if(roots.GetArrayLength()!=192)throw new ArgumentException("The field square-root table requires 192 entries.");
+            _squareRoots=new short[192];int index=0;foreach(var root in roots.EnumerateArray())_squareRoots[index++]=root.GetInt16();
+        }
         Checkpoint=checkpoint??new();
         FieldId = program.GetProperty("source").TryGetProperty("field", out var sourceField) ? sourceField.GetInt32() : -1;
         if (program.GetProperty("world").TryGetProperty("vars",out var variables)) foreach (var variable in variables.EnumerateObject())
@@ -153,7 +181,20 @@ public sealed class XenoFieldState
             if (address>=0x400) Variables.Write(address,variable.Value.GetInt64());
         }
         var world = program.GetProperty("world"); int count = 0;
-        if (world.TryGetProperty("shop_catalog",out var merchant)) Shop=new(new ShopCatalog(merchant));
+        if(world.TryGetProperty("screen_transition",out var transition))
+        {ScreenTransitionRequested=transition.GetProperty("requested").GetInt32();ScreenTransitionRunning=transition.GetProperty("running").GetInt32();ScreenTransitionCompleted=transition.GetProperty("completed").GetInt32();ScreenTransitionTicks=transition.GetProperty("ticks").GetInt32();}
+        if (world.TryGetProperty("shop_catalog",out var merchant))
+        {
+            var catalogs=new ShopCatalog[merchant.ValueKind==JsonValueKind.Array?merchant.GetArrayLength():1];
+            if(merchant.ValueKind==JsonValueKind.Array){int index=0;foreach(var entry in merchant.EnumerateArray())catalogs[index++]=new(entry);}else catalogs[0]=new(merchant);
+            Shop=new(catalogs);
+        }
+        if(world.TryGetProperty("gear_shop_catalog",out var gearMerchants))
+        {
+            var catalogs=new GearMerchantCatalog[gearMerchants.GetArrayLength()];int index=0;
+            foreach(var entry in gearMerchants.EnumerateArray())catalogs[index++]=new(entry);
+            GearShop=new(new GearEquipmentCatalog(world.GetProperty("gear_equipment")),catalogs);
+        }
         if (world.TryGetProperty("entities", out var entities))
             foreach (var entity in entities.EnumerateObject()) count = Math.Max(count, int.Parse(entity.Name, CultureInfo.InvariantCulture) + 1);
         if (count > 256) throw new ArgumentException("A field has too many source actors.");

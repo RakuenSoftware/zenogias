@@ -5,7 +5,7 @@ using Wol.Engine.Combat;
 
 namespace Xeno.Combat;
 
-public enum BattleActionKind : byte { End, Attack, Approach, Animation, CopyEnemy, ShowName, Delay, Camera, HideName, Relocate, Return, Item }
+public enum BattleActionKind : byte { End, Attack, Approach, Animation, CopyEnemy, ShowName, Delay, Camera, HideName, Relocate, Return, Item, DefaultAnimation, CastPrepare, PrepareAbility }
 public enum TargetRow : byte { Any, Same, Other }
 
 [InlineArray(BattleState.SlotCount)]
@@ -32,7 +32,7 @@ public sealed partial class AttackProfile
     public CommandStep<XenoWorld, CombatCommand>[][][] Records { get; init; } = [];
 }
 
-public enum BattleProgram : byte { None, Turn, EndTurn, Reaction, PlayerApproach, PlayerAttack, PlayerMove, PlayerReturn, PlayerItem }
+public enum BattleProgram : byte { None, Turn, EndTurn, Reaction, PlayerApproach, PlayerAttack, PlayerMove, PlayerReturn, PlayerItem, PlayerTechnique }
 
 public sealed class BattleActionQueue
 {
@@ -60,6 +60,7 @@ public sealed class TurnCycle
 /// <summary>The source enemy program has sixteen byte and eight word variables.</summary>
 public sealed class EnemyMemory
 {
+    public int[] Fixed { get; } = new int[4];
     public byte[] Bytes { get; } = new byte[16];
     public ushort[] Words { get; } = new ushort[8];
 }

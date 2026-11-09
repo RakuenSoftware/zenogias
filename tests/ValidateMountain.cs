@@ -27,10 +27,22 @@ public partial class ValidateMountain : Node
                 }
             }
             bool traverse = System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--traverse");
-            bool burningStory=System.Array.Exists(OS.GetCmdlineUserArgs(),arg=>arg=="--burning-story");
+            bool aftermathOnly=System.Array.Exists(OS.GetCmdlineUserArgs(),arg=>arg=="--aftermath-only");
+            bool burningStory=aftermathOnly || System.Array.Exists(OS.GetCmdlineUserArgs(),arg=>arg=="--burning-story");
             bool returnTrip = burningStory || System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--descent");
             traverse |= returnTrip; bool descent = false;
             bool path = traverse || descent || System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--path");
+            if(aftermathOnly)
+            {
+                loop.ChangeField(3);
+                for(int frame=0;frame<600 && (loop.Paused || loop.Campaign==null);frame++)
+                {
+                    await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
+                    if(loop.Failure!="")throw new InvalidOperationException(loop.Failure);
+                }
+            }
+            else
+            {
             if (traverse)
             {
                 // The mountain visit follows Alice's original scene. Its source
@@ -298,6 +310,7 @@ public partial class ValidateMountain : Node
                 GD.Print($"XENO_MOUNTAIN_STORY_PASS field={stage.Field} progress={stage.Progress} result={stage.ResultField}");
             }
             }
+            }
             if(burningStory)
             {
                 GD.Print($"XENO_BURNING_PARTY count={loop.Campaign!.Roster.Active.Count}");
@@ -337,11 +350,37 @@ public partial class ValidateMountain : Node
                     }
                     loop._PhysicsProcess(1d/loop.SceneTickHz);
                     if(tick%8==0 || loop.Paused)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
-                    if(loop.FieldId==3 && !loop.Paused && loop.FieldView?.Field.ControlEnabled==true) {finished=true;break;}
+                    if(loop.FieldId==1024 && !loop.Paused && loop.FieldView?.Field.ControlEnabled==true && loop.Campaign!.Variables.Read(0,false)==24) {finished=true;break;}
                     if(tick%600==0)GD.Print($"XENO_BURNING_LAHAN_PROGRESS tick={tick} field={loop.FieldId} source_progress={loop.Campaign?.Variables.Read(0,false)} control={loop.FieldView?.Field.ControlEnabled} movie={loop.FieldMovie?.Active?.Asset}");
+
                 }
-                if(!finished)throw new InvalidOperationException("The original burning-Lahan story did not reach its post-battle field.");
-                GD.Print("XENO_BURNING_LAHAN_STORY_PASS original_events=1 original_battles=1 post_battle_field=3");
+                if(!finished)throw new InvalidOperationException("The original burning-Lahan story did not complete its exile scene and world-map arrival.");
+                if(loop.Campaign!.Roster.Active.Count!=1 || loop.Campaign.Roster.Active[0].Id!=0 || loop.Campaign.Roster.Get(0).Mounted)throw new InvalidOperationException("The exile scene did not retain Fei alone on foot.");
+                foreach(int character in new[]{0,2})
+                {
+                    var gear=loop.Campaign.Roster.Get(character).Gear;
+                    if(gear.Hp!=gear.MaxHp || gear.Fuel!=gear.MaxFuel)throw new InvalidOperationException("The original aftermath did not restore canonical Gear HP and fuel for character "+character);
+                }
+                GD.Print($"XENO_BURNING_LAHAN_STORY_PASS original_events=1 continuous_battles={(aftermathOnly?0:1)} post_battle_field=3 exile_scene=1 worldmap=1024 progress=24");
+                if(loop.WorldMapConfiguration!=1)throw new InvalidOperationException("Exile retained the pre-attack world-map configuration.");
+                bool forestEntrance=false;
+                for(int tick=0;tick<1800;tick++)
+                {
+                    var map=loop.FieldView!.Field;map.SetPhysicsProcess(false);
+                    var target=new Vector3(461.73047f,0,-176.25f);
+                    var delta=target-map.Actors[map.PlayerId].Position;delta.Y=0;
+                    map.MoveActor(delta.Normalized(),1d/30);
+                    loop._PhysicsProcess(1d/30);
+                    if(tick%8==0)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
+                    if(loop.Failure!="")throw new InvalidOperationException(loop.Failure);
+                    if(map.InputPrompt.Visible && map.InputPrompt.Text=="Blackmoon Forest") {forestEntrance=true;break;}
+                }
+                if(!forestEntrance)throw new InvalidOperationException("Fei could not walk from exile arrival to the original Blackmoon Forest entrance.");
+                GD.Print("XENO_BLACKMOON_APPROACH_PASS original_worldmap_configuration=1 physical_traversal=1 source_entrance_prompt=1");
+                foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--forest-world-out="))
+                {
+                    using var output=System.IO.File.Create(argument[19..]);using var writer=new System.Text.Json.Utf8JsonWriter(output);loop.Campaign.WriteSave(writer);
+                }
             }
             foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--capture=") && DisplayServer.GetName() != "headless")
             { for (int tick = 0; tick < 30; tick++) { loop.FieldView!.Field._PhysicsProcess(1d / 30); loop.FieldView.Field.AdvancePresentation(); } await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb(); image.SavePng(arg[10..]); }

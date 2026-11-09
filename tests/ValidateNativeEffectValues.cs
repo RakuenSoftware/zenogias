@@ -30,8 +30,19 @@ public partial class ValidateNativeEffectValues:Node3D,IFlowPresentation<XenoPre
                 using var definition=Json.ParseString("""{"schema":1,"pixel_size":0.015625,"frames":{"0":{"size":[2,2],"offset":[0,0],"source_extent":0,"source_height":0}},"animations":{"idle.0":[{"frame":0,"ticks":1}],"idle.1":[{"frame":0,"ticks":1}],"idle.2":[{"frame":0,"ticks":1}],"idle.3":[{"frame":0,"ticks":1}],"idle.4":[{"frame":0,"ticks":1}]}}""").AsGodotDictionary();
                 int extent=test.TryGetProperty("target_extent",out var rawExtent)?rawExtent.GetInt32():0;
                 definition["frames"].AsGodotDictionary()["0"].AsGodotDictionary()["source_extent"]=extent>255?extent/2:extent;
+                if(test.TryGetProperty("target_height",out var height))definition["frames"].AsGodotDictionary()["0"].AsGodotDictionary()["source_height"]=height.GetInt32();
                 using var atlas=new Godot.Collections.Dictionary { ["0"]=texture };
                 foreach(string actor in scene.Actors.Keys)if(scene.SetCharacter(actor,definition,atlas)!=Error.Ok)throw new Exception("Cannot bind native drawing fixture.");
+                if(test.TryGetProperty("camera_pose",out var cameraPose))
+                {
+                    var eye=cameraPose.GetProperty("eye");var at=cameraPose.GetProperty("target");
+                    scene.Camera.Fov=(float)(Math.Atan(112d/cameraPose.GetProperty("projection").GetDouble())*360/Math.PI);
+                    if(cameraPose.TryGetProperty("frustum",out var frustum) && frustum.GetBoolean())
+                    {
+                        scene.Camera.Fov=75;scene.Camera.SetFrustum((float)(224*.05/cameraPose.GetProperty("projection").GetDouble()),new Vector2(0,(float)(52*.05/cameraPose.GetProperty("projection").GetDouble())),.05f,2000);
+                    }
+                    scene.SnapCamera(CameraPart.Eye,new(eye[0].GetSingle(),eye[1].GetSingle(),eye[2].GetSingle()));scene.SnapCamera(CameraPart.Target,new(at[0].GetSingle(),at[1].GetSingle(),at[2].GetSingle()));
+                }
                 var world=new XenoWorld { RandomSeed=test.GetProperty("world").GetProperty("random_seed").GetUInt32() };
                 if(test.TryGetProperty("target_extent",out _))
                 {
@@ -42,6 +53,43 @@ public partial class ValidateNativeEffectValues:Node3D,IFlowPresentation<XenoPre
                     scene.Camera.Projection=Camera3D.ProjectionType.Perspective;
                     var playback=world.BeginBattle().Queue.Playback;
                     var plan=new System.Collections.Generic.List<BattleAction> { new(BattleActionKind.Item,TargetMask:1<<10) };playback.Begin(ref plan);
+                }
+                if(test.TryGetProperty("recipient_mask",out var recipientMask))
+                {
+                    var battle=world.BeginBattle();battle.Queue.Actor=battle[3];
+                    var plan=new System.Collections.Generic.List<BattleAction>{new(BattleActionKind.Attack,TargetMask:recipientMask.GetInt32()){Target=0}};battle.Queue.Playback.Begin(ref plan);battle.Queue.Playback.Advance();
+                }
+                using var stageMaterial=new StandardMaterial3D {AlbedoColor=new(1,.5f,.25f,.75f)};
+                using var effectMaterial=new StandardMaterial3D {AlbedoColor=new(.2f,.4f,.6f,.8f)};
+                using var stageMesh=new ArrayMesh();using var effectMesh=new ArrayMesh();
+                if(test.TryGetProperty("geometry_tint",out var tint))
+                {
+                    using var arrays=new Godot.Collections.Array();arrays.Resize((int)Mesh.ArrayType.Max);arrays[(int)Mesh.ArrayType.Vertex]=new Vector3[]{Vector3.Zero,Vector3.Right,Vector3.Up};
+                    stageMesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles,arrays);stageMesh.SurfaceSetMaterial(0,stageMaterial);
+                    effectMesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles,arrays);effectMesh.SurfaceSetMaterial(0,effectMaterial);
+                    scene.ModelMeshes.Add(stageMesh);scene.ModelMeshes.Add(effectMesh);
+                    if(scene.PrepareGeometryTint(1)!=Error.Ok || scene.SetGeometryTint(tint.GetProperty("first").GetInt32(),1)!=Error.Ok || scene.SetGeometryTint(tint.GetProperty("last").GetInt32(),tint.GetProperty("duration").GetInt32())!=Error.Ok)throw new Exception("Cannot bind the arena palette.");
+                    scene.GeometryTint!.Advance(tint.GetProperty("elapsed").GetInt32());int weight=tint.GetProperty("weight").GetInt32();float gain=1-weight/32f;
+                    if(scene.GeometryTint.Weight!=weight || stageMaterial.AlbedoColor!=new Color(gain,gain*.5f,gain*.25f,.75f) || effectMaterial.AlbedoColor!=new Color(.2f,.4f,.6f,.8f))throw new Exception("The arena tint changed its native integer clock, alpha or effect palette: "+test.GetProperty("name"));
+                    assertions+=4;
+                }
+                if(test.TryGetProperty("motion_steering",out var steering))
+                {
+                    var velocity=steering.GetProperty("velocity");var point=steering.GetProperty("destination");var expected=steering.GetProperty("expected");
+                    float quantum=128*60f/(65536*64);
+                    var update=new ActorMotionUpdate(Velocity:new(velocity[0].GetSingle(),velocity[1].GetSingle(),velocity[2].GetSingle()),Destination:new(point[0].GetSingle(),point[1].GetSingle(),point[2].GetSingle()),CaptureDestination:true);
+                    var turn=new ActorMotionUpdate(SteeringRadians:steering.GetProperty("maximum").GetInt32()*4*Mathf.Tau/4096,PositionQuantum:1/64f,SteeringVelocityQuantum:quantum,SteeringAngleQuantum:Mathf.Tau/4096);
+                    if(scene.SetActorMotion("1000",update)!=Error.Ok || scene.SetActorMotion("1000",turn)!=Error.Ok)throw new Exception("Cannot steer the native integrator.");
+                    var actual=scene.ActorMotion["1000"].Velocity;
+                    for(int axis=0;axis<3;axis++)if(Math.Abs(actual[axis]-expected[axis].GetSingle())>quantum*4)throw new Exception($"{test.GetProperty("name")}: steered velocity {actual}, native {expected}.");
+                    assertions+=3;
+                }
+                if(test.TryGetProperty("motion_step",out var motionStep))
+                {
+                    var velocity=motionStep.GetProperty("velocity");int ticks=motionStep.GetProperty("ticks").GetInt32();
+                    var update=new ActorMotionUpdate(Velocity:new(velocity[0].GetSingle(),velocity[1].GetSingle(),velocity[2].GetSingle()),Acceleration:new(0,motionStep.GetProperty("gravity").GetSingle(),0),Integration:MotionIntegration.Explicit);
+                    if(scene.SetActorMotion("1000",update)!=Error.Ok || scene.AdvanceActorMotion("1000",ticks)!=Error.Ok || scene.ActorPresentationTick!=0)throw new Exception("Motion prewarming advanced another owner or clock.");
+                    assertions++;
                 }
                 var bindings=new XenoSceneBindings(test,scene,_audio,static(_,asset)=>new AudioStreamWav { ResourceName=asset,MixRate=8000,Data=new byte[8000] });
                 var catalog=test.GetProperty("catalog");var programs=new FlowProgram<XenoWorld,XenoPresentation>[catalog.GetArrayLength()];int slot=0;
@@ -55,11 +103,57 @@ public partial class ValidateNativeEffectValues:Node3D,IFlowPresentation<XenoPre
                 }
                 for(int tick=0;tick<test.GetProperty("ticks").GetInt32();tick++) { _events.AdvanceTick();scene.AdvancePresentation(); }
                 var state=bindings.Field.Effects;var effect=state.Invocations[0];
+                if(test.TryGetProperty("expected_actor_heading",out var heading))
+                {
+                    if(Math.Abs(Mathf.AngleDifference(scene.ActorHeadings["1000"],heading.GetSingle()))>.00001f)throw new Exception("A linked effect used a later angle instead of its captured turn operand.");assertions++;
+                }
+                if(test.TryGetProperty("expected_camera_eye",out var cameraEye))
+                {
+                    var required=new Vector3(cameraEye[0].GetSingle(),cameraEye[1].GetSingle(),cameraEye[2].GetSingle());
+                    if(scene.CameraEye.DistanceTo(required)>1f/64)throw new Exception($"{test.GetProperty("name")}: radial camera {scene.CameraEye}, native {required}.");assertions+=3;
+                }
+                if(test.TryGetProperty("expected_captured_speed",out var capturedSpeed))
+                {
+                    if(!Array.Exists(effect.Bound,operand=>Math.Abs(operand.SpeedTowardDestination-capturedSpeed.GetDouble())<.00001))throw new Exception("A linked projectile overwrote its captured movement speed.");assertions++;
+                }
+                if(test.TryGetProperty("expected_motion_destination",out var destination))
+                {
+                    var required=new Vector3(destination[0].GetSingle(),destination[1].GetSingle(),destination[2].GetSingle());
+                    if(scene.ActorMotion["1000"].Destination!.Value.DistanceTo(required)>.00001f)throw new Exception("The effect captured another actor's destination or lost source coordinate rounding.");assertions+=3;
+                }
+                if(test.TryGetProperty("expected_actor_position",out var position))
+                {
+                    var required=new Vector3(position[0].GetSingle(),position[1].GetSingle(),position[2].GetSingle());
+                    if(scene.Actors["1000"].Position.DistanceTo(required)>.00001f)throw new Exception($"{test.GetProperty("name")}: effect position {scene.Actors["1000"].Position}, expected {required}.");assertions+=3;
+                }
+                if(test.TryGetProperty("expected_screen_effect",out var screen))
+                {
+                    var channels=screen.GetProperty("color");var actual=scene.ScreenEffect.Color;
+                    for(int channel=0;channel<4;channel++)if(Math.Abs(actual[channel]-channels[channel].GetSingle())>.00001f)throw new Exception("The retained native fader changed its color: "+test.GetProperty("name"));
+                    if(scene.HasColorEffect!=screen.GetProperty("present").GetBoolean() || (int)scene.ColorEffectBlend!=screen.GetProperty("blend").GetInt32() || scene.ColorEffectGain!=screen.GetProperty("gain").GetSingle())throw new Exception("The retained native fader changed its blend or gain: "+test.GetProperty("name"));
+                    assertions+=7;
+                }
+                if(test.TryGetProperty("expected_child_target",out var childTarget))
+                {
+                    string target=childTarget.GetInt32().ToString();
+                    if(state.Invocations[1].TargetSlot!=childTarget.GetInt32() || !scene.Actors["1001"].Position.IsEqualApprox(scene.Actors[target].Position))throw new Exception("A running child effect followed a later drawing recipient.");
+                    assertions+=2;
+                }
+                if(test.TryGetProperty("expected_scale",out var scales))
+                {
+                    if(!scene.TryGetActorAppearance("1000",out var appearance))throw new Exception("Missing signed drawing appearance.");
+                    var material=scene.Actors["1000"].GetNode<AnimatedSprite3D>("Sprite").MaterialOverride as ShaderMaterial;
+                    var signs=material!.GetShaderParameter("scale_sign").AsVector3();
+                    for(int axis=0;axis<3;axis++)if(Math.Abs(appearance.Scale[axis]-scales[axis].GetSingle())>.00001f || signs[axis]!=Math.Sign(appearance.Scale[axis]))throw new Exception("Native signed drawing scale changed: "+test.GetProperty("name"));
+                    assertions+=6;
+                }
                 foreach(var expected in test.GetProperty("expected").EnumerateArray())
                 {
                     var address=expected.GetProperty("path");double actual;
                     if(address[0].GetString()=="random_seed")actual=world.RandomSeed;
                     else if(address[0].GetString()=="presentation")actual=state.Active;
+                    else if(address[0].GetString()=="battle")actual=address[1].GetString()=="display"?world.Battle!.Displays.Requested:world.Battle!.CurrentDrawingRecipient;
+                    else if(address[1].GetString()=="_shared")actual=state.SharedLocals[int.Parse(address[3].GetString()!)];
                     else if(address[1].GetString()=="_voices")actual=state.VoiceSeen;
                     else actual=address[2].GetString() switch
                     {

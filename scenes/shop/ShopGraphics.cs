@@ -25,6 +25,7 @@ public sealed class ShopGraphics : IDisposable
     public ScreenQuad?[] Prices { get; }=new ScreenQuad?[768];
     public ScreenQuad?[] SalePrices { get; }=new ScreenQuad?[768];
     public ScreenQuad?[] Descriptions { get; }=new ScreenQuad?[768];
+    public bool[] EmptyDescriptions { get; }=new bool[768];
     public ScreenQuad?[] Text { get; }=new ScreenQuad?[256];
     public ScreenQuad?[] Counts { get; }=new ScreenQuad?[100];
     public ScreenQuad?[] RowCounts { get; }=new ScreenQuad?[100];
@@ -56,6 +57,7 @@ public sealed class ShopGraphics : IDisposable
             foreach (var entry in source.GetProperty(name).EnumerateObject())
             {
                 int id=int.Parse(entry.Name,CultureInfo.InvariantCulture);if ((uint)id>=table.Length) throw new ArgumentException("Original shop label exceeds its source identity range.");
+                if(name=="descriptions" && entry.Value.TryGetProperty("empty",out var empty) && empty.GetBoolean()){EmptyDescriptions[id]=true;continue;}
                 var size=entry.Value.GetProperty("size");table[id]=new(textures[entry.Value.GetProperty("texture").GetString()!],Vector2.Zero,new(size[0].GetSingle(),size[1].GetSingle()),Colors.White);
             }
         foreach (string name in new[]{"main_menu","sell_menu"})

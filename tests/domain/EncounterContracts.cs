@@ -85,6 +85,30 @@ internal static class EncounterContracts
             Console.WriteLine("XENO_NATIVE_GEAR_PREPARATION_PASS original_field=2 formation=2 canonical_gear=1 source_enemy_decisions=5 weltall_attack_records=7 exact_receipts=1");
             world.EndBattle();
         }
+        if(fixture.RootElement.TryGetProperty("recipient_encounters",out var recipientCases))
+        {
+            int recipientPlans=0;
+            foreach(var source in recipientCases.EnumerateArray())
+            {
+                var world=new XenoWorld();var fei=new CharacterState(0){Hp=100,MaxHp=100,Attack=21,Hit=85,Agility=10,ApPerTurn=3};var citan=new CharacterState(2){Hp=120,MaxHp=120,Attack=24,Hit=90,Agility=12,ApPerTurn=3,CommandLoadout=2};
+                world.Roster.AddInactive(fei);world.Roster.AddInactive(citan);world.Roster.SetActive(new[]{0,2});var encounter=new BattleEncounter(world,source,executor);var state=encounter.State;
+                int mask=0;for(int slot=0;slot<11;slot++)if(state[slot].Filled)mask|=1<<slot;
+                foreach(int actor in state.Cycle.Enemies)for(int record=0;record<source.GetProperty("enemy_attacks").GetArrayLength();record++)
+                {
+                    var definition=source.GetProperty("enemy_attacks")[record];if(definition.ValueKind==JsonValueKind.Null || definition.GetProperty("operation").GetString() is not ("physical" or "healing"))continue;
+                    for(int slot=0;slot<11;slot++)if(state[slot].Filled){state[slot].Character.Hp=state[slot].MaxHp;state[slot].Character.Status7c=0;}
+                    state.Decisions.Plan.Add(new(BattleActionKind.Attack,DamageRecord:record,TargetMask:mask));state.Queue.ExpectedProgram=BattleProgram.Turn;state.Queue.Requested++;
+                    var begun=executor.ExecuteImmediate(world,new CombatCommand(CombatOperation.BeginSequence,state[actor]));if(!begun.Succeeded)throw new Exception(begun.Error);
+                    var calculated=encounter.Calculate(actor);if(!calculated.Succeeded)throw new Exception($"Original field {encounter.Field} formation {encounter.Formation}, record {record}: {calculated.Error}");
+                    var advance=executor.ExecuteImmediate(world,new CombatCommand(CombatOperation.AdvanceSequence));if(!advance.Succeeded)throw new Exception(advance.Error);
+                    while(state.Queue.Playback.Phase==SequencePhase.Playing){if(!state.Queue.Playback.Acknowledge(state.Queue.Playback.Requested))throw new Exception("Recipient playback was not owned.");advance=executor.ExecuteImmediate(world,new CombatCommand(CombatOperation.AdvanceSequence));if(!advance.Succeeded)throw new Exception(advance.Error);}
+                    var finished=executor.ExecuteImmediate(world,new CombatCommand(CombatOperation.FinishSequence));if(!finished.Succeeded)throw new Exception(finished.Error);
+                    if(!ReferenceEquals(state[0].Character,fei) || !ReferenceEquals(state[1].Character,citan))throw new Exception("A same-side attack replaced a canonical pilot.");recipientPlans++;
+                }
+                world.EndBattle();
+            }
+            Console.WriteLine($"XENO_NATIVE_SAME_SIDE_TARGETS_PASS encounters={recipientCases.GetArrayLength()} plans={recipientPlans} self=1 allies=1 opponents=1 canonical_records=1");
+        }
         foreach (var source in fixture.RootElement.GetProperty("encounters").EnumerateArray()) for (int size=1;size<=2;size++)
         {
             var world=new XenoWorld();world.Inventory.Categories=[new ItemStack[150],new ItemStack[100],new ItemStack[200],new ItemStack[100],new ItemStack[150]];var fei=new CharacterState(0) { Hp=100,MaxHp=100,Attack=21,Hit=85,Agility=10,ApPerTurn=3,LearningRate=2 };

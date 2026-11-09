@@ -20,14 +20,14 @@ public sealed class ShopCatalog
     {
         if (source.GetProperty("schema").GetInt32()!=1) throw new ArgumentException("Unsupported merchant resource schema.");
         Merchant=source.GetProperty("merchant").GetInt32();
-        if (Merchant!=1) throw new ArgumentException("Only the verified Lahan merchant is installed.");
+        if ((uint)Merchant>=40) throw new ArgumentException("Invalid original merchant identity.");
         var stock=source.GetProperty("stock");
-        if (stock.GetArrayLength() is <1 or >8) throw new ArgumentException("Invalid original merchant stock count.");
+        if (stock.GetArrayLength()>90) throw new ArgumentException("Invalid original merchant stock count.");
         _stock=new ShopStockEntry[stock.GetArrayLength()];int row=0;
         foreach (var entry in stock.EnumerateArray())
         {
             int item=entry.GetProperty("item").GetInt32();uint price=entry.GetProperty("price").GetUInt32();
-            if (item is <1 or >255 || price>65535) throw new ArgumentException("Invalid original shop stock record.");
+            if ((uint)item>=768 || (item&255)==0 || price>65535) throw new ArgumentException("Invalid original shop stock record.");
             for (int previous=0;previous<row;previous++) if (_stock[previous].Item==item) throw new ArgumentException("A merchant stock item occurs twice.");
             _stock[row++]=new(item,price);
         }
@@ -42,16 +42,30 @@ public sealed class ShopCatalog
 }
 
 /// <summary>Menu choices and their invocation. Quantities, money and equipment belong to the actual campaign.</summary>
-public sealed class ShopState(ShopCatalog catalog)
+public sealed class ShopState
 {
-    public ShopCatalog Catalog { get; }=catalog;
+    private readonly ShopCatalog[] _catalogs;
+    private readonly int[][] _baskets;
+    public ReadOnlySpan<ShopCatalog> Catalogs => _catalogs;
+    public ShopCatalog Catalog { get; private set; }
+    public int[] Basket { get; private set; }
+    public ShopState(params ShopCatalog[] catalogs)
+    {
+        if(catalogs.Length is <1 or >40)throw new ArgumentException("A shop owner needs its installed merchant catalogs.");
+        _catalogs=catalogs;_baskets=new int[catalogs.Length][];
+        for(int index=0;index<catalogs.Length;index++)
+        {
+            for(int previous=0;previous<index;previous++)if(catalogs[previous].Merchant==catalogs[index].Merchant)throw new ArgumentException("A merchant catalog occurs twice.");
+            _baskets[index]=new int[catalogs[index].Stock.Length];
+        }
+        Catalog=catalogs[0];Basket=_baskets[0];
+    }
     public XenoWorld? Campaign { get; private set; }
     public PresentationReceipt? Receipt { get; private set; }
     public ShopPage Page { get; private set; }
     public ShopResult Result { get; private set; }
     public int Selection=2,Category=3,Cursor,Scroll,EquippedCursor;
     public bool Confirmation;
-    public readonly int[] Basket=new int[catalog.Stock.Length];
     public readonly int[] SaleQuantities=new int[200];
     public readonly int[] SaleItems=new int[200],SaleSlots=new int[200];
     public readonly CharacterState?[] EquippedChoices=new CharacterState?[11];
@@ -71,9 +85,13 @@ public sealed class ShopState(ShopCatalog catalog)
     }
     public uint MoneyOwned => Campaign?.Gold??0;
     public uint MoneyResult => Page is ShopPage.Buy or ShopPage.BuyConfirm or ShopPage.BuyCancel?unchecked(MoneyOwned-PurchaseTotal):unchecked(MoneyOwned+SaleTotal);
-    public bool Request(XenoWorld world,in PresentationReceipt receipt)
+    public bool Request(XenoWorld world,in PresentationReceipt receipt,int merchant=-1)
     {
         if (IsOpen || !receipt.Awaited || world.Battle!=null) return false;
+        if(merchant<0)merchant=Catalog.Merchant;
+        int selected=0;while(selected<_catalogs.Length && _catalogs[selected].Merchant!=merchant)selected++;
+        if(selected==_catalogs.Length)return false;
+        Catalog=_catalogs[selected];Basket=_baskets[selected];
         Campaign=world;Receipt=receipt;Page=ShopPage.Main;Selection=2;Category=3;Cursor=Scroll=EquippedCursor=0;Confirmation=false;Result=ShopResult.None;
         Array.Clear(Basket);Array.Clear(SaleQuantities);SaleCount=EquippedCount=0;EquipmentOwner=null;SellingEquipped=false;return true;
     }
@@ -109,7 +127,7 @@ public sealed class ShopState(ShopCatalog catalog)
                 if (button==1) Selection=(Selection+2)%3;
                 else if (button==3) Selection=(Selection+1)%3;
                 else if (button==5 || button==4 && Selection==0) Page=ShopPage.Closed;
-                else if (button==4 && Selection==2) { Array.Clear(Basket);Cursor=0;Result=ShopResult.None;Page=ShopPage.Buy; }
+                else if (button==4 && Selection==2) { Array.Clear(Basket);Cursor=Scroll=0;Result=ShopResult.None;Page=ShopPage.Buy; }
                 else if (button==4) { Category=3;Page=ShopPage.Categories; }
                 break;
             case ShopPage.Categories:
@@ -128,10 +146,10 @@ public sealed class ShopState(ShopCatalog catalog)
                 }
                 break;
             case ShopPage.Buy:
-                if (button==1) Cursor=Math.Min(7,Cursor+1);
-                else if (button==3) Cursor=Math.Max(0,Cursor-1);
-                else if (button==0 && CanBuy(Cursor)) Basket[Cursor]++;
-                else if (button==2 && Cursor<Basket.Length && Basket[Cursor]>0) Basket[Cursor]--;
+                if (button==1) {if(Cursor<7)Cursor++;else if(Scroll+8<Basket.Length)Scroll++;}
+                else if (button==3) {if(Cursor>0)Cursor--;else Scroll=Math.Max(0,Scroll-1);}
+                else if (button==0 && CanBuy(Scroll+Cursor)) Basket[Scroll+Cursor]++;
+                else if (button==2 && Scroll+Cursor<Basket.Length && Basket[Scroll+Cursor]>0) Basket[Scroll+Cursor]--;
                 else if (button is 4 or 5 && PurchaseTotal>0) { Page=button==4?ShopPage.BuyConfirm:ShopPage.BuyCancel;Confirmation=false; }
                 else if (button==5) Page=ShopPage.Main;
                 break;
@@ -171,21 +189,22 @@ public sealed class ShopState(ShopCatalog catalog)
     public ShopResult Purchase()
     {
         var world=Campaign??throw new InvalidOperationException("The shop no longer owns a campaign invocation.");
-        var inventory=world.Inventory;var bank=inventory.Categories[0];uint total=0;int required=0,free=0;bool any=false;
-        foreach (var slot in bank) if (slot.Item==0) free++;
+        var inventory=world.Inventory;uint total=0;bool any=false;Span<int> required=stackalloc int[3];required.Clear();
         for (int row=0;row<Basket.Length;row++)
         {
             int quantity=Basket[row];if (quantity is <0 or >99) return Result=ShopResult.Unavailable;if (quantity==0) continue;
-            any=true;var stock=Catalog.Stock[row];int owned=0;bool exists=false;
-            foreach (var slot in bank) if (slot.Item==stock.Item) { owned=slot.Quantity;exists=true;break; }
+            any=true;var stock=Catalog.Stock[row];int category=stock.Item>>8,item=stock.Item&255,owned=0;bool exists=false;
+            if((uint)category>=inventory.Categories.Length)return Result=ShopResult.Unavailable;
+            foreach (var slot in inventory.Categories[category]) if (slot.Item==item) { owned=slot.Quantity;exists=true;break; }
             if (owned+quantity>99) return Result=ShopResult.StackFull;
-            if (!exists) required++;total=checked(total+(uint)quantity*stock.Price);
+            if (!exists) required[category]++;total=checked(total+(uint)quantity*stock.Price);
         }
         if (!any) return Result=ShopResult.NoSelection;
-        if (required>free) return Result=ShopResult.InventoryFull;
+        for(int category=0;category<required.Length;category++)if(required[category]>0)
+        {int free=0;foreach(var slot in inventory.Categories[category])if(slot.Item==0)free++;if(required[category]>free)return Result=ShopResult.InventoryFull;}
         if (total>world.Gold) return Result=ShopResult.InsufficientGold;
         // No callbacks or independent state can intervene between validation and mutation.
-        for (int row=0;row<Basket.Length;row++) if (Basket[row]>0 && !inventory.Add(0,Catalog.Stock[row].Item,Basket[row])) throw new InvalidOperationException("A validated purchase could not update its actual inventory slot.");
+        for (int row=0;row<Basket.Length;row++) if (Basket[row]>0 && !inventory.Add(Catalog.Stock[row].Item>>8,Catalog.Stock[row].Item&255,Basket[row])) throw new InvalidOperationException("A validated purchase could not update its actual inventory slot.");
         world.Gold-=total;Array.Clear(Basket);return Result=ShopResult.Ok;
     }
     public void SelectSaleCategory(int category)

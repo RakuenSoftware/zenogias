@@ -7,7 +7,24 @@ public readonly record struct BattleItem(int Descriptor,int Factor,int Flags,int
 }
 
 /// <summary>Selector identities and calculation results; quantities belong only to InventoryState.</summary>
-public enum BattleItemStage : byte { Idle,List,Targeting,Committed }
+public enum BattleSelectionStage : byte { Idle,List,Targeting,Committed }
+public enum BattleSelectionKind : byte { Items,Techniques }
+
+/// <summary>The current player's one list and target cursor, shared by Items and Chi/Ether.</summary>
+public sealed class BattleSelection
+{
+    public BattleSelectionKind Kind;
+    public BattleSelectionStage Stage;
+    public int Cursor,Scroll,Pointer=4,Counter,Target=-1,Descriptor,CommittedMask,Technique;
+    public long Revision;
+    public void AdvanceTick()
+    {
+        if(Stage!=BattleSelectionStage.List)return;
+        if(++Counter>=3){Counter=0;Pointer=Pointer==0?4:Pointer-1;Revision++;}
+    }
+}
+
+public readonly record struct BattleTechnique(int Record,int Animation,int Cost,int Descriptor,int PrepareAnimation);
 
 public sealed class BattleItems
 {
@@ -15,14 +32,9 @@ public sealed class BattleItems
     public long ConsumeRequested,ConsumeCompleted;
     public bool ConsumeFailed;
     public readonly int[] Order=new int[48];
-    public int Count,Cursor,Scroll,Pointer=4,Counter,Target=-1,Descriptor,CommittedMask;
-    public BattleItemStage Stage;
-    public long Revision;
-    public void AdvanceTick()
-    {
-        if (Stage!=BattleItemStage.List) return;
-        if (++Counter>=3) { Counter=0;Pointer=Pointer==0?4:Pointer-1;Revision++; }
-    }
+    public readonly bool[] Presentable=new bool[48];
+    public BattleItems(){System.Array.Fill(Presentable,true); }
+    public int Count;
 }
 
 public sealed class AbilityTargets

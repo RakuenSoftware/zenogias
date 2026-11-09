@@ -6,6 +6,24 @@ from asset_pipeline.gear_events import GearEventCompiler
 
 
 class GearEventsTests(unittest.TestCase):
+    def test_invocation_recipient_and_target_have_independent_source_selectors(self):
+        for recipient,destination in ((0xfd,'4'),(0xfe,'3'),(0xff,'5'),(0,'0')):
+            for selector,target in ((0xfd,'4'),(0xfe,'3'),(0xff,destination),(0,'0')):
+                compiler=self.compiler(bytes((0x14,recipient,selector,38,2,0)));compiler.target='5';compiler.origin='3'
+                command=compiler.compile()['catalog'][-1]['nodes']['pc.0000']['transitions'][0]['commands'][0]
+                self.assertEqual(command['args'],dict(actor=destination,origin='3',target=target,attack_target='5',script_actor=target,action=38,tail=recipient==0xfd))
+
+    def test_last_pose_sample_can_publish_its_event_without_an_extra_wait(self):
+        rig=SimpleNamespace(data1=[b'',b'',struct.pack('<2h',0,-1)],ANIMATION_RATE=30)
+        records=[dict(type=7,frame=3,bone=1,visible=False)]
+        program=GearEventCompiler.timeline_program(rig,records,3,'4',sound_variant=0,identifier='last.sample')
+        nodes=program['catalog'][0]['nodes']
+        self.assertEqual(nodes['record.0']['transitions'][0]['commands'][0]['args']['ticks'],6)
+        self.assertEqual(nodes['record.0.emit']['transitions'][0]['commands'][0]['type'],'rig.part_visible')
+        self.assertEqual(nodes['finish']['transitions'],[dict(automatic=True,end='complete')])
+        with self.assertRaisesRegex(ValueError,'outside its pose timeline'):
+            GearEventCompiler.timeline_program(rig,records,3,'4',loop=True,sound_variant=0,identifier='last.sample')
+
     def compiler(self,code,events=0):
         compiler = GearEventCompiler.__new__(GearEventCompiler)
         compiler.code = code
@@ -40,7 +58,7 @@ class GearEventsTests(unittest.TestCase):
             self.assertEqual(command,dict(type='actor.position',args=dict(actor='4',position=dict(x=1,y=-2,z=-3),relative=relative)))
 
     def test_native_damage_result_branch_normalizes_the_retail_packet_kinds(self):
-        for kind,normalized in ((0,0),(1,0),(2,5),(3,5),(4,4),(5,5),(6,4),(7,4)):
+        for kind,normalized in ((-1,4),(0,0),(1,0),(2,5),(3,5),(4,4),(5,5),(6,4),(7,4)):
             for selector in (0,4,5):
                 compiler=self.compiler(bytes([0x3e,selector,6,0,2,0,2,0]));compiler.context={'damage_type':kind}
                 program=compiler.compile();edge=program['catalog'][-1]['nodes']['pc.0000']['transitions'][0]
@@ -78,8 +96,8 @@ class GearEventsTests(unittest.TestCase):
         compiler.context={'actors':{'4':{'position':{'x':0,'y':0,'z':0}},'5':{'position':{'x':1,'y':0,'z':0}}}}
         compiler.target='5'
         command=compiler.compile()['catalog'][0]['nodes']['pc.0000']['transitions'][0]['commands'][0]
-        self.assertEqual(command['type'],'actor.face_actor')
-        self.assertEqual(command['args']['target'],'5')
+        self.assertEqual(command['type'],'actor.face_point')
+        self.assertEqual(command['args_from']['position'],['rig_resources','4','anchor'])
         self.assertNotIn('ticks',command['args'])
         self.assertAlmostEqual(command['args']['rate'],16*30*6.283185307179586/4096)
         self.assertAlmostEqual(command['args']['distance_growth'],15)
@@ -158,6 +176,13 @@ class GearEventsTests(unittest.TestCase):
         self.assertEqual(nodes['pc.0000']['transitions'][0]['commands'],[dict(type='rig.part_visible',args=dict(actor='4',part='Part0',visible=False))])
         self.assertEqual(nodes['pc.0004']['transitions'][0]['commands'],[],'A bone without geometry has no visible part')
 
+    def test_recursive_visibility_follows_bones_without_hiding_other_roots(self):
+        for flags,visible in ((0x80,False),(0x81,True)):
+            compiler=self.compiler(bytes((0x23,flags,1,0,2,0)))
+            compiler.rig.data1[2]=struct.pack('<10h',0,-1,-1,0,1,1,2,-1,3,0)
+            commands=compiler.compile()['catalog'][-1]['nodes']['pc.0000']['transitions'][0]['commands']
+            self.assertEqual(commands,[dict(type='rig.part_visible',args=dict(actor='4',part='Part'+str(part),visible=visible)) for part in (0,2,4)])
+
     def test_timed_records_reject_unknown_truncated_and_reordered_input(self):
         for data,count in [(bytes.fromhex('0000 0a00'),1),(bytes.fromhex('0000 0100'),1),(bytes.fromhex('0200 0700 0101 0100 0700 0100'),2)]:
             with self.assertRaises(ValueError):GearEventCompiler.timed_events(data,0,count)
@@ -234,7 +259,7 @@ class GearEventsTests(unittest.TestCase):
         masked[40]=12
         rig.data2=[[[bytes(masked)]],b'']
         branches=GearEventCompiler.pose_program(rig,0,0,loop=True,sound_variant=0)['catalog'][0]['nodes']['record.1.emit']['transitions']
-        self.assertEqual(branches[0]['when'],{'all':[dict(path=['pose','hit_type'],op='lt',value=6),{'not':dict(path=['pose','hit_type'],op='in',value=[2,3,4])}]})
+        self.assertEqual(branches[0]['when'],{'all':[dict(path=['pose','hit_type'],op='gte',value=0),dict(path=['pose','hit_type'],op='lt',value=6),{'not':dict(path=['pose','hit_type'],op='in',value=[2,3,4])}]})
         self.assertEqual(branches[1]['when'],{'not':branches[0]['when']})
 
     def test_unknown_timed_hit_effects_cannot_be_silently_omitted(self):

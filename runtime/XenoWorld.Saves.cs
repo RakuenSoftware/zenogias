@@ -55,6 +55,7 @@ public sealed partial class CharacterState
         writer.WriteNumber(nameof(Ether),Ether);
         writer.WriteNumber(nameof(EtherDefence),EtherDefence);
         writer.WriteNumber(nameof(WeaponId),WeaponId);
+        writer.WriteNumber(nameof(PowerTrait0),PowerTrait0);writer.WriteNumber(nameof(PowerTrait1),PowerTrait1);writer.WriteNumber(nameof(PowerTrait2),PowerTrait2);writer.WriteNumber(nameof(PowerTrait3),PowerTrait3);
         writer.WriteNumber(nameof(WeightBase),WeightBase);
         writer.WriteNumber(nameof(WeightExtra),WeightExtra);
         writer.WriteNumber(nameof(Level),Level);
@@ -63,6 +64,7 @@ public sealed partial class CharacterState
         writer.WriteNumber(nameof(Abilities1),Abilities1);
         writer.WriteNumber(nameof(Abilities2),Abilities2);
         writer.WriteNumber(nameof(Abilities3),Abilities3);
+        writer.WriteNumber(nameof(GearCommandFlags),GearCommandFlags);
         writer.WriteNumber(nameof(PhysicalExpRemaining),PhysicalExpRemaining);
         writer.WriteNumber(nameof(EtherExpRemaining),EtherExpRemaining);
         writer.WriteNumber(nameof(EntityFlags),EntityFlags);
@@ -93,6 +95,7 @@ public sealed partial class CharacterState
         writer.WriteNumber(nameof(CommandsEnabled),CommandsEnabled);
         writer.WriteBoolean(nameof(Mounted),Mounted);
         writer.WriteBoolean(nameof(Available),Available);
+        writer.WriteBoolean(nameof(PartyLocked),PartyLocked);
         writer.WriteStartArray(nameof(Accessories)); foreach (int value in Accessories) writer.WriteNumberValue(value); writer.WriteEndArray();
         writer.WriteStartArray(nameof(Proficiency)); foreach (int value in Proficiency) writer.WriteNumberValue(value); writer.WriteEndArray();
         writer.WriteStartArray(nameof(StatusTimers)); foreach (int value in StatusTimers) writer.WriteNumberValue(value); writer.WriteEndArray();
@@ -117,6 +120,7 @@ public sealed partial class CharacterState
             Ether=source.GetProperty(nameof(Ether)).GetInt32(),
             EtherDefence=source.GetProperty(nameof(EtherDefence)).GetInt32(),
             WeaponId=source.GetProperty(nameof(WeaponId)).GetInt32(),
+            PowerTrait0=source.GetProperty(nameof(PowerTrait0)).GetInt32(),PowerTrait1=source.GetProperty(nameof(PowerTrait1)).GetInt32(),PowerTrait2=source.GetProperty(nameof(PowerTrait2)).GetInt32(),PowerTrait3=source.GetProperty(nameof(PowerTrait3)).GetInt32(),
             WeightBase=source.GetProperty(nameof(WeightBase)).GetInt32(),
             WeightExtra=source.GetProperty(nameof(WeightExtra)).GetInt32(),
             Level=source.GetProperty(nameof(Level)).GetInt32(),
@@ -125,6 +129,7 @@ public sealed partial class CharacterState
             Abilities1=source.GetProperty(nameof(Abilities1)).GetInt32(),
             Abilities2=source.GetProperty(nameof(Abilities2)).GetInt32(),
             Abilities3=source.GetProperty(nameof(Abilities3)).GetInt32(),
+            GearCommandFlags=source.TryGetProperty(nameof(GearCommandFlags),out var gearCommandFlags)?gearCommandFlags.GetInt32():0,
             PhysicalExpRemaining=source.GetProperty(nameof(PhysicalExpRemaining)).GetInt32(),
             EtherExpRemaining=source.GetProperty(nameof(EtherExpRemaining)).GetInt32(),
             EntityFlags=source.GetProperty(nameof(EntityFlags)).GetInt32(),
@@ -156,6 +161,7 @@ public sealed partial class CharacterState
             Mounted=source.GetProperty(nameof(Mounted)).GetBoolean(),
             Available=source.GetProperty(nameof(Available)).GetBoolean(),
         };
+        if(source.TryGetProperty(nameof(PartyLocked),out var partyLocked))character.PartyLocked=partyLocked.GetBoolean();
         if (character.Hp<0 || character.MaxHp<0 || character.Hp>character.MaxHp || character.Ep<0 || character.MaxEp<0 || character.Ep>character.MaxEp) throw new ArgumentException("The saved character has invalid HP or EP.");
         var accessories=source.GetProperty(nameof(Accessories));
         if (accessories.GetArrayLength()!=3) throw new ArgumentException("The saved Accessories bank has the wrong source size.");
@@ -176,6 +182,56 @@ public sealed partial class GearState
     {
         writer.WriteStartObject();
         writer.WriteNumber(nameof(Id),Id);
+        writer.WriteNumber(nameof(FrameId),FrameId);
+        writer.WriteNumber(nameof(EngineId),EngineId);
+        writer.WriteNumber(nameof(PrimaryWeaponId),PrimaryWeaponId);
+        writer.WriteNumber(nameof(SecondaryWeaponId),SecondaryWeaponId);
+        writer.WriteNumber(nameof(TertiaryWeaponId),TertiaryWeaponId);
+        writer.WriteNumber(nameof(ArmourId),ArmourId);
+        writer.WriteNumber(nameof(WeaponId),WeaponId);
+        writer.WriteNumber(nameof(EngineScale),EngineScale);
+        writer.WriteNumber(nameof(EngineResponse),EngineResponse);
+        writer.WriteNumber(nameof(ArmourBonus),ArmourBonus);
+        writer.WriteNumber(nameof(EtherDefenceBonus),EtherDefenceBonus);
+        writer.WriteNumber(nameof(AccessoryWeight),AccessoryWeight);
+        writer.WriteNumber(nameof(AbilityFlags),AbilityFlags);
+        writer.WriteNumber(nameof(WeightPenalty),WeightPenalty);
+        writer.WriteNumber(nameof(AccuracyBonus),AccuracyBonus);
+        writer.WriteNumber(nameof(PowerBonus),PowerBonus);
+        writer.WriteNumber(nameof(Attribute4e),Attribute4e);
+        writer.WriteNumber(nameof(SpecialOptions),SpecialOptions);
+        writer.WriteNumber(nameof(ElementFire),ElementFire);
+        writer.WriteNumber(nameof(ElementWater),ElementWater);
+        writer.WriteNumber(nameof(ElementWind),ElementWind);
+        writer.WriteNumber(nameof(ElementEarth),ElementEarth);
+        writer.WriteNumber(nameof(Attribute54),Attribute54);
+        writer.WriteNumber(nameof(Attribute55),Attribute55);
+        writer.WriteNumber(nameof(Attribute56),Attribute56);
+        writer.WriteNumber(nameof(Attribute57),Attribute57);
+        writer.WriteNumber(nameof(WeaponFlags0),WeaponFlags0);
+        writer.WriteNumber(nameof(WeaponFlags1),WeaponFlags1);
+        writer.WriteNumber(nameof(WeaponFlags2),WeaponFlags2);
+        writer.WriteNumber(nameof(WeaponFlags3),WeaponFlags3);
+        writer.WriteNumber(nameof(Weight),Weight);
+        writer.WriteNumber(nameof(AilmentMask),AilmentMask);
+        writer.WriteNumber(nameof(EtherDefence),EtherDefence);
+        writer.WriteNumber(nameof(WeightCapacity),WeightCapacity);
+        writer.WriteNumber(nameof(Status7e),Status7e);
+        writer.WriteNumber(nameof(FrameAttribute9d),FrameAttribute9d);
+        writer.WriteNumber(nameof(FrameAttribute9e),FrameAttribute9e);
+        writer.WriteNumber(nameof(FrameAttribute9f),FrameAttribute9f);
+        writer.WriteNumber(nameof(WeaponStatusMask0),WeaponStatusMask0);
+        writer.WriteNumber(nameof(WeaponAccuracy0),WeaponAccuracy0);
+        writer.WriteNumber(nameof(WeaponStatusChance0),WeaponStatusChance0);
+        writer.WriteNumber(nameof(WeaponStatusMask1),WeaponStatusMask1);
+        writer.WriteNumber(nameof(WeaponAccuracy1),WeaponAccuracy1);
+        writer.WriteNumber(nameof(WeaponStatusChance1),WeaponStatusChance1);
+        writer.WriteNumber(nameof(WeaponStatusMask2),WeaponStatusMask2);
+        writer.WriteNumber(nameof(WeaponAccuracy2),WeaponAccuracy2);
+        writer.WriteNumber(nameof(WeaponStatusChance2),WeaponStatusChance2);
+        writer.WriteStartArray(nameof(Accessories));foreach(int value in Accessories)writer.WriteNumberValue(value);writer.WriteEndArray();
+        writer.WriteStartArray(nameof(StatusDurations));foreach(int value in StatusDurations)writer.WriteNumberValue(value);writer.WriteEndArray();
+
         writer.WriteNumber(nameof(Hp),Hp);
         writer.WriteNumber(nameof(MaxHp),MaxHp);
         writer.WriteNumber(nameof(Fuel),Fuel);
@@ -197,6 +253,56 @@ public sealed partial class GearState
     public void ReadSave(JsonElement source)
     {
         Id=source.GetProperty(nameof(Id)).GetInt32();
+        FrameId=source.TryGetProperty(nameof(FrameId),out var valueFrameId)?valueFrameId.GetInt32():-1;
+        EngineId=source.TryGetProperty(nameof(EngineId),out var valueEngineId)?valueEngineId.GetInt32():0;
+        PrimaryWeaponId=source.TryGetProperty(nameof(PrimaryWeaponId),out var valuePrimaryWeaponId)?valuePrimaryWeaponId.GetInt32():0;
+        SecondaryWeaponId=source.TryGetProperty(nameof(SecondaryWeaponId),out var valueSecondaryWeaponId)?valueSecondaryWeaponId.GetInt32():0;
+        TertiaryWeaponId=source.TryGetProperty(nameof(TertiaryWeaponId),out var valueTertiaryWeaponId)?valueTertiaryWeaponId.GetInt32():0;
+        ArmourId=source.TryGetProperty(nameof(ArmourId),out var valueArmourId)?valueArmourId.GetInt32():0;
+        WeaponId=source.TryGetProperty(nameof(WeaponId),out var valueWeaponId)?valueWeaponId.GetInt32():0;
+        EngineScale=source.TryGetProperty(nameof(EngineScale),out var valueEngineScale)?valueEngineScale.GetInt32():0;
+        EngineResponse=source.TryGetProperty(nameof(EngineResponse),out var valueEngineResponse)?valueEngineResponse.GetInt32():0;
+        ArmourBonus=source.TryGetProperty(nameof(ArmourBonus),out var valueArmourBonus)?valueArmourBonus.GetInt32():0;
+        EtherDefenceBonus=source.TryGetProperty(nameof(EtherDefenceBonus),out var valueEtherDefenceBonus)?valueEtherDefenceBonus.GetInt32():0;
+        AccessoryWeight=source.TryGetProperty(nameof(AccessoryWeight),out var valueAccessoryWeight)?valueAccessoryWeight.GetInt32():0;
+        AbilityFlags=source.TryGetProperty(nameof(AbilityFlags),out var valueAbilityFlags)?valueAbilityFlags.GetInt32():0;
+        WeightPenalty=source.TryGetProperty(nameof(WeightPenalty),out var valueWeightPenalty)?valueWeightPenalty.GetInt32():0;
+        AccuracyBonus=source.TryGetProperty(nameof(AccuracyBonus),out var valueAccuracyBonus)?valueAccuracyBonus.GetInt32():0;
+        PowerBonus=source.TryGetProperty(nameof(PowerBonus),out var valuePowerBonus)?valuePowerBonus.GetInt32():0;
+        Attribute4e=source.TryGetProperty(nameof(Attribute4e),out var valueAttribute4e)?valueAttribute4e.GetInt32():0;
+        SpecialOptions=source.TryGetProperty(nameof(SpecialOptions),out var valueSpecialOptions)?valueSpecialOptions.GetInt32():0;
+        ElementFire=source.TryGetProperty(nameof(ElementFire),out var valueElementFire)?valueElementFire.GetInt32():0;
+        ElementWater=source.TryGetProperty(nameof(ElementWater),out var valueElementWater)?valueElementWater.GetInt32():0;
+        ElementWind=source.TryGetProperty(nameof(ElementWind),out var valueElementWind)?valueElementWind.GetInt32():0;
+        ElementEarth=source.TryGetProperty(nameof(ElementEarth),out var valueElementEarth)?valueElementEarth.GetInt32():0;
+        Attribute54=source.TryGetProperty(nameof(Attribute54),out var valueAttribute54)?valueAttribute54.GetInt32():0;
+        Attribute55=source.TryGetProperty(nameof(Attribute55),out var valueAttribute55)?valueAttribute55.GetInt32():0;
+        Attribute56=source.TryGetProperty(nameof(Attribute56),out var valueAttribute56)?valueAttribute56.GetInt32():0;
+        Attribute57=source.TryGetProperty(nameof(Attribute57),out var valueAttribute57)?valueAttribute57.GetInt32():0;
+        WeaponFlags0=source.TryGetProperty(nameof(WeaponFlags0),out var valueWeaponFlags0)?valueWeaponFlags0.GetInt32():0;
+        WeaponFlags1=source.TryGetProperty(nameof(WeaponFlags1),out var valueWeaponFlags1)?valueWeaponFlags1.GetInt32():0;
+        WeaponFlags2=source.TryGetProperty(nameof(WeaponFlags2),out var valueWeaponFlags2)?valueWeaponFlags2.GetInt32():0;
+        WeaponFlags3=source.TryGetProperty(nameof(WeaponFlags3),out var valueWeaponFlags3)?valueWeaponFlags3.GetInt32():0;
+        Weight=source.TryGetProperty(nameof(Weight),out var valueWeight)?valueWeight.GetInt32():0;
+        AilmentMask=source.TryGetProperty(nameof(AilmentMask),out var valueAilmentMask)?valueAilmentMask.GetInt32():0;
+        EtherDefence=source.TryGetProperty(nameof(EtherDefence),out var valueEtherDefence)?valueEtherDefence.GetInt32():0;
+        WeightCapacity=source.TryGetProperty(nameof(WeightCapacity),out var valueWeightCapacity)?valueWeightCapacity.GetInt32():0;
+        Status7e=source.TryGetProperty(nameof(Status7e),out var valueStatus7e)?valueStatus7e.GetInt32():0;
+        FrameAttribute9d=source.TryGetProperty(nameof(FrameAttribute9d),out var valueFrameAttribute9d)?valueFrameAttribute9d.GetInt32():0;
+        FrameAttribute9e=source.TryGetProperty(nameof(FrameAttribute9e),out var valueFrameAttribute9e)?valueFrameAttribute9e.GetInt32():0;
+        FrameAttribute9f=source.TryGetProperty(nameof(FrameAttribute9f),out var valueFrameAttribute9f)?valueFrameAttribute9f.GetInt32():0;
+        WeaponStatusMask0=source.TryGetProperty(nameof(WeaponStatusMask0),out var valueWeaponStatusMask0)?valueWeaponStatusMask0.GetInt32():0;
+        WeaponAccuracy0=source.TryGetProperty(nameof(WeaponAccuracy0),out var valueWeaponAccuracy0)?valueWeaponAccuracy0.GetInt32():0;
+        WeaponStatusChance0=source.TryGetProperty(nameof(WeaponStatusChance0),out var valueWeaponStatusChance0)?valueWeaponStatusChance0.GetInt32():0;
+        WeaponStatusMask1=source.TryGetProperty(nameof(WeaponStatusMask1),out var valueWeaponStatusMask1)?valueWeaponStatusMask1.GetInt32():0;
+        WeaponAccuracy1=source.TryGetProperty(nameof(WeaponAccuracy1),out var valueWeaponAccuracy1)?valueWeaponAccuracy1.GetInt32():0;
+        WeaponStatusChance1=source.TryGetProperty(nameof(WeaponStatusChance1),out var valueWeaponStatusChance1)?valueWeaponStatusChance1.GetInt32():0;
+        WeaponStatusMask2=source.TryGetProperty(nameof(WeaponStatusMask2),out var valueWeaponStatusMask2)?valueWeaponStatusMask2.GetInt32():0;
+        WeaponAccuracy2=source.TryGetProperty(nameof(WeaponAccuracy2),out var valueWeaponAccuracy2)?valueWeaponAccuracy2.GetInt32():0;
+        WeaponStatusChance2=source.TryGetProperty(nameof(WeaponStatusChance2),out var valueWeaponStatusChance2)?valueWeaponStatusChance2.GetInt32():0;
+        if(source.TryGetProperty(nameof(Accessories),out var valueAccessories)) { if(valueAccessories.GetArrayLength()!=3)throw new ArgumentException("Invalid saved Gear accessory count.");for(int slot=0;slot<3;slot++)Accessories[slot]=valueAccessories[slot].GetInt32(); }
+        if(source.TryGetProperty(nameof(StatusDurations),out var valueStatusDurations)) { if(valueStatusDurations.GetArrayLength()!=16)throw new ArgumentException("Invalid saved Gear status_duration count.");for(int slot=0;slot<16;slot++)StatusDurations[slot]=valueStatusDurations[slot].GetInt32(); }
+
         Hp=source.GetProperty(nameof(Hp)).GetInt64();
         MaxHp=source.GetProperty(nameof(MaxHp)).GetInt64();
         Fuel=source.GetProperty(nameof(Fuel)).GetInt64();

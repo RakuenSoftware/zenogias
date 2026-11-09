@@ -16,7 +16,7 @@ public sealed partial class XenoSceneBindings
         if (command.TryGetProperty("args_from", out var operands) && operands.EnumerateObject().MoveNext()) throw new ArgumentException("A camera wait requires a prepared subscription.");
         if (!command.TryGetProperty("await", out var awaited) || !awaited.GetBoolean()) throw new ArgumentException("A camera wait needs an owned receipt.");
         var source = args.GetProperty("components"); var components = new CameraPart[source.GetArrayLength()]; int index = 0;
-        foreach (var component in source.EnumerateArray()) components[index++] = component.GetString() switch { "eye" => CameraPart.Eye, "target" => CameraPart.Target, "scale" => CameraPart.Scale, "orbit" => CameraPart.Orbit, "pitch" => CameraPart.Pitch, "focal" => CameraPart.Focal, _ => throw new ArgumentException("Invalid camera wait component.") };
+        foreach (var component in source.EnumerateArray()) components[index++] = component.GetString() switch { "eye" => CameraPart.Eye, "target" => CameraPart.Target, "scale" => CameraPart.Scale, "orbit" => CameraPart.Orbit, "pitch" => CameraPart.Pitch, "focal" => CameraPart.Projection, _ => throw new ArgumentException("Invalid camera wait component.") };
         double tolerance = -1;
         if (args.TryGetProperty("fit_tolerance", out var threshold)) { tolerance = threshold.GetDouble(); if (!double.IsFinite(tolerance) || tolerance <= 0 || tolerance > float.MaxValue) throw new ArgumentException("Invalid camera convergence tolerance."); }
         bool actorClock = args.TryGetProperty("clock", out var clock) && clock.GetString() switch { "actors" => true, "presentation" => false, _ => throw new ArgumentException("Invalid camera wait clock.") };
@@ -34,7 +34,7 @@ public sealed partial class XenoSceneBindings
         {
             bool valid = type switch
             {
-                "camera.frame" or "camera.restore" => false,
+                "camera.frame" or "camera.restore" or "camera.hold_channels" => false,
                 "camera.fit" => property.Name is "enabled" or "actors" or "reference_size" or "reference_distance" or "minimum_distance" or "radius" or "azimuth" or "elevation" or "projection_quantum" or "quantum" or "response" or "visible_only" or "allow_empty" or "snap",
                 "camera.bind" => property.Name is "component" or "actor" or "other_actor" or "position" or "height" or "ticks" or "mode",
                 "camera.channel" => property.Name is "channel" or "start" or "end" or "ticks" or "mode" or "quantum" or "relative_start" or "relative_end" or "shortest" or "basis_actor" or "basis_offset", _ => false
@@ -49,6 +49,7 @@ public sealed partial class XenoSceneBindings
         }
         XenoPresentationAction apply;
         if (type == "camera.frame") apply = (XenoWorld _, in PresentationReceipt _) => { scene.BeginCameraFrame(); return Error.Ok; };
+        else if(type=="camera.hold_channels") apply=(XenoWorld _,in PresentationReceipt _) => {scene.CameraFrame.HoldChannelsOnce=true;return Error.Ok;};
         else if (type == "camera.restore") apply = (XenoWorld _, in PresentationReceipt _) => { scene.RestoreCameraFrame(); return Error.Ok; };
         else if (type == "camera.fit")
         {

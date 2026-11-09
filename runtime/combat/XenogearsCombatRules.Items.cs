@@ -74,7 +74,7 @@ public sealed partial class XenogearsCombatRules
         var definition=command.Item;
         if (command.Operation==CombatOperation.SelectAbilityTargets)
         {
-            int descriptor=definition.Descriptor;
+            int descriptor=command.Mask;
             if ((descriptor&~0xf001)!=0 || caster.Slot>=3) return new(false,"Unsupported original ability target descriptor.");
             var selection=battle.AbilityTargets;Array.Fill(selection.Order,-1);selection.Count=selection.CandidateCount=selection.Mask=0;selection.Default=-1;
             bool revival=(descriptor&0x8000)!=0,opponents=(descriptor&0x1000)!=0,both=(descriptor&0x2000)!=0;

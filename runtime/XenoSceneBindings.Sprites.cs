@@ -8,6 +8,29 @@ namespace Xeno;
 
 public sealed partial class XenoSceneBindings
 {
+    private Func<XenoWorld,XenoPresentation> BindSpriteClip(JsonElement command)
+    {
+        var args=command.GetProperty("args");string actor=args.GetProperty("actor").GetString()!;
+        foreach(var property in args.EnumerateObject())if(property.Name is not ("actor" or "side" or "height"))throw new ArgumentException("Unbound sprite clip argument: "+property.Name);
+        Func<XenoWorld,long>? side=args.TryGetProperty("side",out var source)?IntegerLiteral(source):null;
+        Func<XenoWorld,double>? height=args.TryGetProperty("height",out source)?NumberLiteral(source):null;
+        if(command.TryGetProperty("args_from",out var operands))foreach(var property in operands.EnumerateObject())
+            if(property.Name=="side")side=IntegerPath(property.Value);else if(property.Name=="height")height=NumberPath(property.Value);else throw new ArgumentException("Unbound sprite clip operand.");
+        if(side==null || height==null)throw new ArgumentException("A sprite clip needs its side and ordinate.");var scene=_scene;
+        var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt _) => scene.SetSpriteClip(actor,(int)(side(world)&3),(float)height(world)));return _=>prepared;
+    }
+
+    private Func<XenoWorld,XenoPresentation> BindModelTextureShift(JsonElement command)
+    {
+        var args=command.GetProperty("args");string actor=args.GetProperty("actor").GetString()!;
+        foreach(var property in args.EnumerateObject())if(property.Name is not ("actor" or "delta"))throw new ArgumentException("Unbound model texture argument.");
+        if(command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext())throw new ArgumentException("Texture translation operands must be bound at installation.");
+        if(_scene.PrepareModelStyle(actor,out var model)!=Error.Ok)throw new ArgumentException("Missing installed texture-translation model.");
+        var source=args.GetProperty("delta");if(source.GetArrayLength()!=2)throw new ArgumentException("Invalid texture delta.");
+        var delta=new Vector2(source[0].GetSingle(),source[1].GetSingle());
+        var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>model!.TranslateTextureCoordinates(delta));return _=>prepared;
+    }
+
     private Func<XenoWorld,XenoPresentation> BindSpriteStyle(JsonElement command)
     {
         var args=command.GetProperty("args"); string actor=args.GetProperty("actor").GetString()!; var scene=_scene;
@@ -17,6 +40,7 @@ public sealed partial class XenoSceneBindings
         if(modeled)
         {if(scene.PrepareModelStyle(actor,out model)!=Error.Ok)throw new ArgumentException("No installed model style actor: "+actor);}
         else if(scene.PrepareSpriteStyles(actor)!=Error.Ok)throw new ArgumentException("No installed sprite style actor: "+actor);
+        if(style.MotionLineSeconds is >0)_scene.SpriteStates[actor].PrepareMotionLine();
         Func<XenoWorld,double>? angle=null;
         Func<XenoWorld,double>? angleDelta=null;
         Func<XenoWorld,double>? angleX=null;
@@ -28,6 +52,7 @@ public sealed partial class XenoSceneBindings
         Func<XenoWorld,double>? opacity=null;
         Func<XenoWorld,double>? red=null;
         Func<XenoWorld,double>? scale=null;
+        Func<XenoWorld,double>? stripSpeed=null;
         Func<XenoWorld,double>? scaleXDelta=null;
         Func<XenoWorld,double>? scaleYDelta=null;
         Func<XenoWorld,double>? scaleZDelta=null;
@@ -55,6 +80,7 @@ public sealed partial class XenoSceneBindings
                 case "blue": blue=NumberPath(property.Value); break;
                 case "opacity": opacity=NumberPath(property.Value); break;
                 case "scale": scale=NumberPath(property.Value); break;
+                case "strip_speed":stripSpeed=NumberPath(property.Value);break;
                 case "scale_x_delta": scaleXDelta=NumberPath(property.Value); break;
                 case "scale_y_delta": scaleYDelta=NumberPath(property.Value); break;
                 case "scale_z_delta": scaleZDelta=NumberPath(property.Value); break;
@@ -68,6 +94,7 @@ public sealed partial class XenoSceneBindings
             }
         var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt _) =>
         {
+            if(stripSpeed!=null)style.StripSpeed=(float)stripSpeed(world);
             if (facingFromActor!=null) style.FacingFromActor=facingFromActor(world);
             if (scaleFromActor!=null) style.ScaleFromActor=scaleFromActor(world);
             if (angleFromActor!=null) style.AngleFromActor=angleFromActor(world);

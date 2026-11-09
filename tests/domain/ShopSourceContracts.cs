@@ -50,11 +50,9 @@ internal static class ShopSourceContracts
             }
             world.Roster.SetActive(new[]{0});var shop=new ShopState(catalog);var receipt=new PresentationReceipt(7200,cases,1);
             bool rejected=test.TryGetProperty("rejected",out var rejection) && rejection.GetBoolean();ShopResult? inputFailure=null;
-            if(authored.GetProperty("merchant").GetInt32()!=1)
+            if(authored.GetProperty("merchant").GetInt32()!=catalog.Merchant)
             {
-                using var invalid=JsonDocument.Parse("""{"schema":1,"merchant":2,"stock":[],"sales":[]}""");bool invalidRejected=false;
-                try {_=new ShopCatalog(invalid.RootElement);}catch(ArgumentException) {invalidRejected=true;}
-                if(!rejected || !invalidRejected)throw new Exception("Unverified merchant admission differs: "+name);cases++;continue;
+                if(!rejected || shop.Request(world,receipt,authored.GetProperty("merchant").GetInt32()))throw new Exception("An uninstalled merchant was admitted: "+name);cases++;continue;
             }
             bool open=authored.GetProperty("open").GetBoolean();if(open && !shop.Request(world,receipt))throw new Exception("Cannot enter native merchant fixture.");
             string sourcePage=authored.GetProperty("page").GetString()!;ShopPage page=sourcePage switch {"main"=>ShopPage.Main,"buy"=>ShopPage.Buy,"sell"=>ShopPage.Categories,"sell_items"=>ShopPage.Sell,"sell_equipped"=>ShopPage.Equipped,"buy_confirm"=>ShopPage.BuyConfirm,"buy_cancel"=>ShopPage.BuyCancel,"sell_confirm"=>ShopPage.SellConfirm,"sell_cancel"=>ShopPage.SellCancel,_=>throw new Exception("Unknown merchant source page.")};

@@ -664,7 +664,7 @@ class BattleRulesCompiler:
         ap={str(character):[resource[character*0x110+offset] for offset in (0xcc,0xcd,0xce)]+[50] for character in range(11)}
         unlocks={}
         for character in character_library:
-            if character not in (0,2):raise ValueError('This Result linker verifies Fei and Citan unlocks.')
+            if character not in (0,1,2,3):raise ValueError('This Result linker requires an installed campaign character.')
             base=character*0x110
             unlocks[str(character)]=dict(primary=[[struct.unpack_from('<H',resource,base+candidate*14+i*2)[0] for i in range(7)] for candidate in range(13)],
                 levels=list(resource[base+0x100:base+0x10d]),secondary=list(resource[base+0xf0:base+0xfc]),derived_physical=list(resource[base+0xd0:base+0xd9]),derived_ether=list(resource[base+0xe0:base+0xed]))
@@ -1358,19 +1358,30 @@ class BattleRulesCompiler:
         if len(attack)!=40:
             raise ValueError('Invalid original attack record length.')
         flags=struct.unpack_from('<H',attack,10)[0]
-        if flags&0x100:
-            raise ValueError('Unverified post-attack result handler.')
+        if flags&0x100 and attack[0x16]!=0:raise ValueError('Unconverted ether result kind.')
         if attack[0x16]==0:
-            if flags&~0xc00 or attack[0x10]&~0xe0 or attack[0x1a] not in (0,2) or any(attack[i] for i in (0x1b,0x22)):
+            if flags&0x100 and (attack[0x1a]!=1 or attack[0x1b]!=1):raise ValueError('Unconverted ether power or defence selector.')
+            if not flags&0x100 and (attack[0x1a]==1 or attack[0x1b] or attack[0x22]):raise ValueError('Unverified physical stat or element selector.')
+            if flags&~0x9d01 or attack[0x10]&~0xf0 or attack[0x1a] not in (0,1,2) or attack[0x1b] not in (0,1) or attack[0x22]&~0x3f:
                 raise ValueError('Physical record requires another weapon, element or damage handler.')
             return dict(operation='physical',power=attack[0x11],hit_modifier=struct.unpack_from('<b',attack,0x15)[0],
                         **(dict(attack_flags=flags) if flags else {}),**(dict(power_components=attack[0x10]) if attack[0x10] else {}),
-                        **(dict(power_mode=attack[0x1a]) if attack[0x1a] else {}))
+                        **(dict(power_mode=attack[0x1a]) if attack[0x1a] else {}),**(dict(defence_mode=attack[0x1b]) if attack[0x1b] else {}),**(dict(element=attack[0x22]) if attack[0x22] else {}))
         if attack[0x16]==3:
             chance_mode,mode=attack[0x18],attack[0x1a]
             if chance_mode not in (0,1) or mode not in (0,1,2,3,5):
                 raise ValueError('Unverified drain accuracy/stat selector.')
             return dict(operation='drain',power=attack[0x11],accuracy=attack[0x1c],accuracy_mode=chance_mode,stat_selector=mode)
+        if attack[0x16]==2 and attack[0x1d]==0 and struct.unpack_from('<H',attack,0x1e)[0]==0x400 and not flags:
+            return dict(operation='status',power=attack[0x11],accuracy=attack[0x1c],group=0,mask=0x400)
+        if attack[0x16]==1:
+            return dict(operation='healing',power=attack[0x11])
+        if attack[0x16]==6 and not flags:
+            return dict(operation='recovery',power=attack[0x11])
+        if attack[0x16]==7 and not flags:
+            return dict(operation='gear_repair',power=attack[0x11])
+        if attack[0x16]==4 and attack[0x1a] in (0,6) and attack[0x18] in (0,1) and (attack[0x1a]==6 or attack[0x11]>0):
+            return dict(operation='resource_damage',power=attack[0x11],stat_selector=attack[0x1a],accuracy=attack[0x1c],accuracy_mode=attack[0x18])
         raise ValueError(f'Unconverted attack result kind {attack[0x16]}.')
 
     @staticmethod
@@ -1396,12 +1407,11 @@ class BattleRulesCompiler:
 
     @staticmethod
     def physical(attack,attacker,target,attack_id):
-        """Compile ordinary on-foot physical damage (US 80094ee4).
+        """Compile original result-kind0 HP damage (US 80094ee4).
 
-        Basic records use physical offence/defence, no weapon-component selector
-        or explicit element/break payload. Live stat/status modifiers and weapon
-        elements are retained. Alternate class/weapon/ether handlers are separate
-        conversions; this is the calculation stage before post-hit reactions.
+        Physical and ether selectors read the actual pilot or Gear owner. Live
+        stats, status modifiers, authored elements and weapon elements feed the
+        same calculation before the separately scheduled post-hit reactions.
         """
         import struct
         if len(attack)!=40 or attack[0x16]!=0 or not 0<=attacker<11 or not 0<=target<11:
@@ -1410,7 +1420,7 @@ class BattleRulesCompiler:
         own=['battle']
         return dict(id=f'battle.rules.physical.{attacker}.{target}.{attack_id}',auto_start=True,repeatable=True,journal_transitions=False,entry='resolve',
                     when={'all':[dict(path=own+['attack_request'],op='gt',value_path=own+['attack_completed']),dict(path=own+['attack_actor'],value=attacker),dict(path=own+['attack_target'],value=target),dict(path=own+['attack_id'],value=attack_id),dict(path=['battle_slots',str(attacker),'command_loadout'],op='ne',value=4),dict(path=['battle_slots',str(attacker),'command_loadout'],op='ne',value=7)]},
-                    context_path=own,bindings=dict(actor=['battle_slots',str(attacker)],target=['battle_slots',str(target)],target_damage=own+['damage',str(target)]),parameters=dict(actor=attacker,target=target,power=attack[0x11],hit_modifier=struct.unpack_from('<b',attack,0x15)[0],party=attacker<3,attack_flags=struct.unpack_from('<H',attack,10)[0],power_components=attack[0x10],power_mode=attack[0x1a]),
+                    context_path=own,bindings=dict(actor=['battle_slots',str(attacker)],target=['battle_slots',str(target)],target_damage=own+['damage',str(target)]),parameters=dict(actor=attacker,target=target,power=attack[0x11],hit_modifier=struct.unpack_from('<b',attack,0x15)[0],party=attacker<3,attack_flags=struct.unpack_from('<H',attack,10)[0],power_components=attack[0x10],power_mode=attack[0x1a],defence_mode=attack[0x1b],element=attack[0x22]),
                     on_end=[dict(op='copy',path=own+['attack_completed'],value_path=own+['attack_request']),dict(op='add',path=own+['damage_request'],value=1)],
                     nodes={'resolve':dict(transitions=[dict(automatic=True,effects=[dict(op='combat',path=own,command='xenogears.physical',arguments_path=['_event_context','parameters'])],end='complete')])},
                     source=dict(handler=0x80094ee4,result_kind=0,stage='calculation',on_foot=True,unsupported_command_loadouts=[4,7]))
@@ -1420,11 +1430,12 @@ class BattleRulesCompiler:
         """Native on-foot post-result reactions, retail US 800946f4.
 
         Counterattack selection and enemy counter/death scripts are separate
-        stages. Explicit ether-result conversions require their own handler.
+        stages. Ether and physical hits share the original post-hit stage.
         """
         import struct
-        if len(attack)!=40 or struct.unpack_from('<H',attack,10)[0]&0x100 or not 0<=attacker<11 or not 0<=target<11:
+        if len(attack)!=40 or not 0<=attacker<11 or not 0<=target<11:
             raise ValueError('Unverified post-attack record or participant.')
+        BattleRulesCompiler.attack_record(attack)
         own=['battle']
         return dict(id=f'battle.rules.post.{attacker}.{target}.{attack_id}',auto_start=True,repeatable=True,journal_transitions=False,entry='resolve',
                     when={'all':[dict(path=own+['calculation_completed'],op='gt',value_path=own+['attack_completed']),dict(path=own+['attack_actor'],value=attacker),dict(path=own+['attack_target'],value=target),dict(path=own+['attack_id'],value=attack_id)]},

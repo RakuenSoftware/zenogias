@@ -15,8 +15,8 @@ from .xenogears_disc import unpack
 
 class FieldAssetImporter:
     @classmethod
-    def install_intro(cls, disc, destination):
-        """Install the opening, Lahan and verified mountain assets privately.
+    def install_intro(cls, disc, destination, *, audio_cache=None):
+        """Install the opening through Blackmoon Forest and Dazil privately.
 
         Publish native catalogs for the opening, scripted Gear battle and verified
         village fields. Unsupported source commands remain installation errors.
@@ -31,7 +31,7 @@ class FieldAssetImporter:
         from .audio_assets import AudioAssetImporter
         destination = Path(destination)
         destination.mkdir(parents=True, exist_ok=True)
-        assets = {}; audio_cache = {}
+        assets = {}; audio_cache = {} if audio_cache is None else audio_cache
         font = DialogueFontImporter.export(disc,destination)
         assets.update(DialoguePortraitImporter.install(disc,destination))
         assets.update(ShopAssetImporter(disc).install(destination))
@@ -39,20 +39,25 @@ class FieldAssetImporter:
             assets[key] = dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
         with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:
             temporary = Path(temporary)
-            assets.update(cls.install_fields(disc,destination,(4,2,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21)))
+            assets.update(cls.install_fields(disc,destination,(4,2,3,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26,29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,62,72,281,64,67,65,66,69,71)))
             # Retail playable-character batches address directory 4 at character+5 (one-based files).
             for character in range(11):
                 identifier='fei' if character==0 else 'citan' if character==2 else f'party-{character}'
                 assets.update(CharacterAssetImporter(unpack(disc.file(disc.dirs[4]+character+3))).install(destination,identifier))
-            for resource in (60,61):
-                assets.update(CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+resource-2)).install(destination,f'special-{resource}'))
             assets.update(BattleAssetImporter(disc,2,1).install(destination))
             from .worldmap_assets import WorldMapAssetImporter
             assets.update(WorldMapAssetImporter(disc).install(destination))
+            assets.update(WorldMapAssetImporter(disc).install(destination,configuration=1))
             programs = [compile_disc_field(disc,4)]+[compile_disc_field(disc,field,initial_progress=progress,party=disc.initial_campaign_state()['party'] if field in (2,14) else [0],reachable_only=True) for field,progress in [(2,3),(14,3),(14,7),(13,6),(13,7),(1,6),(1,7),(5,None),(6,None),(7,None),(8,None),(10,7),(11,7),(17,7)]]
             # Keep the opening's specialized profiles, and install complete
             # native room scripts for persistent story progress on this route.
-            programs += [compile_disc_field(disc,field,party=[0],reachable_only=True) for field in (1,2,9,10,11,12,15,16,17,18,19,20,21)]
+            initial_party=disc.initial_campaign_state()['party']
+            programs += [compile_disc_field(disc,field,party=initial_party if field==3 else [0],reachable_only=True) for field in (1,2,3,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26)]
+            programs += [compile_disc_field(disc,field,party=[0,2],reachable_only=True) for field in (29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,72,281,64,67,65,66,69,71)]
+            programs.append(compile_disc_field(disc,62,initial_progress=43,party=[0,2],reachable_only=True))
+            special_resources={command['args']['asset'] for program in programs for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.special_animation'}
+            for resource in sorted(special_resources):
+                assets.update(CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+resource-2)).install(destination,f'special-{resource}'))
             field_rigs={}
             for program in programs:
                 bindings={};animations=[]
@@ -83,7 +88,8 @@ class FieldAssetImporter:
             requests = {(command['type'].split('.')[0],int(command['args']['asset']))
                         for program in programs for flow in program['catalog'] for node in flow['nodes'].values()
                         for edge in node['transitions'] for command in edge.get('commands',[])
-                        if (command['type']=='music.play' and int(command['args']['asset'])!=255) or (command['type']=='sound.play' and int(command['args']['asset'])!=0)}
+                        if str(command['args'].get('asset','')).isdigit() and ((command['type']=='music.play' and int(command['args']['asset'])!=255) or (command['type']=='sound.play' and int(command['args']['asset'])!=0))}
+            requests.update(tuple(request) for program in programs for request in program.get('audio_requests',[]))
             # Room 20 also contains later-disc scenes under entry IDs 2/3.
             # This route reaches its normal upstairs entrances 0/1; retain the
             # source graph without importing those unrelated late-game movies.
@@ -99,6 +105,22 @@ class FieldAssetImporter:
             assets.update(BattleAssetImporter(disc,2,3).install(destination,audio_cache=audio_cache))
             mountain_battles=BattleAssetImporter(disc,15,0)
             assets.update(mountain_battles.install(destination,audio_cache=audio_cache,encounters=tuple(index for index,weight in enumerate(mountain_battles.encounter_weights) if weight)))
+            for field,scripted in ((22,(8,9)),(23,(14,)),(24,())):
+                forest_battles=BattleAssetImporter(disc,field,0)
+                encounters=tuple(sorted(set(scripted)|{index for index,weight in enumerate(forest_battles.encounter_weights) if weight}))
+                assets.update(forest_battles.install(destination,audio_cache=audio_cache,encounters=encounters))
+            assets.update(BattleAssetImporter(disc,24,15).install(destination,audio_cache=audio_cache))
+            assets.update(BattleAssetImporter(disc,54,0).install(destination,audio_cache=audio_cache))
+            assets.update(BattleAssetImporter(disc,55,1).install(destination,audio_cache=audio_cache))
+            desert_battles=BattleAssetImporter(disc,53,0)
+            assets.update(desert_battles.install(destination,audio_cache=audio_cache,encounters=tuple(index for index,weight in enumerate(desert_battles.encounter_weights) if weight)))
+            for field,encounters in ((58,(0,1,2)),(57,(0,1,2,3))):
+                assets.update(BattleAssetImporter(disc,field,0).install(destination,audio_cache=audio_cache,encounters=encounters))
+            assets.update(BattleAssetImporter(disc,62,2).install(destination,audio_cache=audio_cache))
+            for field in (64,67,65,66,69):
+                encounters=BattleAssetImporter(disc,field,0)
+                for formation,weight in enumerate(encounters.encounter_weights):
+                    if formation and weight:assets.update(BattleAssetImporter(disc,field,formation).install(destination,audio_cache=audio_cache))
             cinematic=json.loads((destination/assets['battle.2.1.cinematic']['file']).read_text())
             requests.update(tuple(request) for request in cinematic['audio_requests'])
             assets.update(AudioAssetImporter.install(disc,destination,requests,cache=audio_cache))
@@ -118,6 +140,9 @@ class FieldAssetImporter:
                 folder = temporary / str(field)
                 importer = cls(disc, field)
                 document = importer.export(folder)
+                for gear,identifier in document.get('gear_assets',{}).items():
+                    key='character.'+identifier
+                    if key not in assets:assets.update(CharacterAssetImporter(unpack(disc.file(disc.dirs[4]+int(gear)+0x10+3))).install(destination,identifier,(0,1,2,3,6,9)))
                 banks = importer.component(0x13c)
                 count = struct.unpack_from("<I",banks)[0]
                 offsets = list(struct.unpack_from(f"<{count}I",banks,4))+[len(banks)]
@@ -264,34 +289,42 @@ class FieldAssetImporter:
                 output_words,input_words,primitive_flags,mode=struct.unpack_from('<4B',data,cursor)
                 end=cursor+4+input_words*4
                 if end>len(data):raise ValueError('Truncated TMD primitive.')
-                # The initial Weltall auxiliary bundle uses unlit textured triangles.
-                # Other layouts remain explicit failures until independently checked.
-                if output_words!=7 or input_words!=6 or primitive_flags!=1 or mode&~3!=0x24:raise ValueError('Unsupported TMD primitive layout.')
+                # Unlit textured and Gouraud-coloured primitives share the
+                # native strip diagonal; colour-only geometry has no UV bank.
+                quad=bool(mode&8);textured=bool(mode&4);corners=4 if quad else 3
+                expected=((9,7) if quad else (7,6)) if textured else ((8,6) if quad else (6,5))
+                if (output_words,input_words)!=expected:raise ValueError('Invalid TMD primitive word counts.')
+                if primitive_flags!=1 or mode&~3 not in (0x24,0x2c,0x30,0x38):raise ValueError(f'Unsupported TMD primitive flags/mode: {primitive_flags:#x}/{mode:#x}.')
+                if not textured and mode&2:raise ValueError('Untextured TMD blending needs its original draw-mode page.')
                 raw=data[cursor+4:end]
-                uv=[tuple(raw[index:index+2]) for index in (0,4,8)]
-                clut=struct.unpack_from('<H',raw,2)[0];page=struct.unpack_from('<H',raw,6)[0]
-                indices=struct.unpack_from('<3H',raw,16)
+                indices=struct.unpack_from('<'+str(corners)+'H',raw,corners*4+(4 if textured else 0))
                 if any(index>=vertices_count for index in indices):raise ValueError('TMD vertex index exceeds its table.')
-                left=min(p[0] for p in uv);top=min(p[1] for p in uv)
-                width=max(p[0] for p in uv)-left+1;height=max(p[1] for p in uv)-top+1
-                texture=self.texture(page,clut,(left,top,width,height))
+                texture='';page=0;uv=[(0,0)]*corners;left=top=0;width=height=1
+                if textured:
+                    uv=[tuple(raw[index*4:index*4+2]) for index in range(corners)]
+                    clut=struct.unpack_from('<H',raw,2)[0];page=struct.unpack_from('<H',raw,6)[0]
+                    left=min(p[0] for p in uv);top=min(p[1] for p in uv);width=max(p[0] for p in uv)-left+1;height=max(p[1] for p in uv)-top+1
+                    texture=self.texture(page,clut,(left,top,width,height))
                 blend_mode=(page>>5)&3 if mode&2 else -1
                 blend={-1:'opaque',0:'mix',1:'add',2:'subtract',3:'add'}[blend_mode]
                 opacity=.5 if blend_mode==0 else 1.0;gain=.25 if blend_mode==3 else 1.0
-                color=[gain,gain,gain,1] if mode&1 else [channel/128*gain for channel in raw[12:15]]+[1]
+                if textured:
+                    color=[gain,gain,gain,1] if mode&1 else [channel/128*gain for channel in raw[corners*4:corners*4+3]]+[1]
+                    colors=[color]*corners
+                else:colors=[[channel/255 for channel in raw[corner*4:corner*4+3]]+[1] for corner in range(corners)]
                 group=groups.setdefault((texture,blend,opacity),dict(texture=texture,blend=blend,opacity=opacity,unshaded=True,vertices=[],normals=[],uv=[],colors=[],morphs=[]))
                 points=[[vertices[index][0]*vertex_scale,-vertices[index][1]*vertex_scale,vertices[index][2]*vertex_scale] for index in indices]
                 a=[points[1][axis]-points[0][axis] for axis in range(3)];b=[points[2][axis]-points[0][axis] for axis in range(3)]
                 normal=[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];length=math.sqrt(sum(v*v for v in normal))
                 normal=[v/length for v in normal] if length else [0,1,0]
-                for corner in range(3):
-                    group['vertices'].append(points[corner]);group['normals'].append(list(normal));group['colors'].append(list(color))
-                    group['uv'].append([(uv[corner][0]-left+.5)/width,(uv[corner][1]-top+.5)/height])
+                for corner in ((0,1,2,1,3,2) if quad else (0,1,2)):
+                    group['vertices'].append(points[corner]);group['normals'].append(list(normal));group['colors'].append(list(colors[corner]))
+                    group['uv'].append([(uv[corner][0]-left+.5)/width,(uv[corner][1]-top+.5)/height] if textured else [0,0])
                 cursor=end
             blocks.append(dict(groups=list(groups.values())));scales.append(scale)
         return dict(blocks=blocks,source=dict(format='tmd',object_scales=scales,vertex_scale=vertex_scale))
 
-    def model(self, data, *, double_sided=False, single_part=False, texture_origin=None):
+    def model(self, data, *, double_sided=False, single_part=False, texture_origin=None, full_texture_pages=False):
         blocks = []
         count = 1 if single_part else struct.unpack_from('<I', data)[0]
         for index in range(count):
@@ -352,6 +385,7 @@ class FieldAssetImporter:
                 # artwork at terrain and tiled-backdrop joins.
                 left,top=min(u for u,v in uv),min(v for u,v in uv)
                 width,height=max(u for u,v in uv)-left+1,max(v for u,v in uv)-top+1
+                if full_texture_pages:left=top=0;width=height=256
                 texture = self.texture(tpage, clut, (left,top,width,height)) if textured else ''
                 blend_mode=(tpage>>5)&3 if (command>>24)&2 else -1
                 blend={-1:'opaque',0:'mix',1:'add',2:'subtract',3:'add'}[blend_mode]
@@ -403,6 +437,7 @@ class FieldAssetImporter:
                         split.append(item)
                 render_groups=split
             blocks.append(dict(groups=render_groups, flags=flags))
+        if full_texture_pages:return dict(blocks=blocks)
         # Pack isolated source rectangles with edge gutters, then merge page
         # groups again. This retains batching and stays below Godot's surface
         # limit while preventing bilinear/mip footprints crossing atlas cells.
@@ -455,7 +490,7 @@ class FieldAssetImporter:
                 a, b, c, ab, bc, ca, material, flags = struct.unpack_from('<6h2B', data, triangles_offset + i * 14)
                 maximum = max(maximum, a, b, c)
                 material_flags = struct.unpack_from('<I', data, material_offset + material * 4)[0]
-                triangles.append(dict(vertices=[a, b, c], neighbours=[ab, bc, ca], material=material_flags, blocked_classes=(material_flags >> 5) & 7, jump_blocked_classes=(material_flags >> 3) & 3, jump_uphill=bool(material_flags & 0x400000), walkable=not bool(material_flags & 0x800000), flags=flags))
+                triangles.append(dict(vertices=[a, b, c], neighbours=[ab, bc, ca], material_index=material, material=material_flags, blocked_classes=(material_flags >> 5) & 7, jump_blocked_classes=(material_flags >> 3) & 3, jump_uphill=bool(material_flags & 0x400000), walkable=not bool(material_flags & 0x800000), flags=flags))
             vertices = []
             for i in range(maximum + 1):
                 x, y, z = struct.unpack_from('<3h', data, vertices_offset + i * 8)
@@ -467,16 +502,21 @@ class FieldAssetImporter:
         destination = Path(destination)
         destination.mkdir(parents=True, exist_ok=True)
         self.load_textures()
+        from .field_events import compile_disc_field
+        program=compile_disc_field(self.disc,self.field,party=[0],reachable_only=True,tolerate_unsupported=True)
+        uv_actors={int(command['args']['actor']) for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='model.uv_shift'}
+        uv_models={struct.unpack_from('<H',self.bundle,0x190+actor*16+14)[0] for actor in uv_actors}
         raw = self.component(0x138)
         count = struct.unpack_from('<I', raw)[0]
         offsets = list(struct.unpack_from(f'<{count}I', raw, 4)) + [len(raw)]
-        models = [self.model(raw[offsets[i]:offsets[i + 1]],double_sided=self.field==1 and i in (42,44)) for i in range(count)]
+        models = [self.model(raw[offsets[i]:offsets[i + 1]],double_sided=self.field==1 and i in (42,44),full_texture_pages=i in uv_models) for i in range(count)]
         objects = []
         count = struct.unpack_from('<H', self.bundle, 0x18c)[0]
         for i in range(count):
             flags, rx, ry, rz, x, y, z, model = struct.unpack_from('<H6hH', self.bundle, 0x190 + i * 16)
             objects.append(dict(id=i, flags=flags, model=model, position=[x / 64, -y / 64, z / 64], rotation_radians=[-rx * math.tau / 4096, ry * math.tau / 4096, -rz * math.tau / 4096], sprite=bool(flags & 0x40), grounded=bool(flags & 0x40) and not bool(flags & 0x80)))
         for item in objects:
+            if item['id'] in uv_actors:item['texture_uv_period']=[1,1]
             if item['sprite'] or not item['flags'] & 0x10:continue
             points = [vertex for block in models[item['model']]['blocks'] for group in block['groups'] for vertex in group['vertices']]
             if points and max(p[1] for p in points)-min(p[1] for p in points)<1/4096:
@@ -496,10 +536,41 @@ class FieldAssetImporter:
                 x, z, layer, camera, facing = struct.unpack_from('<hh3B', code, 1 + index * 7)
                 entries.append(dict(position=[x / 64, 0, z / 64], layer=layer, camera=camera, facing=facing))
         document = dict(schema=1, field=self.field, models=models, objects=objects, entries=entries, walkmeshes=self.walkmesh(), source=dict(bundle_sha256=hashlib.sha256(self.bundle).hexdigest()))
-        from .field_events import FieldEventCompiler
-        from .text import messages
-        initializer=FieldEventCompiler(script,field=self.field,actor=0,slot=0,dialogs=messages(self.component(0x14c)),party=[0]).compile()['flow']
-        program=dict(catalog=[initializer])
+        if any(command['type']=='party.graphics' for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])):
+            document['gear_assets']={str(gear):f'field-gear-{gear}' for gear in sorted(set(self.disc.initial_campaign_state()['assigned_gears'].values())) if gear>=0 and self.disc.file(self.disc.dirs[4]+gear+0x10+3)}
+        from .field_events import compile_disc_field
+        # Background resources can first be selected by a conversation or a
+        # requested script. Geometry export discovers every reachable converted
+        # flow; campaign installation separately requires an error-free program.
+
+        if any(command['type']=='screen.overlay' and command['args']['key']=='observer' for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])):
+            # US800a8ba4: original POLY_FT4 layout, with additive/subtractive
+            # texture pages. Rendering receives ordinary prepared screen quads.
+            overlay=unpack(self.disc.file(36))
+            if hashlib.sha256(overlay).hexdigest()!='38a1ce829a6f094c505f67143d6ace2d328418c65425a7383991179467e1fdfc':raise ValueError('Unverified observer layout source.')
+            tim=self.disc.file(self.disc.dirs[4]+0xaa-2)
+            if struct.unpack_from('<2I',tim)!=(16,8):raise ValueError('Invalid observer TIM.')
+            palette_size,_,_,palette_width,palette_height=struct.unpack_from('<I4H',tim,8)
+            if (palette_width,palette_height)!=(16,1):raise ValueError('Invalid observer palette.')
+            palette=np.array(struct.unpack_from('<16H',tim,20),dtype=np.uint16)
+            pixel_start=8+palette_size;size,_,_,width,height=struct.unpack_from('<I4H',tim,pixel_start)
+            if size!=12+width*height*2:raise ValueError('Invalid observer texture bounds.')
+            words=np.frombuffer(tim,dtype='<u2',count=width*height,offset=pixel_start+12).reshape(height,width)
+            indices=((words[:,:,None]>>np.arange(0,16,4,dtype=np.uint16))&15).reshape(height,width*4)
+            colors=palette[indices];pixels=np.empty((height,width*4,4),dtype=np.uint8)
+            for channel,shift in enumerate((0,5,10)):pixels[:,:,channel]=((colors>>shift)&31)*255//31
+            pixels[:,:,3]=np.where(colors==0,0,255);image=Image.fromarray(pixels)
+            drawings=[]
+            for index in range(109):
+                x,y,tile,flags=struct.unpack_from('<4H',overlay,0x800aef10-0x8006faf0+index*8)
+                if flags&~0x13:raise ValueError('Untranslated observer tile flags.')
+                u,v,w,h=struct.unpack_from('<4H',overlay,0x800aeb68-0x8006faf0+tile*8)
+                if not w or not h or u+w>image.width or v+h>image.height:raise ValueError('Invalid observer tile extent.')
+                key=f'observer-tile-{tile}'
+                if key not in self.textures:
+                    self.textures[key]=image.crop((u,v,u+w,v+h));self.textures[key].save(destination/(key+'.png'))
+                drawings.append(dict(texture=key,offset=[x,y],size=[w,h],flip_x=bool(flags&1),flip_y=bool(flags&2),blend='subtract' if flags&16 else 'add'))
+            document['screen_drawings']=[dict(id='observer',drawings=drawings)]
         panoramas={command['args']['asset']:command['args'] for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='background.texture'}
         if panoramas:
             document['background_layers']=[]
@@ -517,7 +588,8 @@ class FieldAssetImporter:
                     image.paste(self.textures[key].convert('RGBA'),(offset,0));offset+=count
                 image.save(destination/(resource+'.png'))
                 document['background_layers'].append(dict(resource=resource,mode='panorama',texture=resource,enabled=False,reference_size=[320,224],pixel_size=[width,height],distance=64,height=0,turns=settings['turns'],priority=-127))
-            document['background_layers'].append(dict(resource='field.gradient',mode='gradient',enabled=False,reference_size=[320,224],distance=64,height=0,colors=[[0,0,0]]*3,priority=-128))
+        if panoramas or any(command['type']=='background.colors' for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])):
+            document.setdefault('background_layers',[]).append(dict(resource='field.gradient',mode='gradient',enabled=False,reference_size=[320,224],distance=64,height=0,colors=[[0,0,0]]*3,priority=-128))
         for model in models:
             for block in model['blocks']:
                 for group in block['groups']:group.setdefault('cull','front')
@@ -546,23 +618,19 @@ class FieldAssetImporter:
             image.save(destination/(name+'.png'))
             document['particle_shapes'][str(index)] = dict(texture=name,size=[width/2,height/2],offset=[dx/4,-dy/4],filter='linear')
         document['texture_patches'] = {}
-        if self.field in (7,11,12,13,19):
-            from .field_events import compile_disc_field
-            program = compile_disc_field(self.disc,self.field,initial_progress=6 if self.field==13 else 7,party=[0],reachable_only=True)
-            operations = {}
-            for flow in program['catalog']:
-                for node in flow['nodes'].values():
-                    for edge in node['transitions']:
-                        for command in edge.get('commands',[]):
-                            if command['type']=='textures.patch':operations[command['args']['patch']] = bytes.fromhex(edge['source']['bytes'])
+        operations = {}
+        for flow in program['catalog']:
+            for node in flow['nodes'].values():
+                for edge in node['transitions']:
+                    for command in edge.get('commands',[]):
+                        if command['type']=='textures.patch':operations[command['args']['patch']] = bytes.fromhex(edge['source']['bytes'])
+        if operations:
             originals = dict(self.textures)
             words = self.texture_words.copy()
-            target = None
+            texture_targets = {}
             for patch,operation in operations.items():
                 sx,sy,width,height,dx,dy = struct.unpack_from('<6H',operation,1)
                 if sx+width>1024 or dx+width>1024 or sy+height>512 or dy+height>512:raise ValueError('Texture animation exceeds its atlas.')
-                if target is not None and target!=(dx,dy,width,height):raise ValueError('Interacting texture animation regions need combined conversion.')
-                target = dx,dy,width,height
                 self.texture_words = words.copy()
                 self.texture_words[dy:dy+height,dx:dx+width] = words[sy:sy+height,sx:sx+width]
                 self.textures = {}
@@ -572,11 +640,47 @@ class FieldAssetImporter:
                     if region and region[0]=='atlas':self.texture(int(status,16),int(clut,16),layout=self.texture_layouts[texture])
                     else:self.texture(int(status,16),int(clut,16),tuple(map(int,region)) if region else None)
                     if self.textures[texture].tobytes()==originals[texture].tobytes():continue
+                    target=(dx,dy,width,height)
+                    if texture in texture_targets and texture_targets[texture]!=target:raise ValueError('Interacting texture animation regions need combined conversion.')
+                    texture_targets[texture]=target
                     name = f'patch-{patch}-{texture}'
                     self.textures[texture].save(destination/(name+'.png'))
                     replacements[texture] = name
                 document['texture_patches'][patch] = replacements
             self.texture_words = words
             self.textures = originals
+        document['texture_strips']={}
+        for number,animation in enumerate(program.get('source',{}).get('texture_animations',[])):
+            sx,sy,width,height,count,dx,dy,velocity=animation['parameters'];drawings=[]
+            band_height=height//count
+            for texture in tuple(self.textures):
+                if not texture.startswith('texture-'):continue
+                _,status,clut,*tail=texture.split('-');status=int(status,16);clut=int(clut,16)
+                depth=(status>>7)&3;packing=4>>depth;page_x=(status&15)*64;page_y=((status>>4)&1)*256
+                if depth<2:
+                    px,py=(clut&63)*16,clut>>6
+                    if dy<=py<dy+height and dx<px+(16 if depth==0 else 256) and dx+width>px:raise ValueError('Animated palette strips require palette conversion.')
+                atlas=bool(tail and tail[0]=='atlas');padding=8 if atlas else 0
+                regions=self.texture_layouts[texture][2] if atlas else [(*(map(int,tail) if tail else (0,0,256,256)),0,0)]
+                spans=[]
+                for u,v,w,h,x,y in regions:
+                    relative=page_x*packing+u-dx*packing
+                    for row in range(h+padding*2):
+                        source_y=page_y+v+min(h-1,max(0,row-padding))-dy
+                        if not 0<=source_y<height:continue
+                        strip=source_y//band_height
+                        if padding and 0<=relative<width*packing:spans.append([strip,x,y+row,padding,relative,source_y,packing,True])
+                        first=max(0,-relative);last=min(w,width*packing-relative)
+                        if first<last:spans.append([strip,x+padding+first,y+row,last-first,relative+first,source_y,packing,False])
+                        if padding and 0<=relative+w-1<width*packing:spans.append([strip,x+padding+w,y+row,padding,relative+w-1,source_y,packing,True])
+                if not spans:continue
+                if any(texture in replacements for replacements in document['texture_patches'].values()) or any(any(previous['texture']==texture for previous in installed['drawings']) for installed in document['texture_strips'].values()):raise ValueError('Interacting texture strips and replacements require one composed drawing.')
+                if sx%64+width>64 or sy%256+height>256:raise ValueError('Texture strips cross their decoded source page.')
+                source_status=(status&~31)|(sx//64)|((sy//256)<<4)
+                key=self.texture(source_status,clut,((sx%64)*packing,sy%256,width*packing,height))
+                source=f'strip-{number}-{status:04x}-{clut:04x}'
+                self.textures[source]=self.textures[key];self.textures[source].save(destination/(source+'.png'))
+                drawings.append(dict(texture=texture,source=source,spans=spans))
+            document['texture_strips'][str(number)]=dict(width_words=width,strips=count,shift=4,velocity=(velocity+128)%256-128,drawings=drawings)
         (destination / 'field.json').write_text(json.dumps(document, separators=(',', ':')) + '\n')
         return document

@@ -13,12 +13,28 @@ public sealed partial class XenoSceneBindings
     {
         string type = command.GetProperty("type").GetString()!; var args = command.GetProperty("args"); var scene = _scene; var field = Field;
         foreach (var property in args.EnumerateObject())
-            if (!(type switch { "actor.surface_probe" => property.Name is "actor" or "target", "actor.in_view" => property.Name is "actor" or "rectangle" or "viewport", "surface.sample" => property.Name is "position" or "layer" or "actor", "actor.facing" => property.Name is "actor" or "position", _ => false })) throw new ArgumentException("Unbound " + type + " argument: " + property.Name);
+            if (!(type switch { "actor.surface_probe" => property.Name is "actor" or "target", "actor.surface_material" => property.Name=="actor", "actor.in_view" => property.Name is "actor" or "rectangle" or "viewport", "surface.sample" => property.Name is "position" or "layer" or "actor", "actor.facing" => property.Name is "actor" or "position", _ => false })) throw new ArgumentException("Unbound " + type + " argument: " + property.Name);
         bool dynamic = command.TryGetProperty("args_from", out var operands);
         if (dynamic) foreach (var property in operands.EnumerateObject())
             if (!(type is "surface.sample" or "actor.facing" && property.Name == "position" || type == "surface.sample" && property.Name == "layer")) throw new ArgumentException("Unbound scene query operand: " + property.Name);
         bool hasResult = effects.ValueKind != JsonValueKind.Undefined; XenoPresentationAction apply;
-        if (type == "actor.surface_probe")
+        if(type=="actor.surface_material")
+        {
+            string actor=args.GetProperty("actor").GetString()!;
+            var result=hasResult?BindResultEffects<int>(effects,static name=>name=="material"?static value=>value:throw new ArgumentException("Unknown surface material result: "+name)):null;
+            apply=(XenoWorld _,in PresentationReceipt receipt)=>
+            {
+                int material=-1,layer=scene.ActorWalkmeshes.GetValueOrDefault(actor);
+                if(scene.Actors.TryGetValue(actor,out var body) && (uint)layer<(uint)scene.WalkmeshLayers.Length)
+                {
+                    var hit=scene.SurfacePosition(body.Position,layer:scene.WalkmeshLayers[layer]);
+                    if(hit.Ok)material=scene.WalkmeshLayers[layer].Triangles[hit.Triangle].MaterialIndex;
+                }
+                if(field.Events is not FlowRuntime<XenoWorld,XenoPresentation> events)return Error.Unconfigured;
+                return (result==null?events.Complete(receipt):events.Complete(receipt,material,result))?Error.Ok:Error.InvalidData;
+            };
+        }
+        else if (type == "actor.surface_probe")
         {
             string actor = args.GetProperty("actor").GetString()!, target = args.GetProperty("target").GetString()!;
             if (scene.PrepareSurfaceProbe(actor) != Error.Ok || !scene.Actors.ContainsKey(target)) throw new ArgumentException("A surface probe has no installed actor.");

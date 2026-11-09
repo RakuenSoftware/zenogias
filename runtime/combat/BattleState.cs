@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using Wol.Engine.Party;
+using Wol.Engine.Combat;
 
 namespace Xeno.Combat;
 
@@ -18,7 +19,7 @@ public sealed class BattleParticipant
     public long Hp => Mounted ? Character.Gear.Hp : Character.Hp;
     public long MaxHp => Mounted ? Character.Gear.MaxHp : Character.MaxHp;
     public int Status7c => Mounted ? Character.Gear.Status7c : Character.Status7c;
-    public int Row, Member,CurrentTarget = -1;
+    public int Row, Member,FootRow,CurrentTarget = -1;
     public int SourceScale=8192;
     public string ActorId { get; }
     public int EnemyType = -1;
@@ -95,6 +96,17 @@ public sealed class BattleTiming
 public sealed class BattleState
 {
     public const int SlotCount = 11;
+    public int DrawingRecipient=-1;
+    public int CurrentDrawingRecipient=>DrawingRecipient<0?Queue.Playback.Current.Target:DrawingRecipient;
+    public int NextDrawingRecipient
+    {
+        get
+        {
+            int current=CurrentDrawingRecipient,mask=Queue.Playback.Current.TargetMask;
+            for(int slot=current+1;slot<SlotCount;slot++)if((mask&(1<<slot))!=0)return slot;
+            return -1;
+        }
+    }
     private readonly BattleParticipant[] _participants = new BattleParticipant[SlotCount];
     public DamagePacket[] Damage { get; } = new DamagePacket[SlotCount];
     public bool[] HpChanged { get; } = new bool[SlotCount];
@@ -103,9 +115,12 @@ public sealed class BattleState
     public BattleTiming Timing { get; } = new();
     public BattleControls Controls { get; } = new();
     public BattleItems Items { get; } = new();
+    public BattleSelection Selection { get; } = new();
     public AbilityTargets AbilityTargets { get; } = new();
     public BattleDamageDisplays Displays { get; } = new();
     public EnemyDecisions Decisions { get; } = new();
+    public BattleCinematicState? Script;
+    public bool[,] PlayerForms { get; }=new bool[3,2];
     public TargetNavigation Navigation { get; } = new();
     public TargetPriority Priority { get; } = new();
     public bool[,] AccessibleRows { get; } = new bool[4, 4];
@@ -123,8 +138,35 @@ public sealed class BattleState
     public bool EscapeSucceeded;
     public BattleRewards Rewards { get; set; } = new();
     public bool HealBaseStats;
-    public int DamageResultMask;
+    public int DamageResultMask,RecoveryMask;
     public BattleParticipant this[int slot] => _participants[slot];
+
+    /// <summary>Change a party participant's body without replacing its roster record or resources.</summary>
+    public CommandResult SetMounted(int slot,bool mounted)
+    {
+        if((uint)slot>=3 || !_participants[slot].Filled)return new(false,"No active party participant owns the form change.");
+        var actor=_participants[slot];if(actor.Mounted==mounted)return CommandResult.Success;
+        if(!PlayerForms[slot,mounted?1:0] || mounted && actor.Character.Gear.Id<0)return new(false,"The participant has no installed attack profile for that body.");
+        if(Queue.Requested!=Queue.Completed || Queue.Playback.AwaitingPlayback || PlayerPlan.Count!=0)return new(false,"A body change must wait for the current action to retire.");
+        int row=mounted?actor.Row:actor.FootRow,member=0;
+        if(mounted)
+        {
+            if((uint)row>=8 || Formations[row+16].Count!=0)
+            {for(row=0;row<8 && Formations[row+16].Count!=0;row++){}if(row==8)return new(false,"No party Gear position is available.");}
+        }
+        else
+        {
+            if((uint)row>=4)return new(false,"The participant has no on-foot row.");
+            while(member<3 && (Formations[row].MemberMask&(1<<member))!=0)member++;
+            if(member==3)return new(false,"No on-foot formation position is available.");
+        }
+        ref var previous=ref Formations[actor.Row+(actor.Mounted?16:0)];
+        if(previous.Count<=0 || (previous.MemberMask&(1<<actor.Member))==0)return new(false,"The participant has no current formation membership.");
+        var home=mounted?GearPositions[row,0]:RowPositions[row][member];
+        previous.Count--;previous.MemberMask&=~(1<<actor.Member);
+        ref var destination=ref Formations[row+(mounted?16:0)];destination.Count++;destination.MemberMask|=1<<member;
+        actor.Character.Mounted=mounted;actor.Row=row;actor.Member=member;actor.Home=home;actor.Position=home;return CommandResult.Success;
+    }
 
     internal BattleState(XenoWorld world)
     {
@@ -136,7 +178,7 @@ public sealed class BattleState
     }
 }
 
-public enum CombatOperation : byte { Physical, Drain, PostAttack, ApplyDamage, StatusDuration, ExpireStatus, TickReadiness, SelectReady, ReloadReadiness, InitializeReadiness, BeginDecision, AppendAction, ChooseTarget, CountRow, NavigateTarget, PrioritizeTargets, BeginSequence, AdvanceSequence, FinishSequence, CalculatePlan, AdvanceTurn, AwardResults, PublishNotices, CommitRewardGold, RollDrops, DeliverResults, FinalizeResults, ApplyLevels, ApplyApLevels, ApplyUnlocks, AttemptEscape, ItemEffect, ConsumeItem, SelectAbilityTargets, BuildItemInventory, ItemTransaction }
+public enum CombatOperation : byte { Physical, Healing, ResourceDamage, Drain, Status, PostAttack, ApplyDamage, StatusDuration, ExpireStatus, TickReadiness, SelectReady, ReloadReadiness, InitializeReadiness, BeginDecision, AppendAction, ChooseTarget, ChooseHiddenEnemy, ChooseMatchingLoadout, SelectPartyRow, CountRow, NavigateTarget, PrioritizeTargets, BeginSequence, AdvanceSequence, FinishSequence, CalculatePlan, AdvanceTurn, AwardResults, PublishNotices, CommitRewardGold, RollDrops, DeliverResults, FinalizeResults, ApplyLevels, ApplyApLevels, ApplyUnlocks, AttemptEscape, ItemEffect, ConsumeItem, SelectAbilityTargets, BuildItemInventory, ItemTransaction, Recovery, GearRepair }
 
 /// <summary>Concrete, load-bound request parameters; participant references never contain stat copies.</summary>
 public readonly record struct CombatCommand(
@@ -148,6 +190,8 @@ public readonly record struct CombatCommand(
     int AttackFlags = 0,
     int PowerComponents = 0,
     int PowerMode = 0,
+    int DefenceMode = 0,
+    int Element = 0,
     bool Party = false,
     bool Distinct = false,
     int StatSelector = 0,

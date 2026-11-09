@@ -25,14 +25,14 @@ internal static class ItemMenuContracts
         {
             string name=test.GetProperty("name").GetString()!;var input=test.GetProperty("world");var battle=input.GetProperty("battle");var menu=battle.GetProperty("items").GetProperty("menu");
             bool occupied=input.GetProperty("battle_slots").GetProperty("0").GetProperty("filled").GetBoolean();
-            var owner=occupied?encounter:emptyEncounter;var state=owner.State;var items=state.Items;var controls=state.Controls;
+            var owner=occupied?encounter:emptyEncounter;var state=owner.State;var items=state.Items;var selection=state.Selection;var controls=state.Controls;
             state.PlayerPlan.Clear();state.Queue.Requested=state.Queue.Completed=state.Queue.Running=0;
             state.Cycle.Stage=TurnStage.Active;state.Cycle.Requested=1;state.Cycle.Completed=0;state.Phase=BattlePhase.Player;
             state.Cycle.Slot=menu.GetProperty("actor").GetInt32();state.RemainingAp=3;state.FormationCommitted=false;
-            controls.Buttons=0;controls.Ready=battle.TryGetProperty("controls",out var controlInput) && controlInput.GetProperty("ready").GetBoolean();controls.Menu=4;controls.ItemsEnabled=true;controls.CameraActor=controls.CameraTarget=-1;controls.TargetMask=0;
-            items.Stage=Enum.Parse<BattleItemStage>(menu.GetProperty("stage").GetString()!,true);
-            items.Cursor=menu.GetProperty("cursor").GetInt32();items.Scroll=menu.GetProperty("scroll").GetInt32();items.Pointer=menu.GetProperty("pointer").GetInt32();items.Counter=menu.GetProperty("counter").GetInt32();
-            items.Item=menu.GetProperty("item").GetInt32();items.Descriptor=menu.GetProperty("descriptor").GetInt32();items.Target=menu.GetProperty("target").GetInt32();items.CommittedMask=0;
+            controls.Buttons=0;controls.Ready=battle.TryGetProperty("controls",out var controlInput) && controlInput.GetProperty("ready").GetBoolean();controls.Menu=2;controls.ItemsEnabled=true;controls.CameraActor=controls.CameraTarget=-1;controls.TargetMask=0;
+            selection.Stage=Enum.Parse<BattleSelectionStage>(menu.GetProperty("stage").GetString()!,true);
+            selection.Cursor=menu.GetProperty("cursor").GetInt32();selection.Scroll=menu.GetProperty("scroll").GetInt32();selection.Pointer=menu.GetProperty("pointer").GetInt32();selection.Counter=menu.GetProperty("counter").GetInt32();
+            items.Item=menu.GetProperty("item").GetInt32();selection.Descriptor=menu.GetProperty("descriptor").GetInt32();selection.Target=menu.GetProperty("target").GetInt32();selection.CommittedMask=0;
             var inventory=battle.GetProperty("items").GetProperty("inventory");items.Count=inventory.GetProperty("count").GetInt32();int index=0;
             foreach(var item in inventory.GetProperty("order").EnumerateArray())items.Order[index++]=item.GetInt32();
             Array.Clear(owner.World.Inventory.Categories[0]);if(input.TryGetProperty("inventory",out var quantities))foreach(var quantity in quantities.EnumerateObject())owner.World.Inventory.Add(0,int.Parse(quantity.Name),quantity.Value.GetInt32());
@@ -52,7 +52,7 @@ internal static class ItemMenuContracts
             }
             else if(name.StartsWith("cancel_camera.",StringComparison.Ordinal))
             {
-                items.Stage=BattleItemStage.Targeting;
+                selection.Stage=BattleSelectionStage.Targeting;
                 long before=GC.GetAllocatedBytesForCurrentThread();owner.SetButtons(0x40);bytes+=GC.GetAllocatedBytesForCurrentThread()-before;
             }
             else
@@ -64,7 +64,7 @@ internal static class ItemMenuContracts
                     if(kind=="battle.tick")
                     {
                         long tick=action.GetProperty("facts").GetProperty("actor_tick").GetInt64();
-                        long before=GC.GetAllocatedBytesForCurrentThread();while(clock<tick) { clock++;items.AdvanceTick(); }bytes+=GC.GetAllocatedBytesForCurrentThread()-before;
+                        long before=GC.GetAllocatedBytesForCurrentThread();while(clock<tick) { clock++;selection.AdvanceTick(); }bytes+=GC.GetAllocatedBytesForCurrentThread()-before;
                     }
                     else if(kind.StartsWith("battle.items.open.",StringComparison.Ordinal))
                     {
@@ -75,12 +75,12 @@ internal static class ItemMenuContracts
                     {
                         int buttons=kind=="input.buttons"?action.GetProperty("facts").GetProperty("buttons").GetInt32():0x40;
                         if(kind=="battle.items.cancel_target")owner.SetButtons(0);
-                        var previous=items.Stage;int pressed=buttons&~controls.Buttons;
+                        var previous=selection.Stage;int pressed=buttons&~controls.Buttons;
                         long before=GC.GetAllocatedBytesForCurrentThread();owner.SetButtons(buttons);
                         // The selector resumes its draw callback once on return to the list.
-                        if(items.Stage==BattleItemStage.List && (previous==BattleItemStage.Targeting || previous==BattleItemStage.List && (pressed&0x20)!=0))items.AdvanceTick();
+                        if(selection.Stage==BattleSelectionStage.List && (previous==BattleSelectionStage.Targeting || previous==BattleSelectionStage.List && (pressed&0x20)!=0))selection.AdvanceTick();
                         bytes+=GC.GetAllocatedBytesForCurrentThread()-before;
-                        if(items.Stage==BattleItemStage.Targeting && (controls.CameraActor!=-1 || controls.CameraTarget!=items.Target || controls.TargetMask!=((items.Descriptor&7)!=0?state.AbilityTargets.Mask:1<<items.Target)))throw new Exception("Target feedback bypassed the native camera selection: "+name);
+                        if(selection.Stage==BattleSelectionStage.Targeting && (controls.CameraActor!=-1 || controls.CameraTarget!=selection.Target || controls.TargetMask!=((selection.Descriptor&7)!=0?state.AbilityTargets.Mask:1<<selection.Target)))throw new Exception("Target feedback bypassed the native camera selection: "+name);
                     }
                     else throw new Exception("Unknown selector fixture input: "+kind);
                 }
@@ -89,15 +89,15 @@ internal static class ItemMenuContracts
             foreach(var expectation in test.GetProperty("expected").EnumerateArray())
             {
                 var path=expectation.GetProperty("path");var expected=expectation.GetProperty("value");string area=path[1].GetString()!,field=path[path.GetArrayLength()-1].GetString()!;long actual;
-                if(field=="stage") { if(items.Stage.ToString().ToLowerInvariant()!=expected.GetString())throw new Exception(name+": wrong native selector stage "+items.Stage);assertions++;continue; }
+                if(field=="stage") { if(selection.Stage.ToString().ToLowerInvariant()!=expected.GetString())throw new Exception(name+": wrong native selector stage "+selection.Stage);assertions++;continue; }
                 if(area=="controls")actual=field switch {"ready"=>controls.Ready?1:0,"menu"=>controls.Menu,_=>throw new Exception("Unknown selector control assertion.")};
                 else if(area=="phase") { if(state.Phase.ToString().ToLowerInvariant()!=expected.GetString())throw new Exception("Item selection changed battle phase.");assertions++;continue; }
                 else if(area=="target_navigation")actual=state.Navigation.Completed;
                 else if(area=="ability_targeting")actual=field switch {"candidate_count"=>state.AbilityTargets.CandidateCount,"count"=>state.AbilityTargets.Count,_=>throw new Exception("Unknown native target assertion.")};
                 else actual=field switch
                 {
-                    "cursor"=>items.Cursor,"scroll"=>items.Scroll,"item"=>items.Item,"descriptor"=>items.Descriptor,"target"=>items.Target,"target_ready"=>items.Stage==BattleItemStage.Targeting?1:0,
-                    "committed_mask"=>items.CommittedMask,"commit_requested"=>state.Queue.Requested,"pointer"=>items.Pointer,"counter"=>items.Counter,"feedback_mask"=>controls.TargetMask,
+                    "cursor"=>selection.Cursor,"scroll"=>selection.Scroll,"item"=>items.Item,"descriptor"=>selection.Descriptor,"target"=>selection.Target,"target_ready"=>selection.Stage==BattleSelectionStage.Targeting?1:0,
+                    "committed_mask"=>selection.CommittedMask,"commit_requested"=>state.Queue.Requested,"pointer"=>selection.Pointer,"counter"=>selection.Counter,"feedback_mask"=>controls.TargetMask,
                     _=>throw new Exception("Unknown native selector assertion: "+path)
                 };
                 long value=expected.ValueKind==JsonValueKind.True?1:expected.ValueKind==JsonValueKind.False?0:expected.GetInt64();
@@ -106,7 +106,7 @@ internal static class ItemMenuContracts
             if(test.TryGetProperty("expected_command_args",out var commands) && commands.TryGetProperty("camera.fit",out var camera) && name.Contains("_camera.",StringComparison.Ordinal))
             {
                 int expected=0;foreach(var actor in camera.GetProperty("actors").EnumerateObject())expected|=1<<actor.Value.GetInt32();
-                int actual=controls.CameraActor<0?controls.TargetMask:(1<<controls.CameraActor)|(1<<controls.CameraTarget);
+                int actual=controls.CameraMask;
                 if(actual!=expected)throw new Exception("Original selector camera mask differs: "+name);assertions++;
             }
             cases++;

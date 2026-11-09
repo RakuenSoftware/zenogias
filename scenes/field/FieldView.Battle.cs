@@ -15,7 +15,7 @@ public partial class FieldView
     private BattleInterface? _battleInterface,_resultInterface;
     private XenoPresentation? _battleCameraCommand;
     private BattleDrawings? _battleDrawings;
-    private int _playingClip=-1;
+    private int _playingClip=-1,_battleItemStage;
     private readonly string?[] _battleMarkerActors=new string?[11];
     private readonly SpriteStyle _battleHighlight=new();
     private readonly string[] _damageKeys=["battle.damage.0","battle.damage.1","battle.damage.2","battle.damage.3","battle.damage.4","battle.damage.5","battle.damage.6","battle.damage.7","battle.damage.8","battle.damage.9","battle.damage.10"];
@@ -40,11 +40,14 @@ public partial class FieldView
                 participant.ReadPosition=()=>new(body.Position.X,body.Position.Y,body.Position.Z);
                 participant.WritePosition=value=>Field.SetActorPosition(participant.ActorId,new(value.X,value.Y,value.Z));
                 participant.Position=participant.Home;
+                if(Field.Rigs.TryGetValue(participant.ActorId,out var rig))rig.Visible=participant.Mounted && !participant.Hidden;
+                if(Field.SpriteStates.ContainsKey(participant.ActorId) && Field.SetCharacterVisibility(participant.ActorId,!participant.Mounted && !participant.Hidden)!=Error.Ok)throw new InvalidOperationException("Cannot select the combatant's current body.");
                 if (Field.GroundActor(participant.ActorId)!=Error.Ok || participant.CurrentTarget>=0 && Field.AimActor(participant.ActorId,new(ActorAimKind.Actor,Target:Encounter.State[participant.CurrentTarget].ActorId))!=Error.Ok) throw new InvalidOperationException("Cannot place the original combatant.");
             }
             using (var source=JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[Definition.BattleInterface]))) _battleInterface=new(Field,source.RootElement,_assets.ResolvedAssets);
             using (var source=JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[Definition.ResultInterface]))) _resultInterface=new(Field,source.RootElement,_assets.ResolvedAssets);
             if (Field.PrepareScreenQuads("battle.menu",_battleInterface.MenuQuadCapacity)!=Error.Ok) throw new InvalidOperationException("Cannot prepare the command ring.");
+            if(Field.PrepareScreenQuads("battle.items",_battleInterface.ItemQuadCapacity)!=Error.Ok)throw new InvalidOperationException("Cannot prepare the item selector.");
             for (int slot=0;slot<11;slot++) if (Field.PrepareScreenQuads(_damageKeys[slot],_battleInterface.DamageQuadCapacity)!=Error.Ok) throw new InvalidOperationException("Cannot prepare native hit-number drawings.");
             for (int slot=1;slot<=8;slot++) if (Field.PrepareScreenQuads("battle.attack_name."+slot,1)!=Error.Ok) throw new InvalidOperationException("Cannot prepare the original attack label.");
             // Select immutable drawing definitions at the import boundary.
@@ -56,7 +59,7 @@ public partial class FieldView
             foreach(var drawing in _battleDrawings.Entries) {int starter=drawing.Program; if(starter>=0 && !selected[starter]) {selected[starter]=true;pending[write++]=starter;} }
             foreach(var reaction in program.GetProperty("battle_reactions").EnumerateArray())
             {
-                if(!BattleDrawings.MatchesProfile(reaction,Encounter.State))continue;
+                if(!BattleDrawings.MatchesProfile(reaction,Encounter.State,includeMountForms:true))continue;
                 int starter=reaction.GetProperty("program").GetInt32();
                 if((uint)starter>=count)throw new ArgumentException("Invalid original reaction program.");
                 if(!selected[starter]) {selected[starter]=true;pending[write++]=starter;}
@@ -72,8 +75,9 @@ public partial class FieldView
             for(int source=0;source<count;source++)if(selected[source]) {slots[bound]=source;addresses[source]=bound++;}
             _battleDrawings.Remap(addresses);
             LoadTypedEvents(program,campaign,programSlots:slots);
-            // The item selector is enabled after its native audiovisual programs are installed.
-            Encounter.State.Controls.ItemsEnabled=false;
+            Array.Clear(Encounter.State.Items.Presentable);
+            foreach(int item in _battleDrawings.Items)Encounter.State.Items.Presentable[item]=true;
+            Encounter.State.Controls.ItemsEnabled=_battleDrawings.Items.Length>0;
             int markerIndex=0;
             if (Encounter.State.Controls.MarkerColors.Length!=64) throw new InvalidOperationException("Rebuild installed combat data for native target cursors.");
             foreach (var sourceSlot in program.GetProperty("world").GetProperty("battle_drawing").EnumerateArray())
@@ -160,10 +164,11 @@ public partial class FieldView
         var progressed=encounter.AdvanceTick();if (!progressed.Succeeded) throw new InvalidOperationException(progressed.Error);
         if (playback.AwaitingPlayback)
         {
+            Field.HideScreenQuads("battle.menu");Field.HideScreenQuads("battle.items");
             ref readonly var action=ref playback.Current;var actor=state.Queue.Actor!;
             if (_battlePlaybackSeen!=playback.Requested)
             {
-                _battlePlaybackSeen=playback.Requested;_battleRouteIndex=0;_battleTravelFinal=false;_battleClipWaiting=false;_battleDrawingStarted=false;_battleImpactDisplayed=false;_battleDeathCursor=0;
+                _battlePlaybackSeen=playback.Requested;_battleRouteIndex=0;_battleTravelFinal=false;_battleClipWaiting=false;_battleDrawingStarted=false;_battleImpactDisplayed=false;_battleDeathCursor=0;_battleItemStage=0;
                 _battleDeadline=Field.ActorPresentationTick+action.Delay;
                 if (action.Kind is BattleActionKind.Attack or BattleActionKind.Approach or BattleActionKind.Relocate)
                 {
@@ -200,6 +205,25 @@ public partial class FieldView
                         if (Math.Abs(position.X-action.Home.X)>1f/64 || Math.Abs(position.Z-action.Home.Z)>1f/64) { ScriptState!.Effects.Destination=action.Home;starter=_battleDrawings!.Find(BattleDrawingKind.Movement,actor.Slot,4);if(starter<0)throw new InvalidOperationException("Missing original return drawing."); }
                     }
                     break;
+                case BattleActionKind.CastPrepare:
+                    if(!_battleDrawingStarted)
+                    {
+                        _battleDrawingStarted=true;starter=_battleDrawings!.Find(BattleDrawingKind.ItemPrepare,actor.Slot,action.Animation);
+                        if(starter<0)throw new InvalidOperationException("Missing original casting preparation.");
+                    }
+                    break;
+                case BattleActionKind.Item:
+                    if(actor.Mounted && _battleItemStage<2)_battleItemStage=2;
+                    if(_battleItemStage<3)
+                    {
+                        var kind=_battleItemStage==0?BattleDrawingKind.ItemPrepare:_battleItemStage==1?BattleDrawingKind.ItemCast:BattleDrawingKind.Item;
+                        int itemAnimation=_battleItemStage==0?17:_battleItemStage==1?19:action.Item.Effect;
+                        starter=_battleDrawings!.Find(kind,actor.Slot,itemAnimation);
+                        if(starter<0)throw new InvalidOperationException("Missing original item drawing.");
+                        _battleItemStage++;
+                    }
+                    else if(!_battleImpactDisplayed)throw new InvalidOperationException("The original item drawing did not publish its resource cue.");
+                    break;
                 case BattleActionKind.Attack:
                     if (!_battleDrawingStarted)
                     {
@@ -216,19 +240,38 @@ public partial class FieldView
                             int slot=_battleDeathCursor++;
                             if ((action.DefeatedMask&(1<<slot))==0 || (_battleDeadShown&(1<<slot))!=0) continue;
                             _battleDeadShown|=(ushort)(1<<slot);if(_battleDrawings!.DeathInAttack(slot))continue;starter=_battleDrawings.Find(BattleDrawingKind.Death,slot,21);
-                            if (starter<0) throw new InvalidOperationException("Missing original death drawing.");
+                            if (starter<0) throw new InvalidOperationException($"Missing original death drawing: actor={slot} mounted={state[slot].Mounted}.");
                             ScriptEvents!.Start(starter);deathsStarted=true;
                         }
                         if(deathsStarted) { ScriptEvents!.Drain();_battleClipWaiting=true;return; }
                         starter=-1;
                     }
                     break;
+                case BattleActionKind.PrepareAbility:
+                    // Native context13 only loads the immutable FX resource for
+                    // a Gear. Its OP73 starts playback later in the action.
+                    if(!actor.Mounted)throw new InvalidOperationException("On-foot ability preparation needs its original casting animation.");
+                    break;
                 case BattleActionKind.Delay:if (Field.ActorPresentationTick<_battleDeadline) return;break;
+                case BattleActionKind.DefaultAnimation:
+                    if((action.Argument&~255)!=0)throw new InvalidOperationException("Unconverted default-animation flags.");
+                    int idle=unchecked((sbyte)action.Argument);
+                    if(Field.SetActorAnimation(actor.ActorId,idle<0?"":"animation."+idle,defaultForIdle:true)!=Error.Ok)throw new InvalidOperationException("Missing original default animation.");
+                    break;
                 case BattleActionKind.Animation:
+                    if(actor.Mounted)
+                    {
+                        if(!_battleDrawingStarted)
+                        {
+                            _battleDrawingStarted=true;starter=_battleDrawings!.Find(BattleDrawingKind.Pose,actor.Slot,action.Animation,target:actor.Slot);
+                            if(starter<0)throw new InvalidOperationException($"Missing original Gear pose: actor={actor.Slot} animation={action.Animation}.");
+                        }
+                        break;
+                    }
                     if (!_battleDrawingStarted)
                     {
                         _battleDrawingStarted=true;
-                        if (Field.SetActorAnimation(actor.ActorId,"animation."+action.Animation)!=Error.Ok) throw new InvalidOperationException("Missing original pose.");
+                        if (Field.SetActorAnimation(actor.ActorId,"animation."+action.Animation)!=Error.Ok) throw new InvalidOperationException($"Missing original pose: actor={actor.Slot} body={actor.ActorId} mounted={actor.Mounted} animation={action.Animation}.");
                     }
                     if (Field.AnimationStates.TryGetValue(actor.ActorId,out var animation) && !animation.Done) return;
                     break;
@@ -237,6 +280,7 @@ public partial class FieldView
                 case BattleActionKind.HideName:_battleInterface!.DrawAttackName(actor.Slot-2,0,false);break;
                 case BattleActionKind.Relocate:break; // Calculation has already moved the source formation membership.
                 case BattleActionKind.Camera:
+                    if(state.Script is {CameraMode:2})break;
                     if (_battleCameraCommand is not { } camera || camera.Execute(encounter.World,default)!=Error.Ok) throw new InvalidOperationException("Cannot apply the original queued camera selection.");break;
                 default:throw new InvalidOperationException("Unconverted native presentation operation: "+action.Kind);
             }
@@ -246,11 +290,25 @@ public partial class FieldView
             }
             if (!encounter.CompletePlayback(playback.Requested)) throw new InvalidOperationException("The drawing no longer owns this playback receipt.");
         }
-        if (encounter.PlayerCanAct)
+        if(state.Selection.Stage==BattleSelectionStage.List)
+        {
+            var items=state.Items;var selection=state.Selection;
+            Field.HideScreenQuads("battle.menu");
+            if((selection.Kind==BattleSelectionKind.Techniques?_battleInterface!.DrawTechniques("battle.items",encounter):_battleInterface!.DrawItems("battle.items",items.Order,encounter.World.Inventory,selection.Cursor,selection.Scroll,selection.Pointer,items.Presentable))!=Error.Ok)throw new InvalidOperationException("Cannot draw the original item selector.");
+        }
+        else
+        {
+        Field.HideScreenQuads("battle.items");
+        if(encounter.PlayerCanAct && Field.CameraFit?.SelectionMask!=state.Controls.CameraMask)
+        {
+            if(_battleCameraCommand is not { } camera || camera.Execute(encounter.World,default)!=Error.Ok)throw new InvalidOperationException("Cannot frame the player's current command targets.");
+        }
+        if (encounter.PlayerCanAct && state.Selection.Stage==BattleSelectionStage.Idle)
         {
             if (_battleInterface!.DrawMenu("battle.menu",state.Controls.Menu,encounter.CommandMapping,state[state.Cycle.Slot].Character.CommandsEnabled)!=Error.Ok) throw new InvalidOperationException("Cannot draw the original command ring.");
         }
         else Field.HideScreenQuads("battle.menu");
+        }
     }
 
     private void PresentBattleHits()
@@ -279,7 +337,7 @@ public partial class FieldView
         {
             if (_battleMarkerActors[slot] is not { } identity) continue;
             var actor=state[slot];var drawing=Field.GetPresentedActorDrawing(actor.ActorId);
-            int height=drawing is { } frame?unchecked((ushort)(unchecked(((frame.SourceHeight??0)&255)*actor.SourceScale)/4096)):_battleDrawings!.Heights[slot];
+            int height=actor.Mounted?(int)(Field.GetRigDrawingHeight(actor.ActorId)*64):drawing is { } frame?unchecked((ushort)(unchecked(((frame.SourceHeight??0)&255)*actor.SourceScale)/4096)):_battleDrawings!.Heights[slot];
             if (!controls.AdvanceMarker(slot,actor.Filled && Field.Actors[actor.ActorId].Visible && (drawing!=null || Field.Rigs.ContainsKey(actor.ActorId)) && (selected&(1<<slot))!=0,height,Field.ActorPresentationTick)) continue;
             ref readonly var marker=ref controls.Markers[slot];Field.Actors[identity].Visible=marker.Visible;
             _battleHighlight.Red=_battleHighlight.Green=_battleHighlight.Blue=marker.Brightness;

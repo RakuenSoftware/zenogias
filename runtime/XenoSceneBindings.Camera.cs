@@ -12,6 +12,27 @@ public sealed partial class XenoSceneBindings
     private void RegisterCameraState(JsonElement program)
     {
         var scene = _scene; var orbit=Field.CameraOrbit;
+        ReadOnlyInteger("presentation/camera/live/projection",_=>checked((int)Math.Round(112*scene.Camera.GetCameraProjection().Y.Y)));
+        ReadOnlyInteger("presentation/camera/live/distance",_=>
+        {
+            var delta=scene.CameraTarget-scene.CameraEye;long x=(long)Math.Floor(delta.X*64),y=(long)Math.Floor(-delta.Y*64),z=(long)Math.Floor(delta.Z*64);
+            return (long)Math.Sqrt(x*x+y*y+z*z);
+        });
+        ReadOnlyInteger("presentation/camera/live/ratio",_=>
+        {
+            var delta=scene.CameraTarget-scene.CameraEye;long x=(long)Math.Floor(delta.X*64),y=(long)Math.Floor(-delta.Y*64),z=(long)Math.Floor(delta.Z*64),distance=(long)Math.Sqrt(x*x+y*y+z*z);
+            if(distance==0)throw new InvalidOperationException("A radial camera needs a nonzero view distance.");
+            long projection=(long)Math.Round(112*scene.Camera.GetCameraProjection().Y.Y);return unchecked((short)((projection<<12)/distance));
+        });
+        for(int index=0;index<3;index++)
+        {
+            int axis=index;string address="presentation/camera/live/rotation/"+"xyz"[axis];
+            Number(address,_=>
+            {
+                var delta=scene.CameraTarget-scene.CameraEye;double x=Math.Floor(delta.X*64),y=Math.Floor(-delta.Y*64),z=Math.Floor(delta.Z*64);
+                return axis==0?-Math.Atan2(y,Math.Sqrt(x*x+z*z)):axis==1?-Math.Atan2(z,x):0;
+            },(_,_)=>throw new InvalidOperationException("The live camera orientation is read-only."));ReadDependency(address,"_event_clock");
+        }
         Number("presentation/orbit/heading",_=>orbit.Heading,(_,value)=>orbit.Heading=value);
         Number("presentation/orbit/pitch",_=>orbit.Pitch,(_,value)=>orbit.Pitch=value);
         Number("presentation/orbit/distance",_=>orbit.Distance,(_,value)=>orbit.Distance=value);
@@ -19,6 +40,11 @@ public sealed partial class XenoSceneBindings
         {
             int axis=index;
             Number("presentation/orbit/point/"+"xyz"[index],_=>orbit.Point[axis],(_,value)=>orbit.Point[axis]=(float)value);
+            foreach(var component in new[]{CameraPart.Eye,CameraPart.Target})
+            {
+                string address="presentation/camera/"+(component==CameraPart.Eye?"eye":"target")+"/current/"+"xyz"[index];
+                Number(address,_=>(component==CameraPart.Eye?scene.CameraEye:scene.CameraTarget)[axis],(_,_)=>throw new InvalidOperationException("The current camera position is read-only."));ReadDependency(address,"_event_clock");
+            }
         }
         Record("presentation/orbit/point",_=>new Vector3(orbit.Point.X,orbit.Point.Y,orbit.Point.Z),(_,point)=>orbit.Point=new(point.X,point.Y,point.Z),
             static literal=>
@@ -138,7 +164,10 @@ public sealed partial class XenoSceneBindings
             bool accepted = type switch
             {
                 "camera.point" => property.Name is "component" or "role" or "position",
+                "camera.view_rotation" => property.Name is "x" or "y" or "z",
                 "camera.capture" => property.Name is "target" or "position", "camera.script" => property.Name == "enabled",
+                "camera.frustum_offset"=>property.Name=="offset",
+                "camera.hold"=>property.Name=="component",
                 "camera.follow" => property.Name is "actor" or "ticks",
                 "camera.geometry" => property.Name is "distance" or "vertical_fov" or "azimuth" or "pitch" or "sprite_near", _ => false
             };
@@ -148,13 +177,32 @@ public sealed partial class XenoSceneBindings
         {
             bool accepted = type switch
             {
-                "camera.point" => property.Name == "position", "camera.follow" => property.Name == "ticks",
+                "camera.point" => property.Name == "position", "camera.view_rotation" => property.Name is "x" or "y" or "z", "camera.follow" => property.Name == "ticks",
                 "camera.geometry" => property.Name is "distance" or "vertical_fov" or "azimuth" or "pitch" or "sprite_near", _ => false
             };
             if (!accepted) throw new ArgumentException("Unbound " + type + " operand: " + property.Name);
         }
         XenoPresentationAction apply;
-        if (type == "camera.capture")
+        if(type=="camera.view_rotation")
+        {
+            double x=args.TryGetProperty("x",out var literalX)?literalX.GetDouble():0,y=args.TryGetProperty("y",out var literalY)?literalY.GetDouble():0,z=args.TryGetProperty("z",out var literalZ)?literalZ.GetDouble():0;
+            Func<XenoWorld,double> rx=_=>x,ry=_=>y,rz=_=>z;
+            if(bound && operands.TryGetProperty("x",out var pathX))rx=NumberPath(pathX);
+            if(bound && operands.TryGetProperty("y",out var pathY))ry=NumberPath(pathY);
+            if(bound && operands.TryGetProperty("z",out var pathZ))rz=NumberPath(pathZ);
+            apply=(XenoWorld world,in PresentationReceipt _)=>scene.SetCameraViewRotation((new Quaternion(Vector3.Back,(float)rz(world))*new Quaternion(Vector3.Up,(float)ry(world))*new Quaternion(Vector3.Right,(float)rx(world))).Normalized());
+        }
+        else if(type=="camera.hold")
+        {
+            CameraPart component=args.GetProperty("component").GetString() switch {"eye"=>CameraPart.Eye,"target"=>CameraPart.Target,_=>throw new ArgumentException("Invalid camera hold component.")};
+            apply=(XenoWorld _,in PresentationReceipt _)=>scene.SnapCamera(component,component==CameraPart.Eye?scene.CameraEye:scene.CameraTarget);
+        }
+        else if(type=="camera.frustum_offset")
+        {
+            var source=args.GetProperty("offset");if(source.GetArrayLength()!=2)throw new ArgumentException("A projection offset needs two components.");
+            var offset=new Vector2(source[0].GetSingle(),source[1].GetSingle());apply=(XenoWorld _,in PresentationReceipt _)=>scene.SetCameraFrustumOffset(offset);
+        }
+        else if (type == "camera.capture")
         {
             bool target = args.TryGetProperty("target", out var flag) && flag.GetBoolean(), position = args.TryGetProperty("position", out flag) && flag.GetBoolean();
             var writeEye = _writeCameraEyeStart; var writeTarget = _writeCameraTargetStart;

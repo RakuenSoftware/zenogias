@@ -30,6 +30,11 @@ if __name__=='__main__':
         AudioAssetImporter(disc).render([('sound',8,folder/'first.wav'),('sound',8,folder/'second.wav')])
         AudioAssetImporter(disc).render([('sound',8,folder/'third.wav')])
         assert (folder/'first.wav').read_bytes()==(folder/'second.wav').read_bytes()==(folder/'third.wav').read_bytes(),'Independent DSP/driver instances must match within a batch and across hosts'
+        banked=[('music',20,{38,42}),('music',35,{38,47}),('sound',24,{0,41})]
+        records=AudioAssetImporter(disc).render([(kind,identifier,folder/f'banked-{kind}-{identifier}.wav') for kind,identifier,_ in banked])
+        for (kind,identifier,expected),record in zip(banked,records):
+            assert set(record['source']['sample_banks'])==expected,(kind,identifier,record)
+            assert record['source']['additional_bank_sha256'],'Cross-bank cues must retain the original bank provenance'
         # Weltall's opening attack uses the auxiliary sequence's own ID, not
         # the field's effect table. Validate real non-silent, distinct effects.
         for number in (1,2):

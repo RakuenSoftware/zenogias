@@ -25,6 +25,7 @@ class CharacterAssetsTests(unittest.TestCase):
         self.assertEqual(metadata['offset'],[4,1.5])
         self.assertEqual(metadata['source_extent'],37)
         self.assertEqual(metadata['source_height'],53)
+        self.assertEqual(metadata['anchors'][4],[3/64,2/64])
         variant=bytearray(data)
         struct.pack_into('<2H',variant,200,1,1)
         variant.extend(bytes(32))
@@ -39,7 +40,19 @@ class CharacterAssetsTests(unittest.TestCase):
         struct.pack_into('<2H',data,0,1,8)
         struct.pack_into('<3H',data,8,0,10,4)
         importer.data,importer.anim,importer.images,importer.frame_count=bytes(data),0,{},10
+        importer.frame_aliases=()
         return importer
+
+    def test_native_back_edge_retains_the_intro_before_its_repeated_drawing(self):
+        importer=self.importer(bytes.fromhex('be010030be020030e1fcff'))
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            document=importer.export(folder,[0])
+        self.assertEqual([sample['frame'] for sample in document['animations']['idle.0']],[1,1,2,2,2])
+        self.assertEqual(document['loop_starts']['idle.0'],3)
+        self.assertTrue(document['loops']['idle.0'])
+        importer=self.importer(bytes.fromhex('e10000'))
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'),self.assertRaisesRegex(ValueError,'no drawing duration'):
+            importer.export(folder,[0])
 
     def test_modeled_children_become_native_tracks_and_zero_time_spawn_cues(self):
         importer=self.importer(bytes.fromhex('96 e0 0a00 81'))
@@ -89,6 +102,13 @@ class CharacterAssetsTests(unittest.TestCase):
             dict(frame=3,ticks=1,flip_x=True,flip_y=True)])
         self.assertFalse(document['loops']['idle.0'])
 
+    def test_idle_altitude_uses_the_source_drawing_scale(self):
+        for prefix,expected in ((b'',2),(bytes.fromhex('b5 10'),1)):
+            importer=self.importer(prefix+bytes.fromhex('ee c0ff 01 81'))
+            with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+                document=importer.export(folder,[0])
+            self.assertEqual(document['motions']['idle.0'],[expected,expected])
+
     def test_sprite_ticks_and_field_battle_motion_use_separate_clocks(self):
         for hz,expected in [(30,[0,0,0.32421875,0.32421875]),(60,[0,0.162109375,0.31640625,0.462890625])]:
             importer=self.importer(bytes.fromhex('a1 ad 03 8e'))
@@ -100,6 +120,13 @@ class CharacterAssetsTests(unittest.TestCase):
             self.assertEqual(document['animation_hz'],60)
             self.assertEqual(document['motions']['idle.0'][:4],expected)
             self.assertEqual(document['physics']['animation.0']['hz'],hz)
+
+    def test_packed_frame_alias_uses_the_drawing_owners_standard_frame_table(self):
+        for code in ('be 01 80 8e','cc 00 00 be 01 80 8e'):
+            importer=self.importer(bytes.fromhex(code));importer.frame_aliases=(7,2)
+            with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+                document=importer.export(folder,[0])
+            self.assertEqual(document['animations']['idle.0'][0]['frame'],7)
 
     def test_external_packed_frame_lookup_cannot_be_silently_ignored(self):
         importer=self.importer(bytes.fromhex('be 01 80 8e'))

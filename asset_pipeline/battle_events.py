@@ -12,9 +12,10 @@ from .field_events import FieldEventCompiler
 class BattleEventCompiler:
     node_name = staticmethod(FieldEventCompiler.node_name)
 
-    def __init__(self,source,field,battle,actor=0,slot=0,dialogs=None,call_slot=0):
+    def __init__(self,source,field,battle,actor=0,slot=0,dialogs=None,call_slot=0,*,combat_events=False):
         self.source,self.field,self.battle,self.actor,self.slot = source,field,battle,actor,slot
         self.call_slot=call_slot
+        self.combat_events=combat_events
         if len(source)<0x44:raise ValueError('Truncated battle-event header.')
         self.actors = struct.unpack_from('<I',source,0x40)[0]
         if not 1<=self.actors<=16 or not 0<=actor<self.actors or not 0<=slot<8 or not 0<=call_slot<8 or len(source)<0x44+self.actors*16:raise ValueError('Invalid battle-event actor table.')
@@ -109,6 +110,16 @@ class BattleEventCompiler:
             elif op in (0x1e,0x1f):
                 length = 3
                 command('screen.fade',dict(direction='out' if op==0x1e else 'in',ticks=immediate(1)))
+            elif op in (0x1c,0x1d):
+                length=1
+                effects.append(dict(op='set',path=['battle_script','camera_mode'],value=2 if op==0x1c else 1))
+                if op==0x1d and self.combat_events:
+                    from copy import deepcopy
+                    from .battle_rules import BattleRulesCompiler
+                    camera=deepcopy(BattleRulesCompiler.CAMERA_FIT_COMMAND)
+                    camera['args'].update(snap=True,allow_empty=True)
+                    camera['args_from']=dict(actors=['battle','living_camera_mask'])
+                    commands.append(camera)
             elif op==0x20:
                 length,terminal = 1,True
                 command('battle.finish',{},True)
@@ -117,7 +128,8 @@ class BattleEventCompiler:
                 command('battle.combat_result' if op==0x37 else 'battle.result_presentation',dict(result='success') if op==0x37 else dict(silent=True))
             elif op==0x22:
                 length = 1
-                command('battle.script_return',{},True)
+                if self.combat_events:effects.append(dict(op='set',path=['battle_script','combat_active'],value=True))
+                else:command('battle.script_return',{},True)
             elif op==0x23:
                 length = 7
                 command('battle.rig_action',dict(actor=str(immediate(1)-0xf3),target=str(immediate(3)-0xf3),action=immediate(5)),True)
@@ -155,17 +167,18 @@ class BattleEventCompiler:
                 length=7
                 # Retail 801e7ff4 -> 8003a2e4 changes the existing sound's
                 # external volume; it does not start another voice.
-                if (self.field,self.battle,immediate(1),immediate(5))!=(2,3,8,0):raise ValueError('Unverified scripted battle sound-volume owner.')
+                sound,bank=immediate(1),immediate(5)
+                if bank:raise ValueError('Unverified resident scripted battle sound-volume bank.')
                 value=self.word(pc+3)
-                if value&0x8000:command('sound.volume',dict(channel=3,volume=(value&0x7fff)/128,ticks=0))
+                if value&0x8000:command('sound.volume',dict(asset=sound,bank='battle_event',volume=(value&0x7fff)/128,ticks=0))
                 else:
                     index=(value&0xfffe)//2;self.variables[index]=0
-                    command('sound.volume',dict(channel=3,ticks=0));commands[-1]['args_from']=dict(volume=['battle_event_volume',str(index)])
+                    command('sound.volume',dict(asset=sound,bank='battle_event',ticks=0));commands[-1]['args_from']=dict(volume=['battle_event_volume',str(index)])
             elif op==0x31:
                 length = 9
                 # Verified retail overlay 801e7f98..801e7fb8: zero selects
                 # event.m818; nonzero selects the resident sequence pointer.
-                command('sound.play',dict(asset=immediate(1),volume=immediate(3)/127,pan=(immediate(5)-64)/64,channel=3,bank='battle' if immediate(7) else 'battle_event'))
+                command('sound.play',dict(asset=immediate(1),volume=immediate(3)/127,pan=(immediate(5)-64)/64,channel=-1,bank='battle' if immediate(7) else 'battle_event'))
             elif op==0x35:
                 length = 5
                 command('battle.choreography_bind',dict(actor=str(immediate(1)-0xf3),asset=immediate(3)))
@@ -178,6 +191,12 @@ class BattleEventCompiler:
             elif op==0x3a:
                 length = 5
                 command('battle.character_animation',dict(character=immediate(1),animation=immediate(3)))
+            elif op==0x39:
+                length=1
+                command('battle.mount',dict(slot=0))
+            elif op==0x44:
+                length=1
+                command('battle.clear_drawings')
             else:raise ValueError(f'Battle {self.field}/{self.battle}: unsupported opcode {op:02x} at {pc:#06x}')
             steps=['cadence','steps',str(self.actor)]
             cost=dict(op='set',path=steps,value=0) if op==0 else dict(op='add',path=steps,value=-1)
@@ -218,10 +237,10 @@ class BattleEventCompiler:
         return flow
 
     @classmethod
-    def from_source(cls,source,dialogs,field=2,battle=1,event=1,*,compact_invocations=False,native_encounter=False):
+    def from_source(cls,source,dialogs,field=2,battle=1,event=1,*,compact_invocations=False,native_encounter=False,combat_events=False,event_enabled=True):
         if len(source)<0x44:raise ValueError('Truncated battle-event header.')
         count = struct.unpack_from('<I',source,0x40)[0]
-        if native_encounter:
+        if native_encounter and event_enabled:
             entry=struct.unpack_from('<H',source,0x44)[0];code=0x44+count*16
             if code+entry>=len(source) or source[code+entry]!=0x20:raise ValueError('Native encounter requires its original cinematic prelude.')
         pending,visited,requested = ([] if native_encounter else [(actor,slot) for actor in range(count) for slot in (0,1)]),set(),set()
@@ -230,7 +249,7 @@ class BattleEventCompiler:
             actor,slot = pending.pop(0)
             if (actor,slot) in visited:continue
             visited.add((actor,slot))
-            compiler = cls(source,field,battle,actor,slot,dialogs)
+            compiler = cls(source,field,battle,actor,slot,dialogs,combat_events=combat_events)
             routines[(actor,slot)]=compiler.compile();variables.update(compiler.variables)
             requested.update(compiler.requests)
             pending.extend(compiler.requests)
@@ -258,7 +277,7 @@ class BattleEventCompiler:
         catalog=[]
         for actor,slot in sorted(visited):
             call_slots=([0] if slot in (0,1) else [])+(list(range(1,slot_limits[actor]+1)) if (actor,slot) in requested else [])
-            for call_slot in call_slots:catalog.append(cls(source,field,battle,actor,slot,dialogs,call_slot).compile())
+            for call_slot in call_slots:catalog.append(cls(source,field,battle,actor,slot,dialogs,call_slot,combat_events=combat_events).compile())
         if compact_invocations:
             import copy
             groups={}
@@ -302,10 +321,17 @@ class BattleEventCompiler:
         cadence=dict(id='battle.cadence',auto_start=True,repeatable=True,journal_transitions=False,when=dict(path=['_event_clock'],op='gt',value_path=clock),entry='schedule',enter=enter,nodes={'schedule':dict(transitions=phases)})
         selection=dict(id='battle.invocations',auto_start=True,journal_transitions=False,entry='select',nodes={'select':dict(transitions=selectors)})
         actors={str(actor):dict(last_entry=0,selected_slot=0,selected_steps=-1,slots={str(index):dict(routine=0 if index==0 and not native_encounter else -1,priority=7) for index in range(8)}) for actor in range(count)}
-        return dict(schema=1,catalog=[] if native_encounter else [cadence,selection]+catalog,actions={'battle.enter':{},'battle.tick':{}},configuration=dict(journal_lifecycle=False,transition_budget=16384),world=dict(battle_event_variables={str(index):0 for index in sorted(variables)},actors=actors,cadence=dict(tick=0,phase=-1,quotient=0,steps={str(actor):0 for actor in range(count)}),presentation=dict(dialogue_style=dict(x=32767,y=32767,width=16,height=8,flags=496))),source=dict(field=field,battle=battle,event=event,script_sha256=hashlib.sha256(source).hexdigest(),actor_count=count,routines=len(visited),invocation_slot_limits=slot_limits,initial_event_halted=native_encounter))
+        flows=[] if native_encounter else [cadence,selection]+catalog
+        if combat_events:
+            for flow in flows:
+                paused=dict(path=['battle_script','combat_active'],value=True)
+                flow['pause_when']={'any':[flow['pause_when'],paused]} if 'pause_when' in flow else paused
+        world=dict(battle_event_variables={str(index):0 for index in sorted(variables)},actors=actors,cadence=dict(tick=0,phase=-1,quotient=0,steps={str(actor):0 for actor in range(count)}),presentation=dict(dialogue_style=dict(x=32767,y=32767,width=16,height=8,flags=496)))
+        if combat_events:world['battle_script']=dict(combat_active=False,camera_mode=2)
+        return dict(schema=1,catalog=flows,actions={'battle.enter':{},'battle.tick':{}},configuration=dict(journal_lifecycle=False,transition_budget=16384),world=world,source=dict(field=field,battle=battle,event=event,script_sha256=hashlib.sha256(source).hexdigest(),actor_count=count,routines=len(visited),invocation_slot_limits=slot_limits,initial_event_halted=native_encounter))
 
     @classmethod
-    def from_disc(cls,disc,field=2,battle=1,*,compact_invocations=False,native_encounter=False):
+    def from_disc(cls,disc,field=2,battle=1,*,compact_invocations=False,native_encounter=False,combat_events=False):
         from .battle_assets import BattleAssetImporter
         from .rig_assets import RigAssetImporter
         from .text import messages
@@ -314,4 +340,4 @@ class BattleEventCompiler:
         bank = RigAssetImporter.parts(disc.file(disc.dirs[32]))
         source = unpack(bank[arena.configuration[3]*2])
         dialogs = messages(unpack(bank[arena.configuration[3]*2+1]))
-        return cls.from_source(source,dialogs,field,battle,arena.configuration[3],compact_invocations=compact_invocations,native_encounter=native_encounter)
+        return cls.from_source(source,dialogs,field,battle,arena.configuration[3],compact_invocations=compact_invocations,native_encounter=native_encounter,combat_events=combat_events,event_enabled=bool(arena.configuration[1]&0x20))

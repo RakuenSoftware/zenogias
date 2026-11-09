@@ -68,6 +68,23 @@ internal static class ShopContracts
         shop.Press(2,5);shop.Press(4,5);
         if (shop.Page!=ShopPage.Main || shop.Result!=ShopResult.Ok || world.Gold!=85 || bank[0].Quantity!=11) throw new Exception("Original buy/right/checkout/yes input did not commit once and return to the main menu.");
         shop.Cancel(shop.Receipt!.Value);
+        ShopCatalog equipmentCatalog;
+        using(var source=JsonDocument.Parse("""
+            {"schema":1,"merchant":3,"stock":[{"item":257,"price":10},{"item":258,"price":10},{"item":272,"price":10},{"item":513,"price":10},{"item":514,"price":10},{"item":528,"price":10},{"item":529,"price":10},{"item":602,"price":10},{"item":604,"price":10}],"sales":[]}
+            """))equipmentCatalog=new(source.RootElement);
+        var equipmentWorld=new XenoWorld{Gold=1000};equipmentWorld.Inventory.Categories=[new ItemStack[1],new ItemStack[1],new ItemStack[1]];
+        var weapons=equipmentWorld.Inventory.Categories[1];var accessories=equipmentWorld.Inventory.Categories[2];weapons[0]=new(){Item=99,Quantity=1};
+        var merchants=new ShopState(catalog,equipmentCatalog);var equipmentReceipt=receipt with{Sequence=10};
+        if(!merchants.Request(equipmentWorld,equipmentReceipt,3) || !ReferenceEquals(merchants.Catalog,equipmentCatalog) || merchants.Basket.Length!=9)throw new Exception("A merchant selected another stock resource.");
+        merchants.Press(4,0);for(int down=0;down<8;down++)merchants.Press(1,0);merchants.Press(0,0);
+        if(merchants.Scroll!=1 || merchants.Cursor!=7 || merchants.Basket[8]!=1)throw new Exception("The equipment shop cannot select a stock row beyond the first eight.");
+        merchants.Basket[0]=1;
+        if(merchants.Purchase()!=ShopResult.InventoryFull || accessories[0].Item!=0 || equipmentWorld.Gold!=1000)throw new Exception("A full weapon bank partially committed an accessory purchase.");
+        weapons[0]=default;
+        if(merchants.Purchase()!=ShopResult.Ok || weapons[0].Item!=1 || accessories[0].Item!=92 || equipmentWorld.Gold!=980 || !ReferenceEquals(weapons,equipmentWorld.Inventory.Categories[1]) || !ReferenceEquals(accessories,equipmentWorld.Inventory.Categories[2]))throw new Exception("Equipment purchases did not use their canonical inventory banks.");
+        merchants.Cancel(equipmentReceipt);
+        if(!merchants.Request(equipmentWorld,equipmentReceipt with{Sequence=11},1) || !ReferenceEquals(merchants.Catalog,catalog) || merchants.Basket.Length!=3 || merchants.PurchaseTotal!=0)throw new Exception("Returning to the item merchant retained another merchant's selection or basket.");
+        merchants.Cancel(merchants.Receipt!.Value);
         Console.WriteLine($"XENO_TYPED_SHOP_TRANSACTIONS_PASS runtime_bytes={bytes} repeat=10000 validate_before_mutation=1 purchase=1 inventory_sale=1 equipment_sale=1 canonical_active_and_inactive=1 ordered_slots=1 currency_cap=1 changed_selection_rejected=1 exact_cancel=1 source_checkout=1 no_inventory_or_character_drafts=1 released_json=1");
     }
 }

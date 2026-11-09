@@ -18,9 +18,14 @@ public sealed partial class XenoSceneBindings
         if ((uint)index>=Field.Entities.Length || !_scene.Actors.ContainsKey(actor)) throw new ArgumentException("Missing source actor controller: "+actor);
         if (args.TryGetProperty("continuous",out var continuous)) continuous.GetBoolean();
         var scene=_scene; var field=Field; var body=field.Entities[index]; scene.EventControlledInput=true;
-        var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>
+        var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt __)=>
         {
-            if (scene.PlayerId!=actor) { body.Flags0|=0x01000000; return Error.Ok; }
+            if (scene.PlayerId!=actor)
+            {
+                body.FollowPlayer=true;
+                for(int slot=1;slot<world.Roster.Active.Count;slot++)if(body.Character==world.Roster.Active[slot]){body.FollowSpacing=slot*10;break;}
+                return Error.Ok;
+            }
             int buttons=field.Input.Buttons;
             bool blocked=field.MenuOpen || (body.Flags4&0x38)!=0;
             var axis=blocked?Vector2.Zero:new Vector2(((buttons>>13)&1)-((buttons>>15)&1),((buttons>>14)&1)-((buttons>>12)&1));

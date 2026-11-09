@@ -18,6 +18,8 @@ public partial class FieldView : Node3D, IScenePresentation
     private readonly Dictionary<string, CharacterAsset> _characterAssets = new();
     public FieldDefinition Definition { get; protected set; } = null!;
     public readonly Dictionary<int, string> PartyActors = new();
+    public readonly Dictionary<int, string> GearActors = new();
+    public readonly string?[] GearSlotActors = new string?[3];
     private readonly Dictionary<string, int> _effectModelPackages = new();
     private TitleLoop _loop = null!;
     private XenogearsAssets _assets = null!;
@@ -31,6 +33,7 @@ public partial class FieldView : Node3D, IScenePresentation
     {
         _loop = GetNode<TitleLoop>("/root/TitleLoop"); _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); Visible = false;
         bool battle = _loop.NativeBattle.HasValue; Variant identifier = _loop.NativeBattle is { } request ? $"battle.{request.Field}.{request.Formation}" : _loop.FieldId;
+        if(!battle && _loop.FieldId==1024 && _loop.WorldMapConfiguration!=0)identifier=$"field.1024.{_loop.WorldMapConfiguration}";
         using var content = _assets.FieldContent(identifier); if (content.Count == 0) { _loop.FieldFailed("Missing installed field " + _loop.FieldId); return; }
         using var Document = content["document"].AsGodotDictionary(); using var Textures = content["textures"].AsGodotDictionary(); Definition=new(Document); Field = new FieldScene { AdditiveHighlightLimit = 4 }; AddChild(Field);
         var result = Field.LoadField(Document, Textures); if (result != Error.Ok) { _loop.FieldFailed("Cannot construct installed field: " + result); return; } Field.ControlEnabled = !battle;
@@ -51,6 +54,7 @@ public partial class FieldView : Node3D, IScenePresentation
         }
         if (battle)
         {
+            if(Field.PrepareGeometryTint(Definition.EnvironmentModelCount)!=Error.Ok)throw new InvalidOperationException("Cannot prepare the original arena palette.");
             foreach (var value in Document.GetValueOrDefault("target_markers", new GArray()).AsGodotArray())
             {
                 using var marker = value.AsGodotDictionary(); string markerActor = marker["actor"].AsString();
@@ -102,7 +106,8 @@ public partial class FieldView : Node3D, IScenePresentation
                 }
                 var binding = Field.SetCharacter(actor, compiled);
                 if (binding != Error.Ok) { _loop.FieldFailed($"Cannot bind battle character {asset} to actor {actor}: {binding}"); return; }
-                Field.SetActorFacing(actor, 0); Field.SetActorAnimation(actor, "animation.1");
+                Field.SetActorFacing(actor, 0);
+                if(Field.SetActorAnimation(actor,"animation.1",defaultForIdle:true)!=Error.Ok || Field.SetActorAnimation(actor,"animation.1")!=Error.Ok)throw new InvalidOperationException("Missing original battle idle animation.");
             }
             foreach (var value in Document.GetValueOrDefault("effect_actors", new GArray()).AsGodotArray())
             {

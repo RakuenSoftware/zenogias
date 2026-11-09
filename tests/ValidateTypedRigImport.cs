@@ -21,9 +21,9 @@ public partial class ValidateTypedRigImport : FieldView
             using (var textures = new Godot.Collections.Dictionary()) if (Field.LoadField(Document,textures) != Error.Ok) throw new Exception("Rig import geometry failed.");
             using (var source = JsonDocument.Parse("""
                 {"source":{"variable_signed":{}},"world":{"vars":{},"entities":{}},"interactions":{},"catalog":[{"id":"owned-rig","entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[
-                 {"type":"actor.rig","args":{"actor":"0","asset":"battle-weltall"}},
+                 {"type":"actor.rig","args":{"actor":"0","asset":"battle-2-1-weltall"}},
                  {"type":"rig.animation","args":{"actor":"0","animation":0}}],"end":"complete"}]}}},
-                 {"id":"owned-enemy-bank","entry":"start","enter_commands":[{"type":"actor.rig","args":{"actor":"0","asset":"battle-enemy0"}}],"nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"rig.animation","args":{"actor":"0","animation":0}}],"end":"complete"}]}}},
+                 {"id":"owned-enemy-bank","entry":"start","enter_commands":[{"type":"actor.rig","args":{"actor":"0","asset":"battle-2-1-enemy0"}}],"nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"rig.animation","args":{"actor":"0","animation":0}}],"end":"complete"}]}}},
                  {"id":"owned-rig-wait","entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"rig.animation","args":{"actor":"0","animation":"pose_0"},"await":true}],"end":"complete"}]}}}]}
                 """)) LoadTypedEvents(source.RootElement,new XenoWorld());
             if (Field.RigBanks.Count!=2 || Field.Rigs.Count != 1 || Field.Rigs["0"].Visible || Field.Rigs["0"].Player.IsPlaying()) throw new Exception("Preparing owned rig resources started their presentation early.");
@@ -35,7 +35,7 @@ public partial class ValidateTypedRigImport : FieldView
             for (int repeat=0;repeat<1024;repeat++) { events.Start(0); events.Drain(); }
             long bytes=GC.GetAllocatedBytesForCurrentThread()-before;
             if (bytes!=0 || Field.Rigs["0"]!=root || Field.Rigs["0"].Player!=player || Field.Actors["0"].GetChildCount()!=children) throw new Exception("Owned rig dispatch reimports, replaces its native owner or allocates: "+bytes);
-            var enemy=Field.RigBanks[("0","battle-enemy0")];
+            var enemy=Field.RigBanks[("0","battle-2-1-enemy0")];
             events.Start(2); events.Drain();
             if (events.Status(2)!=FlowStatus.AwaitingPresentation || Field.RigWaitCount!=1) throw new Exception("The owned rig wait did not bind its actual bank.");
             events.Start(1); events.Drain();

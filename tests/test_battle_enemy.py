@@ -11,6 +11,12 @@ class BattleEnemyTests(unittest.TestCase):
         source=bytes.fromhex(hexadecimal)
         return BattleEnemyCompiler(source,0,len(source),3).compile()
 
+    def test_default_animation_context_keeps_its_native_pose_dependency(self):
+        flow=self.compile('01 04 06 00 01 00 03 00 fd ff ff ff')
+        self.assertEqual(flow['source']['default_animation_ids'],[6])
+        effect=next(effect for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[]) if effect.get('command')=='xenogears.ai.append_action')
+        self.assertEqual(effect['arguments'],dict(cursor=0,kind='default_animation'))
+
     def test_failed_clause_retains_later_condition_and_context_cursor(self):
         flow=self.compile('81 00 01 00 01 00 04 00 fd ff ff ff 80 00 00 00 01 00 0e 00 fd ff ff ff')
         choices=flow['nodes']['pc.0000.context.0']['transitions']
@@ -26,6 +32,7 @@ class BattleEnemyTests(unittest.TestCase):
 
     def test_unknown_reachable_instruction_is_rejected(self):
         with self.assertRaisesRegex(ValueError,'opcode 7e'):self.compile('7e 00 00 00 fd ff ff ff')
+        with self.assertRaisesRegex(ValueError,'action context 5'):self.compile('01 00 05 00 fd ff ff ff')
         # Bytes after a reachable return need not belong to this routine.
         self.compile('fd ff ff ff 7e 00 00 00')
 

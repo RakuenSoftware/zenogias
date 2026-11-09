@@ -24,6 +24,7 @@ class BattleEnemyCompiler:
         self.attack_ids = set()
         self.animation_ids = set()
         self.context_types = set()
+        self.ability_ids = set()
 
     @classmethod
     def from_enemy_set(cls, source, enemy_type, slot, *, program=0):
@@ -96,10 +97,53 @@ class BattleEnemyCompiler:
                     # Lower committed source contexts to semantic action records
                     # during conversion. The host consumes named fields; it
                     # never needs to dispatch source context byte offsets.
-                    kind={0:'end',1:'attack',2:'approach',4:'animation',7:'copy_enemy',12:'show_name',14:'delay',15:'camera',16:'hide_name'}.get(b,f'untranslated.{b}')
+                    kind={0:'end',1:'attack',2:'approach',3:'default_animation',4:'animation',7:'copy_enemy',12:'show_name',13:'prepare_ability',14:'delay',15:'camera',16:'hide_name'}.get(b)
+                    if kind is None:raise ValueError(f'Untranslated enemy action context {b} at {pc:#x}.')
+                    if b==13:
+                        if pc<self.entry+4 or self.source[pc-4:pc-2]!=bytes((0x3d,4)):raise ValueError('A queued ability needs its authored literal argument.')
+                        self.ability_ids.add(struct.unpack_from('<H',self.source,pc-2)[0])
                     effects.append(dict(op='combat',path=['battle_ai'],command='xenogears.ai.append_action',arguments=dict(cursor=cursor,kind=kind)))
             elif op == 4:
                 effects.append(set_(self.variable('bytes',a),b))
+            elif op==6:
+                # Retail 8007a968 stores an unsigned 16-bit literal in the
+                # separate four-entry 28.4 resource bank.
+                if a>=4:raise ValueError('Invalid enemy fixed-point variable.')
+                effects.append(set_(self.base+['fixed',str(a)],(b+c*256)<<4))
+            elif op==0x2f:
+                # Retail 8007b7b0 updates Gear resources immediately for an
+                # enemy. Party writes instead publish a separate context20.
+                # Verify the self-mask's reaching definition before lowering
+                # this enemy-only source form to its direct canonical field.
+                if a>=4 or b>1 or c>=8:raise ValueError('Unconverted enemy Gear resource operand.')
+                previous=pc-4
+                while previous>=self.entry and self.source[previous] in (6,0x2f):previous-=4
+                if previous<self.entry or tuple(self.source[previous:previous+4])!=(0x64,c,0,0):raise ValueError('Gear resource assignment requires its verified enemy self mask.')
+                effects.append(copy(['battle_slots',str(self.slot),'gear_hp' if b else 'gear_max_hp'],self.base+['fixed',str(a)]))
+            elif op==0x70:
+                # Retail 8007e7c0 writes the live event's halfword bank.
+                effects += [set_(['battle_event_variables',str(a)],b),set_(['battle_script','combat_active'],False)]
+            elif op==0x72:
+                # Retail8007e8ac changes the first byte of a formation route;
+                # zero reopens access between these two on-foot rows.
+                if a>=4 or b>=4:raise ValueError('Unverified enemy formation route.')
+                effects.append(set_(['battle_layout','accessible',str(a),str(b)],c==0))
+            elif op in (0x59,0x65,0x66):
+                output=self.variable('bytes' if op==0x59 else 'words',a)
+                candidates=range(3,11) if op in (0x59,0x66) else range(3)
+                begin=name+'.select';self.nodes[name]=dict(transitions=[dict(automatic=True,effects=[set_(output,0)],to=begin)])
+                for candidate in candidates:
+                    node=begin if candidate==candidates.start else name+f'.select.{candidate}'
+                    following=name+f'.select.{candidate+1}' if candidate+1<candidates.stop else key(target,cursor)
+                    conditions=[dict(path=['battle_slots',str(candidate),'filled'],value=True),dict(path=['battle_slots',str(candidate),'hidden'],value=False),{'not':dict(path=['battle_slots',str(candidate),'status7c'],op='mask',value=0xc000)}]
+                    if op in (0x65,0x66) and b in (1,2):conditions.append(dict(path=['battle_slots',str(candidate),'mounted'],value=b==1))
+                    self.nodes[node]=dict(transitions=[dict(automatic=True,when={'all':conditions},effects=[math(output,'add',1) if op==0x59 else math(output,'set_bit',candidate,bits=16)],to=following),dict(automatic=True,to=following)])
+                pending.append((target,cursor));continue
+            elif op == 8:
+                # Retail 8007a9d0 adds in an integer and saturates before storing.
+                output=self.variable('bytes',a);temporary=self.scratch+['quotient']
+                effects=[copy(temporary,output),math(temporary,'add',b)]
+                self.nodes[name]=dict(transitions=[edge((target,cursor),effects+[set_(output,255)],dict(path=output,op='gt',value=255-b)),edge((target,cursor),effects+[copy(output,temporary)])]);continue
             elif op == 0x0c:
                 if b==0: raise ValueError('Enemy modulo by zero.')
                 effects += remainder(self.variable('bytes',a),b)
@@ -132,13 +176,18 @@ class BattleEnemyCompiler:
                     effects += [dict(op='random',path=path,maximum=32767,seed_path=['random_seed']),math(path,'bit_and',255)]
                     if b<255: effects += remainder(path,b+1)
             elif op == 0x52:
-                if a!=6: raise ValueError('Unsupported enemy context word destination.')
+                if a>6:raise ValueError('An enemy context word must fit its eight-byte packet.')
                 if cursor>=32: raise ValueError('Enemy decision context overflow.')
                 word=self.variable('words',b)
                 temporary=self.scratch+['quotient']
-                for offset,operator,operand in ((6,'bit_and',255),(7,'shift_right',8)):
+                for offset,operator,operand in ((a,'bit_and',255),(a+1,'shift_right',8)):
                     path=self.contexts+[str(cursor),str(offset)]
                     effects += [copy(temporary,word),math(temporary,operator,operand),copy(path,temporary)]
+            elif op==0x67:
+                # Retail8007e438: all visible living party slots in the first
+                # masked participant's row, including stunned/protected allies.
+                self.variable('words',a);self.variable('words',b)
+                effects.append(dict(op='combat',path=self.base,command='xenogears.ai.party_row_targets',arguments=dict(slot=self.slot,destination=a,source=b)))
             elif op == 0x64:
                 effects.append(set_(self.variable('words',a),1<<self.slot))
             elif op in (0x40,0x41,0x43,0x4a):
@@ -146,6 +195,12 @@ class BattleEnemyCompiler:
                 # Selection resolves synchronously, including every repeated
                 # retail RNG draw. The installed format names the target policy.
                 effects.append(dict(op='combat',path=self.base,command='xenogears.ai.choose_target',arguments=dict(slot=self.slot,word=a,mounted=op==0x4a,row_mode='same' if op==0x41 else 'other' if op==0x43 else 'any',allow_protected=b!=0)))
+            elif op == 0x54:
+                self.variable('words',a)
+                effects.append(dict(op='combat',path=self.base,command='xenogears.ai.choose_loadout',arguments=dict(slot=self.slot,word=a,loadout=b)))
+            elif op == 0x56:
+                self.variable('words',a)
+                effects.append(dict(op='combat',path=self.base,command='xenogears.ai.choose_hidden_enemy',arguments=dict(slot=self.slot,word=a,allow_protected=b!=0)))
             elif op == 0x50:
                 self.variable('bytes',a);self.variable('words',b)
                 effects.append(dict(op='combat',path=self.base,command='xenogears.ai.count_row',arguments=dict(slot=self.slot,byte=a,word=b)))
@@ -191,5 +246,25 @@ class BattleEnemyCompiler:
                     edge['to']=successor['to'];incoming[successor['to']].discard(following);incoming[successor['to']].add(origin)
                 else:edge['end']=successor['end']
                 del self.nodes[following]
+        animation_sets={kind:set() for kind in ('default_animation','animation')}
+        for origin,node in self.nodes.items():
+            for edge in node['transitions']:
+                for operation in edge.get('effects',[]):
+                    kind=operation.get('arguments',{}).get('kind')
+                    if kind not in animation_sets:continue
+                    animations=animation_sets[kind]
+                    path=['battle_ai','contexts',str(operation['arguments']['cursor']),'4']
+                    pending=[origin];visited=set()
+                    while pending:
+                        at=pending.pop()
+                        if at in visited:continue
+                        visited.add(at)
+                        for transition in self.nodes[at]['transitions']:
+                            written=next((effect for effect in reversed(transition.get('effects',[])) if effect.get('path')==path),None)
+                            if written is not None:
+                                if written['op']!='set':raise ValueError('Dynamic enemy default animation needs installed alternatives.')
+                                if written['value']<128:animations.add(written['value'])
+                            elif not incoming.get(at):animations.add(0)
+                            else:pending.extend(incoming[at])
         return dict(id=f'battle.enemy.{self.slot}'+({2:'.reaction',3:'.end_turn'}.get(self.program,'')),auto_start=True,entry='start',nodes=self.nodes,journal_transitions=False,
-                    source=dict(format='enemy-decision',sha256=hashlib.sha256(self.source).hexdigest(),entry=self.entry,limit=self.limit,slot=self.slot,program=self.program,attack_ids=sorted(self.attack_ids),animation_ids=sorted(self.animation_ids),context_types=sorted(self.context_types),semantic_plan=True))
+                    source=dict(format='enemy-decision',sha256=hashlib.sha256(self.source).hexdigest(),entry=self.entry,limit=self.limit,slot=self.slot,program=self.program,attack_ids=sorted(self.attack_ids),animation_ids=sorted(self.animation_ids),default_animation_ids=sorted(animation_sets['default_animation']),pose_animation_ids=sorted(animation_sets['animation']),context_types=sorted(self.context_types),ability_ids=sorted(self.ability_ids),semantic_plan=True))

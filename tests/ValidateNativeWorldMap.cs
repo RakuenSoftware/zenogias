@@ -55,7 +55,7 @@ public partial class ValidateNativeWorldMap : Node
                     sawMap=true;
                     if (view.ScriptState!.WorldMapArrival is not { Mode:1 } || field.PlayerId!="1" || !field.ControlEnabled || !field.EventControlledInput) throw new InvalidOperationException("The map lost source arrival data or its native controller.");
                     if (++mapTicks<=55) field.MoveActor(Vector3.Back,1d/30);
-                    else if (field.InputPrompt.Visible && field.InputPrompt.Text=="Lahan") Input.ActionPress("ui_accept");
+                    else if (field.InputPrompt.Visible && field.InputPrompt.Text=="Lahan Village") Input.ActionPress("ui_accept");
                     else if (mapTicks>120) throw new InvalidOperationException("The original town region has no native entry prompt.");
                 }
                 else if (sawMap && loop.FieldId==1)

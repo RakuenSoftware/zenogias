@@ -63,11 +63,11 @@ def main():
         assert all(np.asarray(image)[:,:,3].any() for image,metadata in sprite.images.values())
         assets = importer.install(Path(temporary)/'installed')
         (Path(temporary)/'installed'/'assets.json').write_text(json.dumps(assets))
-        assert all('rig.'+name in assets for name in ('battle-weltall','battle-enemy0','battle-enemy2'))
-        for name,clip in [('battle-weltall','bank2_pose64'),('battle-enemy2','bank220_pose64'),('battle-enemy2','bank226_pose69')]:
+        assert all('rig.'+name in assets for name in ('battle-2-1-weltall','battle-2-1-enemy0','battle-2-1-enemy2'))
+        for name,clip in [('battle-2-1-weltall','bank2_pose64'),('battle-2-1-enemy2','bank220_pose64'),('battle-2-1-enemy2','bank226_pose69')]:
             definition = json.loads((Path(temporary)/'installed'/assets['rig.'+name+'.definition']['file']).read_text())
             assert clip in definition['plans'],clip
-        walking=json.loads((Path(temporary)/'installed'/'rig-battle-weltall.json').read_text())['plans']['pose_2_loop']
+        walking=json.loads((Path(temporary)/'installed'/'rig-battle-2-1-weltall.json').read_text())['plans']['pose_2_loop']
         assert walking['root_motion']['ticks_per_sample']==4 and len(walking['root_motion']['deltas'])==22
         installed = json.loads((Path(temporary)/'installed'/assets['battle.2.1']['file']).read_text())
         assert installed['choreography'] in assets
@@ -75,7 +75,7 @@ def main():
         assert [entity['id'] for entity in installed['combatants']]==[0,3,4,5,6,7]
         enemies = disc.file(disc.dirs[13]+19)
         control,model = struct.unpack_from('<2I',enemies,8+2*12)
-        rig = importer.rig_importers()['battle-enemy2']
+        rig = importer.rig_importers()['battle-2-1-enemy2']
         for action in (22,26,29,30,85):
             program = GearEventCompiler(rig,action,4,226 if action==85 else None).compile()
         # Exact record boundaries from the attacks used by the opening; this

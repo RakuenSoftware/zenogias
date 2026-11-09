@@ -22,7 +22,7 @@ def main():
     root=Path(__file__).resolve().parents[1]
     with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
         overlay=unpack(disc.file(disc.dirs[1]+14))
-        encounter=BattleAssetImporter(disc,15,0).native_combat()
+        encounter=BattleAssetImporter(disc,15,0).native_combat((0,),both_forms=(0,))
     assert hashlib.sha256(overlay).hexdigest()=='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291'
     handlers={}
     for menu in (1,2,3,4,7,8,9,10):

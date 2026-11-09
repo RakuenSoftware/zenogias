@@ -36,7 +36,12 @@ renderer owns its clock. Serial drawing programs share identical definitions
 and pooled actors retain their typed registers. Retiring a pooled drawing stops
 its animation and motion. Reactions resolve their actual recipient and origin.
 The source Item selector and recovery, revival, timed buffs and consumption use
-direct WOL commands against the same roster and ordered inventory.
+direct WOL commands against the same roster and ordered inventory. Normal
+on-foot encounters install the original Aquasol, Aquasol S and Aquasol DX
+preparation, release and effect drawings. The Item selector enables those three
+installed presentations; other owned items remain visible but unavailable.
+Desert status attacks, elemental HP attacks and multi-recipient drawings run
+through the same combat queue and canonical participants.
 
 The normal encounter installer emits numeric combat records and typed drawing
 programs. The campaign scene now runs these through `BattleEncounter`: original
@@ -49,9 +54,10 @@ combat HUD and the main menu still require implementation. The old Xeno campaign
 adapter, completion-facts transport, event-template loader, shared property-bag
 executors, native world-path bridge and dictionary presentation adapter are removed. Existing
 installations need catalogs and matching assets regenerated with the current
-converter. Focused route checks use private generated assets and do not establish
-that Lahan through Blackmoon Forest is complete. Do not reconstruct property bags
-or keep a synchronized legacy world beside typed records.
+converter. Route checks preserve earned campaign records through the original
+Blackmoon Forest exit; isolated initialization checks do not qualify an area.
+Do not reconstruct property bags or keep a synchronized legacy world beside
+typed records.
 
 Focused contracts run without launching a game window:
 
@@ -374,11 +380,88 @@ the mountain lookout and the physical return toward burning Lahan. These checks
 must pass against a matching production installation; isolated initialization
 checks do not establish a complete route.
 
+`validate_blackmoon_forest.tscn -- --world=<earned forest arrival> --assets=<manifest>
+--traverse --world-out=<morning campaign>` follows the entrance, the Hobs encounter,
+rolling tree, Elly rescue battle, camp and morning handoff. Supply the campaign
+written by the mountain qualifier's `--forest-world-out` option and matching
+installed assets. The driver uses normal movement and battle input. It steps aside
+for the rolling tree and preserves earned resources and canonical roster records.
+`--camp-world-out=<path>` retains the earned camp entry for focused checks;
+`--field=25` resumes that entry. The morning campaign can be checked with
+`--field=23 --entry=1`. Run these rendered checks on an isolated display.
+Add `--story --flashback-only` from the morning entry to continue through the
+original pursuit (27), landing (28), Vierge scene (24), movie and return to
+forest control at progress 32. `--flashback-world-out=<path>` and
+`--rankar-world-out=<path>` retain earned field handoffs for focused checks.
+Omit `--flashback-only` to continue through Rankar, the live on-foot → Gear
+transformation, the original post-battle scene (26), Citan’s reunion and the
+physical exit to world-map entry 5 at progress 37. This requires field24’s
+normal encounter packages as well as battle24/15: random encounters remain
+active during the walk out. `--battle-capture-prefix=<path>` captures both
+command menus. The exit qualifier requires a won Rankar battle, actual command
+input in both forms and the original Fei/Citan roster records. The flashback
+qualifier alone does not establish completion of Rankar or the exit.
+
 Native scene checks accept `--event=<logical asset>=<local catalog>` and most also
 accept repeated `--assets=<manifest>` supplements. Existing installations may
 contain older converters' catalogs. Export matching private catalogs and assets
 before running these checks. Generated outputs, original assets and saves belong
 under ignored local cache paths.
+
+`validate_aveh.tscn -- --world=<earned forest exit> --assets=<Dazil manifest>
+--story` walks from the world map into Dazil, visits the item and equipment
+merchants, selects the ninth equipment row, completes the Ethos repair
+conversation, returns through the original town scene and views the excavation
+site. It checks campaign and character identity throughout. `--stock-up` buys
+eight Aquasol with earned gold through the original merchant interface;
+`--supplies=10` buys ten instead.
+`--resume-town --desert` continues from that earned town save: rent the buggy,
+retain Citan in the inactive roster, leave by the western gate and walk the
+original world-map boundary into the desert at story progress 39. `--capture`
+and `--world-out` retain local evidence and the earned continuation.
+
+`validate_desert.tscn -- --world=<earned solo Fei desert arrival>
+--battles=4 --assets=<manifest> --world-out=<save> --capture=<image>` walks the
+native field and fights natural encounters using real attack and Item inputs.
+It verifies each Aquasol consumption restores HP on the canonical Fei record,
+and every victory returns to the retained field. Captures include the Item list
+and healing effects. Supply the earned purchase save for sustained combat;
+the check neither refills resources nor forces formation selection. Its output
+lists the formations actually fought. The production installer includes Dazil's
+fields, shops and the four original desert formations. `--story` walks the original desert boundary into the flyover scene (49) and
+verifies its return to field53 with the original story flags. Its captured views
+cover the camera sequence; `--resume-flyover` replays that scene for visual checks
+from an earned save. `--assets-root=<installation>` loads an entire fresh
+installation for either qualifier. `--bikes --run` continues through the flyover
+and the original bike sequence (50), stopping at the ambush (54). Run is the
+ordinary cancel-button movement input. `--ambush --run` also plays the original
+formation0 Gear encounter and checks its handoff to Grahf's field55.
+`--resume-ambush` starts from that earned ambush arrival for focused battle checks.
+The qualifier uses actual battle inputs, consumes fuel and retains the canonical
+Fei/Citan records; Citan's original party-frame mask excludes him from this fight.
+The production installer includes fields50/54/55, the ambush and Wyrm encounters.
+`--grahf --run` continues through the original Grahf scene, movie11 and Wyrm
+formation1, returning through54 to the scene63 handoff at progress42.
+`--resume-grahf` starts from the earned post-ambush save. It selects Guided Shot
+through the actual Ether list and targeting cursor and checks each two-EP
+transaction against the canonical pilot. `--expect-defeat` instead uses physical
+attacks to exercise Weltall's death drawing and the original title return.
+`--chi` on a normal desert run uses Raijin once, then attacks and healing Items;
+its list and target cursor are shared with Gear Ether and Items. The remaining
+Aveh/Nisan route is under development.
+
+`tests/validate_texture_strips.py --disc=<owned disc> --executable=<owned US EXE>`
+executes the original strip constructor, velocity handler and GPU copies. It
+compares the converted flyover atlas, including padded regions, with those
+copies and checks the original fog minimum-span rule. The shared-renderer surface
+check validates signed accumulation, wrapping, independent strips, imported
+mipmaps and untouched pixels on an isolated display. Native fog spans below 100
+source units retain their preceding range while their color still updates.
+
+Installed Gear libraries have distinct field/formation resource identities.
+This prevents Rankar's model and animation definitions from replacing the
+opening battle's resources. The production installation check verifies each
+battle's rig ownership and referenced drawing clips.
 
 The shared-engine legacy property-bag executors and their displaced drivers have
 been removed. Native combat uses the canonical roster and the WOL command engine.
@@ -464,14 +547,165 @@ results and return to the retained field. The player defends while both enemies
 exercise their targets, then wins using actual attack inputs. No damage, victory
 or playback completion is injected by the scene check.
 
-The remaining work includes ordinary Item audiovisual playback, Chi/Ether and the
-complete combat HUD and main menu, the following scripted battle in burning Lahan, the post-battle field and Blackmoon Forest, field Gear
-timed audio/effect cues, and further cold-loading memory and installation-time
-work. The continuous mountain check reaches the original burning-village entrance;
-`--burning-story` additionally attempts its complete story. The focused native
-Gear encounter check does not qualify the following scripted battle or the rest
-of the area. No partial
+The remaining work includes the other Item audiovisual families, the complete
+combat HUD and main menu, and the cave’s Sand Sensor route and subsequent Aveh/Nisan sections.
+The continuous mountain check reaches the burning-village entrance;
+`--burning-story` continues through its original battles, aftermath and exile.
+The earned forest campaign then supplies the entrance/camp and morning/exit
+qualifiers described above. Rankar’s script pauses the shared combat loop,
+changes the same Fei record from on-foot to mounted and resumes command input;
+its original AI and event variables drive the transformation. No partial
 initializer, combat-only test or save-point test qualifies a complete area.
+
+The transport qualifier follows the earned Wyrm exit through the original
+flyover (63 → 56), dream movies and Citan’s rest conversation (56 → 515),
+the first Emperor/Citan scene (515 → 56), then the wake-up and two observer
+passes into Bart’s attack (56 → 63 → 63 → 287). The first attack pass returns
+to the captive cabin, the alarm reaches the surfacing cruiser (280), and the
+pirate scene (278) temporarily places mounted Bart beside on-foot Citan. The
+second bridge pass leads to the cell escape (60), deck (58) and hold (57),
+then their original exit into field 59. The sinking cruiser leads through departure (61),
+the player-controlled Gear duel (62), the fall (72) and the landing conversation (281),
+ending at the Gear exploration entrance (64). These are separate chronological visits
+to reused resources. The qualifier retains the same campaign and canonical
+roster records and never sets story variables to bypass a scene.
+
+Run `res://tests/validate_transport.tscn` on an isolated display with
+`--assets-root=.cache/transport-production --world=<earned-world>` and optional
+`--world-out=<next-world>` / `--capture=<image>`. Use no stage flag for the first
+flyover, then `--dream`, `--cain`, `--observer`, `--attack`, `--surface`,
+`--desert`, `--second-attack`, `--cell`, `--deck`, `--hold`, `--escape`,
+`--launch`, `--duel`, `--cave-fall`, `--cave-landing`, `--cave-entrance`
+`--cave-passage`, `--cave-chamber` and `--cave-shelter` in that order.
+Each stage consumes the previous stage’s earned output. Deck and hold checks
+walk through shared walkmesh edges, jump between the original deck layers,
+interact and fight using normal player command input, including healing items.
+The escape check avoids the source’s slipping surfaces. The duel requires an actual
+victory before progress45 and captures both Gears with the ordinary command camera.
+The fall/landing require the same Fei and Bart roster records and the packed Gear
+field drawing mode; saves retain that drawing mode. Bart rejoins during field64;
+the entrance check completes Fei and Bart’s original cooperative boulder scene,
+including their native Gear pose9 and the original saved clearance bit. The two
+exploration checks walk original exits64→67→65, finish natural encounters
+and require input for both mounted pilots. Formation1 retains its Gear plus four
+on-foot enemies. The excavation hub checks both terminal options and Bart’s
+observation at their original story phase, then follows65→66→71. The approach
+checks Bart’s discovery, follower movement and both pilots dismounting before
+the shelter entrance. `--cave-pose-check` defends until a native Gear enemy
+queues pose27, then resumes normal attack input and requires battle completion.
+Queued poses bind their source argument word independently of attack animations.
+
+Continue from the earned shelter entrance save with `res://tests/validate_cave_workshop.tscn`
+on an isolated display and `--assets-root=<production-install> --world=<earned-71-world>`.
+It runs Balthasar’s original legend and Sand Sensor briefing, reaches his Gear shop
+through normal movement and dialogue, buys Fei’s G6 engine and MS6 armor with
+the existing money and original trade-in prices, services both pilots through
+keyboard input, also opens/closes the character-item shop with keyboard
+input, then walks the original exit back to field66 entry3.
+`--world-out=<return-world>` and `--capture=<shop-image>` retain local evidence.
+The shop uses a native keyboard/controller screen with imported part names and
+explanations; its layout is newly written and is not a reproduction of the original artwork.
+Upgrades, inventory purchases/sales and HP/fuel servicing edit the existing roster
+and inventory records. Old saves recover original part identities on the first shop visit.
+
+Continue with `validate_transport.tscn --cave-return` to walk66→65 entry2
+and restore both mounted pilots with their purchased parts. `--cave-sensor`
+uses normal movement and jump input to reach the Waterfall Grotto sensor,
+requires its original “Disengaged!” acknowledgement and saved sensor bit,
+then jumps down and follows the original exit65→66. `--sensor-retreat`
+instead takes the lower exit65→67; `--cave-retrace` walks67 entry1→64.
+`--cave-hall-sensor` climbs the Great Hall rock from entry1, disengages the
+second sensor through its original dialogue, and returns64→67 with both
+saved sensor bits set.
+Each check consumes the preceding earned `--world-out` and retains the canonical
+roster and follower. Natural battles use ordinary player input, including Fei’s
+Ether attack against the armored Gear. Later encounters use the original escape
+command when his Gear needs repair; victories and escapes are counted separately.
+
+Return from the earned Great Hall exit with `--sensors-passage`,
+`--sensors-chamber` and `--sensors-shelter`, passing each output to the next
+check. They require both sensor flags and walk back to Balthasar without
+replaying the earlier terminal briefing. `validate_cave_workshop.tscn --open-barrier` then talks to Balthasar, runs the original Sand Barrier
+opening, follows the return to his shelter and the Calamity warning, and
+requires the original progress52/leave-shelter handoff. Run this mode on an
+isolated display; `--capture` retains the barrier cutscene locally.
+Field backgrounds use their own shared-engine environment; original depth fog
+affects geometry without filling an empty cave background with the fog color.
+
+Continue from the earned progress52 shelter exit with
+`validate_transport.tscn --cave-generator`, then pass its output to
+`--cave-power`. The checks walk66→69, take the original gondola to the main
+power console, select “Turn on main power”, return across the gondola and
+walk69→66. Both pilots dismount and board their own Gears through the original
+scripts. The check requires the power acknowledgement, saved bit192.6, both
+mounted pilots on return and the on-foot drawing while Fei uses the console.
+The original event disables encounters during the on-foot trip and restores
+them after boarding. Run `--cave-power --capture=...` on an isolated display
+to inspect the powered console. The remaining cave and Calamity are unfinished.
+
+`python tests/validate_field_gears.py disc1.bin --installation=... --field-assets=...`
+checks boarding and dismounting with installed art, beginning both on foot and
+already mounted. It requires distinct pilot/Gear drawings through repeated
+exchanges and retains the same canonical records and resources. Its native
+oracle executes the original dismount handler, including body exchange, flags
+and saved parked coordinates.
+
+`python tests/validate_gear_equipment.py disc1.bin` executes all five original
+Gear recalculation routines against the typed implementation, including accessory
+and multi-weapon effects, active/inactive roster ownership and save round trips.
+It separately executes the original service function and price presenters; only
+UI/audio/allocation boundaries are supplied for those presentation functions.
+`python tests/validate_gear_return.py disc1.bin` executes both original victory
+and escape return routines. It checks Gear HP/fuel limits, the original 10%
+recovery after a Gear knockout, and retirement of battle-only Gear conditions.
+Finalization mutates the existing roster records and is idempotent; it does not
+restore a saved character copy or merge a combat record back into the field.
+`python tests/validate_field_interactions.py disc1.bin` checks all original facing
+angles and the optional rectangular-target constraint. The shared engine’s field
+surface check verifies that a closer target behind the player cannot steal a
+facing interaction and that live changes to the constraint take effect.
+
+Field62 uses its progress43
+profile, excluding only bone parents of models provably hidden and disabled before
+the first draw. The later progress96 profile retains those parents.
+The dream stage approaches Citan, talks and confirms the original rest option through normal
+field controls. `--skip-movies` is for repeat debugging after movie playback has
+been verified; full qualification leaves it off. `--trace` prints active source
+flow positions when diagnosing a stalled event.
+
+The source oracle for observer geometry, model drift, dynamic sound operands,
+field sound retention and talk/contact priorities is:
+
+```sh
+.venv/bin/python tests/validate_transport_source.py /path/to/owned/disc1.bin
+```
+
+For converter iteration, `tests/validate_route_install.py` accepts
+`--audio-cache-manifest=<prior conversion assets.json>`. It verifies the original
+executable identity and every reused Ogg hash, then rebuilds fields, battles and
+rules. This mode reports `XENO_ROUTE_INSTALL_PASS` and the reused stream count;
+an uncached run reports `XENO_FRESH_ROUTE_INSTALL_PASS`.
+
+`tests/validate_transport_attack_source.py` checks camera turns, dialog byte
+rectangles, sprite clipping registers, party locks, texture UV shifts and source
+sprite upload allocation, camera-region traversal and party availability against the owned executable. It also
+checks that dormant model parents are removed at progress43 and retained at progress96. The shared renderer
+retains sprite loop prefixes, horizontal cuts and prepared per-instance UV
+translation. Unsupported combined clipping colors and UV seams remain explicit
+conversion or presentation errors.
+
+`tests/validate_field_gears.py` uses an explicit non-story fixture with installed
+field Gear banks to check normal interaction, boarding, stable player addresses
+a mixed mounted/on-foot party, active pilot signal latches and scripted dismounts.
+The owned-source oracle checks body exchanges, flags, saved parked positions,
+absent slots and repeated dismounts. Loading Gear drawing resources alone does
+not mount the characters. Combat uses the same pilot record in both forms;
+self/ally enemy effects and opposing targets share the same calculation path.
+
+Talk and contact requests use the original priorities 3 and 4. A higher-priority
+scene request can interrupt a waiting conversation; treating all interactions
+as priority 0 deadlocks Citan’s rest sequence when the called scene asks him to
+continue. Original VRAM allocation and the generated captures remain local.
 
 ## Display and graphics
 

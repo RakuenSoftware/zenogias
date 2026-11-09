@@ -11,6 +11,17 @@ public sealed partial class XenoSceneBindings
     private Func<XenoWorld,XenoPresentation> BindPartyTravel(JsonElement command)
     {
         var args=command.GetProperty("args"); int slot=args.GetProperty("slot").GetInt32();
+        if(command.GetProperty("type").GetString()=="party.face")
+        {
+            foreach(var property in args.EnumerateObject())if(property.Name is not ("slot" or "actor" or "away"))throw new ArgumentException("Unbound party-facing argument: "+property.Name);
+            if((uint)slot>=3)throw new ArgumentException("Invalid party-facing slot.");
+            string actor=args.GetProperty("actor").GetString()!;bool away=args.GetProperty("away").GetBoolean();var facingScene=_scene;
+            var facingActors=_partyActors??throw new ArgumentException("Party facing needs the character actor index.");
+            for(int index=0;index<Field.Entities.Length;index++)
+                if(facingScene.PrepareActorAim(index.ToString(System.Globalization.CultureInfo.InvariantCulture))!=Error.Ok)throw new ArgumentException("A party-facing body is missing.");
+            var facingPresentation=new XenoPresentation((XenoWorld world,in PresentationReceipt __)=>slot<world.Roster.Active.Count && facingActors.TryGetValue(world.Roster.Active[slot].Id,out var target)?facingScene.AimActor(actor,new(ActorAimKind.Actor,default,target),new(null,1,0,0,0,away)):Error.Ok);
+            return _=>facingPresentation;
+        }
         if ((uint)slot>=3 || !command.TryGetProperty("await",out var wait) || !wait.GetBoolean()) throw new ArgumentException("Party travel needs a valid slot and an owned completion.");
         foreach (var property in args.EnumerateObject()) if (property.Name is not ("slot" or "gather" or "x" or "z" or "angle" or "coordinate_scale")) throw new ArgumentException("Unbound party travel argument: "+property.Name);
         bool gather=args.TryGetProperty("gather",out var value) && value.GetBoolean();
@@ -48,7 +59,7 @@ public sealed partial class XenoSceneBindings
             }
             else target=new((float)(x!(world)*scale),0,(float)(z!(world)*scale));
             long direction=angle(world);
-            return scene.TravelActor(actor,new(target,HasHeight:false,FollowSurface:true,ArrivalFacing:direction==255?null:(float)(direction*Math.PI/4)),receipt,completed);
+            return scene.TravelActor(actor,new(target,HasHeight:false,FollowSurface:true,ArrivalFacing:direction==255?null:(float)(direction*Math.PI/4),ShowOnStart:!gather,HideOnArrival:gather),receipt,completed);
         },OwnsCompletion:true);
         return _=>prepared;
     }
@@ -63,7 +74,7 @@ public sealed partial class XenoSceneBindings
             if (property.Name == "actor") continue;
             bool accepted = type switch
             {
-                "actor.move" => property.Name is "destination" or "speed" or "ticks" or "ground_layer" or "max_ticks" or "follow_surface",
+                "actor.move" => property.Name is "destination" or "speed" or "ticks" or "ground_layer" or "max_ticks" or "follow_surface" or "has_height",
                 "actor.jump" => property.Name is "destination" or "speed" or "ticks" or "ground_layer" or "max_ticks" or "gravity",
                 "actor.follow" => property.Name is "target" or "ticks",
                 "actor.walk_heading" => property.Name is "radians" or "ticks" or "angle_scale" or "heading_offset", _ => false
@@ -117,9 +128,10 @@ public sealed partial class XenoSceneBindings
             if (bound && operands.TryGetProperty("destination", out var destinationPath))
             {
                 x = NumberPath(destinationPath, component: "x"); z = NumberPath(destinationPath, component: "z");
-                hasHeight = type == "actor.jump" || destinationPath[destinationPath.GetArrayLength() - 1].GetString() == "position";
+                hasHeight = args.TryGetProperty("has_height",out var heightFlag)?heightFlag.GetBoolean():type == "actor.jump" || destinationPath[destinationPath.GetArrayLength() - 1].GetString() == "position";
                 if (hasHeight) y = NumberPath(destinationPath, component: "y");
             }
+            if(args.TryGetProperty("has_height",out var authoredHeight))hasHeight=authoredHeight.GetBoolean();
             if (x == null || z == null) throw new ArgumentException("A travel command needs a bound destination.");
             Func<XenoWorld, double>? speed = args.TryGetProperty("speed", out var value) ? NumberLiteral(value) : null,
                 gravity = args.TryGetProperty("gravity", out value) ? NumberLiteral(value) : null;

@@ -16,7 +16,7 @@ public sealed partial class XenoSceneBindings
         string actor = args.GetProperty("actor").GetString()!;
         if (!scene.Actors.ContainsKey(actor)) throw new ArgumentException("No installed actor for a motion condition.");
         foreach (var property in args.EnumerateObject())
-            if (!(property.Name == "actor" || type != "actor.turn_wait" && (type == "actor.motion_wait" ? property.Name is "component" or "value" or "comparison" or "layer" or "sample_period" : property.Name is "target" or "position" or "motion_destination" or "radius" or "comparison" or "sample_period" or "axes" or "position_quantum" or "or_increasing"))) throw new ArgumentException("Unbound actor condition argument: " + property.Name);
+            if (!(property.Name == "actor" || type != "actor.turn_wait" && (type == "actor.motion_wait" ? property.Name is "component" or "value" or "comparison" or "layer" or "sample_period" or "outside_surface_contact" : property.Name is "target" or "position" or "motion_destination" or "radius" or "comparison" or "sample_period" or "axes" or "position_quantum" or "or_increasing"))) throw new ArgumentException("Unbound actor condition argument: " + property.Name);
         bool bound = command.TryGetProperty("args_from", out var operands);
         if (bound) foreach (var property in operands.EnumerateObject())
             if (!(type != "actor.turn_wait" && (type == "actor.motion_wait" ? property.Name is "value" or "layer" or "sample_period" : property.Name is "target" or "position" or "radius" or "sample_period" or "position_quantum"))) throw new ArgumentException("Unbound actor condition operand: " + property.Name);
@@ -41,7 +41,8 @@ public sealed partial class XenoSceneBindings
             if (bound && operands.TryGetProperty("value", out var path)) value = NumberPath(path);
             if (bound && operands.TryGetProperty("layer", out path)) layer = IntegerPath(path);
             if (value == null) throw new ArgumentException("A motion condition needs a bound threshold.");
-            apply = (XenoWorld world, in PresentationReceipt receipt) => scene.WaitForActorMotion(actor, measure, new((float)value(world), comparison), receipt, completed, checked((int)layer(world)),checked((int)period(world)));
+            bool outside=args.TryGetProperty("outside_surface_contact",out var outsideContact) && outsideContact.GetBoolean();
+            apply = (XenoWorld world, in PresentationReceipt receipt) => scene.WaitForActorMotion(actor, measure, new((float)value(world), comparison), receipt, completed, checked((int)layer(world)),checked((int)period(world)),outside);
         }
         else
         {

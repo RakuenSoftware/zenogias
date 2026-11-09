@@ -16,20 +16,20 @@ public sealed partial class XenoSceneBindings
         bool dynamic=command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext();
         if (command.TryGetProperty("await",out var awaited) && awaited.GetBoolean()) throw new ArgumentException("Particles use source lifetimes, not awaited command receipts.");
         XenoPresentationAction apply;
-        if (type is "particles.reset" or "particles.bank" or "particles.start" or "particles.stop")
+        if (type is "particles.reset" or "particles.bank" or "particles.start" or "particles.stop" or "particles.views")
         {
             if (dynamic) throw new ArgumentException("Particle topology must be prepared at import.");
             foreach (var property in args.EnumerateObject())
                 if (property.Name!="actor" && !(type switch {
                     "particles.reset"=>property.Name is "attachment" or "space" or "anchor" or "heading_offset" or "start_origin",
                     "particles.bank"=>property.Name is "bank" or "count" or "values",
-                    "particles.stop"=>property.Name=="slot", _=>false })) throw new ArgumentException("Unbound particle topology argument: "+property.Name);
+                    "particles.stop"=>property.Name=="slot", "particles.views"=>property.Name is "first" or "offsets", _=>false })) throw new ArgumentException("Unbound particle topology argument: "+property.Name);
             if (type=="particles.reset")
             {
                 string? attachment=args.TryGetProperty("attachment",out var target)?target.GetString():null;
                 ParticleSpace space=!args.TryGetProperty("space",out var source)?ParticleSpace.Heading:source.GetString() switch
                 {
-                    "heading"=>ParticleSpace.Heading,"model"=>ParticleSpace.Model,"anchor"=>ParticleSpace.Anchor,
+                    "heading"=>ParticleSpace.Heading,"sprite"=>ParticleSpace.Sprite,"model"=>ParticleSpace.Model,"anchor"=>ParticleSpace.Anchor,
                     _=>throw new ArgumentException("Unknown installed particle emission space.")
                 };
                 string anchor=args.TryGetProperty("anchor",out var bone)?bone.GetString()!:"";
@@ -38,6 +38,18 @@ public sealed partial class XenoSceneBindings
                 if (!float.IsFinite(headingOffset)) throw new ArgumentException("Invalid particle emission heading.");
                 if (space==ParticleSpace.Anchor && (attachment==null || scene.BindAttachmentAnchor(attachment,anchor,out _)!=Error.Ok)) throw new ArgumentException("No installed particle emission anchor.");
                 apply=(XenoWorld _,in PresentationReceipt __)=>scene.ResetParticles(attachment,space,anchor,headingOffset,startOrigin);
+            }
+            else if(type=="particles.views")
+            {
+                int first=args.GetProperty("first").GetInt32();var values=args.GetProperty("offsets");
+                if(first is not (0 or 4) || values.GetArrayLength()!=4)throw new ArgumentException("A particle view bank needs four prepared offsets.");
+                var offsets=new Vector2[4];int index=0;
+                foreach(var value in values.EnumerateArray())
+                {
+                    if(value.GetArrayLength()!=2)throw new ArgumentException("A particle view offset needs two coordinates.");
+                    offsets[index]=new(value[0].GetSingle(),value[1].GetSingle());if(!offsets[index++].IsFinite())throw new ArgumentException("A particle view offset is nonfinite.");
+                }
+                apply=(XenoWorld _,in PresentationReceipt _)=>{offsets.CopyTo(scene.CurrentParticleBank.ViewOffsets,first);return Error.Ok;};
             }
             else if (type=="particles.bank")
             {

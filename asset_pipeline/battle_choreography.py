@@ -12,23 +12,25 @@ from .xenogears_disc import unpack
 
 
 class BattleChoreographyCompiler:
-    def __init__(self,data):
+    def __init__(self,data,*,animation=None):
         self.data = data
-        self.animation = RigAssetImporter.parts(data)[0]
+        self.animation = RigAssetImporter.parts(data)[0] if animation is None else animation
 
     def header(self,offset):
         if not 0<=offset<=len(self.animation)-6:raise ValueError('Invalid choreography animation header.')
         flags,relative = struct.unpack_from('<2H',self.animation,offset)
         return ((flags>>8)&7)+(8 if flags&0x4000 else 0),offset+2+relative
 
-    def controller(self,header):
+    def controller(self,header,*,linked_effects=False):
         mode,pc = self.header(header)
         if mode not in (4,10,11):raise ValueError('Untranslated choreography controller type.')
         component = 'eye' if mode==10 else 'target'
-        commands,goal,speed,moving,timeout,branch,radius = [],None,0,False,0,None,0
+        commands,goal,speed,moving,timeout,branch,radius = [],None,0,False,0,None,0;loops=[]
         for instruction in range(512):
             if not 0<=pc<len(self.animation):raise ValueError('Choreography controller exceeds its resource.')
             op = self.animation[pc]
+            if linked_effects and op==0x98:
+                commands.append(dict(type='compiler.camera_instruction',args=dict(pc=pc)));pc+=1;continue
             if op in (0x8e,0x98):
                 if moving:raise ValueError('An unfinished camera controller has no stop condition.')
                 if op==0x98 and self.animation[pc+1]!=0x8e:raise ValueError('Untranslated camera parent barrier continuation.')
@@ -39,6 +41,20 @@ class BattleChoreographyCompiler:
                 if moving:timeout+=ticks
                 else:commands.append(dict(type='wait',args=dict(ticks=ticks),**{'await':True}))
                 pc+=2 if op==0xa7 else 1
+            elif linked_effects and op==0xb4:
+                loops.append([pc+2,self.animation[pc+1]+1]);pc+=2
+            elif linked_effects and op==0xe4:
+                target=pc+struct.unpack_from('<h',self.animation,pc+1)[0]
+                if not loops or loops[-1][0]!=target:raise ValueError('Unbalanced camera controller loop.')
+                loops[-1][1]-=1
+                if loops[-1][1]:pc=target
+                else:loops.pop();pc+=3
+            elif linked_effects and op in (0x99,0x9a,0x9b,0x9c,0xce,0xe7):
+                commands.append(dict(type='compiler.camera_instruction',args=dict(pc=pc)))
+                pc+=3 if op in (0xce,0xe7) else 1
+            elif linked_effects and op in (0xe0,0xbc,0xca):
+                commands.append(dict(type='compiler.camera_instruction',args=dict(pc=pc)))
+                pc+=3 if op in (0xe0,0xca) else 2
             elif op==0xf9 and self.animation[pc+1] in (0x2d,0x2e):
                 offset = pc+2+struct.unpack_from('<h',self.animation,pc+2)[0]
                 point = struct.unpack_from('<3h',self.animation,offset)
@@ -56,17 +72,29 @@ class BattleChoreographyCompiler:
                 moving=True
                 timeout=0
                 pc+=2
+            elif op==0xc3 and self.animation[pc+1] in (0x31,0x32):
+                # Retail callbacks select GTE origin (160,112) or (160,164).
+                commands.append(dict(type='camera.frustum_offset',args=dict(offset=[0,0 if self.animation[pc+1]==0x31 else 52/224])))
+                pc+=2
             elif op==0xfb:
                 if not moving:raise ValueError('A camera distance callback has no motion.')
                 branch = pc+struct.unpack_from('<h',self.animation,pc+1)[0]
                 radius = self.animation[pc+3]*2/64
                 pc+=4
             elif op==0x8a:
-                if not moving or branch!=pc or timeout<1:raise ValueError('Untranslated camera motion termination.')
-                commands.append(dict(type='camera.motion',args=dict(component=component,destination=goal,speed=speed,stop_distance=radius,max_ticks=timeout),**{'await':True}))
+                if moving:
+                    if branch!=pc or timeout<1:raise ValueError('Untranslated camera motion termination.')
+                    commands.append(dict(type='camera.motion',args=dict(component=component,destination=goal,speed=speed,stop_distance=radius,max_ticks=timeout),**{'await':True}))
+                else:commands.append(dict(type='camera.hold',args=dict(component=component)))
                 moving=False
                 pc+=1
             elif op==0xa1 and self.animation[pc+1]==0:pc+=2
+            elif op==0xcb:
+                # US800c13e4 ->800b3658 ramps alternating camera amplitude.
+                offset=pc+1+struct.unpack_from('<h',self.animation,pc+1)[0]
+                x,y,z,duration=self.animation[offset:offset+4]
+                commands.append(dict(type='camera.shake',args=dict(amplitude=[x/64,-y/64,z/64],ticks=duration*2,pattern='alternate',period=2,space='world')))
+                pc+=3
             elif op==0xca:
                 if mode!=4:raise ValueError('A camera controller contains a non-camera fader.')
                 offset = pc+1+struct.unpack_from('<h',self.animation,pc+1)[0]

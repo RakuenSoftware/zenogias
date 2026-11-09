@@ -18,8 +18,10 @@ public sealed partial class BattleEncounter
     private readonly int[][] _menuMappings;
     private readonly int[] _rewardCategories;
     private readonly BattleItem[] _items=new BattleItem[48];
-    private readonly BattlePlayerAttack[,,] _playerAttacks=new BattlePlayerAttack[3,8,3];
+    private readonly BattlePlayerAttack[,,,] _playerAttacks=new BattlePlayerAttack[3,2,8,3];
+    private readonly BattleTechnique?[][][] _techniques=[[new BattleTechnique?[16],new BattleTechnique?[16]],[new BattleTechnique?[16],new BattleTechnique?[16]],[new BattleTechnique?[16],new BattleTechnique?[16]]];
     private readonly CombatCommand[] _calculate=new CombatCommand[BattleState.SlotCount];
+    private readonly BattleParticipant[][] _opponents=new BattleParticipant[BattleState.SlotCount][];
 
     public BattleEncounter(XenoWorld world,JsonElement source,CommandExecutor<XenoWorld,CombatCommand> commands)
     {
@@ -105,6 +107,7 @@ public sealed partial class BattleEncounter
             {
                 if(State[slot].Mounted && !source.TryGetProperty("gear_positions",out _))throw new ArgumentException("Mounted party has no original Gear formation positions.");
                 State[slot].Row=State[slot].Mounted?slot:partyRows[slot].GetInt32();
+                State[slot].FootRow=partyRows[slot].GetInt32();
                 State[slot].Character.CommandsDefault=State[slot].Character.CommandsEnabled;
             }
             foreach (var enemy in source.GetProperty("enemies").EnumerateArray())
@@ -146,6 +149,9 @@ public sealed partial class BattleEncounter
             var party=new BattleParticipant[partyCount];var enemies=new BattleParticipant[enemyCount];var endTurns=new int[endCount];
             int next=0,last=0;for (int slot=3;slot<11;slot++) if (State[slot].Filled) { enemies[next++]=State[slot];if (_decisions[2,slot]!=null) endTurns[last++]=slot; }
             for (int slot=0;slot<partyCount;slot++) party[slot]=State[slot];
+            var recipients=new BattleParticipant[partyCount+enemyCount];
+            for(int index=0;index<partyCount;index++)recipients[index]=party[index];
+            for(int index=0;index<enemyCount;index++)recipients[partyCount+index]=enemies[index];
             var partySlots=new int[partyCount];var enemySlots=new int[enemyCount];for (int index=0;index<partyCount;index++) partySlots[index]=party[index].Slot;for (int index=0;index<enemyCount;index++) enemySlots[index]=enemies[index].Slot;
             State.Cycle=new() { Party=partySlots,Enemies=enemySlots,EndTurn=endTurns };
             var partyProfiles=source.GetProperty("party_attacks");
@@ -160,8 +166,16 @@ public sealed partial class BattleEncounter
                     {
                         int character=profile.GetProperty("character").GetInt32(),gear=profile.TryGetProperty("gear",out var sourceGear)?sourceGear.GetInt32():-1;
                         supported|=character==actor.Character.Id && gear==(actor.Mounted?actor.Character.Gear.Id:-1);
-                        if(character==actor.Character.Id && gear==(actor.Mounted?actor.Character.Gear.Id:-1))
+                        if(character==actor.Character.Id && (gear<0 || gear==actor.Character.Gear.Id))
                         {
+                            if(State.PlayerForms[slot,gear<0?0:1])throw new ArgumentException("Duplicate party attack profile for one body.");
+                            State.PlayerForms[slot,gear<0?0:1]=true;
+                            if(profile.TryGetProperty("techniques",out var techniques))foreach(var technique in techniques.EnumerateArray())
+                            {
+                                int ability=technique.GetProperty("ability").GetInt32(),record=technique.GetProperty("record").GetInt32(),cost=technique.GetProperty("cost").GetInt32(),animation=technique.GetProperty("animation").GetInt32(),descriptor=technique.GetProperty("descriptor").GetInt32();
+                                if((uint)ability>=16 || (uint)record>=profile.GetProperty("records").GetArrayLength() || profile.GetProperty("records")[record].ValueKind==JsonValueKind.Null || cost<0 || animation<0 || (descriptor&~0xf001)!=0 || _techniques[slot][gear<0?0:1][ability]!=null)throw new ArgumentException("Invalid original technique definition.");
+                                _techniques[slot][gear<0?0:1][ability]=new(record,animation,cost,descriptor,technique.TryGetProperty("prepare",out var prepare)?prepare.GetInt32():-1);
+                            }
                             var inputs=profile.GetProperty("inputs");if(inputs.GetArrayLength()!=8)throw new ArgumentException("Missing original attack input choices.");
                             for(int step=0;step<8;step++)
                             {
@@ -170,21 +184,22 @@ public sealed partial class BattleEncounter
                                 {
                                     var choice=inputs[step][input];int record=choice.GetProperty("record").GetInt32(),animation=choice.GetProperty("animation").GetInt32(),points=choice.GetProperty("action_points").GetInt32(),fuel=choice.GetProperty("fuel").GetInt32(),nextChain=choice.GetProperty("next_chain").GetInt32();
                                     if((uint)record>=profile.GetProperty("records").GetArrayLength() || animation<0 || points< -1 || fuel<0 || (uint)nextChain>=8)throw new ArgumentException("Invalid attack input definition.");
-                                    _playerAttacks[slot,step,input]=new(record,animation,points,fuel,nextChain,choice.GetProperty("relocate").GetBoolean());
+                                    _playerAttacks[slot,gear<0?0:1,step,input]=new(record,animation,points,fuel,nextChain,choice.GetProperty("relocate").GetBoolean());
                                 }
                             }
                         }
-                        profiles[index++]=AttackProfile.Import(profile.GetProperty("records"),actor,enemies,character,gear);
+                        profiles[index++]=AttackProfile.Import(profile.GetProperty("records"),actor,recipients,character,gear);
                     }
                     if (!supported) throw new ArgumentException($"The active character has no imported attack records: character={actor.Character.Id}, mounted={actor.Mounted}, gear={actor.Character.Gear.Id}.");
                 }
-                else profiles=[AttackProfile.Import(source.GetProperty("enemy_attacks"),actor,party)];
-                _calculate[slot]=new(CombatOperation.CalculatePlan,actor,Targets:slot<3?enemies:party,Profiles:profiles);
+                else profiles=[AttackProfile.Import(source.GetProperty("enemy_attacks"),actor,recipients)];
+                _calculate[slot]=new(CombatOperation.CalculatePlan,actor,Targets:recipients,Profiles:profiles);
+                _opponents[slot]=slot<3?enemies:party;
             }
             for(int slot=0;slot<BattleState.SlotCount;slot++)
             {
                 var actor=State[slot];if(!actor.Filled)continue;
-                var selected=commands.ExecuteImmediate(world,new CombatCommand(CombatOperation.PrioritizeTargets,actor,Targets:_calculate[slot].Targets));
+                var selected=commands.ExecuteImmediate(world,new CombatCommand(CombatOperation.PrioritizeTargets,actor,Targets:_opponents[slot]));
                 if(!selected.Succeeded)throw new ArgumentException(selected.Error);
                 actor.CurrentTarget=State.Priority.Default;
             }

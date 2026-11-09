@@ -14,6 +14,7 @@ public partial class FieldView
     private XenoPresentation BindCharacter(JsonElement command)
     {
         string type = command.GetProperty("type").GetString()!; var args = command.GetProperty("args");
+        if(type is "actor.gear" or "actor.board" or "actor.gear_signal" or "actor.disembark")return BindFieldGear(command);
         foreach (var property in args.EnumerateObject()) if (!(property.Name is "actor" or "asset" || type == "actor.sprite" && property.Name == "variant")) throw new ArgumentException("Unbound character asset argument: " + property.Name);
         if (command.TryGetProperty("args_from", out var operands) && operands.EnumerateObject().MoveNext()) throw new ArgumentException("A field character requires an installed bank identity.");
         string actor = args.GetProperty("actor").GetString()!; int asset = args.GetProperty("asset").GetInt32(); string identifier;
@@ -32,12 +33,50 @@ public partial class FieldView
         else if (type == "actor.special_animation") identifier = "special-" + asset;
         else throw new ArgumentException("Unbound character resource instruction: " + type);
         Vector3? spawn = null; int layerIndex = -1;
-        if (type=="actor.character" && actor=="1" && Definition.Entries.Length>0)
+        if (type=="actor.character" && Definition.Entries.Length>0)
         {
             if ((uint)_loop.FieldEntry>=Definition.Entries.Length) throw new ArgumentException("Invalid installed field entry.");
             var entry=Definition.Entries[_loop.FieldEntry];spawn=entry.Position;layerIndex=entry.Layer;
             if ((uint)layerIndex>=Field.WalkmeshLayers.Length) throw new ArgumentException("Invalid installed player spawn layer.");
         }
+        var compiled=LoadCharacterBank(actor,identifier,type=="actor.special_animation"?"special.":"");
+        var gears=new System.Collections.Generic.Dictionary<int,CharacterAsset>();
+        if(type=="actor.character")foreach(var gear in Definition.GearAssets)gears.Add(gear.Key,LoadCharacterBank(actor,gear.Value,""));
+        var field = Field; var partyActors = PartyActors; bool party = type == "actor.character";
+        if (party) partyActors.EnsureCapacity(11);
+        return new((XenoWorld world, in PresentationReceipt _) =>
+        {
+            bool controlled=party && world.Roster.Active.Count>0 && world.Roster.Active[0].Id==asset;
+            var record=party?world.Roster.Get(asset):null;
+            var bank=party && ScriptState!.GearGraphics && record!.Mounted?gears[record.Gear.Id]:compiled;
+            var assigned = field.SetCharacter(actor, bank); if (assigned != Error.Ok) return assigned;
+            if (party)
+            {
+                partyActors[asset]=actor;
+                if (field.ActorPhysics.TryGetValue(actor,out var body) && body is ScriptEntityState entity)
+                {
+                    entity.Character=world.Roster.Get(asset);
+                    // OP16 preserves authored flags, assigns the on-foot movement
+                    // class and enables collision for the party leader.
+                    entity.Flags0=(entity.Flags0&~0x300u)|0x20400u;
+                    if(ScriptState!.GearGraphics && record!.Mounted)entity.Flags0=(entity.Flags0&~0x500u)|0x200u;
+                    if(controlled)entity.Flags0=(entity.Flags0&~0x80u)|0x4000u;
+                    entity.Flags4=(entity.Flags4&~0x800u)|0x400u;
+                }
+            }
+            if(spawn.HasValue)
+            {
+                assigned=field.SetActorPosition(actor,spawn.Value);field.ActorWalkmeshes[actor]=layerIndex;
+            }
+            if (!controlled) return assigned;
+            int selected=spawn.HasValue?layerIndex:field.ActorWalkmeshes.GetValueOrDefault(actor);
+            if((uint)selected>=field.WalkmeshLayers.Length)return Error.InvalidData;
+            return assigned == Error.Ok ? field.AttachPlayer(actor, field.WalkmeshLayers[selected], selected,requireSurface:false) : assigned;
+        });
+    }
+    /// <summary>Own the installed sprite bank's compilation and per-actor effect resources.</summary>
+    private CharacterAsset LoadCharacterBank(string actor,string identifier,string prefix)
+    {
         string bankKey = actor + ":" + identifier;
         if (!_characterAssets.TryGetValue(bankKey, out var compiled))
         {
@@ -93,27 +132,84 @@ public partial class FieldView
                 }
             }
             using var images = content["images"].AsGodotDictionary();
-            var imported = CharacterAsset.Load(definition, images, Field.PresentationHz, out compiled, type == "actor.special_animation" ? "special." : "");
+            var imported = CharacterAsset.Load(definition, images, Field.PresentationHz, out compiled, prefix);
             if (imported != Error.Ok) { compiled.Dispose(); throw new ArgumentException("Cannot compile installed character bank: " + imported); }
             Field.CharacterAssets.Add(compiled); _characterAssets.Add(bankKey, compiled);
         }
-        var field = Field; var partyActors = PartyActors; bool party = type == "actor.character";
-        if (party) partyActors.EnsureCapacity(11);
-        return new((XenoWorld world, in PresentationReceipt _) =>
+        return compiled;
+    }
+
+    /// <summary>Bind parked Gears and boarding to the pilot's canonical roster record.</summary>
+    private XenoPresentation BindFieldGear(JsonElement command)
+    {
+        string type=command.GetProperty("type").GetString()!;var args=command.GetProperty("args");string actor=args.GetProperty("actor").GetString()!;
+        foreach(var property in args.EnumerateObject())if(property.Name!="actor" && !(type is "actor.gear" or "actor.gear_signal" or "actor.disembark" && property.Name=="slot"))throw new ArgumentException("Unbound field Gear argument: "+property.Name);
+        if(command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext())throw new ArgumentException("A field Gear needs a prepared party slot.");
+        if(!Field.Actors.ContainsKey(actor))throw new ArgumentException("A field Gear needs an installed actor.");
+        var field=Field;var gears=GearActors;var pilots=PartyActors;
+        if(type=="actor.board")
         {
-            var assigned = field.SetCharacter(actor, compiled); if (assigned != Error.Ok) return assigned;
-            if (party)
+            return new((XenoWorld world,in PresentationReceipt _) =>
             {
-                partyActors[asset]=actor;
-                if (field.ActorPhysics.TryGetValue(actor,out var body) && body is ScriptEntityState entity)
-                {
-                    entity.Character=world.Roster.Get(asset);
-                    entity.Flags0=spawn.HasValue?entity.Flags0|0x4000:entity.Flags0&~0x4000u;
-                }
-            }
-            if (!spawn.HasValue) return Error.Ok;
-            assigned = field.SetActorPosition(actor, spawn.Value);
-            return assigned == Error.Ok ? field.AttachPlayer(actor, field.WalkmeshLayers[layerIndex], layerIndex) : assigned;
+                int identity=-1;foreach(var gear in gears)if(gear.Value==actor){identity=gear.Key;break;}
+                if(identity<0)return Error.Ok;
+                var character=world.Roster.Get(identity);if(character.Mounted)return Error.Ok;
+                if(!pilots.TryGetValue(identity,out var pilot))return Error.DoesNotExist;
+                var result=field.ExchangeCharacterBanks(pilot,actor);if(result!=Error.Ok)return result;
+                var body=(ScriptEntityState)field.ActorPhysics[pilot];var parked=(ScriptEntityState)field.ActorPhysics[actor];
+                body.Flags0=(body.Flags0&~0x1d00u)|0x200u;parked.Flags0&=~0x1800u;
+                field.Actors[actor].Visible=false;character.Mounted=true;
+                return Error.Ok;
+            });
+        }
+        int slot=args.GetProperty("slot").GetInt32();if((uint)slot>=3)throw new ArgumentException("Invalid prepared Gear party slot.");
+        if(type=="actor.disembark")return new((XenoWorld world,in PresentationReceipt _) =>
+        {
+            if(slot>=world.Roster.Active.Count)return Error.Ok;
+            var character=world.Roster.Active[slot];if(!character.Mounted)return Error.Ok;
+            if(!pilots.TryGetValue(character.Id,out var pilot) || !gears.TryGetValue(character.Id,out var parked))return Error.DoesNotExist;
+            var result=field.ExchangeCharacterBanks(pilot,parked);if(result!=Error.Ok)return result;
+            var body=(ScriptEntityState)field.ActorPhysics[pilot];var gearBody=(ScriptEntityState)field.ActorPhysics[parked];
+            body.Flags0=(body.Flags0&~0x1b00u)|0x400u;gearBody.Flags0&=~0x1801u;
+            var position=field.Actors[pilot].Position;int layer=field.ActorWalkmeshes.GetValueOrDefault(pilot);
+            result=field.SetActorPosition(parked,position);if(result!=Error.Ok)return result;field.ActorWalkmeshes[parked]=layer;
+            field.ActorHeadings[parked]=field.ActorHeadings.GetValueOrDefault(pilot);field.Actors[parked].Visible=true;character.Mounted=false;
+            world.Variables.Write(0x2a+slot*6,(_loop.FieldId&0xfff)|(layer<<14));
+            world.Variables.Write(0x2c+slot*6,(int)MathF.Floor(position.X*64));world.Variables.Write(0x2e+slot*6,(int)MathF.Floor(position.Z*64));
+            result=field.SetActorAnimation(parked,"animation.6");if(result!=Error.Ok)return result;
+            return field.ReleaseActorAnimation(pilot);
+        });
+        if(type=="actor.gear_signal")return new((XenoWorld world,in PresentationReceipt _) =>
+        {
+            var entity=(ScriptEntityState)field.ActorPhysics[actor];string? target=slot<world.Roster.Active.Count && pilots.TryGetValue(world.Roster.Active[slot].Id,out var partyActor)?partyActor:null;
+            entity.QueryValue=0;entity.QueryTargetCoordinate=0;
+            if(target==null)return Error.Ok;
+            entity.QueryTargetCoordinate=int.Parse(target,CultureInfo.InvariantCulture);
+            if(!field.SpriteStates.TryGetValue(target,out var sprite))return Error.Ok;
+            if(byte.TryParse(sprite.LastMarker,NumberStyles.None,CultureInfo.InvariantCulture,out byte signal))entity.QueryValue=signal;
+            if(entity.QueryValue!=1)sprite.LastMarker="";
+            return Error.Ok;
+        });
+        var banks=new System.Collections.Generic.Dictionary<int,CharacterAsset>();foreach(var gear in Definition.GearAssets)banks.Add(gear.Key,LoadCharacterBank(actor,gear.Value,""));
+        var footBanks=new CharacterAsset[11];for(int character=0;character<footBanks.Length;character++)footBanks[character]=LoadCharacterBank(actor,Definition.CharacterAssets[character],"");
+        gears.EnsureCapacity(11);
+        return new((XenoWorld world,in PresentationReceipt _) =>
+        {
+            GearSlotActors[slot]=actor;int selected=slot;
+            var entity=(ScriptEntityState)field.ActorPhysics[actor];
+            if(selected>=world.Roster.Active.Count || world.Roster.Active[selected].Gear.Id is <0 or 255){entity.Enabled=false;field.Actors[actor].Visible=false;return Error.Ok;}
+            var character=world.Roster.Active[selected];if(!banks.TryGetValue(character.Gear.Id,out var bank))return Error.DoesNotExist;
+            // Native OP16 exchanges the loaded Gear with this standby body
+            // when the pilot enters mounted. Keep the complementary drawing
+            // here so later FE20/boarding exchanges preserve both forms.
+            var result=field.SetCharacter(actor,character.Mounted?footBanks[character.Id]:bank);if(result!=Error.Ok)return result;
+            gears[character.Id]=actor;entity.Character=character;entity.Flags0=(entity.Flags0&~0x300u)|0x20400u;entity.Flags4|=0xc00u;
+            int packed=world.Variables.Read(0x2a+selected*6,false),layer=(packed>>14)&3;bool same=(packed&0x3fff)==(_loop.FieldId&0xfff);
+            if(!same || layer>=field.WalkmeshLayers.Length)layer=0;
+            var point=same?new Vector3(world.Variables.Read(0x2c+selected*6,true)/64f,0,world.Variables.Read(0x2e+selected*6,true)/64f):Vector3.Zero;
+            result=field.SetActorPosition(actor,point);field.ActorWalkmeshes[actor]=layer;
+            field.Actors[actor].Visible=same && !character.Mounted && character.Id!=7;return result;
         });
     }
+
 }

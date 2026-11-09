@@ -17,11 +17,22 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
         state.Invocations=new BattleEffectInvocation[definitions.EnumerateObject().Count(property=>(property.Value.TryGetProperty("requested",out _) || property.Value.TryGetProperty("completed",out _) || property.Value.TryGetProperty("running",out _)))];
         state.Generations=new BattleEffectGeneration[definitions.EnumerateObject().Where(property=>property.Name=="_owners").Sum(property=>property.Value.EnumerateObject().Count())];
         state.Pools=new BattleEffectPool[definitions.EnumerateObject().Where(property=>property.Name=="_pool").Sum(property=>property.Value.EnumerateObject().Count())];
-        state.Motions=new BattleEffectMotion[definitions.EnumerateObject().Count(property=>property.Name is not ("_pool" or "_voices") && !(property.Value.TryGetProperty("requested",out _) || property.Value.TryGetProperty("completed",out _) || property.Value.TryGetProperty("running",out _)) && !(property.Name=="_owners"))];
+        state.Motions=new BattleEffectMotion[definitions.EnumerateObject().Count(property=>property.Name is not ("_pool" or "_voices" or "_shared") && !(property.Value.TryGetProperty("requested",out _) || property.Value.TryGetProperty("completed",out _) || property.Value.TryGetProperty("running",out _)) && !(property.Name=="_owners"))];
         int invocation=0,motion=0,generation=0,pool=0;
         foreach (var definition in definitions.EnumerateObject())
         {
             string prefix="battle_effects/"+definition.Name+"/";
+            if(definition.Name=="_shared")
+            {
+                foreach(var property in definition.Value.EnumerateObject())if(property.Name!="bytes")throw new ArgumentException("Unknown shared drawing local bank.");
+                var values=definition.Value.GetProperty("bytes");state.SharedLocals=new byte[values.GetArrayLength()];int index=0;
+                foreach(var value in values.EnumerateArray())
+                {
+                    int slot=index++;state.SharedLocals[slot]=value.GetByte();
+                    Integer(prefix+"bytes/"+slot.ToString(CultureInfo.InvariantCulture),_=>state.SharedLocals[slot],(_,number)=>state.SharedLocals[slot]=checked((byte)number));
+                }
+                continue;
+            }
             if (definition.Name=="_voices")
             {
                 foreach (var field in definition.Value.EnumerateObject()) switch (field.Name)
@@ -65,15 +76,18 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
             {
                 switch (field.Name)
                 {
+                    case "target_slot":registers.TargetSlot=field.Value.GetInt32();Integer(prefix+"target_slot",_=>registers.TargetSlot,(_,value)=>{if(value is <0 or >10)throw new ArgumentOutOfRangeException(nameof(value));registers.TargetSlot=(int)value;});break;
                     case "parent_actor":registers.ParentActor=field.Value.GetString()!;Text(prefix+"parent_actor",_=>registers.ParentActor,(_,value)=>registers.ParentActor=value??"");break;
                     case "random":registers.Random=field.Value.GetInt64();Integer(prefix+"random",_=>registers.Random,(_,value)=>registers.Random=value);break;
                     case "scratch":registers.Scratch=field.Value.GetInt64();Integer(prefix+"scratch",_=>registers.Scratch,(_,value)=>registers.Scratch=value);break;
                     case "move_speed":registers.MoveSpeed=field.Value.GetInt64();Integer(prefix+"move_speed",_=>registers.MoveSpeed,(_,value)=>registers.MoveSpeed=value);break;
                     case "move_operand":registers.MoveOperand=field.Value.GetInt64();Integer(prefix+"move_operand",_=>registers.MoveOperand,(_,value)=>registers.MoveOperand=value);break;
                     case "attachment_extent":registers.AttachmentExtent=field.Value.GetInt64();Integer(prefix+"attachment_extent",_=>registers.AttachmentExtent,(_,value)=>registers.AttachmentExtent=value);break;
+                    case "attachment_height":registers.AttachmentHeight=field.Value.GetInt64();Integer(prefix+"attachment_height",_=>registers.AttachmentHeight,(_,value)=>registers.AttachmentHeight=value);break;
                     case "attachment_y":registers.AttachmentY=field.Value.GetDouble();Number(prefix+"attachment_y",_=>registers.AttachmentY,(_,value)=>registers.AttachmentY=value);break;
                     case "heading":registers.Heading=field.Value.GetDouble();Number(prefix+"heading",_=>registers.Heading,(_,value)=>registers.Heading=value);break;
                     case "pitch":registers.Pitch=field.Value.GetDouble();Number(prefix+"pitch",_=>registers.Pitch,(_,value)=>registers.Pitch=value);break;
+                    case "camera_ratio":registers.CameraRatio=field.Value.GetInt64();Integer(prefix+"camera_ratio",_=>registers.CameraRatio,(_,value)=>registers.CameraRatio=value);break;
                     case "radius":registers.Radius=field.Value.GetDouble();Number(prefix+"radius",_=>registers.Radius,(_,value)=>registers.Radius=value);break;
                     case "motion_speed":registers.MotionSpeed=field.Value.GetDouble();Number(prefix+"motion_speed",_=>registers.MotionSpeed,(_,value)=>registers.MotionSpeed=value);break;
                     case "position":
@@ -98,6 +112,22 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
                             int axis=index;Number(prefix+"rotation/"+"xyz"[axis],_=>registers.Rotation[axis],(_,value)=>{ var point=registers.Rotation;point[axis]=(float)value;registers.Rotation=point; });
                         }
                         Record(prefix+"rotation",_=>registers.Rotation,(_,value)=>registers.Rotation=value,static value=>new Vector3(value.GetProperty("x").GetSingle(),value.GetProperty("y").GetSingle(),value.GetProperty("z").GetSingle()),prefix+"rotation/x",prefix+"rotation/y",prefix+"rotation/z");break;
+                    case "color_bytes":
+                        var integers=registers.ColorBytes=new long[3];
+                        foreach (var entry in field.Value.EnumerateObject())
+                        {
+                            int index=int.Parse(entry.Name,CultureInfo.InvariantCulture);if ((uint)index>=integers.Length) throw new ArgumentException("Invalid effect local register.");
+                            integers[index]=entry.Value.GetInt64();Integer(prefix+field.Name+"/"+entry.Name,_=>integers[index],(_,value)=>integers[index]=value);
+                        }
+                        break;
+                    case "display_color":
+                        var colors=registers.DisplayColor=new double[3];
+                        foreach (var entry in field.Value.EnumerateObject())
+                        {
+                            int index=int.Parse(entry.Name,CultureInfo.InvariantCulture);if ((uint)index>=3) throw new ArgumentException("Invalid effect color component.");
+                            colors[index]=entry.Value.GetDouble();Number(prefix+"display_color/"+entry.Name,_=>colors[index],(_,value)=>colors[index]=value);
+                        }
+                        break;
                     default:
                         if (effect==null) throw new ArgumentException("Unknown effect motion register: "+field.Name);
                         switch (field.Name)
@@ -123,25 +153,12 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
                                     foreach(var operand in point.Value.EnumerateObject())switch(operand.Name)
                                     {
                                         case "velocity_x":operands.VelocityX=operand.Value.GetDouble();Number(prefix+"bound/"+point.Name+"/velocity_x",_=>operands.VelocityX,(_,value)=>operands.VelocityX=value);break;
+                                        case "speed_toward_destination":operands.SpeedTowardDestination=operand.Value.GetDouble();Number(prefix+"bound/"+point.Name+"/speed_toward_destination",_=>operands.SpeedTowardDestination,(_,value)=>operands.SpeedTowardDestination=value);break;
+                                        case "radians":operands.Radians=operand.Value.GetDouble();Number(prefix+"bound/"+point.Name+"/radians",_=>operands.Radians,(_,value)=>operands.Radians=value);break;
+                                        case "ticks":operands.Ticks=operand.Value.GetInt64();Integer(prefix+"bound/"+point.Name+"/ticks",_=>operands.Ticks,(_,value)=>operands.Ticks=value);break;
                                         case "actors":operands.Actors=operand.Value.GetInt64();Integer(prefix+"bound/"+point.Name+"/actors",_=>operands.Actors,(_,value)=>operands.Actors=value);break;
                                         default:throw new ArgumentException("Unknown captured drawing operand: "+operand.Name);
                                     }
-                                }
-                                break;
-                            case "color_bytes":
-                                var integers=effect.ColorBytes=new long[3];
-                                foreach (var entry in field.Value.EnumerateObject())
-                                {
-                                    int index=int.Parse(entry.Name,CultureInfo.InvariantCulture);if ((uint)index>=integers.Length) throw new ArgumentException("Invalid effect local register.");
-                                    integers[index]=entry.Value.GetInt64();Integer(prefix+field.Name+"/"+entry.Name,_=>integers[index],(_,value)=>integers[index]=value);
-                                }
-                                break;
-                            case "display_color":
-                                var colors=effect.DisplayColor=new double[3];
-                                foreach (var entry in field.Value.EnumerateObject())
-                                {
-                                    int index=int.Parse(entry.Name,CultureInfo.InvariantCulture);if ((uint)index>=3) throw new ArgumentException("Invalid effect color component.");
-                                    colors[index]=entry.Value.GetDouble();Number(prefix+"display_color/"+entry.Name,_=>colors[index],(_,value)=>colors[index]=value);
                                 }
                                 break;
                             default:throw new ArgumentException("Unknown effect invocation register: "+field.Name);

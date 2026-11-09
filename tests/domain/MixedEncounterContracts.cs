@@ -69,8 +69,25 @@ internal static class MixedEncounterContracts
         if(fei.Hp!=pilotHp || citan.Gear.Hp!=unusedGearHp || !ReferenceEquals(world.Roster.Get(0),fei) || !ReferenceEquals(world.Roster.Get(2),citan))throw new Exception("Mixed combat copied or damaged an inactive body.");
         using var definitions=JsonDocument.Parse("""{"catalog":[{},{},{}],"battle_clips":[{"actor":0,"character":0,"gear":0,"kind":"attack","animation":32,"damage":0,"target":3,"starter":0},{"actor":1,"character":2,"kind":"attack","animation":2,"damage":0,"starter":1},{"actor":0,"character":0,"kind":"attack","animation":2,"damage":0,"starter":2}]}""");
         var drawings=new BattleDrawings(definitions.RootElement,state);
-        if(drawings.Entries.Length!=2 || drawings.Find(BattleDrawingKind.Attack,0,32,0,3)!=0 || drawings.Find(BattleDrawingKind.Attack,1,2,0,4)!=1 || drawings.Find(BattleDrawingKind.Attack,0,2,0,3)>=0)throw new Exception("Mixed drawing selection used an encounter-wide form.");
+        if(drawings.Entries.Length!=3 || drawings.Find(BattleDrawingKind.Attack,0,32,0,3)!=0 || drawings.Find(BattleDrawingKind.Attack,1,2,0,4)!=1 || drawings.Find(BattleDrawingKind.Attack,0,2,0,3)>=0)throw new Exception("Mixed drawing selection used an encounter-wide form.");
+        fei.Mounted=false;
+        if(drawings.Find(BattleDrawingKind.Attack,0,32,0,3)>=0 || drawings.Find(BattleDrawingKind.Attack,0,2,0,3)!=2 || !ReferenceEquals(state[0].Character,fei))throw new Exception("A live form change did not select the same participant's on-foot drawings.");
+        fei.Mounted=true;
+        if(drawings.Find(BattleDrawingKind.Attack,0,32,0,3)!=0)throw new Exception("A restored Gear form lost its retained native drawing.");
+        // Exercise admission after changing the canonical body's form inside
+        // this same encounter. Source light inputs cost one AP on foot, the
+        // whole turn plus ten fuel in Weltall, and choose different drawings.
+        state.Phase=BattlePhase.Player;state.Cycle.Stage=TurnStage.Active;state.Cycle.Slot=0;state.Cycle.Requested=state.Cycle.Completed+1;state[4].Character.Gear.Hp=100;
+        foreach(bool mounted in new[]{false,true})
+        {
+            state.PlayerPlan.Clear();state.Queue.Completed=state.Queue.Requested;state.RemainingAp=4;state.Chain=0;state.FormationCommitted=false;
+            long hp=fei.Hp,gearHp=fei.Gear.Hp;var changed=state.SetMounted(0,mounted);
+            if(!changed.Succeeded || !ReferenceEquals(state[0].Character,fei) || fei.Hp!=hp || fei.Gear.Hp!=gearHp || state[0].Home!=(mounted?state.GearPositions[state[0].Row,0]:state.RowPositions[state[0].Row][state[0].Member]))throw new Exception("A body change detached resources or lost its formation: "+changed.Error);
+            long fuel=fei.Gear.Fuel;
+            if(!encounter.Attack(1,4) || state.PlayerPlan[^1].Animation!=(mounted?32:0) || state.RemainingAp!=4-(mounted?fei.ApPerTurn:1) || fei.Gear.Fuel!=fuel-(mounted?10:0))throw new Exception("A live form change retained the entry-time attack inputs or costs.");
+            if(state.SetMounted(0,!mounted).Succeeded || fei.Mounted!=mounted)throw new Exception("An unfinished action admitted a body change.");
+        }
         world.EndBattle();if(fei.InEncounter || citan.InEncounter)throw new Exception("Mixed retirement left a participant live.");
-        Console.WriteLine("XENO_MIXED_ENCOUNTER_PASS shared_input=1 shared_turns=1 shared_queue=1 shared_return=1 cross_form_targets=2 mounted_defend=1 rejected_costs_unchanged=1 canonical_records=2 drawing_selector=1");
+        Console.WriteLine("XENO_MIXED_ENCOUNTER_PASS shared_input=1 shared_turns=1 shared_queue=1 shared_return=1 cross_form_targets=2 mounted_defend=1 rejected_costs_unchanged=1 canonical_records=2 drawing_selector=1 live_form_inputs=2 live_form_drawings=2");
     }
 }

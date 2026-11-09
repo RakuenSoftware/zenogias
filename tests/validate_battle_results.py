@@ -148,11 +148,11 @@ def main():
         checks=[dict(path=['battle','results','ap_levels_applied'],value=True)]
         for character in range(11):checks.append(dict(path=['actors',str(character),'ap_per_turn'],value=cpu.mem_read(0x100000+0x16c0+character*0x20+0x17,1)[0]))
         cases.append(dict(name=f'retail_ap_growth_{index}',catalog_id='ap',world=state,action='battle.apply_result_ap_levels',actions=ap['actions'],expected=checks))
-    unlocks=BattleRulesCompiler.result_unlocks(growth)
+    unlocks=BattleRulesCompiler.result_unlocks(growth,character_library=(0,2,3))
     for index in range(96):
         cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x1de000,result)
         state=copy.deepcopy(program['initial_world']);state['battle']['results'].update(copy.deepcopy(unlocks['initial_world']['battle']['results']));own=state['battle']['results'];own.update(levels_applied=True,advanced_deathblows=bool(index%2))
-        character=(0,2)[index%2];slot=index%3;actor=copy.deepcopy(campaign['character_stats'][str(character)]);actor.update(character=character,filled=True,level=(1,4,10,20,40,60,99)[index%7],ether_level=99-index%50,status7c=0x8000 if index%11==0 else 0)
+        character=(0,2,3)[index%3];slot=index%3;actor=copy.deepcopy(campaign['character_stats'][str(character)]);actor.update(character=character,filled=True,level=(1,4,10,20,40,60,99)[index%7],ether_level=99-index%50,status7c=0x8000 if index%11==0 else 0)
         for word in range(4):actor[f'abilities_{word}']=(0,0x8000,0xf000,0xffe0)[(index//2+word)%4]
         for proficiency in range(7):actor[f'proficiency_{proficiency}']=(0,100,999,65000)[(index//4+proficiency)%4]
         state['battle_slots']={str(i):(actor if i==slot else dict(filled=False,status7c=0x8000)) for i in range(3)}
