@@ -68,10 +68,11 @@ internal static class EntryContracts
                     var actor=state[int.Parse(path[1].GetString()!)].Character;string raw=path[2].GetString()!;
                     if(raw.StartsWith("accessory_",StringComparison.Ordinal))actual=actor.Accessories[int.Parse(raw[10..])];
                     else if(raw.StartsWith("proficiency_",StringComparison.Ordinal))actual=actor.Proficiency[int.Parse(raw[12..])];
+                    else if(raw=="gear_command_flags")actual=actor.GearCommandFlags;
                     else if(raw.StartsWith("gear_",StringComparison.Ordinal))
                     {
                         string member=string.Concat(raw[5..].Split('_').Select(static word=>char.ToUpperInvariant(word[0])+word[1..]));
-                        actual=Convert.ToInt64(typeof(GearState).GetField(member)?.GetValue(actor.Gear)??throw new Exception("Unbound Gear entry assertion: "+raw));
+                        actual=Convert.ToInt64(typeof(GearState).GetField(member)?.GetValue(actor.Gear)??typeof(GearState).GetProperty(member)?.GetValue(actor.Gear)??throw new Exception("Unbound Gear entry assertion: "+raw));
                     }
                     else
                     {

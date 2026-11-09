@@ -13,6 +13,34 @@ internal static class RewardContracts
     {
         using var fixture = JsonDocument.Parse(File.ReadAllText(file)); int cases = 0, assertions = 0;
         var executor = new CommandExecutor<XenoWorld, CombatCommand>(new XenogearsCombatRules());
+        if(fixture.RootElement.TryGetProperty("gear_returns",out var returns))
+        {
+            long allocated=0;
+            foreach(var test in returns.EnumerateArray())
+            {
+                var world=new XenoWorld();var pilot=new CharacterState(0){Hp=123,MaxHp=127,Ep=20,MaxEp=22,Mounted=test.GetProperty("mounted").GetBoolean()};
+                world.Roster.AddInactive(pilot);world.Roster.SetActive(new[]{0});var gear=pilot.Gear;
+                gear.Id=test.GetProperty("gear").GetInt32();gear.MaxHp=test.GetProperty("max_hp").GetInt64();gear.MaxFuel=test.GetProperty("max_fuel").GetInt64();
+                var conditions=test.GetProperty("conditions");
+                gear.Status7c=conditions[0].GetInt32();gear.Status7e=conditions[1].GetInt32();gear.Status80=conditions[2].GetInt32();gear.Status82=conditions[3].GetInt32();gear.Status84=conditions[4].GetInt32();gear.Status86=conditions[5].GetInt32();
+                var battle=world.BeginBattle();battle.Phase=test.GetProperty("victory").GetBoolean()?BattlePhase.Victory:BattlePhase.Escaped;
+                gear.Hp=test.GetProperty("hp").GetInt64();gear.Fuel=test.GetProperty("fuel").GetInt64();conditions=test.GetProperty("live_conditions");
+                gear.Status7c=conditions[0].GetInt32();gear.Status7e=conditions[1].GetInt32();gear.Status80=conditions[2].GetInt32();gear.Status82=conditions[3].GetInt32();gear.Status84=conditions[4].GetInt32();gear.Status86=conditions[5].GetInt32();
+                long before=GC.GetAllocatedBytesForCurrentThread();
+                var result=executor.ExecuteImmediate(world,new CombatCommand(CombatOperation.FinalizeResults));
+                var repeated=executor.ExecuteImmediate(world,new CombatCommand(CombatOperation.FinalizeResults));
+                allocated+=GC.GetAllocatedBytesForCurrentThread()-before;
+                if(!result.Succeeded || !repeated.Succeeded)throw new Exception("Gear finalization failed.");
+                if(gear.Hp!=test.GetProperty("expected_hp").GetInt64() || gear.Fuel!=test.GetProperty("expected_fuel").GetInt64())throw new Exception($"Gear return differs: case={cases}, hp={gear.Hp}, fuel={gear.Fuel}.");
+                conditions=test.GetProperty("expected_conditions");
+                if(gear.Status7c!=conditions[0].GetInt32() || gear.Status7e!=conditions[1].GetInt32() || gear.Status80!=conditions[2].GetInt32() || gear.Status82!=conditions[3].GetInt32() || gear.Status84!=conditions[4].GetInt32() || gear.Status86!=conditions[5].GetInt32())throw new Exception("Gear battle conditions leaked into field state.");
+                if(!ReferenceEquals(pilot,world.Roster.Active[0]) || !ReferenceEquals(gear,battle[0].Character.Gear))throw new Exception("Gear finalization replaced the canonical record.");
+                world.EndBattle();cases++;assertions+=10;
+            }
+            if(allocated!=0)throw new Exception("Gear finalization allocated "+allocated+" bytes.");
+            Console.WriteLine($"XENO_GEAR_RETURN_PASS cases={cases} assertions={assertions} runtime_bytes={allocated} canonical_roster=1 idempotent=1");return;
+        }
+
         var options = new JsonSerializerOptions { IncludeFields = true, PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
         Span<int> active = stackalloc int[3];
         foreach (var test in fixture.RootElement.GetProperty("cases").EnumerateArray())

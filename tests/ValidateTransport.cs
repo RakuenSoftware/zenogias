@@ -8,14 +8,14 @@ namespace Xeno.Tests;
 /// <summary>Exercise the original transport scenes, conversations and chronological handoffs.</summary>
 public partial class ValidateTransport:Node
 {
-    private enum Stage { Flyover,Dream,Cain,Observer,Attack,Surface,Desert,SecondAttack,Cell,Deck,Hold,Escape,Launch,Duel,CaveFall,CaveLanding,CaveEntrance,CavePassage,CaveChamber,CaveShelter }
+    private enum Stage { Flyover,Dream,Cain,Observer,Attack,Surface,Desert,SecondAttack,Cell,Deck,Hold,Escape,Launch,Duel,CaveFall,CaveLanding,CaveEntrance,CavePassage,CaveChamber,CaveShelter,CaveReturn,CaveSensor,CaveRetrace,CaveHallSensor }
     public override async void _Ready()
     {
         await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);GetTree().CurrentScene=null;
         var loop=GetNode<TitleLoop>("/root/TitleLoop");loop.SetPhysicsProcess(false);loop.Paused=true;
         try
         {
-            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");string? worldPath=null,capture=null,output=null;Stage stage=Stage.Flyover;bool skipMovies=false,trace=false,poseCheck=false;
+            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");string? worldPath=null,capture=null,output=null;Stage stage=Stage.Flyover;bool skipMovies=false,trace=false,poseCheck=false,sensorRetreat=false;
             foreach(string argument in OS.GetCmdlineUserArgs())
             {
                 if(argument=="--dream")stage=Stage.Dream;
@@ -37,6 +37,11 @@ public partial class ValidateTransport:Node
                 else if(argument=="--cave-passage")stage=Stage.CavePassage;
                 else if(argument=="--cave-chamber")stage=Stage.CaveChamber;
                 else if(argument=="--cave-shelter")stage=Stage.CaveShelter;
+                else if(argument=="--cave-return")stage=Stage.CaveReturn;
+                else if(argument=="--cave-hall-sensor")stage=Stage.CaveHallSensor;
+                else if(argument=="--cave-retrace")stage=Stage.CaveRetrace;
+                else if(argument=="--cave-sensor")stage=Stage.CaveSensor;
+                else if(argument=="--sensor-retreat"){stage=Stage.CaveSensor;sensorRetreat=true;}
                 else if(argument=="--skip-movies")skipMovies=true;
                 else if(argument=="--trace")trace=true;
                 else if(argument=="--cave-pose-check")poseCheck=true;
@@ -53,9 +58,9 @@ public partial class ValidateTransport:Node
             if(worldPath==null)throw new ArgumentException("Supply the earned Grahf/Wyrm exit campaign.");
             using(var source=JsonDocument.Parse(System.IO.File.ReadAllText(worldPath)))loop.Campaign=XenoWorld.ReadSave(source.RootElement);
             var world=loop.Campaign;var fei=world.Roster.Get(0);var citan=world.Roster.Get(2);
-            if(stage is Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter)
+            if(stage is Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor)
             {
-                if(world.Variables.Read(0,false)!=48 || world.Roster.Active.Count!=2 || world.Roster.Active[0]!=fei || world.Roster.Active[1]!=world.Roster.Get(3))throw new InvalidOperationException("The cave passage requires the earned Fei/Bart exploration party.");
+                if(world.Variables.Read(0,false)!=(stage is Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor?51:48) || world.Roster.Active.Count!=2 || world.Roster.Active[0]!=fei || world.Roster.Active[1]!=world.Roster.Get(3))throw new InvalidOperationException("The cave passage requires the earned Fei/Bart exploration party.");
             }
             else if(stage==Stage.CaveEntrance)
             {
@@ -70,11 +75,11 @@ public partial class ValidateTransport:Node
                 if(world.Variables.Read(0,false)!=45 || world.Roster.Active.Count!=1 || world.Roster.Active[0]!=fei || !fei.Mounted)throw new InvalidOperationException("The cave opening requires the earned transport Gear victory.");
             }
             else if(world.Variables.Read(0,false)!=(stage is Stage.Attack or Stage.Surface or Stage.Desert or Stage.SecondAttack or Stage.Cell or Stage.Deck or Stage.Hold or Stage.Escape or Stage.Launch or Stage.Duel?43:42) || world.Roster.Active.Count!=2 || world.Roster.Active[0]!=(stage is Stage.SecondAttack or Stage.Cell?world.Roster.Get(3):fei) || world.Roster.Active[1]!=citan)throw new InvalidOperationException("The transport requires the original Wyrm victory handoff.");
-            int initial=stage switch {Stage.Dream or Stage.Observer=>56,Stage.Cain=>515,Stage.Attack or Stage.SecondAttack=>287,Stage.Surface=>280,Stage.Desert=>278,Stage.Cell=>60,Stage.Deck=>58,Stage.Hold=>57,Stage.Escape=>59,Stage.Launch=>61,Stage.Duel=>62,Stage.CaveFall=>72,Stage.CaveLanding=>281,Stage.CaveEntrance=>64,Stage.CavePassage=>67,Stage.CaveChamber=>65,Stage.CaveShelter=>66,_=>63};
-            int destination=stage switch {Stage.Dream=>515,Stage.Cain=>56,Stage.Observer=>287,Stage.Attack=>280,Stage.Surface=>278,Stage.Desert=>287,Stage.SecondAttack=>60,Stage.Cell=>58,Stage.Deck=>57,Stage.Hold=>59,Stage.Escape=>61,Stage.Launch=>62,Stage.Duel=>72,Stage.CaveFall=>281,Stage.CaveLanding=>64,Stage.CaveEntrance=>67,Stage.CavePassage=>65,Stage.CaveChamber=>66,Stage.CaveShelter=>71,_=>56};
-            var path=new System.Collections.Generic.Queue<Vector3>();
-            loop.ChangeField(initial|(stage is Stage.CaveEntrance or Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter?0x4000:0),stage==Stage.Hold?1:0);bool observer=false,preparedOverlay=false,completed=false,captured=false;int ticks=0,chamberStage=0,chamberChoices=0,chamberQuiet=0,combatInputs=0,commandedParty=0,playerCameraTicks=0,victories=0,navigationLayer=-1,stationary=0;Vector3 lastPosition=Vector3.Inf,companionOrigin=Vector3.Inf;bool poseSeen=false,followed=false,fighting=false,duelWon=false,areaDirections=false,currentSituation=false;ulong speakers=0;
-            for(int tick=0;tick<18000;tick++)
+            int initial=stage switch {Stage.Dream or Stage.Observer=>56,Stage.Cain=>515,Stage.Attack or Stage.SecondAttack=>287,Stage.Surface=>280,Stage.Desert=>278,Stage.Cell=>60,Stage.Deck=>58,Stage.Hold=>57,Stage.Escape=>59,Stage.Launch=>61,Stage.Duel=>62,Stage.CaveFall=>72,Stage.CaveLanding=>281,Stage.CaveEntrance or Stage.CaveHallSensor=>64,Stage.CavePassage or Stage.CaveRetrace=>67,Stage.CaveChamber or Stage.CaveSensor=>65,Stage.CaveShelter or Stage.CaveReturn=>66,_=>63};
+            int destination=stage switch {Stage.Dream=>515,Stage.Cain=>56,Stage.Observer=>287,Stage.Attack=>280,Stage.Surface=>278,Stage.Desert=>287,Stage.SecondAttack=>60,Stage.Cell=>58,Stage.Deck=>57,Stage.Hold=>59,Stage.Escape=>61,Stage.Launch=>62,Stage.Duel=>72,Stage.CaveFall=>281,Stage.CaveLanding=>64,Stage.CaveEntrance or Stage.CaveHallSensor=>67,Stage.CavePassage=>65,Stage.CaveRetrace=>64,Stage.CaveChamber=>66,Stage.CaveSensor=>sensorRetreat?67:66,Stage.CaveShelter=>71,Stage.CaveReturn=>65,_=>56};
+            var path=new System.Collections.Generic.Queue<Vector3>();Xeno.Combat.BattleState? activeBattle=null;
+            loop.ChangeField(initial|(stage is Stage.CaveEntrance or Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor?0x4000:0),stage==Stage.Hold?1:stage==Stage.CaveReturn?3:stage==Stage.CaveSensor?2:stage is Stage.CaveRetrace or Stage.CaveHallSensor?1:0);bool observer=false,preparedOverlay=false,completed=false,captured=false,boulderCaptured=false;int ticks=0,chamberStage=0,chamberChoices=0,chamberQuiet=0,boulderQuiet=0,combatInputs=0,commandedParty=0,playerCameraTicks=0,victories=0,escapes=0,navigationLayer=-1,stationary=0;Vector3 lastPosition=Vector3.Inf,companionOrigin=Vector3.Inf;float sensorJumpHeight=0;bool sensorJumpSeen=false;bool sensorClimbed=false,sensorLaunching=false,sensorDropping=false,poseSeen=false,followed=false,fighting=false,retreating=false,battleWon=false,battleEscaped=false,duelWon=false,areaDirections=false,currentSituation=false;ulong speakers=0;
+            for(int tick=0;tick<36000;tick++)
             {
                 if(skipMovies && loop.FieldMovie is {Active:not null} movie)loop.FieldMovieFinished(movie.Receipt);
                 if(loop.FieldId==destination)
@@ -88,12 +93,16 @@ public partial class ValidateTransport:Node
                         if(!duelWon || combatInputs==0 || world.Variables.Read(0,false)!=45)throw new InvalidOperationException("The Gear encounter did not earn its original victory and cave handoff.");
                         if(fighting)victories++;
                     }
+                    if(stage==Stage.CaveEntrance && ((world.Variables.Read(192,false)&2)==0 || !currentSituation || capture!=null && !boulderCaptured))throw new InvalidOperationException("The original cooperative boulder scene must finish before leaving the Great Hall.");
                     if(stage==Stage.CaveFall && (world.Variables.Read(0,false)!=48 || world.Roster.Active.Count!=2 || world.Roster.Active[0]!=fei || world.Roster.Active[1]!=world.Roster.Get(3)))throw new InvalidOperationException("The cave opening lost the original Fei/Bart handoff.");
                     if(stage==Stage.CaveLanding && (!loop.FieldGearGraphics || world.Roster.Active.Count!=1 || world.Roster.Active[0]!=fei))throw new InvalidOperationException("The cave entrance lost the native Gear drawing mode.");
                     if(stage is Stage.CaveEntrance or Stage.CavePassage && (world.Roster.Active.Count!=2 || world.Roster.Active[0]!=fei || world.Roster.Active[1]!=world.Roster.Get(3) || !fei.Mounted || !world.Roster.Get(3).Mounted || (commandedParty&3)!=3 || victories==0))throw new InvalidOperationException("Cave exploration must retain both canonical pilots and accept commands for each Gear.");
                     if(stage==Stage.CaveChamber && (chamberStage!=2 || (chamberChoices&12)!=12 || !areaDirections || !currentSituation || (world.Variables.Read(192,false)&0x1000)==0))throw new InvalidOperationException("The cave terminal's two source choices and Bart's observation must complete before leaving.");
                     if(stage==Stage.CaveShelter && ((world.Variables.Read(192,false)&0x4000)==0 || (speakers&1)==0 || world.Roster.Active.Count!=2 || world.Roster.Active[0]!=fei || world.Roster.Active[1]!=world.Roster.Get(3) || fei.Mounted || world.Roster.Get(3).Mounted))throw new InvalidOperationException("The shelter approach skipped Bart's discovery or failed to dismount both canonical pilots.");
-                    if(stage is Stage.CaveChamber or Stage.CaveShelter && !followed)throw new InvalidOperationException("Bart did not follow the actual movement route before the next cave handoff.");
+                    if(stage==Stage.CaveHallSensor && (!areaDirections || (world.Variables.Read(192,false)&0x18)!=0x18))throw new InvalidOperationException("Both original cave sensors must be disengaged before the Great Hall return.");
+                    if(stage==Stage.CaveSensor && (!areaDirections || (world.Variables.Read(192,false)&0x10)==0))throw new InvalidOperationException("The Waterfall Grotto sensor did not acknowledge disengagement before its original return.");
+                    if(stage==Stage.CaveReturn && (!fei.Mounted || !world.Roster.Get(3).Mounted || fei.Gear.EngineId!=5))throw new InvalidOperationException("The shelter return did not restore the original mounted party and its purchased engine.");
+                    if(stage is Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor && !followed)throw new InvalidOperationException("Bart did not follow the actual movement route before the next cave handoff.");
                     if(poseCheck && !poseSeen)throw new InvalidOperationException("The cave regression did not play an original Gear pose request.");
                     completed=true;break;
                 }
@@ -102,10 +111,23 @@ public partial class ValidateTransport:Node
                 if(loop.Paused || !IsInstanceValid(loop.FieldView) || !loop.PresentationPrepared || GetNode<SceneManager>("/root/SceneManager").IsTransitioning){await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);tick--;continue;}
                 GetNode<SceneManager>("/root/SceneManager").RestorePresentationPoses();
                 var view=loop.FieldView!;var field=view.Field;field.SetPhysicsProcess(false);bool terminalRead=false;
-                if(stage is Stage.CaveChamber or Stage.CaveShelter && loop.NativeBattle==null && view.PartyActors.TryGetValue(3,out var companion))
+                if(stage is Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor && loop.NativeBattle==null && view.PartyActors.TryGetValue(3,out var companion))
                 {
                     var position=field.Actors[companion].Position;if(companionOrigin==Vector3.Inf)companionOrigin=position;
                     followed|=position.DistanceTo(companionOrigin)>4 && position.DistanceTo(field.Actors[field.PlayerId].Position)<2.5f && field.ActorPhysics[companion].FollowPlayer;
+                }
+                if(stage==Stage.CaveEntrance)
+                {
+                    foreach(var dialogue in field.Dialogues.Values)currentSituation|=dialogue.Label.Text.Contains("try pushing it");
+                    if(chamberStage==0 && (world.Variables.Read(192,false)&2)!=0 && field.ControlEnabled && field.Dialogues.Count==0)boulderQuiet++;else boulderQuiet=0;
+                    if(boulderQuiet==30){chamberStage=1;path.Clear();GD.Print("CAVE_BOULDER_COOPERATION_COMPLETE original_bit=1");}
+                }
+                if(stage is Stage.CaveSensor or Stage.CaveHallSensor)
+                {
+                    if(field.Dialogues.TryGetValue(stage==Stage.CaveHallSensor?"9":"6",out var sensor))areaDirections|=sensor.Label.Text.Contains("Disengaged!");
+                    terminalRead=chamberStage==0 && (world.Variables.Read(192,false)&(stage==Stage.CaveHallSensor?8:16))!=0;
+                    chamberQuiet=terminalRead && field.Dialogues.Count==0?chamberQuiet+1:0;
+                    if(chamberStage==0 && chamberQuiet==30){chamberStage=1;path.Clear();stationary=0;lastPosition=Vector3.Inf;GD.Print($"CAVE_SENSOR_DISENGAGED original_bit={(stage==Stage.CaveHallSensor?3:4)}");}
                 }
                 if(stage==Stage.CaveChamber)
                 {
@@ -126,12 +148,16 @@ public partial class ValidateTransport:Node
                 field.AdvanceDialogue();
                 foreach(string speaker in field.Dialogues.Keys)if(int.TryParse(speaker,out int actor) && (uint)actor<64)speakers|=1UL<<actor;
                 foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right","field_jump"})Input.ActionRelease(action);
-                if(stage is Stage.Deck or Stage.Hold or Stage.Duel or Stage.CaveEntrance or Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter && loop.NativeBattle is { } battle)
+                if(stage is Stage.Deck or Stage.Hold or Stage.Duel or Stage.CaveEntrance or Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor && loop.NativeBattle is { } battle)
                 {
-                    if(battle.Field!=initial || (stage==Stage.Duel?battle.Formation!=2:stage is Stage.CaveEntrance or Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter?battle.Formation is <1 or >5:battle.Formation<0 || battle.Formation>(stage==Stage.Hold?3:2)))throw new InvalidOperationException("The transport entered another battle family.");fighting=true;
+                    if(battle.Field!=initial || (stage==Stage.Duel?battle.Formation!=2:stage is Stage.CaveEntrance or Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor?battle.Formation is <1 or >5:battle.Formation<0 || battle.Formation>(stage==Stage.Hold?3:2)))throw new InvalidOperationException("The transport entered another battle family.");
+                    if(!fighting){retreating=initial is >=64 and <=67 && fei.Gear.Hp<fei.Gear.MaxHp/3;battleWon=battleEscaped=false;}fighting=true;
                     if(view.Encounter is { } encounter)
                     {
-                        if(stage==Stage.Duel && encounter.State.Phase==Xeno.Combat.BattlePhase.Victory)duelWon=true;
+                        activeBattle=encounter.State;
+                        battleWon|=encounter.State.Phase==Xeno.Combat.BattlePhase.Victory;
+                        battleEscaped|=encounter.State.Phase==Xeno.Combat.BattlePhase.Escaped;
+                        if(stage==Stage.Duel && battleWon)duelWon=true;
                         if(stage==Stage.Duel && capture!=null && !captured && combatInputs>=4 && encounter.PlayerCanAct && playerCameraTicks>=25)
                         {
                             if(field.CameraFit?.SelectionMask!=9)throw new InvalidOperationException("The command camera did not select both Gears.");
@@ -165,39 +191,65 @@ public partial class ValidateTransport:Node
                         if(!holdForPose && (tick&1)==0 && encounter.PlayerCanAct && (stage is not (Stage.Duel or Stage.CaveEntrance) || playerCameraTicks>=30))
                         {
                             var state=encounter.State;var selection=state.Selection;var actor=state[state.Cycle.Slot];
-                            if(selection.Stage==Xeno.Combat.BattleSelectionStage.Targeting)buttons=0x20;
+                            if(retreating)buttons=state.Controls.Menu==9?0x20:0x8000;
+                            else if(selection.Stage==Xeno.Combat.BattleSelectionStage.Targeting)buttons=0x20;
                             else if(selection.Stage==Xeno.Combat.BattleSelectionStage.List)
                             {
+                                if(selection.Kind==Xeno.Combat.BattleSelectionKind.Techniques)buttons=0x20;
+                                else
+                                {
                                 int target=Array.IndexOf(state.Items.Order,1),selected=selection.Scroll*2+selection.Cursor;
                                 buttons=target<0?0x40:selected==target?0x20:selected<target?0x2000:0x8000;
+                                }
                             }
+                            else if(battle.Formation==5 && actor.Mounted && actor.Character.Id==0 && encounter.TechniqueAvailable(0) && state.Controls.Menu!=5)buttons=state.Controls.Menu==4?0x20:0x1000;
+                            else if(battle.Formation==5 && actor.Mounted && actor.Character.Id==3 && state.Controls.Menu!=5)buttons=state.Controls.Menu==3?0x20:0x8000;
                             else if(!actor.Mounted && state.Controls.ItemsEnabled && actor.Hp<=actor.MaxHp/3 && world.Inventory.Quantity(1)>0 && state.Controls.Menu!=5)buttons=state.Controls.Menu==2?0x20:0x4000;
                             else buttons=state.Controls.Menu==5 && !actor.Mounted?(state.RemainingAp>=3?0x20:state.RemainingAp>=2?0x10:0x80):0x20;
                             combatInputs++;commandedParty|=1<<actor.Slot;
                         }
                         else if(tick%10==0 && encounter.State.Phase==Xeno.Combat.BattlePhase.Victory)buttons=0x20;
                         view.SetSourceInput(buttons);
-                        if(ticks%600==0)GD.Print($"TRANSPORT_DECK_BATTLE formation={battle.Formation} phase={encounter.State.Phase} leader_hp={encounter.State[0].Hp} ally_hp={encounter.State[1].Hp} inputs={combatInputs}");
+                        if(ticks%600==0)GD.Print($"TRANSPORT_DECK_BATTLE formation={battle.Formation} phase={encounter.State.Phase} leader_hp={encounter.State[0].Hp} ally_hp={encounter.State[1].Hp} enemy_hp={encounter.State[3].Hp} fuel={fei.Gear.Fuel} ep={fei.Ep} inputs={combatInputs}");
                     }
                     loop._PhysicsProcess(1d/loop.SceneTickHz);ticks++;if((tick&7)==0)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);continue;
                 }
-                if(fighting){fighting=false;victories++;path.Clear();stationary=0;lastPosition=Vector3.Inf;GD.Print($"TRANSPORT_DECK_VICTORY count={victories}");}
-                if((stage==Stage.Cell && loop.FieldId==60 || stage==Stage.Deck && loop.FieldId==58 || stage==Stage.Hold && loop.FieldId==57 || stage==Stage.Escape && loop.FieldId==59 || stage==Stage.CaveEntrance && loop.FieldId==64 || stage==Stage.CavePassage && loop.FieldId==67 || stage==Stage.CaveChamber && loop.FieldId==65 || stage==Stage.CaveShelter && loop.FieldId==66) && (stage==Stage.Escape?view.ScriptState!.Variables.Read(1042,false)==1:ticks>900) && field.ControlEnabled && field.Dialogues.Count==0)
+                if(fighting)
                 {
-                    var player=field.Actors[field.PlayerId];var surface=field.WalkLayer!;
+                    fighting=false;battleWon|=activeBattle?.Phase==Xeno.Combat.BattlePhase.Victory;battleEscaped|=activeBattle?.Phase==Xeno.Combat.BattlePhase.Escaped;
+                    if(battleWon)victories++;else if(battleEscaped)escapes++;else throw new InvalidOperationException("A natural battle retired without an earned victory or escape.");
+                    path.Clear();stationary=0;lastPosition=Vector3.Inf;GD.Print($"TRANSPORT_DECK_OUTCOME victories={victories} escapes={escapes}");
+                }
+                if((stage==Stage.Cell && loop.FieldId==60 || stage==Stage.Deck && loop.FieldId==58 || stage==Stage.Hold && loop.FieldId==57 || stage==Stage.Escape && loop.FieldId==59 || stage is Stage.CaveEntrance or Stage.CaveHallSensor && loop.FieldId==64 || stage is Stage.CavePassage or Stage.CaveRetrace && loop.FieldId==67 || stage is Stage.CaveChamber or Stage.CaveSensor && loop.FieldId==65 || stage is Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor && loop.FieldId==66) && (stage==Stage.Escape?view.ScriptState!.Variables.Read(1042,false)==1:ticks>900) && field.ControlEnabled && field.Dialogues.Count==0)
+                {
+                    var player=field.Actors[field.PlayerId];
+                    if(stage==Stage.CaveSensor && sensorLaunching){sensorJumpHeight=Math.Max(sensorJumpHeight,player.Position.Y);sensorJumpSeen|=field.PlayerJump.Active;if((tick&31)==0 && !field.PlayerJump.Active)Input.ActionPress("field_jump");}
+                    if(stage==Stage.CaveSensor && sensorLaunching && field.ActorWalkmeshes.GetValueOrDefault(field.PlayerId)==1 && player.Position.Z>8)
+                    {sensorClimbed=true;sensorLaunching=false;path.Clear();GD.Print("CAVE_SENSOR_LEDGE_REACHED original_jump_input=1");}
+                    var surface=stage==Stage.CaveHallSensor || stage==Stage.CaveSensor && !sensorClimbed?field.WalkmeshLayers[0]:field.WalkLayer!;
                     int layer=field.ActorWalkmeshes.GetValueOrDefault(field.PlayerId);if(layer!=navigationLayer){navigationLayer=layer;path.Clear();}
                     bool ramp=stage==Stage.Deck && layer!=1;
+                    if(stage==Stage.CaveSensor && (sensorLaunching || sensorDropping && layer==1))
+                    {path.Clear();path.Enqueue(new Vector3(-10.7f,sensorDropping?.921875f:3.2f,sensorDropping?7:8.45f));}
+
                     if(path.Count==0)
                     {
-                        var target=stage==Stage.CaveShelter?new Vector3(4.7f,0,-15.3f):stage==Stage.CaveChamber?(chamberStage<2?field.Actors["8"].Position+new Vector3(.8f,0,0):new Vector3(3.52f,.890625f,-23.84f)):stage==Stage.CavePassage?new Vector3(-48.12f,.03125f,-59.98f):stage==Stage.CaveEntrance?new Vector3(-23.5f,-4.484375f,-31.8f):stage==Stage.Cell?new Vector3(-20.88f,-5.015625f,-1.05f):stage==Stage.Hold?new Vector3(-7.85f,1.875f,-12.6f):stage==Stage.Escape?new Vector3(0,0,-25):ramp?new Vector3(12.38f,2.391f,-5.854f):new Vector3(12.5f,6.7f,10.55f);var end=field.SurfacePosition(target,-1,surface,new(Class:field.MovementClasses.Player,AllowUphill:true));int from=field.PlayerTriangle;
+                        var target=stage==Stage.CaveHallSensor?(chamberStage==0?field.Actors["9"].Position+new Vector3(-.9f,0,0):new Vector3(-23.5f,-4.484375f,-31.8f)):stage==Stage.CaveSensor?(!sensorClimbed?new Vector3(-10.8f,.921875f,7f):chamberStage==0?field.Actors["6"].Position+new Vector3(.8f,0,0):layer==1?new Vector3(-10.8f,3.2f,8.45f):sensorRetreat?new Vector3(20.5f,0,21f):new Vector3(3.52f,.890625f,-23.84f)):stage==Stage.CaveRetrace?new Vector3(49f,0,32f):stage==Stage.CaveReturn?new Vector3(25.4f,0,11.5f):stage==Stage.CaveShelter?new Vector3(4.7f,0,-15.3f):stage==Stage.CaveChamber?(chamberStage<2?field.Actors["8"].Position+new Vector3(.8f,0,0):new Vector3(3.52f,.890625f,-23.84f)):stage==Stage.CavePassage?new Vector3(-48.12f,.03125f,-59.98f):stage==Stage.CaveEntrance?(chamberStage==0?field.Actors["7"].Position+new Vector3(0,0,2.9f):new Vector3(-23.5f,-4.484375f,-31.8f)):stage==Stage.Cell?new Vector3(-20.88f,-5.015625f,-1.05f):stage==Stage.Hold?new Vector3(-7.85f,1.875f,-12.6f):stage==Stage.Escape?new Vector3(0,0,-25):ramp?new Vector3(12.38f,2.391f,-5.854f):new Vector3(12.5f,6.7f,10.55f);var end=field.SurfacePosition(target,-1,surface,new(Class:field.MovementClasses.Player,AllowUphill:true));int from=(stage==Stage.CaveHallSensor || stage==Stage.CaveSensor && !sensorClimbed) && layer!=0?field.SurfacePosition(player.Position,-1,surface,new(Class:field.MovementClasses.Player,AllowUphill:true)).Triangle:field.PlayerTriangle;
                         if(!end.Ok || from<0)throw new InvalidOperationException($"No transport hatch surface: player={player.Position} target={target}.");
                         var previous=new int[surface.Triangles.Length];Array.Fill(previous,-1);previous[from]=from;var search=new System.Collections.Generic.Queue<int>();search.Enqueue(from);
                         while(search.Count>0 && previous[end.Triangle]<0)
                         {
                             int current=search.Dequeue();foreach(int next in surface.Triangles[current].Neighbours)
                             {
-                                if(next<0 || previous[next]>=0 || !surface.Triangles[next].Walkable || (surface.Triangles[next].BlockedClasses&field.MovementClasses.Player)!=0 || stage==Stage.Escape && surface.Triangles[next].MaterialIndex is 152 or 153 or 154)continue;
-                                var triangle=surface.Triangles[next];var center=(surface.Vertices[triangle.Vertices[0]]+surface.Vertices[triangle.Vertices[1]]+surface.Vertices[triangle.Vertices[2]])/3;bool occupied=false;
+                                if(next<0 || previous[next]>=0 || !surface.Triangles[next].Walkable || stage==Stage.CaveSensor && (!sensorClimbed || chamberStage==1 && layer==0) && surface.Triangles[next].JumpUpHill || (surface.Triangles[next].BlockedClasses&field.MovementClasses.Player)!=0 || stage==Stage.Escape && surface.Triangles[next].MaterialIndex is 152 or 153 or 154)continue;
+                                var triangle=surface.Triangles[next];
+                                if(stage==Stage.CaveHallSensor && triangle.JumpUpHill)
+                                {
+                                    float low=float.PositiveInfinity,high=float.NegativeInfinity;
+                                    foreach(int vertex in triangle.Vertices){low=Math.Min(low,surface.Vertices[vertex].Y);high=Math.Max(high,surface.Vertices[vertex].Y);}
+                                    if(high-low>2.6f)continue;
+                                }
+                                var center=(surface.Vertices[triangle.Vertices[0]]+surface.Vertices[triangle.Vertices[1]]+surface.Vertices[triangle.Vertices[2]])/3;bool occupied=false;
                                 foreach(var obstacle in field.ActorBounds)
                                 {
                                     if(obstacle.Key==field.PlayerId || !(field.ActorPhysics.GetValueOrDefault(obstacle.Key)?.Collision??false))continue;
@@ -225,29 +277,39 @@ public partial class ValidateTransport:Node
                         }
                         path.Enqueue(end.Position);GD.Print($"TRANSPORT_HATCH_WALK player={field.PlayerId} from={player.Position} triangles={route.Count}");
                     }
-                    while(path.Count>1 && new Vector2(path.Peek().X-player.Position.X,path.Peek().Z-player.Position.Z).Length()<.12f)path.Dequeue();
+                    while(path.Count>1 && new Vector2(path.Peek().X-player.Position.X,path.Peek().Z-player.Position.Z).Length()<(stage==Stage.CaveSensor && sensorClimbed?.1f:stage is Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor?.35f:.12f))path.Dequeue();
+                    if(stage==Stage.CaveSensor && !sensorClimbed && !sensorLaunching && path.Count==1 && new Vector2(path.Peek().X-player.Position.X,path.Peek().Z-player.Position.Z).Length()<.35f)
+                    {sensorLaunching=true;path.Clear();path.Enqueue(new(-10.7f,3.2f,8.45f));Input.ActionPress("field_jump");GD.Print("CAVE_SENSOR_JUMP_TAKEOFF "+player.Position);}
+                    if(stage==Stage.CaveSensor && chamberStage==1 && layer==1 && !sensorDropping && path.Count==1 && new Vector2(path.Peek().X-player.Position.X,path.Peek().Z-player.Position.Z).Length()<.35f)
+                    {sensorDropping=true;path.Clear();path.Enqueue(new(-10.8f,.921875f,7));Input.ActionPress("field_jump");}
                     var aim=path.Peek()-player.Position;aim.Y=0;
                     bool atTerminal=stage==Stage.CaveChamber && chamberStage<2 && path.Count==1 && aim.Length()<.15f;
                     if(atTerminal && !terminalRead)aim=field.Actors["8"].Position-player.Position;
+                    if(stage==Stage.CaveSensor && sensorClimbed && chamberStage==0 && path.Count==1)aim=field.Actors["6"].Position-player.Position;
+                    if(stage==Stage.CaveHallSensor && chamberStage==0 && path.Count==1)
+                    {aim=field.Actors["9"].Position-player.Position;aim.Y=0;if(aim.Length()<1.3f)aim=Vector3.Zero;}
+                    if(stage==Stage.CaveSensor && (sensorLaunching || sensorDropping && layer==1) && aim.Length()<.03f)aim=Vector3.Zero;
                     aim=aim.Normalized();Vector2 selected=default;float best=float.NegativeInfinity;
                     for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)
                     {
-                        if(x==0 && y==0)continue;var travel=field.Camera.Basis.X*x+field.Camera.Basis.Z*y;travel.Y=0;travel=travel.Normalized();
-                        var candidate=field.SurfacePosition(player.Position+travel*(field.MovementSpeed/(float)field.PresentationHz),field.PlayerTriangle,surface,new(Class:field.MovementClasses.Player,AllowUphill:stage==Stage.Cell || field.PlayerJump.Active || surface.Triangles[field.PlayerTriangle].JumpUpHill));if(!candidate.Ok || stage==Stage.Escape && surface.Triangles[candidate.Triangle].MaterialIndex is 152 or 153 or 154)continue;
+                        if(x==0 && y==0 || stage is Stage.CaveSensor or Stage.CaveHallSensor && aim.IsZeroApprox())continue;var travel=field.Camera.Basis.X*x+field.Camera.Basis.Z*y;travel.Y=0;travel=travel.Normalized();
+                        var candidate=field.SurfacePosition(player.Position+travel*(field.MovementSpeed/(float)field.PresentationHz),field.PlayerTriangle,surface,new(Class:field.MovementClasses.Player,AllowUphill:stage==Stage.Cell || field.PlayerJump.Active || surface.Triangles[field.PlayerTriangle].JumpUpHill));if(!candidate.Ok && stage!=Stage.CaveSensor || stage==Stage.Escape && surface.Triangles[candidate.Triangle].MaterialIndex is 152 or 153 or 154)continue;
                         float score=travel.Dot(aim);if(score>best){best=score;selected=new(x,y);}
                     }
                     if(!terminalRead){if(selected.X!=0)Input.ActionPress(selected.X>0?"ui_right":"ui_left");if(selected.Y!=0)Input.ActionPress(selected.Y>0?"ui_down":"ui_up");}
-                    if((tick&31)==0 && !field.PlayerJump.Active && (ramp || path.Peek().Y>player.Position.Y+.03f) && new Vector2(path.Peek().X-player.Position.X,path.Peek().Z-player.Position.Z).Length()<1.5f)
+                    if(stage!=Stage.CaveSensor && (tick&31)==0 && !field.PlayerJump.Active && (ramp || path.Peek().Y>player.Position.Y+.03f) && new Vector2(path.Peek().X-player.Position.X,path.Peek().Z-player.Position.Z).Length()<1.5f)
                     {
                         Input.ActionPress("field_jump");
 
                     }
                     field._PhysicsProcess(0);
                     stationary=player.Position.DistanceTo(lastPosition)<.005f?stationary+1:0;lastPosition=player.Position;
-                    if((tick&31)==0 && (stage!=Stage.CaveChamber || chamberStage<2 && !terminalRead))field.RequestInteraction();
+                    if(stage==Stage.CaveHallSensor && !field.PlayerJump.Active && chamberStage==0 && !terminalRead && player.Position.DistanceTo(field.Actors["9"].Position)<1.5f)field.RequestInteraction();
+                    if(stage==Stage.CaveSensor && sensorClimbed && chamberStage==0 && !terminalRead && player.Position.DistanceTo(field.Actors["6"].Position)<1.4f)field.RequestInteraction();
+                    if(stage is not (Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor) && (tick&31)==0 && (stage!=Stage.CaveChamber || chamberStage<2 && !terminalRead))field.RequestInteraction();
                     if(stationary==60)
                     {
-                        GD.Print($"TRANSPORT_WALK_WAIT player={player.Position} target={path.Peek()} layer={layer} triangle={field.PlayerTriangle} jumping={field.PlayerJump.Active}");
+                        GD.Print($"TRANSPORT_WALK_WAIT player={player.Position} target={path.Peek()} layer={layer} triangle={field.PlayerTriangle} jumping={field.PlayerJump.Active} jump_seen={sensorJumpSeen} jump_max={sensorJumpHeight} flags4={view.ScriptState!.Entities[int.Parse(field.PlayerId)].Flags4:x}");
                         foreach(var obstacle in field.ActorBounds)if(obstacle.Key!=field.PlayerId && (field.ActorPhysics.GetValueOrDefault(obstacle.Key)?.Collision??false) && field.Actors[obstacle.Key].Position.DistanceTo(player.Position)<3)GD.Print($"TRANSPORT_OBSTACLE actor={obstacle.Key} at={field.Actors[obstacle.Key].Position} radius={obstacle.Value.Radius} width={obstacle.Value.Width} height={obstacle.Value.Height}");
                     }
                     if(stationary>240)throw new InvalidOperationException("The transport walk stopped before its original hatch.");
@@ -259,13 +321,17 @@ public partial class ValidateTransport:Node
                     var direction=aim.Normalized();Vector2 selected=default;float best=float.NegativeInfinity;
                     for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)
                     {
-                        if(x==0 && y==0)continue;var travel=field.Camera.Basis.X*x+field.Camera.Basis.Z*y;travel.Y=0;float score=travel.Normalized().Dot(direction);if(score>best){best=score;selected=new(x,y);}
+                        if(x==0 && y==0 || stage is Stage.CaveSensor or Stage.CaveHallSensor && aim.IsZeroApprox())continue;var travel=field.Camera.Basis.X*x+field.Camera.Basis.Z*y;travel.Y=0;float score=travel.Normalized().Dot(direction);if(score>best){best=score;selected=new(x,y);}
                     }
                     if(selected.X!=0)Input.ActionPress(selected.X>0?"ui_right":"ui_left");if(selected.Y!=0)Input.ActionPress(selected.Y>0?"ui_down":"ui_up");
                     if(aim.Length()<1.6f){field._PhysicsProcess(0);if((tick&15)==0)field.RequestInteraction();}
                 }
+                if(stage==Stage.CaveEntrance && capture!=null && !boulderCaptured && field.ActorForcedAnimations.GetValueOrDefault(field.PlayerId)=="animation.9")
+                {
+                    await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);using var poseImage=GetViewport().GetTexture().GetImage();poseImage.Convert(Image.Format.Rgba8);if(GetViewport().UseHdr2D)poseImage.LinearToSrgb();poseImage.SavePng(capture+".cooperation.png");boulderCaptured=true;
+                }
                 preparedOverlay|=field.ScreenQuads.TryGetValue("observer",out var overlay) && overlay.Drawings.Count==109;observer|=overlay?.Active??false;
-                if(stage!=Stage.Duel && capture!=null && !captured && (stage is not (Stage.CaveChamber or Stage.CaveShelter) || followed) && (stage==Stage.Cain?ticks>30 && field.Dialogues.Count>0:ticks>(stage==Stage.Observer?120:360)) && (stage!=Stage.Observer || observer && loop.FieldId==63) && (stage is not (Stage.Cell or Stage.Deck or Stage.Hold or Stage.Escape or Stage.CaveEntrance or Stage.CavePassage) || ticks>(stage is Stage.Escape or Stage.CaveEntrance or Stage.CavePassage?360:1050) && field.ControlEnabled))
+                if(stage!=Stage.Duel && capture!=null && !captured && (stage is not (Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor) || followed) && (stage is not (Stage.CaveSensor or Stage.CaveHallSensor) || areaDirections && chamberStage==1) && (stage==Stage.Cain?ticks>30 && field.Dialogues.Count>0:ticks>(stage==Stage.Observer?120:360)) && (stage!=Stage.Observer || observer && loop.FieldId==63) && (stage is not (Stage.Cell or Stage.Deck or Stage.Hold or Stage.Escape or Stage.CaveEntrance or Stage.CavePassage) || ticks>(stage is Stage.Escape or Stage.CaveEntrance or Stage.CavePassage?360:1050) && field.ControlEnabled))
                 {
                     await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);using var picture=GetViewport().GetTexture().GetImage();picture.Convert(Image.Format.Rgba8);if(GetViewport().UseHdr2D)picture.LinearToSrgb();picture.SavePng(capture);captured=true;
                 }
@@ -278,7 +344,7 @@ public partial class ValidateTransport:Node
             }
             if(!completed)throw new InvalidOperationException("The original transport scene did not reach its next chronological field.");
             if(output!=null){using var stream=System.IO.File.Create(output);using var writer=new Utf8JsonWriter(stream);world.WriteSave(writer);}
-            GD.Print($"XENO_TRANSPORT_{stage.ToString().ToUpperInvariant()}_PASS original_field={initial} original_next_field={destination} observer_visible={(observer?1:0)} speakers={speakers:x} source_progress={world.Variables.Read(0,false)} canonical_roster=1 battles={victories} combat_inputs={combatInputs} commanded_party={commandedParty:x} party_follow={(followed?1:0)} gear_pose={(poseSeen?1:0)}");GetTree().Quit();
+            GD.Print($"XENO_TRANSPORT_{stage.ToString().ToUpperInvariant()}_PASS original_field={initial} original_next_field={destination} observer_visible={(observer?1:0)} speakers={speakers:x} source_progress={world.Variables.Read(0,false)} canonical_roster=1 battles={victories} escapes={escapes} combat_inputs={combatInputs} commanded_party={commandedParty:x} party_follow={(followed?1:0)} gear_pose={(poseSeen?1:0)}");GetTree().Quit();
         }
         catch(Exception error){GD.PushError(error.ToString());GetTree().Quit(1);}
     }

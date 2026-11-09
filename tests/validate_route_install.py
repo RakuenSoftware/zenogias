@@ -74,6 +74,10 @@ def main():
             forest_encounters.extend((field,index) for index in sorted(set(scripted)|{index for index,weight in enumerate(table.encounter_weights) if weight}))
         required.update(f'battle.{field}.{encounter}{suffix}' for field,encounter in forest_encounters for suffix in ('','.cinematic','.combat'))
         assert required<=assets.keys(),sorted(required-assets.keys())
+        for gear in (0,4):
+            bank=json.loads((converted/assets[f'character.field-gear-{gear}']['file']).read_text())
+            assert all(f'animation.9.{direction}' in bank['animations'] for direction in range(5)),('Missing original cave cooperation pose',gear)
+
         for field,encounter in [(15,index) for index in active]+[(53,index) for index in desert_encounters]:
             battle=json.loads((converted/assets[f'battle.{field}.{encounter}.cinematic']['file']).read_text())
             assert battle['battle_items']==[1,2,3] and all(any(clip['kind']=='item' and clip['actor']==slot for clip in battle['battle_clips']) for slot in range(3)),('Missing original healing item drawings',field,encounter)

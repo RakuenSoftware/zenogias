@@ -142,7 +142,7 @@ class FieldAssetImporter:
                 document = importer.export(folder)
                 for gear,identifier in document.get('gear_assets',{}).items():
                     key='character.'+identifier
-                    if key not in assets:assets.update(CharacterAssetImporter(unpack(disc.file(disc.dirs[4]+int(gear)+0x10+3))).install(destination,identifier,(0,1,2,3,6)))
+                    if key not in assets:assets.update(CharacterAssetImporter(unpack(disc.file(disc.dirs[4]+int(gear)+0x10+3))).install(destination,identifier,(0,1,2,3,6,9)))
                 banks = importer.component(0x13c)
                 count = struct.unpack_from("<I",banks)[0]
                 offsets = list(struct.unpack_from(f"<{count}I",banks,4))+[len(banks)]

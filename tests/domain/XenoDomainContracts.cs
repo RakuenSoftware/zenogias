@@ -145,9 +145,11 @@ internal static class XenoDomainContracts
                 if(gear.Hp!=hp.GetInt64() || gear.MaxHp!=stats.GetProperty("gear_max_hp").GetInt64() || gear.Fuel!=stats.GetProperty("gear_fuel").GetInt64() || gear.MaxFuel!=stats.GetProperty("gear_max_fuel").GetInt64() || gear.Status7c!=stats.GetProperty("gear_status7c").GetInt32() || gear.Agility!=stats.GetProperty("gear_agility").GetInt32())throw new Exception("Owned kernel Gear import changed source resources or readiness.");
                 foreach(var stat in stats.EnumerateObject())
                 {
+                    if(stat.Name=="gear_command_flags")
+                    {if(imported.Roster.Get(int.Parse(character.Name)).GearCommandFlags!=stat.Value.GetInt32())throw new Exception("Kernel import changed pilot Gear command flags.");continue;}
                     if(!stat.Name.StartsWith("gear_",StringComparison.Ordinal))continue;
                     string member=string.Concat(stat.Name[5..].Split('_').Select(static word=>char.ToUpperInvariant(word[0])+word[1..]));
-                    if(Convert.ToInt64(typeof(GearState).GetField(member)?.GetValue(gear)??throw new Exception("Unknown imported Gear field: "+member))!=stat.Value.GetInt64())throw new Exception("Kernel import changed Gear combat field: "+stat.Name);
+                    if(Convert.ToInt64(typeof(GearState).GetField(member)?.GetValue(gear)??typeof(GearState).GetProperty(member)?.GetValue(gear)??throw new Exception("Unknown imported Gear field: "+member))!=stat.Value.GetInt64())throw new Exception("Kernel import changed Gear combat field: "+stat.Name);
                 }
                 importedGears++;
             }
@@ -240,6 +242,7 @@ internal static class XenoDomainContracts
                         if(!gearField.Name.StartsWith("gear_",StringComparison.Ordinal))continue;
                         string gearName=string.Concat(gearField.Name[5..].Split('_').Select(static word=>char.ToUpperInvariant(word[0])+word[1..]));
                         if(typeof(GearState).GetField(gearName) is { FieldType: var type } gearMember && type==typeof(int)) gearMember.SetValue(actor.Gear,gearField.Value.GetInt32());
+                        else if(typeof(GearState).GetProperty(gearName) is {CanWrite:true,PropertyType:var propertyType} gearProperty && propertyType==typeof(int))gearProperty.SetValue(actor.Gear,gearField.Value.GetInt32());
                     }
                     actor.Gear.Hp = source.GetProperty("gear_hp").GetInt64(); actor.Gear.MaxHp = source.GetProperty("gear_max_hp").GetInt64();
                     actor.Gear.Status7c = source.GetProperty("gear_status7c").GetInt32(); actor.Gear.Fuel = source.GetProperty("fuel").GetInt64(); actor.Gear.MaxFuel = source.GetProperty("max_fuel").GetInt64();

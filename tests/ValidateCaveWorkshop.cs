@@ -49,7 +49,7 @@ public partial class ValidateCaveWorkshop : Node
                 if(loop.Failure!="")throw new InvalidOperationException(loop.Failure);
                 if(loop.FieldId!=71)
                 {
-                    if(!purchased || !footVisited || loop.FieldId!=66 || shopVisits<1 || !ReferenceEquals(world.Roster.Get(0),fei) || !ReferenceEquals(world.Roster.Get(3),bart))throw new InvalidOperationException("The workshop skipped its original shop or canonical party handoff.");
+                    if(!purchased || !footVisited || world.Variables.Read(0,false)!=51 || loop.FieldId!=66 || shopVisits<1 || !ReferenceEquals(world.Roster.Get(0),fei) || !ReferenceEquals(world.Roster.Get(3),bart))throw new InvalidOperationException("The workshop skipped its original shop or canonical party handoff.");
                     done=true;break;
                 }
                 if(loop.Shop.IsOpen)
@@ -75,6 +75,16 @@ public partial class ValidateCaveWorkshop : Node
                         var gear=fei.Gear;long cost=shop.UpgradeCost(GearPartKind.Engine,5);
                         await Press(loop.GearShop,"Upgrade Engine");await Press(loop.GearShop,"G6-1200");await Press(loop.GearShop,"Yes");
                         if(gear.EngineId!=5 || gear.EngineOutput!=6 || world.Gold!=gold-cost || !ReferenceEquals(fei.Gear,gear))throw new InvalidOperationException("The conversation's Gear merchant failed its actual engine upgrade.");
+                        long armourCost=shop.UpgradeCost(GearPartKind.Armour,6);uint beforeArmour=world.Gold;
+                        await Press(loop.GearShop,"Upgrade Armour");await Press(loop.GearShop,shop.Name(GearPartKind.Armour,6));await Press(loop.GearShop,"Yes");
+                        if(gear.ArmourId!=6 || gear.Armour!=60 || world.Gold!=beforeArmour-armourCost)throw new InvalidOperationException("The Gear merchant failed the original armour upgrade and canonical defence recalculation.");
+                        foreach(int pilotId in new[]{0,3})
+                        {
+                            if(shop.Pilot!.Id!=pilotId)await Press(loop.GearShop,"Select "+shop.Equipment.PilotName(pilotId));
+                            var selected=shop.Pilot!.Gear;long service=shop.ServiceCost;uint beforeService=world.Gold;
+                            await Press(loop.GearShop,"Restore HP and fuel");await Press(loop.GearShop,"Yes");
+                            if(selected.Hp!=selected.MaxHp || selected.Fuel!=selected.MaxFuel || world.Gold!=beforeService-service)throw new InvalidOperationException("The original Gear servicing price or resources did not reach the selected canonical pilot.");
+                        }
                         purchased=true;GD.Print($"CAVE_WORKSHOP_PURCHASE engine={gear.EngineId} output={gear.EngineOutput} cost={cost} gold={world.Gold}");
                     }
                     await Press(loop.GearShop,"Leave");path.Clear();quiet=0;continue;
@@ -139,7 +149,7 @@ public partial class ValidateCaveWorkshop : Node
             }
             if(!done)throw new InvalidOperationException("The workshop did not reach its original exit.");
             if(output!=null){using var stream=System.IO.File.Create(output);using var writer=new Utf8JsonWriter(stream);world.WriteSave(writer);}
-            GD.Print($"XENO_CAVE_WORKSHOP_PASS shop_visits={shopVisits} story_lines={storyLines} canonical_roster=1 engine_purchase=1 character_shop=1 keyboard_input=1 original_exit=66");GetTree().Quit();
+            GD.Print($"XENO_CAVE_WORKSHOP_PASS shop_visits={shopVisits} story_lines={storyLines} canonical_roster=1 engine_purchase=1 serviced_pilots=2 character_shop=1 keyboard_input=1 original_exit=66");GetTree().Quit();
         }
         catch(Exception error){GD.PushError(error.ToString());GetTree().Quit(1);}
     }

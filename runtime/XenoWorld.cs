@@ -85,10 +85,10 @@ public sealed partial class CharacterState(int id)
     public int[] StatusTimers { get; } = new int[13];
     public GearState Gear { get; } = new();
 
-    internal void BeginEncounter() { InEncounter = true; }
+    internal void BeginEncounter() { InEncounter = Gear.InEncounter = true; }
     internal void EndEncounter()
     {
-        InEncounter = false;
+        InEncounter = false;Gear.EndEncounter();
         // Guard lasts until this actor's next turn, or until the encounter retires.
         // It must never protect a party member during the opening of the next battle.
         EntityFlags &= ~1;
@@ -148,7 +148,9 @@ public sealed partial class GearState
     public int AilmentMask;
     public int EtherDefence;
     public int WeightCapacity;
-    public int Status7e;
+    private StatusValue _status7c,_status7e,_status80,_status82,_status84,_status86;
+    internal bool InEncounter;
+    public int Status7e { get=>_status7e.Current(InEncounter);set=>_status7e.Set(value,InEncounter); }
     public int FrameAttribute9d;
     public int FrameAttribute9e;
     public int FrameAttribute9f;
@@ -165,6 +167,15 @@ public sealed partial class GearState
     public int[] StatusDurations { get; } = new int[16];
 
     public long Hp, MaxHp, Fuel, MaxFuel;
-    public int Status7c, Agility;
-    public int EngineOutput, PowerScale, Armour, PowerTrait0, PowerTrait1, PowerTrait2, Status80, Status82, Status84, Status86;
+    public int Agility;
+    public int EngineOutput, PowerScale, Armour, PowerTrait0, PowerTrait1, PowerTrait2;
+    public int Status7c { get=>_status7c.Current(InEncounter);set=>_status7c.Set(value,InEncounter); }
+    public int Status80 { get=>_status80.Current(InEncounter);set=>_status80.Set(value,InEncounter); }
+    public int Status82 { get=>_status82.Current(InEncounter);set=>_status82.Set(value,InEncounter); }
+    public int Status84 { get=>_status84.Current(InEncounter);set=>_status84.Set(value,InEncounter); }
+    public int Status86 { get=>_status86.Current(InEncounter);set=>_status86.Set(value,InEncounter); }
+    internal void EndEncounter()
+    {
+        InEncounter=false;_status7c.Retire();_status7e.Retire();_status80.Retire();_status82.Retire();_status84.Retire();_status86.Retire();
+    }
 }

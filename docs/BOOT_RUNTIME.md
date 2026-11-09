@@ -584,7 +584,9 @@ The escape check avoids the source’s slipping surfaces. The duel requires an a
 victory before progress45 and captures both Gears with the ordinary command camera.
 The fall/landing require the same Fei and Bart roster records and the packed Gear
 field drawing mode; saves retain that drawing mode. Bart rejoins during field64;
-the two exploration checks walk original exits64→67→65, finish natural encounters
+the entrance check completes Fei and Bart’s original cooperative boulder scene,
+including their native Gear pose9 and the original saved clearance bit. The two
+exploration checks walk original exits64→67→65, finish natural encounters
 and require input for both mounted pilots. Formation1 retains its Gear plus four
 on-foot enemies. The excavation hub checks both terminal options and Bart’s
 observation at their original story phase, then follows65→66→71. The approach
@@ -596,8 +598,9 @@ Queued poses bind their source argument word independently of attack animations.
 Continue from the earned shelter entrance save with `res://tests/validate_cave_workshop.tscn`
 on an isolated display and `--assets-root=<production-install> --world=<earned-71-world>`.
 It runs Balthasar’s original legend and Sand Sensor briefing, reaches his Gear shop
-through normal movement and dialogue, buys Fei’s G6 engine with the existing money
-and original trade-in price, also opens/closes the character-item shop with keyboard
+through normal movement and dialogue, buys Fei’s G6 engine and MS6 armor with
+the existing money and original trade-in prices, services both pilots through
+keyboard input, also opens/closes the character-item shop with keyboard
 input, then walks the original exit back to field66 entry3.
 `--world-out=<return-world>` and `--capture=<shop-image>` retain local evidence.
 The shop uses a native keyboard/controller screen with imported part names and
@@ -605,11 +608,30 @@ explanations; its layout is newly written and is not a reproduction of the origi
 Upgrades, inventory purchases/sales and HP/fuel servicing edit the existing roster
 and inventory records. Old saves recover original part identities on the first shop visit.
 
+Continue with `validate_transport.tscn --cave-return` to walk66→65 entry2
+and restore both mounted pilots with their purchased parts. `--cave-sensor`
+uses normal movement and jump input to reach the Waterfall Grotto sensor,
+requires its original “Disengaged!” acknowledgement and saved sensor bit,
+then jumps down and follows the original exit65→66. `--sensor-retreat`
+instead takes the lower exit65→67; `--cave-retrace` walks67 entry1→64.
+`--cave-hall-sensor` climbs the Great Hall rock from entry1, disengages the
+second sensor through its original dialogue, and returns64→67 with both
+saved sensor bits set.
+Each check consumes the preceding earned `--world-out` and retains the canonical
+roster and follower. Natural battles use ordinary player input, including Fei’s
+Ether attack against the armored Gear. Later encounters use the original escape
+command when his Gear needs repair; victories and escapes are counted separately.
+
 `python tests/validate_gear_equipment.py disc1.bin` executes all five original
 Gear recalculation routines against the typed implementation, including accessory
 and multi-weapon effects, active/inactive roster ownership and save round trips.
 It separately executes the original service function and price presenters; only
 UI/audio/allocation boundaries are supplied for those presentation functions.
+`python tests/validate_gear_return.py disc1.bin` executes both original victory
+and escape return routines. It checks Gear HP/fuel limits, the original 10%
+recovery after a Gear knockout, and retirement of battle-only Gear conditions.
+Finalization mutates the existing roster records and is idempotent; it does not
+restore a saved character copy or merge a combat record back into the field.
 `python tests/validate_field_interactions.py disc1.bin` checks all original facing
 angles and the optional rectangular-target constraint. The shared engine’s field
 surface check verifies that a closer target behind the player cannot steal a

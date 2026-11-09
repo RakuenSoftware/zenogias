@@ -144,6 +144,14 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     var participant = battle[slot]; if (!participant.Filled) continue; var actor = participant.Character;
                     actor.Hp = Math.Min(actor.Hp, actor.MaxHp); actor.Ep = Math.Min(actor.Ep, actor.MaxEp);
                     if ((actor.Status7c & 0xc000) != 0) actor.Hp = 1;
+                    var gear=actor.Gear;
+                    // Retail return handlers 8009be0c / 801e2888 clamp the assigned
+                    // Gear and recover a disabled Gear before retiring combat conditions.
+                    if((uint)gear.Id<17 && gear.Id!=7)
+                    {
+                        gear.Hp=Math.Min(gear.Hp,gear.MaxHp);gear.Fuel=Math.Min(gear.Fuel,gear.MaxFuel);
+                        if((gear.Status7c&0x8000)!=0)gear.Hp=gear.MaxHp/10;
+                    }
                     // Retire the character's encounter effects. No entry-condition snapshot is restored.
                     actor.EndEncounter();
                 }

@@ -44,6 +44,7 @@ internal static class SaveContracts
                 else if (field.FieldType==typeof(long)) field.SetValue(character.Gear,(long)value++);
                 else throw new Exception("An untested persistent Gear field was introduced: "+field.Name);
             }
+            foreach(var property in typeof(GearState).GetProperties(BindingFlags.Public|BindingFlags.Instance))if(property.PropertyType==typeof(int) && property.SetMethod?.IsPublic==true)property.SetValue(character.Gear,value++);
             character.Gear.Hp=10; character.Gear.Fuel=20; original.Roster.AddInactive(character);
         }
         original.Roster.SetActive(new[] {2,0,10});
@@ -69,6 +70,7 @@ internal static class SaveContracts
                 else if (property.PropertyType!=typeof(GearState) && !Equals(property.GetValue(before),property.GetValue(after))) throw new Exception("Save omitted persistent character property: "+property.Name);
             }
             foreach (var field in typeof(GearState).GetFields(BindingFlags.Public|BindingFlags.Instance)) if (!Equals(field.GetValue(before.Gear),field.GetValue(after.Gear))) throw new Exception("Save omitted persistent Gear field: "+field.Name);
+            foreach(var property in typeof(GearState).GetProperties(BindingFlags.Public|BindingFlags.Instance))if(property.PropertyType==typeof(int) && !Equals(property.GetValue(before.Gear),property.GetValue(after.Gear)))throw new Exception("Save omitted persistent Gear condition: "+property.Name);
         }
         for (int category=0;category<5;category++) for (int slot=0;slot<capacities[category];slot++)
         {
