@@ -17,7 +17,8 @@ public partial class ValidateBlackmoonForest : Node
             var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");
             string? worldPath=null;int initialField=22,initialEntry=0;
             foreach(string argument in OS.GetCmdlineUserArgs())
-                if(argument.StartsWith("--world="))worldPath=argument[8..];
+                if(argument.StartsWith("--assets-root=")){assets.RootPath=argument[14..].TrimEnd('/')+"/";assets.ReloadAssets();if(assets.Failure!="")throw new InvalidOperationException(assets.Failure);}
+                else if(argument.StartsWith("--world="))worldPath=argument[8..];
                 else if(argument.StartsWith("--field="))initialField=int.Parse(argument[8..]);
                 else if(argument.StartsWith("--entry="))initialEntry=int.Parse(argument[8..]);
                 else if(argument.StartsWith("--assets="))

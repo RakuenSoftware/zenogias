@@ -368,6 +368,12 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             var settings=ModelScreenScale.Load(args);
             var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>scene.SetModelScreenScale(actor,settings)); return _=>prepared;
         }
+        if(type=="environment.tint")
+        {
+            foreach(var property in args.EnumerateObject())if(property.Name is not ("weight" or "ticks"))throw new ArgumentException("Unbound geometry tint argument.");
+            int weight=args.GetProperty("weight").GetInt32(),ticks=args.GetProperty("ticks").GetInt32();
+            var tint=new XenoPresentation((XenoWorld _,in PresentationReceipt _)=>_scene.SetGeometryTint(weight,ticks));return _=>tint;
+        }
         if (type=="shop.open") return BindShop(command);
         if (type=="actor.update") return BindActorControl(command);
         if (type.StartsWith("particles.",StringComparison.Ordinal)) return BindParticles(command);
@@ -436,7 +442,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             return _ => instruction;
         }
         if (type is "camera.point" or "camera.capture" or "camera.script" or "camera.frustum_offset" or "camera.hold" or "camera.follow" or "camera.geometry") return BindCamera(command);
-        if (type is "actor.motion" or "actor.motion_reset") return BindActorMotion(command);
+        if (type is "actor.motion" or "actor.motion_reset" or "actor.motion_step" or "actor.motion_steer") return BindActorMotion(command);
         if (type is "actor.move" or "actor.jump" or "actor.follow" or "actor.walk_heading" or "actor.stop") return BindActorTravel(command);
         if (type is "party.move" or "party.face") return BindPartyTravel(command);
         if (type is "actor.physics" or "actor.speed" or "actor.turn_rate" or "actor.interaction_offset" or "actor.steer" or "actor.movement_zone" or "actor.walkmesh") return BindActorMovement(command);

@@ -52,6 +52,7 @@ public partial class FieldView : Node3D, IScenePresentation
         }
         if (battle)
         {
+            if(Field.PrepareGeometryTint(Definition.EnvironmentModelCount)!=Error.Ok)throw new InvalidOperationException("Cannot prepare the original arena palette.");
             foreach (var value in Document.GetValueOrDefault("target_markers", new GArray()).AsGodotArray())
             {
                 using var marker = value.AsGodotDictionary(); string markerActor = marker["actor"].AsString();

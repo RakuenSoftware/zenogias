@@ -5,7 +5,7 @@ using Wol.Engine.Combat;
 
 namespace Xeno.Combat;
 
-public enum BattleActionKind : byte { End, Attack, Approach, Animation, CopyEnemy, ShowName, Delay, Camera, HideName, Relocate, Return, Item, DefaultAnimation }
+public enum BattleActionKind : byte { End, Attack, Approach, Animation, CopyEnemy, ShowName, Delay, Camera, HideName, Relocate, Return, Item, DefaultAnimation, CastPrepare }
 public enum TargetRow : byte { Any, Same, Other }
 
 [InlineArray(BattleState.SlotCount)]
@@ -32,7 +32,7 @@ public sealed partial class AttackProfile
     public CommandStep<XenoWorld, CombatCommand>[][][] Records { get; init; } = [];
 }
 
-public enum BattleProgram : byte { None, Turn, EndTurn, Reaction, PlayerApproach, PlayerAttack, PlayerMove, PlayerReturn, PlayerItem }
+public enum BattleProgram : byte { None, Turn, EndTurn, Reaction, PlayerApproach, PlayerAttack, PlayerMove, PlayerReturn, PlayerItem, PlayerTechnique }
 
 public sealed class BattleActionQueue
 {

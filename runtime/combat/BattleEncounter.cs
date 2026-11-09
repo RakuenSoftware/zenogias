@@ -19,6 +19,7 @@ public sealed partial class BattleEncounter
     private readonly int[] _rewardCategories;
     private readonly BattleItem[] _items=new BattleItem[48];
     private readonly BattlePlayerAttack[,,,] _playerAttacks=new BattlePlayerAttack[3,2,8,3];
+    private readonly BattleTechnique?[][][] _techniques=[[new BattleTechnique?[16],new BattleTechnique?[16]],[new BattleTechnique?[16],new BattleTechnique?[16]],[new BattleTechnique?[16],new BattleTechnique?[16]]];
     private readonly CombatCommand[] _calculate=new CombatCommand[BattleState.SlotCount];
 
     public BattleEncounter(XenoWorld world,JsonElement source,CommandExecutor<XenoWorld,CombatCommand> commands)
@@ -165,6 +166,12 @@ public sealed partial class BattleEncounter
                         {
                             if(State.PlayerForms[slot,gear<0?0:1])throw new ArgumentException("Duplicate party attack profile for one body.");
                             State.PlayerForms[slot,gear<0?0:1]=true;
+                            if(profile.TryGetProperty("techniques",out var techniques))foreach(var technique in techniques.EnumerateArray())
+                            {
+                                int ability=technique.GetProperty("ability").GetInt32(),record=technique.GetProperty("record").GetInt32(),cost=technique.GetProperty("cost").GetInt32(),animation=technique.GetProperty("animation").GetInt32(),descriptor=technique.GetProperty("descriptor").GetInt32();
+                                if((uint)ability>=16 || (uint)record>=profile.GetProperty("records").GetArrayLength() || profile.GetProperty("records")[record].ValueKind==JsonValueKind.Null || cost<0 || animation<0 || (descriptor&~0xf001)!=0 || _techniques[slot][gear<0?0:1][ability]!=null)throw new ArgumentException("Invalid original technique definition.");
+                                _techniques[slot][gear<0?0:1][ability]=new(record,animation,cost,descriptor,technique.TryGetProperty("prepare",out var prepare)?prepare.GetInt32():-1);
+                            }
                             var inputs=profile.GetProperty("inputs");if(inputs.GetArrayLength()!=8)throw new ArgumentException("Missing original attack input choices.");
                             for(int step=0;step<8;step++)
                             {

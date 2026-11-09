@@ -155,7 +155,14 @@ class BattleAssetImporter(RigAssetImporter):
                 gear=self.disc.initial_campaign_state()['assigned_gears'][str(character)] if mounted else -1
                 if gear<0 and mounted:raise ValueError('Mounted character has no assigned Gear.')
                 records=unpack(banks[16+gear if gear>=0 else 4+character])
-                party_attacks.append(dict(character=character,gear=gear,records=[BattleRulesCompiler.attack_record(records[index*40:(index+1)*40]) for index in range(7)]))
+                decoded=[BattleRulesCompiler.attack_record(records[index*40:(index+1)*40]) if index<7 else None for index in range((22 if gear>=0 else 23) if character==0 else 7)]
+                techniques=[]
+                if character==0:
+                    index=21 if gear>=0 else 22;record=records[index*40:(index+1)*40]
+                    if struct.unpack_from('<H',record)[0]!=0x1000 or record[0x13]!=2 or record[2]!=(48 if gear>=0 else 30):raise ValueError('Unverified initial Fei Ether definition.')
+                    decoded[index]=BattleRulesCompiler.attack_record(record)
+                    techniques.append(dict(ability=0,record=index,animation=record[2],cost=record[0x13],descriptor=struct.unpack_from('<H',record)[0],effect=6 if gear>=0 else 14,prepare=-1 if gear>=0 else 17))
+                party_attacks.append(dict(character=character,gear=gear,records=decoded,techniques=techniques))
                 chain=BattleRulesCompiler.basic_chain(self.disc)
                 party_attacks[-1]['inputs']=[[dict(record=(input if gear>=0 else chain[step*3+input]-1),animation=(records[input*40+2] if gear>=0 else chain[step*3+input]-1),action_points=(-1 if step==0 else 0) if gear>=0 else input+1,fuel=struct.unpack_from('<H',records,input*40+36)[0] if gear>=0 else 0,next_chain=0 if gear>=0 else chain[step*3+input],relocate=gear<0) for input in range(3)] for step in range(8)]
         layout=original['battle_layout']
@@ -463,7 +470,7 @@ class BattleAssetImporter(RigAssetImporter):
                 # table. It is not one of the system-name banks.
                 system=self.parts(unpack(self.disc.file(self.disc.dirs[1]+5)))
                 descriptions=unpack(banks[15]);records=unpack(banks[2])
-                for kind,source,identifiers in (('name',system[22],range(1,48)),('description',descriptions,range(1,48)),('label',system[18],(*range(10),17,18,19,22,23,31))):
+                for kind,source,identifiers in (('name',system[22],range(1,48)),('description',descriptions,range(1,48)),('label',system[18],(*range(10),15,17,18,19,22,23,31))):
                     count=struct.unpack_from('<I',source)[0]+1
                     if not 1<=count<=512 or len(source)<4+count*2:raise ValueError('Invalid Item label table.')
                     for identifier in identifiers:
@@ -475,6 +482,24 @@ class BattleAssetImporter(RigAssetImporter):
                         encoded=source[offset:end]
                         if encoded in (b'',b'\x01'):continue
                         labels[f'item.{kind}.{identifier}']=encoded
+                labels['technique.label.slash']=bytes((21,))
+                # Chi/Ether names and two original description lines per entry.
+                for form,identities in ((0,range(3)),(1,range(3))):
+                    description_table=self.disc.file(self.disc.dirs[35]-1+form)
+                    for identity in identities:
+                        name_table=system[identity if form==0 else 20]
+                        for ability in range(16):
+                            requests=[(f'technique.name.{form}.{identity}.{ability}',name_table,ability if form==0 else identity*16+ability)]
+                            requests.extend((f'technique.description{line}.{form}.{identity}.{ability}',description_table,(identity*16+ability)*2+line) for line in range(2))
+                            for label,table,entry in requests:
+                                entries=struct.unpack_from('<I',table)[0]+1
+                                if entries>1024 or len(table)<4+entries*2:raise ValueError('Invalid original technique text table.')
+                                if entry>=entries:continue # Unassigned ability names have no source entry.
+                                offset=struct.unpack_from('<H',table,4+entry*2)[0]
+                                if not 4+entries*2<=offset<len(table):raise ValueError('Invalid original technique text offset.')
+                                end=table.find(b'\0',offset)
+                                if end<0:raise ValueError('Unterminated original technique text.')
+                                if table[offset:end] not in (b'',b'\x01'):labels[label]=table[offset:end]
                 if len(records)<48*16:raise ValueError('Truncated Item descriptors.')
                 document['items']=dict(descriptors=[struct.unpack_from('<H',records,index*16+4)[0] for index in range(48)])
                 document['window_style']=dict(color=[136/255,118/255,84/255,1],blend='subtract')
@@ -583,11 +608,18 @@ class BattleAssetImporter(RigAssetImporter):
                                 clip=effects.party_death(profile,actor,descriptor)
                             else:clip=effects.on_foot_action(bank,actor,target,21,0,reaction=True,dynamic_target=True)
                             clips.append(dict(actor=actor,character=profile,animation=21,damage=0,kind='death',request=clip['request']))
-                            animations=range(7) if actor<3 else sorted({operation['value'] for decision in combat['decisions'] if decision['source']['slot']==actor for node in decision['nodes'].values() for edge in node['transitions'] for operation in edge.get('effects',[]) if operation.get('op')=='set' and operation.get('path',[])[:2]==['battle_ai','contexts'] and operation['path'][-1]=='2'})
+                            animations=tuple(range(7))+tuple(ability['animation'] for kit in combat['party_attacks'] if kit['character']==profile and kit['gear']<0 for ability in kit.get('techniques',[])) if actor<3 else sorted({operation['value'] for decision in combat['decisions'] if decision['source']['slot']==actor for node in decision['nodes'].values() for edge in node['transitions'] for operation in edge.get('effects',[]) if operation.get('op')=='set' and operation.get('path',[])[:2]==['battle_ai','contexts'] and operation['path'][-1]=='2'})
                             if not animations:raise ValueError('No original enemy attack drawing is referenced.')
                             for animation in animations:
                                 for damage in (0,4,5) if actor<3 else (-1,0,4,5,6):
-                                    clip=effects.on_foot_action(profile if actor<3 else bank,actor,target,animation,damage,profile=profile if actor<3 else None,destination_path=['battle','movement_goal'])
+                                    if actor<3 and animation>=22:
+                                        technique=next(ability for kit in combat['party_attacks'] if kit['character']==profile and kit['gear']<0 for ability in kit['techniques'] if ability['animation']==animation)
+                                        identifier=f'battle.technique.{actor}.{target}.{animation}.{damage}.character.{profile}'
+                                        request=effects.compile(identifier,dict(ability=technique['effect'],actor=str(actor),context=dict(origin=str(actor),target=str(target),damage_type=damage),controller_context=dict(recipient_iteration=True,target_slot_path=['battle','attack_drawing_target'],target_path=['battle','attack_target_actor'],target_extent_path=['battle','attack_target_extent'],target_height_path=['battle','attack_target_height'],target_camera_path=['battle','attack_camera_actors'])),None)
+                                        root=next(flow for flow in effects.catalog if flow['id']==identifier)
+                                        root['enter'].append(dict(op='copy',path=['battle','attack_drawing_target'],value_path=['battle','attack_initial_target']))
+                                        clip=dict(request=request)
+                                    else:clip=effects.on_foot_action(profile if actor<3 else bank,actor,target,animation,damage,profile=profile if actor<3 else None,destination_path=['battle','movement_goal'])
                                     clips.append(dict(actor=actor,character=profile,animation=animation,damage=damage,kind='attack',request=clip['request']))
                     item_ids=(1,2,3)
                     for actor in party_slots:
@@ -601,6 +633,14 @@ class BattleAssetImporter(RigAssetImporter):
                             clip['flow']['enter'].append(dict(op='copy',path=['battle','attack_drawing_target'],value_path=['battle','attack_initial_target']))
                             effects.roots.append(identifier)
                             clips.append(dict(actor=actor,character=-1,animation=effect,damage=0,kind='item',request=clip['request']))
+                    for actor in actors:
+                        enemy=next((enemy for enemy in combat['enemies'] if enemy['slot']==actor),None)
+                        for profile in library if actor<3 else (-1,):
+                            bank=f'party.base.{profile}' if actor<3 else f'enemy.{importer.configuration[0]}.{enemy["type"]}'
+                            installed_reactions={reaction['animation'] for reaction in reactions if reaction['actor']==actor and reaction['character']==profile}
+                            for animation in sorted(effects.target_animations.get(str(actor),set())-installed_reactions):
+                                clip=effects.on_foot_action(bank,actor,enemies[0] if actor<3 else 0,animation,0,reaction=True,profile=profile if actor<3 else None,dynamic_target=True)
+                                reactions.append(dict(actor=actor,character=profile,animation=animation,origin=-1,request=clip['request'],generation=['battle_effects','_pool','reaction.'+str(actor),'generation']))
                     effects.link_timelines();assets.update(effects.install(folder,document=document))
                     starters=[]
                     for index,clip in enumerate(clips):
@@ -717,7 +757,7 @@ class BattleAssetImporter(RigAssetImporter):
             cinematic.program['world'].update(vars={},entities={},requests={},battle_drawing=[0]+[enemy['slot'] for enemy in combat['enemies']])
             clips=[];reactions=[];assets={};effects=None
             if interactive:
-                geometry={str(slot):dict(height_path=['battle_frames',str(slot),'frame_height'],extent_path=['battle_frames',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) for slot in (0,)+tuple(enemy['slot'] for enemy in combat['enemies'])}
+                geometry={str(slot):dict(height_path=['battle_frames',str(slot),'frame_height'],extent_path=['battle_frames',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale'],**{key:context['actors'][str(slot)][key] for key in ('rig',) if key in context['actors'][str(slot)]},mixed=slot==0) for slot in (0,)+tuple(enemy['slot'] for enemy in combat['enemies'])}
                 effects=BattleEffectCompiler(self.disc,geometry,asset_namespace=f'{self.field}.{self.battle}',clock_path=['presentation','actor_tick'],serial_actor_pool=True)
                 assets.update(self.install_party_sprites(destination,(0,),(0,1,21),effects=effects,battle_attack_voice_enabled=True))
                 assets.update(self.install_enemy_sprites(destination,(0,1),effects=effects))
@@ -729,34 +769,37 @@ class BattleAssetImporter(RigAssetImporter):
                     reactions.append(dict(actor=0,character=0,gear=-1,animation=animation,origin=-1,request=clip['request'],generation=['battle_effects','_pool','reaction.0','generation']))
                 descriptor=assets['character.battle-fei']['source']['death'];clip=effects.party_death(0,0,descriptor)
                 clips.append(dict(actor=0,character=0,gear=-1,animation=21,damage=0,kind='death',request=clip['request']))
-                for animation in range(7):
+                preparation=effects.on_foot_action('party.base.0',0,3,17,0,profile=0)
+                clips.append(dict(actor=0,character=0,gear=-1,animation=17,damage=0,kind='item_prepare',request=preparation['request']))
+                for animation in (*range(7),30):
                     for damage in (0,4,5):
-                        clip=effects.on_foot_action(0,0,3,animation,damage,profile=0,destination_path=['battle','movement_goal'])
+                        if animation==30:
+                            identifier=f'battle.technique.0.3.30.{damage}.character.0'
+                            request=effects.compile(identifier,dict(ability=14,actor='0',context=dict(origin='0',target='3',damage_type=damage),controller_context=dict(recipient_iteration=True,target_slot_path=['battle','attack_drawing_target'],target_path=['battle','attack_target_actor'],target_extent_path=['battle','attack_target_extent'],target_height_path=['battle','attack_target_height'],target_camera_path=['battle','attack_camera_actors'])),None)
+                            next(flow for flow in effects.catalog if flow['id']==identifier)['enter'].append(dict(op='copy',path=['battle','attack_drawing_target'],value_path=['battle','attack_initial_target']))
+                            clip=dict(request=request)
+                        else:clip=effects.on_foot_action(0,0,3,animation,damage,profile=0,destination_path=['battle','movement_goal'])
                         clips.append(dict(actor=0,character=0,gear=-1,animation=animation,damage=damage,kind='attack',request=clip['request']))
                 for index,clip in enumerate(clips):
                     identifier=f'battle.drawing.request.{index}';clip['starter']=identifier
                     cinematic.program['catalog'].append(dict(id=identifier,repeatable=True,entry='start',nodes={'start':dict(transitions=[dict(automatic=True,effects=[dict(op='add',path=clip['request'],value=1)],end='complete')])}))
-                for animation in (8,9,10,12):
-                    identifier=f'battle.reaction.gear.3.0.{animation}';path=['battle_effects',identifier]
-                    effects.world[identifier]=dict(requested=0,running=0,completed=0)
-                    cinematic.program['catalog'].append(dict(id=identifier,auto_start=True,repeatable=True,when=dict(path=path+['requested'],op='gt',value_path=path+['completed']),enter=[dict(op='copy',path=path+['running'],value_path=path+['requested'])],on_end=[dict(op='copy',path=path+['completed'],value_path=path+['running'])],entry='start',nodes=dict(start=dict(transitions=[dict(automatic=True,commands=[dict(type='battle.rig_action',args=dict(actor='3',origin='0',target='0',action=animation,damage_type=0),**{'await':True})],to='finished')]),finished=dict(transitions=[dict(action='event.complete',end='complete')]))))
-                    reactions.append(dict(actor=3,character=-1,animation=animation,origin=0,request=path+['requested'],program=identifier))
             def drawing(actor,target,animation,damage,kind):
                 identifier=f'battle.drawing.{kind}.{actor}.{target}.{animation}.{damage}'
                 cinematic.program['catalog'].append(dict(id=identifier,repeatable=True,entry='start',nodes=dict(
                     start=dict(transitions=[dict(automatic=True,commands=[dict(type='battle.rig_action',args=dict(actor=str(actor),origin=str(actor),target=str(target),action=animation,damage_type=damage),**{'await':True})],to='finished')]),
                     finished=dict(transitions=[dict(action='event.complete',end='complete')]))))
-                clips.append(dict(kind=kind,actor=actor,character=0 if actor==0 else -1,gear=0 if actor==0 else -1,target=target,animation=animation,damage=damage,starter=identifier))
+                clips.append(dict(kind=kind,actor=actor,character=0 if actor==0 else -1,gear=0 if actor==0 else -1,target=-1 if kind=='death' else target,animation=animation,damage=damage,starter=identifier))
             for actor in (0,)+tuple(enemy['slot'] for enemy in combat['enemies']):
                 if actor==0:
                     profile=next(profile for profile in combat['party_attacks'] if profile['gear']>=0)
-                    animations=[entry['animation'] for entry in profile['inputs'][0]]
+                    animations=[entry['animation'] for entry in profile['inputs'][0]]+[entry['animation'] for entry in profile.get('techniques',[])]
                     targets=[enemy['slot'] for enemy in combat['enemies'] if enemy['character']['gear_max_hp']>0]
                 else:
                     if not context['actors'][str(actor)].get('rig'):continue
                     animations=sorted({animation for flow in combat['decisions'] if flow['source']['slot']==actor for animation in flow['source']['animation_ids']})
                     targets=[0]
                 if not animations:cinematic.variant(str(actor),str(actor),'0',10,0)
+                if actor==0:drawing(actor,actor,21,0,'death')
                 for target in targets:
                     if animations:
                         drawing(actor,target,2,0,'approach');drawing(actor,target,4,0,'return')
@@ -1003,4 +1046,5 @@ class BattleAssetImporter(RigAssetImporter):
             picture.save(destination/(name+'.png'))
             document['textures'][name] = name+'.png'
         (destination/'arena.json').write_text(json.dumps(document,separators=(',',':'))+'\n')
+        document['environment_model_count']=len(document['models'])
         return document

@@ -7,63 +7,95 @@ public sealed partial class BattleEncounter
 {
     public bool OpenItems()
     {
-        if (!PlayerCanAct || !State.Controls.ItemsEnabled || !State.Controls.Ready || State.Controls.Menu!=4 || State.Items.Stage!=BattleItemStage.Idle || (State[State.Cycle.Slot].Character.CommandsEnabled&0x20)!=0) return false;
+        if (!PlayerCanAct || !State.Controls.ItemsEnabled || !State.Controls.Ready || State.Controls.Menu!=2 || State.Selection.Stage!=BattleSelectionStage.Idle || (State[State.Cycle.Slot].Character.CommandsEnabled&0x10)!=0) return false;
         var result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.BuildItemInventory));if (!result.Succeeded) throw new InvalidOperationException(result.Error);
-        var items=State.Items;items.Stage=BattleItemStage.List;items.Cursor=items.Scroll=items.Counter=0;items.Pointer=4;items.Target=-1;items.Revision++;
+        var selection=State.Selection;selection.Kind=BattleSelectionKind.Items;selection.Stage=BattleSelectionStage.List;selection.Cursor=selection.Scroll=selection.Counter=0;selection.Pointer=4;selection.Target=-1;selection.Revision++;
         State.Controls.Ready=false;return true;
     }
-    private bool SetItemButtons(int pressed)
+    public ReadOnlySpan<BattleTechnique?> Techniques => State.Cycle.Slot is >=0 and <3?_techniques[State.Cycle.Slot][State[State.Cycle.Slot].Mounted?1:0]:[];
+    public bool TechniqueAvailable(int ability)
     {
-        var items=State.Items;var controls=State.Controls;int actor=State.Cycle.Slot;
+        if((uint)ability>=16 || Techniques.Length!=16 || Techniques[ability] is not { } technique)return false;
+        var actor=State[State.Cycle.Slot];int learned=actor.Mounted?actor.Character.Abilities3:actor.Character.Abilities1;
+        return (learned&(0x8000>>ability))!=0 && actor.Character.Ep>=technique.Cost;
+    }
+    public bool OpenTechniques()
+    {
+        if(!PlayerCanAct || !State.Controls.Ready || State.Controls.Menu!=4 || State.Selection.Stage!=BattleSelectionStage.Idle || (State[State.Cycle.Slot].Character.CommandsEnabled&0x20)!=0)return false;
+        var selection=State.Selection;selection.Kind=BattleSelectionKind.Techniques;selection.Stage=BattleSelectionStage.List;selection.Cursor=selection.Scroll=selection.Counter=0;selection.Pointer=4;selection.Target=-1;selection.Revision++;State.Controls.Ready=false;return true;
+    }
+    private bool SetSelectionButtons(int pressed)
+    {
+        var items=State.Items;var selection=State.Selection;var controls=State.Controls;int actor=State.Cycle.Slot;
         int direction=(pressed&0x2000)!=0?0:(pressed&0x4000)!=0?1:(pressed&0x8000)!=0?2:(pressed&0x1000)!=0?3:-1;
         bool cancel=(pressed&0x40)!=0 && (pressed&0xf020)==0,confirm=(pressed&0x20)!=0 && (pressed&0xf000)==0;
-        if (items.Stage==BattleItemStage.List)
+        if (selection.Stage==BattleSelectionStage.List)
         {
-            int index=items.Scroll*2+items.Cursor;
+            int index=selection.Scroll*2+selection.Cursor;bool techniques=selection.Kind==BattleSelectionKind.Techniques;int count=techniques?16:48,cells=techniques?12:16;
             if (direction>=0)
             {
-                int delta=direction switch { 0 when index<47=>1,1 when index<46=>2,2 when index>0=>-1,3 when index>=2=>-2,_=>0 };
+                int delta=direction switch { 0 when index<count-1=>1,1 when index<count-2=>2,2 when index>0=>-1,3 when index>=2=>-2,_=>0 };
                 if (delta==0) return false;
-                items.Cursor+=delta;
-                if (items.Cursor>=16) { items.Cursor-=2;items.Scroll++; } else if (items.Cursor<0) { items.Cursor+=2;items.Scroll--; }
-                items.Revision++;return true;
+                selection.Cursor+=delta;
+                if (selection.Cursor>=cells) { selection.Cursor-=2;selection.Scroll++; } else if (selection.Cursor<0) { selection.Cursor+=2;selection.Scroll--; }
+                selection.Revision++;return true;
             }
-            if (cancel) { items.Stage=BattleItemStage.Idle;controls.Ready=true;items.Revision++;return true; }
+            if (cancel) { selection.Stage=BattleSelectionStage.Idle;controls.Ready=true;selection.Revision++;return true; }
             if (!confirm) return false;
-            items.Item=items.Order[index];if (items.Item is <1 or >47 || !items.Presentable[items.Item]) return false;
-            var definition=_items[items.Item];items.Descriptor=definition.Descriptor;
-            var result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.SelectAbilityTargets,State[actor],Item:definition));if (!result.Succeeded) throw new InvalidOperationException(result.Error);
-            items.Target=State.AbilityTargets.Default;
-            if (items.Target<0) return false;
-            items.Stage=BattleItemStage.Targeting;items.Revision++;
+            if(techniques)
+            {
+                if(!TechniqueAvailable(index))return false;
+                selection.Technique=index;selection.Descriptor=Techniques[index]!.Value.Descriptor;
+            }
+            else
+            {
+                items.Item=items.Order[index];if(items.Item is <1 or >47 || !items.Presentable[items.Item])return false;
+                selection.Descriptor=_items[items.Item].Descriptor;
+            }
+            var result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.SelectAbilityTargets,State[actor],Mask:selection.Descriptor));if (!result.Succeeded) throw new InvalidOperationException(result.Error);
+            selection.Target=State.AbilityTargets.Default;
+            if (selection.Target<0) return false;
+            selection.Stage=BattleSelectionStage.Targeting;selection.Revision++;
         }
         else
         {
             if (cancel)
             {
-                items.Stage=BattleItemStage.List;items.Revision++;
+                selection.Stage=BattleSelectionStage.List;selection.Revision++;
                 controls.CameraActor=actor;controls.CameraTarget=State[actor].CurrentTarget;
                 if ((uint)controls.CameraTarget<11) controls.TargetMask=1<<controls.CameraTarget;
                 return true;
             }
             if (direction>=0)
             {
-                var navigation=State.Navigation;navigation.Order=State.AbilityTargets.Order;navigation.Current=items.Target;navigation.Direction=direction;navigation.Requested=checked(navigation.Requested+1);
+                var navigation=State.Navigation;navigation.Order=State.AbilityTargets.Order;navigation.Current=selection.Target;navigation.Direction=direction;navigation.Requested=checked(navigation.Requested+1);
                 var result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.NavigateTarget));if (!result.Succeeded) throw new InvalidOperationException(result.Error);
-                if ((State.AbilityTargets.Mask&(1<<navigation.Selected))!=0) items.Target=navigation.Selected;
+                if ((State.AbilityTargets.Mask&(1<<navigation.Selected))!=0) selection.Target=navigation.Selected;
             }
             else if (confirm)
             {
-                var definition=_items[items.Item];if (!definition.Supported || World.Inventory.Quantity(items.Item)<=0) return false;
-                int mask=(items.Descriptor&7)!=0?State.AbilityTargets.Mask:1<<items.Target;
-                if (mask==0) return false;
-                items.CommittedMask=mask;items.ResultMask=items.Message=0;items.Stage=BattleItemStage.Committed;items.Revision++;controls.TargetMask=0;
-                State.PlayerPlan.Add(new BattleAction(BattleActionKind.Item,Argument:items.Item,TargetMask:mask) { Target=items.Target,Item=definition,Animation=definition.Effect });
-                var queue=State.Queue;queue.ExpectedActor=State[actor];queue.ExpectedProgram=BattleProgram.PlayerItem;queue.Requested=checked(queue.Requested+1);return true;
+                int mask=(selection.Descriptor&7)!=0?State.AbilityTargets.Mask:1<<selection.Target;
+                if(mask==0 || (mask&State.AbilityTargets.Mask)!=mask)return false;
+                if(selection.Kind==BattleSelectionKind.Techniques)
+                {
+                    if(!TechniqueAvailable(selection.Technique))return false;
+                    var technique=Techniques[selection.Technique]!.Value;
+                    State[actor].Character.Ep-=technique.Cost;State.RemainingAp=0;
+                    if(technique.PrepareAnimation>=0)State.PlayerPlan.Add(new(BattleActionKind.CastPrepare,Animation:technique.PrepareAnimation));
+                    State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:technique.Record,Animation:technique.Animation,TargetMask:mask));
+                }
+                else
+                {
+                    var definition=_items[items.Item];if(!definition.Supported || World.Inventory.Quantity(items.Item)<=0)return false;
+                    items.ResultMask=items.Message=0;
+                    State.PlayerPlan.Add(new BattleAction(BattleActionKind.Item,Argument:items.Item,TargetMask:mask){Target=selection.Target,Item=definition,Animation=definition.Effect});
+                }
+                selection.CommittedMask=mask;selection.Stage=BattleSelectionStage.Committed;selection.Revision++;controls.TargetMask=0;
+                var queue=State.Queue;queue.ExpectedActor=State[actor];queue.ExpectedProgram=selection.Kind==BattleSelectionKind.Techniques?BattleProgram.PlayerTechnique:BattleProgram.PlayerItem;queue.Requested=checked(queue.Requested+1);return true;
             }
             else return false;
         }
-        controls.CameraActor=-1;controls.CameraTarget=items.Target;controls.TargetMask=(items.Descriptor&7)!=0?State.AbilityTargets.Mask:1<<items.Target;
+        controls.CameraActor=-1;controls.CameraTarget=selection.Target;controls.TargetMask=(selection.Descriptor&7)!=0?State.AbilityTargets.Mask:1<<selection.Target;
         return true;
     }
 }

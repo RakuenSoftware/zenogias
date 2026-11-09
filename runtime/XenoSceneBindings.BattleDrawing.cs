@@ -46,8 +46,8 @@ public sealed partial class XenoSceneBindings
                 string prefix="battle_effects/"+definition.Name+"/";
                 ReadOnlyText(prefix+"target_actor",world=>world.Battle![effect.TargetSlot].ActorId);
                 ReadOnlyInteger(prefix+"target_camera",_=>1<<effect.TargetSlot);
-                ReadOnlyInteger(prefix+"target_extent",world=>scene.GetPresentedActorDrawing(world.Battle![effect.TargetSlot].ActorId) is { } drawing?world.Battle[effect.TargetSlot].ScaleFrameBound(drawing.SourceExtent??0):0);
-                ReadOnlyInteger(prefix+"target_height",world=>scene.GetPresentedActorDrawing(world.Battle![effect.TargetSlot].ActorId) is { } drawing?world.Battle[effect.TargetSlot].ScaleFrameBound(drawing.SourceHeight??0):0);
+                ReadOnlyInteger(prefix+"target_extent",world=>world.Battle![effect.TargetSlot].Mounted?(int)(scene.GetRigDrawingHeight(world.Battle[effect.TargetSlot].ActorId)*64)>>1:scene.GetPresentedActorDrawing(world.Battle[effect.TargetSlot].ActorId) is { } drawing?world.Battle[effect.TargetSlot].ScaleFrameBound(drawing.SourceExtent??0):0);
+                ReadOnlyInteger(prefix+"target_height",world=>world.Battle![effect.TargetSlot].Mounted?(int)(scene.GetRigDrawingHeight(world.Battle[effect.TargetSlot].ActorId)*64):scene.GetPresentedActorDrawing(world.Battle[effect.TargetSlot].ActorId) is { } drawing?world.Battle[effect.TargetSlot].ScaleFrameBound(drawing.SourceHeight??0):0);
                 ReadDependency(prefix+"target_extent","_event_clock");ReadDependency(prefix+"target_height","_event_clock");
             }
         }
@@ -71,6 +71,7 @@ public sealed partial class XenoSceneBindings
         Integer("battle/attack_drawing_target",static world=>world.Battle!.CurrentDrawingRecipient,static (world,value)=>
         {if(value is <0 or >=Combat.BattleState.SlotCount)throw new ArgumentOutOfRangeException(nameof(value));world.Battle!.DrawingRecipient=(int)value;});
         ReadOnlyInteger("battle/attack_camera_actors",static world=>1<<world.Battle!.CurrentDrawingRecipient);
+        ReadOnlyInteger("battle/attack_group_camera_mask",static world=>(1<<world.Battle!.Queue.Actor!.Slot)|world.Battle.Queue.Playback.Current.TargetMask);
         ReadOnlyInteger("battle/attack_pair_camera_actors",static world=>(1<<world.Battle!.Queue.Actor!.Slot)|(1<<world.Battle.CurrentDrawingRecipient));
         ReadOnlyInteger("battle/attack_origin_camera_actors",static world=>1<<world.Battle!.Queue.Actor!.Slot);
         ReadOnlyText("battle/attack_origin_actor",static world=>world.Battle!.Queue.Actor!.ActorId);
@@ -86,35 +87,40 @@ public sealed partial class XenoSceneBindings
             ReadDependency(prefix+"mounted","_event_clock");
             int gearHeight=0;
             if(program.TryGetProperty("battle_heights",out var heights))foreach(var height in heights.EnumerateArray())if(height[0].GetInt32()==slot)gearHeight=height[1].GetInt32();
-            ReadOnlyInteger("battle_frames/"+actorId+"/camera_height",world=>world.Battle![slot].Mounted?gearHeight:64);
+            foreach(var installed in scene.RigBanks)if(installed.Key.Actor==actorId)
+            {
+                installed.Value.DrawingHeight=gearHeight/64f;
+                installed.Value.DrawingScale=installed.Value.FindChild("Bone0",true,false) as Node3D;
+            }
+            ReadOnlyInteger("battle_frames/"+actorId+"/camera_height",world=>world.Battle![slot].Mounted?(int)(scene.GetRigDrawingHeight(actorId)*64):64);
             ReadDependency("battle_frames/"+actorId+"/camera_height","_event_clock");
             Boolean(prefix+"source_mirror",world=>world.Battle![slot].SourceMirror,(world,value)=>world.Battle![slot].SourceMirror=value);
-            ReadOnlyInteger("battle_frames/"+actorId+"/frame_extent",world=>scene.GetPresentedActorDrawing(actorId) is { } drawing?world.Battle![slot].ScaleFrameBound(drawing.SourceExtent??0):0);
-            ReadOnlyInteger("battle_frames/"+actorId+"/frame_height",world=>scene.GetPresentedActorDrawing(actorId) is { } drawing?world.Battle![slot].ScaleFrameBound(drawing.SourceHeight??0):0);
+            ReadOnlyInteger("battle_frames/"+actorId+"/frame_extent",world=>world.Battle![slot].Mounted?(int)(scene.GetRigDrawingHeight(actorId)*64)>>1:scene.GetPresentedActorDrawing(actorId) is { } drawing?world.Battle[slot].ScaleFrameBound(drawing.SourceExtent??0):0);
+            ReadOnlyInteger("battle_frames/"+actorId+"/frame_height",world=>world.Battle![slot].Mounted?(int)(scene.GetRigDrawingHeight(actorId)*64):scene.GetPresentedActorDrawing(actorId) is { } drawing?world.Battle[slot].ScaleFrameBound(drawing.SourceHeight??0):0);
             ReadDependency("battle_frames/"+actorId+"/frame_extent","_event_clock");ReadDependency("battle_frames/"+actorId+"/frame_height","_event_clock");
         }
         ReadOnlyInteger("battle/attack_target_extent",world=>
         {
             var target=world.Battle![world.Battle.CurrentDrawingRecipient];
-            return scene.GetPresentedActorDrawing(target.ActorId) is { } drawing?target.ScaleFrameBound(drawing.SourceExtent??0):0;
+            return target.Mounted?(int)(scene.GetRigDrawingHeight(target.ActorId)*64)>>1:scene.GetPresentedActorDrawing(target.ActorId) is { } drawing?target.ScaleFrameBound(drawing.SourceExtent??0):0;
         });
         ReadDependency("battle/attack_target_extent","_event_clock");
         ReadOnlyInteger("battle/attack_origin_extent",world=>
         {
             var origin=world.Battle!.Queue.Actor!;
-            return scene.GetPresentedActorDrawing(origin.ActorId) is { } drawing?origin.ScaleFrameBound(drawing.SourceExtent??0):0;
+            return origin.Mounted?(int)(scene.GetRigDrawingHeight(origin.ActorId)*64)>>1:scene.GetPresentedActorDrawing(origin.ActorId) is { } drawing?origin.ScaleFrameBound(drawing.SourceExtent??0):0;
         });
         ReadDependency("battle/attack_origin_extent","_event_clock");
         ReadOnlyInteger("battle/attack_target_height",world=>
         {
             var target=world.Battle![world.Battle.CurrentDrawingRecipient];
-            return scene.GetPresentedActorDrawing(target.ActorId) is { } drawing?target.ScaleFrameBound(drawing.SourceHeight??0):0;
+            return target.Mounted?(int)(scene.GetRigDrawingHeight(target.ActorId)*64):scene.GetPresentedActorDrawing(target.ActorId) is { } drawing?target.ScaleFrameBound(drawing.SourceHeight??0):0;
         });
         ReadDependency("battle/attack_target_height","_event_clock");
         ReadOnlyInteger("battle/attack_origin_height",world=>
         {
             var origin=world.Battle!.Queue.Actor!;
-            return scene.GetPresentedActorDrawing(origin.ActorId) is { } drawing?origin.ScaleFrameBound(drawing.SourceHeight??0):0;
+            return origin.Mounted?(int)(scene.GetRigDrawingHeight(origin.ActorId)*64):scene.GetPresentedActorDrawing(origin.ActorId) is { } drawing?origin.ScaleFrameBound(drawing.SourceHeight??0):0;
         });
         ReadDependency("battle/attack_origin_height","_event_clock");
     }
@@ -131,7 +137,12 @@ public sealed partial class XenoSceneBindings
         var reactions=_battleReactions!;
         var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt _) =>
         {
-            if (!int.TryParse(actor(world),NumberStyles.None,CultureInfo.InvariantCulture,out int slot) || (uint)slot>=11 || reactions[slot,world.Battle![slot].Mounted?1:0,animation,world.Battle.Queue.Actor!.Slot] is not { } request) return Error.DoesNotExist;
+            if (!int.TryParse(actor(world),NumberStyles.None,CultureInfo.InvariantCulture,out int slot) || (uint)slot>=11)return Error.DoesNotExist;
+            // Retail 800245f4: a mounted body's sprite has no default bank;
+            // this sprite-animation request clears its cursor and returns.
+            // Its mecha controller receives the separate rig-action requests.
+            if(world.Battle![slot].Mounted)return Error.Ok;
+            if(reactions[slot,0,animation,world.Battle.Queue.Actor!.Slot] is not { } request)return Error.DoesNotExist;
             request(world);return Error.Ok;
         });
         return _=>prepared;

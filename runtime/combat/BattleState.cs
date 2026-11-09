@@ -115,6 +115,7 @@ public sealed class BattleState
     public BattleTiming Timing { get; } = new();
     public BattleControls Controls { get; } = new();
     public BattleItems Items { get; } = new();
+    public BattleSelection Selection { get; } = new();
     public AbilityTargets AbilityTargets { get; } = new();
     public BattleDamageDisplays Displays { get; } = new();
     public EnemyDecisions Decisions { get; } = new();

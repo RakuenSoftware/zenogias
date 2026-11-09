@@ -49,6 +49,38 @@ public partial class ValidateNativeEffectValues:Node3D,IFlowPresentation<XenoPre
                     var battle=world.BeginBattle();battle.Queue.Actor=battle[3];
                     var plan=new System.Collections.Generic.List<BattleAction>{new(BattleActionKind.Attack,TargetMask:recipientMask.GetInt32()){Target=0}};battle.Queue.Playback.Begin(ref plan);battle.Queue.Playback.Advance();
                 }
+                using var stageMaterial=new StandardMaterial3D {AlbedoColor=new(1,.5f,.25f,.75f)};
+                using var effectMaterial=new StandardMaterial3D {AlbedoColor=new(.2f,.4f,.6f,.8f)};
+                using var stageMesh=new ArrayMesh();using var effectMesh=new ArrayMesh();
+                if(test.TryGetProperty("geometry_tint",out var tint))
+                {
+                    using var arrays=new Godot.Collections.Array();arrays.Resize((int)Mesh.ArrayType.Max);arrays[(int)Mesh.ArrayType.Vertex]=new Vector3[]{Vector3.Zero,Vector3.Right,Vector3.Up};
+                    stageMesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles,arrays);stageMesh.SurfaceSetMaterial(0,stageMaterial);
+                    effectMesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles,arrays);effectMesh.SurfaceSetMaterial(0,effectMaterial);
+                    scene.ModelMeshes.Add(stageMesh);scene.ModelMeshes.Add(effectMesh);
+                    if(scene.PrepareGeometryTint(1)!=Error.Ok || scene.SetGeometryTint(tint.GetProperty("first").GetInt32(),1)!=Error.Ok || scene.SetGeometryTint(tint.GetProperty("last").GetInt32(),tint.GetProperty("duration").GetInt32())!=Error.Ok)throw new Exception("Cannot bind the arena palette.");
+                    scene.GeometryTint!.Advance(tint.GetProperty("elapsed").GetInt32());int weight=tint.GetProperty("weight").GetInt32();float gain=1-weight/32f;
+                    if(scene.GeometryTint.Weight!=weight || stageMaterial.AlbedoColor!=new Color(gain,gain*.5f,gain*.25f,.75f) || effectMaterial.AlbedoColor!=new Color(.2f,.4f,.6f,.8f))throw new Exception("The arena tint changed its native integer clock, alpha or effect palette: "+test.GetProperty("name"));
+                    assertions+=4;
+                }
+                if(test.TryGetProperty("motion_steering",out var steering))
+                {
+                    var velocity=steering.GetProperty("velocity");var point=steering.GetProperty("destination");var expected=steering.GetProperty("expected");
+                    float quantum=128*60f/(65536*64);
+                    var update=new ActorMotionUpdate(Velocity:new(velocity[0].GetSingle(),velocity[1].GetSingle(),velocity[2].GetSingle()),Destination:new(point[0].GetSingle(),point[1].GetSingle(),point[2].GetSingle()),CaptureDestination:true);
+                    var turn=new ActorMotionUpdate(SteeringRadians:steering.GetProperty("maximum").GetInt32()*4*Mathf.Tau/4096,PositionQuantum:1/64f,SteeringVelocityQuantum:quantum,SteeringAngleQuantum:Mathf.Tau/4096);
+                    if(scene.SetActorMotion("1000",update)!=Error.Ok || scene.SetActorMotion("1000",turn)!=Error.Ok)throw new Exception("Cannot steer the native integrator.");
+                    var actual=scene.ActorMotion["1000"].Velocity;
+                    for(int axis=0;axis<3;axis++)if(Math.Abs(actual[axis]-expected[axis].GetSingle())>quantum*4)throw new Exception($"{test.GetProperty("name")}: steered velocity {actual}, native {expected}.");
+                    assertions+=3;
+                }
+                if(test.TryGetProperty("motion_step",out var motionStep))
+                {
+                    var velocity=motionStep.GetProperty("velocity");int ticks=motionStep.GetProperty("ticks").GetInt32();
+                    var update=new ActorMotionUpdate(Velocity:new(velocity[0].GetSingle(),velocity[1].GetSingle(),velocity[2].GetSingle()),Acceleration:new(0,motionStep.GetProperty("gravity").GetSingle(),0),Integration:MotionIntegration.Explicit);
+                    if(scene.SetActorMotion("1000",update)!=Error.Ok || scene.AdvanceActorMotion("1000",ticks)!=Error.Ok || scene.ActorPresentationTick!=0)throw new Exception("Motion prewarming advanced another owner or clock.");
+                    assertions++;
+                }
                 var bindings=new XenoSceneBindings(test,scene,_audio,static(_,asset)=>new AudioStreamWav { ResourceName=asset,MixRate=8000,Data=new byte[8000] });
                 var catalog=test.GetProperty("catalog");var programs=new FlowProgram<XenoWorld,XenoPresentation>[catalog.GetArrayLength()];int slot=0;
                 foreach(var program in catalog.EnumerateArray()) { programs[slot]=FlowProgram<XenoWorld,XenoPresentation>.Compile(program,bindings,waitSignal:slot,observerSlot:slot);slot++; }

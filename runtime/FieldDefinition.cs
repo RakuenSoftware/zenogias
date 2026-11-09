@@ -16,11 +16,13 @@ public sealed class FieldDefinition
     public string[] EffectActors { get; }
     public string[] EffectSpriteActors { get; }
     public string[] TargetMarkerActors { get; }
+    public int EnvironmentModelCount { get; }
     public string BattleInterface { get; }
     public string ResultInterface { get; }
 
     public FieldDefinition(GDictionary source)
     {
+        EnvironmentModelCount=source.GetValueOrDefault("environment_model_count",0).AsInt32();
         using var entries=source.GetValueOrDefault("entries",new GArray()).AsGodotArray();Entries=new FieldSpawn[entries.Count];
         for (int index=0;index<Entries.Length;index++)
         {

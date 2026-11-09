@@ -10,7 +10,7 @@ public sealed partial class BattleEncounter
     {
         if (!ReferenceEquals(World.Battle,State)) return new(false,"The encounter has retired.");
         if(State.Script is {CombatActive:false})return CommandResult.Success;
-        State.Displays.AdvanceTick();State.Items.AdvanceTick();
+        State.Displays.AdvanceTick();State.Selection.AdvanceTick();
         bool clockAdvanced=false;
         for (int transitions=0;transitions<32;transitions++)
         {
@@ -61,7 +61,7 @@ public sealed partial class BattleEncounter
                     // Player AP choices own the remaining turn. Completing an animation does not end it.
                     if (cycle.Stage==TurnStage.Active && cycle.Slot<3)
                     {
-                        if (queue.Program is BattleProgram.PlayerReturn or BattleProgram.PlayerItem || queue.Program==BattleProgram.PlayerAttack && (State.RemainingAp<=0 || State[cycle.Slot].Hp<=0 || (uint)State.SelectedTarget>=11 || State[State.SelectedTarget].Hp<=0)) cycle.Completed=cycle.Requested;
+                        if (queue.Program is BattleProgram.PlayerReturn or BattleProgram.PlayerItem or BattleProgram.PlayerTechnique || queue.Program==BattleProgram.PlayerAttack && (State.RemainingAp<=0 || State[cycle.Slot].Hp<=0 || (uint)State.SelectedTarget>=11 || State[State.SelectedTarget].Hp<=0)) cycle.Completed=cycle.Requested;
                         return result;
                     }
                     break;

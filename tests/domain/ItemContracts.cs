@@ -66,7 +66,7 @@ internal static class ItemContracts
                     var actor=new CharacterState(slot) { Mounted=input.GetProperty("mounted").GetBoolean(),Status7c=input.GetProperty("status7c").GetInt32() };actor.Gear.Status7c=input.GetProperty("gear_status7c").GetInt32();
                     if (slot<3) { world.Roster.AddInactive(actor);world.Roster.Activate(slot);battle[slot].BindParty(slot); } else battle[slot].SetEnemy(actor);
                 }
-                var command=new CombatCommand(CombatOperation.SelectAbilityTargets,battle[test.GetProperty("caster").GetInt32()],Item:new(test.GetProperty("descriptor").GetInt32(),0,0,0,0));
+                var command=new CombatCommand(CombatOperation.SelectAbilityTargets,battle[test.GetProperty("caster").GetInt32()],Mask:test.GetProperty("descriptor").GetInt32());
                 long before=GC.GetAllocatedBytesForCurrentThread();var selected=executor.ExecuteImmediate(world,command);bytes+=GC.GetAllocatedBytesForCurrentThread()-before;
                 if (!selected.Succeeded) throw new Exception(name+": "+selected.Error);
                 var targets=battle.AbilityTargets;

@@ -20,6 +20,9 @@ class BattleCinematicCompiler:
         self.rigs=self.arena.rig_importers()
         self.context=self.arena.event_context(self.rigs)
         if actors is not None:self.context['actors']=deepcopy(actors)
+        # The party Gear loader (800a9854) marks its separately loaded mesh.
+        # Encounter and cinematic model banks keep the constructor's mode0.
+        for actor,body in self.context['actors'].items():body['model_mode']=int((native_encounter or combat_events) and int(actor)<3)
         self.context['cinematic_without_damage_display']=not native_encounter
         self.context['transition']=transition
         self.program=BattleEventCompiler.from_disc(disc,field,battle,compact_invocations=True,native_encounter=native_encounter,combat_events=combat_events)
@@ -40,7 +43,7 @@ class BattleCinematicCompiler:
             world['gear_home'][actor]=deepcopy(geometry['position'])
             if geometry.get('rig'):world['gear_timelines'][actor]=dict(key='',serial=0,active=False,hit_type=0,volume=1.0)
 
-    def variant(self,actor,origin,target,action,damage_type=None,bank=None):
+    def variant(self,actor,origin,target,action,damage_type=None,bank=None,ability=None,script_actor=None):
         actor,origin,target=str(actor),str(origin),str(target)
         selected_bank=bank
         bank=bank if bank is not None else 226 if action==85 else self.rigs[self.context['actors'][actor]['rig']].basic_attack_bank if 32<=action<48 else None
@@ -53,9 +56,9 @@ class BattleCinematicCompiler:
             if len(candidates)!=1:raise ValueError('Gear auxiliary action has no unambiguous installed resource.')
             bank=candidates[0]
         if damage_type is not None and damage_type not in (-1,0,1,2,3,4,5,6,7):raise ValueError('Invalid native Gear damage result.')
-        identity=f'gear.{actor}.from.{origin}.to.{target}.action.{action}'+('' if damage_type is None else f'.damage.{damage_type}')+('' if selected_bank is None else f'.bank.{selected_bank}')
+        identity=f'gear.{actor}.from.{origin}.to.{target}.action.{action}'+('' if damage_type is None else f'.damage.{damage_type}')+('' if selected_bank is None else f'.bank.{selected_bank}')+('' if ability is None else f'.ability.{ability}')+('' if script_actor is None else f'.source.{script_actor}')
         if identity not in self.variants:
-            self.variants[identity]=(actor,origin,target,action,bank,damage_type)
+            self.variants[identity]=(actor,origin,target,action,bank,damage_type,ability,script_actor)
             self.pending.append(identity)
         return identity
 
@@ -64,7 +67,7 @@ class BattleCinematicCompiler:
         nodes=flow['nodes']
         actor=str(args['actor'])
         path=['rig_resources',actor]
-        identity=self.variant(actor,args.get('origin',actor),args['target'],args.get('action',args.get('animation')),args.get('damage_type',flow.get('source',{}).get('damage_type')),args.get('bank'))
+        identity=self.variant(actor,args.get('origin',actor),args.get('attack_target',args['target']),args.get('action',args.get('animation')),args.get('damage_type',flow.get('source',{}).get('damage_type')),args.get('bank'),args.get('ability'),args.get('script_actor'))
         tail=bool(args.get('tail',False))
         prefix=key+f'.invoke.{index}'
         suffix=prefix+'.continue'
@@ -125,10 +128,10 @@ class BattleCinematicCompiler:
             if self.context['actors'][actor].get('rig') and not any(variant[0]==actor for variant in self.variants.values()):self.variant(actor,actor,'0',10,0)
         while self.pending:
             identity=self.pending.pop(0)
-            actor,origin,target,action,bank,damage_type=self.variants[identity]
+            actor,origin,target,action,bank,damage_type,ability,script_actor=self.variants[identity]
             rig=self.rigs[self.context['actors'][actor]['rig']]
             try:
-                program=GearEventCompiler(rig,action,actor,bank,target,origin=origin,context=dict(self.context,**(dict(damage_type=damage_type) if damage_type is not None else {})),identity=identity).compile()
+                program=GearEventCompiler(rig,action,actor,bank,target,origin=origin,script_rig=self.rigs[self.context['actors'][script_actor]['rig']] if script_actor is not None else None,context=dict(self.context,**(dict(ability_resource=ability) if ability is not None else {}),**(dict(damage_type=damage_type) if damage_type is not None else {})),identity=identity).compile()
             except ValueError as error:
                 raise ValueError(f'{identity}: {error}') from error
             self.audio_requests.update(program['audio_requests'])
@@ -171,7 +174,7 @@ class BattleCinematicCompiler:
                 choices.append(dict(automatic=True,when={'all':[dict(path=resource+['anchor_actor'],value=target),dict(path=resource+['anchor'],op='ne',value_path=['gear_positions',target])]},effects=[dict(op='copy',path=resource+['anchor'],value_path=['gear_positions',target])],to='sample'))
             self.program['catalog'].insert(0,dict(id='gear.anchor.'+actor,auto_start=True,journal_transitions=False,entry='sample',nodes={'sample':dict(transitions=choices)}))
         from .battle_effects import BattleEffectCompiler
-        self.effects=effects if effects is not None else BattleEffectCompiler(self.disc,self.context['actors'],asset_namespace=f'{self.arena.field}.{self.arena.battle}')
+        self.effects=effects if effects is not None else BattleEffectCompiler(self.disc,self.context['actors'],asset_namespace=f'{self.arena.field}.{self.arena.battle}',clock_path=['presentation','actor_tick'])
         effect_paths={identifier:self.effects.compile(identifier,args,self.rigs[self.context['actors'][args['actor']]['rig']]) for identifier,args in self.effect_requests.items()}
         self.effects.link_timelines()
         for flow in self.program['catalog']:

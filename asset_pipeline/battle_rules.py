@@ -1362,7 +1362,7 @@ class BattleRulesCompiler:
         if attack[0x16]==0:
             if flags&0x100 and (attack[0x1a]!=1 or attack[0x1b]!=1):raise ValueError('Unconverted ether power or defence selector.')
             if not flags&0x100 and (attack[0x1a]==1 or attack[0x1b] or attack[0x22]):raise ValueError('Unverified physical stat or element selector.')
-            if flags&~0x8d00 or attack[0x10]&~0xf0 or attack[0x1a] not in (0,1,2) or attack[0x1b] not in (0,1) or attack[0x22]&~0x3f:
+            if flags&~0x8d01 or attack[0x10]&~0xf0 or attack[0x1a] not in (0,1,2) or attack[0x1b] not in (0,1) or attack[0x22]&~0x3f:
                 raise ValueError('Physical record requires another weapon, element or damage handler.')
             return dict(operation='physical',power=attack[0x11],hit_modifier=struct.unpack_from('<b',attack,0x15)[0],
                         **(dict(attack_flags=flags) if flags else {}),**(dict(power_components=attack[0x10]) if attack[0x10] else {}),

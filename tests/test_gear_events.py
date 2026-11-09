@@ -11,7 +11,7 @@ class GearEventsTests(unittest.TestCase):
             for selector,target in ((0xfd,'4'),(0xfe,'3'),(0xff,destination),(0,'0')):
                 compiler=self.compiler(bytes((0x14,recipient,selector,38,2,0)));compiler.target='5';compiler.origin='3'
                 command=compiler.compile()['catalog'][-1]['nodes']['pc.0000']['transitions'][0]['commands'][0]
-                self.assertEqual(command['args'],dict(actor=destination,origin='3',target=target,action=38,tail=recipient==0xfd))
+                self.assertEqual(command['args'],dict(actor=destination,origin='3',target=target,attack_target='5',script_actor=target,action=38,tail=recipient==0xfd))
 
     def test_last_pose_sample_can_publish_its_event_without_an_extra_wait(self):
         rig=SimpleNamespace(data1=[b'',b'',struct.pack('<2h',0,-1)],ANIMATION_RATE=30)

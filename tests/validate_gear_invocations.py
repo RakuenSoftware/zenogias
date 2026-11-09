@@ -16,6 +16,28 @@ def main():
     with XenogearsDisc(sys.argv[1]) as disc:overlay=unpack(disc.file(38))
     assert hashlib.sha256(overlay).hexdigest()=='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291'
     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay)
+    source_cases=0
+    for action in (0,38,67):
+        machine=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);machine.mem_map(0,0x200000);machine.mem_write(0x6faf0,overlay)
+        machine.mem_write(0x120008,struct.pack('<I',0x80140000));machine.mem_write(0x120208,struct.pack('<I',0x80141000))
+        machine.mem_write(0x140000+action*4,struct.pack('<I',0x80150000));machine.mem_write(0x141000+action*4,struct.pack('<I',0x80151000));machine.mem_write(0xc3e30,struct.pack('<H',1<<5))
+        machine.hook_add(UC_HOOK_CODE,lambda m,*_:m.reg_write(UC_MIPS_REG_PC,m.reg_read(UC_MIPS_REG_RA)),begin=0x800aad54,end=0x800aad54)
+        for register,value in ((UC_MIPS_REG_A0,0x80120000),(UC_MIPS_REG_A1,0x80120200),(UC_MIPS_REG_A2,0),(UC_MIPS_REG_A3,action),(UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_RA,0x801ff000)):machine.reg_write(register,value)
+        machine.emu_start(0x800aa934,0x801ff000,count=1000)
+        assert struct.unpack('<I',machine.mem_read(0x120010,4))[0]==0x80151000
+        assert struct.unpack('<H',machine.mem_read(0x12010a,2))[0]==1<<5
+        actor_actions=[[]]+[b'actor' for _ in range(80)];source_actions=[[]]+[b'source' for _ in range(80)]
+        own=SimpleNamespace(data2=[actor_actions,b''],parts=lambda value:value);source=SimpleNamespace(data2=[source_actions,b''],parts=lambda value:value)
+        converted=GearEventCompiler(own,action,'0',target='5',script_rig=source)
+        assert converted.code==b'source' and converted.target=='5' and converted.poses==[]
+        source_cases+=1
+    mode_cases=0
+    for mode in (0,1):
+        cpu.mem_write(0x120022,bytes((mode,)));cpu.mem_write(0x140000,bytes.fromhex('1000'))
+        for register,value in ((UC_MIPS_REG_SP,0x801fe000),(UC_MIPS_REG_S3,0x80140000),(UC_MIPS_REG_S4,0x80120000)):cpu.reg_write(register,value)
+        cpu.emu_start(0x800ac838,0x800adebc if mode else 0x800ad594,count=100)
+        assert cpu.reg_read(UC_MIPS_REG_PC)==(0x800adebc if mode else 0x800ad594)
+        mode_cases+=1
     calls=[]
     def invoke(machine,*_):
         calls.append(tuple(machine.reg_read(register) for register in (UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A3)))
@@ -86,7 +108,7 @@ def main():
             assert len(camera_calls)==1 and camera_calls[0][0]==(0 if opcode==0x67 else opcode-0x5e),camera_calls
             assert cpu.mem_read(0xc3df8,1)==bytes((enabled,))
             camera_cases+=1
-    print(f'XENO_RETAIL_GEAR_INVOCATIONS_PASS cases={cases} original_selector=1 original_recipient_loop=1 independent_targets=1 tail_handoff=1 empty_recipient_masks={empty_cases} reaction_masks={reaction_cases} inactive_camera_commands={camera_cases}')
+    print(f'XENO_RETAIL_GEAR_INVOCATIONS_PASS cases={cases} independent_script_sources={source_cases} mesh_loading_modes={mode_cases} original_selector=1 original_recipient_loop=1 independent_targets=1 tail_handoff=1 empty_recipient_masks={empty_cases} reaction_masks={reaction_cases} inactive_camera_commands={camera_cases}')
 
 
 if __name__=='__main__':main()

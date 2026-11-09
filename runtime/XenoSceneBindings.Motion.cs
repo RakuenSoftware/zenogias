@@ -14,6 +14,21 @@ public sealed partial class XenoSceneBindings
         string type = command.GetProperty("type").GetString()!;
         var args = command.GetProperty("args"); string actor = args.GetProperty("actor").GetString()!; var scene = _scene;
         bool bound = command.TryGetProperty("args_from", out var operands);
+        if(type=="actor.motion_steer")
+        {
+            foreach(var property in args.EnumerateObject())if(property.Name is not ("actor" or "radians" or "position_quantum" or "velocity_quantum" or "angle_quantum"))throw new ArgumentException("Unbound steering argument: "+property.Name);
+            if(bound && operands.EnumerateObject().MoveNext())throw new ArgumentException("Steering uses its captured integrator destination.");
+            var steering=new ActorMotionUpdate(SteeringRadians:args.GetProperty("radians").GetSingle(),PositionQuantum:args.GetProperty("position_quantum").GetSingle(),SteeringVelocityQuantum:args.GetProperty("velocity_quantum").GetSingle(),SteeringAngleQuantum:args.GetProperty("angle_quantum").GetSingle());
+            var turn=new XenoPresentation((XenoWorld _,in PresentationReceipt _)=>scene.SetActorMotion(actor,steering));return _=>turn;
+        }
+        if (type == "actor.motion_step")
+        {
+            foreach (var property in args.EnumerateObject()) if (property.Name is not ("actor" or "ticks")) throw new ArgumentException("Unbound motion step argument: " + property.Name);
+            if (bound && operands.EnumerateObject().MoveNext()) throw new ArgumentException("Motion stepping has no dynamic arguments.");
+            int stepTicks = args.GetProperty("ticks").GetInt32();
+            if ((uint)stepTicks > 255) throw new ArgumentException("Invalid motion step count.");
+            var step = new XenoPresentation((XenoWorld _, in PresentationReceipt _) => scene.AdvanceActorMotion(actor, stepTicks)); return _ => step;
+        }
         if (type == "actor.motion_reset")
         {
             foreach (var property in args.EnumerateObject()) if (property.Name != "actor") throw new ArgumentException("Unbound motion reset argument: " + property.Name);

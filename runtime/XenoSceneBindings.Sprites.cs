@@ -17,6 +17,7 @@ public sealed partial class XenoSceneBindings
         if(modeled)
         {if(scene.PrepareModelStyle(actor,out model)!=Error.Ok)throw new ArgumentException("No installed model style actor: "+actor);}
         else if(scene.PrepareSpriteStyles(actor)!=Error.Ok)throw new ArgumentException("No installed sprite style actor: "+actor);
+        if(style.MotionLineSeconds is >0)_scene.SpriteStates[actor].PrepareMotionLine();
         Func<XenoWorld,double>? angle=null;
         Func<XenoWorld,double>? angleDelta=null;
         Func<XenoWorld,double>? angleX=null;
@@ -28,6 +29,7 @@ public sealed partial class XenoSceneBindings
         Func<XenoWorld,double>? opacity=null;
         Func<XenoWorld,double>? red=null;
         Func<XenoWorld,double>? scale=null;
+        Func<XenoWorld,double>? stripSpeed=null;
         Func<XenoWorld,double>? scaleXDelta=null;
         Func<XenoWorld,double>? scaleYDelta=null;
         Func<XenoWorld,double>? scaleZDelta=null;
@@ -55,6 +57,7 @@ public sealed partial class XenoSceneBindings
                 case "blue": blue=NumberPath(property.Value); break;
                 case "opacity": opacity=NumberPath(property.Value); break;
                 case "scale": scale=NumberPath(property.Value); break;
+                case "strip_speed":stripSpeed=NumberPath(property.Value);break;
                 case "scale_x_delta": scaleXDelta=NumberPath(property.Value); break;
                 case "scale_y_delta": scaleYDelta=NumberPath(property.Value); break;
                 case "scale_z_delta": scaleZDelta=NumberPath(property.Value); break;
@@ -68,6 +71,7 @@ public sealed partial class XenoSceneBindings
             }
         var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt _) =>
         {
+            if(stripSpeed!=null)style.StripSpeed=(float)stripSpeed(world);
             if (facingFromActor!=null) style.FacingFromActor=facingFromActor(world);
             if (scaleFromActor!=null) style.ScaleFromActor=scaleFromActor(world);
             if (angleFromActor!=null) style.AngleFromActor=angleFromActor(world);

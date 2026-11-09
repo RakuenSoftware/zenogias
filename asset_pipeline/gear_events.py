@@ -187,7 +187,7 @@ class GearEventCompiler:
             end_when=[dict(when=dict(path=['pose','active'],value=False),reason='stopped')],end_commands=[dict(type='rig.stop',args=dict(actor=actor))])
         return dict(schema=1,catalog=[flow],actions={'pose.start':dict(effects=[dict(op='set',path=['pose','active'],value=True)]),'pose.stop':dict(effects=[dict(op='set',path=['pose','active'],value=False)])},world=dict(pose=dict(active=False,hit_type=0,volume=1.0)),configuration=dict(journal_lifecycle=False),audio_requests=sorted(requests))
 
-    def __init__(self,rig,action,actor,bank=None,target=None,*,origin=None,context=None,identity=None):
+    def __init__(self,rig,action,actor,bank=None,target=None,*,origin=None,context=None,identity=None,script_rig=None):
         self.rig,self.action,self.actor,self.bank = rig,action,str(actor),bank
         self.target = None if target is None else str(target)
         self.origin = self.actor if origin is None else str(origin)
@@ -196,7 +196,7 @@ class GearEventCompiler:
         self.poses = rig.parts(self.animation[0])
         self.extra = None if bank is None else rig.parts(rig.parts(rig.auxiliary_data[bank])[0])
         if action<0x50:
-            self.code = self.animation[action+1]
+            self.code = (script_rig.parts(script_rig.data2[-2]) if script_rig is not None else self.animation)[action+1]
         elif self.extra is not None:
             self.code = self.extra[action-0x50+1]
         else:raise ValueError('The action requires an auxiliary animation resource.')
@@ -205,7 +205,7 @@ class GearEventCompiler:
 
     def compile(self):
         sample_ticks=60//getattr(self.rig,'ANIMATION_RATE',30)
-        nodes,contexts,spans,pending = {},{},{},[(0,self.initial_bank,False,self.actor)]
+        nodes,contexts,spans,pending = {},{},{},[(0,self.initial_bank,False,self.actor,getattr(self,'context',{}).get('ability_resource'))]
         extra_flows=[]
         loop_indices={}
         extra_world={}
@@ -232,13 +232,13 @@ class GearEventCompiler:
             if len(data)<24:raise ValueError('The Gear action references an absent pose.')
             return name,data
         while pending:
-            pc,bank,wait_looping,controlled=pending.pop()
+            pc,bank,wait_looping,controlled,ability=pending.pop()
             if pc in contexts:
-                if contexts[pc][0]!=bank or contexts[pc][2]!=controlled:raise ValueError('Incompatible Gear action branch state.')
+                if contexts[pc][0]!=bank or contexts[pc][2]!=controlled or contexts[pc][3]!=ability:raise ValueError('Incompatible Gear action branch state.')
                 continue
             if pc<0 or pc+2>len(self.code):raise ValueError('Invalid Gear action branch.')
             if any(start<pc<end for start,end in spans.items()):raise ValueError('Gear branch overlaps an instruction.')
-            contexts[pc]=(bank,wait_looping,controlled)
+            contexts[pc]=(bank,wait_looping,controlled,ability)
             self.bank=bank
             self.extra=None if bank is None else self.rig.parts(self.rig.parts(self.rig.auxiliary_data[bank])[0])
             word = struct.unpack_from('<H',self.code,pc)[0]
@@ -277,6 +277,18 @@ class GearEventCompiler:
                 # Texture/pose uploads were converted to this native prefab at
                 # install time. No source VRAM transfer runs during gameplay.
                 effects = [dict(op='set',path=['rig_resources',self.actor,'ready'],value=True)]
+            elif op in (7,0x6c,0x72):
+                # Retail resets its streaming allocator or waits for CD loading.
+                # Installed immutable ability resources are resident before play.
+                pass
+            elif op==0x71:
+                length=4
+                if arg:raise ValueError('Unconverted Gear ability-resource channel.')
+                ability=struct.unpack_from('<H',self.code,pc+2)[0]
+                if ability>=512:raise ValueError('Invalid Gear ability resource.')
+            elif op==0x73:
+                if ability is None:raise ValueError('A Gear ability needs its original resource binding.')
+                commands.append(dict(type='compiler.gear_effect',args=dict(actor=self.actor,ability=ability,context=dict(origin=origin,target=self.target,**(dict(damage_type=context['damage_type']) if 'damage_type' in context else {})))))
             elif op==6:
                 effects = [dict(op='set',path=['rig_resources',self.actor,'bank'],value=None),dict(op='set',path=['rig_resources',self.actor,'ready'],value=False)]
             elif op in (8,0x0a):
@@ -458,7 +470,7 @@ class GearEventCompiler:
                 # Conditional dispatch is resolved by native flow after receipt.
                 after=f'pc.{pc:04x}.facing'
                 nodes[after]=dict(transitions=[dict(automatic=True,when=dict(path=resource+['facing'],value=True),to=f'pc.{pc+offset:04x}'),dict(automatic=True,to=f'pc.{pc+length:04x}')])
-                pending.append((pc+offset,self.bank,False,controlled))
+                pending.append((pc+offset,self.bank,False,controlled,ability))
             elif op in (0x4b,0x4c,0x4d,0x4e):
                 length=8
                 if pc+length>len(self.code):raise ValueError('Truncated Gear translation vector.')
@@ -484,7 +496,7 @@ class GearEventCompiler:
                 # Animation-only packets carry no recipient bits. Retail's
                 # FF loop makes no calls for that empty attack mask.
                 if arg!=0xff or context.get('damage_type')!=-1:
-                    commands.append(dict(type='compiler.gear_request',args=dict(actor=destination,origin=origin,target=target,action=packed>>8,tail=arg==0xfd,**(dict(bank=self.bank) if destination==self.actor and packed>>8>=80 and self.bank is not None else {}))))
+                    commands.append(dict(type='compiler.gear_request',args=dict(actor=destination,origin=origin,target=target,attack_target=self.target,script_actor=target,action=packed>>8,tail=arg==0xfd,**(dict(ability=ability) if ability is not None else {}),**(dict(bank=self.bank) if destination==self.actor and packed>>8>=80 and self.bank is not None else {}))))
                 terminal=arg==0xfd
             elif op in (0x2e,0x36,0x37):
                 kind={0x2e:'distance',0x36:'timer',0x37:'ground'}[op]
@@ -495,7 +507,7 @@ class GearEventCompiler:
                 if arg:
                     destination=pc+offset
                     callback_targets[kind].add(destination)
-                    pending.append((destination,self.bank,False,controlled))
+                    pending.append((destination,self.bank,False,controlled,ability))
                     effects.append(dict(op='set',path=path+['destination'],value=destination))
                     if kind=='distance':effects.append(dict(op='copy',path=path+['radius'],value_path=resource+['step']))
                     elif kind=='timer':effects.append(dict(op='set',path=path+['ticks'],value=max(1,struct.unpack_from('<H',self.code,pc+2)[0]*sample_ticks)))
@@ -571,6 +583,21 @@ class GearEventCompiler:
                 # Retail 800ac818 tests the entry transition supplied to 800b8098.
                 if 'transition' not in context:raise ValueError('A Gear transition branch requires its original entry mode.')
                 branches=[(pc+offset if context['transition'] else pc+length,{},False)]
+            elif op==0x34:
+                length=4;offset=struct.unpack_from('<h',self.code,pc+2)[0]
+                # 800ac844 reads m22. Party Gear finalization (800a9854)
+                # changes the constructor's0 to1 for individually loaded meshes.
+                mode=geometry.get(self.actor,{}).get('model_mode')
+                if mode not in (0,1):raise ValueError('A Gear model branch requires its original loading mode.')
+                branches=[(pc+length if mode else pc+offset,{},False)]
+            elif op==0x61:
+                length=4;offset=struct.unpack_from('<h',self.code,pc+2)[0]
+                # Retail800885d0 returns the enemy Gear count in this row.
+                condition={'any':[{'all':[dict(path=['battle_slots',self.actor,'row'],value=row),dict(path=['battle_formations',str(24+row),'count'],op='gt',value=0)]} for row in range(8)]}
+                branches=[(pc+offset,condition,False),(pc+length,{'not':condition},False)]
+            elif op==0x5a:
+                if arg>=len(context.get('camera_points',[])):raise ValueError('Missing Gear authored anchor.')
+                effects.extend([dict(op='set',path=resource+['anchor_actor'],value=''),dict(op='set',path=resource+['anchor'],value=context['camera_points'][arg])])
             elif op==0x35:
                 length=4
                 offset=struct.unpack_from('<h',self.code,pc+2)[0]
@@ -665,7 +692,7 @@ class GearEventCompiler:
                         branch['commands']=[dict(type='wait',args=dict(ticks=sample_ticks),**{'await':True})]
                         nodes[waiting]=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',self.id]),to=f'pc.{destination:04x}')])
                     transitions.append(branch)
-                    pending.append((destination,self.bank,wait_looping,controlled))
+                    pending.append((destination,self.bank,wait_looping,controlled,ability))
                 nodes[key]=dict(transitions=transitions)
                 continue
             if terminal:edge['end']='complete'
@@ -674,7 +701,7 @@ class GearEventCompiler:
                 nodes[edge['to']] = dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',self.id]),effects=completion_effects,to=after if op==0x75 else next_key)])
             else:edge['to']=next_key
             nodes[key]=dict(transitions=[edge])
-            if not terminal:pending.append((pc+length,self.bank,wait_looping,controlled))
+            if not terminal:pending.append((pc+length,self.bank,wait_looping,controlled,ability))
         if not nodes or not any(any("end" in edge for edge in node["transitions"]) for node in nodes.values()):raise ValueError('A Gear action has no verified termination.')
         # The shared runtime owns interruption and cancels its exact native receipts.
         # Bind each source callback once, rather than duplicating receipt guards at every node.

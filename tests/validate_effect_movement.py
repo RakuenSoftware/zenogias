@@ -15,7 +15,7 @@ from asset_pipeline.battle_effects import BattleEffectCompiler
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 
 
-def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None,attachment_result=None,stack_result=None,child_result=None,mirrored=False,parent_fields=None,transform_result=None,frame_result=None,motion_result=None,wait_result=None,jump_result=None,color_result=None,voice_state=None,gravity_result=None,facing_result=None,fader_result=None,fader_mode=None,shake_result=None,camera_result=None,destination_result=None):
+def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_result=None,damage_type=None,attachment_result=None,stack_result=None,child_result=None,mirrored=False,parent_fields=None,transform_result=None,frame_result=None,motion_result=None,wait_result=None,jump_result=None,color_result=None,voice_state=None,gravity_result=None,facing_result=None,fader_result=None,fader_mode=None,shake_result=None,camera_result=None,destination_result=None,position_result=None,geometry_result=None,vector_math=False):
     from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
     from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_A3,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_GP
     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
@@ -30,6 +30,19 @@ def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_res
     if damage_type is not None:
         cpu.mem_write(0x120074,struct.pack('<I',0x80150000));cpu.mem_write(0x1500a8,struct.pack('<I',3<<30))
         cpu.mem_write(0xc360c,struct.pack('<I',1));cpu.mem_write(0xc4003,bytes([damage_type&255]))
+    if vector_math:
+        # Supply the GTE's square, leading-zero and matrix-vector units; SDK
+        # lookup tables, angle clamps and all effect instructions stay original.
+        def square(machine,*_):
+            values=struct.unpack('<3i',machine.mem_read(machine.reg_read(UC_MIPS_REG_A0)&0x1fffffff,12))
+            machine.mem_write(machine.reg_read(UC_MIPS_REG_A1)&0x1fffffff,struct.pack('<3I',*(value*value for value in values)));machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+        def transform(machine,*_):
+            matrix=struct.unpack('<9h',machine.mem_read(machine.reg_read(UC_MIPS_REG_A0)&0x1fffffff,18));point=struct.unpack('<3h',machine.mem_read(machine.reg_read(UC_MIPS_REG_A1)&0x1fffffff,6))
+            machine.mem_write(machine.reg_read(UC_MIPS_REG_A2)&0x1fffffff,struct.pack('<3i',*(sum(matrix[row*3+column]*point[column] for column in range(3))>>12 for row in range(3))));machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+        cpu.hook_add(UC_HOOK_CODE,square,begin=0x8004a414,end=0x8004a414)
+        cpu.hook_add(UC_HOOK_CODE,transform,begin=0x80049cec,end=0x80049cec)
+        cpu.hook_add(UC_HOOK_CODE,lambda m,a,*_:m.reg_write(UC_MIPS_REG_PC,a+4),begin=0x80048c4c,end=0x80048c4c)
+        cpu.hook_add(UC_HOOK_CODE,lambda m,a,*_:(m.reg_write(UC_MIPS_REG_V0,32-(m.reg_read(UC_MIPS_REG_A0)&0xffffffff).bit_length()),m.reg_write(UC_MIPS_REG_PC,a+4)),begin=0x80048c58,end=0x80048c58)
     if camera_result is not None:
         def camera(machine,*_):
             camera_result.append(machine.reg_read(UC_MIPS_REG_A0));machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
@@ -38,6 +51,11 @@ def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_res
         def shake(machine,*_):
             shake_result.append((struct.unpack('<3h',machine.mem_read(machine.reg_read(UC_MIPS_REG_A0)&0x1fffffff,6)),machine.reg_read(UC_MIPS_REG_A1)));machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
         cpu.hook_add(UC_HOOK_CODE,shake,begin=0x800b3658,end=0x800b3658)
+    if geometry_result is not None:
+        def geometry_fader(machine,*_):
+            geometry_result.append(tuple(machine.reg_read(register) for register in (UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_A3))+struct.unpack('<2I',machine.mem_read((machine.reg_read(UC_MIPS_REG_SP)+16)&0x1fffffff,8)))
+            machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+        cpu.hook_add(UC_HOOK_CODE,geometry_fader,begin=0x800b3cd4,end=0x800b3cd4)
     if fader_result is not None:
         if fader_mode is not None:cpu.mem_write(0xc3558,struct.pack('<I',0x80170000));cpu.mem_write(0x170041,bytes([fader_mode]))
         def screen_fader(machine,*_):
@@ -89,7 +107,7 @@ def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_res
             allocations.append(result);machine.reg_write(UC_MIPS_REG_V0,result);machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
         cpu.hook_add(UC_HOOK_CODE,allocation,begin=0x80031bdc,end=0x80031bdc)
     for register,value in ((UC_MIPS_REG_A0,actor),(UC_MIPS_REG_RA,0x801ff000),(UC_MIPS_REG_SP,0x801fe000)):cpu.reg_write(register,value)
-    cpu.emu_start(0x800c11cc,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+    cpu.emu_start(0x800c11cc,0x801ff000,count=100000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
     if voice_state is not None:voice_state['result_seen']=struct.unpack('<H',cpu.mem_read(0xc3626,2))[0]
     if facing_result is not None:facing_result.extend((struct.unpack('<H',cpu.mem_read(0x120032,2))[0],struct.unpack('<I',cpu.mem_read(0x1200ac,4))[0]&12,struct.unpack('<I',cpu.mem_read(0x12003c,4))[0]&24))
     if color_result is not None:color_result.extend(cpu.mem_read(0x120028,3))
@@ -98,6 +116,7 @@ def retail_movement(executable,overlay,seed,maximum,reset,program=None,audio_res
     if wait_result is not None:wait_result.append(cpu.mem_read(0x12009e,1)[0])
     if gravity_result is not None:gravity_result.append(struct.unpack('<i',cpu.mem_read(0x12001c,4))[0])
     if destination_result is not None:destination_result.extend(struct.unpack('<3h',cpu.mem_read(0x1200a0,6)))
+    if position_result is not None:position_result.extend(struct.unpack('<3i',cpu.mem_read(0x120000,12)))
     if motion_result is not None:motion_result.extend(struct.unpack('<3i',cpu.mem_read(0x12000c,12)))
     if frame_result is not None:frame_result.append(struct.unpack('<h',cpu.mem_read(0x120034,2))[0])
     if transform_result is not None:
@@ -123,6 +142,57 @@ def main():
     if executable is not None:
         facing=[];retail_movement(executable,overlay,0,0,False,bytes.fromhex('c30f8e'),facing_result=facing)
         assert facing==[0,0,0],facing
+    prewarm_cases=0
+    for ticks in (0,1,2,40,255):
+        for velocity,gravity in (((65536,-32768,131072),0),((-65536,32768,-131072),2048)):
+            fields={0xc:struct.pack('<3i',*velocity),0x1c:struct.pack('<i',gravity),0x3c:struct.pack('<I',1<<26)};observed=[]
+            expected=[ticks*velocity[0],ticks*velocity[1]+gravity*ticks*(ticks-1)//2,ticks*velocity[2]]
+            if executable is not None:
+                retail_movement(executable,overlay,0,0,False,bytes((0xc5,ticks,0x8e)),parent_fields=fields,position_result=observed)
+                assert observed==expected,(ticks,velocity,gravity,observed,expected)
+            compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes((0xc5,ticks,0x8e));compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+            compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+            identity=f'prewarm_{prewarm_cases}';catalogs[identity]=compiler.catalog
+            state=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world))
+            cases.append(dict(name=identity,catalog_id=identity,world=state,ticks=0,expected=[],motion_step=dict(ticks=ticks,velocity=[velocity[0]*60/(65536*64),-velocity[1]*60/(65536*64),velocity[2]*60/(65536*64)],gravity=-gravity*3600/(65536*64)),expected_actor_position=[expected[0]/(65536*64),-expected[1]/(65536*64),expected[2]/(65536*64)]));prewarm_cases+=1
+    for ticks,weight in ((1,0),(1,18),(120,18),(255,32)):
+        code=bytes.fromhex('f93a03008e')+bytes((0,0,0,ticks,4,weight));observed=[]
+        if executable is not None:
+            retail_movement(executable,overlay,0,0,False,code,geometry_result=observed)
+            assert observed==[(weight,ticks,4,0,0,0)],observed
+        compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+code;compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        commands=[c for f in compiler.catalog for n in f['nodes'].values() for e in n['transitions'] for c in e.get('commands',[]) if c['type']=='environment.tint']
+        assert commands==[dict(type='environment.tint',args=dict(weight=weight,ticks=ticks*2))]
+    steering_cases=0
+    if executable is not None:
+        for velocity,target in (((65536,0,0),(0,0,100)),((65536,-32768,0),(100,-50,0)),((-65536,0,65536),(100,100,-100)),((0,65536,65536),(-100,-100,0))):
+            for maximum in (0,30,255):
+                observed=[];fields={0xc:struct.pack('<3i',*velocity),0xa0:struct.pack('<3h',*target)}
+                retail_movement(executable,overlay,0,0,False,bytes((0xec,0x40,maximum,0x8e)),parent_fields=fields,motion_result=observed,vector_math=True)
+                compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes((0xec,0x40,maximum,0x8e));compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+                compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+                identity=f'steering_{steering_cases}';catalogs[identity]=compiler.catalog
+                state=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world))
+                convert=lambda values,scale:[values[0]*scale,-values[1]*scale,values[2]*scale]
+                cases.append(dict(name=identity,catalog_id=identity,world=state,ticks=0,expected=[],motion_steering=dict(velocity=convert(velocity,60/(65536*64)),destination=convert(target,1/64),maximum=maximum,expected=convert(observed,60/(65536*64)))));steering_cases+=1
+    tint_cases=0
+    if executable is not None:
+        from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN
+        from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_RA,UC_MIPS_REG_SP
+        native=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);native.mem_map(0,0x200000);native.mem_write(0x6faf0,overlay)
+        for first,last,duration in ((0,18,240),(18,26,4),(26,0,50),(32,6,31)):
+            for elapsed in sorted({0,1,min(17,duration-1),duration-1}):
+                native.mem_write(0x120038,struct.pack('<2I',duration,duration));native.mem_write(0x120040,struct.pack('<4h',first,last,0,first))
+                for step in range(elapsed+1):
+                    for register,value in ((UC_MIPS_REG_A0,0x80120000),(UC_MIPS_REG_RA,0x801ff000),(UC_MIPS_REG_SP,0x801fe000)):native.reg_write(register,value)
+                    native.emu_start(0x800b3b94,0x801ff000,count=1000)
+                weight=struct.unpack('<h',native.mem_read(0x120046,2))[0]
+                compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes((0x8e,));compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+                compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+                identity=f'geometry_clock_{tint_cases}';catalogs[identity]=compiler.catalog
+                state=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world))
+                cases.append(dict(name=identity,catalog_id=identity,world=state,ticks=0,expected=[],geometry_tint=dict(first=first,last=last,duration=duration,elapsed=elapsed,weight=weight)));tint_cases+=1
     origin_positions=0
     for opcode in (0x81,0xc1):
         for source in ((123*65536+32768,-456*65536-32768,789*65536+32768),(-32768*65536,32767*65536,65535)):
@@ -401,7 +471,7 @@ def main():
             frames=[]
             retail_movement(executable,overlay,0,0,False,bytes([opcode,0x8e]),frame_result=frames,parent_fields={0x34:struct.pack('<h',7),0x3c:struct.pack('<I',1),0x20:struct.pack('<I',0x80120300)})
             assert frames==[expected],(opcode,frames)
-    print(f'XENO_EFFECT_MOVEMENT_PASS cases={len(cases)} indexed_operations=1 signed_speed=1 low_byte_rng=1 source_calls=1 color_cases=42 voice_cases=72 target_extents=8 target_centers=7 fader_modes=25 retained_faders=8 signed_axes=6 absolute_heading_reset=1 retail_handlers={int(executable_path is not None)}')
+    print(f'XENO_EFFECT_MOVEMENT_PASS cases={len(cases)} indexed_operations=1 signed_speed=1 low_byte_rng=1 source_calls=1 color_cases=42 voice_cases=72 target_extents=8 target_centers=7 fader_modes=25 retained_faders=8 signed_axes=6 absolute_heading_reset=1 motion_prewarm_cases={prewarm_cases} geometry_fader=4 geometry_clock_cases={tint_cases} steering_cases={steering_cases} retail_handlers={int(executable_path is not None)}')
 
 
 if __name__=='__main__':main()

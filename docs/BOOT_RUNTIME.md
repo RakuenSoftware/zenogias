@@ -439,8 +439,16 @@ formation0 Gear encounter and checks its handoff to Grahf's field55.
 `--resume-ambush` starts from that earned ambush arrival for focused battle checks.
 The qualifier uses actual battle inputs, consumes fuel and retains the canonical
 Fei/Citan records; Citan's original party-frame mask excludes him from this fight.
-The production installer includes fields50/54 and the ambush encounter. Grahf's
-scene and the remaining Aveh/Nisan route are under development.
+The production installer includes fields50/54/55, the ambush and Wyrm encounters.
+`--grahf --run` continues through the original Grahf scene, movie11 and Wyrm
+formation1, returning through54 to the scene63 handoff at progress42.
+`--resume-grahf` starts from the earned post-ambush save. It selects Guided Shot
+through the actual Ether list and targeting cursor and checks each two-EP
+transaction against the canonical pilot. `--expect-defeat` instead uses physical
+attacks to exercise Weltall's death drawing and the original title return.
+`--chi` on a normal desert run uses Raijin once, then attacks and healing Items;
+its list and target cursor are shared with Gear Ether and Items. The remaining
+Aveh/Nisan route is under development.
 
 `tests/validate_texture_strips.py --disc=<owned disc> --executable=<owned US EXE>`
 executes the original strip constructor, velocity handler and GPU copies. It

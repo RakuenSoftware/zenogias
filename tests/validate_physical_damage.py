@@ -114,6 +114,14 @@ def main():
             gear_records=unpack(banks[16]);kernel=disc.file(disc.dirs[16]+1)
             burning=BattleAssetImporter(disc,2,2).battle_state([0],mounted_party=(0,))['battle_slots']
             installed=BattleRulesCompiler.from_disc(disc,15,5,party=[0]);paired=BattleRulesCompiler.from_disc(disc,15,5,party=[0,2])
+        for mounted,bank,index in ((False,fei_records,22),(True,gear_records,21)):
+            record=bank[index*40:(index+1)*40]
+            assert record[0xa:0xc]==bytes.fromhex('0181')
+            for target_mounted in (False,True):
+                for seed in (0,1,17,63):
+                    state=battle_world();state['random_seed']=seed;state['battle_slots']['0']['mounted']=mounted;state['battle_slots']['3']['mounted']=target_mounted
+                    state['battle_slots']['0'].update(ether=12,gear_ether=9);state['battle_slots']['3'].update(ether_defence=8,gear_armour=55,gear_ether_defence=8)
+                    add(f'guided_shot_{mounted}_{target_mounted}_{seed}',record,state,retail_physical(overlay,record,state,0,3,post=True),actor=0,target=3,index=index,post=True)
         record=records[13*40:14*40]
         for mounted in (False,True):
             for seed in (0,1,17,63):

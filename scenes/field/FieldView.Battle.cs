@@ -47,7 +47,7 @@ public partial class FieldView
             using (var source=JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[Definition.BattleInterface]))) _battleInterface=new(Field,source.RootElement,_assets.ResolvedAssets);
             using (var source=JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[Definition.ResultInterface]))) _resultInterface=new(Field,source.RootElement,_assets.ResolvedAssets);
             if (Field.PrepareScreenQuads("battle.menu",_battleInterface.MenuQuadCapacity)!=Error.Ok) throw new InvalidOperationException("Cannot prepare the command ring.");
-            if(_battleDrawings.Items.Length>0 && Field.PrepareScreenQuads("battle.items",_battleInterface.ItemQuadCapacity)!=Error.Ok)throw new InvalidOperationException("Cannot prepare the item selector.");
+            if(Field.PrepareScreenQuads("battle.items",_battleInterface.ItemQuadCapacity)!=Error.Ok)throw new InvalidOperationException("Cannot prepare the item selector.");
             for (int slot=0;slot<11;slot++) if (Field.PrepareScreenQuads(_damageKeys[slot],_battleInterface.DamageQuadCapacity)!=Error.Ok) throw new InvalidOperationException("Cannot prepare native hit-number drawings.");
             for (int slot=1;slot<=8;slot++) if (Field.PrepareScreenQuads("battle.attack_name."+slot,1)!=Error.Ok) throw new InvalidOperationException("Cannot prepare the original attack label.");
             // Select immutable drawing definitions at the import boundary.
@@ -205,6 +205,13 @@ public partial class FieldView
                         if (Math.Abs(position.X-action.Home.X)>1f/64 || Math.Abs(position.Z-action.Home.Z)>1f/64) { ScriptState!.Effects.Destination=action.Home;starter=_battleDrawings!.Find(BattleDrawingKind.Movement,actor.Slot,4);if(starter<0)throw new InvalidOperationException("Missing original return drawing."); }
                     }
                     break;
+                case BattleActionKind.CastPrepare:
+                    if(!_battleDrawingStarted)
+                    {
+                        _battleDrawingStarted=true;starter=_battleDrawings!.Find(BattleDrawingKind.ItemPrepare,actor.Slot,action.Animation);
+                        if(starter<0)throw new InvalidOperationException("Missing original casting preparation.");
+                    }
+                    break;
                 case BattleActionKind.Item:
                     if(actor.Mounted && _battleItemStage<2)_battleItemStage=2;
                     if(_battleItemStage<3)
@@ -269,16 +276,16 @@ public partial class FieldView
             }
             if (!encounter.CompletePlayback(playback.Requested)) throw new InvalidOperationException("The drawing no longer owns this playback receipt.");
         }
-        if(state.Items.Stage==BattleItemStage.List)
+        if(state.Selection.Stage==BattleSelectionStage.List)
         {
-            var items=state.Items;
+            var items=state.Items;var selection=state.Selection;
             Field.HideScreenQuads("battle.menu");
-            if(_battleInterface!.DrawItems("battle.items",items.Order,encounter.World.Inventory,items.Cursor,items.Scroll,items.Pointer,items.Presentable)!=Error.Ok)throw new InvalidOperationException("Cannot draw the original item selector.");
+            if((selection.Kind==BattleSelectionKind.Techniques?_battleInterface!.DrawTechniques("battle.items",encounter):_battleInterface!.DrawItems("battle.items",items.Order,encounter.World.Inventory,selection.Cursor,selection.Scroll,selection.Pointer,items.Presentable))!=Error.Ok)throw new InvalidOperationException("Cannot draw the original item selector.");
         }
         else
         {
         Field.HideScreenQuads("battle.items");
-        if (encounter.PlayerCanAct && state.Items.Stage==BattleItemStage.Idle)
+        if (encounter.PlayerCanAct && state.Selection.Stage==BattleSelectionStage.Idle)
         {
             if (_battleInterface!.DrawMenu("battle.menu",state.Controls.Menu,encounter.CommandMapping,state[state.Cycle.Slot].Character.CommandsEnabled)!=Error.Ok) throw new InvalidOperationException("Cannot draw the original command ring.");
         }
@@ -312,7 +319,7 @@ public partial class FieldView
         {
             if (_battleMarkerActors[slot] is not { } identity) continue;
             var actor=state[slot];var drawing=Field.GetPresentedActorDrawing(actor.ActorId);
-            int height=drawing is { } frame?unchecked((ushort)(unchecked(((frame.SourceHeight??0)&255)*actor.SourceScale)/4096)):_battleDrawings!.Heights[slot];
+            int height=actor.Mounted?(int)(Field.GetRigDrawingHeight(actor.ActorId)*64):drawing is { } frame?unchecked((ushort)(unchecked(((frame.SourceHeight??0)&255)*actor.SourceScale)/4096)):_battleDrawings!.Heights[slot];
             if (!controls.AdvanceMarker(slot,actor.Filled && Field.Actors[actor.ActorId].Visible && (drawing!=null || Field.Rigs.ContainsKey(actor.ActorId)) && (selected&(1<<slot))!=0,height,Field.ActorPresentationTick)) continue;
             ref readonly var marker=ref controls.Markers[slot];Field.Actors[identity].Visible=marker.Visible;
             _battleHighlight.Red=_battleHighlight.Green=_battleHighlight.Blue=marker.Brightness;

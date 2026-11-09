@@ -20,11 +20,13 @@ public sealed class BattleInterface : IDisposable
     private readonly BattleMenuGlyph[][] _menus=[];
     private readonly ScreenQuad?[] _names=new ScreenQuad?[1280],_portraits=new ScreenQuad?[11],_itemNames=new ScreenQuad?[48],_itemDescriptions=new ScreenQuad?[48],_itemLabels=new ScreenQuad?[32],_quantities=new ScreenQuad?[9];
     private readonly ScreenQuad?[,,] _abilities=new ScreenQuad?[2,11,16];
+    private readonly ScreenQuad?[,,] _techniqueNames=new ScreenQuad?[2,38,16];
+    private readonly ScreenQuad?[,,,] _techniqueDescriptions=new ScreenQuad?[2,38,16,2];
     private readonly Texture2D?[] _bars=new Texture2D?[4];
     private readonly int[] _descriptors=new int[48];
     private readonly BattleLabelGlyph[] _summary=[],_progress=[];
     private readonly ScreenQuad[] _headings=[];
-    private readonly ScreenQuad? _learned;
+    private readonly ScreenQuad? _learned,_techniqueSlash;
     private readonly Color _windowColor;
     private readonly CanvasItemMaterial.BlendModeEnum _windowBlend;
     private readonly bool _result;
@@ -53,6 +55,15 @@ public sealed class BattleInterface : IDisposable
                     id=int.Parse(parts[2],CultureInfo.InvariantCulture);
                     var table=parts[1] switch { "name"=>_itemNames,"description"=>_itemDescriptions,"label"=>_itemLabels,_=>throw new ArgumentException("Unknown original item label.") };
                     if ((uint)id>=table.Length) throw new ArgumentException("Invalid original item label index.");table[id]=quad;
+                }
+                else if(label.Name=="technique.label.slash")_techniqueSlash=quad;
+                else if(parts.Length==5 && parts[0]=="technique")
+                {
+                    int form=int.Parse(parts[2],CultureInfo.InvariantCulture),identity=int.Parse(parts[3],CultureInfo.InvariantCulture),ability=int.Parse(parts[4],CultureInfo.InvariantCulture);
+                    if((uint)form>=2 || (uint)identity>=38 || (uint)ability>=16)throw new ArgumentException("Invalid original technique label.");
+                    if(parts[1]=="name")_techniqueNames[form,identity,ability]=quad;
+                    else if(parts[1] is "description0" or "description1")_techniqueDescriptions[form,identity,ability,parts[1][^1]-'0']=quad;
+                    else throw new ArgumentException("Unknown original technique text.");
                 }
                 else if (parts.Length==4 && parts[0]=="ability")
                 {
@@ -172,16 +183,14 @@ public sealed class BattleInterface : IDisposable
         {
             int item=order[2*scroll+cell];if (item==0) continue;int quantity=inventory.Quantity(item);if ((uint)quantity>99 || _itemNames[item] is not { } name) return Error.InvalidData;
             var point=new Vector2(48+132*(cell&1),96+13*(cell/2));_rasters.Add(name with { Offset=point,Tint=presentable.IsEmpty || presentable[item]?name.Tint:new Color(.4f,.4f,.4f,name.Tint.A) });
-            if (quantity>=10) { if (_itemLabels[quantity/10] is not { } tens) return Error.FileMissingDependencies;_rasters.Add(tens with { Offset=point+new Vector2(104,0) }); }
-            if (_itemLabels[quantity%10] is not { } units) return Error.FileMissingDependencies;_rasters.Add(units with { Offset=point+new Vector2(112,0) });
+            _invalid|=_atlas.AppendNumber(_rasters,(uint)quantity,0,point+new Vector2(112,0),8,Colors.White,_itemLabels.AsSpan(0,10))!=Error.Ok;
         }
         int selected=order[2*scroll+cursor];
         if (selected!=0)
         {
             int quantity=inventory.Quantity(selected);if (_itemNames[selected] is not { } name || (uint)quantity>99) return Error.InvalidData;
             _rasters.Add(name with { Offset=new(24,51) });
-            if (quantity>=10) { if (_itemLabels[quantity/10] is not { } tens) return Error.FileMissingDependencies;_rasters.Add(tens with { Offset=new(132,51) }); }
-            if (_itemLabels[quantity%10] is not { } units) return Error.FileMissingDependencies;_rasters.Add(units with { Offset=new(140,51) });
+            _invalid|=_atlas.AppendNumber(_rasters,(uint)quantity,0,new(140,51),8,Colors.White,_itemLabels.AsSpan(0,10))!=Error.Ok;
             if (_itemDescriptions[selected] is { } description) _rasters.Add(description with { Offset=new(48,66) });
             int descriptor=_descriptors[selected],mode=descriptor&15;if (mode>2) return Error.InvalidData;
             if (_itemLabels[(descriptor&0x4000)!=0?19:(descriptor&0x1000)!=0?17:18] is not { } target || _itemLabels[mode==0?22:mode==1?23:31] is not { } kind) return Error.FileMissingDependencies;
@@ -190,6 +199,34 @@ public sealed class BattleInterface : IDisposable
         _invalid|=_atlas.AppendGlyph(_drawings,0xe0+pointer,new(42+130*(cursor&1),99+13*(cursor/2)),Colors.White)!=Error.Ok;
         for (int index=0;index<9;index++) _invalid|=_atlas.AppendGlyph(_drawings,0x66,new(32,100+8*index+2*scroll),Colors.White)!=Error.Ok;
         DrawWindow(32,88,280,120,0x4a);DrawWindow(16,44,296,40,0x4a);return Render(key,Vector2.Zero);
+    }
+    public Error DrawTechniques(string key,BattleEncounter encounter)
+    {
+        var state=encounter.State;var selection=state.Selection;var actor=state[state.Cycle.Slot];
+        int form=actor.Mounted?1:0,identity=actor.Mounted?actor.Character.Gear.Id:actor.Character.Id;
+        if(_result || (uint)identity>=38 || (uint)selection.Cursor>=12 || (uint)selection.Scroll>2)return Error.InvalidParameter;
+        int learned=actor.Mounted?actor.Character.Abilities3:actor.Character.Abilities1;
+        _drawings.Clear();_rasters.Clear();_fills.Clear();_invalid=false;
+        for(int cell=0;cell<12;cell++)
+        {
+            int ability=selection.Scroll*2+cell;if((learned&(0x8000>>ability))==0)continue;
+            if(_techniqueNames[form,identity,ability] is not { } name)return Error.FileMissingDependencies;
+            var point=new Vector2(48+132*(cell&1),72+13*(cell/2));
+            _rasters.Add(name with {Offset=point,Tint=encounter.TechniqueAvailable(ability)?Colors.White:new Color(.4f,.4f,.4f,1)});
+            if(encounter.Techniques[ability] is { } technique)_invalid|=_atlas.AppendNumber(_rasters,(uint)technique.Cost,0,point+new Vector2(112,0),8,Colors.White,_itemLabels.AsSpan(0,10))!=Error.Ok;
+        }
+        int selected=selection.Scroll*2+selection.Cursor;
+        if((learned&(0x8000>>selected))!=0)
+        {
+            if(_techniqueNames[form,identity,selected] is { } name)_rasters.Add(name with {Offset=new(48,48)});
+            for(int line=0;line<2;line++)if(_techniqueDescriptions[form,identity,selected,line] is { } description)_rasters.Add(description with {Offset=new(48,166+13*line)});
+        }
+        _invalid|=_atlas.AppendGlyph(_drawings,0xe0+selection.Pointer,new(42+130*(selection.Cursor&1),75+13*(selection.Cursor/2)),Colors.White)!=Error.Ok;
+        _invalid|=_atlas.AppendNumber(_rasters,(uint)actor.Character.Ep,0,new(268,198),8,Colors.White,_itemLabels.AsSpan(0,10))!=Error.Ok;
+        if(_techniqueSlash is not { } slash || _itemLabels[15] is not { } epLabel)return Error.FileMissingDependencies;
+        _rasters.Add(slash with {Offset=new(276,198)});_rasters.Add(epLabel with {Offset=new(236,198)});
+        _invalid|=_atlas.AppendNumber(_rasters,(uint)actor.Character.MaxEp,0,new(292,198),8,Colors.White,_itemLabels.AsSpan(0,10))!=Error.Ok;
+        DrawWindow(32,48,280,112,0x4a);DrawWindow(32,160,280,56,0x4a);return Render(key,Vector2.Zero);
     }
     public Error DrawSummary(string key,int slot,CharacterState actor,uint displayedExp,uint gain,in BattleGrowthDelta growth,bool settled=false)
     {

@@ -19,7 +19,7 @@ public sealed partial class BattleEncounter
     {
         var cycle=State.Cycle;var controls=State.Controls;var actor=State[cycle.Slot];
         var priority=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.PrioritizeTargets,actor,Targets:_calculate[cycle.Slot].Targets));if (!priority.Succeeded) return priority;
-        State.Items.Stage=BattleItemStage.Idle;State.Navigation.Order=State.Priority.Entries;
+        State.Selection.Stage=BattleSelectionStage.Idle;State.Navigation.Order=State.Priority.Entries;
         controls.TurnSeen=cycle.Requested;controls.Ready=true;controls.NavigationArmed=0;
         controls.Menu=(actor.Status7c&2)!=0?2:(actor.Character.CommandsEnabled&0x40)!=0?4:1;
         State.SelectedTarget=IsPlayerTarget(actor.CurrentTarget)?actor.CurrentTarget:State.Priority.Default;
@@ -33,14 +33,15 @@ public sealed partial class BattleEncounter
         if (!ReferenceEquals(World.Battle,State)) return false;
         var controls=State.Controls;int pressed=buttons&(~controls.Buttons&65535);controls.Buttons=buttons;
         if (pressed==0 || !PlayerCanAct) return false;
-        if (State.Items.Stage is BattleItemStage.List or BattleItemStage.Targeting) return SetItemButtons(pressed);
+        if (State.Selection.Stage is BattleSelectionStage.List or BattleSelectionStage.Targeting) return SetSelectionButtons(pressed);
         if (!controls.Ready) return false;
         var actor=State[State.Cycle.Slot];int disabled=actor.Character.CommandsEnabled;
         bool confirm=(pressed&0xb0)!=0 && (pressed&0xf000)==0 && ((pressed&0x20)!=0 || (pressed&0x40)==0);
         if (controls.Menu==3 && confirm) return Defend();
         if (controls.Menu==9 && confirm) return Escape().Succeeded;
         // The item capability is enabled only when its actual selector owns this input.
-        if (controls.Menu==4 && confirm) return OpenItems();
+        if (controls.Menu==2 && confirm) return OpenItems();
+        if (controls.Menu==4 && confirm) return OpenTechniques();
         int direction=(pressed&0x2000)!=0?0:(pressed&0x4000)!=0?1:(pressed&0x8000)!=0?2:(pressed&0x1000)!=0?3:-1;
         if (direction>=0 && controls.Menu is 1 or 2 or 3 or 4 or 7 or 8 or 9 or 10)
         {
