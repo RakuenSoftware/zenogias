@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace Xeno.Combat;
 
-public enum BattleDrawingKind : byte { Attack,Movement,Death,Approach,Return,ItemPrepare,ItemCast,Item }
+public enum BattleDrawingKind : byte { Attack,Movement,Death,Approach,Return,ItemPrepare,ItemCast,Item,Pose }
 public readonly record struct BattleDrawing(BattleDrawingKind Kind,int Actor,int Animation,int Damage,int Target,int Program,int Gear=-2);
 
 /// <summary>Installed drawing definitions for the encounter's individual participants, independent of the turn executor.</summary>
@@ -27,7 +27,7 @@ public sealed class BattleDrawings
             int actor=clip.GetProperty("actor").GetInt32();
             if((uint)actor>=BattleState.SlotCount)throw new ArgumentException("Invalid drawing owner.");
             if(!MatchesProfile(clip,state,includeMountForms:true))continue;
-            var kind=clip.GetProperty("kind").GetString() switch {"attack"=>BattleDrawingKind.Attack,"movement"=>BattleDrawingKind.Movement,"death"=>BattleDrawingKind.Death,"approach"=>BattleDrawingKind.Approach,"return"=>BattleDrawingKind.Return,"item_prepare"=>BattleDrawingKind.ItemPrepare,"item_cast"=>BattleDrawingKind.ItemCast,"item"=>BattleDrawingKind.Item,_=>throw new ArgumentException("Unknown drawing purpose.")};
+            var kind=clip.GetProperty("kind").GetString() switch {"attack"=>BattleDrawingKind.Attack,"movement"=>BattleDrawingKind.Movement,"death"=>BattleDrawingKind.Death,"approach"=>BattleDrawingKind.Approach,"return"=>BattleDrawingKind.Return,"item_prepare"=>BattleDrawingKind.ItemPrepare,"item_cast"=>BattleDrawingKind.ItemCast,"item"=>BattleDrawingKind.Item,"pose"=>BattleDrawingKind.Pose,_=>throw new ArgumentException("Unknown drawing purpose.")};
             int animation=clip.GetProperty("animation").GetInt32(),damage=clip.GetProperty("damage").GetInt32(),program=clip.GetProperty("starter").GetInt32(),target=clip.TryGetProperty("target",out var recipient)?recipient.GetInt32():-1;
             if(animation<0 || damage is <-1 or >7 || (uint)program>=count || target is <-1 or >10)throw new ArgumentException("Invalid drawing selector.");
             int gear=clip.TryGetProperty("character",out var character) && character.GetInt32()>=0?(clip.TryGetProperty("gear",out var form)?form.GetInt32():-1):-2;

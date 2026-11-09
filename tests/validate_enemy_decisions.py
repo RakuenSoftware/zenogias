@@ -67,7 +67,7 @@ def main():
     code=bytes.fromhex('9b 00 00 00 01 04 00 00 01 00 0e 00 fd ff ff ff 80 00 00 00 01 04 1b 00 01 00 04 00 fd ff ff ff')
     for hidden in (False,True):
         state=world();state['battle_slots']['3']['hidden']=hidden
-        case('own_visibility_'+str(hidden),BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','plan_length'],1),(['battle_ai','plan','0','kind'],'delay' if hidden else 'animation'),(['battle_ai','plan','0','argument'],0 if hidden else 27)])
+        case('own_visibility_'+str(hidden),BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','plan_length'],1),(['battle_ai','plan','0','kind'],'delay' if hidden else 'animation'),(['battle_ai','plan','0','argument'],0 if hidden else 27),(['battle_ai','plan','0','animation'],0 if hidden else 27)])
     code=bytes.fromhex('56 00 00 00 fd ff ff ff')
     for hidden,protected,allowed in (((),(),False),((3,),(),False),((3,4,5),(),False),((3,4),(3,),False),((3,4),(3,),True)):
         state=world(2)
@@ -149,6 +149,17 @@ def main():
                 cpu.reg_write(UC_MIPS_REG_A0,3);cpu.reg_write(UC_MIPS_REG_A1,2);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.reg_write(UC_MIPS_REG_SP,0x801fe000)
                 cpu.emu_start(0x800791fc,0x801ff000,count=1000)
                 assert cpu.mem_read(0xc402f,1)==bytes([244]) and cpu.mem_read(0xc400b,1)==bytes([3]) and struct.unpack('<H',cpu.mem_read(0xc4022,2))[0]==ability and cpu.mem_read(0x1002da,1)==bytes([1])
+            # Context4's pose is the low byte of word4, independently of
+            # the attack-animation byte2. The retail queue truncates to s8.
+            for pose in (0,1,27,127,128,255):
+                cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay)
+                cpu.mem_write(0xc3eac,struct.pack('<I',0x80100000));cpu.mem_write(0xd2e5c+2*8+2,bytes((49,)));cpu.mem_write(0xd2e60+2*8,struct.pack('<H',pose))
+                cpu.reg_write(UC_MIPS_REG_A0,5);cpu.reg_write(UC_MIPS_REG_A1,2);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.reg_write(UC_MIPS_REG_SP,0x801fe000)
+                cpu.emu_start(0x80078cec,0x801ff000,count=1000)
+                assert cpu.mem_read(0xc402f,1)==bytes((pose,)) and cpu.mem_read(0xc400b,1)==bytes((5,))
+                code=bytes((1,2,49,0,1,4,pose,0,1,0,4,0,253,255,255,255));compiled=BattleEnemyCompiler(code,0,len(code),5)
+                case('queued_pose_'+str(pose),compiled,world(0,5),[(['battle_ai','plan','0','kind'],'animation'),(['battle_ai','plan','0','animation'],(pose+128)%256-128)])
+            print('XENO_ENEMY_POSE_SOURCE_PASS cases=6 argument_word=1 signed_byte_queue=1 independent_attack_animation=1')
             # Source context3 publishes animation -4 and the default-pose word.
             # Execute its real queue handler and finalizer without substitutes.
             for pose in (0,1,6,255):

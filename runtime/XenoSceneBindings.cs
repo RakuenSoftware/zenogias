@@ -434,7 +434,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             bool gears=args.GetProperty("gears").GetBoolean();int scale=args.GetProperty("shadow_scale").GetInt32();var state=Field;
             var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt _) => {state.GearGraphics=gears;state.GearShadowScale=scale;return Error.Ok;});return _=>prepared;
         }
-        if (type is "actor.character" or "actor.sprite" or "actor.special_animation" or "actor.gear" or "actor.board" or "actor.gear_signal")
+        if (type is "actor.character" or "actor.sprite" or "actor.special_animation" or "actor.gear" or "actor.board" or "actor.gear_signal" or "actor.disembark")
         {
             var prepared = (_bindCharacter ?? throw new ArgumentException("No installed field character loader is bound."))(command);
             return _ => prepared;
@@ -484,7 +484,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                     }
             if (x == null || z == null || type == "camera.limits" && (highX == null || highZ == null)) throw new ArgumentException("Unbound camera bounds.");
             XenoPresentationAction apply = type == "camera.limits"
-                ? (XenoWorld world, in PresentationReceipt _) => scene.SetCameraLimits(new((float)x(world), (float)z(world)), new((float)highX!(world), (float)highZ!(world)))
+                ? (XenoWorld world, in PresentationReceipt _) => scene.SetCameraLimits(new((float)x(world), (float)z(world)), new((float)highX!(world), (float)highZ!(world)),scene.WalkmeshLayers.Length==0?null:scene.WalkmeshLayers[^1],invertWalkable:true)
                 : (XenoWorld world, in PresentationReceipt _) => scene.SetCameraBoundsPadding(new((float)x(world), (float)z(world)));
             var prepared = new XenoPresentation(apply); return _ => prepared;
         }

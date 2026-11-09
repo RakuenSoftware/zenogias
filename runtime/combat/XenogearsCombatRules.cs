@@ -457,7 +457,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             if ((uint)cursor >= 32 || cursor != battle.Decisions.Plan.Count) return new(false, "Invalid enemy action cursor.");
             if (arguments.ActionKind == BattleActionKind.End) return CommandResult.Success;
             var row = battle.Decisions.Contexts;
-            battle.Decisions.Plan.Add(new(arguments.ActionKind, row[cursor,1], unchecked((sbyte)row[cursor,2]), row[cursor,3], unchecked((short)(row[cursor,4] | row[cursor,5] << 8)), row[cursor,6] | row[cursor,7] << 8, row[cursor,4]));
+            battle.Decisions.Plan.Add(new(arguments.ActionKind, row[cursor,1], unchecked((sbyte)row[cursor,arguments.ActionKind==BattleActionKind.Animation?4:2]), row[cursor,3], unchecked((short)(row[cursor,4] | row[cursor,5] << 8)), row[cursor,6] | row[cursor,7] << 8, row[cursor,4]));
             return CommandResult.Success;
         }
         if (arguments.Operation is CombatOperation.ChooseTarget or CombatOperation.ChooseHiddenEnemy or CombatOperation.ChooseMatchingLoadout or CombatOperation.CountRow or CombatOperation.SelectPartyRow)

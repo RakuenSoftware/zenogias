@@ -17,6 +17,13 @@ from asset_pipeline.xenogears_disc import XenogearsDisc
 
 def main():
     cases=[]
+    # F7 expands to a separate timer flow. Later source initializers must
+    # still read the parameters written after that synchronous native call.
+    header=bytearray(0x104);struct.pack_into('<I',header,0x80,2);struct.pack_into('<H',header,0xc4,12)
+    source=bytes(header)+bytes.fromhex('f704800180 350604c90240 00 350804060400 00')
+    initializers=[FieldEventCompiler(source,field=65,actor=actor,slot=0).compile() for actor in range(2)]
+    encounters=FieldEventCompiler.encounter_rules([0,1]+[0]*14,2)
+    cases.append(dict(name='ordered_initializers_after_timer_expansion',actors=[dict(id=actor,position=[0,0,0],sprite=True) for actor in range(2)],catalog=encounters['catalog']+[item['flow'] for item in initializers],world=dict(entities={str(actor):dict(initialized=False) for actor in range(2)},initialized_count=0,vars={key:value for item in initializers for key,value in item['variables'].items()},encounters=encounters['world']),expected=[dict(path=['vars','1032'],value=713),dict(path=['initialized_count'],value=2)]))
     for party in ([0],[2,0]):
         header=bytearray(0xc4);struct.pack_into('<I',header,0x80,1)
         compiled=FieldEventCompiler(bytes(header)+bytes.fromhex('fea4 00'),field=3,gear_owners=(0,2)).compile()

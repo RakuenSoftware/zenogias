@@ -57,7 +57,7 @@ class FieldEventCompiler:
         if len(script) < 0x84:
             raise ValueError('Truncated field script header.')
         self.actors = struct.unpack_from('<I', script, 0x80)[0]
-        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 67, 72, 278, 280, 281, 287, 515) or (field == 490 and self.actors != 1):
+        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 72, 278, 280, 281, 287, 515) or (field == 490 and self.actors != 1):
             raise ValueError('This field is outside the verified campaign conversion route.')
         self.code = script[0x84 + self.actors * 0x40:]
         self.actor, self.slot = actor, slot
@@ -505,6 +505,10 @@ class FieldEventCompiler:
                     source=dict(field=self.field,actor=self.actor,pc=pc,callers=list(stack),bytes=self.code[pc:pc+length].hex())
                     self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=variable(operand),value=slot) if slot<2 else {},commands=[dict(type='actor.gear',args=dict(actor=str(self.actor),slot=slot))],to=self.node_name(pc+length,stack),source=source) for slot in range(3)])
                     queue.append((pc+length,stack));continue
+            elif op==0xfe and ex==0x20:
+                length=3;slot=self.code[pc+2]
+                if slot>=3:raise ValueError('Invalid scripted dismount party slot.')
+                command('actor.disembark',dict(actor=str(self.actor),slot=slot))
             elif op==0xfe and ex==0x1f:
                 length=2
                 command('actor.board',dict(actor=str(self.actor)))
@@ -1805,6 +1809,10 @@ class FieldEventCompiler:
             flow = dict(id=self.id, journal_transitions=False, auto_start=True, entry=self.node_name(self.entries[self.slot]), nodes=self.nodes)
             if self.slot == 0:
                 flow['when'] = dict(path=['entities', str(self.actor), 'initialized'], value=False)
+                # Native startAllEntityScripts runs actor initializers in order.
+                # An offline expansion (such as F7's RNG timer flow) may wait;
+                # later actors must still see its completed shared parameters.
+                if self.actor:flow['when']={'all':[flow['when'],dict(path=['entities',str(self.actor-1),'initialized'],value=True)]}
                 # A source initializer can park permanently at OP5B while its
                 # body is ready for the field's update scripts. Publish that
                 # readiness on the actual terminal/parking edge, once. Ending
@@ -2043,7 +2051,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                     if 'type' in value and any(value.get('args',{}).get(name)==actor or name in value.get('args_from',{}) for name in ('actor','target','position_actor')):unobserved=False
                     inspection.extend(value.values())
                 elif isinstance(value,list):
-                    if value[:2]==['entities',actor] or value[:1]==['requests'] and len(value)>1 and isinstance(value[1],str) and value[1].startswith(actor+'.'):unobserved=False
+                    if value[:2]==['entities',actor] and value[2:]!=['initialized'] or value[:1]==['requests'] and len(value)>1 and isinstance(value[1],str) and value[1].startswith(actor+'.'):unobserved=False
                     inspection.extend(value)
         if unobserved:
             for node in initializer['nodes'].values():
@@ -2188,7 +2196,10 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
             )],end='complete')])}))
     interactions = {}
     for actor,slot in visited:
-        if slot not in (2,3) or not struct.unpack_from('<H',script,0x84+actor*64+slot*2)[0]:continue
+        if slot not in (2,3):continue
+        entry=struct.unpack_from('<H',script,0x84+actor*64+slot*2)[0]
+        # Native empty action scripts are disabled before actors can be selected.
+        if not entry or script[0x84+actor_count*64+entry]==0:continue
         name = f'{actor}.{slot}'
         interactions.setdefault(str(actor),{})['interact' if slot==2 else 'contact'] = True
         actions[f'field.interact.{actor}.{slot}'] = dict(when={'all':[dict(path=['entities',str(actor),'enabled'],value=True),dict(path=['requests',name,'requested'],value_path=['requests',name,'completed'])]},effects=[dict(op='add',path=['request_order'],value=1),dict(op='copy',path=['requests',name,'order'],value_path=['request_order']),dict(op='set',path=['requests',name,'priority'],value=3 if slot==2 else 4),dict(op='add',path=['requests',name,'requested'],value=1)])

@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
-from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_GP,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_S3,UC_MIPS_REG_S4,UC_MIPS_REG_S5,UC_MIPS_REG_V0
+from unicorn.mips_const import UC_MIPS_REG_0,UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_GP,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_S3,UC_MIPS_REG_S4,UC_MIPS_REG_S5,UC_MIPS_REG_V0
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
@@ -136,6 +136,9 @@ def main():
             assert struct.unpack('<H',native.mem_read(0x1400cc,2))[0]==5
             alternate_uploads+=1
         print(f'XENO_ALTERNATE_SPRITE_UPLOAD_PASS cases={alternate_uploads} original_addresses=1 independent_decoded_atlases=1')
+        cave=compile_disc_field(disc,65,party=[0,3],reachable_only=True)
+        assert not cave['interactions'].get('5',{}).get('interact') and cave['interactions']['8']['interact']
+        print('XENO_EMPTY_TALK_TARGETS_PASS companion_empty_action=1 terminal_action=1')
         print('XENO_CAVE_SOURCE_PASS parked_gear_signals=12 computed_branches=5 relative_3d_destinations=2 original_handlers=1')
         cpu.mem_write(0xb2384,bytes(4));offsets=(-10,0,-20,1,-30,2,-40,3)
         for opcode,handler,first in ((0xc8,0x80088cf8,0),(0xc9,0x80088d18,4)):
@@ -146,6 +149,35 @@ def main():
         handler=struct.unpack_from('<I',overlay,0x800ae6a0-0x8006faf0+0x90*4)[0];cpu.emu_start(handler,0x801fff00,count=10000)
         assert bytes(cpu.mem_read(0xb02fc,32))==bytes(32)
         print('XENO_PARTICLE_VIEW_SOURCE_PASS original_offset_banks=2 original_bank_reset=1')
+        # The original camera searches from a clamped seed, then follows
+        # the last walkmesh's 0x800000 region. The seed box is not a hard limit.
+        region=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);region.mem_map(0,0x200000)
+        region.mem_write(load&0x1fffffff,executable[2048:2048+struct.unpack_from('<I',executable,28)[0]]);region.mem_write(0x6faf0,overlay)
+        for address,fmt,values in ((0xafb54,'<h',(1,)),(0xafb24,'<I',(0x80110000,)),(0xafb34,'<I',(0x80120000,)),(0xafb20,'<I',(0x80130000,)),(0xaf9dc,'<4h',(0,128,128,-128)),(0x110000,'<6hBB',(0,1,2,-1,1,-1,0,0)),(0x11000e,'<6hBB',(2,1,3,0,-1,-1,1,0)),(0x130000,'<2I',(0x800000,0))):region.mem_write(address,struct.pack(fmt,*values))
+        for index,(x,z) in enumerate(((0,0),(0,640),(640,0),(640,640))):region.mem_write(0x120000+index*8,struct.pack('<4h',x,0,z,0))
+        gte={};seeds=[]
+        def camera_hardware(machine,address,*_):
+            if address==0x8007b1c4:
+                # Bounded single-seed fixture: supply only triangle lookup.
+                seeds.append((machine.reg_read(UC_MIPS_REG_A0),machine.reg_read(UC_MIPS_REG_A1)));machine.reg_write(UC_MIPS_REG_V0,0);machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA));return
+            word=struct.unpack('<I',machine.mem_read(address&0x1fffffff,4))[0];opcode=word>>26;register=(word>>16)&31
+            if opcode==0x12 and ((word>>21)&31)==4:
+                gte[(word>>11)&31]=machine.reg_read(UC_MIPS_REG_0+register);machine.reg_write(UC_MIPS_REG_PC,address+4)
+            elif word==0x4b400006:
+                (x0,y0),(x1,y1),(x2,y2)=[struct.unpack('<2h',struct.pack('<I',gte[index]&0xffffffff)) for index in (12,13,14)]
+                gte[24]=(x0*y1+x1*y2+x2*y0-x0*y2-x1*y0-x2*y1)&0xffffffff;machine.reg_write(UC_MIPS_REG_PC,address+4)
+            elif opcode==0x3a:
+                offset=struct.unpack('<h',struct.pack('<H',word&65535))[0];target=machine.reg_read(UC_MIPS_REG_0+((word>>21)&31))+offset
+                machine.mem_write(target&0x1fffffff,struct.pack('<I',gte[register]));machine.reg_write(UC_MIPS_REG_PC,address+4)
+        region.hook_add(UC_HOOK_CODE,camera_hardware)
+        for (x,z),seed,result,edge in (((512,64),(128,64),0,None),((576,576),(128,128),0xffffffff,(0,640,640,0)),((-128,64),(0,64),0xffffffff,(0,0,0,640))):
+            region.mem_write(0x140000,struct.pack('<3i',x<<16,0,z<<16));region.reg_write(UC_MIPS_REG_A0,0x80140000);region.reg_write(UC_MIPS_REG_A1,0x80141000);region.reg_write(UC_MIPS_REG_A2,0x80142000);region.reg_write(UC_MIPS_REG_SP,0x801ff000);region.reg_write(UC_MIPS_REG_RA,0x801fff00)
+            region.emu_start(0x8007cd80,0x801fff00,count=10000)
+            assert region.reg_read(UC_MIPS_REG_V0)==result and seeds[-1]==seed
+            if edge is not None:
+                vertices=struct.unpack('<8h',region.mem_read(0x141000,16));assert (vertices[0],vertices[2],vertices[4],vertices[6])==edge
+                assert struct.unpack('<4h',region.mem_read(0x142000,8))==(x,z,*seed)
+        print('XENO_CAMERA_REGION_SOURCE_PASS outside_seed_rectangle=1 polygon_boundaries=2 original_traversal=1 hardware_nclip_supplied=1')
         for progress,expected in ((None,6),(43,0),(96,6)):
             revisit=compile_disc_field(disc,62,initial_progress=progress,party=[0,2],reachable_only=True)
             parents=[command for flow in revisit['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.parent']

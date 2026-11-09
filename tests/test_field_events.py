@@ -12,6 +12,22 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_scripted_dismount_uses_a_bound_party_slot(self):
+        for slot in range(3):
+            edge=FieldEventCompiler(bundle(bytes((0xfe,0x20,slot,0))),field=66).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+            self.assertEqual(edge['commands'],[dict(type='actor.disembark',args=dict(actor='0',slot=slot),**{'await':False})])
+        with self.assertRaisesRegex(ValueError,'Invalid scripted dismount'):
+            FieldEventCompiler(bundle(bytes.fromhex('fe200300')),field=66).compile()
+
+    def test_actor_initializers_preserve_source_order_across_expanded_waits(self):
+        header=bytearray(0x104);struct.pack_into('<I',header,0x80,2)
+        struct.pack_into('<H',header,0xc4,1)
+        source=bytes(header)+bytes.fromhex('00 00')
+        first=FieldEventCompiler(source,field=65,actor=0,slot=0).compile()['flow']
+        second=FieldEventCompiler(source,field=65,actor=1,slot=0).compile()['flow']
+        self.assertEqual(first['when'],dict(path=['entities','0','initialized'],value=False))
+        self.assertEqual(second['when'],{'all':[dict(path=['entities','1','initialized'],value=False),dict(path=['entities','0','initialized'],value=True)]})
+
     def test_disabled_model_parent_is_removed_only_without_future_observers(self):
         from unittest.mock import patch
         from asset_pipeline.field_events import compile_disc_field

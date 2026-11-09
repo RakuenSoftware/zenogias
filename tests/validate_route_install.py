@@ -55,12 +55,12 @@ def main():
         else:
             assets=FieldAssetImporter.install_intro(disc,converted,audio_cache=audio_cache)
             (converted/'assets.json').write_text(json.dumps(assets))
-        aveh_fields=(29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,72,281,64,67)
+        aveh_fields=(29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,72,281,64,67,65,66)
         required={f'field.{field}' for field in (1,5,6,7,8,9,10,11,12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,1024)+aveh_fields}
         required.update(f'field.{field}.events' for field in (1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,23,24,25,26,27,28,1024))
         required.update(f'field.{field}.events' for field in aveh_fields)
         required.update(('field.62','field.62.events.43'))
-        required.update(f'battle.{field}.{formation}{suffix}' for field in (64,67) for formation in range(1,6) for suffix in ('','.cinematic','.combat'))
+        required.update(f'battle.{field}.{formation}{suffix}' for field in (64,67,65,66) for formation in range(1,6) for suffix in ('','.cinematic','.combat'))
         required.update(f'battle.{field}.{battle}{suffix}' for field,battle in ((54,0),(55,1),(62,2)) for suffix in ('','.cinematic','.combat'))
         desert=BattleAssetImporter(disc,53,0);desert_encounters=tuple(index for index,weight in enumerate(desert.encounter_weights) if weight)
         assert desert_encounters==(0,1,2,3)
@@ -89,7 +89,7 @@ def main():
             identities=[(decision['source']['slot'],decision['source']['program']) for decision in combat['decisions']]
             assert len(identities)==len(set(identities)),('Duplicate original enemy decision owner',encounter)
         gear_resources=set()
-        for field,encounter in ((2,1),(2,2),(2,3),(24,15),(54,0),(55,1),(62,2))+tuple((field,formation) for field in (64,67) for formation in range(1,6)):
+        for field,encounter in ((2,1),(2,2),(2,3),(24,15),(54,0),(55,1),(62,2))+tuple((field,formation) for field in (64,67,65,66) for formation in range(1,6)):
             document=json.loads((converted/assets[f'battle.{field}.{encounter}']['file']).read_text())
             drawing=json.loads((converted/assets[f'battle.{field}.{encounter}.cinematic']['file']).read_text())
             owners={str(actor['id']):actor['rig'] for actor in document['combatants']}
@@ -105,13 +105,20 @@ def main():
             for command in commands:
                 if command['type']=='rig.animation' and command['args']['actor'] in clips:
                     assert set(command['args']['clips'])<=clips[command['args']['actor']],('Installed Gear drawing lost its original clips',field,encounter,command)
-        for field in (64,67):
+        for field in (64,67,65,66):
             for formation in range(1,6):
                 combat=json.loads((converted/assets[f'battle.{field}.{formation}.combat']['file']).read_text())
                 assert {(profile['character'],profile['gear']) for profile in combat['party_attacks']}=={(0,0),(3,4)},('Missing source Fei/Bart Gear profiles',field,formation)
                 assert '3' in combat['results']['unlock_profiles'],('Missing Bart progression',field,formation)
                 if formation==1:
                     assert [enemy['mounted'] for enemy in combat['enemies']]==[True,False,False,False,False],('The mixed cave encounter lost its source bodies',field)
+        for field in (64,65,66,67):
+            live=BattleAssetImporter(disc,field,3);source=live.native_combat(live.party_characters,mounted_party=live.party_characters)
+            drawing=json.loads((converted/assets[f'battle.{field}.3.cinematic']['file']).read_text())
+            mounted={enemy['slot'] for enemy in source['enemies'] if enemy['mounted']}
+            required_poses={(decision['source']['slot'],pose) for decision in source['decisions'] if decision['source']['slot'] in mounted for pose in decision['source']['pose_animation_ids']}
+            installed_poses={(clip['actor'],clip['animation']) for clip in drawing['battle_clips'] if clip['kind']=='pose'}
+            assert required_poses and required_poses<=installed_poses,('Missing source Gear pose playback',field,required_poses-installed_poses)
         wyrm=json.loads((converted/assets['battle.55.1.combat']['file']).read_text())
         weltall=next(profile for profile in wyrm['party_attacks'] if profile['character']==0 and profile['gear']==0)
         assert weltall['techniques']==[dict(ability=0,record=21,animation=48,cost=2,descriptor=0x1000,effect=6,prepare=-1)]
@@ -140,6 +147,9 @@ def main():
             import struct
             script=unpack(bundle[struct.unpack_from('<I',bundle,0x144)[0]:])
             assert program['source']['script_sha256']==hashlib.sha256(script).hexdigest(),field
+            actors=struct.unpack_from('<I',script,0x80)[0];code=script[0x84+actors*64:]
+            for actor,target in program['interactions'].items():
+                if target.get('interact'):assert code[struct.unpack_from('<H',script,0x84+int(actor)*64+4)[0]]!=0,('Empty source talk target installed',field,actor)
         from asset_pipeline.field_events import compile_disc_title
         title=(json.dumps(compile_disc_title(disc),separators=(',',':'))+'\n').encode()
         (converted/'title-events.json').write_bytes(title)

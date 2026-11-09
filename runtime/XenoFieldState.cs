@@ -34,6 +34,11 @@ public sealed class ScriptEntityState : ActorPhysicsState
         get => (Flags0&0x81)==0;
         set { if (value.HasValue) Flags0=value.Value?Flags0&~0x80u:Flags0|0x80u; }
     }
+    public override bool FollowPlayer
+    {
+        get => Character!=null && (Flags0&0x01000001)==0x01000000;
+        set => Flags0=value?Flags0|0x01000000u:Flags0&~0x01000000u;
+    }
     private float _fixedFacing;
     public override float? FixedFacing
     {

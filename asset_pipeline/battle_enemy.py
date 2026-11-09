@@ -246,11 +246,13 @@ class BattleEnemyCompiler:
                     edge['to']=successor['to'];incoming[successor['to']].discard(following);incoming[successor['to']].add(origin)
                 else:edge['end']=successor['end']
                 del self.nodes[following]
-        default_animations=set()
+        animation_sets={kind:set() for kind in ('default_animation','animation')}
         for origin,node in self.nodes.items():
             for edge in node['transitions']:
                 for operation in edge.get('effects',[]):
-                    if operation.get('arguments',{}).get('kind')!='default_animation':continue
+                    kind=operation.get('arguments',{}).get('kind')
+                    if kind not in animation_sets:continue
+                    animations=animation_sets[kind]
                     path=['battle_ai','contexts',str(operation['arguments']['cursor']),'4']
                     pending=[origin];visited=set()
                     while pending:
@@ -261,8 +263,8 @@ class BattleEnemyCompiler:
                             written=next((effect for effect in reversed(transition.get('effects',[])) if effect.get('path')==path),None)
                             if written is not None:
                                 if written['op']!='set':raise ValueError('Dynamic enemy default animation needs installed alternatives.')
-                                if written['value']<128:default_animations.add(written['value'])
-                            elif not incoming.get(at):default_animations.add(0)
+                                if written['value']<128:animations.add(written['value'])
+                            elif not incoming.get(at):animations.add(0)
                             else:pending.extend(incoming[at])
         return dict(id=f'battle.enemy.{self.slot}'+({2:'.reaction',3:'.end_turn'}.get(self.program,'')),auto_start=True,entry='start',nodes=self.nodes,journal_transitions=False,
-                    source=dict(format='enemy-decision',sha256=hashlib.sha256(self.source).hexdigest(),entry=self.entry,limit=self.limit,slot=self.slot,program=self.program,attack_ids=sorted(self.attack_ids),animation_ids=sorted(self.animation_ids),default_animation_ids=sorted(default_animations),context_types=sorted(self.context_types),ability_ids=sorted(self.ability_ids),semantic_plan=True))
+                    source=dict(format='enemy-decision',sha256=hashlib.sha256(self.source).hexdigest(),entry=self.entry,limit=self.limit,slot=self.slot,program=self.program,attack_ids=sorted(self.attack_ids),animation_ids=sorted(self.animation_ids),default_animation_ids=sorted(animation_sets['default_animation']),pose_animation_ids=sorted(animation_sets['animation']),context_types=sorted(self.context_types),ability_ids=sorted(self.ability_ids),semantic_plan=True))

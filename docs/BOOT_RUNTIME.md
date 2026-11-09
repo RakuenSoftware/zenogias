@@ -576,7 +576,7 @@ Run `res://tests/validate_transport.tscn` on an isolated display with
 flyover, then `--dream`, `--cain`, `--observer`, `--attack`, `--surface`,
 `--desert`, `--second-attack`, `--cell`, `--deck`, `--hold`, `--escape`,
 `--launch`, `--duel`, `--cave-fall`, `--cave-landing`, `--cave-entrance`
-and `--cave-passage` in that order.
+`--cave-passage`, `--cave-chamber` and `--cave-shelter` in that order.
 Each stage consumes the previous stage’s earned output. Deck and hold checks
 walk through shared walkmesh edges, jump between the original deck layers,
 interact and fight using normal player command input, including healing items.
@@ -586,7 +586,13 @@ The fall/landing require the same Fei and Bart roster records and the packed Gea
 field drawing mode; saves retain that drawing mode. Bart rejoins during field64;
 the two exploration checks walk original exits64→67→65, finish natural encounters
 and require input for both mounted pilots. Formation1 retains its Gear plus four
-on-foot enemies. Field62 uses its progress43
+on-foot enemies. The excavation hub checks both terminal options and Bart’s
+observation at their original story phase, then follows65→66→71. The approach
+checks Bart’s discovery, follower movement and both pilots dismounting before
+the shelter entrance. `--cave-pose-check` defends until a native Gear enemy
+queues pose27, then resumes normal attack input and requires battle completion.
+Queued poses bind their source argument word independently of attack animations.
+Field62 uses its progress43
 profile, excluding only bone parents of models provably hidden and disabled before
 the first draw. The later progress96 profile retains those parents.
 The dream stage approaches Citan, talks and confirms the original rest option through normal
@@ -609,7 +615,7 @@ an uncached run reports `XENO_FRESH_ROUTE_INSTALL_PASS`.
 
 `tests/validate_transport_attack_source.py` checks camera turns, dialog byte
 rectangles, sprite clipping registers, party locks, texture UV shifts and source
-sprite upload allocation and party availability against the owned executable. It also
+sprite upload allocation, camera-region traversal and party availability against the owned executable. It also
 checks that dormant model parents are removed at progress43 and retained at progress96. The shared renderer
 retains sprite loop prefixes, horizontal cuts and prepared per-instance UV
 translation. Unsupported combined clipping colors and UV seams remain explicit
@@ -617,7 +623,9 @@ conversion or presentation errors.
 
 `tests/validate_field_gears.py` uses an explicit non-story fixture with installed
 field Gear banks to check normal interaction, boarding, stable player addresses
-and a mixed mounted/on-foot party. Loading Gear drawing resources alone does
+a mixed mounted/on-foot party, active pilot signal latches and scripted dismounts.
+The owned-source oracle checks body exchanges, flags, saved parked positions,
+absent slots and repeated dismounts. Loading Gear drawing resources alone does
 not mount the characters. Combat uses the same pilot record in both forms;
 self/ally enemy effects and opposing targets share the same calculation path.
 

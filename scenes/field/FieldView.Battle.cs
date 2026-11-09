@@ -259,10 +259,19 @@ public partial class FieldView
                     if(Field.SetActorAnimation(actor.ActorId,idle<0?"":"animation."+idle,defaultForIdle:true)!=Error.Ok)throw new InvalidOperationException("Missing original default animation.");
                     break;
                 case BattleActionKind.Animation:
+                    if(actor.Mounted)
+                    {
+                        if(!_battleDrawingStarted)
+                        {
+                            _battleDrawingStarted=true;starter=_battleDrawings!.Find(BattleDrawingKind.Pose,actor.Slot,action.Animation,target:actor.Slot);
+                            if(starter<0)throw new InvalidOperationException($"Missing original Gear pose: actor={actor.Slot} animation={action.Animation}.");
+                        }
+                        break;
+                    }
                     if (!_battleDrawingStarted)
                     {
                         _battleDrawingStarted=true;
-                        if (Field.SetActorAnimation(actor.ActorId,"animation."+action.Animation)!=Error.Ok) throw new InvalidOperationException("Missing original pose.");
+                        if (Field.SetActorAnimation(actor.ActorId,"animation."+action.Animation)!=Error.Ok) throw new InvalidOperationException($"Missing original pose: actor={actor.Slot} body={actor.ActorId} mounted={actor.Mounted} animation={action.Animation}.");
                     }
                     if (Field.AnimationStates.TryGetValue(actor.ActorId,out var animation) && !animation.Done) return;
                     break;
