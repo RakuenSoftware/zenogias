@@ -22,7 +22,10 @@ class BattleCinematicCompiler:
         if actors is not None:self.context['actors']=deepcopy(actors)
         # The party Gear loader (800a9854) marks its separately loaded mesh.
         # Encounter and cinematic model banks keep the constructor's mode0.
-        for actor,body in self.context['actors'].items():body['model_mode']=int((native_encounter or combat_events) and int(actor)<3)
+        for actor,body in self.context['actors'].items():
+            body['model_mode']=int((native_encounter or combat_events) and int(actor)<3)
+            if native_encounter or combat_events:
+                body.update(height_path=['battle_frames',actor,'frame_height'],extent_path=['battle_frames',actor,'frame_extent'])
         self.context['cinematic_without_damage_display']=not native_encounter
         self.context['transition']=transition
         self.program=BattleEventCompiler.from_disc(disc,field,battle,compact_invocations=True,native_encounter=native_encounter,combat_events=combat_events)

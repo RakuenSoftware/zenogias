@@ -380,7 +380,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         if (type is "sprite.style" or "model.style") return BindSpriteStyle(command);
         if (type is "screen.distortion" or "screen.distortion_stop" or "screen.distortion_wait") return BindScreenDistortion(command);
         if (type.StartsWith("background.",StringComparison.Ordinal) || type=="compass.visible") return BindBackground(command);
-        if (type is "screen.fade" or "screen.background" or "screen.color_effect" or "screen.prompt") return BindScreen(command);
+        if (type is "screen.fade" or "screen.background" or "screen.color_effect" or "screen.prompt" or "screen.overlay") return BindScreen(command);
         if (type == "actor.rig" || type == "rig.animation" && !args.TryGetProperty("clips",out _))
         {
             if (_bindRig == null) throw new ArgumentException("No installed rig resource importer is bound.");

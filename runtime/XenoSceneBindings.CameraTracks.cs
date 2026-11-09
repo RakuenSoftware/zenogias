@@ -78,7 +78,14 @@ public sealed partial class XenoSceneBindings
             if (value == null) throw new ArgumentException("A camera transition needs a bound value.");
             CameraPart component = type switch { "camera.scale" => CameraPart.Scale, "camera.pitch" => CameraPart.Pitch, "camera.projection" => CameraPart.Projection, _ => CameraPart.Orbit };
             double scale = type == "camera.orbit" ? Math.PI / 4 : type == "camera.pitch" ? Math.PI / 180 : 1; bool relative = type == "camera.orbit_by";
-            apply = (XenoWorld world, in PresentationReceipt receipt) => scene.SetCameraScalar(component, (float)(value(world) * scale), checked((int)ticks(world)), relative, receipt, completed);
+            apply = (XenoWorld world, in PresentationReceipt receipt) =>
+            {
+                float scalar=(float)(value(world)*scale);
+                // Original zooms can start at focal zero. Godot requires a
+                // finite perspective; the nearest source pixel focal is one.
+                if(component==CameraPart.Projection)scalar=Math.Max(1/112f,scalar);
+                return scene.SetCameraScalar(component,scalar,checked((int)ticks(world)),relative,receipt,completed);
+            };
         }
         var prepared = new XenoPresentation(apply, OwnsCompletion: awaited && type != "camera.snap"); return _ => prepared;
     }

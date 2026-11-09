@@ -775,7 +775,7 @@ class BattleEffectCompiler:
                     emit([attachment],extent_effects+[dict(op='copy',path=own+['attachment_y'],value_path=own+['attachment_extent'],scale=1/64)])
                 else:
                     if kind in (0x92,0x93):raise ValueError('Battle effect target frame dimensions were not supplied.')
-                    height=int(self.geometry[target]['height']*64);attachment['args']['destination_offset' if kind in (0xd4,0xd5,0xe2,0xe3) else 'offset'][1]=((height+1)//2 if kind in (0x95,0xa3,0xd5,0xe3) else height)/64
+                    height=int(self.geometry[target].get('extent',self.geometry[target]['height'])*64);attachment['args']['destination_offset' if kind in (0xd4,0xd5,0xe2,0xe3) else 'offset'][1]=((height+1)//2 if kind in (0x95,0xa3,0xd5,0xe3) else height)/64
                     emit([attachment])
             elif op==0xbf:
                 size=data[pc];pc+=1

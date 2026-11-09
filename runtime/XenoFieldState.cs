@@ -126,6 +126,7 @@ public sealed class FieldEncounterState
 public sealed class XenoFieldState
 {
     public int AudioBank=-1;
+    public int AudioKeepMask;
     private readonly short[] _squareRoots=[];
     public int SquareRoot(int value)
     {

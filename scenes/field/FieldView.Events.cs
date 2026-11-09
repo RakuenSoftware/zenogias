@@ -80,6 +80,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         finally
         {
             _loop.Audio.CommandCompleted -= TypedAudioCompleted;
+            for(int channel=0;channel<4;channel++)if((ScriptState!.AudioKeepMask&(1<<channel))==0)_loop.Audio.StopSound(channel);
             Field.InteractionRequested -= RequestScriptInteraction; _interactionPrograms.Clear();
             Field.InteractionTargets.Clear();
             RetireBattle();

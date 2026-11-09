@@ -60,13 +60,26 @@ public sealed partial class XenoSceneBindings
                 else throw new ArgumentException("A background color channel is missing: "+name);
                 channel++;
             }
-            foreach (var property in args.EnumerateObject()) if (property.Name is not ("lower_anchor_scale" or "lower_anchor_scale_factor") && Array.IndexOf(new[]{"top_red","top_green","top_blue","middle_red","middle_green","middle_blue","bottom_red","bottom_green","bottom_blue"},property.Name)<0) throw new ArgumentException("Unbound background color argument.");
-            if (bound) foreach (var property in operands.EnumerateObject()) if (property.Name is not ("lower_anchor_scale" or "lower_anchor_scale_factor") && Array.IndexOf(new[]{"top_red","top_green","top_blue","middle_red","middle_green","middle_blue","bottom_red","bottom_green","bottom_blue"},property.Name)<0) throw new ArgumentException("Unbound background color operand.");
+            foreach (var property in args.EnumerateObject()) if (property.Name is not ("lower_anchor_scale" or "lower_anchor_scale_factor" or "panorama_distance_step" or "panorama_distance_offset") && Array.IndexOf(new[]{"top_red","top_green","top_blue","middle_red","middle_green","middle_blue","bottom_red","bottom_green","bottom_blue"},property.Name)<0) throw new ArgumentException("Unbound background color argument.");
+            if (bound) foreach (var property in operands.EnumerateObject()) if (property.Name is not ("lower_anchor_scale" or "lower_anchor_scale_factor" or "panorama_distance_step" or "panorama_distance_offset") && Array.IndexOf(new[]{"top_red","top_green","top_blue","middle_red","middle_green","middle_blue","bottom_red","bottom_green","bottom_blue"},property.Name)<0) throw new ArgumentException("Unbound background color operand.");
             Func<XenoWorld,double>? lower=args.TryGetProperty("lower_anchor_scale",out var lowerValue)?NumberLiteral(lowerValue):null;
             double lowerFactor=args.TryGetProperty("lower_anchor_scale_factor",out var factor)?factor.GetDouble():1;
             if(bound && operands.TryGetProperty("lower_anchor_scale",out var lowerPath))lower=NumberPath(lowerPath);
             if(!double.IsFinite(lowerFactor))throw new ArgumentException("Invalid gradient anchor scale.");
-            apply=(XenoWorld world,in PresentationReceipt _)=>scene.SetBackgroundColors(gradient,new((channels[0](world)&255)/255f,(channels[1](world)&255)/255f,(channels[2](world)&255)/255f),new((channels[3](world)&255)/255f,(channels[4](world)&255)/255f,(channels[5](world)&255)/255f),new((channels[6](world)&255)/255f,(channels[7](world)&255)/255f,(channels[8](world)&255)/255f),lower==null?null:(float)(lower(world)*lowerFactor));
+            Func<XenoWorld,double>? distanceStep=args.TryGetProperty("panorama_distance_step",out var stepValue)?NumberLiteral(stepValue):null;
+            Func<XenoWorld,double>? distanceOffset=args.TryGetProperty("panorama_distance_offset",out var offsetValue)?NumberLiteral(offsetValue):null;
+            if(bound && operands.TryGetProperty("panorama_distance_step",out var stepPath))distanceStep=NumberPath(stepPath);
+            if(bound && operands.TryGetProperty("panorama_distance_offset",out var offsetPath))distanceOffset=NumberPath(offsetPath);
+            apply=(XenoWorld world,in PresentationReceipt _)=>
+            {
+                foreach(var layer in scene.BackgroundLayers)if(layer.Mode==BackgroundMode.Panorama)
+                {
+                    if(distanceStep!=null)layer.DistanceScaleStep=(float)distanceStep(world);
+                    if(distanceOffset!=null)layer.DistanceScaleOffset=(float)distanceOffset(world);
+                    if(distanceStep!=null || distanceOffset!=null){layer.DistanceScaleLevels=256;layer.DistanceScaleQuantum=1/64f;}
+                }
+                return scene.SetBackgroundColors(gradient,new((channels[0](world)&255)/255f,(channels[1](world)&255)/255f,(channels[2](world)&255)/255f),new((channels[3](world)&255)/255f,(channels[4](world)&255)/255f,(channels[5](world)&255)/255f),new((channels[6](world)&255)/255f,(channels[7](world)&255)/255f,(channels[8](world)&255)/255f),lower==null?null:(float)(lower(world)*lowerFactor));
+            };
         }
         else throw new ArgumentException("Unbound background instruction: "+type);
         var prepared=new XenoPresentation(apply); return _=>prepared;
@@ -85,7 +98,7 @@ public sealed partial class XenoSceneBindings
         }
         bool bound = command.TryGetProperty("args_from", out var operands);
         if (bound) foreach (var property in operands.EnumerateObject())
-            if (!(type switch { "presentation.pause" => property.Name == "ticks", "camera.shake" => property.Name is "ticks" or "period", "environment.fog" => property.Name is "near" or "far", "lighting.directional"=>property.Name is "red" or "green" or "blue" or "direction_x" or "direction_y" or "direction_z",_ => false })) throw new ArgumentException("Unbound " + type + " operand: " + property.Name);
+            if (!(type switch { "presentation.pause" => property.Name == "ticks", "camera.shake" => property.Name is "ticks" or "period" or "amplitude_x" or "amplitude_y" or "amplitude_z", "environment.fog" => property.Name is "near" or "far", "lighting.directional"=>property.Name is "red" or "green" or "blue" or "direction_x" or "direction_y" or "direction_z",_ => false })) throw new ArgumentException("Unbound " + type + " operand: " + property.Name);
         if(type=="lighting.distance")
         {
             string id=args.GetProperty("id").GetString()!;scene.PrepareDirectionalLight(id);
@@ -112,12 +125,16 @@ public sealed partial class XenoSceneBindings
             else
             {
                 var source = args.GetProperty("amplitude"); if (source.GetArrayLength() != 3) throw new ArgumentException("Invalid camera shake amplitude.");
-                var amplitude = new Vector3(source[0].GetSingle(), source[1].GetSingle(), source[2].GetSingle());
+                double x=source[0].GetDouble(),y=source[1].GetDouble(),z=source[2].GetDouble();
+                Func<XenoWorld,double> amplitudeX=_=>x,amplitudeY=_=>y,amplitudeZ=_=>z;
+                if(bound && operands.TryGetProperty("amplitude_x",out var amplitudePath))amplitudeX=NumberPath(amplitudePath);
+                if(bound && operands.TryGetProperty("amplitude_y",out amplitudePath))amplitudeY=NumberPath(amplitudePath);
+                if(bound && operands.TryGetProperty("amplitude_z",out amplitudePath))amplitudeZ=NumberPath(amplitudePath);
                 var pattern = args.TryGetProperty("pattern", out value) ? value.GetString() switch { "random" => CameraShakePattern.Random, "alternate" => CameraShakePattern.Alternate, _ => throw new ArgumentException("Invalid camera shake pattern.") } : CameraShakePattern.Random;
                 var space = args.TryGetProperty("space", out value) ? value.GetString() switch { "world" => CameraShakeSpace.World, "view" => CameraShakeSpace.View, _ => throw new ArgumentException("Invalid camera shake space.") } : CameraShakeSpace.World;
                 Func<XenoWorld, long> period = args.TryGetProperty("period", out value) ? IntegerLiteral(value) : static _ => 2;
                 if (bound && operands.TryGetProperty("period", out path)) period = IntegerPath(path);
-                apply = (XenoWorld world, in PresentationReceipt _) => scene.ShakeCamera(amplitude, checked((int)ticks(world)), pattern, checked((int)period(world)), space);
+                apply = (XenoWorld world, in PresentationReceipt _) => scene.ShakeCamera(new((float)amplitudeX(world),(float)amplitudeY(world),(float)amplitudeZ(world)), checked((int)ticks(world)), pattern, checked((int)period(world)), space);
             }
         }
         else

@@ -82,7 +82,7 @@ class BattleAssetImporter(RigAssetImporter):
             bounds=struct.unpack_from('<3h',definition,2)
             flags=struct.unpack_from('<H',definition,12)[0]
             scale=rigs[rig].scale
-            actors[str(slot)]=dict(rig=rig,position=dict(x=x/64,y=0,z=z/64),layout=layout,center=dict(x=(px+ex)/128,y=0,z=(pz+ez)/128),radius=int(bounds[0 if flags&8 else 2]*scale)/64,height=int(bounds[0]*scale)/64)
+            actors[str(slot)]=dict(rig=rig,position=dict(x=x/64,y=0,z=z/64),layout=layout,center=dict(x=(px+ex)/128,y=0,z=(pz+ez)/128),radius=int(bounds[0 if flags&8 else 2]*scale)/64,height=int(bounds[0]*scale)/64,extent=(int(bounds[0]*scale)>>1)/64)
         points=[]
         for index in range(12):
             x,y,z=struct.unpack_from('<3h',self.config,0x47c+index*12)

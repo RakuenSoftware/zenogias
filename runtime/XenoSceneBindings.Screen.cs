@@ -18,14 +18,19 @@ public sealed partial class XenoSceneBindings
             {
                 "screen.fade" => property.Name is "direction" or "ticks", "screen.background" => property.Name == "color",
                 "screen.color_effect" => property.Name is "color" or "opacity" or "ticks" or "blend" or "clock" or "gain" or "release_when_zero",
-                "screen.prompt" => property.Name is "text" or "visible", _ => false
+                "screen.prompt" => property.Name is "text" or "visible", "screen.overlay" => property.Name is "key" or "visible", _ => false
             };
             if (!accepted) throw new ArgumentException("Unbound " + type + " argument: " + property.Name);
         }
         if (bound) foreach (var property in operands.EnumerateObject())
             if (!(type == "screen.fade" && property.Name == "ticks" || type == "screen.color_effect" && property.Name is "ticks" or "opacity" or "red" or "green" or "blue")) throw new ArgumentException("Unbound " + type + " operand: " + property.Name);
         XenoPresentationAction apply;
-        if (type == "screen.prompt")
+        if (type=="screen.overlay")
+        {
+            string key=args.GetProperty("key").GetString()!;bool visible=args.GetProperty("visible").GetBoolean();
+            apply=(XenoWorld _,in PresentationReceipt __)=>{if(visible)return scene.ShowScreenQuads(key);scene.HideScreenQuads(key);return Error.Ok;};
+        }
+        else if (type == "screen.prompt")
         {
             string text = args.TryGetProperty("text", out var authored) ? authored.GetString()! : "";
             bool visible = !args.TryGetProperty("visible", out var flag) || flag.GetBoolean();

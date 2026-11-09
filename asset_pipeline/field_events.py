@@ -50,13 +50,14 @@ class FieldEventCompiler:
             dict(id='field.encounters.check',auto_start=True,repeatable=True,journal_transitions=False,when=dict(path=own+['requested'],op='gt',value_path=own+['completed']),entry='gate',enter=[dict(op='copy',path=own+['running'],value_path=own+['requested'])],on_end=[dict(op='copy',path=own+['completed'],value_path=own+['running'])],nodes=check),
         ],actions={'field.encounter_input':dict(effects=[dict(op='copy',path=own+[name],scope='facts',value_path=[name]) for name in ('buttons','controlled_actor','dialogues')])},world=dict(period=0,count=0,reset_requested=False,countdown=0,timers=[65535]*32,index=0,candidate=0,span=0,found=-1,roll=0,selected=-1,requested=0,running=0,completed=0,buttons=0,controlled_actor='',dialogues={}))
 
-    def __init__(self, script, field=490, actor=0, slot=0, dialogs=None, initial_progress=None, party=None, triggers=None, sprite_bank_count=None, gear_owners=None, player_actor=1, texture_animations=None):
+    def __init__(self, script, field=490, actor=0, slot=0, dialogs=None, initial_progress=None, party=None, triggers=None, sprite_bank_count=None, gear_owners=None, player_actor=1, texture_animations=None, static_models=()):
+        self.static_models=tuple(static_models)
         self.source = script
         self.field = field
         if len(script) < 0x84:
             raise ValueError('Truncated field script header.')
         self.actors = struct.unpack_from('<I', script, 0x80)[0]
-        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55) or (field == 490 and self.actors != 1):
+        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 63, 515) or (field == 490 and self.actors != 1):
             raise ValueError('This field is outside the verified campaign conversion route.')
         self.code = script[0x84 + self.actors * 0x40:]
         self.actor, self.slot = actor, slot
@@ -645,7 +646,15 @@ class FieldEventCompiler:
                 command('camera.orbit',dict(sector=(immediate(1)+4)%8,ticks=immediate(3)),True)
             elif op==0xb6:
                 length=5
-                command('camera.projection',dict(value=max(1,immediate(1))/112,ticks=immediate(3)))
+                args={};bindings={}
+                for name,offset in (('value',1),('ticks',3)):
+                    operand=self.word(pc+offset)
+                    if operand&0x8000:args[name]=(operand&0x7fff)/112 if name=='value' else operand&0x7fff
+                    elif name=='ticks':bindings[name]=variable(operand)
+                    else:
+                        path=['entities',str(self.actor),'query_color','r']
+                        effects.append(dict(op='copy',path=path,value_path=variable(operand),scale=1/112));bindings[name]=path
+                command('camera.projection',args,bindings=bindings or None)
             elif op==0x70:
                 length=2;slot=self.code[pc+1]
                 if slot>=3:raise ValueError('Invalid party-facing slot.')
@@ -685,9 +694,32 @@ class FieldEventCompiler:
             elif op == 0xfe and ex == 0x07:
                 length = 3
                 effects.append(dict(op='math',path=['entities',str(self.actor),'flags4'],operator='bit_or' if self.code[pc+2] else 'bit_and',value=0x400 if self.code[pc+2] else -0x401,bits=32,signed=False))
+            elif op==0xfe and ex==0xb1:
+                # US80087fd4 builds the 109 original observer HUD tiles.
+                length=2
+                command('screen.overlay',dict(key='observer',visible=True))
+            elif op==0xfe and ex==0x8d:
+                # US8008f394 preserves selected sound pairs on field retirement.
+                length=4;operand=self.word(pc+2)
+                if operand&0x8000:set_value(['audio_keep_mask'],operand&0x7fff)
+                else:effects.append(dict(op='copy',path=['audio_keep_mask'],value_path=variable(operand)))
+            elif op==0xfe and ex==0x1d:
+                # US800984ec / renderObjects: nonscript model translation.
+                # The source stores (x,z,y); rendering negates the vertical axis.
+                length=9
+                if self.code[pc+8]!=0xe0:raise ValueError('Model translation variables are not yet converted.')
+                x,z,y=struct.unpack_from('<3h',self.code,pc+2)
+                for model in self.static_models:command('actor.motion',dict(actor=str(model),velocity=[x*30/64,-y*30/64,z*30/64]))
             elif op == 0xfe and ex == 0x66:
                 length = 10
-                command('sound.play',dict(asset=immediate(2),pan=(immediate(4)-64)/64,volume=immediate(6)/127,channel=immediate(8)))
+                args=dict(asset=immediate(2),channel=immediate(8));bindings={}
+                for name,offset,scale,bias,component in (('pan',4,1/64,-1,'r'),('volume',6,1/127,0,'g')):
+                    operand=self.word(pc+offset)
+                    if operand&0x8000:args[name]=(operand&0x7fff)*scale+bias
+                    else:
+                        path=['entities',str(self.actor),'query_color',component]
+                        effects.append(dict(op='copy',path=path,value_path=variable(operand),scale=scale,offset=bias));bindings[name]=path
+                command('sound.play',args,bindings=bindings or None)
             elif op in (0x24,0x25):
                 length = 2
                 command('actor.visible',dict(actor=str(self.code[pc+1]),visible=op==0x24))
@@ -930,7 +962,17 @@ class FieldEventCompiler:
                 else:command('screen.distortion_stop',dict(ticks=max(1,immediate(3)) if mode==0 else 0,release=mode==3))
             elif op == 0xf2:
                 length = 9
-                command('camera.shake',dict(amplitude=[immediate(1)/64,-immediate(5)/64,immediate(3)/64],ticks=immediate(7)))
+                args=dict(amplitude=[0,0,0]);bindings={}
+                for axis,offset,scale in ((0,1,1/64),(1,5,-1/64),(2,3,1/64)):
+                    operand=self.word(pc+offset)
+                    if operand&0x8000:args['amplitude'][axis]=(operand&0x7fff)*scale
+                    else:
+                        path=['entities',str(self.actor),'query_color','rgb'[axis]]
+                        effects.append(dict(op='copy',path=path,value_path=variable(operand),scale=scale));bindings['amplitude_'+'xyz'[axis]]=path
+                operand=self.word(pc+7)
+                if operand&0x8000:args['ticks']=operand&0x7fff
+                else:bindings['ticks']=variable(operand)
+                command('camera.shake',args,bindings=bindings or None)
             elif op == 0xfe and ex==0x3f:
                 length = 8
                 command('screen.background',dict(color=[immediate(i)/255 for i in (2,4,6)]))
@@ -1528,7 +1570,14 @@ class FieldEventCompiler:
                     # raster owns this background; it has no field panorama.
                     if bindings or any(args.values()):raise ValueError('A colored title gradient requires a matching title raster.')
                 else:
-                    if any(self.word(pc+offset)!=0x8000 for offset in (22,24)):raise ValueError('Source background distance scaling is not yet verified.')
+                    # 800274cc scales textured panorama quads with camera
+                    # distance. The gradient's projected anchors are independent.
+                    for name,offset,component in (('panorama_distance_step',22,'g'),('panorama_distance_offset',24,'b')):
+                        operand=self.word(pc+offset)
+                        if operand&0x8000:args[name]=(operand&0x7fff)/64
+                        else:
+                            path=['entities',str(self.actor),'query_color',component]
+                            effects.append(dict(op='copy',path=path,value_path=variable(operand),scale=1/64));bindings[name]=path
                     operand=self.word(pc+20)
                     if operand&0x8000:args['lower_anchor_scale']=(operand&0x7fff)/256
                     else:bindings['lower_anchor_scale']=variable(operand);args['lower_anchor_scale_factor']=1/256
@@ -1763,6 +1812,8 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
             points.append([x/64,-y/64,z/64])
         triggers.append(points)
     actor_count = struct.unpack_from('<I', script, 0x80)[0]
+    object_count=struct.unpack_from('<H',bundle,0x18c)[0]
+    static_models=tuple(index for index in range(actor_count,object_count) if not struct.unpack_from('<H',bundle,0x190+index*16)[0]&0x40)
     texture_animations=[]
     sprite_banks=unpack(bundle[struct.unpack_from('<I',bundle,0x13c)[0]:])
     sprite_bank_count=struct.unpack_from('<I',sprite_banks)[0]
@@ -1795,7 +1846,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                 continue
             requests[f'{actor}.{slot}'] = dict(requested=0,running=0,completed=0,priority=7,order=0)
             try:
-                compiled = FieldEventCompiler(script, field, actor, slot, dialogs, initial_progress, party, triggers,sprite_bank_count,gear_owners=tuple(map(int,initial['assigned_gears'])),player_actor=player_actor,texture_animations=texture_animations).compile()
+                compiled = FieldEventCompiler(script, field, actor, slot, dialogs, initial_progress, party, triggers,sprite_bank_count,gear_owners=tuple(map(int,initial['assigned_gears'])),player_actor=player_actor,texture_animations=texture_animations,static_models=static_models).compile()
                 catalog.append(compiled['flow'])
                 variables.update(compiled['variables'])
                 if reachable_only:
@@ -1982,7 +2033,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
         if slot not in (2,3) or not struct.unpack_from('<H',script,0x84+actor*64+slot*2)[0]:continue
         name = f'{actor}.{slot}'
         interactions.setdefault(str(actor),{})['interact' if slot==2 else 'contact'] = True
-        actions[f'field.interact.{actor}.{slot}'] = dict(when={'all':[dict(path=['entities',str(actor),'enabled'],value=True),dict(path=['requests',name,'requested'],value_path=['requests',name,'completed'])]},effects=[dict(op='add',path=['request_order'],value=1),dict(op='copy',path=['requests',name,'order'],value_path=['request_order']),dict(op='set',path=['requests',name,'priority'],value=0),dict(op='add',path=['requests',name,'requested'],value=1)])
+        actions[f'field.interact.{actor}.{slot}'] = dict(when={'all':[dict(path=['entities',str(actor),'enabled'],value=True),dict(path=['requests',name,'requested'],value_path=['requests',name,'completed'])]},effects=[dict(op='add',path=['request_order'],value=1),dict(op='copy',path=['requests',name,'order'],value_path=['request_order']),dict(op='set',path=['requests',name,'priority'],value=3 if slot==2 else 4),dict(op='add',path=['requests',name,'requested'],value=1)])
     # Equipment rewards share the retail item identifier space above 511.
     # Seed every referenced counter; the native addition must remain strict.
     inventory = {**{str(i):0 for i in range(512)},**initial['inventory']}

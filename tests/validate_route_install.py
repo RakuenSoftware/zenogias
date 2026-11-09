@@ -36,10 +36,10 @@ def main():
         else:
             assets=FieldAssetImporter.install_intro(disc,converted)
             (converted/'assets.json').write_text(json.dumps(assets))
-        dazil_fields=(29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55)
-        required={f'field.{field}' for field in (1,5,6,7,8,9,10,11,12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,1024)+dazil_fields}
+        aveh_fields=(29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515)
+        required={f'field.{field}' for field in (1,5,6,7,8,9,10,11,12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,1024)+aveh_fields}
         required.update(f'field.{field}.events' for field in (1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,23,24,25,26,27,28,1024))
-        required.update(f'field.{field}.events' for field in dazil_fields)
+        required.update(f'field.{field}.events' for field in aveh_fields)
         required.update(f'battle.{field}.{battle}{suffix}' for field,battle in ((54,0),(55,1)) for suffix in ('','.cinematic','.combat'))
         desert=BattleAssetImporter(disc,53,0);desert_encounters=tuple(index for index,weight in enumerate(desert.encounter_weights) if weight)
         assert desert_encounters==(0,1,2,3)
@@ -98,10 +98,14 @@ def main():
         for resource,animation in ((0,12),(8,7)):
             definition=json.loads((converted/assets[f'rig.{resource}.definition']['file']).read_text())
             assert str(animation) in definition['plans'],('Missing source flyover animation',resource,animation)
-        source_fields=(1,2,9,10,11,12,15,16,17,18,19,20,21,22,23,24,25,26,27,28)+dazil_fields
+        source_fields=(1,2,9,10,11,12,15,16,17,18,19,20,21,22,23,24,25,26,27,28)+aveh_fields
         for field in source_fields:
             program=json.loads((converted/assets[f'field.{field}.events']['file']).read_text())
             assert not program['errors'] and program['source']['initial_progress'] is None,(field,program.get('errors'))
+            for action,definition in program['actions'].items():
+                if action.startswith('field.interact.'):
+                    slot=int(action.rsplit('.',1)[1]);priority=next(effect['value'] for effect in definition['effects'] if effect['path'][-1]=='priority')
+                    assert priority==(3 if slot==2 else 4),('Interaction blocks higher-priority scene requests',field,action,priority)
             bundle=disc.field(field)
             from asset_pipeline.xenogears_disc import unpack
             import struct

@@ -39,7 +39,7 @@ class FieldAssetImporter:
             assets[key] = dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
         with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:
             temporary = Path(temporary)
-            assets.update(cls.install_fields(disc,destination,(4,2,3,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26,29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55)))
+            assets.update(cls.install_fields(disc,destination,(4,2,3,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26,29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515)))
             # Retail playable-character batches address directory 4 at character+5 (one-based files).
             for character in range(11):
                 identifier='fei' if character==0 else 'citan' if character==2 else f'party-{character}'
@@ -53,7 +53,7 @@ class FieldAssetImporter:
             # native room scripts for persistent story progress on this route.
             initial_party=disc.initial_campaign_state()['party']
             programs += [compile_disc_field(disc,field,party=initial_party if field==3 else [0],reachable_only=True) for field in (1,2,3,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26)]
-            programs += [compile_disc_field(disc,field,party=[0,2],reachable_only=True) for field in (29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55)]
+            programs += [compile_disc_field(disc,field,party=[0,2],reachable_only=True) for field in (29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515)]
             special_resources={command['args']['asset'] for program in programs for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.special_animation'}
             for resource in sorted(special_resources):
                 assets.update(CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+resource-2)).install(destination,f'special-{resource}'))
@@ -518,6 +518,34 @@ class FieldAssetImporter:
         # requested script. Geometry export discovers every reachable converted
         # flow; campaign installation separately requires an error-free program.
         program=compile_disc_field(self.disc,self.field,party=[0],reachable_only=True,tolerate_unsupported=True)
+        if any(command['type']=='screen.overlay' and command['args']['key']=='observer' for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])):
+            # US800a8ba4: original POLY_FT4 layout, with additive/subtractive
+            # texture pages. Rendering receives ordinary prepared screen quads.
+            overlay=unpack(self.disc.file(36))
+            if hashlib.sha256(overlay).hexdigest()!='38a1ce829a6f094c505f67143d6ace2d328418c65425a7383991179467e1fdfc':raise ValueError('Unverified observer layout source.')
+            tim=self.disc.file(self.disc.dirs[4]+0xaa-2)
+            if struct.unpack_from('<2I',tim)!=(16,8):raise ValueError('Invalid observer TIM.')
+            palette_size,_,_,palette_width,palette_height=struct.unpack_from('<I4H',tim,8)
+            if (palette_width,palette_height)!=(16,1):raise ValueError('Invalid observer palette.')
+            palette=np.array(struct.unpack_from('<16H',tim,20),dtype=np.uint16)
+            pixel_start=8+palette_size;size,_,_,width,height=struct.unpack_from('<I4H',tim,pixel_start)
+            if size!=12+width*height*2:raise ValueError('Invalid observer texture bounds.')
+            words=np.frombuffer(tim,dtype='<u2',count=width*height,offset=pixel_start+12).reshape(height,width)
+            indices=((words[:,:,None]>>np.arange(0,16,4,dtype=np.uint16))&15).reshape(height,width*4)
+            colors=palette[indices];pixels=np.empty((height,width*4,4),dtype=np.uint8)
+            for channel,shift in enumerate((0,5,10)):pixels[:,:,channel]=((colors>>shift)&31)*255//31
+            pixels[:,:,3]=np.where(colors==0,0,255);image=Image.fromarray(pixels)
+            drawings=[]
+            for index in range(109):
+                x,y,tile,flags=struct.unpack_from('<4H',overlay,0x800aef10-0x8006faf0+index*8)
+                if flags&~0x13:raise ValueError('Untranslated observer tile flags.')
+                u,v,w,h=struct.unpack_from('<4H',overlay,0x800aeb68-0x8006faf0+tile*8)
+                if not w or not h or u+w>image.width or v+h>image.height:raise ValueError('Invalid observer tile extent.')
+                key=f'observer-tile-{tile}'
+                if key not in self.textures:
+                    self.textures[key]=image.crop((u,v,u+w,v+h));self.textures[key].save(destination/(key+'.png'))
+                drawings.append(dict(texture=key,offset=[x,y],size=[w,h],flip_x=bool(flags&1),flip_y=bool(flags&2),blend='subtract' if flags&16 else 'add'))
+            document['screen_drawings']=[dict(id='observer',drawings=drawings)]
         panoramas={command['args']['asset']:command['args'] for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='background.texture'}
         if panoramas:
             document['background_layers']=[]

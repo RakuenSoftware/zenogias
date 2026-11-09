@@ -558,6 +558,33 @@ changes the same Fei record from on-foot to mounted and resumes command input;
 its original AI and event variables drive the transformation. No partial
 initializer, combat-only test or save-point test qualifies a complete area.
 
+The transport qualifier follows the earned Wyrm exit through the original
+flyover (63 → 56), dream movies and Citan’s rest conversation (56 → 515),
+the first Emperor/Citan scene (515 → 56), then the wake-up and two observer
+passes into Bart’s attack (56 → 63 → 63 → 287). It retains the same campaign
+and roster and never sets story variables to bypass a scene.
+
+Run `res://tests/validate_transport.tscn` on an isolated display with
+`--assets-root=.cache/transport-production --world=<earned-world>` and optional
+`--world-out=<next-world>` / `--capture=<image>`. Use no stage flag for the first
+flyover, then `--dream`, `--cain` and `--observer` in that order. The dream stage
+approaches Citan, talks and confirms the original rest option through normal
+field controls. `--skip-movies` is for repeat debugging after movie playback has
+been verified; full qualification leaves it off. `--trace` prints active source
+flow positions when diagnosing a stalled event.
+
+The source oracle for observer geometry, model drift, dynamic sound operands,
+field sound retention and talk/contact priorities is:
+
+```sh
+.venv/bin/python tests/validate_transport_source.py /path/to/owned/disc1.bin
+```
+
+Talk and contact requests use the original priorities 3 and 4. A higher-priority
+scene request can interrupt a waiting conversation; treating all interactions
+as priority 0 deadlocks Citan’s rest sequence when the called scene asks him to
+continue. Original VRAM allocation and the generated captures remain local.
+
 ## Display and graphics
 
 The shared wol-engine `DisplaySettings` autoload owns graphics preferences,

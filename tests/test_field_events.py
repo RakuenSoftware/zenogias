@@ -12,6 +12,22 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_dynamic_transport_camera_operands_bind_concrete_components(self):
+        edge=FieldEventCompiler(bundle(bytes.fromhex('f2028002801e04058000')),field=56).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'][0]['args'],dict(amplitude=[2/64,0,2/64],ticks=5))
+        self.assertEqual(edge['commands'][0]['args_from'],dict(amplitude_y=['entities','0','query_color','g']))
+        self.assertEqual(edge['effects'],[dict(op='copy',path=['entities','0','query_color','g'],value_path=['vars','1054'],scale=-1/64)])
+        edge=FieldEventCompiler(bundle(bytes.fromhex('b61004008000')),field=515).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'][0]['args'],dict(ticks=0))
+        self.assertEqual(edge['effects'],[dict(op='copy',path=['entities','0','query_color','r'],value_path=['vars','1040'],scale=1/112)])
+
+    def test_panorama_distance_parameters_include_the_zero_reset(self):
+        for step,offset in ((32,0),(0,0),(16,128)):
+            code=bytes.fromhex('fe82')+struct.pack('<12H',*([0x8000]*10+[step|0x8000,offset|0x8000]))+bytes(1)
+            args=FieldEventCompiler(bundle(code),field=515).compile()['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]['args']
+            self.assertEqual(args['panorama_distance_step'],step/64)
+            self.assertEqual(args['panorama_distance_offset'],offset/64)
+
     def test_live_camera_queries_leave_interpolation_points_untouched(self):
         for opcode,component in ((0xa8,'target'),(0xa9,'eye')):
             flow=FieldEventCompiler(bundle(bytes([0xfe,opcode])+struct.pack('<3H',0x400,0x402,0x404)+b'\0'),field=55).compile()['flow']
