@@ -39,7 +39,7 @@ class FieldAssetImporter:
             assets[key] = dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
         with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:
             temporary = Path(temporary)
-            assets.update(cls.install_fields(disc,destination,(4,2,3,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26,29,30,31,32,33,34,35,36,37,38,39,40,45,49,53)))
+            assets.update(cls.install_fields(disc,destination,(4,2,3,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26,29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54)))
             # Retail playable-character batches address directory 4 at character+5 (one-based files).
             for character in range(11):
                 identifier='fei' if character==0 else 'citan' if character==2 else f'party-{character}'
@@ -53,7 +53,7 @@ class FieldAssetImporter:
             # native room scripts for persistent story progress on this route.
             initial_party=disc.initial_campaign_state()['party']
             programs += [compile_disc_field(disc,field,party=initial_party if field==3 else [0],reachable_only=True) for field in (1,2,3,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26)]
-            programs += [compile_disc_field(disc,field,party=[0,2],reachable_only=True) for field in (29,30,31,32,33,34,35,36,37,38,39,40,45,49,53)]
+            programs += [compile_disc_field(disc,field,party=[0,2],reachable_only=True) for field in (29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54)]
             special_resources={command['args']['asset'] for program in programs for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.special_animation'}
             for resource in sorted(special_resources):
                 assets.update(CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+resource-2)).install(destination,f'special-{resource}'))
@@ -109,6 +109,7 @@ class FieldAssetImporter:
                 encounters=tuple(sorted(set(scripted)|{index for index,weight in enumerate(forest_battles.encounter_weights) if weight}))
                 assets.update(forest_battles.install(destination,audio_cache=audio_cache,encounters=encounters))
             assets.update(BattleAssetImporter(disc,24,15).install(destination,audio_cache=audio_cache))
+            assets.update(BattleAssetImporter(disc,54,0).install(destination,audio_cache=audio_cache))
             desert_battles=BattleAssetImporter(disc,53,0)
             assets.update(desert_battles.install(destination,audio_cache=audio_cache,encounters=tuple(index for index,weight in enumerate(desert_battles.encounter_weights) if weight)))
             cinematic=json.loads((destination/assets['battle.2.1.cinematic']['file']).read_text())
@@ -513,7 +514,7 @@ class FieldAssetImporter:
         document = dict(schema=1, field=self.field, models=models, objects=objects, entries=entries, walkmeshes=self.walkmesh(), source=dict(bundle_sha256=hashlib.sha256(self.bundle).hexdigest()))
         from .field_events import FieldEventCompiler
         from .text import messages
-        initializer=FieldEventCompiler(script,field=self.field,actor=0,slot=0,dialogs=messages(self.component(0x14c)),party=[0]).compile()['flow']
+        initializer=FieldEventCompiler(script,field=self.field,actor=0,slot=0,dialogs=messages(self.component(0x14c)),party=[0],gear_owners=tuple(map(int,self.disc.initial_campaign_state()['assigned_gears']))).compile()['flow']
         program=dict(catalog=[initializer])
         panoramas={command['args']['asset']:command['args'] for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='background.texture'}
         if panoramas:

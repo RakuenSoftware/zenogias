@@ -39,6 +39,11 @@ class BattleEventsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'cinematic prelude'):
             BattleEventCompiler.from_source(self.source(bytes.fromhex('00')),[],native_encounter=True)
 
+    def test_encounter_without_event_flag_does_not_start_the_default_script(self):
+        program=BattleEventCompiler.from_source(self.source(bytes.fromhex('7e')),[],field=54,battle=0,native_encounter=True,event_enabled=False)
+        self.assertEqual(program['catalog'],[])
+        self.assertTrue(all(slot['routine']==-1 for actor in program['world']['actors'].values() for slot in actor['slots'].values()))
+
     def test_source_wait_uses_elapsed_time_and_native_actor_budget(self):
         flow=BattleEventCompiler(self.source(bytes.fromhex('2b 02 80 00')),2,1).compile()
         edge=flow['nodes']['pc.0000']['transitions'][0]

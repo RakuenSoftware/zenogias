@@ -36,10 +36,11 @@ def main():
         else:
             assets=FieldAssetImporter.install_intro(disc,converted)
             (converted/'assets.json').write_text(json.dumps(assets))
-        dazil_fields=(29,30,31,32,33,34,35,36,37,38,39,40,45,49,53)
+        dazil_fields=(29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54)
         required={f'field.{field}' for field in (1,5,6,7,8,9,10,11,12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,1024)+dazil_fields}
         required.update(f'field.{field}.events' for field in (1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,23,24,25,26,27,28,1024))
         required.update(f'field.{field}.events' for field in dazil_fields)
+        required.update(f'battle.54.0{suffix}' for suffix in ('','.cinematic','.combat'))
         desert=BattleAssetImporter(disc,53,0);desert_encounters=tuple(index for index,weight in enumerate(desert.encounter_weights) if weight)
         assert desert_encounters==(0,1,2,3)
         required.update(f'battle.53.{encounter}{suffix}' for encounter in desert_encounters for suffix in ('','.cinematic','.combat'))
@@ -66,7 +67,7 @@ def main():
             identities=[(decision['source']['slot'],decision['source']['program']) for decision in combat['decisions']]
             assert len(identities)==len(set(identities)),('Duplicate original enemy decision owner',encounter)
         gear_resources=set()
-        for field,encounter in ((2,1),(2,2),(2,3),(24,15)):
+        for field,encounter in ((2,1),(2,2),(2,3),(24,15),(54,0)):
             document=json.loads((converted/assets[f'battle.{field}.{encounter}']['file']).read_text())
             drawing=json.loads((converted/assets[f'battle.{field}.{encounter}.cinematic']['file']).read_text())
             owners={str(actor['id']):actor['rig'] for actor in document['combatants']}
@@ -82,6 +83,9 @@ def main():
             for command in commands:
                 if command['type']=='rig.animation' and command['args']['actor'] in clips:
                     assert set(command['args']['clips'])<=clips[command['args']['actor']],('Installed Gear drawing lost its original clips',field,encounter,command)
+        ambush=json.loads((converted/assets['battle.54.0']['file']).read_text())
+        assert ambush['background_layers'][0]['lower_anchor_scale']==1/256
+        assert ambush['background_layers'][1]['distance_scale']==dict(offset=2,step=.25,levels=256,quantum=1/64)
         flyover=json.loads((converted/assets['field.49']['file']).read_text())
         assert flyover['texture_strips']['0']['drawings'],('Missing original flyover texture animation')
         for resource,animation in ((0,12),(8,7)):

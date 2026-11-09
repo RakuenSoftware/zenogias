@@ -237,10 +237,10 @@ class BattleEventCompiler:
         return flow
 
     @classmethod
-    def from_source(cls,source,dialogs,field=2,battle=1,event=1,*,compact_invocations=False,native_encounter=False,combat_events=False):
+    def from_source(cls,source,dialogs,field=2,battle=1,event=1,*,compact_invocations=False,native_encounter=False,combat_events=False,event_enabled=True):
         if len(source)<0x44:raise ValueError('Truncated battle-event header.')
         count = struct.unpack_from('<I',source,0x40)[0]
-        if native_encounter:
+        if native_encounter and event_enabled:
             entry=struct.unpack_from('<H',source,0x44)[0];code=0x44+count*16
             if code+entry>=len(source) or source[code+entry]!=0x20:raise ValueError('Native encounter requires its original cinematic prelude.')
         pending,visited,requested = ([] if native_encounter else [(actor,slot) for actor in range(count) for slot in (0,1)]),set(),set()
@@ -340,4 +340,4 @@ class BattleEventCompiler:
         bank = RigAssetImporter.parts(disc.file(disc.dirs[32]))
         source = unpack(bank[arena.configuration[3]*2])
         dialogs = messages(unpack(bank[arena.configuration[3]*2+1]))
-        return cls.from_source(source,dialogs,field,battle,arena.configuration[3],compact_invocations=compact_invocations,native_encounter=native_encounter,combat_events=combat_events)
+        return cls.from_source(source,dialogs,field,battle,arena.configuration[3],compact_invocations=compact_invocations,native_encounter=native_encounter,combat_events=combat_events,event_enabled=bool(arena.configuration[1]&0x20))

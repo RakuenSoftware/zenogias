@@ -14,10 +14,11 @@ public partial class ValidateAveh : Node
         var loop=GetNode<TitleLoop>("/root/TitleLoop");loop.SetPhysicsProcess(false);loop.Paused=true;
         try
         {
-            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");string? worldPath=null,capture=null;bool story=false,resumeTown=false,desert=false,stockUp=false;
+            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");string? worldPath=null,capture=null;bool story=false,resumeTown=false,desert=false,stockUp=false;int supplies=8;
             foreach(string argument in OS.GetCmdlineUserArgs())
             {
                 if(argument=="--stock-up")stockUp=true;
+                else if(argument.StartsWith("--supplies=")){stockUp=true;supplies=int.Parse(argument[11..]);if(supplies<1 || supplies>99)throw new ArgumentException("Invalid supply count.");}
                 else if(argument=="--desert"){desert=true;story=true;}
                 else if(argument=="--story")story=true;
                 else if(argument=="--resume-town")resumeTown=true;
@@ -57,10 +58,10 @@ public partial class ValidateAveh : Node
                     {
                         if(shop.Catalog.Stock[0].Item!=1)throw new InvalidOperationException("The original first merchant row is not Aquasol.");
                         int owned=world.Inventory.Quantity(1);uint gold=world.Gold;
-                        for(int item=0;item<8;item++)loop.Shop.Press(0);
+                        for(int item=0;item<supplies;item++)loop.Shop.Press(0);
                         uint total=shop.PurchaseTotal;loop.Shop.Press(4);loop.Shop.Press(2);loop.Shop.Press(4);
-                        if(shop.Page!=ShopPage.Main || world.Inventory.Quantity(1)!=owned+8 || world.Gold!=gold-total)throw new InvalidOperationException("The original merchant did not complete the actual supply purchase.");
-                        GD.Print($"XENO_DAZIL_SUPPLIES_PASS aquasol=8 paid={total} canonical_inventory=1");
+                        if(shop.Page!=ShopPage.Main || world.Inventory.Quantity(1)!=owned+supplies || world.Gold!=gold-total)throw new InvalidOperationException("The original merchant did not complete the actual supply purchase.");
+                        GD.Print($"XENO_DAZIL_SUPPLIES_PASS aquasol={supplies} paid={total} canonical_inventory=1");
                     }
                     for(int cancel=0;cancel<2 && loop.Shop.IsOpen;cancel++)loop.Shop.Press(5);
                     if(loop.Shop.IsOpen)throw new InvalidOperationException("The original merchant return did not finish.");

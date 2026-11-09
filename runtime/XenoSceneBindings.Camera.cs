@@ -19,6 +19,11 @@ public sealed partial class XenoSceneBindings
         {
             int axis=index;
             Number("presentation/orbit/point/"+"xyz"[index],_=>orbit.Point[axis],(_,value)=>orbit.Point[axis]=(float)value);
+            foreach(var component in new[]{CameraPart.Eye,CameraPart.Target})
+            {
+                string address="presentation/camera/"+(component==CameraPart.Eye?"eye":"target")+"/current/"+"xyz"[index];
+                Number(address,_=>(component==CameraPart.Eye?scene.CameraEye:scene.CameraTarget)[axis],(_,_)=>throw new InvalidOperationException("The current camera position is read-only."));ReadDependency(address,"_event_clock");
+            }
         }
         Record("presentation/orbit/point",_=>new Vector3(orbit.Point.X,orbit.Point.Y,orbit.Point.Z),(_,point)=>orbit.Point=new(point.X,point.Y,point.Z),
             static literal=>

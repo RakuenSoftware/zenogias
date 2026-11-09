@@ -56,7 +56,7 @@ class FieldEventCompiler:
         if len(script) < 0x84:
             raise ValueError('Truncated field script header.')
         self.actors = struct.unpack_from('<I', script, 0x80)[0]
-        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 53) or (field == 490 and self.actors != 1):
+        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55) or (field == 490 and self.actors != 1):
             raise ValueError('This field is outside the verified campaign conversion route.')
         self.code = script[0x84 + self.actors * 0x40:]
         self.actor, self.slot = actor, slot
@@ -475,7 +475,7 @@ class FieldEventCompiler:
                     self.nodes[key]['transitions'][0].pop('commands')
                     self.nodes[key]['transitions'][0]['to']=selection
                     self.nodes[selection]=dict(transitions=[dict(automatic=True,when=dict(path=selected,value=identity),commands=[dict(type='actor.character',args=dict(actor=str(self.actor),asset=identity))],to=self.node_name(pc+length,stack),source=source) for identity in range(11)])
-                if self.field not in (3,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,44,45,53) and character is not None and self.party is not None and character not in self.party:
+                if self.field not in (3,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,44,45,49,50,53,54,55) and character is not None and self.party is not None and character not in self.party:
                     self.nodes[key]['transitions'] = [self.nodes[key]['transitions'][1]]
                 else:queue.append((pc + length, stack))
                 continue
@@ -566,6 +566,10 @@ class FieldEventCompiler:
                 target=self.actor if target==0xfb else self.player_actor if target==0xff else target
                 if target>=self.actors:raise ValueError('Unresolved camera-follow actor.')
                 command('camera.follow',dict(actor=str(target)))
+            elif op==0xfe and ex in (0xa8,0xa9):
+                length=8;component='target' if ex==0xa8 else 'eye'
+                for offset,axis,scale in ((2,'x',64),(4,'z',64),(6,'y',-64)):
+                    effects.append(dict(op='copy',path=variable(self.word(pc+offset)),value_path=['presentation','camera',component,'current',axis],scale=scale,rounding='floor',bits=16,signed=True))
             elif op==0xfe and ex==0x9b:
                 # US800a5924 consumes this request after the script pass. Its
                 # mode1 renderer fades the retained field to black over n frames.
@@ -609,17 +613,17 @@ class FieldEventCompiler:
                 target = self.code[pc+1 if op==0x6f else pc+3]
                 target = self.actor if target==0xfb else self.player_actor if target==0xff else target
                 command('actor.face_actor',dict(actor=str(actor),target=str(target)))
-            elif op==0x4f:
+            elif op in (0x4e,0x4f):
                 # US80098274 +80099bf8: relative X/Z from the invocation origin,
                 # with the same bounded walk as the absolute movement command.
-                length=8;flags=self.code[pc+5];destination=['entities',str(self.actor),'destination'];temporary=['entities',str(self.actor),'query_coordinate']
+                length=6 if op==0x4e else 8;flags=self.code[pc+5];destination=['entities',str(self.actor),'destination'];temporary=['entities',str(self.actor),'query_coordinate']
                 for axis,offset,mask in (('x',1,0x80),('z',3,0x40)):
                     effects.append(dict(op='copy',path=temporary,value_path=['entities',str(self.actor),'position',axis],scale=64,rounding='floor',bits=32,signed=True))
                     effect=dict(op='math',path=temporary,operator='add',bits=32,signed=True)
                     if flags&mask:effect['value']=struct.unpack_from('<h',self.code,pc+offset)[0]
                     else:effect['value_path']=variable(self.word(pc+offset))
                     effects.extend([effect,dict(op='copy',path=destination+[axis],value_path=temporary,scale=1/64)])
-                command('actor.move',dict(actor=str(self.actor),follow_surface=True,max_ticks=immediate(6)),True,bindings=dict(destination=destination))
+                command('actor.move',dict(actor=str(self.actor),follow_surface=True,**(dict(max_ticks=immediate(6)) if op==0x4f else {})),True,bindings=dict(destination=destination))
             elif op in (0x4a,0x4b,0x4c,0x4d):
                 length = {0x4a:6,0x4b:8,0x4c:8,0x4d:10}[op]
                 flags = self.code[pc+5]
@@ -735,7 +739,12 @@ class FieldEventCompiler:
                 # US 8008f4a0 -> 8003a55c: update the selected sound pair's
                 # m74_pan (value << 8), never its volume or playback position.
                 length=6
-                command('sound.pan',dict(channel=immediate(4),pan=(immediate(2)-64)/64))
+                operand=self.word(pc+2)
+                if operand&0x8000:command('sound.pan',dict(channel=immediate(4),pan=((operand&0x7fff)-64)/64))
+                else:
+                    pan=['entities',str(self.actor),'query_color','r']
+                    effects.append(dict(op='copy',path=pan,value_path=variable(operand),scale=1/64,offset=-1))
+                    command('sound.pan',dict(channel=immediate(4)),bindings=dict(pan=pan))
             elif op == 0xfe and ex in (0x13,0x14,0x65):
                 length = 6
                 command('sound.play',dict(asset=immediate(2),volume=immediate(4)/127 if ex!=0x65 else 1.0,pan=0.0,channel=immediate(4) if ex==0x65 else 0,actor=str(self.actor)))
@@ -933,6 +942,12 @@ class FieldEventCompiler:
                 # US8008f3d0 passes operand3's channel pair, operand1's
                 # volume and operand5's duration to 8003a450.
                 command('sound.volume',dict(channel=immediate(4),volume=immediate(2)/127,ticks=immediate(6)))
+            elif op == 0xfe and ex==0x6a:
+                length=4
+                # Full PS1 ordering-table linkage has the same visibility as
+                # the shared renderer's ordinary depth-sorted scene. There is
+                # no fixed-size GPU packet table to link at runtime.
+                if immediate(2)!=4095:raise ValueError('A partial field ordering table needs its authored visibility boundary.')
             elif op == 0xfe and ex==0x5c:
                 mode = self.code[pc+2]
                 if mode==0:
@@ -1000,6 +1015,35 @@ class FieldEventCompiler:
                 command('camera.measure_orbit',{},True)
                 for offset,name,scale,delta in [(1,'heading',4096/6.283185307179586,0),(3,'pitch',1,1),(5,'distance',32,0)]:
                     completion_mutations.append(dict(op='copy',path=variable(self.word(pc+offset)),scope='facts',value_path=[name],scale=scale,offset=delta))
+            elif op==0xeb:
+                length=20
+                flags=self.code[pc+13]
+                if flags&0x1c!=0x1c:raise ValueError(f'Dynamic point-orbit angles need shared math flow conversion at {pc:#x}.')
+                x,z,y,heading,pitch,radius=struct.unpack_from('<6h',self.code,pc+1)
+                # The authored angles and radius are constants. Fold the original
+                # 12-bit trigonometry and signed 16.16 matrix calculation at
+                # installation; capture any live origin before the three variable writes.
+                angle=(((pitch*0xb60)>>8)+0xc00)&4095
+                cosine=round(math.cos(angle*math.tau/4096)*4096);sine=round(math.sin(angle*math.tau/4096)*4096)
+                vertical=(((-cosine*radius*32+0x80000000)&0xffffffff)-0x80000000)>>16
+                horizontal=(((sine*radius*32+0x80000000)&0xffffffff)-0x80000000)>>16
+                delta=(((-horizontal*65536+0x80000000)&0xffffffff)-0x80000000)
+                yaw=(heading&4095)*math.tau/4096
+                output=[]
+                for origin,coefficient in ((x,round(math.sin(yaw)*4096)),(z,round(math.cos(yaw)*4096))):
+                    rotated=(((coefficient*delta>>12)+0x80000000)&0xffffffff)-0x80000000
+                    output.append(((((origin<<16)+rotated+0x80000000)&0xffffffff)-0x80000000)>>16)
+                output.append(((y+vertical+32768)&65535)-32768)
+                captured=[]
+                for axis,offset,mask,scratch in ((0,1,0x80,'query_coordinate'),(1,3,0x40,'query_target_coordinate'),(2,5,0x20,'query_value')):
+                    if flags&mask:captured.append(None)
+                    else:
+                        path=['entities',str(self.actor),scratch];captured.append(path)
+                        effects.append(dict(op='copy',path=path,value_path=variable(self.word(pc+offset)),bits=16,signed=True))
+                for axis,(offset,value,origin) in enumerate(zip((14,16,18),output,(x,z,y))):
+                    target=variable(self.word(pc+offset))
+                    if captured[axis] is None:set_value(target,value)
+                    else:effects.append(dict(op='copy',path=target,value_path=captured[axis],offset=((value-origin+32768)&65535)-32768,bits=16,signed=True))
             elif op == 0xec:
                 length = 15
                 selector = self.code[pc+1]
@@ -1073,15 +1117,15 @@ class FieldEventCompiler:
                 flags = self.code[pc+3]
                 if flags&0x80:command('camera.pitch',dict(degrees=struct.unpack_from('<h',self.code,pc+1)[0],ticks=flags&127))
                 else:commands.append(dict(type='camera.pitch',args=dict(ticks=flags&127),args_from=dict(degrees=variable(self.word(pc+1)))))
-            elif op == 0x10:
-                if self.code[pc+1]!=0 or self.code[pc+9:pc+11]!=bytes.fromhex('1001'):raise ValueError(f'Unjoined interpolated movement at {pc:#x}')
-                length = 11
+            elif op in (0x10,0x11):
+                if self.code[pc+1]!=0 or self.code[pc+9:pc+11]!=bytes((op,1)):raise ValueError(f'Unjoined interpolated movement at {pc:#x}')
+                length = 11 if op==0x10 else 13
                 flags = self.code[pc+8]
                 path = ['entities',str(self.actor),'destination']
                 for offset,axis,mask,scale in [(2,'x',0x80,1/64),(4,'z',0x40,1/64),(6,'y',0x20,-1/64)]:
                     if flags&mask:set_value(path+[axis],struct.unpack_from('<h',self.code,pc+offset)[0]*scale)
                     else:effects.append(dict(op='copy',path=path+[axis],value_path=variable(self.word(pc+offset)),scale=scale))
-                commands.append(dict(type='actor.move',args=dict(actor=str(self.actor),speed=1.875,has_height=True,follow_surface=False),args_from=dict(destination=path),**{'await':True}))
+                commands.append(dict(type='actor.move',args=dict(actor=str(self.actor),speed=1.875,has_height=True,follow_surface=False,**(dict(max_ticks=immediate(11)) if op==0x11 else {})),args_from=dict(destination=path),**{'await':True}))
                 wait = True
             elif op == 0x57:
                 mode = self.code[pc+1]
@@ -1802,6 +1846,17 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                     if command['type']=='movie.play' and command['args']['asset'].startswith('fmv/'):
                         command['args']['asset']='fmv/'+disc.identifier.lower()+'.'+command['args']['asset'][4:]
     rig_actors = sorted({int(command['args']['actor']) for flow in catalog if flow['id'].endswith('.script.0') for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.rig'})
+    from .rig_assets import RigAssetImporter
+    rig_programs={}
+    dynamic_rig_selection=any(command['type']=='rig.animation' and 'slot' in command.get('args_from',{}) for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]))
+    for flow in catalog:
+        for node in flow['nodes'].values():
+            for edge in node['transitions']:
+                for command in edge.get('commands',[]):
+                    if dynamic_rig_selection and command['type']=='actor.rig':
+                        actor=int(command['args']['actor']);resource=command['args']['asset']
+                        rig=RigAssetImporter(disc,resource);programs=rig.parts(rig.data2[-2])
+                        rig_programs.setdefault(actor,set()).update(index-1 for index,program in enumerate(programs) if index and program)
     rig_bodies={command['args']['actor'] for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.rig'}
     for flow in catalog:
         for node in flow['nodes'].values():
@@ -1822,7 +1877,15 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                 selected=dynamic[0]['args_from']['slot']
                 for slot in range(len(rig_actors)):
                     bound=copy.deepcopy(edge);bound['when']={'all':[bound.get('when',{}),dict(path=selected,value=slot)]}
-                    bound['commands'][0].pop('args_from');bound['commands'][0]['args']['slot']=slot;expanded.append(bound)
+                    animation=bound['commands'][0]['args']['animation']
+                    if animation not in rig_programs[rig_actors[slot]]:
+                        # Shared source subroutines can select several bodies,
+                        # although some bodies have null program slots. Keep
+                        # those invalid choices guarded at their source branch.
+                        bound['commands']=[];bound.setdefault('effects',[]).append(dict(op='require',path=selected,minimum=-1,maximum=-1,message=f'The selected field Gear has no original animation {animation}.'))
+                    else:
+                        bound['commands'][0].pop('args_from');bound['commands'][0]['args']['slot']=slot
+                    expanded.append(bound)
                 invalid=copy.deepcopy(edge);invalid['commands']=[];invalid.setdefault('effects',[]).append(dict(op='require',path=selected,minimum=0,maximum=len(rig_actors)-1,message='The field Gear slot exceeds its installed bodies.'));expanded.append(invalid)
             node['transitions']=expanded
     for flow in catalog:

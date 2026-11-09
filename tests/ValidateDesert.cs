@@ -14,10 +14,15 @@ public partial class ValidateDesert : Node
         var loop=GetNode<TitleLoop>("/root/TitleLoop");loop.SetPhysicsProcess(false);loop.Paused=true;
         try
         {
-            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");string? worldPath=null,output=null,capture=null;int required=1;bool story=false,resumeFlyover=false;
+            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");string? worldPath=null,output=null,capture=null;int required=1;bool story=false,resumeFlyover=false,bikes=false,resumeBikes=false,running=false,ambush=false,resumeAmbush=false;
             foreach(string arg in OS.GetCmdlineUserArgs())
             {
-                if(arg=="--resume-flyover"){resumeFlyover=true;story=true;}
+                if(arg=="--resume-ambush"){resumeAmbush=true;ambush=true;bikes=true;story=true;}
+                else if(arg=="--run")running=true;
+                else if(arg=="--ambush"){ambush=true;bikes=true;story=true;}
+                else if(arg=="--bikes"){bikes=true;story=true;}
+                else if(arg=="--resume-bikes"){bikes=true;story=true;resumeBikes=true;}
+                else if(arg=="--resume-flyover"){resumeFlyover=true;story=true;}
                 else if(arg=="--story")story=true;
                 else if(arg.StartsWith("--assets-root=")){assets.RootPath=arg[14..].TrimEnd('/')+"/";assets.ReloadAssets();if(assets.Failure!="")throw new InvalidOperationException(assets.Failure);}
                 else if(arg.StartsWith("--world="))worldPath=arg[8..];
@@ -33,23 +38,33 @@ public partial class ValidateDesert : Node
             if(worldPath==null || required<1)throw new ArgumentException("Supply the earned Dazil departure and a positive encounter count.");
             using(var source=JsonDocument.Parse(System.IO.File.ReadAllText(worldPath)))loop.Campaign=XenoWorld.ReadSave(source.RootElement);
             var world=loop.Campaign;var fei=world.Roster.Get(0);var citan=world.Roster.Get(2);
-            if(world.Variables.Read(0,false)!=39 || world.Roster.Active.Count!=1 || world.Roster.Active[0]!=fei || fei.Mounted)throw new InvalidOperationException("The desert requires the actual solo Fei departure.");
-            loop.ChangeField(resumeFlyover?49:53,0);int wins=0,goal=0,settled=0,inputs=0,healingInputs=0,consumed=0;long previousHp=fei.Hp,previousQuantity=world.Inventory.Quantity(1);bool fighting=false,captured=false,capturedItems=false,capturedEffect=false,completed=false,sawFlyover=false;int flyoverTicks=0;
+            if(world.Variables.Read(0,false)!=39 || world.Roster.Active.Count!=(resumeAmbush?2:1) || world.Roster.Active[0]!=fei || !resumeAmbush && fei.Mounted)throw new InvalidOperationException("The desert requires the actual solo Fei departure.");
+            loop.ChangeField(resumeAmbush?54:resumeBikes?50:resumeFlyover?49:53,0);int wins=0,goal=0,settled=0,inputs=0,healingInputs=0,consumed=0;long previousHp=fei.Hp,previousQuantity=world.Inventory.Quantity(1);bool fighting=false,captured=false,capturedItems=false,capturedEffect=false,completed=false,sawFlyover=false;int flyoverTicks=0,bikeTicks=0;bool sawBikes=false,ambushVictory=false,capturedGear=false;int gearInputs=0;
             Vector3[] goals=[new(0,0,0),new(15,0,10),new(-15,0,10),new(-15,0,-10),new(15,0,-10)];
             var formations=new System.Collections.Generic.HashSet<int>();
             for(int tick=0;tick<90000;tick++)
             {
-                foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right"})Input.ActionRelease(action);
+                foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right","ui_cancel"})Input.ActionRelease(action);
                 if(loop.Failure!="")throw new InvalidOperationException(loop.Failure);
+                if(ambush && loop.FieldId==55 && loop.NativeBattle==null && world.Battle==null)
+                {
+                    if(!ambushVictory || gearInputs==0 || fei.Gear.Hp<=0 || fei.Gear.Fuel>=fei.Gear.MaxFuel)throw new InvalidOperationException("The ambush handoff has no player-controlled Gear victory.");
+                    completed=true;wins++;GD.Print($"XENO_DESERT_AMBUSH_PASS original_formation=0 gear_inputs={gearInputs} source_progress={world.Variables.Read(0,false)} canonical_roster=1");break;
+                }
                 if(loop.Paused || !IsInstanceValid(loop.FieldView) || !loop.PresentationPrepared || GetNode<SceneManager>("/root/SceneManager").IsTransitioning){await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);tick--;continue;}
                 var view=loop.FieldView!;var field=view.Field;field.SetPhysicsProcess(false);field.AdvanceDialogue();
                 if(!ReferenceEquals(loop.Campaign,world) || !ReferenceEquals(world.Roster.Get(0),fei) || !ReferenceEquals(world.Roster.Get(2),citan))throw new InvalidOperationException("Desert combat replaced canonical campaign records.");
                 if(loop.NativeBattle is { } battle)
                 {
-                    if(battle.Field!=53 || battle.Formation is <0 or >3)throw new InvalidOperationException("The desert selected another encounter family.");
+                    if(!(ambush && battle.Field==54 && battle.Formation==0) && (battle.Field!=53 || battle.Formation is <0 or >3))throw new InvalidOperationException("The desert selected another encounter family.");
                     if(!fighting){fighting=true;formations.Add(battle.Formation);GD.Print($"DESERT_BATTLE formation={battle.Formation} hp={fei.Hp}");}
                     if(view.Encounter is { } encounter)
                     {
+                        if(battle.Field==54)
+                        {
+                            ambushVictory|=encounter.State.Phase==Xeno.Combat.BattlePhase.Victory;
+                            if(capture!=null && encounter.PlayerCanAct && !capturedGear){await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);using var drawing=GetViewport().GetTexture().GetImage();drawing.Convert(Image.Format.Rgba8);if(GetViewport().UseHdr2D)drawing.LinearToSrgb();drawing.SavePng(System.IO.Path.ChangeExtension(capture,"gear.png"));capturedGear=true;}
+                        }
                         if(encounter.State.Phase==Xeno.Combat.BattlePhase.Defeat)throw new InvalidOperationException("Fei was defeated in the natural desert encounter.");
                         if(capture!=null && !captured && encounter.PlayerCanAct)
                         {
@@ -80,10 +95,10 @@ public partial class ValidateDesert : Node
                                 int target=Array.IndexOf(items.Order,1);if(target<0)throw new InvalidOperationException("The actual Aquasol stack was absent from the item menu.");
                                 int selected=items.Scroll*2+items.Cursor;buttons=selected==target?0x20:selected<target?0x2000:0x8000;healingInputs++;
                             }
-                            else if(encounter.State.Controls.ItemsEnabled && fei.Hp<=fei.MaxHp/2 && world.Inventory.Quantity(1)>0 && encounter.State.Controls.Menu!=5)
+                            else if(!fei.Mounted && encounter.State.Controls.ItemsEnabled && fei.Hp<=fei.MaxHp/2 && world.Inventory.Quantity(1)>0 && encounter.State.Controls.Menu!=5)
                             {buttons=encounter.State.Controls.Menu==4?0x20:0x1000;healingInputs++;}
-                            else buttons=encounter.State.Controls.Menu==5?(encounter.State.RemainingAp>=3?0x20:encounter.State.RemainingAp>=2?0x10:0x80):0x20;
-                            inputs++;
+                            else buttons=encounter.State.Controls.Menu==5 && fei.Mounted?0x80:encounter.State.Controls.Menu==5?(encounter.State.RemainingAp>=3?0x20:encounter.State.RemainingAp>=2?0x10:0x80):0x20;
+                            inputs++;if(battle.Field==54)gearInputs++;
                         }
                         else if(tick%10==0 && encounter.State.Phase==Xeno.Combat.BattlePhase.Victory)buttons=0x20;
                         view.SetSourceInput(buttons);
@@ -92,7 +107,16 @@ public partial class ValidateDesert : Node
                 }
                 else
                 {
-                    if(loop.FieldId!=53 && (!story || loop.FieldId!=49))throw new InvalidOperationException("The desert walk reached another scene: "+loop.FieldId);
+                    if(loop.FieldId!=53 && (!story || loop.FieldId!=49 && (!bikes || loop.FieldId is not (50 or 54))))throw new InvalidOperationException("The desert walk reached another scene: "+loop.FieldId);
+                    if(bikes && !ambush && loop.FieldId==54){completed=true;GD.Print($"XENO_DESERT_BIKES_PASS original_field=50 original_handoff=54 source_progress={world.Variables.Read(0,false)} battles={wins} canonical_party=1");break;}
+                    if(loop.FieldId==50)
+                    {
+                        if(!sawBikes){sawBikes=true;GD.Print("DESERT_BIKES_ENTER original_boundary=1");}bikeTicks++;
+                        if(capture!=null && bikeTicks is 120 or 360 or 720 or 1200)
+                        {
+                            await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);using var picture=GetViewport().GetTexture().GetImage();picture.Convert(Image.Format.Rgba8);if(GetViewport().UseHdr2D)picture.LinearToSrgb();picture.SavePng(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(capture)!,System.IO.Path.GetFileNameWithoutExtension(capture)+"-bikes-"+bikeTicks+".png"));
+                        }
+                    }
                     if(loop.FieldId==49)
                     {
                         if(!sawFlyover){sawFlyover=true;GD.Print("DESERT_FLYOVER_ENTER original_boundary=1");}
@@ -105,9 +129,10 @@ public partial class ValidateDesert : Node
                     }
                     if(fighting){fighting=false;wins++;settled=0;GD.Print($"DESERT_VICTORY wins={wins} hp={fei.Hp} inputs={inputs}");}
                     settled=field.ControlEnabled && field.Dialogues.Count==0 && view.ScriptState!.InitializedCount==view.ScriptState.Entities.Length?settled+1:0;
-                    if(settled>60 && (story?sawFlyover && loop.FieldId==53 && (world.Variables.Read(386,false)&2)!=0:wins>=required)){completed=true;break;}
+                    if(settled>60 && (story?!bikes && sawFlyover && loop.FieldId==53 && (world.Variables.Read(386,false)&2)!=0:wins>=required)){completed=true;break;}
                     if(settled>60 && loop.FieldId==53)
                     {
+                        if(running)Input.ActionPress("ui_cancel");
                         var player=field.Actors[field.PlayerId];var delta=(story?new Vector3(0,0,45):goals[goal])-player.Position;delta.Y=0;
                         if(!story && delta.Length()<.5f){goal=goal==goals.Length-1?1:goal+1;delta=goals[goal]-player.Position;delta.Y=0;}
                         Vector2 axis=default;float best=float.NegativeInfinity;
@@ -123,10 +148,10 @@ public partial class ValidateDesert : Node
                 }
                 loop._PhysicsProcess(1d/loop.SceneTickHz);if((tick&7)==0)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
             }
-            foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right"})Input.ActionRelease(action);
-            if(!completed || !story && inputs==0 || world.Roster.Active.Count!=1 || world.Roster.Active[0]!=fei)throw new InvalidOperationException("The natural desert battle did not return control to the same solo Fei.");
+            foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right","ui_cancel"})Input.ActionRelease(action);
+            if(!completed || !story && inputs==0 || (!bikes && world.Roster.Active.Count!=1) || world.Roster.Active[0]!=fei)throw new InvalidOperationException("The desert route did not retain its canonical party.");
             if(output!=null){using var stream=System.IO.File.Create(output);using var writer=new Utf8JsonWriter(stream);world.WriteSave(writer);}
-            if(story)GD.Print($"XENO_DESERT_FLYOVER_PASS source_progress={world.Variables.Read(0,false)} source_flags={world.Variables.Read(386,false)} original_field=49 returned_field=53 victories={wins} canonical_party=1");
+            if(story && !bikes)GD.Print($"XENO_DESERT_FLYOVER_PASS source_progress={world.Variables.Read(0,false)} source_flags={world.Variables.Read(386,false)} original_field=49 returned_field=53 victories={wins} canonical_party=1");
             GD.Print($"XENO_DESERT_BATTLES_PASS victories={wins} formations={string.Join(',',formations)} player_inputs={inputs} healing_inputs={healingInputs} items_consumed={consumed} source_progress={world.Variables.Read(0,false)} canonical_party=1");GetTree().Quit();
         }
         catch(Exception error){GD.PushError(error.ToString());GetTree().Quit(1);}

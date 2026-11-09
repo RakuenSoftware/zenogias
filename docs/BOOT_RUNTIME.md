@@ -413,7 +413,8 @@ under ignored local cache paths.
 merchants, selects the ninth equipment row, completes the Ethos repair
 conversation, returns through the original town scene and views the excavation
 site. It checks campaign and character identity throughout. `--stock-up` buys
-eight Aquasol with earned gold through the original merchant interface.
+eight Aquasol with earned gold through the original merchant interface;
+`--supplies=10` buys ten instead.
 `--resume-town --desert` continues from that earned town save: rent the buggy,
 retain Citan in the inactive roster, leave by the western gate and walk the
 original world-map boundary into the desert at story progress 39. `--capture`
@@ -431,8 +432,15 @@ fields, shops and the four original desert formations. `--story` walks the origi
 verifies its return to field53 with the original story flags. Its captured views
 cover the camera sequence; `--resume-flyover` replays that scene for visual checks
 from an earned save. `--assets-root=<installation>` loads an entire fresh
-installation for either qualifier. The bike scene and remaining Aveh/Nisan route
-are still under development.
+installation for either qualifier. `--bikes --run` continues through the flyover
+and the original bike sequence (50), stopping at the ambush (54). Run is the
+ordinary cancel-button movement input. `--ambush --run` also plays the original
+formation0 Gear encounter and checks its handoff to Grahf's field55.
+`--resume-ambush` starts from that earned ambush arrival for focused battle checks.
+The qualifier uses actual battle inputs, consumes fuel and retains the canonical
+Fei/Citan records; Citan's original party-frame mask excludes him from this fight.
+The production installer includes fields50/54 and the ambush encounter. Grahf's
+scene and the remaining Aveh/Nisan route are under development.
 
 `tests/validate_texture_strips.py --disc=<owned disc> --executable=<owned US EXE>`
 executes the original strip constructor, velocity handler and GPU copies. It
@@ -533,7 +541,7 @@ or playback completion is injected by the scene check.
 
 The remaining work includes the other Item audiovisual families, player Chi/Ether,
 the complete combat HUD and main menu, and the campaign beyond Dazil and the
-early desert encounters and flyover.
+desert bike sequence and first Gear ambush.
 The continuous mountain check reaches the burning-village entrance;
 `--burning-story` continues through its original battles, aftermath and exile.
 The earned forest campaign then supplies the entrance/camp and morning/exit

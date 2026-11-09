@@ -302,7 +302,7 @@ class RigAssetImporter(FieldAssetImporter):
             code = animation[identifier+1]
             pc,visibility,r,p = 0,{},np.asarray(base_r),np.asarray(base_p)
             clips,loop = [],False
-            pending=None;pending_loop=False;dirty=True;procedural=None
+            pending=None;pending_loop=False;dirty=True;procedural=None;pose_goal=None;pose_steps=[];pose_targets=[];has_live_pose=False
             root_y=0;root_angle=0;root_height=False;root_velocity=np.zeros(3,dtype=np.int32);root_acceleration=np.zeros(3,dtype=np.int32);root_turn=None;ground_branch=None;root_authored=False
             while pc<len(code):
                 instruction = struct.unpack_from('<H',code,pc)[0]
@@ -318,7 +318,7 @@ class RigAssetImporter(FieldAssetImporter):
                     advance=struct.unpack_from('<H',code,pc)[0]+1;pc+=2
                 elif op==0x08:
                     # Releasing tracks freezes their current sampled pose.
-                    pending=None;pending_loop=False
+                    pending=None;pending_loop=False;pose_goal=None
                 elif op in (0x0a,0x0c,0x19):
                     # Track-mask/render flags and the separate timed-event
                     # cursor do not alter the baked bone coordinates.
@@ -342,26 +342,28 @@ class RigAssetImporter(FieldAssetImporter):
                     visibility[bone] = bool(arg&1);dirty=True
                 elif op==0x10:
                     r,p,_ = self.pose(poses[arg],r,p)
-                    r,p=np.asarray(r),np.asarray(p);pending=[(r,p)];pending_loop=False;dirty=True
+                    r,p=np.asarray(r),np.asarray(p);pending=[(r,p)];pending_loop=False;dirty=True;pose_goal=None
                 elif op==0x13:
                     frame,options,repeat,ticks = struct.unpack_from('<4B',code,pc);pc+=4
                     if arg!=0 or options!=0 or repeat!=0:raise ValueError('Unconverted Gear transition mode.')
                     target_r,target_p,_ = self.pose(poses[frame],r,p)
                     delta_r = (np.asarray(target_r)-r+2048)%4096-2048
                     pending = [(r+delta_r*t/max(1,ticks),p+(np.asarray(target_p)-p)*t/max(1,ticks)) for t in range(max(1,ticks)+1)]
-                    pending_loop=False
+                    pending_loop=False;pose_goal=dict(r=np.asarray(target_r).copy(),p=np.asarray(target_p).copy(),ticks=max(1,ticks))
                 elif op==0x1d:
                     # Retail field mecha overlay 801e45a8/801e6974: the
                     # authored linear rotation starts at the live bone pose
-                    # (selector 20), and targets absolute source angles.
+                    # (selector 20), or offsets that live pose (selector 60).
                     selector,mode,group,repeat=struct.unpack_from('<4B',code,pc)
                     start=struct.unpack_from('<3h',code,pc+4)
                     target=struct.unpack_from('<3h',code,pc+10)
                     ticks=struct.unpack_from('<H',code,pc+16)[0];pc+=18
-                    if selector!=0x20 or mode or repeat or any(start) or not ticks or not 1<=arg<=len(r) or pending is not None or clips:raise ValueError('Unconverted procedural Gear bone track.')
-                    if procedural is None:procedural=dict(ticks=ticks,bones=set(),group=group)
+                    if selector not in (0x20,0x60) or mode or repeat or any(start) or not ticks or not 1<=arg<=len(r) or pending is not None:raise ValueError(f'Unconverted procedural Gear bone track: resource={self.resource} animation={identifier} pc={pc-20:#x} selector={selector:#x} mode={mode} repeat={repeat} start={start} ticks={ticks} bone={arg} pending={pending is not None} clips={len(clips)}.')
+                    if selector==0x60 and (sum(value!=0 for value in target)>1 or any(abs(value)>2048 for value in target)):raise ValueError('Relative Gear tracks need preserved multi-axis source offsets.')
+                    if procedural is None:procedural=dict(ticks=ticks,bones=set(),group=group,relative=selector==0x60)
+                    if procedural['relative']!=(selector==0x60):raise ValueError('Mixed absolute and relative Gear tracks need per-bone ownership.')
                     if procedural['ticks']!=ticks:raise ValueError('Procedural Gear tracks need their independent clocks.')
-                    procedural['bones'].add(arg-1);procedural['group']=group
+                    procedural['bones'].add(arg-1);procedural['group']=group;has_live_pose=True
                     r[arg-1]=np.asarray(target,dtype=np.int32);dirty=True
                 elif op==0x21:
                     if procedural is not None:
@@ -404,6 +406,15 @@ class RigAssetImporter(FieldAssetImporter):
                                 pc=ground_branch;ground_branch=None;terminal=False;advance=tick;samples=samples[:tick+1];break
                         name=f'{identifier}_{len(clips)}'
                         self.animation(name,samples,visibility,rotation_bones=procedural['bones'] if procedural is not None else None,root_samples=root_samples if root_authored else None);clips.append(name)
+                        clock=getattr(self,'PRESENTATION_RATE',60)/self.ANIMATION_RATE
+                        if procedural is not None:
+                            if op!=0x21:raise ValueError('An interrupted procedural Gear track needs its retained target clock.')
+                            pose_steps.append(dict(target=name,ticks=procedural['ticks']*clock,limit=procedural['ticks']*clock,relative=procedural['relative'],rotation_order='xyz'));pose_targets.append(None);procedural=None
+                        elif pose_goal is not None and advance>0:
+                            target_name=name+'_target';pose_steps.append(dict(target=target_name,ticks=pose_goal['ticks']*clock,limit=advance*clock,rotation_order='xyz'));pose_targets.append((target_name,pose_goal['r'],pose_goal['p'],dict(visibility)))
+                            pose_goal['ticks']-=advance
+                            if pose_goal['ticks']<=0:pose_goal=None
+                        else:pose_steps.append({});pose_targets.append(None)
                         r,p=np.asarray(samples[-1][0]),np.asarray(samples[-1][1]);dirty=False
                         if pending is not None:
                             if pending_loop:
@@ -416,7 +427,12 @@ class RigAssetImporter(FieldAssetImporter):
                 self.animation(name,[(r,p)],visibility)
                 clips.append(name)
             plans[str(identifier)] = dict(clips=clips,loop=loop)
-            if procedural is not None:plans[str(identifier)].update(pose_transition=True,blend_ticks=procedural['ticks']*getattr(self,'PRESENTATION_RATE',60)/self.ANIMATION_RATE,rotation_order='xyz')
+            if has_live_pose:
+                if procedural is not None:raise ValueError('An unawaited procedural Gear track needs an independent renderer clock.')
+                if len(pose_steps)!=len(clips):raise ValueError('Gear pose steps lost their source clip boundaries.')
+                for target in pose_targets:
+                    if target is not None:self.animation(target[0],[(target[1],target[2])],target[3])
+                plans[str(identifier)]['pose_steps']=pose_steps
         if self.poses_only:
             for index,data in enumerate(poses):
                 if not data:continue

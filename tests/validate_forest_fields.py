@@ -72,10 +72,11 @@ def main():
     def allocate_track(machine,address,size,data):
         machine.reg_write(UC_MIPS_REG_V0,0x80180000);machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
     cpu.hook_add(UC_HOOK_CODE,allocate_track,begin=0x801df6f0,end=0x801df6f0)
-    for initial,target,ticks in (((300,-500,100),(600,700,-900),100),((0,0,0),(0,1024,-1024),1)):
+    for selector,initial,operand,ticks in ((0x20,(300,-500,100),(600,700,-900),100),(0x20,(0,0,0),(0,1024,-1024),1),(0x60,(300,-500,100),(600,700,-900),100),(0x60,(300,-500,100),(0,-409,0),30)):
+        target=tuple(a+b for a,b in zip(initial,operand)) if selector==0x60 else operand
         cpu.mem_write(0x160000,bytes(0x100));cpu.mem_write(0x160054,struct.pack('<3h',*initial));cpu.mem_write(0x180000,bytes(32))
-        stack=0x801fc000;cpu.mem_write((stack+16)&0x1fffffff,struct.pack('<10i',0,5,0,0,0,0,*target,ticks))
-        for register,value in ((UC_MIPS_REG_A0,0x80150000),(UC_MIPS_REG_A1,0x80170000),(UC_MIPS_REG_A2,0x80160000),(UC_MIPS_REG_A3,0x20),(UC_MIPS_REG_SP,stack),(UC_MIPS_REG_RA,0x801ff000)):cpu.reg_write(register,value)
+        stack=0x801fc000;cpu.mem_write((stack+16)&0x1fffffff,struct.pack('<10i',0,5,0,0,0,0,*operand,ticks))
+        for register,value in ((UC_MIPS_REG_A0,0x80150000),(UC_MIPS_REG_A1,0x80170000),(UC_MIPS_REG_A2,0x80160000),(UC_MIPS_REG_A3,selector),(UC_MIPS_REG_SP,stack),(UC_MIPS_REG_RA,0x801ff000)):cpu.reg_write(register,value)
         cpu.emu_start(0x801e6974,0x801ff000,count=10000)
         assert tuple(cpu.mem_read(0x180000,4))==(1,0,3,5)
         assert struct.unpack('<3h',cpu.mem_read(0x180004,6))==initial
@@ -194,6 +195,16 @@ def main():
         assert sound_fades[-1]==(channel*2,volume,ticks)
         compiled=FieldEventCompiler(bytes(header)+code+bytes(1),field=24).compile()
         assert compiled['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]['args']==dict(channel=channel,volume=volume/127,ticks=ticks)
+    camera_queries=0
+    for opcode,handler,address,component in ((0xa8,0x80090a10,0xaf890,'target'),(0xa9,0x80090a94,0xaf880,'eye')):
+        for coordinates in ((0,32768,-32768),(199*65536+32768,-200*65536+32768,300*65536),(-32768*65536,32767*65536,65535)):
+            code=bytes((0xfe,opcode))+struct.pack('<3H',0x400,0x402,0x404)
+            cpu.mem_write(0x140000,code);cpu.mem_write(0x1500cc,struct.pack('<H',1));cpu.mem_write(address,struct.pack('<3i',*coordinates))
+            cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(handler,0x801ff000,count=10000)
+            actual=struct.unpack('<3h',cpu.mem_read(0xc3e68,6));assert actual==tuple(coordinates[index]>>16 for index in (0,2,1))
+            compiled=FieldEventCompiler(bytes(header)+code+bytes(1),field=55).compile()
+            position=dict(x=coordinates[0]/65536/64,y=-coordinates[1]/65536/64,z=coordinates[2]/65536/64)
+            cases.append(dict(name=f'camera_{opcode}_{camera_queries}',catalog=[compiled['flow']],variables=compiled['variables'],camera_pose=dict(eye=position if component=='eye' else dict(x=1,y=2,z=3),target=position if component=='target' else dict(x=4,y=5,z=6)),ticks=0,expected=[dict(path=['vars',str(0x400+index*2)],value=value) for index,value in enumerate(actual)]));camera_queries+=1
     # Battle OP39 captures m88's authored destination even when its invocation
     # target is a carried Gear. Execute the original leaf and track constructor.
     battle=unpack(disc.file(disc.dirs[1]+14));cpu.mem_write(0x6faf0,battle)
@@ -220,7 +231,7 @@ def main():
         result=subprocess.run([os.environ.get('GODOT_BIN','godot-dotnet'),'--headless','--audio-driver','Dummy','--path',str(Path(__file__).resolve().parents[1]),'res://tests/native_field_values.tscn','--','--cases='+str(fixture)],capture_output=True,text=True,timeout=60)
         assert result.returncode==0 and 'XENO_NATIVE_FIELD_VALUES_PASS' in result.stdout,result.stdout+result.stderr
         print(result.stdout.strip())
-    print(f'XENO_FOREST_SOURCE_VALUES_PASS sqrt_cases={len(values)} distance_cases=10 jump_cases=14 original_sdk_table=1 original_operand_readers=1 clear_slots_cases=4 bound_3d_destinations=2 heading_modes=3 procedural_tracks=2 root_motion_samples=36 gear_anchor_tracks=6 sound_fades={len(sound_fades)} axis_rotations={len(rotation_cases)} viewport_branches={visibility_cases} gradient_anchors={gradient_cases} native_typed_flows=1')
+    print(f'XENO_FOREST_SOURCE_VALUES_PASS sqrt_cases={len(values)} distance_cases=10 jump_cases=14 original_sdk_table=1 original_operand_readers=1 clear_slots_cases=4 bound_3d_destinations=2 heading_modes=3 procedural_tracks=4 root_motion_samples=36 gear_anchor_tracks=6 sound_fades={len(sound_fades)} axis_rotations={len(rotation_cases)} viewport_branches={visibility_cases} gradient_anchors={gradient_cases} live_camera_queries={camera_queries} native_typed_flows=1')
 
 
 if __name__=='__main__':main()

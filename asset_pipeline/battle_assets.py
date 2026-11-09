@@ -18,14 +18,14 @@ class BattleAssetImporter(RigAssetImporter):
     BATTLE_VOICE_FILES=tuple({9:2,10:6,8:15}.get(character,character)+0x52 for character in range(17))
 
     def rig_importers(self):
-        forest=(self.field,self.battle)==(24,15)
-        if not forest and (self.field!=2 or self.battle not in (1,2,3)):raise ValueError('Only the original Lahan and Rankar Gear rosters are enabled.')
+        campaign=(self.field,self.battle) in ((24,15),(54,0))
+        if not campaign and (self.field!=2 or self.battle not in (1,2,3)):raise ValueError('This Gear roster is outside the verified campaign route.')
         enemy=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2+1)
         definitions=[('battle-weltall',self.disc.file(self.disc.dirs[41]),self.disc.file(self.disc.dirs[41]+1),(2,))]
         count=enemy[0]
         for index in sorted({value&127 for value in self.configuration[8:16] if value&127!=127 and value&128}):
             if index>=count:raise ValueError('Mounted enemy exceeds its original model roster.')
-            auxiliary=() if forest else ((221,) if self.battle==3 else ()) if index==0 else (220,226)
+            auxiliary=() if campaign else ((221,) if self.battle==3 else ()) if index==0 else (220,226)
             control,model=struct.unpack_from('<2I',enemy,8+index*12)
             definitions.append((f'battle-enemy{index}',enemy[model:],enemy[control:],auxiliary))
         # Bone poses use the retail 30 Hz sample clock inside the battle's
@@ -43,7 +43,7 @@ class BattleAssetImporter(RigAssetImporter):
             # The native attack loader runs action26 before the approach. Its
             # OP04 selects the basic attack bank independently of event85.
             rig.base_sound_source={'battle-weltall':0,'battle-enemy0':1,'battle-enemy2':2,'battle-enemy1':3}.get(identifier)
-            if forest and identifier!='battle-weltall':
+            if campaign and identifier!='battle-weltall':
                 rig.base_sound_source=4+self.configuration[0]*8+int(identifier.removeprefix('battle-enemy'))
                 rig.base_sound_name=f'enemy{self.configuration[0]}.'+identifier
             actions=rig.parts(rig.data2[-2]);setup=actions[27]
@@ -53,10 +53,10 @@ class BattleAssetImporter(RigAssetImporter):
                 selector=struct.unpack_from('<H',setup,2)[0]
                 if selector>16:raise ValueError('Invalid Gear attack resource selector.')
                 rig.basic_attack_bank=overlay[0x800c3530-0x8006faf0+selector]+setup[1]
-            elif not forest or setup!=bytes.fromhex('03000000'):raise ValueError('Unverified Gear attack resource setup.')
+            elif not campaign or setup!=bytes.fromhex('03000000'):raise ValueError('Unverified Gear attack resource setup.')
             resources=set(auxiliary)
             if rig.basic_attack_bank is not None:resources.add(rig.basic_attack_bank)
-            if forest:
+            if campaign:
                 setup=actions[30]
                 if setup[:1]==bytes((4,)):
                     if setup[4:] not in (bytes.fromhex('0500030000007777'),bytes.fromhex('03000000')):raise ValueError('Unverified Gear event resource setup.')
@@ -698,7 +698,7 @@ class BattleAssetImporter(RigAssetImporter):
                 filename='battle-2-3'+suffix+'.json';raw=(json.dumps(value,separators=(',',':'))+'\n').encode();(destination/filename).write_bytes(raw)
                 assets['battle.2.3'+suffix]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest())
             return assets
-        if (self.field,self.battle) in ((2,2),(24,15)):
+        if (self.field,self.battle) in ((2,2),(24,15),(54,0)):
             from copy import deepcopy
             from .battle_cinematic import BattleCinematicCompiler
             from .battle_rules import BattleRulesCompiler
@@ -981,7 +981,7 @@ class BattleAssetImporter(RigAssetImporter):
                     dict(mode='plane',texture=name,height=altitude/64,camera_height_scale=0.25,world_period=spacing*2/64,uv_velocity=[u*60/(16*tile),v*60/(16*tile)],pitch_tilt_curve=tilt_curve,priority=-127)])
                 document['source']['sky_projection']='Native plane with sampled source pitch warp; colour-band and retail pixel parity remain unverified.'
                 continue
-            if kind!=1:raise ValueError('Unconverted battle background layer type.')
+            if kind not in (1,2):raise ValueError('Unconverted battle background layer type.')
             x,y,width,height,_,cx,cy,depth,turns,_,_,_=struct.unpack_from('<12H',self.config,base+16)
             if depth!=1 or x%64 or y%256:raise ValueError('Unsupported battle panorama texture placement.')
             if not width or not 0<height<=256 or x+width//2>1024:raise ValueError('Invalid battle panorama extent.')
@@ -991,6 +991,12 @@ class BattleAssetImporter(RigAssetImporter):
                 panorama.paste(self.textures[texture].convert('RGBA').crop((0,0,min(256,width-left),height)),(left,0))
             self.textures[name]=panorama
             layer=dict(texture=name,pixel_size=[width,height],reference_size=[320,224],height=-anchor[1]/64,distance=anchor[2]/64,turns=turns,fill_background=opening)
+            if kind==2:
+                lower,step,offset=struct.unpack_from('<3h',self.config,base+34)
+                if step<=0:raise ValueError('Unconverted battle panorama distance divisor.')
+                layer['distance_scale']=dict(offset=offset/64,step=step/64,levels=256,quantum=1/64)
+                colors=[[channel/255 for channel in self.config[0x458+band*4:0x45b+band*4]] for band in range(3)]
+                document['background_layers'].append(dict(mode='gradient',colors=colors,reference_size=[320,224],height=-anchor[1]/64,distance=anchor[2]/64,lower_anchor_scale=lower/256,priority=-128))
             if not opening:layer['priority']=-126
             document['background_layers'].append(layer)
         for name,picture in self.textures.items():

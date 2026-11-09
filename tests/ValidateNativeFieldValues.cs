@@ -22,6 +22,12 @@ public partial class ValidateNativeFieldValues:FieldView
                 using var textures=new Godot.Collections.Dictionary();Field=new FieldScene();AddChild(Field);Field.SetPhysicsProcess(false);Definition=new(document);
                 if(Field.LoadField(document,textures)!=Error.Ok)throw new InvalidOperationException("Cannot load the numeric field fixture.");
                 LoadTypedEvents(test);var world=ScriptEvents!.World;
+                if(test.TryGetProperty("camera_pose",out var camera))
+                {
+                    var eye=camera.GetProperty("eye");var target=camera.GetProperty("target");
+                    Field.CameraEye=new(eye.GetProperty("x").GetSingle(),eye.GetProperty("y").GetSingle(),eye.GetProperty("z").GetSingle());
+                    Field.CameraTarget=new(target.GetProperty("x").GetSingle(),target.GetProperty("y").GetSingle(),target.GetProperty("z").GetSingle());
+                }
                 if(test.GetProperty("world").TryGetProperty("encounters",out var encounters))
                 {
                     Field.PlayerId=encounters.GetProperty("controlled_actor").GetString()!;Field.SetControlEnabled(Field.PlayerId!="");

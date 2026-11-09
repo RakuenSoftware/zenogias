@@ -91,7 +91,7 @@ class BattleEffectCompiler:
         if animation>=count:raise ValueError('Missing original battle effect animation.')
         header=struct.unpack_from('<H',data,2+animation*2)[0]
         scale=int(record['scale']*int(rig.scale*4096))>>8
-        root=self.controller(identifier,bank,header,None,dict(color=[128,128,128],scale=2.0,velocity=[0,0,0],gravity=0.0),args,root_scale=scale/4096,task_owner='actor.'+str(args['actor']))
+        root=self.controller(identifier,bank,header,None,dict(color=[128,128,128],scale=2.0,velocity=[0,0,0],gravity=0.0),dict(args,damage_type=args.get('context',{}).get('damage_type'),damage_display_path=['battle','display','requested']),root_scale=scale/4096,task_owner='actor.'+str(args['actor']))
         attachment=dict(actor=root['actor'],target=args['actor'],node='Bone'+str(record['bone']-1) if record['bone'] else 'Gear',offset=[record['offset'][0]/64,-record['offset'][1]/64,record['offset'][2]/64],follow=bool(record['flags']&1))
         if record['placement']&128:
             recipient=str(args['context']['target']);flow=root['flow'];entry=flow['entry'];flow['entry']='placement'
@@ -532,7 +532,7 @@ class BattleEffectCompiler:
                     nodes[key]['transitions']=[dict(automatic=True,when=dict(path=['battle','attack_next_target'],op='gte',value=0),effects=[dict(op='copy',path=['battle','attack_drawing_target'],value_path=['battle','attack_next_target'])],to=pc_nodes[destination]),dict(automatic=True,effects=[dict(op='copy',path=['battle','attack_drawing_target'],value_path=['battle','attack_initial_target'])],to=str(step))]
                     self.dynamic_controllers.add(identifier)
                     continue
-                if not isinstance(damage,int) or kind not in (0,4,5):raise ValueError('Untranslated battle sprite result branch.')
+                if not isinstance(damage,int) or kind not in (0,4,5):raise ValueError(f'Untranslated battle sprite result branch: controller={identifier} bank={bank} pc={start:#x} kind={kind} damage={damage}.')
                 # Retail800c19f4 groups damage kinds4 and7 in the same branch.
                 # The source's high bit inverts the selected predicate.
                 selected=damage in (4,7) if kind==4 else damage==kind

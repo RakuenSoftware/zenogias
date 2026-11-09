@@ -17,13 +17,29 @@ class RigAssetsTests(unittest.TestCase):
         rig.resource=4;rig.scale=1;rig.model_yaw=0;rig.poses_only=False;rig.animation_ids=(0,);rig.textures={};rig.binary=bytearray();rig.PRESENTATION_RATE=30
         rig.native=dict(nodes=[],meshes=[],materials=[],textures=[],images=[],samplers=[],accessors=[],bufferViews=[])
         with tempfile.TemporaryDirectory() as folder,patch.object(rig,'load_textures'),patch.object(rig,'model',return_value=dict(blocks=[])),patch.object(rig,'parts',side_effect=lambda data:[b'poses',code] if data==b'animation' else [bytes(pose)]):rig.export(Path(folder))
-        self.assertEqual(rig.native['extras']['animation_plans']['0'],dict(clips=['0_0'],loop=False,pose_transition=True,blend_ticks=100,rotation_order='xyz'))
+        self.assertEqual(rig.native['extras']['animation_plans']['0'],dict(clips=['0_0'],loop=False,pose_steps=[dict(target='0_0',ticks=100,limit=100,relative=False,rotation_order='xyz')]))
         animation=rig.native['animations'][0]
         self.assertEqual([channel['target'] for channel in animation['channels']],[dict(node=1,path='rotation')])
         accessor=rig.native['accessors'][animation['samplers'][0]['output']]
         view=rig.native['bufferViews'][accessor['bufferView']]
         quaternion=np.frombuffer(rig.binary,dtype='<f4',count=4,offset=view['byteOffset'])
         np.testing.assert_allclose(quaternion,[0,0,2**-.5,2**-.5],atol=1e-6)
+
+    def test_relative_track_retains_the_interrupted_live_blend_as_its_origin(self):
+        poses=[]
+        for angle in (0,512):
+            pose=bytearray(36);struct.pack_into('<4H',pose,0,1,1,0,1);struct.pack_into('<2H',pose,12,1,1)
+            struct.pack_into('<3h',pose,24,0,angle,0);poses.append(bytes(pose))
+        code=bytes.fromhex('130001000064 01001e00 0800 1d01 60000500')+struct.pack('<7h',0,0,0,0,-409,0,30)+bytes.fromhex('2105 0000')
+        rig=RigAssetImporter.__new__(RigAssetImporter)
+        rig.data1=[b'',b'',struct.pack('<2h',-1,-1)];rig.data2=[b'animation',b'']
+        rig.resource=5;rig.scale=1;rig.model_yaw=0;rig.poses_only=False;rig.animation_ids=(0,);rig.textures={};rig.binary=bytearray();rig.PRESENTATION_RATE=30
+        rig.native=dict(nodes=[],meshes=[],materials=[],textures=[],images=[],samplers=[],accessors=[],bufferViews=[])
+        with tempfile.TemporaryDirectory() as folder,patch.object(rig,'load_textures'),patch.object(rig,'model',return_value=dict(blocks=[])),patch.object(rig,'parts',side_effect=lambda data:[b'poses',code] if data==b'animation' else poses):rig.export(Path(folder))
+        self.assertEqual(rig.native['extras']['animation_plans']['0'],dict(clips=['0_0','0_1'],loop=False,pose_steps=[
+            dict(target='0_0_target',ticks=100,limit=31,rotation_order='xyz'),
+            dict(target='0_1',ticks=30,limit=30,relative=True,rotation_order='xyz')]))
+        self.assertEqual([a['name'] for a in rig.native['animations']],['0_0','0_1','0_0_target'])
 
     def test_sector_image_stream_uses_the_base_texture_decoder(self):
         data=bytearray(6144)

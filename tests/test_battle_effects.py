@@ -8,6 +8,15 @@ from asset_pipeline.battle_cinematic import BattleCinematicCompiler
 
 
 class BattleEffectsTests(unittest.TestCase):
+    def test_gear_effect_result_branch_inherits_the_actual_attack_outcome(self):
+        for damage,frames in ((0,[1]),(5,[])):
+            compiler=BattleEffectCompiler(None)
+            compiler.sources[None]=struct.pack('<4H',1,4,0,2)+bytes.fromhex('f8 0700 05 be0100 8e')
+            drawn=[];compiler.sprites[None]=SimpleNamespace(frame=drawn.append)
+            args=dict(actor='3',record=dict(auxiliary_bundle=False,animation=0,scale=256,bone=0,offset=[0,0,0],flags=0,placement=0,absolute_yaw=False),context=dict(origin='3',target='0',damage_type=damage))
+            compiler.compile('gear.effect',args,SimpleNamespace(scale=1))
+            self.assertEqual(drawn,frames)
+
     def test_encounter_effect_assets_cannot_replace_another_encounters_drawings(self):
         import tempfile
         from PIL import Image
