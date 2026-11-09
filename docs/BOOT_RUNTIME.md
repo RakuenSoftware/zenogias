@@ -36,7 +36,12 @@ renderer owns its clock. Serial drawing programs share identical definitions
 and pooled actors retain their typed registers. Retiring a pooled drawing stops
 its animation and motion. Reactions resolve their actual recipient and origin.
 The source Item selector and recovery, revival, timed buffs and consumption use
-direct WOL commands against the same roster and ordered inventory.
+direct WOL commands against the same roster and ordered inventory. Normal
+on-foot encounters install the original Aquasol, Aquasol S and Aquasol DX
+preparation, release and effect drawings. The Item selector enables those three
+installed presentations; other owned items remain visible but unavailable.
+Desert status attacks, elemental HP attacks and multi-recipient drawings run
+through the same combat queue and canonical participants.
 
 The normal encounter installer emits numeric combat records and typed drawing
 programs. The campaign scene now runs these through `BattleEncounter`: original
@@ -407,12 +412,23 @@ under ignored local cache paths.
 --story` walks from the world map into Dazil, visits the item and equipment
 merchants, selects the ninth equipment row, completes the Ethos repair
 conversation, returns through the original town scene and views the excavation
-site. It checks campaign and character identity throughout. Install the field
-35/39/45 programs, their sprite and rig dependencies, original shop graphics and
-music before running this continuation; the default installer still ends its
-qualified campaign coverage at Blackmoon Forest. `--capture` and `--world-out`
-retain local evidence and the earned continuation. Dazil's remaining facilities
-and the desert/Aveh/Nisan route are still under development.
+site. It checks campaign and character identity throughout. `--stock-up` buys
+eight Aquasol with earned gold through the original merchant interface.
+`--resume-town --desert` continues from that earned town save: rent the buggy,
+retain Citan in the inactive roster, leave by the western gate and walk the
+original world-map boundary into the desert at story progress 39. `--capture`
+and `--world-out` retain local evidence and the earned continuation.
+
+`validate_desert.tscn -- --world=<earned solo Fei desert arrival>
+--battles=4 --assets=<manifest> --world-out=<save> --capture=<image>` walks the
+native field and fights natural encounters using real attack and Item inputs.
+It verifies each Aquasol consumption restores HP on the canonical Fei record,
+and every victory returns to the retained field. Captures include the Item list
+and healing effects. Supply the earned purchase save for sustained combat;
+the check neither refills resources nor forces formation selection. Its output
+lists the formations actually fought. The production installer includes Dazil's
+fields, shops and the four original desert formations. Later desert story
+scenes and the remaining Aveh/Nisan route are still under development.
 
 The shared-engine legacy property-bag executors and their displaced drivers have
 been removed. Native combat uses the canonical roster and the WOL command engine.
@@ -498,8 +514,9 @@ results and return to the retained field. The player defends while both enemies
 exercise their targets, then wins using actual attack inputs. No damage, victory
 or playback completion is injected by the scene check.
 
-The remaining work includes ordinary Item audiovisual playback, Chi/Ether,
-the complete combat HUD and main menu, and the campaign beyond Blackmoon Forest.
+The remaining work includes the other Item audiovisual families, player Chi/Ether,
+the complete combat HUD and main menu, and the campaign beyond Dazil and the
+early desert encounters.
 The continuous mountain check reaches the burning-village entrance;
 `--burning-story` continues through its original battles, aftermath and exile.
 The earned forest campaign then supplies the entrance/camp and morning/exit

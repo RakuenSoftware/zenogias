@@ -26,6 +26,7 @@ internal static class DamageContracts
                 if(!row.GetProperty("filled").GetBoolean())continue;
                 if(slot>=3)participant.SetEnemy(new CharacterState(slot));var actor=participant.Character;
                 actor.Mounted=row.GetProperty("mounted").GetBoolean();actor.Hp=row.GetProperty("hp").GetInt64();actor.MaxHp=row.GetProperty("max_hp").GetInt64();actor.Ep=row.GetProperty("ep").GetInt64();actor.MaxEp=row.GetProperty("max_ep").GetInt64();
+                actor.Status7e=row.TryGetProperty("status7e",out var immunity)?immunity.GetInt32():0;
                 actor.Status7c=row.GetProperty("status7c").GetInt32();actor.Status88=row.GetProperty("status88").GetInt32();actor.Status8a=row.GetProperty("status8a").GetInt32();actor.SpecialAccuracy=row.GetProperty("special_accuracy").GetInt32();
                 actor.Gear.Hp=row.GetProperty("gear_hp").GetInt64();actor.Gear.MaxHp=row.GetProperty("gear_max_hp").GetInt64();actor.Gear.Status7c=row.GetProperty("gear_status7c").GetInt32();actor.Gear.Fuel=row.GetProperty("fuel").GetInt64();actor.Gear.MaxFuel=row.GetProperty("max_fuel").GetInt64();
                 participant.Row=row.GetProperty("row").GetInt32();participant.Member=row.GetProperty("member").GetInt32();
@@ -50,6 +51,15 @@ internal static class DamageContracts
                 var parameters=flow.GetProperty("parameters");
                 var command=new CombatCommand(CombatOperation.Drain,battle[parameters.GetProperty("actor").GetInt32()],battle[parameters.GetProperty("target").GetInt32()],Power:parameters.GetProperty("power").GetInt32(),StatSelector:parameters.GetProperty("stat_selector").GetInt32(),AccuracyMode:parameters.GetProperty("accuracy_mode").GetInt32(),Accuracy:parameters.GetProperty("accuracy").GetInt32());
                 long before=GC.GetAllocatedBytesForCurrentThread();var result=executor.ExecuteImmediate(world,command);bytes+=GC.GetAllocatedBytesForCurrentThread()-before;
+                if(!result.Succeeded)throw new Exception(result.Error);apply=true;
+            }
+            if(test.TryGetProperty("native_attack",out var nativeAttack))
+            {
+                using var records=JsonDocument.Parse("["+nativeAttack.GetRawText()+"]");
+                var profile=AttackProfile.Import(records.RootElement,battle[4],new[]{battle[0]});
+                var sequence=profile.Records[0][0];
+                long before=GC.GetAllocatedBytesForCurrentThread();
+                var result=executor.ExecuteImmediate(world,sequence[0].Command);bytes+=GC.GetAllocatedBytesForCurrentThread()-before;
                 if(!result.Succeeded)throw new Exception(result.Error);apply=true;
             }
             if(apply)

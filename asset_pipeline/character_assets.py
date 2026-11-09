@@ -192,7 +192,7 @@ class CharacterAssetImporter:
                 cursor = start + 2 + struct.unpack_from('<H', self.data, start + 2)[0]
                 sequence, frame, table_index, stack = [], 0, 63, []
                 mirror,flip_y = False,False
-                drawing_scale=None
+                drawing_scale=None;data_window=None
                 y,vy = 0,0
                 calls = []
                 gravity = (struct.unpack_from('<H',self.data,start)[0]>>2)&63
@@ -336,6 +336,12 @@ class CharacterAssetImporter:
                         vy=struct.unpack_from('<b',self.data,cursor)[0]*8192*steps;cursor+=1
                         if animation_id==3 and direction==0 and vy<0 and gravity>0:
                             locomotion['jump']=dict(animation='animation.3',hz=motion_hz,takeoff_ticks=len(motion)/steps,velocity_per_tick=-vy/(65536*64),gravity_per_tick=gravity/(65536*64))
+                        continue
+                    if op==0xcc:
+                        # Select the original external local-data window. Frame
+                        # aliases belong to the animation bank, independently.
+                        data_window=instruction_start+struct.unpack_from('<h',self.data,cursor)[0];cursor+=2
+                        if not 0<=data_window<len(self.data):raise ValueError('Sprite external local-data window exceeds its bank.')
                         continue
                     if op==0xbe:
                         packed=struct.unpack_from('<H',self.data,cursor)[0];cursor+=2

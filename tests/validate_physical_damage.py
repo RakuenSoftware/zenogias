@@ -20,7 +20,7 @@ from tests.validate_battle_rules import world,apply_reference
 def battle_world():
     state=world()
     for actor in state['battle_slots'].values():
-        actor.update(ether=10,attack=21,defence=11,armour=3,hit=85,evade=10,command_loadout=0,entity_flags=0,status32=0,status34=0,status38=0,status80=0,status84=0,status86=0,status8c=0,status8e=0)
+        actor.update(ether=10,ether_defence=7,attack=21,defence=11,armour=3,hit=85,evade=10,command_loadout=0,entity_flags=0,status32=0,status34=0,status38=0,status80=0,status84=0,status86=0,status8c=0,status8e=0)
         actor.update({f'power_trait{i}':0 for i in range(4)})
     return state
 
@@ -34,7 +34,7 @@ def retail_physical(overlay,record,state,attacker,target,*,post=False,handler=0x
     def read(address,size):return cpu.mem_read(address&0x1fffffff,size)
     write(0x8006faf0,overlay);number(0x800c3dfc,0x80100000);write(0x80100000,record)
     fields=[(int(key[6:],16),key,'H') for key in ('status32','status34','status38','status7c','status80','status84','status86','status88','status8a','status8c','status8e')]
-    fields += [(offset,key,fmt) for offset,key,fmt in ((0x5b,'ether','B'),(0x60,'special_accuracy','B'),(0x4c,'hp','H'),(0x4e,'max_hp','H'),(0x56,'command_loadout','B'),(0x58,'attack','B'),(0x59,'defence','B'),(0x2d,'armour','B'),(0x5e,'hit','B'),(0x5f,'evade','B'),(0x15a,'entity_flags','B'),(0x36,'status36','H'),(0x3a,'kill_tracker','H'),(0x7a,'commands_enabled','H'))]
+    fields += [(offset,key,fmt) for offset,key,fmt in ((0x5b,'ether','B'),(0x5c,'ether_defence','B'),(0x60,'special_accuracy','B'),(0x4c,'hp','H'),(0x4e,'max_hp','H'),(0x56,'command_loadout','B'),(0x58,'attack','B'),(0x59,'defence','B'),(0x2d,'armour','B'),(0x5e,'hit','B'),(0x5f,'evade','B'),(0x15a,'entity_flags','B'),(0x36,'status36','H'),(0x3a,'kill_tracker','H'),(0x7a,'commands_enabled','H'))]
     fields += [(4+i*8,f'power_trait{i}','B') for i in range(4)]
     for i in range(11):
         for offset,key,fmt in fields:
@@ -110,6 +110,18 @@ def main():
             gear_records=unpack(banks[16]);kernel=disc.file(disc.dirs[16]+1)
             burning=BattleAssetImporter(disc,2,2).battle_state([0],mounted_party=(0,))['battle_slots']
             installed=BattleRulesCompiler.from_disc(disc,15,5,party=[0]);paired=BattleRulesCompiler.from_disc(disc,15,5,party=[0,2])
+        record=records[13*40:14*40]
+        for mounted in (False,True):
+            for seed in (0,1,17,63):
+                for variant,changes in (
+                    ('plain',{}),('ether_boost',{'a.status88':0xa000}),('ether_lowered',{'a.status80':0x400}),
+                    ('ether_guard',{'t.status88':0x4000}),('weak',{'t.status38':1}),('very_weak',{'t.status38':0x41}),
+                    ('resistance',{'t.status8c':0x100}),('double_resistance',{'t.status8c':0x106}),('absorb',{'t.status8c':0x10e}),
+                    ('immune',{'t.status34':0x4000}),('guarded',{'t.status84':0x100}),('post_wake',{'t.status80':0x3000}),('reflect',{'t.status32':0xa0})):
+                    state=battle_world();state['random_seed']=seed;state['battle_slots']['0']['mounted']=mounted
+                    for path,value in changes.items():
+                        side,field=path.split('.');state['battle_slots']['3' if side=='a' else '0'][field]=value
+                    add(f'desert_ether_{mounted}_{seed}_{variant}',record,state,retail_physical(overlay,record,state,3,0,post=True),index=13,post=True)
         for kind,index,handler in (('healing',69,0x80095690),('maximum_hp_damage',30,0x80096018)):
             record=records[index*40:(index+1)*40]
             decoded=BattleRulesCompiler.attack_record(record)

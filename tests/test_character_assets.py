@@ -111,10 +111,11 @@ class CharacterAssetsTests(unittest.TestCase):
             self.assertEqual(document['physics']['animation.0']['hz'],hz)
 
     def test_packed_frame_alias_uses_the_drawing_owners_standard_frame_table(self):
-        importer=self.importer(bytes.fromhex('be 01 80 8e'));importer.frame_aliases=(7,2)
-        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
-            document=importer.export(folder,[0])
-        self.assertEqual(document['animations']['idle.0'][0]['frame'],7)
+        for code in ('be 01 80 8e','cc 00 00 be 01 80 8e'):
+            importer=self.importer(bytes.fromhex(code));importer.frame_aliases=(7,2)
+            with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+                document=importer.export(folder,[0])
+            self.assertEqual(document['animations']['idle.0'][0]['frame'],7)
 
     def test_external_packed_frame_lookup_cannot_be_silently_ignored(self):
         importer=self.importer(bytes.fromhex('be 01 80 8e'))

@@ -30,7 +30,7 @@ public sealed partial class BattleEncounter
             }
             if (cancel) { items.Stage=BattleItemStage.Idle;controls.Ready=true;items.Revision++;return true; }
             if (!confirm) return false;
-            items.Item=items.Order[index];if (items.Item is <1 or >47) return false;
+            items.Item=items.Order[index];if (items.Item is <1 or >47 || !items.Presentable[items.Item]) return false;
             var definition=_items[items.Item];items.Descriptor=definition.Descriptor;
             var result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.SelectAbilityTargets,State[actor],Item:definition));if (!result.Succeeded) throw new InvalidOperationException(result.Error);
             items.Target=State.AbilityTargets.Default;

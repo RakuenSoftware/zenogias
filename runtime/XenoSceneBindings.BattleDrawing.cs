@@ -36,6 +36,21 @@ public sealed partial class XenoSceneBindings
             }
         }
         var scene=_scene;var movement=Field.Effects;
+        if(program.GetProperty("world").TryGetProperty("battle_effects",out var effects))
+        {
+            int invocation=0;
+            foreach(var definition in effects.EnumerateObject())
+            {
+                if(!definition.Value.TryGetProperty("requested",out _) && !definition.Value.TryGetProperty("completed",out _) && !definition.Value.TryGetProperty("running",out _))continue;
+                var effect=movement.Invocations[invocation++];if(!definition.Value.TryGetProperty("target_slot",out _))continue;
+                string prefix="battle_effects/"+definition.Name+"/";
+                ReadOnlyText(prefix+"target_actor",world=>world.Battle![effect.TargetSlot].ActorId);
+                ReadOnlyInteger(prefix+"target_camera",_=>1<<effect.TargetSlot);
+                ReadOnlyInteger(prefix+"target_extent",world=>scene.GetPresentedActorDrawing(world.Battle![effect.TargetSlot].ActorId) is { } drawing?world.Battle[effect.TargetSlot].ScaleFrameBound(drawing.SourceExtent??0):0);
+                ReadOnlyInteger(prefix+"target_height",world=>scene.GetPresentedActorDrawing(world.Battle![effect.TargetSlot].ActorId) is { } drawing?world.Battle[effect.TargetSlot].ScaleFrameBound(drawing.SourceHeight??0):0);
+                ReadDependency(prefix+"target_extent","_event_clock");ReadDependency(prefix+"target_height","_event_clock");
+            }
+        }
         for (int index=0;index<3;index++)
         {
             int axis=index;Number("battle/movement_goal/"+"xyz"[axis],_=>movement.Destination[axis],(_,value)=>{ var point=movement.Destination;point[axis]=(float)value;movement.Destination=point; });
@@ -50,10 +65,16 @@ public sealed partial class XenoSceneBindings
             {var actor=world.Battle![slot];if(actor.Filled && !actor.Hidden && actor.Hp>0)mask|=1<<slot;}
             return mask;
         });
-        ReadOnlyInteger("battle/attack_camera_actors",static world=>1<<world.Battle!.Queue.Playback.Current.Target);
+        ReadOnlyInteger("battle/attack_origin_slot",static world=>world.Battle!.Queue.Actor!.Slot);
+        ReadOnlyInteger("battle/attack_initial_target",static world=>world.Battle!.Queue.Playback.Current.Target);
+        ReadOnlyInteger("battle/attack_next_target",static world=>world.Battle!.NextDrawingRecipient);
+        Integer("battle/attack_drawing_target",static world=>world.Battle!.CurrentDrawingRecipient,static (world,value)=>
+        {if(value is <0 or >=Combat.BattleState.SlotCount)throw new ArgumentOutOfRangeException(nameof(value));world.Battle!.DrawingRecipient=(int)value;});
+        ReadOnlyInteger("battle/attack_camera_actors",static world=>1<<world.Battle!.CurrentDrawingRecipient);
+        ReadOnlyInteger("battle/attack_pair_camera_actors",static world=>(1<<world.Battle!.Queue.Actor!.Slot)|(1<<world.Battle.CurrentDrawingRecipient));
         ReadOnlyInteger("battle/attack_origin_camera_actors",static world=>1<<world.Battle!.Queue.Actor!.Slot);
         ReadOnlyText("battle/attack_origin_actor",static world=>world.Battle!.Queue.Actor!.ActorId);
-        ReadOnlyText("battle/attack_target_actor",static world=>world.Battle![world.Battle.Queue.Playback.Current.Target].ActorId);
+        ReadOnlyText("battle/attack_target_actor",static world=>world.Battle![world.Battle.CurrentDrawingRecipient].ActorId);
         foreach (var entry in program.GetProperty("world").GetProperty("battle_drawing").EnumerateArray())
         {
             int slot=entry.GetInt32();if ((uint)slot>=11) throw new ArgumentException("Invalid battle drawing slot.");
@@ -74,7 +95,7 @@ public sealed partial class XenoSceneBindings
         }
         ReadOnlyInteger("battle/attack_target_extent",world=>
         {
-            var target=world.Battle![world.Battle.Queue.Playback.Current.Target];
+            var target=world.Battle![world.Battle.CurrentDrawingRecipient];
             return scene.GetPresentedActorDrawing(target.ActorId) is { } drawing?target.ScaleFrameBound(drawing.SourceExtent??0):0;
         });
         ReadDependency("battle/attack_target_extent","_event_clock");
@@ -84,6 +105,18 @@ public sealed partial class XenoSceneBindings
             return scene.GetPresentedActorDrawing(origin.ActorId) is { } drawing?origin.ScaleFrameBound(drawing.SourceExtent??0):0;
         });
         ReadDependency("battle/attack_origin_extent","_event_clock");
+        ReadOnlyInteger("battle/attack_target_height",world=>
+        {
+            var target=world.Battle![world.Battle.CurrentDrawingRecipient];
+            return scene.GetPresentedActorDrawing(target.ActorId) is { } drawing?target.ScaleFrameBound(drawing.SourceHeight??0):0;
+        });
+        ReadDependency("battle/attack_target_height","_event_clock");
+        ReadOnlyInteger("battle/attack_origin_height",world=>
+        {
+            var origin=world.Battle!.Queue.Actor!;
+            return scene.GetPresentedActorDrawing(origin.ActorId) is { } drawing?origin.ScaleFrameBound(drawing.SourceHeight??0):0;
+        });
+        ReadDependency("battle/attack_origin_height","_event_clock");
     }
     private Func<XenoWorld,XenoPresentation> BindBattleReaction(JsonElement command)
     {

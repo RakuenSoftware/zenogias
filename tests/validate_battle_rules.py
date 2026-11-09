@@ -56,7 +56,7 @@ def apply_reference(state):
     return result
 
 
-def retail_drain(overlay,attack,state,attacker,target):
+def retail_result(overlay,attack,state,attacker,target,status=None):
     from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
     from unicorn.mips_const import UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_PC
     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN)
@@ -68,7 +68,7 @@ def retail_drain(overlay,attack,state,attacker,target):
     word(0x800c3dfc,0x80100000);write(0x80100000,attack)
     for key,address in ((attacker,0x80100200),(target,0x80100400)):
         actor=state['battle_slots'][str(key)]
-        for offset,field in ((0x4c,'hp'),(0x4e,'max_hp'),(0x52,'max_ep'),(0x88,'status88'),(0x8a,'status8a')):write(address+offset,struct.pack('<H',actor[field]&65535))
+        for offset,field in ((0x4c,'hp'),(0x4e,'max_hp'),(0x52,'max_ep'),(0x7c,'status7c'),(0x7e,'status7e'),(0x88,'status88'),(0x8a,'status8a')):write(address+offset,struct.pack('<H',actor.get(field,0)&65535))
         write(address+0x60,bytes([actor['special_accuracy']]))
     word(0x800c3e00,0x80100200);word(0x800c3e34,0x80100400);word(0x800c34b0,0x80110000)
     write(0x800c3e04,bytes([attacker]));write(0x800c3e50,bytes([target]))
@@ -81,8 +81,10 @@ def retail_drain(overlay,attack,state,attacker,target):
         machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
     cpu.hook_add(UC_HOOK_CODE,random,begin=0x8003fa38,end=0x8003fa38)
     cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.reg_write(UC_MIPS_REG_SP,0x801fe000)
-    cpu.emu_start(0x80095d4c,0x801ff000,count=10000)
-    assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000 and draws==1
+    write(0x80110000+target*0x170+0x15a,bytes([128 if state['battle_slots'][str(target)]['mounted'] else 0]))
+    cpu.emu_start(0x80095a78 if status is not None else 0x80095d4c,0x801ff000,count=10000)
+    assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000 and draws==(0 if status is not None and state['battle_slots'][str(target)]['mounted'] else 1)
+    if status is not None:status.append(struct.unpack('<H',read(0x80100400+0x7c,2))[0])
     types=struct.unpack('<11b',read(0x80115fa0,11));amounts=struct.unpack('<11I',read(0x80115f6c,44))
     return seed,{str(i):dict(type=types[i],amount=amounts[i]) for i in range(11)}
 
@@ -162,7 +164,7 @@ def main():
         calculated['battle']['damage']['0']=dict(type=1 if mode in (2,3) else 0,amount=amount)
         add(f'synthetic_drain_{mode}',state,[BattleRulesCompiler.drain(bytes(record),4,0,9)]+package['catalog'],apply_reference(calculated))
     if '--owned-disc' in sys.argv:
-        with XenogearsDisc(Path(__file__).resolve().parents[1]/'disc1.bin') as disc:
+        with XenogearsDisc(next((Path(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--disc=')),Path(__file__).resolve().parents[1]/'disc1.bin')) as disc:
             overlay=unpack(disc.file(disc.dirs[1]+14))
             assert hashlib.sha256(overlay).hexdigest()=='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291'
             records=unpack(RigAssetImporter.parts(disc.file(disc.dirs[12]+1))[3])
@@ -180,19 +182,29 @@ def main():
             for seed in (0,1,2,3,17,63):
                 for chance in (0,100):
                     state=world();state['random_seed']=seed;state['battle_slots']['4']['special_accuracy']=chance
-                    seed_after,damage=retail_drain(overlay,bytes(record),state,4,0)
+                    seed_after,damage=retail_result(overlay,bytes(record),state,4,0)
                     calculated=copy.deepcopy(state);calculated['random_seed']=seed_after;calculated['battle']['damage']=damage
                     state['battle'].update(attack_request=1,attack_completed=0,attack_actor=4,attack_target=0,attack_id=9)
                     expected=apply_reference(calculated)
                     add(f'retail_drain_{mode}_{seed}_{chance}',state,[BattleRulesCompiler.drain(bytes(record),4,0,9)]+package['catalog'],expected)
         # The EP drain's immunity path must still consume its accuracy roll.
         record=records[10*40:11*40];state=world();state['battle_slots']['0']['status88']=0x200
-        seed_after,damage=retail_drain(overlay,record,state,4,0)
+        seed_after,damage=retail_result(overlay,record,state,4,0)
         calculated=copy.deepcopy(state);calculated['random_seed']=seed_after;calculated['battle']['damage']=damage
         state['battle'].update(attack_request=1,attack_completed=0,attack_actor=4,attack_target=0,attack_id=10)
         add('retail_ep_immunity',state,[BattleRulesCompiler.drain(record,4,0,10)]+package['catalog'],apply_reference(calculated))
+        for mounted in (False,True):
+            for immune in (False,True):
+                for chance in (0,100):
+                    for rng in (0,1,17):
+                        record=bytearray(records[34*40:35*40]);record[0x1c]=chance
+                        state=world();state['random_seed']=rng;state['battle_slots']['0'].update(mounted=mounted,status7e=0x400 if immune else 0,status7c=2)
+                        status=[];seed_after,damage=retail_result(overlay,bytes(record),state,4,0,status)
+                        calculated=copy.deepcopy(state);calculated['random_seed']=seed_after;calculated['battle']['damage']=damage;calculated['battle_slots']['0']['status7c']=status[0]
+                        add(f'retail_status_{mounted}_{immune}_{chance}_{rng}',state,expected=apply_reference(calculated))
+                        cases[-1]['native_attack']=BattleRulesCompiler.attack_record(bytes(record))
         state=world();state.update(copy.deepcopy(installed['initial_world']));state['battle'].update(attack_request=1,attack_actor=4,attack_target=0,attack_id=9)
-        record=records[9*40:10*40];seed_after,damage=retail_drain(overlay,record,state,4,0)
+        record=records[9*40:10*40];seed_after,damage=retail_result(overlay,record,state,4,0)
         calculated=copy.deepcopy(state);calculated['random_seed']=seed_after;calculated['battle']['damage']=damage
         add('installed_mountain_drain',state,installed['catalog'],apply_reference(calculated))
         assert installed['source']['pending_damage_kinds']==[] and not installed['source']['pending_post_attack_rules'] and installed['source']['pending_reaction_and_end_turn_host']

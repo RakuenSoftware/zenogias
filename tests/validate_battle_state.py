@@ -27,8 +27,8 @@ def main():
     with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else root/'disc1.bin') as disc:
         loader=disc.file(disc.dirs[12]+2)
         assert hashlib.sha256(loader).hexdigest()=='4300fdd99d19805a7a68ded0b21db49e1261688e90bf58e10dead9b978b52885'
-        for encounter in range(6):
-            importer=BattleAssetImporter(disc,15,encounter);state=importer.battle_state([0,2])
+        for field,encounter in [(15,index) for index in range(6)]+[(53,index) for index in range(4)]:
+            importer=BattleAssetImporter(disc,field,encounter);state=importer.battle_state([0,2])
             source=disc.file(disc.dirs[13]+importer.configuration[0]*2)
             cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
             cpu.mem_write(0x1e4000,loader);cpu.mem_write(0x100000,source);cpu.mem_write(0xc3dd0,struct.pack('<I',0x80100000))
@@ -58,22 +58,24 @@ def main():
         overlay=unpack(disc.file(disc.dirs[1]+14));route_cases=0
         assert hashlib.sha256(overlay).hexdigest()=='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291'
         # Retail initJumpData800877e0 reads row-pair routes and emits native
-        # waypoint records. Verify all mountain rows, not just direct routes.
-        for origin in range(4):
-            for target in range(4):
-                cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
-                cpu.mem_write(0x6faf0,overlay);cpu.mem_write(0x100000,importer.config);cpu.mem_write(0xd3364,struct.pack('<I',0x80100000))
-                cpu.mem_write(0xc3eb0+3*0x1c+4,bytes([origin]));cpu.mem_write(0xc3eb4,bytes([target]));cpu.mem_write(0xc3eb0+3*0x1c+0xe,struct.pack('<2h',-37,61))
-                cpu.reg_write(UC_MIPS_REG_A0,3);cpu.reg_write(UC_MIPS_REG_A1,0);cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
-                cpu.emu_start(0x800877e0,0x801ff000,count=2000)
-                assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
-                route=state['battle_layout']['routes'][str(origin)][str(target)]
-                expected=[(-37,61,0)]+[(round(item['position']['x']*64),round(item['position']['z']*64),128 if item['animation']==3 else 0) for item in route]
-                expected += [(-1,-1,0)]*(9-len(expected))
-                for index,(x,z,flag) in enumerate(expected):
-                    actual=struct.unpack('<2hB',cpu.mem_read(0xc48ec+index*6,5))
-                    assert actual==(x,z,flag),(origin,target,index,actual,(x,z,flag))
-                route_cases+=1
+        # waypoint records. Verify mountain and desert rows, including the central jump waypoint.
+        for field,encounter in ((15,5),(53,0)):
+            importer=BattleAssetImporter(disc,field,encounter);state=importer.battle_state([0,2])
+            for origin in range(4):
+                for target in range(4):
+                    cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
+                    cpu.mem_write(0x6faf0,overlay);cpu.mem_write(0x100000,importer.config);cpu.mem_write(0xd3364,struct.pack('<I',0x80100000))
+                    cpu.mem_write(0xc3eb0+3*0x1c+4,bytes([origin]));cpu.mem_write(0xc3eb4,bytes([target]));cpu.mem_write(0xc3eb0+3*0x1c+0xe,struct.pack('<2h',-37,61))
+                    cpu.reg_write(UC_MIPS_REG_A0,3);cpu.reg_write(UC_MIPS_REG_A1,0);cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
+                    cpu.emu_start(0x800877e0,0x801ff000,count=2000)
+                    assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+                    route=state['battle_layout']['routes'][str(origin)][str(target)]
+                    expected=[(-37,61,0)]+[(round(item['position']['x']*64),round(item['position']['z']*64),128 if item['animation']==3 else 0) for item in route]
+                    expected += [(-1,-1,0)]*(9-len(expected))
+                    for index,(x,z,flag) in enumerate(expected):
+                        actual=struct.unpack('<2hB',cpu.mem_read(0xc48ec+index*6,5))
+                        assert actual==(x,z,flag),(origin,target,index,actual,(x,z,flag))
+                    route_cases+=1
         party=state['battle_slots']
         assert (party['0']['hp'],party['0']['max_hp'],party['0']['attack'],party['0']['agility'])==(50,50,15,11)
         assert (party['1']['hp'],party['1']['max_hp'],party['1']['attack'],party['1']['agility'])==(200,200,18,13)

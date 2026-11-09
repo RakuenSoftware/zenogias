@@ -14,10 +14,11 @@ public partial class ValidateAveh : Node
         var loop=GetNode<TitleLoop>("/root/TitleLoop");loop.SetPhysicsProcess(false);loop.Paused=true;
         try
         {
-            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");string? worldPath=null,capture=null;bool story=false,resumeTown=false,desert=false;
+            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");string? worldPath=null,capture=null;bool story=false,resumeTown=false,desert=false,stockUp=false;
             foreach(string argument in OS.GetCmdlineUserArgs())
             {
-                if(argument=="--desert"){desert=true;story=true;}
+                if(argument=="--stock-up")stockUp=true;
+                else if(argument=="--desert"){desert=true;story=true;}
                 else if(argument=="--story")story=true;
                 else if(argument=="--resume-town")resumeTown=true;
                 else if(argument.StartsWith("--world="))worldPath=argument[8..];
@@ -51,7 +52,16 @@ public partial class ValidateAveh : Node
                     }
                     await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);
                     using(var picture=GetViewport().GetTexture().GetImage()){picture.Convert(Image.Format.Rgba8);if(GetViewport().UseHdr2D)picture.LinearToSrgb();picture.SavePng($".cache/dazil-merchant-{merchant}.png");}
-                    loop.Shop.Press(5);loop.Shop.Press(5);
+                    if(stockUp && merchant==2)
+                    {
+                        if(shop.Catalog.Stock[0].Item!=1)throw new InvalidOperationException("The original first merchant row is not Aquasol.");
+                        int owned=world.Inventory.Quantity(1);uint gold=world.Gold;
+                        for(int item=0;item<8;item++)loop.Shop.Press(0);
+                        uint total=shop.PurchaseTotal;loop.Shop.Press(4);loop.Shop.Press(2);loop.Shop.Press(4);
+                        if(shop.Page!=ShopPage.Main || world.Inventory.Quantity(1)!=owned+8 || world.Gold!=gold-total)throw new InvalidOperationException("The original merchant did not complete the actual supply purchase.");
+                        GD.Print($"XENO_DAZIL_SUPPLIES_PASS aquasol=8 paid={total} canonical_inventory=1");
+                    }
+                    for(int cancel=0;cancel<2 && loop.Shop.IsOpen;cancel++)loop.Shop.Press(5);
                     if(loop.Shop.IsOpen)throw new InvalidOperationException("The original merchant return did not finish.");
                     GD.Print($"XENO_DAZIL_MERCHANT_PASS merchant={merchant} native_stock={shop.Catalog.Stock.Length} original_buy_menu=1 canonical_inventory=1");
                     phase++;phaseTicks=0;navigationActor="";path.Clear();

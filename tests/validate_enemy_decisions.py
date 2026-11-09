@@ -140,6 +140,20 @@ def main():
                 cpu.emu_start(0x8007d1dc,0x801ff000,count=10000)
                 eligible=[slot for slot in candidates if slot not in hidden and slot not in dead]
                 assert struct.unpack('<H',cpu.mem_read(0xd34e0,2))[0]==(1<<eligible[-1] if eligible else 0)
+            for destination,source_word in ((0,1),(1,1)):
+                for situation in ('normal','dead','hidden','stunned','protected','no_anchor'):
+                    state=world();slots=state['battle_slots'];slots['1'].update(filled=True,row=0);slots['2'].update(filled=True,row=1)
+                    slots['1']['status7c']=0x4000 if situation=='dead' else 2 if situation=='stunned' else 0
+                    slots['1']['hidden']=situation=='hidden';slots['1']['status84']=32 if situation=='protected' else 0
+                    mask=0 if situation=='no_anchor' else 1;state['battle_ai']['enemies']['3']['words'][str(source_word)]=mask
+                    cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay)
+                    cpu.mem_write(0x100000,struct.pack('<I',0x80100100));code=bytes((0x67,destination,source_word,0));cpu.mem_write(0x100100,code);cpu.mem_write(0xd3420+source_word*2,struct.pack('<H',mask))
+                    for slot in range(12):
+                        row=slots[str(slot)];cpu.mem_write(0xc3eb4+slot*0x1c,bytes([row['row']]));cpu.mem_write(0xc3eb7+slot*0x1c,bytes([128 if row['hidden'] else 0]));cpu.mem_write(0xd2dcc+slot,bytes([int(row['filled'])]));cpu.mem_write(0xccd64+slot*0x170,struct.pack('<H',row['status7c']))
+                    cpu.reg_write(UC_MIPS_REG_A0,0x80100000);cpu.reg_write(UC_MIPS_REG_A1,0);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.reg_write(UC_MIPS_REG_SP,0x801fe000)
+                    cpu.emu_start(0x8007e438,0x801ff000,count=1000)
+                    expected=struct.unpack('<H',cpu.mem_read(0xd3420+destination*2,2))[0]
+                    code+=bytes.fromhex('fdffffff');case(f'party_row_{destination}_{situation}',BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','enemies','3','words',str(destination)],expected)])
             for enemy in range(3,11):
                 for hidden in (False,True):
                     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay)

@@ -36,8 +36,13 @@ def main():
         else:
             assets=FieldAssetImporter.install_intro(disc,converted)
             (converted/'assets.json').write_text(json.dumps(assets))
-        required={f'field.{field}' for field in (1,5,6,7,8,9,10,11,12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,1024)}
+        dazil_fields=(29,30,31,32,33,34,35,36,37,38,39,40,45,53)
+        required={f'field.{field}' for field in (1,5,6,7,8,9,10,11,12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,1024)+dazil_fields}
         required.update(f'field.{field}.events' for field in (1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,23,24,25,26,27,28,1024))
+        required.update(f'field.{field}.events' for field in dazil_fields)
+        desert=BattleAssetImporter(disc,53,0);desert_encounters=tuple(index for index,weight in enumerate(desert.encounter_weights) if weight)
+        assert desert_encounters==(0,1,2,3)
+        required.update(f'battle.53.{encounter}{suffix}' for encounter in desert_encounters for suffix in ('','.cinematic','.combat'))
         required.update(f'battle.15.{encounter}{suffix}' for encounter in active for suffix in ('','.cinematic','.combat'))
         required.update(('rig.8','rig.8.definition','field.1024.1','field.1024.events.1'))
         forest_encounters=[]
@@ -46,13 +51,14 @@ def main():
             forest_encounters.extend((field,index) for index in sorted(set(scripted)|{index for index,weight in enumerate(table.encounter_weights) if weight}))
         required.update(f'battle.{field}.{encounter}{suffix}' for field,encounter in forest_encounters for suffix in ('','.cinematic','.combat'))
         assert required<=assets.keys(),sorted(required-assets.keys())
-        for encounter in active:
-            battle=json.loads((converted/assets[f'battle.15.{encounter}.cinematic']['file']).read_text())
+        for field,encounter in [(15,index) for index in active]+[(53,index) for index in desert_encounters]:
+            battle=json.loads((converted/assets[f'battle.{field}.{encounter}.cinematic']['file']).read_text())
+            assert battle['battle_items']==[1,2,3] and all(any(clip['kind']=='item' and clip['actor']==slot for clip in battle['battle_clips']) for slot in range(3)),('Missing original healing item drawings',field,encounter)
             assert battle['source'].get('native_combat') and battle['catalog'] and battle['battle_clips'],('Missing native combat presentation',encounter)
             assert not any(battle.get(key) for key in ('actions','template_assets','catalog_assets')),('Displaced combat executor data installed',encounter)
             assert 'battle_slots' not in battle['world'] and 'roster' not in battle['world'],('Drawing programs contain copied character state',encounter)
-            combat=json.loads((converted/assets[f'battle.15.{encounter}.combat']['file']).read_text())
-            assert combat['schema']==1 and combat['field']==15 and combat['formation']==encounter and combat['enemies'] and combat['decisions'],('Missing original native encounter',encounter)
+            combat=json.loads((converted/assets[f'battle.{field}.{encounter}.combat']['file']).read_text())
+            assert combat['schema']==1 and combat['field']==field and combat['formation']==encounter and combat['enemies'] and combat['decisions'],('Missing original native encounter',encounter)
             assert {profile['character'] for profile in combat['party_attacks']}=={0,2},('Missing Fei/Citan numeric attack definitions',encounter)
             assert all(0<=clip['starter']<len(battle['catalog']) for clip in battle['battle_clips']),('Unbound original drawing program',encounter)
             assert len(battle['battle_dependencies'])==len(battle['catalog']) and all(0<=target<len(battle['catalog']) for dependencies in battle['battle_dependencies'] for target in dependencies),('Invalid drawing dependencies',encounter)
@@ -62,7 +68,7 @@ def main():
         for resource,animation in ((0,12),(8,7)):
             definition=json.loads((converted/assets[f'rig.{resource}.definition']['file']).read_text())
             assert str(animation) in definition['plans'],('Missing source flyover animation',resource,animation)
-        for field in (1,2,9,10,11,12,15,16,17,18,19,20,21,22,23,24,25,26,27,28):
+        for field in (1,2,9,10,11,12,15,16,17,18,19,20,21,22,23,24,25,26,27,28)+dazil_fields:
             program=json.loads((converted/assets[f'field.{field}.events']['file']).read_text())
             assert not program['errors'] and program['source']['initial_progress'] is None,(field,program.get('errors'))
             bundle=disc.field(field)
@@ -93,7 +99,7 @@ def main():
         records[key]=dict(record,file=str(relative))
     manifest=dict(schema=4,display_aspect=[4,3],source_discs=original['source_discs'],assets=records)
     pending=output/'manifest.json.tmp';pending.write_text(json.dumps(manifest,separators=(',',':'))+'\n');pending.replace(output/'manifest.json')
-    print(f'XENO_FRESH_ROUTE_INSTALL_PASS campaign_assets={len(assets)} fields=28 mountain_encounters={len(active)} forest_encounters={len(forest_encounters)} cached_campaign_assets=0 source_script_hashes=20',flush=True)
+    print(f'XENO_FRESH_ROUTE_INSTALL_PASS campaign_assets={len(assets)} fields=42 mountain_encounters={len(active)} forest_encounters={len(forest_encounters)} desert_encounters={len(desert_encounters)} cached_campaign_assets=0 source_script_hashes=34',flush=True)
     if args.route_checks:
         for scene,arguments,timeout in (
             ('validate_worldmap',['--installation='+str(output),'--mountain'],240),

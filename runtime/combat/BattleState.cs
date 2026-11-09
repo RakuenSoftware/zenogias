@@ -96,6 +96,17 @@ public sealed class BattleTiming
 public sealed class BattleState
 {
     public const int SlotCount = 11;
+    public int DrawingRecipient=-1;
+    public int CurrentDrawingRecipient=>DrawingRecipient<0?Queue.Playback.Current.Target:DrawingRecipient;
+    public int NextDrawingRecipient
+    {
+        get
+        {
+            int current=CurrentDrawingRecipient,mask=Queue.Playback.Current.TargetMask;
+            for(int slot=current+1;slot<SlotCount;slot++)if((mask&(1<<slot))!=0)return slot;
+            return -1;
+        }
+    }
     private readonly BattleParticipant[] _participants = new BattleParticipant[SlotCount];
     public DamagePacket[] Damage { get; } = new DamagePacket[SlotCount];
     public bool[] HpChanged { get; } = new bool[SlotCount];
@@ -166,7 +177,7 @@ public sealed class BattleState
     }
 }
 
-public enum CombatOperation : byte { Physical, Healing, MaximumHpDamage, Drain, PostAttack, ApplyDamage, StatusDuration, ExpireStatus, TickReadiness, SelectReady, ReloadReadiness, InitializeReadiness, BeginDecision, AppendAction, ChooseTarget, ChooseHiddenEnemy, ChooseMatchingLoadout, CountRow, NavigateTarget, PrioritizeTargets, BeginSequence, AdvanceSequence, FinishSequence, CalculatePlan, AdvanceTurn, AwardResults, PublishNotices, CommitRewardGold, RollDrops, DeliverResults, FinalizeResults, ApplyLevels, ApplyApLevels, ApplyUnlocks, AttemptEscape, ItemEffect, ConsumeItem, SelectAbilityTargets, BuildItemInventory, ItemTransaction }
+public enum CombatOperation : byte { Physical, Healing, MaximumHpDamage, Drain, Status, PostAttack, ApplyDamage, StatusDuration, ExpireStatus, TickReadiness, SelectReady, ReloadReadiness, InitializeReadiness, BeginDecision, AppendAction, ChooseTarget, ChooseHiddenEnemy, ChooseMatchingLoadout, SelectPartyRow, CountRow, NavigateTarget, PrioritizeTargets, BeginSequence, AdvanceSequence, FinishSequence, CalculatePlan, AdvanceTurn, AwardResults, PublishNotices, CommitRewardGold, RollDrops, DeliverResults, FinalizeResults, ApplyLevels, ApplyApLevels, ApplyUnlocks, AttemptEscape, ItemEffect, ConsumeItem, SelectAbilityTargets, BuildItemInventory, ItemTransaction }
 
 /// <summary>Concrete, load-bound request parameters; participant references never contain stat copies.</summary>
 public readonly record struct CombatCommand(
@@ -178,6 +189,8 @@ public readonly record struct CombatCommand(
     int AttackFlags = 0,
     int PowerComponents = 0,
     int PowerMode = 0,
+    int DefenceMode = 0,
+    int Element = 0,
     bool Party = false,
     bool Distinct = false,
     int StatSelector = 0,

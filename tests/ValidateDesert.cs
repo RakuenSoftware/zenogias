@@ -1,0 +1,120 @@
+using Godot;
+using System;
+using System.Text.Json;
+using Wol.Engine;
+
+namespace Xeno.Tests;
+
+/// <summary>Walk the desert from the earned Dazil departure and fight natural encounters.</summary>
+public partial class ValidateDesert : Node
+{
+    public override async void _Ready()
+    {
+        await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);GetTree().CurrentScene=null;
+        var loop=GetNode<TitleLoop>("/root/TitleLoop");loop.SetPhysicsProcess(false);loop.Paused=true;
+        try
+        {
+            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");string? worldPath=null,output=null,capture=null;int required=1;
+            foreach(string arg in OS.GetCmdlineUserArgs())
+            {
+                if(arg.StartsWith("--world="))worldPath=arg[8..];
+                else if(arg.StartsWith("--world-out="))output=arg[12..];
+                else if(arg.StartsWith("--capture="))capture=arg[10..];
+                else if(arg.StartsWith("--battles="))required=int.Parse(arg[10..]);
+                else if(arg.StartsWith("--assets="))
+                {
+                    string file=arg[9..],folder=System.IO.Path.GetDirectoryName(file)!;using var manifest=JsonDocument.Parse(System.IO.File.ReadAllText(file));
+                    foreach(var asset in manifest.RootElement.EnumerateObject())assets.ResolvedAssets[asset.Name]=System.IO.Path.Combine(folder,asset.Value.GetProperty("file").GetString()!);
+                }
+            }
+            if(worldPath==null || required<1)throw new ArgumentException("Supply the earned Dazil departure and a positive encounter count.");
+            using(var source=JsonDocument.Parse(System.IO.File.ReadAllText(worldPath)))loop.Campaign=XenoWorld.ReadSave(source.RootElement);
+            var world=loop.Campaign;var fei=world.Roster.Get(0);var citan=world.Roster.Get(2);
+            if(world.Variables.Read(0,false)!=39 || world.Roster.Active.Count!=1 || world.Roster.Active[0]!=fei || fei.Mounted)throw new InvalidOperationException("The desert requires the actual solo Fei departure.");
+            loop.ChangeField(53,0);int wins=0,goal=0,settled=0,inputs=0,healingInputs=0,consumed=0;long previousHp=fei.Hp,previousQuantity=world.Inventory.Quantity(1);bool fighting=false,captured=false,capturedItems=false,capturedEffect=false,completed=false;
+            Vector3[] goals=[new(0,0,0),new(15,0,10),new(-15,0,10),new(-15,0,-10),new(15,0,-10)];
+            var formations=new System.Collections.Generic.HashSet<int>();
+            for(int tick=0;tick<90000;tick++)
+            {
+                foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right"})Input.ActionRelease(action);
+                if(loop.Failure!="")throw new InvalidOperationException(loop.Failure);
+                if(loop.Paused || !IsInstanceValid(loop.FieldView) || !loop.PresentationPrepared || GetNode<SceneManager>("/root/SceneManager").IsTransitioning){await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);tick--;continue;}
+                var view=loop.FieldView!;var field=view.Field;field.SetPhysicsProcess(false);field.AdvanceDialogue();
+                if(!ReferenceEquals(loop.Campaign,world) || !ReferenceEquals(world.Roster.Get(0),fei) || !ReferenceEquals(world.Roster.Get(2),citan))throw new InvalidOperationException("Desert combat replaced canonical campaign records.");
+                if(loop.NativeBattle is { } battle)
+                {
+                    if(battle.Field!=53 || battle.Formation is <0 or >3)throw new InvalidOperationException("The desert selected another encounter family.");
+                    if(!fighting){fighting=true;formations.Add(battle.Formation);GD.Print($"DESERT_BATTLE formation={battle.Formation} hp={fei.Hp}");}
+                    if(view.Encounter is { } encounter)
+                    {
+                        if(encounter.State.Phase==Xeno.Combat.BattlePhase.Defeat)throw new InvalidOperationException("Fei was defeated in the natural desert encounter.");
+                        if(capture!=null && !captured && encounter.PlayerCanAct)
+                        {
+                            await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);using var picture=GetViewport().GetTexture().GetImage();picture.Convert(Image.Format.Rgba8);if(GetViewport().UseHdr2D)picture.LinearToSrgb();picture.SavePng(capture);captured=true;
+                        }
+                        long quantity=world.Inventory.Quantity(1);
+                        if(quantity<previousQuantity)
+                        {
+                            if(previousQuantity-quantity!=1 || fei.Hp<=previousHp)throw new InvalidOperationException("The Aquasol transaction failed to consume one item and heal the canonical Fei.");
+                            consumed++;GD.Print($"DESERT_HEAL consumed={consumed} hp_before={previousHp} hp_after={fei.Hp} remaining={quantity}");
+                        }
+                        previousQuantity=quantity;previousHp=fei.Hp;
+                        bool itemList=encounter.State.Items.Stage==Xeno.Combat.BattleItemStage.List;
+                        bool itemEffect=encounter.State.Items.Stage==Xeno.Combat.BattleItemStage.Committed && view.ScriptState!.Effects.Active>5;
+                        if(capture!=null && (itemList && !capturedItems || itemEffect && !capturedEffect))
+                        {
+                            string suffix=itemList?"items":"healing";
+                            await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);using var picture=GetViewport().GetTexture().GetImage();picture.Convert(Image.Format.Rgba8);if(GetViewport().UseHdr2D)picture.LinearToSrgb();picture.SavePng(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(capture)!,System.IO.Path.GetFileNameWithoutExtension(capture)+"-"+suffix+".png"));
+                            if(itemList)capturedItems=true;else capturedEffect=true;
+                        }
+                        int buttons=0;
+                        if((tick&1)==0 && encounter.PlayerCanAct)
+                        {
+                            var items=encounter.State.Items;
+                            if(items.Stage==Xeno.Combat.BattleItemStage.Targeting){buttons=0x20;healingInputs++;}
+                            else if(items.Stage==Xeno.Combat.BattleItemStage.List)
+                            {
+                                int target=Array.IndexOf(items.Order,1);if(target<0)throw new InvalidOperationException("The actual Aquasol stack was absent from the item menu.");
+                                int selected=items.Scroll*2+items.Cursor;buttons=selected==target?0x20:selected<target?0x2000:0x8000;healingInputs++;
+                            }
+                            else if(encounter.State.Controls.ItemsEnabled && fei.Hp<=fei.MaxHp/2 && world.Inventory.Quantity(1)>0 && encounter.State.Controls.Menu!=5)
+                            {buttons=encounter.State.Controls.Menu==4?0x20:0x1000;healingInputs++;}
+                            else buttons=encounter.State.Controls.Menu==5?(encounter.State.RemainingAp>=3?0x20:encounter.State.RemainingAp>=2?0x10:0x80):0x20;
+                            inputs++;
+                        }
+                        else if(tick%10==0 && encounter.State.Phase==Xeno.Combat.BattlePhase.Victory)buttons=0x20;
+                        view.SetSourceInput(buttons);
+                        if(tick%1200==0)GD.Print($"DESERT_COMBAT tick={tick} phase={encounter.State.Phase} hp={fei.Hp} menu={encounter.State.Controls.Menu} effects={view.ScriptState!.Effects.Active}");
+                    }
+                }
+                else
+                {
+                    if(loop.FieldId!=53)throw new InvalidOperationException("The encounter walk left the desert: "+loop.FieldId);
+                    if(fighting){fighting=false;wins++;settled=0;GD.Print($"DESERT_VICTORY wins={wins} hp={fei.Hp} inputs={inputs}");}
+                    settled=field.ControlEnabled && field.Dialogues.Count==0 && view.ScriptState!.InitializedCount==view.ScriptState.Entities.Length?settled+1:0;
+                    if(settled>60 && wins>=required){completed=true;break;}
+                    if(settled>60)
+                    {
+                        var player=field.Actors[field.PlayerId];var delta=goals[goal]-player.Position;delta.Y=0;
+                        if(delta.Length()<.5f){goal=goal==goals.Length-1?1:goal+1;delta=goals[goal]-player.Position;delta.Y=0;}
+                        Vector2 axis=default;float best=float.NegativeInfinity;
+                        for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)
+                        {
+                            if(x==0 && y==0)continue;var travel=field.Camera.Basis.X*x+field.Camera.Basis.Z*y;travel.Y=0;travel=travel.Normalized();
+                            var candidate=field.SurfacePosition(player.Position+travel*(field.MovementSpeed/(float)field.PresentationHz),field.PlayerTriangle,field.WalkLayer,new(Class:field.MovementClasses.Player,AllowUphill:field.WalkLayer!.Triangles[field.PlayerTriangle].JumpUpHill));
+                            if(!candidate.Ok)continue;float score=(candidate.Position-player.Position).Dot(delta.Normalized());if(score>best){best=score;axis=new(x,y);}
+                        }
+                        if(axis.X!=0)Input.ActionPress(axis.X>0?"ui_right":"ui_left");if(axis.Y!=0)Input.ActionPress(axis.Y>0?"ui_down":"ui_up");field._PhysicsProcess(0);
+                    }
+                    if(tick%1200==0)GD.Print($"DESERT_WALK tick={tick} position={field.Actors[field.PlayerId].Position} settled={settled} goal={goal}");
+                }
+                loop._PhysicsProcess(1d/loop.SceneTickHz);if((tick&7)==0)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
+            }
+            foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right"})Input.ActionRelease(action);
+            if(!completed || inputs==0 || world.Roster.Active.Count!=1 || world.Roster.Active[0]!=fei)throw new InvalidOperationException("The natural desert battle did not return control to the same solo Fei.");
+            if(output!=null){using var stream=System.IO.File.Create(output);using var writer=new Utf8JsonWriter(stream);world.WriteSave(writer);}
+            GD.Print($"XENO_DESERT_BATTLES_PASS victories={wins} formations={string.Join(',',formations)} player_inputs={inputs} healing_inputs={healingInputs} items_consumed={consumed} source_progress={world.Variables.Read(0,false)} canonical_party=1");GetTree().Quit();
+        }
+        catch(Exception error){GD.PushError(error.ToString());GetTree().Quit(1);}
+    }
+}

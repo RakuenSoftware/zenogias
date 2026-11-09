@@ -28,6 +28,16 @@ class TmdAssetsTests(unittest.TestCase):
         self.assertEqual(group['uv'],[[.1,.1],[.9,.1],[.1,.9]])
         self.assertEqual(group['colors'],[[1,1,1,1]]*3)
         self.assertEqual(geometry['source']['object_scales'],[3])
+    def test_unlit_textured_quad_keeps_strip_diagonal_and_all_four_uvs(self):
+        data=bytearray(104);struct.pack_into('<3I',data,0,0x41,0,1);struct.pack_into('<6Ii',data,12,60,4,92,0,28,1,0)
+        struct.pack_into('<4B',data,40,9,7,1,0x2d)
+        struct.pack_into('<2BH2BH2BH2BH4B4H',data,44,2,3,0x7400,6,3,0x9e,2,7,0,6,7,0,128,128,128,0,0,1,2,3)
+        for index,point in enumerate(((0,0,0),(64,0,0),(0,64,0),(64,64,0))):struct.pack_into('<3h',data,72+index*8,*point)
+        textures=Textures();group=FieldAssetImporter.tmd_model(textures,data,vertex_scale=1/64)['blocks'][0]['groups'][0]
+        self.assertEqual(group['vertices'],[[0,0,0],[1,0,0],[0,-1,0],[1,0,0],[1,-1,0],[0,-1,0]])
+        self.assertEqual(group['uv'],[[.1,.1],[.9,.1],[.1,.9],[.9,.1],[.9,.9],[.1,.9]])
+        self.assertEqual(group['colors'],[[1,1,1,1]]*6)
+        self.assertEqual(textures.requests,[(0x9e,0x7400,(2,3,5,5))])
     def test_bad_pointers_primitive_layouts_and_indices_reject(self):
         for offset,encoding,value in ((12,'I',0xffffffff),(40,'B',0),(41,'B',5),(42,'B',0),(43,'B',0x20),(60,'H',3)):
             data=self.fixture();struct.pack_into('<'+encoding,data,offset,value)

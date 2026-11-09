@@ -460,7 +460,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             battle.Decisions.Plan.Add(new(arguments.ActionKind, row[cursor,1], unchecked((sbyte)row[cursor,2]), row[cursor,3], unchecked((short)(row[cursor,4] | row[cursor,5] << 8)), row[cursor,6] | row[cursor,7] << 8, row[cursor,4]));
             return CommandResult.Success;
         }
-        if (arguments.Operation is CombatOperation.ChooseTarget or CombatOperation.ChooseHiddenEnemy or CombatOperation.ChooseMatchingLoadout or CombatOperation.CountRow)
+        if (arguments.Operation is CombatOperation.ChooseTarget or CombatOperation.ChooseHiddenEnemy or CombatOperation.ChooseMatchingLoadout or CombatOperation.CountRow or CombatOperation.SelectPartyRow)
         {
             var participant = arguments.Attacker;
             if (participant == null || participant.Slot < 3 || !ReferenceEquals(battle[participant.Slot], participant) || !participant.Filled) return new(false, "Invalid enemy participant.");
@@ -508,6 +508,19 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 }
                 memory.Words[arguments.Variable] = candidateCount == 0 ? (ushort)0 : (ushort)(1 << candidates[pick]);
                 return CommandResult.Success;
+            }
+            if(arguments.Operation==CombatOperation.SelectPartyRow)
+            {
+                if((uint)arguments.Variable>=memory.Words.Length || (uint)arguments.WordVariable>=memory.Words.Length)return new(false,"Invalid enemy row-mask operands.");
+                int sourceMask=memory.Words[arguments.WordVariable],anchor=11,selected=0;
+                for(int slot=0;slot<BattleState.SlotCount;slot++)if((sourceMask&(1<<slot))!=0){anchor=slot;break;}
+                int row=anchor==11?battle.SentinelRow:battle[anchor].Row;
+                for(int slot=0;slot<3;slot++)
+                {
+                    var target=battle[slot];
+                    if(target.Filled && !target.Hidden && (target.Character.Status7c&0xc000)==0 && target.Row==row)selected|=1<<slot;
+                }
+                memory.Words[arguments.Variable]=(ushort)selected;return CommandResult.Success;
             }
             // CountRow reads a word mask and writes a byte. Their source addresses are distinct.
             if ((uint)arguments.WordVariable >= memory.Words.Length || (uint)arguments.Variable >= memory.Bytes.Length) return new(false, "Invalid enemy variable.");
@@ -710,6 +723,24 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             battle.StatusExpiration.ExpiredMask = expired; battle.StatusExpiration.Completed = battle.StatusExpiration.Requested;
             return CommandResult.Success;
         }
+        if(arguments.Operation==CombatOperation.Status)
+        {
+            var attacker=arguments.Attacker;var target=arguments.Target;
+            if(attacker==null || target==null || !ReferenceEquals(battle[attacker.Slot],attacker) || !ReferenceEquals(battle[target.Slot],target) || !attacker.Filled || !target.Filled)return new(false,"Invalid combat participant.");
+            if(arguments.Group!=0 || arguments.Mask!=0x400)return new(false,"Unconverted original status selector.");
+            foreach(ref var damage in battle.Damage.AsSpan()){damage.Type=-1;damage.Amount=0;}
+            // Retail80095a78/80097964: Gear recipients return before RNG;
+            // the on-foot mask tests the canonical immunity word at7e.
+            bool applied=false;
+            if(!target.Mounted)
+            {
+                uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;
+                if((int)((seed>>16)&32767)%100<=arguments.Accuracy && (target.Character.Status7e&arguments.Mask)==0)
+                {target.Character.Status7c=(target.Character.Status7c|arguments.Mask)&0xfffd;applied=true;}
+            }
+            if(!applied)battle.Damage[target.Slot].Type=6;
+            return CommandResult.Success;
+        }
         if(arguments.Operation is CombatOperation.Healing or CombatOperation.MaximumHpDamage)
         {
             var attacker=arguments.Attacker;var target=arguments.Target;
@@ -751,14 +782,15 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             var a = attacker.Character; var t = target.Character;
             ref var packet = ref battle.Damage[targetSlot];
             foreach (ref var result in battle.Damage.AsSpan()) { result.Type = -1; result.Amount = 0; }
-            if ((t.Status34 & 0x8000) != 0) { packet.Type = 0; return CommandResult.Success; }
+            bool ether=(arguments.AttackFlags&0x100)!=0;
+            if ((t.Status34 & (ether?0x4000:0x8000)) != 0) { packet.Type = 0; return CommandResult.Success; }
             int aAccuracy = a.Status84 | a.Status86, tAccuracy = t.Status84 | t.Status86;
             int aPower = a.Status88 | a.Status8a, tPower = t.Status88 | t.Status8a;
             int aElement = a.Status8c | a.Status8e, tElement = t.Status8c | t.Status8e;
             int aStatus = a.Status7c, tStatus = t.Status7c;
             uint seed = world.RandomSeed; int hit;
             if ((tAccuracy & 0x100) != 0) hit = 3;
-            else if ((tStatus & 0x2000) != 0 || (t.Status80 & 0x1000) != 0) hit = 1;
+            else if ((tStatus & 0x2000) != 0 || (t.Status80 & 0x1000) != 0 || (arguments.AttackFlags&0x8000)!=0) hit = 1;
             else
             {
                 int difference = a.Hit + arguments.HitModifier - t.Evade;
@@ -782,7 +814,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 }
             }
             int factor = 4 + ((aAccuracy & 0x2000) != 0 ? 1 : 0) - ((aStatus & 0x200) != 0 ? 1 : 0);
-            if (!attacker.Mounted && (aAccuracy & 0x400) != 0)
+            if (!ether && !attacker.Mounted && (aAccuracy & 0x400) != 0)
             {
                 int divisor = unchecked((int)a.MaxHp) / 10;
                 if (divisor == 0) return new(false, "Integer division by zero.");
@@ -804,18 +836,26 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 if ((components & 0x10) != 0) componentPower += a.PowerTrait3;
                 if ((aElement & 1) != 0) componentPower += componentPower / 2;
             }
+            if(arguments.PowerMode==1)
+            {
+                int etherFactor=4+((aPower&0x8000)!=0?1:0)-((a.Status80&0x400)!=0?1:0);
+                offence=a.Ether;
+                if(ether)offence=offence*(etherFactor&255)/4*((aPower&0x2000)!=0?2:1);
+                componentPower=0;
+            }
             offence = unchecked((ushort)(arguments.PowerMode == 2 ? (offence + componentPower) * arguments.Power / 20 : offence + componentPower));
             if (arguments.Party && a.CommandLoadout == 10) offence = unchecked((ushort)(offence + offence / 5));
             int defence = target.Mounted ? t.Gear.Armour : t.Defence + t.Armour;
             if (!target.Mounted && (tAccuracy & 0x100) != 0) defence = t.Defence * 3 / 2 + t.Armour;
+            if(arguments.DefenceMode==1)defence=t.EtherDefence*(ether && (tPower&0x4000)!=0?3:2)/2;
             defence = unchecked((ushort)defence);
             int dead = 0;
             for (int slot = 0; slot < 3; slot++) if (battle[slot].Filled && (battle[slot].Character.Status7c & 0x8000) != 0) dead++;
             int traits = t.Status32;
             if (!target.Mounted && dead > 0)
             {
-                if ((traits & 4) != 0) defence = unchecked((ushort)(defence * (4 - dead) / 4));
-                if ((traits & 2) != 0) defence = unchecked((ushort)(defence * (dead + 2) / 2));
+                if (!ether && (traits & 4) != 0) defence = unchecked((ushort)(defence * (4 - dead) / 4));
+                if (!ether && (traits & 2) != 0) defence = unchecked((ushort)(defence * (dead + 2) / 2));
                 if ((traits & 1) != 0) defence = unchecked((ushort)(defence * (dead + 2) / 2));
             }
             if ((aPower & 8) != 0) offence = unchecked((ushort)(offence + offence / 5));
@@ -831,17 +871,20 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             if ((aStatus80 & 0x80) != 0) { offence = unchecked((ushort)(offence - offence / 4)); a.Status80 = aStatus80 & 0xff7f; }
             int attackElements = attacker.Mounted ? a.Gear.Status84 | a.Gear.Status86 : aElement;
             int targetElements = target.Mounted ? t.Gear.Status84 | t.Gear.Status86 : tElement;
-            int element = attackElements >> 12, resistance = (targetElements >> 8) & 15;
-            int weak = t.Status38 & element & 63; int elementFactor = weak != 0 ? ((t.Status38 & 0x40) != 0 ? 20 : 17) : 10;
-            if ((resistance & element) != 0 && (targetElements & 2) != 0)
+            int weaponElement=attackElements>>12;
+            int element = arguments.Element!=0?arguments.Element:weaponElement, resistance = (targetElements >> 8) & 15;
+            int weak = t.Status38 & element & 63; int elementFactor = weak != 0 ? ((t.Status38 & 0x40) != 0 ? 18 : 15)+((element&weaponElement)!=0?2:0) : 10;
+            if((resistance&element)!=0)
             {
-                elementFactor -= 3; if ((targetElements & 4) != 0) elementFactor -= 3; if ((targetElements & 8) != 0) hit = 4;
+                int reduction=(targetElements&4)!=0?6:3;
+                if(ether){elementFactor-=reduction;if((targetElements&8)!=0)hit=4;}
+                if((targetElements&2)!=0){elementFactor-=reduction;if((targetElements&8)!=0)hit=4;}
             }
             if (element == 2 && (resistance & 1) != 0 || element == 1 && (resistance & 2) != 0 || element == 4 && (resistance & 8) != 0 || element == 8 && (resistance & 4) != 0) elementFactor += 3;
             offence = unchecked((ushort)(offence * Math.Max(1, elementFactor) / 10));
             if ((a.Status32 & 16) != 0) offence = unchecked((ushort)(offence + offence / 5));
             if ((traits & 16) != 0) defence = unchecked((ushort)(defence + defence / 5));
-            int amount = unchecked((offence * 4 - defence * 3) * (arguments.PowerMode == 2 || (arguments.AttackFlags & 0x400) != 0 ? 20 : arguments.Power)) / 20;
+            int amount = unchecked((offence * (ether?5:4) - defence * (ether?4:3)) * (arguments.PowerMode == 2 || (arguments.AttackFlags & 0x400) != 0 ? 20 : arguments.Power)) / 20;
             if (amount < 1) amount = 0;
             else
             {

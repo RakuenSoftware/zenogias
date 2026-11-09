@@ -228,8 +228,12 @@ class BattleAssetImporter(RigAssetImporter):
                 for selector in self.config[0x140+(origin*8+target)*8+1:0x140+(origin*8+target+1)*8] if any(actor['filled'] and not actor['mounted'] for actor in slots.values()) else ():
                     if selector==255:break
                     row=(selector&7)-1
-                    if not 0<=row<4:raise ValueError('Invalid on-foot battle route waypoint.')
-                    route.append(dict(position=dict(positions[str(row)][7]),animation=3 if selector&128 else 2))
+                    if not -1<=row<4:raise ValueError('Invalid on-foot battle route waypoint.')
+                    # initJumpData800877e0 addresses m4[row][7]. Selector0
+                    # therefore reads the four bytes immediately before m4:
+                    # the arena's central waypoint, used by desert jump routes.
+                    point=dict(x=struct.unpack_from('<h',self.config,0)[0]/64,y=0,z=struct.unpack_from('<h',self.config,2)[0]/64) if row<0 else dict(positions[str(row)][7])
+                    route.append(dict(position=point,animation=3 if selector&128 else 2))
                 routes[str(origin)][str(target)]=route
         for slot,actor in slots.items():
             if actor['filled']:actor['home']=dict(gear_positions[str(actor['row'])][int(int(slot)>=3)] if actor['mounted'] else positions[str(actor['row'])][actor['member']+(3 if int(slot)>=3 else 0)])
@@ -525,7 +529,7 @@ class BattleAssetImporter(RigAssetImporter):
         Identical native flows and original audiovisual assets are stored once;
         formation documents contain references to those installed definitions.
         """
-        if self.field in (15,22,23,24) and not self.configuration[1]&0x20:
+        if self.field in (15,22,23,24,53) and not self.configuration[1]&0x20:
             import shutil
             import tempfile
             from copy import deepcopy
@@ -546,7 +550,7 @@ class BattleAssetImporter(RigAssetImporter):
                     document=importer.export(folder)
                     combat=importer.native_combat(library)
                     enemies=tuple(enemy['slot'] for enemy in combat['enemies']);party_slots=tuple(range(3));actors=party_slots+enemies
-                    effects=BattleEffectCompiler(importer.disc,{str(slot):dict(extent_path=['battle_frames',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) for slot in actors},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+                    effects=BattleEffectCompiler(importer.disc,{str(slot):dict(height_path=['battle_frames',str(slot),'frame_height'],extent_path=['battle_frames',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) for slot in actors},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
                     idle_animations={enemy['type']:{animation for decision in combat['decisions'] if decision['source']['slot']==enemy['slot'] for animation in decision['source']['default_animation_ids']} for enemy in combat['enemies']}
                     assets=importer.install_enemy_sprites(folder,(0,1),effects=effects,idle_animation_ids=idle_animations)
                     assets.update(importer.install_party_sprites(folder,library,(0,1,21),effects=effects,battle_attack_voice_enabled=True))
@@ -565,6 +569,10 @@ class BattleAssetImporter(RigAssetImporter):
                             for animation in (2,3,4):
                                 clip=effects.on_foot_action(bank,actor,target,animation,0,movement=True,destination_path=['battle','movement_goal'],profile=profile if actor<3 else None)
                                 clips.append(dict(actor=actor,character=profile,animation=animation,damage=0,kind='movement',request=clip['request']))
+                            if actor<3:
+                                for animation,kind in ((17,'item_prepare'),(19,'item_cast')):
+                                    clip=effects.on_foot_action(bank,actor,target,animation,0,profile=profile)
+                                    clips.append(dict(actor=actor,character=profile,animation=animation,damage=0,kind=kind,request=clip['request']))
                             for animation in (8,9,10,12,14,15) if actor<3 else (8,9,10,12):
                                 clip=effects.on_foot_action(bank,actor,target,animation,0,reaction=True,profile=profile if actor<3 else None,dynamic_target=True)
                                 reactions.append(dict(actor=actor,character=profile,animation=animation,origin=-1,request=clip['request'],generation=['battle_effects','_pool','reaction.'+str(actor),'generation']))
@@ -576,15 +584,27 @@ class BattleAssetImporter(RigAssetImporter):
                             animations=range(7) if actor<3 else sorted({operation['value'] for decision in combat['decisions'] if decision['source']['slot']==actor for node in decision['nodes'].values() for edge in node['transitions'] for operation in edge.get('effects',[]) if operation.get('op')=='set' and operation.get('path',[])[:2]==['battle_ai','contexts'] and operation['path'][-1]=='2'})
                             if not animations:raise ValueError('No original enemy attack drawing is referenced.')
                             for animation in animations:
-                                for damage in (0,4,5) if actor<3 else (0,4,5,6):
+                                for damage in (0,4,5) if actor<3 else (-1,0,4,5,6):
                                     clip=effects.on_foot_action(profile if actor<3 else bank,actor,target,animation,damage,profile=profile if actor<3 else None,destination_path=['battle','movement_goal'])
                                     clips.append(dict(actor=actor,character=profile,animation=animation,damage=damage,kind='attack',request=clip['request']))
+                    item_ids=(1,2,3)
+                    for actor in party_slots:
+                        for item in item_ids:
+                            record=combat['items'][item];effect=record[14]|record[15]<<8;ability=effect&511;bank='ability.'+str(ability)
+                            source=effects.source(bank);animation=effect>>9
+                            if animation>=struct.unpack_from('<H',source)[0]&63:raise ValueError('Missing original item drawing variant.')
+                            header=struct.unpack_from('<H',source,2+animation*2)[0];identifier=f'battle.item.{actor}.{effect}'
+                            clip=effects.controller(identifier,bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(pool_group='item',camera_mode='fit',recipient_iteration=True,damage_type=2,damage_display_path=['battle','display','requested'],sound=dict(kind='ability_sound',ability=ability),context=dict(origin=str(actor),target='0'),target_slot_path=['battle','attack_drawing_target'],target_path=['battle','attack_target_actor'],target_extent_path=['battle','attack_target_extent'],target_height_path=['battle','attack_target_height'],target_camera_path=['battle','attack_camera_actors']))
+                            clip['enter_commands'].insert(0,dict(type='actor.attach',args=dict(actor=clip['actor'],target=str(actor),follow=False,inherit_heading=True)))
+                            clip['flow']['enter'].append(dict(op='copy',path=['battle','attack_drawing_target'],value_path=['battle','attack_initial_target']))
+                            effects.roots.append(identifier)
+                            clips.append(dict(actor=actor,character=-1,animation=effect,damage=0,kind='item',request=clip['request']))
                     effects.link_timelines();assets.update(effects.install(folder,document=document))
                     starters=[]
                     for index,clip in enumerate(clips):
                         identifier=f'battle.drawing.request.{index}';clip['starter']=identifier
                         starters.append(dict(id=identifier,repeatable=True,entry='start',nodes={'start':dict(transitions=[dict(automatic=True,effects=[dict(op='add',path=clip['request'],value=1)],end='complete')])}))
-                    program=dict(presentation_hz=60,catalog=effects.catalog+starters,world=dict(vars={},entities={},requests={},battle_drawing=list(actors),battle_effects=effects.world,presentation=dict(effects_active=0)),battle_reactions=reactions,battle_clips=clips,interactions={},source=dict(native_combat=True,battle=importer.battle,field=importer.field,variable_signed={}))
+                    program=dict(battle_items=list(item_ids),presentation_hz=60,catalog=effects.catalog+starters,world=dict(vars={},entities={},requests={},battle_drawing=list(actors),battle_effects=effects.world,presentation=dict(effects_active=0)),battle_reactions=reactions,battle_clips=clips,interactions={},source=dict(native_combat=True,battle=importer.battle,field=importer.field,variable_signed={}))
                     program['battle_camera']=deepcopy(BattleRulesCompiler.CAMERA_FIT_COMMAND)
                     program['battle_camera']['args_from']=dict(actors=['battle','action_camera_mask'])
                     program['battle_camera']['args']['allow_empty']=True
@@ -695,7 +715,7 @@ class BattleAssetImporter(RigAssetImporter):
             cinematic.program['world'].update(vars={},entities={},requests={},battle_drawing=[0]+[enemy['slot'] for enemy in combat['enemies']])
             clips=[];reactions=[];assets={};effects=None
             if interactive:
-                geometry={str(slot):dict(extent_path=['battle_frames',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) for slot in (0,)+tuple(enemy['slot'] for enemy in combat['enemies'])}
+                geometry={str(slot):dict(height_path=['battle_frames',str(slot),'frame_height'],extent_path=['battle_frames',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) for slot in (0,)+tuple(enemy['slot'] for enemy in combat['enemies'])}
                 effects=BattleEffectCompiler(self.disc,geometry,asset_namespace=f'{self.field}.{self.battle}',clock_path=['presentation','actor_tick'],serial_actor_pool=True)
                 assets.update(self.install_party_sprites(destination,(0,),(0,1,21),effects=effects,battle_attack_voice_enabled=True))
                 assets.update(self.install_enemy_sprites(destination,(0,1),effects=effects))

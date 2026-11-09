@@ -15,7 +15,7 @@ public partial class FieldView
     private BattleInterface? _battleInterface,_resultInterface;
     private XenoPresentation? _battleCameraCommand;
     private BattleDrawings? _battleDrawings;
-    private int _playingClip=-1;
+    private int _playingClip=-1,_battleItemStage;
     private readonly string?[] _battleMarkerActors=new string?[11];
     private readonly SpriteStyle _battleHighlight=new();
     private readonly string[] _damageKeys=["battle.damage.0","battle.damage.1","battle.damage.2","battle.damage.3","battle.damage.4","battle.damage.5","battle.damage.6","battle.damage.7","battle.damage.8","battle.damage.9","battle.damage.10"];
@@ -47,6 +47,7 @@ public partial class FieldView
             using (var source=JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[Definition.BattleInterface]))) _battleInterface=new(Field,source.RootElement,_assets.ResolvedAssets);
             using (var source=JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[Definition.ResultInterface]))) _resultInterface=new(Field,source.RootElement,_assets.ResolvedAssets);
             if (Field.PrepareScreenQuads("battle.menu",_battleInterface.MenuQuadCapacity)!=Error.Ok) throw new InvalidOperationException("Cannot prepare the command ring.");
+            if(_battleDrawings.Items.Length>0 && Field.PrepareScreenQuads("battle.items",_battleInterface.ItemQuadCapacity)!=Error.Ok)throw new InvalidOperationException("Cannot prepare the item selector.");
             for (int slot=0;slot<11;slot++) if (Field.PrepareScreenQuads(_damageKeys[slot],_battleInterface.DamageQuadCapacity)!=Error.Ok) throw new InvalidOperationException("Cannot prepare native hit-number drawings.");
             for (int slot=1;slot<=8;slot++) if (Field.PrepareScreenQuads("battle.attack_name."+slot,1)!=Error.Ok) throw new InvalidOperationException("Cannot prepare the original attack label.");
             // Select immutable drawing definitions at the import boundary.
@@ -74,8 +75,9 @@ public partial class FieldView
             for(int source=0;source<count;source++)if(selected[source]) {slots[bound]=source;addresses[source]=bound++;}
             _battleDrawings.Remap(addresses);
             LoadTypedEvents(program,campaign,programSlots:slots);
-            // The item selector is enabled after its native audiovisual programs are installed.
-            Encounter.State.Controls.ItemsEnabled=false;
+            Array.Clear(Encounter.State.Items.Presentable);
+            foreach(int item in _battleDrawings.Items)Encounter.State.Items.Presentable[item]=true;
+            Encounter.State.Controls.ItemsEnabled=_battleDrawings.Items.Length>0;
             int markerIndex=0;
             if (Encounter.State.Controls.MarkerColors.Length!=64) throw new InvalidOperationException("Rebuild installed combat data for native target cursors.");
             foreach (var sourceSlot in program.GetProperty("world").GetProperty("battle_drawing").EnumerateArray())
@@ -162,10 +164,11 @@ public partial class FieldView
         var progressed=encounter.AdvanceTick();if (!progressed.Succeeded) throw new InvalidOperationException(progressed.Error);
         if (playback.AwaitingPlayback)
         {
+            Field.HideScreenQuads("battle.menu");Field.HideScreenQuads("battle.items");
             ref readonly var action=ref playback.Current;var actor=state.Queue.Actor!;
             if (_battlePlaybackSeen!=playback.Requested)
             {
-                _battlePlaybackSeen=playback.Requested;_battleRouteIndex=0;_battleTravelFinal=false;_battleClipWaiting=false;_battleDrawingStarted=false;_battleImpactDisplayed=false;_battleDeathCursor=0;
+                _battlePlaybackSeen=playback.Requested;_battleRouteIndex=0;_battleTravelFinal=false;_battleClipWaiting=false;_battleDrawingStarted=false;_battleImpactDisplayed=false;_battleDeathCursor=0;_battleItemStage=0;
                 _battleDeadline=Field.ActorPresentationTick+action.Delay;
                 if (action.Kind is BattleActionKind.Attack or BattleActionKind.Approach or BattleActionKind.Relocate)
                 {
@@ -201,6 +204,18 @@ public partial class FieldView
                         _battleDrawingStarted=true;var position=actor.Position;
                         if (Math.Abs(position.X-action.Home.X)>1f/64 || Math.Abs(position.Z-action.Home.Z)>1f/64) { ScriptState!.Effects.Destination=action.Home;starter=_battleDrawings!.Find(BattleDrawingKind.Movement,actor.Slot,4);if(starter<0)throw new InvalidOperationException("Missing original return drawing."); }
                     }
+                    break;
+                case BattleActionKind.Item:
+                    if(actor.Mounted && _battleItemStage<2)_battleItemStage=2;
+                    if(_battleItemStage<3)
+                    {
+                        var kind=_battleItemStage==0?BattleDrawingKind.ItemPrepare:_battleItemStage==1?BattleDrawingKind.ItemCast:BattleDrawingKind.Item;
+                        int itemAnimation=_battleItemStage==0?17:_battleItemStage==1?19:action.Item.Effect;
+                        starter=_battleDrawings!.Find(kind,actor.Slot,itemAnimation);
+                        if(starter<0)throw new InvalidOperationException("Missing original item drawing.");
+                        _battleItemStage++;
+                    }
+                    else if(!_battleImpactDisplayed)throw new InvalidOperationException("The original item drawing did not publish its resource cue.");
                     break;
                 case BattleActionKind.Attack:
                     if (!_battleDrawingStarted)
@@ -254,11 +269,21 @@ public partial class FieldView
             }
             if (!encounter.CompletePlayback(playback.Requested)) throw new InvalidOperationException("The drawing no longer owns this playback receipt.");
         }
-        if (encounter.PlayerCanAct)
+        if(state.Items.Stage==BattleItemStage.List)
+        {
+            var items=state.Items;
+            Field.HideScreenQuads("battle.menu");
+            if(_battleInterface!.DrawItems("battle.items",items.Order,encounter.World.Inventory,items.Cursor,items.Scroll,items.Pointer,items.Presentable)!=Error.Ok)throw new InvalidOperationException("Cannot draw the original item selector.");
+        }
+        else
+        {
+        Field.HideScreenQuads("battle.items");
+        if (encounter.PlayerCanAct && state.Items.Stage==BattleItemStage.Idle)
         {
             if (_battleInterface!.DrawMenu("battle.menu",state.Controls.Menu,encounter.CommandMapping,state[state.Cycle.Slot].Character.CommandsEnabled)!=Error.Ok) throw new InvalidOperationException("Cannot draw the original command ring.");
         }
         else Field.HideScreenQuads("battle.menu");
+        }
     }
 
     private void PresentBattleHits()

@@ -163,6 +163,11 @@ class BattleEnemyCompiler:
                 for offset,operator,operand in ((6,'bit_and',255),(7,'shift_right',8)):
                     path=self.contexts+[str(cursor),str(offset)]
                     effects += [copy(temporary,word),math(temporary,operator,operand),copy(path,temporary)]
+            elif op==0x67:
+                # Retail8007e438: all visible living party slots in the first
+                # masked participant's row, including stunned/protected allies.
+                self.variable('words',a);self.variable('words',b)
+                effects.append(dict(op='combat',path=self.base,command='xenogears.ai.party_row_targets',arguments=dict(slot=self.slot,destination=a,source=b)))
             elif op == 0x64:
                 effects.append(set_(self.variable('words',a),1<<self.slot))
             elif op in (0x40,0x41,0x43,0x4a):

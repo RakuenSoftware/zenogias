@@ -32,6 +32,7 @@ public sealed class BattleInterface : IDisposable
     private bool _invalid;
     public int MenuQuadCapacity { get; }
     public int DamageQuadCapacity { get; }
+    public int ItemQuadCapacity { get; }
 
     public BattleInterface(FieldScene scene,JsonElement source,IReadOnlyDictionary<string,string> assets)
     {
@@ -86,6 +87,7 @@ public sealed class BattleInterface : IDisposable
             }
             int largestGlyph=0;foreach (var glyph in _atlas.Glyphs) if (glyph!=null) largestGlyph=Math.Max(largestGlyph,glyph.Length);
             DamageQuadCapacity=7*largestGlyph;
+            ItemQuadCapacity=34*largestGlyph+56;_drawings.EnsureCapacity(ItemQuadCapacity);
             foreach (var menu in _menus)
             {
                 int count=0;foreach (var row in menu) count+=row.Glyph>=0x4000?largestGlyph:_atlas.Glyphs[row.Glyph]?.Length??0;
@@ -161,15 +163,15 @@ public sealed class BattleInterface : IDisposable
         }
         return Render(key,null,actor);
     }
-    public Error DrawItems(string key,ReadOnlySpan<int> order,InventoryState inventory,int cursor,int scroll,int pointer)
+    public Error DrawItems(string key,ReadOnlySpan<int> order,InventoryState inventory,int cursor,int scroll,int pointer,ReadOnlySpan<bool> presentable=default)
     {
-        if (_result || order.Length!=48 || (uint)cursor>15 || (uint)scroll>16 || (uint)pointer>4) return Error.InvalidParameter;
+        if (_result || !presentable.IsEmpty && presentable.Length!=48 || order.Length!=48 || (uint)cursor>15 || (uint)scroll>16 || (uint)pointer>4) return Error.InvalidParameter;
         foreach (int item in order) if ((uint)item>=48) return Error.InvalidParameter;
         _drawings.Clear();_rasters.Clear();_fills.Clear();_invalid=false;
         for (int cell=0;cell<16;cell++)
         {
             int item=order[2*scroll+cell];if (item==0) continue;int quantity=inventory.Quantity(item);if ((uint)quantity>99 || _itemNames[item] is not { } name) return Error.InvalidData;
-            var point=new Vector2(48+132*(cell&1),96+13*(cell/2));_rasters.Add(name with { Offset=point });
+            var point=new Vector2(48+132*(cell&1),96+13*(cell/2));_rasters.Add(name with { Offset=point,Tint=presentable.IsEmpty || presentable[item]?name.Tint:new Color(.4f,.4f,.4f,name.Tint.A) });
             if (quantity>=10) { if (_itemLabels[quantity/10] is not { } tens) return Error.FileMissingDependencies;_rasters.Add(tens with { Offset=point+new Vector2(104,0) }); }
             if (_itemLabels[quantity%10] is not { } units) return Error.FileMissingDependencies;_rasters.Add(units with { Offset=point+new Vector2(112,0) });
         }

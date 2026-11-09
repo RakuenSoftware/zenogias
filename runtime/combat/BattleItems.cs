@@ -15,6 +15,8 @@ public sealed class BattleItems
     public long ConsumeRequested,ConsumeCompleted;
     public bool ConsumeFailed;
     public readonly int[] Order=new int[48];
+    public readonly bool[] Presentable=new bool[48];
+    public BattleItems(){System.Array.Fill(Presentable,true); }
     public int Count,Cursor,Scroll,Pointer=4,Counter,Target=-1,Descriptor,CommittedMask;
     public BattleItemStage Stage;
     public long Revision;

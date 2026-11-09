@@ -8,6 +8,7 @@ public sealed class BattleEffectsState
     public BattleEffectInvocation[] Invocations=[];
     public BattleEffectMotion[] Motions=[];
     public BattleEffectGeneration[] Generations=[];
+    public byte[] SharedLocals=[];
     public BattleEffectPool[] Pools=[];
     public Vector3 Destination;
     public long Active,VoiceSeen;
@@ -18,10 +19,11 @@ public sealed class BattleEffectPool { public string Owner="";public long Active
 public class BattleEffectMotion
 {
     public string ParentActor="";
+    public int TargetSlot;
     public long[] Locals=[];
     public Vector3 Position,Rotation;
     public double Heading,Pitch,Radius,MotionSpeed,AttachmentY;
-    public long Random,Scratch,MoveSpeed,MoveOperand,AttachmentExtent;
+    public long Random,Scratch,MoveSpeed,MoveOperand,AttachmentExtent,AttachmentHeight;
 }
 public sealed class BattleEffectInvocation : BattleEffectMotion
 {

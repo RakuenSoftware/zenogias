@@ -61,7 +61,7 @@ class AudioAssetImporter:
             folder = Path(temporary)
             jobs,provenance = [],[]
             for request_index,(kind,identifier,destination) in enumerate(requests):
-                if kind not in ('music','sound','field_sound','gear_sound','gear_base_sound','battle_sound','character_sound','sprite_sound'):raise ValueError('Unknown audio asset family.')
+                if kind not in ('music','sound','field_sound','gear_sound','gear_base_sound','battle_sound','character_sound','sprite_sound','ability_sound'):raise ValueError('Unknown audio asset family.')
                 sound_id=identifier;additional_banks=[]
                 if kind in ('sound','field_sound'):
                     bank = self.disc.file(24)
@@ -91,7 +91,7 @@ class AudioAssetImporter:
                     if sequence[:4]!=b'seds' or struct.unpack_from('<H',sequence,22)[0]!=0 or bank[:4]!=b'wds ' or struct.unpack_from('<H',bank,32)[0]!=0:
                         raise ValueError('Battle sound sequence does not match the resident sample bank.')
                     sound_id|=struct.unpack_from('<H',sequence,20)[0]<<16
-                elif kind in ('character_sound','sprite_sound'):
+                elif kind in ('character_sound','sprite_sound','ability_sound'):
                     if kind=='character_sound':
                         from .battle_assets import BattleAssetImporter
                         from .rig_assets import RigAssetImporter
@@ -105,6 +105,14 @@ class AudioAssetImporter:
                         banks=[part for part in resources[3:] if part[:4]==b'wds ']
                         if len(sequences)!=1 or len(banks)!=1:raise ValueError('Ambiguous character attack audio resources.')
                         sequence,embedded=sequences[0],banks[0]
+                    elif kind=='ability_sound':
+                        from .rig_assets import RigAssetImporter
+                        ability,sound_id=divmod(identifier,256)
+                        if not 0<=ability<512:raise ValueError('Invalid original ability sound resource.')
+                        resources=RigAssetImporter.parts(self.disc.file(self.disc.dirs[14]+ability*2+0x20))
+                        sequences=[part for part in resources[3:] if part[:4]==b'seds'];banks=[part for part in resources[3:] if part[:4]==b'wds ']
+                        if len(sequences)!=1 or len(banks)>1:raise ValueError('Ambiguous original ability audio resources.')
+                        sequence,embedded=sequences[0],banks[0] if banks else None
                     else:
                         # mainBattleSpriteCallback_phase2 loads directory2C/file3.
                         # The on-foot enemy action path additionally loads file7.
@@ -113,8 +121,8 @@ class AudioAssetImporter:
                     bank=self.disc.file(24)
                     # Sequences start on resident bank0 and may select their
                     # separately loaded fragment/voice bank internally.
-                    if len(sequence)<24 or sequence[:4]!=b'seds' or len(bank)<34 or len(embedded)<34 or bank[:4]!=b'wds ' or embedded[:4]!=b'wds ' or struct.unpack_from('<H',sequence,22)[0]!=struct.unpack_from('<H',bank,32)[0] or struct.unpack_from('<H',embedded,32)[0]==struct.unpack_from('<H',bank,32)[0]:raise ValueError('Sprite attack banks do not match the resident-plus-fragment layout.')
-                    additional_banks=[embedded]
+                    if len(sequence)<24 or sequence[:4]!=b'seds' or len(bank)<34 or (embedded is not None and len(embedded)<34) or bank[:4]!=b'wds ' or (embedded is not None and embedded[:4]!=b'wds ') or struct.unpack_from('<H',sequence,22)[0]!=struct.unpack_from('<H',bank,32)[0] or (embedded is not None and struct.unpack_from('<H',embedded,32)[0]==struct.unpack_from('<H',bank,32)[0]):raise ValueError('Sprite attack banks do not match the resident-plus-fragment layout.')
+                    additional_banks=[] if embedded is None else [embedded]
                     sound_id|=struct.unpack_from('<H',sequence,20)[0]<<16
                 elif kind=='gear_base_sound':
                     from .rig_assets import RigAssetImporter
@@ -167,7 +175,7 @@ class AudioAssetImporter:
                     resident=self.disc.file(24)
                     if resident[:4]!=b'wds ' or struct.unpack_from('<H',resident,32)[0]!=0:raise ValueError('Missing resident music sample bank.')
                     if bank_id!=0:additional_banks=[resident]
-                if kind in ('gear_sound','gear_base_sound','battle_sound','sprite_sound','character_sound'):
+                if kind in ('gear_sound','gear_base_sound','battle_sound','sprite_sound','character_sound','ability_sound'):
                     # Sequences can select another bank with FC/7C while playing;
                     # the header's initial bank0 does not describe all instruments.
                     # Directory2C files5/6 supply the battle banks2/1. Leaving them

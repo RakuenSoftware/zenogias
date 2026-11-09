@@ -30,6 +30,7 @@ public partial class ValidateNativeEffectValues:Node3D,IFlowPresentation<XenoPre
                 using var definition=Json.ParseString("""{"schema":1,"pixel_size":0.015625,"frames":{"0":{"size":[2,2],"offset":[0,0],"source_extent":0,"source_height":0}},"animations":{"idle.0":[{"frame":0,"ticks":1}],"idle.1":[{"frame":0,"ticks":1}],"idle.2":[{"frame":0,"ticks":1}],"idle.3":[{"frame":0,"ticks":1}],"idle.4":[{"frame":0,"ticks":1}]}}""").AsGodotDictionary();
                 int extent=test.TryGetProperty("target_extent",out var rawExtent)?rawExtent.GetInt32():0;
                 definition["frames"].AsGodotDictionary()["0"].AsGodotDictionary()["source_extent"]=extent>255?extent/2:extent;
+                if(test.TryGetProperty("target_height",out var height))definition["frames"].AsGodotDictionary()["0"].AsGodotDictionary()["source_height"]=height.GetInt32();
                 using var atlas=new Godot.Collections.Dictionary { ["0"]=texture };
                 foreach(string actor in scene.Actors.Keys)if(scene.SetCharacter(actor,definition,atlas)!=Error.Ok)throw new Exception("Cannot bind native drawing fixture.");
                 var world=new XenoWorld { RandomSeed=test.GetProperty("world").GetProperty("random_seed").GetUInt32() };
@@ -43,6 +44,11 @@ public partial class ValidateNativeEffectValues:Node3D,IFlowPresentation<XenoPre
                     var playback=world.BeginBattle().Queue.Playback;
                     var plan=new System.Collections.Generic.List<BattleAction> { new(BattleActionKind.Item,TargetMask:1<<10) };playback.Begin(ref plan);
                 }
+                if(test.TryGetProperty("recipient_mask",out var recipientMask))
+                {
+                    var battle=world.BeginBattle();battle.Queue.Actor=battle[3];
+                    var plan=new System.Collections.Generic.List<BattleAction>{new(BattleActionKind.Attack,TargetMask:recipientMask.GetInt32()){Target=0}};battle.Queue.Playback.Begin(ref plan);battle.Queue.Playback.Advance();
+                }
                 var bindings=new XenoSceneBindings(test,scene,_audio,static(_,asset)=>new AudioStreamWav { ResourceName=asset,MixRate=8000,Data=new byte[8000] });
                 var catalog=test.GetProperty("catalog");var programs=new FlowProgram<XenoWorld,XenoPresentation>[catalog.GetArrayLength()];int slot=0;
                 foreach(var program in catalog.EnumerateArray()) { programs[slot]=FlowProgram<XenoWorld,XenoPresentation>.Compile(program,bindings,waitSignal:slot,observerSlot:slot);slot++; }
@@ -55,11 +61,34 @@ public partial class ValidateNativeEffectValues:Node3D,IFlowPresentation<XenoPre
                 }
                 for(int tick=0;tick<test.GetProperty("ticks").GetInt32();tick++) { _events.AdvanceTick();scene.AdvancePresentation(); }
                 var state=bindings.Field.Effects;var effect=state.Invocations[0];
+                if(test.TryGetProperty("expected_screen_effect",out var screen))
+                {
+                    var channels=screen.GetProperty("color");var actual=scene.ScreenEffect.Color;
+                    for(int channel=0;channel<4;channel++)if(Math.Abs(actual[channel]-channels[channel].GetSingle())>.00001f)throw new Exception("The retained native fader changed its color: "+test.GetProperty("name"));
+                    if(scene.HasColorEffect!=screen.GetProperty("present").GetBoolean() || (int)scene.ColorEffectBlend!=screen.GetProperty("blend").GetInt32() || scene.ColorEffectGain!=screen.GetProperty("gain").GetSingle())throw new Exception("The retained native fader changed its blend or gain: "+test.GetProperty("name"));
+                    assertions+=7;
+                }
+                if(test.TryGetProperty("expected_child_target",out var childTarget))
+                {
+                    string target=childTarget.GetInt32().ToString();
+                    if(state.Invocations[1].TargetSlot!=childTarget.GetInt32() || !scene.Actors["1001"].Position.IsEqualApprox(scene.Actors[target].Position))throw new Exception("A running child effect followed a later drawing recipient.");
+                    assertions+=2;
+                }
+                if(test.TryGetProperty("expected_scale",out var scales))
+                {
+                    if(!scene.TryGetActorAppearance("1000",out var appearance))throw new Exception("Missing signed drawing appearance.");
+                    var material=scene.Actors["1000"].GetNode<AnimatedSprite3D>("Sprite").MaterialOverride as ShaderMaterial;
+                    var signs=material!.GetShaderParameter("scale_sign").AsVector3();
+                    for(int axis=0;axis<3;axis++)if(Math.Abs(appearance.Scale[axis]-scales[axis].GetSingle())>.00001f || signs[axis]!=Math.Sign(appearance.Scale[axis]))throw new Exception("Native signed drawing scale changed: "+test.GetProperty("name"));
+                    assertions+=6;
+                }
                 foreach(var expected in test.GetProperty("expected").EnumerateArray())
                 {
                     var address=expected.GetProperty("path");double actual;
                     if(address[0].GetString()=="random_seed")actual=world.RandomSeed;
                     else if(address[0].GetString()=="presentation")actual=state.Active;
+                    else if(address[0].GetString()=="battle")actual=address[1].GetString()=="display"?world.Battle!.Displays.Requested:world.Battle!.CurrentDrawingRecipient;
+                    else if(address[1].GetString()=="_shared")actual=state.SharedLocals[int.Parse(address[3].GetString()!)];
                     else if(address[1].GetString()=="_voices")actual=state.VoiceSeen;
                     else actual=address[2].GetString() switch
                     {
