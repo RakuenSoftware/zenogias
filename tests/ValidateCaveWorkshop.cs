@@ -30,10 +30,11 @@ public partial class ValidateCaveWorkshop : Node
         var loop=GetNode<TitleLoop>("/root/TitleLoop");loop.SetPhysicsProcess(false);loop.Paused=true;
         try
         {
-            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");string? worldPath=null,output=null,capture=null;
+            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");string? worldPath=null,output=null,capture=null;bool openBarrier=false;
             foreach(string argument in OS.GetCmdlineUserArgs())
             {
-                if(argument.StartsWith("--assets-root=")){assets.RootPath=argument[14..].TrimEnd('/')+"/";assets.ReloadAssets();if(assets.Failure!="")throw new InvalidOperationException(assets.Failure);}
+                if(argument=="--open-barrier")openBarrier=true;
+                else if(argument.StartsWith("--assets-root=")){assets.RootPath=argument[14..].TrimEnd('/')+"/";assets.ReloadAssets();if(assets.Failure!="")throw new InvalidOperationException(assets.Failure);}
                 else if(argument.StartsWith("--world="))worldPath=argument[8..];
                 else if(argument.StartsWith("--world-out="))output=argument[12..];
                 else if(argument.StartsWith("--capture="))capture=argument[10..];
@@ -41,17 +42,28 @@ public partial class ValidateCaveWorkshop : Node
             if(worldPath==null)throw new ArgumentException("Supply the earned shelter entrance campaign.");
             using(var source=JsonDocument.Parse(System.IO.File.ReadAllText(worldPath)))loop.Campaign=XenoWorld.ReadSave(source.RootElement);
             var world=loop.Campaign;var fei=world.Roster.Get(0);var bart=world.Roster.Get(3);
-            if(world.Variables.Read(0,false)!=48 || world.Roster.Active.Count!=2 || world.Roster.Active[0]!=fei || world.Roster.Active[1]!=bart || fei.Mounted || bart.Mounted)throw new InvalidOperationException("The workshop requires the earned, dismounted Fei/Bart party.");
-            loop.ChangeField(71);int ticks=0,shopVisits=0,storyLines=0,quiet=0;bool purchased=false,footVisited=false,done=false;uint gold=world.Gold;
+            if(world.Variables.Read(0,false)!=(openBarrier?51:48) || world.Roster.Active.Count!=2 || world.Roster.Active[0]!=fei || world.Roster.Active[1]!=bart || fei.Mounted || bart.Mounted)throw new InvalidOperationException("The workshop requires the earned, dismounted Fei/Bart party.");
+            if(openBarrier && (world.Variables.Read(192,false)&0x18)!=0x18)throw new InvalidOperationException("The barrier requires both earned sensor acknowledgements.");
+            loop.ChangeField(71);int ticks=0,shopVisits=0,storyLines=0,quiet=0,barrierTicks=0;bool purchased=false,footVisited=false,done=false,barrierSeen=false,returnedToShelter=false,barrierSpeech=false;uint gold=world.Gold;
             string previous="";var path=new Queue<Vector3>();Vector3 last=Vector3.Inf;int stationary=0;
             for(int tick=0;tick<24000;tick++)
             {
                 if(loop.Failure!="")throw new InvalidOperationException(loop.Failure);
                 if(loop.FieldId!=71)
                 {
-                    if(!purchased || !footVisited || world.Variables.Read(0,false)!=51 || loop.FieldId!=66 || shopVisits<1 || !ReferenceEquals(world.Roster.Get(0),fei) || !ReferenceEquals(world.Roster.Get(3),bart))throw new InvalidOperationException("The workshop skipped its original shop or canonical party handoff.");
-                    done=true;break;
+                    if(openBarrier)
+                    {
+                        if(loop.FieldId!=66)throw new InvalidOperationException("The Sand Barrier sequence reached another field.");
+                        barrierSeen=true;
+                        if(world.Variables.Read(0,false)==52 && (world.Variables.Read(192,false)&0x200)!=0 && returnedToShelter && barrierSpeech){done=true;break;}
+                    }
+                    else
+                    {
+                        if(!purchased || !footVisited || world.Variables.Read(0,false)!=51 || loop.FieldId!=66 || shopVisits<1 || !ReferenceEquals(world.Roster.Get(0),fei) || !ReferenceEquals(world.Roster.Get(3),bart))throw new InvalidOperationException("The workshop skipped its original shop or canonical party handoff.");
+                        done=true;break;
+                    }
                 }
+                if(openBarrier && barrierSeen && loop.FieldId==71 && world.Variables.Read(0,false)==52)returnedToShelter=true;
                 if(loop.Shop.IsOpen)
                 {
                     if(!purchased || loop.Shop.State?.Catalog.Merchant!=1)throw new InvalidOperationException("The shelter opened the wrong character merchant.");
@@ -59,7 +71,8 @@ public partial class ValidateCaveWorkshop : Node
                     await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
                     Input.ParseInputEvent(new InputEventKey {Keycode=Key.Escape,PhysicalKeycode=Key.Escape,Pressed=false});
                     await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
-                    if(loop.Shop.IsOpen)throw new InvalidOperationException("The character merchant did not accept its normal Cancel input.");
+                    if(openBarrier && barrierSeen && loop.FieldId==71 && world.Variables.Read(0,false)==52)returnedToShelter=true;
+                if(loop.Shop.IsOpen)throw new InvalidOperationException("The character merchant did not accept its normal Cancel input.");
                     footVisited=true;path.Clear();quiet=0;continue;
                 }
                 if(loop.GearShop.IsOpen)
@@ -93,23 +106,28 @@ public partial class ValidateCaveWorkshop : Node
                 var view=loop.FieldView!;var field=view.Field;field.SetPhysicsProcess(false);GetNode<SceneManager>("/root/SceneManager").RestorePresentationPoses();
                 foreach(var dialogue in field.Dialogues.Values)
                 {
-                    string text=dialogue.Label.Text;if(text!=previous){previous=text;storyLines++;GD.Print($"CAVE_WORKSHOP_DIALOGUE {text.Replace('\n',' ').Substring(0,Math.Min(text.Length,80))}");}
+                    string text=dialogue.Label.Text;barrierSpeech|=text.Contains("sand barrier");if(text!=previous){previous=text;storyLines++;GD.Print($"CAVE_WORKSHOP_DIALOGUE {text.Replace('\n',' ').Substring(0,Math.Min(text.Length,80))}");}
                 }
                 if(field.DialogueChoices.TryGetValue("3",out var choice) && field.Dialogues.TryGetValue("3",out var menu))
                 {
                     int selected=menu.Label.Text.Contains("Got any parts")?2:menu.Label.Text.Contains("Sell us Gear parts")?3:menu.Label.Text.Contains("For Gear") || menu.Label.Text.Contains("Parts for Gears")?(purchased?3:2):choice.Selected;
                     if(choice.Selected!=selected)field.SelectDialogue(choice.Selected<selected?1:-1);
                 }
+                if(openBarrier && loop.FieldId==66 && world.Variables.Read(0,false)==51 && ++barrierTicks==180 && capture!=null)
+                {
+                    await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);using var image=GetViewport().GetTexture().GetImage();image.Convert(Image.Format.Rgba8);if(GetViewport().UseHdr2D)image.LinearToSrgb();image.SavePng(capture);capture=null;
+                }
                 field.AdvanceDialogue();
                 foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right","field_jump"})Input.ActionRelease(action);
                 if(!field.ControlEnabled || field.Dialogues.Count>0){path.Clear();stationary=0;quiet=0;}
-                if(field.ControlEnabled && field.Dialogues.Count==0)
+                bool leaveShelter=openBarrier?returnedToShelter:purchased && footVisited;
+                if(loop.FieldId==71 && field.ControlEnabled && field.Dialogues.Count==0)
                 {
                     quiet++;
                     var player=field.Actors[field.PlayerId];var surface=field.WalkLayer!;
                     if(path.Count==0)
                     {
-                        var target=purchased && footVisited?new Vector3(0,0,26):field.Actors["3"].Position+new Vector3(0,0,1.2f);
+                        var target=leaveShelter?new Vector3(0,0,26):field.Actors["3"].Position+new Vector3(0,0,1.2f);
                         var end=field.SurfacePosition(target,-1,surface,new(Class:field.MovementClasses.Player,AllowUphill:true));
                         if(!end.Ok || field.PlayerTriangle<0)throw new InvalidOperationException($"No workshop destination surface: player={player.Position}, target={target}.");
                         var previousTriangle=new int[surface.Triangles.Length];Array.Fill(previousTriangle,-1);int from=field.PlayerTriangle;previousTriangle[from]=from;var search=new Queue<int>();search.Enqueue(from);
@@ -130,7 +148,7 @@ public partial class ValidateCaveWorkshop : Node
                         path.Enqueue(end.Position);GD.Print($"CAVE_WORKSHOP_WALK player={player.Position} target={target} npc={field.Actors["3"].Position}");
                     }
                     while(path.Count>1 && new Vector2(path.Peek().X-player.Position.X,path.Peek().Z-player.Position.Z).Length()<.35f)path.Dequeue();
-                    var aim=path.Peek()-player.Position;aim.Y=0;if(!(purchased && footVisited) && path.Count==1)aim=field.Actors["3"].Position-player.Position;aim=aim.Normalized();
+                    var aim=path.Peek()-player.Position;aim.Y=0;if(!leaveShelter && path.Count==1)aim=field.Actors["3"].Position-player.Position;aim=aim.Normalized();
                     Vector2 selected=default;float best=float.NegativeInfinity;
                     for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)
                     {
@@ -140,7 +158,7 @@ public partial class ValidateCaveWorkshop : Node
                         if(score>best){best=score;selected=new(x,y);}
                     }
                     if(selected.X!=0)Input.ActionPress(selected.X>0?"ui_right":"ui_left");if(selected.Y!=0)Input.ActionPress(selected.Y>0?"ui_down":"ui_up");field._PhysicsProcess(0);
-                    if(!(purchased && footVisited) && player.Position.DistanceTo(field.Actors["3"].Position+field.ActorInteractionOffsets.GetValueOrDefault("3"))<(field.ActorBounds.GetValueOrDefault("3")?.Radius??.35f)+.85f)field.RequestInteraction();
+                    if(!leaveShelter && player.Position.DistanceTo(field.Actors["3"].Position+field.ActorInteractionOffsets.GetValueOrDefault("3"))<(field.ActorBounds.GetValueOrDefault("3")?.Radius??.35f)+.85f)field.RequestInteraction();
                     stationary=player.Position.DistanceTo(last)<.005f?stationary+1:0;last=player.Position;
                     if(quiet>1800 || stationary>240)throw new InvalidOperationException($"Workshop movement stalled: player={player.Position}, target={path.Peek()}, end_count={path.Count}, npc={field.Actors["3"].Position}, heading={field.ActorHeadings.GetValueOrDefault(field.PlayerId)}, player_triangle={field.PlayerTriangle}.");
                 }
@@ -149,6 +167,11 @@ public partial class ValidateCaveWorkshop : Node
             }
             if(!done)throw new InvalidOperationException("The workshop did not reach its original exit.");
             if(output!=null){using var stream=System.IO.File.Create(output);using var writer=new Utf8JsonWriter(stream);world.WriteSave(writer);}
+            if(openBarrier)
+            {
+                if(!ReferenceEquals(world.Roster.Get(0),fei) || !ReferenceEquals(world.Roster.Get(3),bart) || storyLines<10)throw new InvalidOperationException("The barrier sequence skipped the original Balthasar story or replaced its party.");
+                GD.Print($"XENO_CAVE_BARRIER_PASS story_lines={storyLines} canonical_roster=1 source_progress={world.Variables.Read(0,false)} original_barrier_cutscene=1 shelter_return=1 original_exit=66");GetTree().Quit();return;
+            }
             GD.Print($"XENO_CAVE_WORKSHOP_PASS shop_visits={shopVisits} story_lines={storyLines} canonical_roster=1 engine_purchase=1 serviced_pilots=2 character_shop=1 keyboard_input=1 original_exit=66");GetTree().Quit();
         }
         catch(Exception error){GD.PushError(error.ToString());GetTree().Quit(1);}

@@ -622,6 +622,16 @@ roster and follower. Natural battles use ordinary player input, including Fei’
 Ether attack against the armored Gear. Later encounters use the original escape
 command when his Gear needs repair; victories and escapes are counted separately.
 
+Return from the earned Great Hall exit with `--sensors-passage`,
+`--sensors-chamber` and `--sensors-shelter`, passing each output to the next
+check. They require both sensor flags and walk back to Balthasar without
+replaying the earlier terminal briefing. `validate_cave_workshop.tscn --open-barrier` then talks to Balthasar, runs the original Sand Barrier
+opening, follows the return to his shelter and the Calamity warning, and
+requires the original progress52/leave-shelter handoff. Run this mode on an
+isolated display; `--capture` retains the barrier cutscene locally.
+Field backgrounds use their own shared-engine environment; original depth fog
+affects geometry without filling an empty cave background with the fog color.
+
 `python tests/validate_gear_equipment.py disc1.bin` executes all five original
 Gear recalculation routines against the typed implementation, including accessory
 and multi-weapon effects, active/inactive roster ownership and save round trips.

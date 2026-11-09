@@ -171,7 +171,7 @@ public sealed partial class XenoSceneBindings
                     if(!double.IsFinite(scale) || scale<=0)throw new ArgumentException("Invalid fog distance scale.");
                     float minimum=args.TryGetProperty("minimum_span",out var span)?span.GetSingle():0;
                     if(!float.IsFinite(minimum) || minimum<0)throw new ArgumentException("Invalid retained fog span.");
-                    apply = (XenoWorld world, in PresentationReceipt _) => scene.SetDepthFog(tint, (float)(near(world)*scale), (float)(far(world)*scale),minimum);
+                    apply = (XenoWorld world, in PresentationReceipt _) => scene.SetDepthFog(tint, (float)(near(world)*scale), (float)(far(world)*scale),minimum,affectBackground:false);
                 }
             }
         }

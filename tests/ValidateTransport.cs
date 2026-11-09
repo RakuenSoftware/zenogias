@@ -15,7 +15,7 @@ public partial class ValidateTransport:Node
         var loop=GetNode<TitleLoop>("/root/TitleLoop");loop.SetPhysicsProcess(false);loop.Paused=true;
         try
         {
-            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");string? worldPath=null,capture=null,output=null;Stage stage=Stage.Flyover;bool skipMovies=false,trace=false,poseCheck=false,sensorRetreat=false;
+            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");string? worldPath=null,capture=null,output=null;Stage stage=Stage.Flyover;bool skipMovies=false,trace=false,poseCheck=false,sensorRetreat=false,sensorsReturn=false;
             foreach(string argument in OS.GetCmdlineUserArgs())
             {
                 if(argument=="--dream")stage=Stage.Dream;
@@ -37,6 +37,9 @@ public partial class ValidateTransport:Node
                 else if(argument=="--cave-passage")stage=Stage.CavePassage;
                 else if(argument=="--cave-chamber")stage=Stage.CaveChamber;
                 else if(argument=="--cave-shelter")stage=Stage.CaveShelter;
+                else if(argument=="--sensors-passage"){stage=Stage.CavePassage;sensorsReturn=true;}
+                else if(argument=="--sensors-chamber"){stage=Stage.CaveChamber;sensorsReturn=true;}
+                else if(argument=="--sensors-shelter"){stage=Stage.CaveShelter;sensorsReturn=true;}
                 else if(argument=="--cave-return")stage=Stage.CaveReturn;
                 else if(argument=="--cave-hall-sensor")stage=Stage.CaveHallSensor;
                 else if(argument=="--cave-retrace")stage=Stage.CaveRetrace;
@@ -60,7 +63,7 @@ public partial class ValidateTransport:Node
             var world=loop.Campaign;var fei=world.Roster.Get(0);var citan=world.Roster.Get(2);
             if(stage is Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor)
             {
-                if(world.Variables.Read(0,false)!=(stage is Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor?51:48) || world.Roster.Active.Count!=2 || world.Roster.Active[0]!=fei || world.Roster.Active[1]!=world.Roster.Get(3))throw new InvalidOperationException("The cave passage requires the earned Fei/Bart exploration party.");
+                if(world.Variables.Read(0,false)!=(sensorsReturn || stage is Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor?51:48) || world.Roster.Active.Count!=2 || world.Roster.Active[0]!=fei || world.Roster.Active[1]!=world.Roster.Get(3))throw new InvalidOperationException("The cave passage requires the earned Fei/Bart exploration party.");
             }
             else if(stage==Stage.CaveEntrance)
             {
@@ -75,10 +78,11 @@ public partial class ValidateTransport:Node
                 if(world.Variables.Read(0,false)!=45 || world.Roster.Active.Count!=1 || world.Roster.Active[0]!=fei || !fei.Mounted)throw new InvalidOperationException("The cave opening requires the earned transport Gear victory.");
             }
             else if(world.Variables.Read(0,false)!=(stage is Stage.Attack or Stage.Surface or Stage.Desert or Stage.SecondAttack or Stage.Cell or Stage.Deck or Stage.Hold or Stage.Escape or Stage.Launch or Stage.Duel?43:42) || world.Roster.Active.Count!=2 || world.Roster.Active[0]!=(stage is Stage.SecondAttack or Stage.Cell?world.Roster.Get(3):fei) || world.Roster.Active[1]!=citan)throw new InvalidOperationException("The transport requires the original Wyrm victory handoff.");
+            if(sensorsReturn && (world.Variables.Read(192,false)&0x18)!=0x18)throw new InvalidOperationException("The shelter return requires both earned Sand Sensor acknowledgements.");
             int initial=stage switch {Stage.Dream or Stage.Observer=>56,Stage.Cain=>515,Stage.Attack or Stage.SecondAttack=>287,Stage.Surface=>280,Stage.Desert=>278,Stage.Cell=>60,Stage.Deck=>58,Stage.Hold=>57,Stage.Escape=>59,Stage.Launch=>61,Stage.Duel=>62,Stage.CaveFall=>72,Stage.CaveLanding=>281,Stage.CaveEntrance or Stage.CaveHallSensor=>64,Stage.CavePassage or Stage.CaveRetrace=>67,Stage.CaveChamber or Stage.CaveSensor=>65,Stage.CaveShelter or Stage.CaveReturn=>66,_=>63};
             int destination=stage switch {Stage.Dream=>515,Stage.Cain=>56,Stage.Observer=>287,Stage.Attack=>280,Stage.Surface=>278,Stage.Desert=>287,Stage.SecondAttack=>60,Stage.Cell=>58,Stage.Deck=>57,Stage.Hold=>59,Stage.Escape=>61,Stage.Launch=>62,Stage.Duel=>72,Stage.CaveFall=>281,Stage.CaveLanding=>64,Stage.CaveEntrance or Stage.CaveHallSensor=>67,Stage.CavePassage=>65,Stage.CaveRetrace=>64,Stage.CaveChamber=>66,Stage.CaveSensor=>sensorRetreat?67:66,Stage.CaveShelter=>71,Stage.CaveReturn=>65,_=>56};
             var path=new System.Collections.Generic.Queue<Vector3>();Xeno.Combat.BattleState? activeBattle=null;
-            loop.ChangeField(initial|(stage is Stage.CaveEntrance or Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor?0x4000:0),stage==Stage.Hold?1:stage==Stage.CaveReturn?3:stage==Stage.CaveSensor?2:stage is Stage.CaveRetrace or Stage.CaveHallSensor?1:0);bool observer=false,preparedOverlay=false,completed=false,captured=false,boulderCaptured=false;int ticks=0,chamberStage=0,chamberChoices=0,chamberQuiet=0,boulderQuiet=0,combatInputs=0,commandedParty=0,playerCameraTicks=0,victories=0,escapes=0,navigationLayer=-1,stationary=0;Vector3 lastPosition=Vector3.Inf,companionOrigin=Vector3.Inf;float sensorJumpHeight=0;bool sensorJumpSeen=false;bool sensorClimbed=false,sensorLaunching=false,sensorDropping=false,poseSeen=false,followed=false,fighting=false,retreating=false,battleWon=false,battleEscaped=false,duelWon=false,areaDirections=false,currentSituation=false;ulong speakers=0;
+            loop.ChangeField(initial|(stage is Stage.CaveEntrance or Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor?0x4000:0),stage==Stage.Hold?1:stage==Stage.CaveReturn?3:stage==Stage.CaveSensor?2:stage is Stage.CaveRetrace or Stage.CaveHallSensor?1:0);bool observer=false,preparedOverlay=false,completed=false,captured=false,boulderCaptured=false;int ticks=0,chamberStage=stage==Stage.CaveChamber && sensorsReturn?2:0,chamberChoices=0,chamberQuiet=0,boulderQuiet=0,combatInputs=0,commandedParty=0,playerCameraTicks=0,victories=0,escapes=0,navigationLayer=-1,stationary=0;Vector3 lastPosition=Vector3.Inf,companionOrigin=Vector3.Inf;float sensorJumpHeight=0;bool sensorJumpSeen=false;bool sensorClimbed=false,sensorLaunching=false,sensorDropping=false,poseSeen=false,followed=false,fighting=false,retreating=false,battleWon=false,battleEscaped=false,duelWon=false,areaDirections=false,currentSituation=false;ulong speakers=0;
             for(int tick=0;tick<36000;tick++)
             {
                 if(skipMovies && loop.FieldMovie is {Active:not null} movie)loop.FieldMovieFinished(movie.Receipt);
@@ -97,8 +101,8 @@ public partial class ValidateTransport:Node
                     if(stage==Stage.CaveFall && (world.Variables.Read(0,false)!=48 || world.Roster.Active.Count!=2 || world.Roster.Active[0]!=fei || world.Roster.Active[1]!=world.Roster.Get(3)))throw new InvalidOperationException("The cave opening lost the original Fei/Bart handoff.");
                     if(stage==Stage.CaveLanding && (!loop.FieldGearGraphics || world.Roster.Active.Count!=1 || world.Roster.Active[0]!=fei))throw new InvalidOperationException("The cave entrance lost the native Gear drawing mode.");
                     if(stage is Stage.CaveEntrance or Stage.CavePassage && (world.Roster.Active.Count!=2 || world.Roster.Active[0]!=fei || world.Roster.Active[1]!=world.Roster.Get(3) || !fei.Mounted || !world.Roster.Get(3).Mounted || (commandedParty&3)!=3 || victories==0))throw new InvalidOperationException("Cave exploration must retain both canonical pilots and accept commands for each Gear.");
-                    if(stage==Stage.CaveChamber && (chamberStage!=2 || (chamberChoices&12)!=12 || !areaDirections || !currentSituation || (world.Variables.Read(192,false)&0x1000)==0))throw new InvalidOperationException("The cave terminal's two source choices and Bart's observation must complete before leaving.");
-                    if(stage==Stage.CaveShelter && ((world.Variables.Read(192,false)&0x4000)==0 || (speakers&1)==0 || world.Roster.Active.Count!=2 || world.Roster.Active[0]!=fei || world.Roster.Active[1]!=world.Roster.Get(3) || fei.Mounted || world.Roster.Get(3).Mounted))throw new InvalidOperationException("The shelter approach skipped Bart's discovery or failed to dismount both canonical pilots.");
+                    if(stage==Stage.CaveChamber && !sensorsReturn && (chamberStage!=2 || (chamberChoices&12)!=12 || !areaDirections || !currentSituation || (world.Variables.Read(192,false)&0x1000)==0))throw new InvalidOperationException("The cave terminal's two source choices and Bart's observation must complete before leaving.");
+                    if(stage==Stage.CaveShelter && ((world.Variables.Read(192,false)&0x4000)==0 || !sensorsReturn && (speakers&1)==0 || world.Roster.Active.Count!=2 || world.Roster.Active[0]!=fei || world.Roster.Active[1]!=world.Roster.Get(3) || fei.Mounted || world.Roster.Get(3).Mounted))throw new InvalidOperationException("The shelter approach skipped Bart's discovery or failed to dismount both canonical pilots.");
                     if(stage==Stage.CaveHallSensor && (!areaDirections || (world.Variables.Read(192,false)&0x18)!=0x18))throw new InvalidOperationException("Both original cave sensors must be disengaged before the Great Hall return.");
                     if(stage==Stage.CaveSensor && (!areaDirections || (world.Variables.Read(192,false)&0x10)==0))throw new InvalidOperationException("The Waterfall Grotto sensor did not acknowledge disengagement before its original return.");
                     if(stage==Stage.CaveReturn && (!fei.Mounted || !world.Roster.Get(3).Mounted || fei.Gear.EngineId!=5))throw new InvalidOperationException("The shelter return did not restore the original mounted party and its purchased engine.");
