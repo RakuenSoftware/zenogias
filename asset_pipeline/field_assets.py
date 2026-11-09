@@ -39,7 +39,7 @@ class FieldAssetImporter:
             assets[key] = dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
         with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:
             temporary = Path(temporary)
-            assets.update(cls.install_fields(disc,destination,(4,2,3,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26,29,30,31,32,33,34,35,36,37,38,39,40,45,53)))
+            assets.update(cls.install_fields(disc,destination,(4,2,3,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26,29,30,31,32,33,34,35,36,37,38,39,40,45,49,53)))
             # Retail playable-character batches address directory 4 at character+5 (one-based files).
             for character in range(11):
                 identifier='fei' if character==0 else 'citan' if character==2 else f'party-{character}'
@@ -53,7 +53,7 @@ class FieldAssetImporter:
             # native room scripts for persistent story progress on this route.
             initial_party=disc.initial_campaign_state()['party']
             programs += [compile_disc_field(disc,field,party=initial_party if field==3 else [0],reachable_only=True) for field in (1,2,3,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26)]
-            programs += [compile_disc_field(disc,field,party=[0,2],reachable_only=True) for field in (29,30,31,32,33,34,35,36,37,38,39,40,45,53)]
+            programs += [compile_disc_field(disc,field,party=[0,2],reachable_only=True) for field in (29,30,31,32,33,34,35,36,37,38,39,40,45,49,53)]
             special_resources={command['args']['asset'] for program in programs for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.special_animation'}
             for resource in sorted(special_resources):
                 assets.update(CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+resource-2)).install(destination,f'special-{resource}'))
@@ -562,7 +562,7 @@ class FieldAssetImporter:
             image.save(destination/(name+'.png'))
             document['particle_shapes'][str(index)] = dict(texture=name,size=[width/2,height/2],offset=[dx/4,-dy/4],filter='linear')
         document['texture_patches'] = {}
-        if self.field in (7,11,12,13,19):
+        if self.field in (7,11,12,13,19,49):
             from .field_events import compile_disc_field
             program = compile_disc_field(self.disc,self.field,initial_progress=6 if self.field==13 else 7,party=[0],reachable_only=True)
             operations = {}
@@ -594,5 +594,38 @@ class FieldAssetImporter:
                 document['texture_patches'][patch] = replacements
             self.texture_words = words
             self.textures = originals
+        document['texture_strips']={}
+        for number,animation in enumerate(program.get('source',{}).get('texture_animations',[])):
+            sx,sy,width,height,count,dx,dy,velocity=animation['parameters'];drawings=[]
+            band_height=height//count
+            for texture in tuple(self.textures):
+                if not texture.startswith('texture-'):continue
+                _,status,clut,*tail=texture.split('-');status=int(status,16);clut=int(clut,16)
+                depth=(status>>7)&3;packing=4>>depth;page_x=(status&15)*64;page_y=((status>>4)&1)*256
+                if depth<2:
+                    px,py=(clut&63)*16,clut>>6
+                    if dy<=py<dy+height and dx<px+(16 if depth==0 else 256) and dx+width>px:raise ValueError('Animated palette strips require palette conversion.')
+                atlas=bool(tail and tail[0]=='atlas');padding=8 if atlas else 0
+                regions=self.texture_layouts[texture][2] if atlas else [(*(map(int,tail) if tail else (0,0,256,256)),0,0)]
+                spans=[]
+                for u,v,w,h,x,y in regions:
+                    relative=page_x*packing+u-dx*packing
+                    for row in range(h+padding*2):
+                        source_y=page_y+v+min(h-1,max(0,row-padding))-dy
+                        if not 0<=source_y<height:continue
+                        strip=source_y//band_height
+                        if padding and 0<=relative<width*packing:spans.append([strip,x,y+row,padding,relative,source_y,packing,True])
+                        first=max(0,-relative);last=min(w,width*packing-relative)
+                        if first<last:spans.append([strip,x+padding+first,y+row,last-first,relative+first,source_y,packing,False])
+                        if padding and 0<=relative+w-1<width*packing:spans.append([strip,x+padding+w,y+row,padding,relative+w-1,source_y,packing,True])
+                if not spans:continue
+                if any(texture in replacements for replacements in document['texture_patches'].values()) or any(any(previous['texture']==texture for previous in installed['drawings']) for installed in document['texture_strips'].values()):raise ValueError('Interacting texture strips and replacements require one composed drawing.')
+                if sx%64+width>64 or sy%256+height>256:raise ValueError('Texture strips cross their decoded source page.')
+                source_status=(status&~31)|(sx//64)|((sy//256)<<4)
+                key=self.texture(source_status,clut,((sx%64)*packing,sy%256,width*packing,height))
+                source=f'strip-{number}-{status:04x}-{clut:04x}'
+                self.textures[source]=self.textures[key];self.textures[source].save(destination/(source+'.png'))
+                drawings.append(dict(texture=texture,source=source,spans=spans))
+            document['texture_strips'][str(number)]=dict(width_words=width,strips=count,shift=4,velocity=(velocity+128)%256-128,drawings=drawings)
         (destination / 'field.json').write_text(json.dumps(document, separators=(',', ':')) + '\n')
         return document

@@ -36,7 +36,7 @@ def main():
         else:
             assets=FieldAssetImporter.install_intro(disc,converted)
             (converted/'assets.json').write_text(json.dumps(assets))
-        dazil_fields=(29,30,31,32,33,34,35,36,37,38,39,40,45,53)
+        dazil_fields=(29,30,31,32,33,34,35,36,37,38,39,40,45,49,53)
         required={f'field.{field}' for field in (1,5,6,7,8,9,10,11,12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,1024)+dazil_fields}
         required.update(f'field.{field}.events' for field in (1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,23,24,25,26,27,28,1024))
         required.update(f'field.{field}.events' for field in dazil_fields)
@@ -65,6 +65,25 @@ def main():
             assert all(0<=reaction['program']<len(battle['catalog']) for reaction in battle['battle_reactions']),('Unbound original reaction program',encounter)
             identities=[(decision['source']['slot'],decision['source']['program']) for decision in combat['decisions']]
             assert len(identities)==len(set(identities)),('Duplicate original enemy decision owner',encounter)
+        gear_resources=set()
+        for field,encounter in ((2,1),(2,2),(2,3),(24,15)):
+            document=json.loads((converted/assets[f'battle.{field}.{encounter}']['file']).read_text())
+            drawing=json.loads((converted/assets[f'battle.{field}.{encounter}.cinematic']['file']).read_text())
+            owners={str(actor['id']):actor['rig'] for actor in document['combatants']}
+            clips={}
+            for actor,resource in owners.items():
+                assert resource.startswith(f'battle-{field}-{encounter}-'),('A battle rig has another encounter owner',field,encounter,resource)
+                assert {'rig.'+resource,'rig.'+resource+'.definition'}<=assets.keys(),resource
+                definition=json.loads((converted/assets['rig.'+resource+'.definition']['file']).read_text())
+                clips[actor]={clip for plan in definition['plans'].values() for clip in plan['clips']}
+            assert not gear_resources&set(owners.values()),('Conflicting installed battle rig identities',field,encounter)
+            gear_resources.update(owners.values())
+            commands=[command for flow in drawing['catalog'] for command in flow.get('enter_commands',[])+flow.get('end_commands',[])]+[command for flow in drawing['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
+            for command in commands:
+                if command['type']=='rig.animation' and command['args']['actor'] in clips:
+                    assert set(command['args']['clips'])<=clips[command['args']['actor']],('Installed Gear drawing lost its original clips',field,encounter,command)
+        flyover=json.loads((converted/assets['field.49']['file']).read_text())
+        assert flyover['texture_strips']['0']['drawings'],('Missing original flyover texture animation')
         for resource,animation in ((0,12),(8,7)):
             definition=json.loads((converted/assets[f'rig.{resource}.definition']['file']).read_text())
             assert str(animation) in definition['plans'],('Missing source flyover animation',resource,animation)
@@ -99,7 +118,7 @@ def main():
         records[key]=dict(record,file=str(relative))
     manifest=dict(schema=4,display_aspect=[4,3],source_discs=original['source_discs'],assets=records)
     pending=output/'manifest.json.tmp';pending.write_text(json.dumps(manifest,separators=(',',':'))+'\n');pending.replace(output/'manifest.json')
-    print(f'XENO_FRESH_ROUTE_INSTALL_PASS campaign_assets={len(assets)} fields=42 mountain_encounters={len(active)} forest_encounters={len(forest_encounters)} desert_encounters={len(desert_encounters)} cached_campaign_assets=0 source_script_hashes=34',flush=True)
+    print(f'XENO_FRESH_ROUTE_INSTALL_PASS campaign_assets={len(assets)} fields=43 mountain_encounters={len(active)} forest_encounters={len(forest_encounters)} desert_encounters={len(desert_encounters)} cached_campaign_assets=0 source_script_hashes=35',flush=True)
     if args.route_checks:
         for scene,arguments,timeout in (
             ('validate_worldmap',['--installation='+str(output),'--mountain'],240),

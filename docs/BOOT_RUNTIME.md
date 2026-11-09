@@ -427,8 +427,25 @@ and every victory returns to the retained field. Captures include the Item list
 and healing effects. Supply the earned purchase save for sustained combat;
 the check neither refills resources nor forces formation selection. Its output
 lists the formations actually fought. The production installer includes Dazil's
-fields, shops and the four original desert formations. Later desert story
-scenes and the remaining Aveh/Nisan route are still under development.
+fields, shops and the four original desert formations. `--story` walks the original desert boundary into the flyover scene (49) and
+verifies its return to field53 with the original story flags. Its captured views
+cover the camera sequence; `--resume-flyover` replays that scene for visual checks
+from an earned save. `--assets-root=<installation>` loads an entire fresh
+installation for either qualifier. The bike scene and remaining Aveh/Nisan route
+are still under development.
+
+`tests/validate_texture_strips.py --disc=<owned disc> --executable=<owned US EXE>`
+executes the original strip constructor, velocity handler and GPU copies. It
+compares the converted flyover atlas, including padded regions, with those
+copies and checks the original fog minimum-span rule. The shared-renderer surface
+check validates signed accumulation, wrapping, independent strips, imported
+mipmaps and untouched pixels on an isolated display. Native fog spans below 100
+source units retain their preceding range while their color still updates.
+
+Installed Gear libraries have distinct field/formation resource identities.
+This prevents Rankar's model and animation definitions from replacing the
+opening battle's resources. The production installation check verifies each
+battle's rig ownership and referenced drawing clips.
 
 The shared-engine legacy property-bag executors and their displaced drivers have
 been removed. Native combat uses the canonical roster and the WOL command engine.
@@ -516,7 +533,7 @@ or playback completion is injected by the scene check.
 
 The remaining work includes the other Item audiovisual families, player Chi/Ether,
 the complete combat HUD and main menu, and the campaign beyond Dazil and the
-early desert encounters.
+early desert encounters and flyover.
 The continuous mountain check reaches the burning-village entrance;
 `--burning-story` continues through its original battles, aftermath and exile.
 The earned forest campaign then supplies the entrance/camp and morning/exit

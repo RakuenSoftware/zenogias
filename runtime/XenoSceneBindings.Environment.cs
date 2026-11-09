@@ -79,7 +79,7 @@ public sealed partial class XenoSceneBindings
         foreach (var property in args.EnumerateObject())
         {
             bool valid = type switch { "presentation.pause" => property.Name is "domain" or "ticks", "camera.shake" => property.Name is "amplitude" or "ticks" or "pattern" or "space" or "period",
-                "environment.ambient" => property.Name is "color" or "color_space", "environment.fog" => property.Name is "color" or "near" or "far", "lighting.directional" => property.Name is "id" or "color" or "color_space" or "direction" or "red" or "green" or "blue" or "direction_x" or "direction_y" or "direction_z",
+                "environment.ambient" => property.Name is "color" or "color_space", "environment.fog" => property.Name is "color" or "near" or "far" or "distance_scale" or "minimum_span", "lighting.directional" => property.Name is "id" or "color" or "color_space" or "direction" or "red" or "green" or "blue" or "direction_x" or "direction_y" or "direction_z",
                 "lighting.distance"=>property.Name is "id" or "start_color" or "end_color" or "distance" or "quantum" or "color_space" or "origin" or "actor" or "enabled",_ => false };
             if (!valid) throw new ArgumentException("Unbound " + type + " argument: " + property.Name);
         }
@@ -150,7 +150,11 @@ public sealed partial class XenoSceneBindings
                     if (bound && operands.TryGetProperty("near", out var path)) near = NumberPath(path);
                     if (bound && operands.TryGetProperty("far", out path)) far = NumberPath(path);
                     if (near == null || far == null) throw new ArgumentException("Depth fog needs bound near and far distances.");
-                    apply = (XenoWorld world, in PresentationReceipt _) => scene.SetDepthFog(tint, (float)near(world), (float)far(world));
+                    double scale=args.TryGetProperty("distance_scale",out var factor)?factor.GetDouble():1;
+                    if(!double.IsFinite(scale) || scale<=0)throw new ArgumentException("Invalid fog distance scale.");
+                    float minimum=args.TryGetProperty("minimum_span",out var span)?span.GetSingle():0;
+                    if(!float.IsFinite(minimum) || minimum<0)throw new ArgumentException("Invalid retained fog span.");
+                    apply = (XenoWorld world, in PresentationReceipt _) => scene.SetDepthFog(tint, (float)(near(world)*scale), (float)(far(world)*scale),minimum);
                 }
             }
         }

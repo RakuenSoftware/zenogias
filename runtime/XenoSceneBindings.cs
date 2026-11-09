@@ -349,6 +349,14 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             string patch=args.GetProperty("patch").GetString()!; var scene=_scene;
             var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>scene.ApplyTexturePatch(patch)); return _=>prepared;
         }
+        if(type is "textures.strips.start" or "textures.strips.velocity")
+        {
+            foreach(var property in args.EnumerateObject())if(property.Name!="animation" && (type!="textures.strips.velocity" || property.Name is not ("strip" or "velocity")))throw new ArgumentException("Unbound texture strip argument.");
+            if(command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext())throw new ArgumentException("Texture strip operands require installed selectors.");
+            string animation=args.GetProperty("animation").GetString()!;var scene=_scene;
+            int strip=type=="textures.strips.velocity"?args.GetProperty("strip").GetInt32():0,velocity=type=="textures.strips.velocity"?args.GetProperty("velocity").GetInt32():0;
+            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>type=="textures.strips.start"?scene.StartTextureStripAnimation(animation):scene.SetTextureStripVelocity(animation,strip,velocity));return _=>prepared;
+        }
         if (type=="actor.model_screen_scale")
         {
             if (command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext()) throw new ArgumentException("Model screen scale settings must bind at import.");

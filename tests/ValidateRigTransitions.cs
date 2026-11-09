@@ -13,7 +13,7 @@ public partial class ValidateRigTransitions : Node
         try
         {
             GetNode<TitleLoop>("/root/TitleLoop").Paused = true; var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); int compared = 0, failed = 0;
-            foreach (var test in new[] { ("battle-weltall", "bank2_pose65", "pose_2_loop"), ("battle-weltall", "bank2_pose67", "pose_1_loop"), ("battle-enemy0", "pose_19", "pose_1_loop"), ("battle-enemy2", "pose_19", "pose_1_loop") })
+            foreach (var test in new[] { ("battle-2-1-weltall", "bank2_pose65", "pose_2_loop"), ("battle-2-1-weltall", "bank2_pose67", "pose_1_loop"), ("battle-2-1-enemy0", "pose_19", "pose_1_loop"), ("battle-2-1-enemy2", "pose_19", "pose_1_loop") })
             {
                 var actual = (assets.RigContent(test.Item1) ?? throw new InvalidOperationException("Missing installed rig: " + test.Item1)).Scene; var reference = (assets.RigContent(test.Item1) ?? throw new InvalidOperationException("Missing installed rig: " + test.Item1)).Scene; AddChild(actual); AddChild(reference); actual.Visible = false; reference.Visible = false;
                 var a = (AnimationPlayer)actual.FindChildren("*", "AnimationPlayer", true, false)[0]; var r = (AnimationPlayer)reference.FindChildren("*", "AnimationPlayer", true, false)[0]; a.CallbackModeProcess = AnimationMixer.AnimationCallbackModeProcess.Manual; r.CallbackModeProcess = AnimationMixer.AnimationCallbackModeProcess.Manual;

@@ -50,13 +50,13 @@ class FieldEventCompiler:
             dict(id='field.encounters.check',auto_start=True,repeatable=True,journal_transitions=False,when=dict(path=own+['requested'],op='gt',value_path=own+['completed']),entry='gate',enter=[dict(op='copy',path=own+['running'],value_path=own+['requested'])],on_end=[dict(op='copy',path=own+['completed'],value_path=own+['running'])],nodes=check),
         ],actions={'field.encounter_input':dict(effects=[dict(op='copy',path=own+[name],scope='facts',value_path=[name]) for name in ('buttons','controlled_actor','dialogues')])},world=dict(period=0,count=0,reset_requested=False,countdown=0,timers=[65535]*32,index=0,candidate=0,span=0,found=-1,roll=0,selected=-1,requested=0,running=0,completed=0,buttons=0,controlled_actor='',dialogues={}))
 
-    def __init__(self, script, field=490, actor=0, slot=0, dialogs=None, initial_progress=None, party=None, triggers=None, sprite_bank_count=None, gear_owners=None, player_actor=1):
+    def __init__(self, script, field=490, actor=0, slot=0, dialogs=None, initial_progress=None, party=None, triggers=None, sprite_bank_count=None, gear_owners=None, player_actor=1, texture_animations=None):
         self.source = script
         self.field = field
         if len(script) < 0x84:
             raise ValueError('Truncated field script header.')
         self.actors = struct.unpack_from('<I', script, 0x80)[0]
-        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 53) or (field == 490 and self.actors != 1):
+        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 53) or (field == 490 and self.actors != 1):
             raise ValueError('This field is outside the verified campaign conversion route.')
         self.code = script[0x84 + self.actors * 0x40:]
         self.actor, self.slot = actor, slot
@@ -66,6 +66,7 @@ class FieldEventCompiler:
         self.constant_progress = field==2 and initial_progress==3
         self.party = party
         self.player_actor=player_actor
+        self.texture_animations=[] if texture_animations is None else texture_animations
         self.gear_owners=None if gear_owners is None else tuple(gear_owners)
         if sprite_bank_count is not None and (not isinstance(sprite_bank_count,int) or not 0<=sprite_bank_count<=256):raise ValueError("Invalid installed sprite bank count.")
         self.sprite_bank_count=sprite_bank_count
@@ -848,7 +849,12 @@ class FieldEventCompiler:
                 command('rig.heading',dict(actor=str(self.actor),anchor='Gear',offset=math.pi,enabled=enabled))
             elif op == 0xe5:
                 length = 17
-                command('environment.fog',dict(color=[immediate(i)/255 for i in (7,9,11)],near=immediate(13)/64,far=immediate(15)/64))
+                fog=dict(color=[immediate(i)/255 for i in (7,9,11)],distance_scale=1/64,minimum_span=100/64);bindings={}
+                for name,offset in (('near',13),('far',15)):
+                    value=self.word(pc+offset)
+                    if value&0x8000:fog[name]=value&0x7fff
+                    else:bindings[name]=variable(value)
+                command('environment.fog',fog,bindings=bindings)
                 command('environment.ambient',dict(color=[immediate(i)/255 for i in (1,3,5)],color_space='linear'))
             elif op == 0xfe and ex == 0x0c:
                 length = 14
@@ -1145,6 +1151,17 @@ class FieldEventCompiler:
                 length = 14
                 if self.code[pc+13]!=0xfc:raise ValueError(f'Dynamic texture animation requires conversion at {pc:#x}')
                 command('textures.patch',dict(patch=f'{pc:04x}'))
+            elif op==0xda:
+                length=17;parameters=struct.unpack_from('<8H',self.code,pc+1)
+                x,y,width,height,count,sx,sy,speed=parameters
+                if not 0<count<=32 or min(width,height)<1 or height%count or x+width>1024 or sx+width>1024 or y+height>512 or sy+height>512:raise ValueError('Invalid native texture strip animation.')
+                identifier=len(self.texture_animations)
+                self.texture_animations.append(dict(actor=self.actor,pc=pc,parameters=list(parameters)))
+                command('textures.strips.start',dict(animation=str(identifier)))
+            elif op==0xfe and ex==0x40:
+                length=8;bank=immediate(2);index=immediate(4);velocity=(self.word(pc+6)+128)%256-128
+                if bank>=len(self.texture_animations) or index>=self.texture_animations[bank]['parameters'][4]:raise ValueError('Unbound texture strip velocity write.')
+                command('textures.strips.velocity',dict(animation=str(bank),strip=index,velocity=velocity))
             elif op == 0xc7:
                 length = 3
                 command('camera.orbit_by',dict(radians=3.141592653589793/4,ticks=immediate(1)))
@@ -1702,6 +1719,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
             points.append([x/64,-y/64,z/64])
         triggers.append(points)
     actor_count = struct.unpack_from('<I', script, 0x80)[0]
+    texture_animations=[]
     sprite_banks=unpack(bundle[struct.unpack_from('<I',bundle,0x13c)[0]:])
     sprite_bank_count=struct.unpack_from('<I',sprite_banks)[0]
     # Link the source's first party-character initializer to its authored actor.
@@ -1733,7 +1751,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                 continue
             requests[f'{actor}.{slot}'] = dict(requested=0,running=0,completed=0,priority=7,order=0)
             try:
-                compiled = FieldEventCompiler(script, field, actor, slot, dialogs, initial_progress, party, triggers,sprite_bank_count,gear_owners=tuple(map(int,initial['assigned_gears'])),player_actor=player_actor).compile()
+                compiled = FieldEventCompiler(script, field, actor, slot, dialogs, initial_progress, party, triggers,sprite_bank_count,gear_owners=tuple(map(int,initial['assigned_gears'])),player_actor=player_actor,texture_animations=texture_animations).compile()
                 catalog.append(compiled['flow'])
                 variables.update(compiled['variables'])
                 if reachable_only:
@@ -2021,4 +2039,4 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     return dict(schema=1,presentation_hz=30,catalog=catalog,actions=actions,audio_requests=sorted(audio_requests),interactions=interactions,field_rules=field_rules,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
                 world=dict(checkpoint=checkpoint,battle_transition=dict(pending=False),screen_transition=dict(requested=0,running=0,completed=0,ticks=1),initialized_count=0,first_tick=False,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=encounters,encounters_enabled=True,vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, inventory_slots=initial['inventory_slots'], gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0,accumulated=0),**shop_world),
-                source=dict(field=field, player_actor=player_actor, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest(), variable_signed={str(offset):not bool(script[offset//16]&(1<<((offset//2)%8))) for offset in sorted(set(map(int,variables))|{0x3e,0x40,0x42}|({0} if initial_progress is not None else set()))}), errors=errors)
+                source=dict(field=field, texture_animations=texture_animations, player_actor=player_actor, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest(), variable_signed={str(offset):not bool(script[offset//16]&(1<<((offset//2)%8))) for offset in sorted(set(map(int,variables))|{0x3e,0x40,0x42}|({0} if initial_progress is not None else set()))}), errors=errors)

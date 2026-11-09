@@ -73,7 +73,7 @@ def main():
     with XenogearsDisc(args.disc) as disc:
         overlay=unpack(disc.file(disc.dirs[1]+14))
         assert hashlib.sha256(overlay).hexdigest()=='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291'
-        rig=BattleAssetImporter(disc,2,2).rig_importers()['battle-weltall']
+        rig=BattleAssetImporter(disc,2,2).rig_importers()['battle-2-2-weltall']
         poses=rig.parts(rig.parts(rig.parts(rig.auxiliary_data[2])[0])[0])
         records=GearEventCompiler.pose_events(poses[2])
         owned=[bytes.fromhex(record['source']['bytes']) for record in records if record['type']==4]

@@ -116,9 +116,11 @@ public partial class FieldView
                     entity.Flags4=(entity.Flags4&~0x800u)|0x400u;
                 }
             }
-            if (!controlled || !spawn.HasValue) return Error.Ok;
-            assigned = field.SetActorPosition(actor, spawn.Value);
-            return assigned == Error.Ok ? field.AttachPlayer(actor, field.WalkmeshLayers[layerIndex], layerIndex,requireSurface:false) : assigned;
+            if (!controlled) return Error.Ok;
+            if(spawn.HasValue)assigned=field.SetActorPosition(actor,spawn.Value);
+            int selected=spawn.HasValue?layerIndex:field.ActorWalkmeshes.GetValueOrDefault(actor);
+            if((uint)selected>=field.WalkmeshLayers.Length)return Error.InvalidData;
+            return assigned == Error.Ok ? field.AttachPlayer(actor, field.WalkmeshLayers[selected], selected,requireSurface:false) : assigned;
         });
     }
 }

@@ -26,7 +26,7 @@ class BattleCinematicCompiler:
         bundles={command['args']['asset'] for flow in self.program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='battle.choreography_bind'}
         if len(bundles)>1:raise ValueError('Unconverted choreography bank replacement.')
         self.choreography_bundle=next(iter(bundles),0)
-        self.program['source']['gear_playback_rate']=self.rigs['battle-weltall'].ANIMATION_RATE
+        self.program['source']['gear_playback_rate']=self.rigs[self.arena.rig_namespace+'-weltall'].ANIMATION_RATE
         self.program['configuration']['batch_clock_completions']=True
         self.variants={}
         self.pending=[]

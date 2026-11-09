@@ -12,6 +12,22 @@ def bundle(code):
 
 
 class FieldEventsTests(unittest.TestCase):
+    def test_texture_strip_commands_preserve_source_velocity_and_bank(self):
+        code=bytes.fromhex('da e001 c000 2000 4000 2000 e001 8000 1000 fe40 0080 1f80 e6ff 00');animations=[]
+        flow=FieldEventCompiler(bundle(code),field=49,texture_animations=animations).compile()['flow']
+        self.assertEqual(animations,[dict(actor=0,pc=0,parameters=[480,192,32,64,32,480,128,16])])
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args'],dict(animation='0'))
+        self.assertEqual(flow['nodes']['pc.0011']['transitions'][0]['commands'][0]['args'],dict(animation='0',strip=31,velocity=-26))
+        with self.assertRaisesRegex(ValueError,'Unbound texture strip'):
+            FieldEventCompiler(bundle(bytes.fromhex('fe40 0080 0080 e6ff 00')),field=49).compile()
+
+    def test_fog_distances_bind_original_variable_words(self):
+        code=bytes([0xe5])+struct.pack('<8H',*([0x805a]*3+[0x8082]*3+[1024,1026]))+bytes([0])
+        edge=FieldEventCompiler(bundle(code),field=49).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        fog=edge['commands'][0]
+        self.assertEqual(fog['args'],dict(color=[130/255]*3,distance_scale=1/64,minimum_span=100/64))
+        self.assertEqual(fog['args_from'],dict(near=['vars','1024'],far=['vars','1026']))
+
     def test_live_light_colour_binds_the_source_signed_word(self):
         edge=FieldEventCompiler(bundle(bytes.fromhex('fe3e 0000 0e04 e803 e803 b0 00')),field=26).compile()['flow']['nodes']['pc.0000']['transitions'][0]
         self.assertEqual(edge['commands'][0]['args'],dict(id='0',color_space='linear',green=1000/4096,blue=1000/4096))

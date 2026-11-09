@@ -38,9 +38,11 @@ class BattleAssetImporter(RigAssetImporter):
         if hashlib.sha256(overlay).hexdigest()!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':raise ValueError('Unverified Battle auxiliary-resource table.')
         rigs={}
         for identifier,model,control,auxiliary in definitions:
-            rig=RigAssetImporter(self.disc,identifier,model_data=model,animation_data=control,poses_only=True,animation_rate=30,presentation_rate=60,model_yaw=math.pi)
+            resource=self.rig_namespace+identifier.removeprefix('battle')
+            rig=RigAssetImporter(self.disc,resource,model_data=model,animation_data=control,poses_only=True,animation_rate=30,presentation_rate=60,model_yaw=math.pi)
             # The native attack loader runs action26 before the approach. Its
             # OP04 selects the basic attack bank independently of event85.
+            rig.base_sound_source={'battle-weltall':0,'battle-enemy0':1,'battle-enemy2':2,'battle-enemy1':3}.get(identifier)
             if forest and identifier!='battle-weltall':
                 rig.base_sound_source=4+self.configuration[0]*8+int(identifier.removeprefix('battle-enemy'))
                 rig.base_sound_name=f'enemy{self.configuration[0]}.'+identifier
@@ -62,7 +64,7 @@ class BattleAssetImporter(RigAssetImporter):
                     if selector>16:raise ValueError('Invalid Gear event resource selector.')
                     resources.add(overlay[0x800c3530-0x8006faf0+selector]+setup[1])
             rig.auxiliary_data={index:self.disc.file(self.disc.dirs[42]+index-2) for index in resources}
-            rigs[identifier]=rig
+            rigs[resource]=rig
         return rigs
 
     def event_context(self,rigs):
@@ -72,7 +74,7 @@ class BattleAssetImporter(RigAssetImporter):
             layout=0 if slot==0 else self.configuration[24+slot-3]&127
             px,pz,ex,ez=struct.unpack_from('<4h',self.config,0x100+layout*8)
             x,z=(px,pz) if slot==0 else (ex,ez)
-            rig='battle-weltall' if slot==0 else f'battle-enemy{self.configuration[slot+5]&127}'
+            rig=self.rig_namespace+('-weltall' if slot==0 else f'-enemy{self.configuration[slot+5]&127}')
             if rig not in rigs:
                 actors[str(slot)]=dict(rig=None,position=dict(x=x/64,y=0,z=z/64),layout=layout,center=dict(x=(px+ex)/128,y=0,z=(pz+ez)/128),radius=0,height=0)
                 continue
@@ -842,7 +844,7 @@ class BattleAssetImporter(RigAssetImporter):
             for slot in (0,3,4,5,6,7):
                 position_slot = 0 if slot==0 else self.configuration[24+slot-3]&127
                 x,z = struct.unpack_from('<2h',self.config,0x100+position_slot*8+(0 if slot==0 else 4))
-                rig = 'battle-weltall' if slot==0 else f'battle-enemy{self.configuration[slot+5]&127}'
+                rig = self.rig_namespace+('-weltall' if slot==0 else f'-enemy{self.configuration[slot+5]&127}')
                 document['combatants'].append(dict(id=slot,rig=rig,position=[x/64,0,z/64],target=int(program['world']['rig_resources'][str(slot)]['target'])))
                 document['objects'].append(dict(id=slot,model=-1,position=[x/64,0,z/64],sprite=True))
             assets.update(self.install_interface(destination));document['interface']='battle.interface'
@@ -854,6 +856,7 @@ class BattleAssetImporter(RigAssetImporter):
 
     def __init__(self,disc,field=2,battle=1):
         self.disc,self.field,self.battle = disc,field,battle
+        self.rig_namespace=f'battle-{field}-{battle}'
         bundle = disc.field(field)
         from .xenogears_disc import unpack
         encounters = unpack(bundle[struct.unpack_from('<I',bundle,0x148)[0]:])
@@ -944,7 +947,7 @@ class BattleAssetImporter(RigAssetImporter):
                     if value&128:
                         if layout>=8:raise ValueError('Invalid Gear formation row.')
                         x,z=struct.unpack_from('<2h',self.config,0x100+layout*8+(0 if side=='party' else 4))
-                        document.setdefault('combatants',[]).append(dict(id=index if side=='party' else 3+index,rig='battle-weltall' if side=='party' else f'battle-enemy{value&127}',position=[x/64,0,z/64]))
+                        document.setdefault('combatants',[]).append(dict(id=index if side=='party' else 3+index,rig=self.rig_namespace+('-weltall' if side=='party' else f'-enemy{value&127}'),position=[x/64,0,z/64]))
                         continue
                     member=counts.get(layout,0);counts[layout]=member+1
                     if layout>=4 or member>=(3 if side=='party' else 5):raise ValueError('Unsupported on-foot formation.')

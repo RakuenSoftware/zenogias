@@ -21,6 +21,7 @@ public partial class ValidateAveh : Node
                 else if(argument=="--desert"){desert=true;story=true;}
                 else if(argument=="--story")story=true;
                 else if(argument=="--resume-town")resumeTown=true;
+                else if(argument.StartsWith("--assets-root=")){assets.RootPath=argument[14..].TrimEnd('/')+"/";assets.ReloadAssets();if(assets.Failure!="")throw new InvalidOperationException(assets.Failure);}
                 else if(argument.StartsWith("--world="))worldPath=argument[8..];
                 else if(argument.StartsWith("--capture="))capture=argument[10..];
                 else if(argument.StartsWith("--assets="))
