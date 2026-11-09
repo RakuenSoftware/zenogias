@@ -204,12 +204,12 @@ public partial class ValidateAveh : Node
                         while(path.Count>1 && new Vector2(path.Peek().X-player.Position.X,path.Peek().Z-player.Position.Z).Length()<.7f)path.Dequeue();
                         float distance=new Vector2(target.X-player.Position.X,target.Z-player.Position.Z).Length();
                         bool portal=loop.FieldId==35 && destination is "35" or "29" || loop.FieldId==45 && destination=="20" || loop.FieldId==39 && destination=="13";
-                        if(phase==4 && path.Count==1 && new Vector2(path.Peek().X-player.Position.X,path.Peek().Z-player.Position.Z).Length()<.25f || distance<(portal?.2f:phase==4?.25f:(field.ActorBounds.GetValueOrDefault(destination)?.Radius??.35f)+.8f))
+                        if(phase==4 && path.Count==1 && new Vector2(path.Peek().X-player.Position.X,path.Peek().Z-player.Position.Z).Length()<.4f || distance<(portal?.2f:phase==4?.4f:(field.ActorBounds.GetValueOrDefault(destination)?.Radius??.35f)+.8f))
                         {
                             var aim=field.Actors[destination].Position+field.ActorInteractionOffsets.GetValueOrDefault(destination)-player.Position;aim.Y=0;aim=aim.Normalized();Vector2 facing=default;float score=float.NegativeInfinity;
                             for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){if(x==0 && y==0)continue;var direction=field.Camera.Basis.X*x+field.Camera.Basis.Z*y;direction.Y=0;float alignment=direction.Normalized().Dot(aim);if(alignment>score){score=alignment;facing=new(x,y);}}
                             if(facing.X!=0)Input.ActionPress(facing.X>0?"ui_right":"ui_left");if(facing.Y!=0)Input.ActionPress(facing.Y>0?"ui_down":"ui_up");field._PhysicsProcess(0);
-                            if((tick&3)==0)field.RequestInteraction();
+                            if(phase==4 || (tick&3)==0)field.RequestInteraction(); // One digital step can straddle the arrival radius every other tick.
                         }
                         else if(path.Count>0)
                         {

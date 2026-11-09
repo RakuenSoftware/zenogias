@@ -44,7 +44,7 @@ public partial class ValidateDesert : Node
             using(var source=JsonDocument.Parse(System.IO.File.ReadAllText(worldPath)))loop.Campaign=XenoWorld.ReadSave(source.RootElement);
             var world=loop.Campaign;var fei=world.Roster.Get(0);var citan=world.Roster.Get(2);
             if(world.Variables.Read(0,false)!=39 || world.Roster.Active.Count!=(resumeAmbush || resumeGrahf?2:1) || world.Roster.Active[0]!=fei || !resumeAmbush && !resumeGrahf && fei.Mounted)throw new InvalidOperationException("The desert requires the actual solo Fei departure.");
-            loop.ChangeField(resumeGrahf?55:resumeAmbush?54:resumeBikes?50:resumeFlyover?49:53,0);int wins=0,goal=0,settled=0,inputs=0,healingInputs=0,consumed=0;long previousHp=fei.Hp,previousQuantity=world.Inventory.Quantity(1);bool fighting=false,captured=false,capturedItems=false,capturedEffect=false,completed=false,sawFlyover=false;int flyoverTicks=0,bikeTicks=0,grahfTicks=0;bool sawBikes=false,ambushVictory=false,capturedGear=false;int gearInputs=0,techniqueCasts=0;long lastGearTicket=-1,previousEp=fei.Ep;
+            loop.ChangeField(resumeGrahf?55:resumeAmbush?54:resumeBikes?50:resumeFlyover?49:53,0);int escapes=0;Xeno.Combat.BattleState? lastBattle=null;int wins=0,goal=0,settled=0,inputs=0,healingInputs=0,consumed=0;long previousHp=fei.Hp,previousQuantity=world.Inventory.Quantity(1);bool fighting=false,captured=false,capturedItems=false,capturedEffect=false,completed=false,sawFlyover=false;int flyoverTicks=0,bikeTicks=0,grahfTicks=0;bool sawBikes=false,ambushVictory=false,capturedGear=false;int gearInputs=0,techniqueCasts=0;long lastGearTicket=-1,previousEp=fei.Ep;
             Vector3[] goals=[new(0,0,0),new(15,0,10),new(-15,0,10),new(-15,0,-10),new(15,0,-10)];
             var formations=new System.Collections.Generic.HashSet<int>();
             for(int tick=0;tick<90000;tick++)
@@ -75,7 +75,7 @@ public partial class ValidateDesert : Node
                             ambushVictory|=encounter.State.Phase==Xeno.Combat.BattlePhase.Victory;
                             if(capture!=null && encounter.PlayerCanAct && !capturedGear){await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);using var drawing=GetViewport().GetTexture().GetImage();drawing.Convert(Image.Format.Rgba8);if(GetViewport().UseHdr2D)drawing.LinearToSrgb();drawing.SavePng(System.IO.Path.ChangeExtension(capture,"gear.png"));capturedGear=true;}
                         }
-                        if(!expectDefeat && encounter.State.Phase==Xeno.Combat.BattlePhase.Defeat)throw new InvalidOperationException("Fei was defeated in the natural desert encounter.");
+                        lastBattle=encounter.State;if(!expectDefeat && encounter.State.Phase==Xeno.Combat.BattlePhase.Defeat)throw new InvalidOperationException("Fei was defeated in the natural desert encounter.");
                         if(capture!=null && !captured && encounter.PlayerCanAct)
                         {
                             await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);using var picture=GetViewport().GetTexture().GetImage();picture.Convert(Image.Format.Rgba8);if(GetViewport().UseHdr2D)picture.LinearToSrgb();picture.SavePng(capture);captured=true;
@@ -115,6 +115,8 @@ public partial class ValidateDesert : Node
                                 int selected=selection.Scroll*2+selection.Cursor;buttons=selected==target?0x20:selected<target?0x2000:0x8000;healingInputs++;
                                 }
                             }
+                            else if(story && !expectDefeat && battle.Field==53 && !fei.Mounted && world.Inventory.Quantity(1)==0 && fei.Hp<=fei.MaxHp/2 && encounter.State.Controls.Menu!=5)
+                                buttons=encounter.State.Controls.Menu==9?0x20:0x8000; // Out of healing on the long walk: use the original Escape command.
                             else if((!expectDefeat && (chi && techniqueCasts==0 || grahf && battle.Field==55 && battle.Formation==1)) && encounter.State.Controls.Menu!=5)buttons=encounter.State.Controls.Menu==4?0x20:0x1000;
                             else if(!fei.Mounted && encounter.State.Controls.ItemsEnabled && fei.Hp<=fei.MaxHp/2 && world.Inventory.Quantity(1)>0 && encounter.State.Controls.Menu!=5)
                             {buttons=encounter.State.Controls.Menu==2?0x20:0x4000;healingInputs++;}
@@ -158,7 +160,7 @@ public partial class ValidateDesert : Node
                             await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);using var picture=GetViewport().GetTexture().GetImage();picture.Convert(Image.Format.Rgba8);if(GetViewport().UseHdr2D)picture.LinearToSrgb();picture.SavePng(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(capture)!,System.IO.Path.GetFileNameWithoutExtension(capture)+"-flyover-"+flyoverTicks+".png"));
                         }
                     }
-                    if(fighting){fighting=false;wins++;settled=0;GD.Print($"DESERT_VICTORY wins={wins} hp={fei.Hp} inputs={inputs}");}
+                    if(fighting){fighting=false;settled=0;if(lastBattle?.Phase==Xeno.Combat.BattlePhase.Escaped){escapes++;GD.Print($"DESERT_ESCAPE escapes={escapes} hp={fei.Hp}");}else if(lastBattle?.Phase==Xeno.Combat.BattlePhase.Victory){wins++;GD.Print($"DESERT_VICTORY wins={wins} hp={fei.Hp} inputs={inputs}");}else throw new InvalidOperationException("A desert battle retired without an earned victory or escape.");}
                     settled=field.ControlEnabled && field.Dialogues.Count==0 && view.ScriptState!.InitializedCount==view.ScriptState.Entities.Length?settled+1:0;
                     if(settled>60 && (story?!bikes && sawFlyover && loop.FieldId==53 && (world.Variables.Read(386,false)&2)!=0:wins>=required)){completed=true;break;}
                     if(settled>60 && loop.FieldId==53)
