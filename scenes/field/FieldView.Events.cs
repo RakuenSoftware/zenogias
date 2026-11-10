@@ -15,6 +15,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
     private Action<XenoWorld,int>? _inputButtons;
     private Action<XenoWorld>? _clearInputEdges;
     private Action<XenoWorld,bool>? _writeMenuOpen;
+    private Action<XenoWorld>? _advanceClock;
     private readonly Dictionary<string,(int Interact,int Contact)> _interactionPrograms = new();
     /// <summary>Install a fully bound program against the actual campaign and this rendered scene.</summary>
     public void LoadTypedEvents(JsonElement program, XenoWorld? campaign = null,FieldCheckpointState? checkpoint=null,ReadOnlySpan<int> programSlots=default)
@@ -36,7 +37,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
             slot++;
         }
         if (Encounter!=null) _battleCameraCommand=bindings.BindPresentation(program.GetProperty("battle_camera"))(campaign!);
-        bindings.Seal(); _inputButtons=bindings.InputButtons; _clearInputEdges=bindings.ClearInputEdges; _writeMenuOpen=bindings.WriteMenuOpen;
+        bindings.Seal(); _inputButtons=bindings.InputButtons; _clearInputEdges=bindings.ClearInputEdges; _writeMenuOpen=bindings.WriteMenuOpen; _advanceClock=bindings.AdvanceClock;
         // Validate all native addresses before publishing a live program or replacing interactions.
         if (program.TryGetProperty("interactions",out var interactions)) foreach (var interaction in interactions.EnumerateObject())
         {
@@ -85,7 +86,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
             Field.InteractionRequested -= RequestScriptInteraction; _interactionPrograms.Clear();
             Field.InteractionTargets.Clear();
             RetireBattle();
-            _scriptProgramNames=[];ScriptState!.Events = null; ScriptEvents = null; ScriptState = null; _inputButtons=null; _clearInputEdges=null; _writeMenuOpen=null;
+            _scriptProgramNames=[];ScriptState!.Events = null; ScriptEvents = null; ScriptState = null; _inputButtons=null; _clearInputEdges=null; _writeMenuOpen=null; _advanceClock=null;
         }
         if (failure != null) throw new InvalidOperationException("Field retirement completed with a presentation cancellation failure.", failure);
     }
@@ -102,6 +103,8 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         var events=ScriptEvents??throw new InvalidOperationException("The field has no source program.");
         _sceneManager.RestorePresentationPoses();
         if (Encounter!=null) AdvanceBattle();
+        // Retail 80078acc runs the clock (800a31e8) ahead of the frame's scripts.
+        _advanceClock!(events.World);
         events.AdvanceTick(); Field.AdvancePresentation();
         if (Encounter!=null) PresentBattleHits();
         _clearInputEdges!(events.World);

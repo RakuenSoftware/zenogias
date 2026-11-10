@@ -696,9 +696,20 @@ class FieldEventCompiler:
                 length = 7
                 focal = max(1,immediate(5))
                 command('camera.geometry', dict(azimuth=(immediate(1) + 4) % 8 * math.pi / 4, pitch=immediate(3), vertical_fov=math.degrees(2*math.atan(112/focal)), distance=focal*2/64,sprite_near=focal/128))
-            elif op == 0xe7:
-                length = 7
-                command('screen.background', dict(color=[immediate(i) / 255 for i in (1, 3, 5)]))
+            elif op == 0xe7 or (op == 0xfe and ex == 0x3f):
+                # 80091a78 (e7) and 8008b0e8 (fe 3f) read three 800acdec
+                # operands, literal or variable, and store each low byte (sb)
+                # as the clear/far colour.
+                length = 7 if op == 0xe7 else 8
+                colors=[];bindings={};scratch=['entities',str(self.actor),'query_value']
+                for channel,offset in zip('rgb',(1,3,5) if op==0xe7 else (2,4,6)):
+                    operand=self.word(pc+offset)
+                    if operand&0x8000:colors.append((operand&0xff)/255)
+                    else:
+                        colors.append(0);path=['entities',str(self.actor),'query_color',channel]
+                        effects.extend([dict(op='copy',path=scratch,value_path=variable(operand)),dict(op='math',path=scratch,operator='bit_and',value=255,bits=32,signed=False),dict(op='copy',path=path,value_path=scratch,scale=1/255)])
+                        bindings[dict(r='red',g='green',b='blue')[channel]]=path
+                command('screen.background', dict(color=colors),bindings=bindings or None)
             elif op == 0xf1:
                 length = 11
                 mode = immediate(1)
@@ -1045,9 +1056,13 @@ class FieldEventCompiler:
                     if operand&0x8000:args['angle']=operand&0x7fff
                     else:bindings['angle']=variable(operand)
                     command('party.move',args,True,bindings or None)
+                # 8009b5f8: the completed formation clears fe b5's request.
+                completion_mutations.append(dict(op='set',path=['party_move_instant'],value=0))
             elif op==0xfe and ex==0x24:
                 length=2
                 for slot in (1,2):command('party.move',dict(slot=slot,gather=True),True)
+                # 8009b2e8: the completed gathering clears fe b5's request.
+                completion_mutations.append(dict(op='set',path=['party_move_instant'],value=0))
             elif op == 0xfe and ex == 0x07:
                 length = 3
                 effects.append(dict(op='math',path=['entities',str(self.actor),'flags4'],operator='bit_or' if self.code[pc+2] else 'bit_and',value=0x400 if self.code[pc+2] else -0x401,bits=32,signed=False))
@@ -1423,9 +1438,6 @@ class FieldEventCompiler:
                 if operand&0x8000:args['ticks']=operand&0x7fff
                 else:bindings['ticks']=variable(operand)
                 command('camera.shake',args,bindings=bindings or None)
-            elif op == 0xfe and ex==0x3f:
-                length = 8
-                command('screen.background',dict(color=[immediate(i)/255 for i in (2,4,6)]))
             elif op == 0xfe and ex==0xce:
                 # 800a0dc0 stores operand@2 at 800b234a (0x40 on field entry).
                 # Its only reader, 80077b08, passes it to 801e738c -> 801df5f4
@@ -2323,6 +2335,90 @@ class FieldEventCompiler:
                 length = 4
                 command('game.handoff', dict(mode=immediate(2)))
                 terminal = True
+            elif op==0x94:
+                # 800945d4 zeroes the clock's frame counter (8004f318), stops
+                # it (mode 8004f328 = 0xff) and writes variable 10 =
+                # (operand@1 & 0xff) << 8 | (operand@3 & 0xff): minutes and
+                # seconds. Both operands use 800acdec. 800a325c steps the
+                # variable every 31st field frame unless mode bit 0x80 is set.
+                length=5
+                set_value(['clock','ticks'],0);set_value(['clock','mode'],0xff)
+                minutes,seconds=self.word(pc+1),self.word(pc+3)
+                if minutes&0x8000 and seconds&0x8000:set_value(variable(10),(minutes&0xff)<<8|seconds&0xff)
+                else:
+                    high=['entities',str(self.actor),'query_value'];low=['entities',str(self.actor),'query_coordinate']
+                    for path,operand in ((high,minutes),(low,seconds)):
+                        effects.append(dict(op='set',path=path,value=operand&0x7fff) if operand&0x8000 else dict(op='copy',path=path,value_path=variable(operand)))
+                        effects.append(dict(op='math',path=path,operator='bit_and',value=255,bits=32,signed=False))
+                    effects.append(dict(op='math',path=high,operator='shift_left',value=8,bits=32,signed=False))
+                    effects.append(dict(op='math',path=high,operator='bit_or',value_path=low,bits=32,signed=False))
+                    effects.append(dict(op='copy',path=variable(10),value_path=high))
+            elif op==0x95:
+                # 80094650 stores byte@1 as the clock mode: bit 0x80 stops
+                # the clock and bit 0x04 counts down (800a32dc, 800a3304).
+                length=2
+                set_value(['clock','mode'],self.code[pc+1])
+            elif op==0x96:
+                # 8009468c zeroes the frame counter and stops the clock.
+                length=1
+                set_value(['clock','ticks'],0);set_value(['clock','mode'],0xff)
+            elif op==0xfe and ex==0xb5:
+                # 80087fa4 increments 800b2348. While it is nonzero the party
+                # walk 8009aee0 (fe 23 / fe 24) places each member straight on
+                # its destination through 8009e574 instead of walking there.
+                length=2
+                effects.append(dict(op='math',path=['party_move_instant'],operator='add',value=1,bits=16,signed=False))
+            elif op==0xfe and ex==0x9e:
+                # 8008efe4 passes four 800acdec operands (x, y, width, height)
+                # to 80071f64, which stores them as the clip rectangle of both
+                # draw environments (the second at y + 0x100).
+                length=10
+                args=dict(rectangle=[0,0,0,0]);bindings={}
+                for index,name in enumerate(('x','y','width','height')):
+                    operand=self.word(pc+2+index*2)
+                    if operand&0x8000:args['rectangle'][index]=operand&0x7fff
+                    else:bindings[name]=variable(operand)
+                command('screen.clip',args,bindings=bindings or None)
+            elif op==0xfe and ex==0x05:
+                # 80095cc4 continues when the walkmesh layer (entity +0x10) of
+                # the actor selected by byte@2 equals the 800acdec operand@3;
+                # it jumps to word@5 otherwise, and when 8009cdb4 resolves a
+                # party selector (ff/fe/fd) to an empty slot.
+                length=7;selector=self.code[pc+2];operand=self.word(pc+3);jump=self.word(pc+5)
+                expected=dict(value=operand&0x7fff) if operand&0x8000 else dict(value_path=variable(operand))
+                layer=lambda actor:dict(path=['entities',str(actor),'walkmesh_layer'],op='eq',**expected)
+                if selector in (0xfd,0xfe,0xff):
+                    following=self.node_name(pc+length,stack);slot=['party_actors',str(0xff-selector)]
+                    source=dict(field=self.field,actor=self.actor,pc=pc,callers=list(stack),bytes=self.code[pc:pc+length].hex())
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,when={'all':[dict(path=slot,value=actor),layer(actor)]},to=following,source=source) for actor in range(self.actors)]+[dict(automatic=True,to=self.node_name(jump,stack),source=source)])
+                    queue.extend([(pc+length,stack),(jump,stack)]);continue
+                actor=self.actor if selector==0xfb else selector
+                if actor>=self.actors:raise ValueError(f'Unresolved walkmesh-layer actor {actor:#x} at {pc:#x}')
+                branches=[(pc+length,layer(actor)),(jump,{})]
+            elif op==0xfe and ex==0x39:
+                # 8008d230 stores the 800acdec operand@2 as the 12-bit fixed
+                # scale 800b218c (0x1000 on field entry, 800709ec). Its only
+                # reader 8007b614 multiplies the pad-walk speed of the
+                # controlled body (800826cc) by it.
+                length=4;operand=self.word(pc+2);path=['presentation','player_speed_scale']
+                effects.append(dict(op='set',path=path,value=operand&0x7fff) if operand&0x8000 else dict(op='copy',path=path,value_path=variable(operand)))
+            elif op==0xfe and ex==0xaf:
+                # 8008800c: flag byte@12 marks literal operands (0x80 slot@2,
+                # 0x40 bone@4, 0x20/0x10/0x08 x@6/y@8/z@10). 801e72cc copies
+                # the matrix of that bone of the mecha rig slot (bone 0 is the
+                # body root); RotTrans (8004a54c) of the local point through it
+                # gives the world point written to variables @13/@15/@17.
+                length=19;flags=self.code[pc+12]
+                if flags&0xc0!=0xc0:raise ValueError(f'Field{self.field} {pc:#x}: unimplemented variable command operand')
+                slot,bone=struct.unpack_from('<2h',self.code,pc+2)
+                if slot<0 or bone<0:raise ValueError(f'Invalid rig bone selection at {pc:#x}')
+                args=dict(slot=slot,bone=bone,point=[0,0,0]);bindings={}
+                for index,(name,mask) in enumerate((('x',0x20),('y',0x10),('z',0x08))):
+                    if flags&mask:args['point'][index]=struct.unpack_from('<h',self.code,pc+6+index*2)[0]
+                    else:bindings[name]=variable(self.word(pc+6+index*2))
+                command('rig.bone_point',args,True,bindings or None)
+                for index,name in enumerate('xyz'):
+                    completion_mutations.append(dict(op='copy',path=variable(self.word(pc+13+index*2)),scope='facts',value_path=[name]))
             else:
                 raise ValueError(f'Field{self.field}: unsupported opcode {op:02x}' + (f' {ex:02x}' if ex is not None else '') + f' at {pc:#06x}')
             if pc + length > len(self.code):
@@ -2712,6 +2808,11 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                             animation=(1,2,2,2,0,0,0,6,0,0,0,0)[animation]
                         else:animation-=16
                         command['type']='rig.animation';command['args']['animation']=animation
+                        continue
+                    if command['type']=='rig.bone_point':
+                        args=command['args'];slot=args.pop('slot');bone=args.pop('bone')
+                        if slot>=len(rig_actors):raise ValueError('A bone query references an unbound Gear slot.')
+                        args.update(actor=str(rig_actors[slot]),anchor='Bone'+str(bone-1) if bone else 'Gear')
                         continue
                     if command['type']!='rig.animation':continue
                     slot = command['args'].pop('slot')

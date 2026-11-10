@@ -156,6 +156,9 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             }
             scene.ActorPhysics[actorId]=body;
             ReadDependency("entities/"+actorId+"/flags0","_event_clock");
+            // fe 05 compares the body's current walkmesh layer (entity +0x10), which the renderer owns.
+            ReadOnlyInteger("entities/"+actorId+"/walkmesh_layer",_=>scene.ActorWalkmeshes.GetValueOrDefault(actorId));
+            ReadDependency("entities/"+actorId+"/walkmesh_layer","_event_clock");
             ReadOnlyBoolean("encounters/dialogues/"+actorId,_=>scene.Dialogues.ContainsKey(actorId));
             ReadDependency("encounters/dialogues/"+actorId,"_event_clock");
             // Source script coordinates address the actual actor root. No script-position bank is copied each tick.
@@ -179,7 +182,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         string type = command.GetProperty("type").GetString()!;
         if (!command.GetProperty("await").GetBoolean()) throw new ArgumentException("A result producer requires an owned awaited receipt.");
         if (type is "actor.motion_wait" or "actor.distance_wait" or "actor.turn_wait") return BindActorCondition(command, completionEffects);
-        if (type is "actor.surface_probe" or "actor.surface_material" or "actor.in_view" or "camera.measure_orbit" or "surface.sample" or "actor.facing") return BindSceneQuery(command, completionEffects);
+        if (type is "actor.surface_probe" or "actor.surface_material" or "actor.in_view" or "camera.measure_orbit" or "surface.sample" or "actor.facing" or "rig.bone_point") return BindSceneQuery(command, completionEffects);
         if (command.TryGetProperty("args_from", out var queryOperands) && queryOperands.EnumerateObject().MoveNext()) throw new ArgumentException("Unbound result producer operands.");
         if (type == "camera.capture") return BindCameraCapture(command, completionEffects);
         var args = command.GetProperty("args"); foreach (var property in args.EnumerateObject()) if (property.Name != "actor") throw new ArgumentException("Unbound result producer argument: " + property.Name);
@@ -320,7 +323,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             bool? walkable=args.TryGetProperty("walkable",out value)?value.GetBoolean():null,uphill=args.TryGetProperty("jump_uphill",out value)?value.GetBoolean():null;
             var scene=_scene;var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>scene.SetSurfaceMaterial(index,blocked,jumping,walkable,uphill));return _=>prepared;
         }
-        if (type is "actor.surface_probe" or "actor.surface_material" or "actor.in_view" or "camera.measure_orbit" or "surface.sample" or "actor.facing")
+        if (type is "actor.surface_probe" or "actor.surface_material" or "actor.in_view" or "camera.measure_orbit" or "surface.sample" or "actor.facing" or "rig.bone_point")
         {
             if (!command.TryGetProperty("await", out var awaited) || !awaited.GetBoolean()) throw new ArgumentException("A scene query requires an owned receipt.");
             return BindSceneQuery(command, default);
@@ -397,7 +400,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             bool immediate=args.GetProperty("immediate").GetBoolean();var scene=_scene;
             var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{scene.SetPartyFollowMode(immediate);return Error.Ok;});return _=>prepared;
         }
-        if (type is "screen.fade" or "screen.background" or "screen.color_effect" or "screen.prompt" or "screen.overlay") return BindScreen(command);
+        if (type is "screen.fade" or "screen.background" or "screen.color_effect" or "screen.prompt" or "screen.overlay" or "screen.clip") return BindScreen(command);
         if (type == "actor.rig" || type == "rig.animation" && !args.TryGetProperty("clips",out _))
         {
             if (_bindRig == null) throw new ArgumentException("No installed rig resource importer is bound.");

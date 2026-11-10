@@ -209,6 +209,22 @@ paths must allocate zero managed bytes. Run this audiovisual check on an isolate
 display after building; the pure domain contracts above remain headless checks.
 Actor bounds, interaction, facing, collision-layer policy, rotations and camera
 constraints use typed renderer calls; their displaced command parsers are removed.
+
+`tests/field_runtime_ops_contracts.tscn` runs the same way and covers smaller field
+state owners. The game clock (94/95/96) is campaign state on `XenoWorld`: a mode
+word, a field-frame counter and script variable 10 (minutes in the high byte,
+seconds in the low byte). `FieldView.AdvanceSourceTick` steps it once per field
+source tick before the frame's scripts, through the observed variable binding, so
+scripts waiting on the word wake. Every 31st frame an unstopped clock (mode bit
+0x80 clear) counts up through 61 second values per minute, or down to rest at zero
+when mode bit 0x04 is set. Battles and the world map do not step it, and the mode
+is not saved. Retail draws no timer for it; the fields only compare the word with
+zero. The same scene checks the instant party placement requested by fe b5, the
+fe 05 walkmesh-layer branch, the fe 39 pad-walk scale, fe af bone points and bound
+e7 / fe 3f colour bytes. `screen.clip` (fe 9e) blacks out everything outside the
+source rectangle, which is checked on rendered pixels. Retail leaves the previous
+frame-buffer contents outside the rectangle; the fields that use it wipe open from
+an empty rectangle, so that retained image is not reproduced.
 Collision policies are prepared once and shared as immutable configuration.
 Whole-style and whole-position assignments bind concrete structs on their owners.
 The shared record-binding contract verifies released JSON, component notifications,
