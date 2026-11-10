@@ -32,6 +32,10 @@ public partial class ValidateGearEncounter:Node
                 foreach(string suffix in new[]{"",".combat",".cinematic"})assets.ResolvedAssets["battle.15.0"+suffix]=assets.ResolvedAssets["battle."+battle+suffix];
             }
             bool mixed=Array.Exists(OS.GetCmdlineUserArgs(),static argument=>argument=="--mixed");
+            // --booster: the second party slot opens its first turn with Booster (page 15h) like a player would;
+            // --capture-prefix=<path> saves the HUD on the first command ring and on the first turn-end fuel result.
+            bool booster=Array.Exists(OS.GetCmdlineUserArgs(),static argument=>argument=="--booster");int boosterStage=0,drains=0;long boosterFuel=0;bool hudShot=false,drainShot=false;
+            string capturePrefix="";foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--capture-prefix="))capturePrefix=argument[17..];
             bool captured=false;int lastPlaybackTick=0;int partyAttacked=0,partyLanded=0,crossFormHits=0;CharacterState? citan=null;long unusedGearFuel=0;
             loop.ChangeField(15);bool invoked=false,sawBattle=false;FieldView? source=null;CharacterState? fei=null;int attacks=0;long initialFuel=0,receipt=0;BattleState? final=null;
             for(int tick=0;tick<30000;tick++)
@@ -67,7 +71,24 @@ public partial class ValidateGearEncounter:Node
                     if(mixed && encounter.PlayerCanAct && ((crossFormHits&24)!=24 || final.Cycle.Slot==1 && (partyLanded&2)!=0))encounter.Defend();
                     // A scripted opening or closing (battle events) shows dialogue: confirm it as the route validators do.
                     if(view.Field.Dialogues.Count>0 && tick%20==0)view.Field.AdvanceDialogue();
-                    int buttons=0;if((tick&1)==0 && encounter.PlayerCanAct)
+                    if(capturePrefix!="" && !hudShot && encounter.PlayerCanAct && final.Controls.Menu==0x10 && tick%4==0)
+                    {
+                        hudShot=true;await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);
+                        using var image=GetViewport().GetTexture().GetImage();image.SavePng(capturePrefix+"-hud.png");GD.Print($"GEAR_HUD_CAPTURE file={capturePrefix}-hud.png slot={final.Cycle.Slot}");
+                    }
+                    for(int slot=0;slot<3;slot++)if((final.Displays.ActiveMask&(1<<slot))!=0 && final.Displays[slot].Kind==10 && final.Displays[slot].Age==1)
+                    {
+                        drains++;GD.Print($"GEAR_FUEL_DRAIN slot={slot} amount={final.Displays[slot].Amount} fuel={final[slot].Character.Gear.Fuel}/{final[slot].Character.Gear.MaxFuel}");
+                        if(capturePrefix!="" && !drainShot && tick%4==0){drainShot=true;await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);using var image=GetViewport().GetTexture().GetImage();image.SavePng(capturePrefix+"-drain.png");}
+                    }
+                    int buttons=0;
+                    if(booster && boosterStage<2 && (tick&1)==0 && encounter.PlayerCanAct && final.Cycle.Slot==1 && final[1].Mounted)
+                    {
+                        if(boosterStage==0 && final.Controls.Menu==0x10){buttons=0x2000;boosterStage=1;}
+                        else if(boosterStage==1 && final.Controls.Menu==0x15){buttons=0x20;boosterStage=2;boosterFuel=final[1].Character.Gear.Fuel;GD.Print($"GEAR_BOOSTER_ON slot=1 fuel={boosterFuel} status80={final[1].Character.Gear.Status80:x}");}
+                        else if(boosterStage==1)throw new InvalidOperationException($"Booster page is not reachable: menu={final.Controls.Menu:x} disabled={final[1].Character.CommandsEnabled:x}.");
+                    }
+                    else if((tick&1)==0 && encounter.PlayerCanAct)
                     {
                         if(mixed && final.Controls.AttackPage && !final.FormationCommitted)
                         {
@@ -99,7 +120,8 @@ public partial class ValidateGearEncounter:Node
                     if(final is not { Phase:BattlePhase.Victory } || !final.Rewards.Finalized || attacks==0 || fei!.Gear.Fuel>=initialFuel)throw new InvalidOperationException("Gear victory bypassed attacks, fuel or original results.");
                     if(mixed && (partyLanded!=3 || partyAttacked!=3 || (crossFormHits&3)!=3 || (crossFormHits&24)!=24 || citan!.Gear.Fuel!=unusedGearFuel))throw new InvalidOperationException($"Mixed scene did not exercise its shared actors: party={partyAttacked} cross_form={crossFormHits}.");
                     if(mixed)GD.Print($"XENO_MIXED_SCENE_PASS mounted_party=1 on_foot_party=1 mounted_enemy=1 on_foot_enemy=1 cross_form_actors={crossFormHits} original_drawings=1 shared_results=1 retained_field_return=1");
-                    GD.Print($"XENO_GEAR_ENCOUNTER_PASS battle={battle} pilot={pilot} gear={fei.Gear.Id} player_input=1 attacks={attacks} fuel_spent={initialFuel-fei.Gear.Fuel} canonical_pilot=1 retained_field_return=1 original_results=1");
+                    if(booster && (boosterStage!=2 || drains==0))throw new InvalidOperationException("The Booster was not engaged or drained no fuel at a turn end.");
+                    GD.Print($"XENO_GEAR_ENCOUNTER_PASS booster={(booster?1:0)} fuel_drains={drains} battle={battle} pilot={pilot} gear={fei.Gear.Id} player_input=1 attacks={attacks} fuel_spent={initialFuel-fei.Gear.Fuel} canonical_pilot=1 retained_field_return=1 original_results=1");
                     GetNode<SceneManager>("/root/SceneManager")._Notification((int)NotificationWMCloseRequest);return;
                 }
                 loop._PhysicsProcess(1d/loop.SceneTickHz);if(tick%4==0)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
