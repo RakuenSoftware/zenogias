@@ -107,6 +107,17 @@ class CharacterAssetsTests(unittest.TestCase):
         self.assertEqual(importer.frame(1)[0].getpixel((0,0)),(255,0,0,255))
         with self.assertRaisesRegex(ValueError,'past VRAM x=1024'):CharacterAssetImporter(bytes(data),vram,(960,0)).frame(1)
 
+    def test_sprite_colour_shows_while_modulation_is_on(self):
+        # Field 243 bank 3: f1 a0 96 3c stores the colour (80020f4c), 91 turns modulation on (80020de8).
+        importer=self.importer(bytes.fromhex('f1 a0963c 91 01 92 01 81'))
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            document=importer.export(folder,[0])
+        self.assertEqual([(event['tick'],event['command']['args']) for event in document['events']['idle.0']],
+            [(0,dict(red=1.25,green=150/128,blue=60/128)),(2,dict(red=1.0,green=1.0,blue=1.0))])
+        for code,message in (('91 01 81','before its colour'),('f1 808080 01 81','modulation state is unknown')):
+            importer=self.importer(bytes.fromhex(code))
+            with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'),self.assertRaisesRegex(ValueError,message):importer.export(folder,[0])
+
     def test_counter_past_the_frame_count_keeps_the_previous_drawing(self):
         # Retail 8001db54..8001db68: the builder leaves the drawing unchanged when the counter is past the
         # bank's frames, and the counter is not reset (special 107 steps 1..5 over four frames, then back).

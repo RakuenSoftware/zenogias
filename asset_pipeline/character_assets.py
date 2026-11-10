@@ -228,6 +228,7 @@ class CharacterAssetImporter:
                 cursor = start + 2 + struct.unpack_from('<H', self.data, start + 2)[0]
                 sequence, frame, table_index, stack = [], 0, 63, []
                 held = None
+                tint, modulated, unshown_tint = None, None, False
                 mirror,flip_y = False,False
                 drawing_scale=None;data_window=None
                 y,vy = 0,0
@@ -367,6 +368,22 @@ class CharacterAssetImporter:
                         drawing_scale=struct.unpack_from('<b',self.data,cursor)[0]/16;cursor+=1
                         if drawing_scale<=0:raise ValueError('Nonpositive sprite drawing scale requires conversion.')
                         continue
+                    if op==0xf1 and not model_child and motion_hz==30:
+                        # 80020f4c stores the three bytes at +28..+2a and, for a sprite (+3c&3 == 1), 8001f6b0
+                        # copies that word into every piece's primitive colour: texture modulation, 0x80 = 1.0.
+                        # It shows only while the primitive code's raw-texture bit (+2b bit 0) is clear.
+                        tint=tuple(value/128 for value in self.data[cursor:cursor+3]);cursor+=3
+                        if modulated:markers.append(dict(tick=len(motion),type='command',command=dict(type='sprite.style',args=dict(zip(('red','green','blue'),tint)))))
+                        elif modulated is None:unshown_tint=True
+                        continue
+                    if op in (0x91,0x92) and not model_child and motion_hz==30:
+                        # 80020de8 (91) clears and 80020df8 (92) sets the raw-texture bit, then 8001f6b0 refreshes
+                        # the pieces: 91 turns the stored colour on, 92 draws the texture unmodulated (= 1.0).
+                        modulated=op==0x91
+                        if modulated and tint is None:raise ValueError('Sprite colour modulation turns on before its colour is known.')
+                        markers.append(dict(tick=len(motion),type='command',command=dict(type='sprite.style',args=dict(zip(('red','green','blue'),tint if modulated else (1.0,1.0,1.0))))))
+                        unshown_tint=False
+                        continue
                     if op == 0xa0:
                         cursor += 1  # Movement speed is independent of frame timing.
                         continue
@@ -454,6 +471,7 @@ class CharacterAssetImporter:
                     advance_motion((op&15)+1)
                     self.frame(held)
                 else:raise ValueError('Unterminated locomotion animation.')
+                if unshown_tint:raise ValueError('A sprite colour is set while its modulation state is unknown.')
                 if not sequence:
                     if context is None or model_child or not any(marker.get('type')=='command' for marker in markers) or op not in (0x80,0x81,0x8e):raise ValueError('Empty locomotion animation.')
                     sequence=[dict(frame=0,ticks=1)];self.frame(0)
