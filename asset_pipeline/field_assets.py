@@ -13,6 +13,18 @@ from PIL import Image
 from .xenogears_disc import unpack
 
 
+# Disc 1 after the Thames, route segments S10 to S17 of the disc 1 route in route order, whose event scripts
+# compile with no rejected slot and whose field assets install with no gap. Left out: 283 (texture strips across a
+# source page), 411 (field Gear animation 3 missing), 488 (debug dialogue past the message block), 489 (movie
+# parameters from variables), 490 (the title field), 491 (field Gear scale track), 496-500 and 503 (Gear boost
+# jump), 505 (Gear transition mode), 525, 573 and 579 (interacting texture animation regions), 514 (the retail sound
+# driver refuses to load field sample bank 189 beside the resident banks for its sounds 178 and 181: 80037fd8 -> 1f).
+LATE_DISC1_FIELDS=(326,327,328,329,330,331,332,333,334,335,336,337,338,339,340,341,342,343,344,345,346,347,348,349,350,351,352,353,354,355,356,357,358,359,360,361,362,363,364,365,366,367,368,369,370,371,372,373,374,375,376,377,378,379,380,381,382,383,384,385,386,387,388,405,406,407,408,409,410,412,413,414,415,416,417,418,419,420,421,422,423,424,425,426,427,428,429,430,431,432,433,434,435,436,437,438,439,440,441,442,443,444,445,446,447,448,449,450,451,452,453,454,455,456,459,460,461,462,463,464,465,466,470,471,472,473,474,475,476,477,478,479,480,481,482,484,485,486,487,492,151,163,303,483,494,495,501,502,504,506,507,508,509,510,511,512,513,516,518,519,520,521,522,523,524,526,527,528,529,530,531,532,533,534,535,536,537,538,539,540,541,542,543,544,545,546,547,548,549,550,551,552,553,554,555,556,557,558,559,560,561,562,563,564,565,566,567,568,569,570,571,572,574,575,576,577,578,580,581,582,583,584,585,586,587,588,589,590,591,592,593,594,595,596,597,598,599,600,601,602,603,604,605,606,607,608,609,610,611,457,458,467,468,469)
+# (field, formations) of those fields whose every reachable formation converts; the first is the one the
+# importer opens. Each field's formation table is installed under its own key, as the route's earlier fields.
+LATE_DISC1_BATTLES=()
+
+
 class FieldAssetImporter:
     @classmethod
     def install_party_drawings(cls,disc,destination,identities=range(12)):
@@ -139,11 +151,70 @@ class FieldAssetImporter:
                     if formation and weight:assets.update(BattleAssetImporter(disc,field,formation).install(destination,audio_cache=audio_cache))
             # Field 70's script plays the Calamity (battle 15) after main power.
             assets.update(BattleAssetImporter(disc,70,15).install(destination,audio_cache=audio_cache))
+            # Disc 1 after the Thames: the fields of S10 to S17 that convert completely.
+            assets.update(cls.install_late_disc1(disc,destination,audio_cache=audio_cache))
             cinematic=json.loads((destination/assets['battle.2.1.cinematic']['file']).read_text())
             requests.update(tuple(request) for request in cinematic['audio_requests'])
             # The title field takes music 14 when it starts after a lost battle (8007908c).
             requests.add(('music',14))
             assets.update(AudioAssetImporter.install(disc,destination,requests,cache=audio_cache))
+        return assets
+
+    @classmethod
+    def install_late_disc1(cls, disc, destination, fields=None, *, audio_cache=None, battles=True):
+        """Install the disc 1 fields after the Thames (route segments S10 to S17) whose events convert.
+
+        The same stages as `install_intro` for its field list: drawings and textures, the complete event
+        program (reachable slots), script-selected special animations and rigs, music, sounds and movies.
+        """
+        import tempfile
+        from .character_assets import CharacterAssetImporter
+        from .field_events import compile_disc_field
+        from .rig_assets import RigAssetImporter
+        from .audio_assets import AudioAssetImporter
+        fields=LATE_DISC1_FIELDS if fields is None else tuple(fields)
+        destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
+        assets=cls.install_fields(disc,destination,fields)
+        programs=[compile_disc_field(disc,field,party=[0,2],reachable_only=True) for field in fields]
+        for program in programs:
+            if program['errors']:raise ValueError(f"Unconverted installed field events: {program['source']['field']}: {program['errors']}")
+        commands=[(edge,command) for program in programs for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
+        for resource in sorted({command['args']['asset'] for _,command in commands if command['type']=='actor.special_animation'}):
+            assets.update(CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+resource-2)).install(destination,f'special-{resource}'))
+        field_rigs={}
+        for program in programs:
+            bindings={};animations=[]
+            for flow in program['catalog']:
+                for node in flow['nodes'].values():
+                    for edge in node['transitions']:
+                        for command in edge.get('commands',[]):
+                            if command['type']=='actor.rig':
+                                resource=int(command['args']['asset']);field_rigs.setdefault(resource,set());bindings.setdefault(command['args']['actor'],set()).add(resource)
+                            elif command['type']=='rig.animation':animations.append(command['args'])
+            for args in animations:
+                for resource in bindings.get(args['actor'],()):field_rigs[resource].add(int(args['animation']))
+        for resource,animations in sorted(field_rigs.items()):
+            rig=RigAssetImporter(disc,resource)
+            available=rig.parts(rig.data2[-2])
+            rig.animation_ids=tuple(sorted(set(rig.animation_ids)|{animation for animation in animations if animation+1<len(available) and available[animation+1]}))
+            assets.update(rig.install(destination))
+        for program in programs:
+            field=program['source']['field'];filename=f'field-{field}-events.json'
+            data=(json.dumps(program,separators=(',',':'))+'\n').encode()
+            (destination/filename).write_bytes(data)
+            assets[f'field.{field}.events']=dict(file=filename,sha256=hashlib.sha256(data).hexdigest(),source=program['source'])
+        requests={(command['type'].split('.')[0],int(command['args']['asset'])) for _,command in commands
+                  if str(command['args'].get('asset','')).isdigit() and ((command['type']=='music.play' and int(command['args']['asset'])!=255) or (command['type']=='sound.play' and int(command['args']['asset'])!=0))}
+        requests.update(tuple(request) for program in programs for request in program.get('audio_requests',[]))
+        movies={command['args']['asset']:command['args'] for _,command in commands if command['type']=='movie.play' and command['args']['asset'].startswith('fmv/')}
+        for asset,args in sorted(movies.items()):
+            assets[asset]=disc.install_movie(destination/(asset.replace('/','-')+'.ogv'),args['file_number'],
+                first_frame=args.get('first_frame',1),final_frame=args.get('frames') or None,sector_offset=args.get('sector_offset',0))
+        assets.update(AudioAssetImporter.install(disc,destination,requests,cache=audio_cache))
+        if battles:
+            from .battle_assets import BattleAssetImporter
+            for field,formations in LATE_DISC1_BATTLES:
+                if field in fields:assets.update(BattleAssetImporter(disc,field,formations[0]).install(destination,audio_cache=audio_cache,encounters=formations))
         return assets
 
     @classmethod

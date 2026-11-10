@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.field_assets import FieldAssetImporter
+from asset_pipeline.field_assets import FieldAssetImporter,LATE_DISC1_FIELDS
 from asset_pipeline.battle_assets import BattleAssetImporter,CAVE_FIELDS
 from asset_pipeline.xenogears_disc import XenogearsDisc
 
@@ -59,6 +59,7 @@ def main():
         cave_formations={field:tuple(index for index,weight in enumerate(BattleAssetImporter(disc,field,0).encounter_weights) if weight) for field in CAVE_FIELDS}
         required={f'field.{field}' for field in (1,5,6,7,8,9,10,11,12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,1024)+aveh_fields}
         required.update(f'field.{field}.events' for field in (1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,23,24,25,26,27,28,1024))
+        required.update(key for field in LATE_DISC1_FIELDS for key in (f'field.{field}',f'field.{field}.events'))
         required.update(f'field.{field}.events' for field in aveh_fields)
         required.update(('field.62','field.62.events.43'))
         required.update(f'battle.{field}.{formation}{suffix}' for field,formations in cave_formations.items() for formation in formations for suffix in ('','.cinematic','.combat'))
