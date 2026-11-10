@@ -195,6 +195,55 @@ class FieldEventsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'unverified scale divisor'):
                 FieldEventCompiler(bundle(bytes.fromhex('fe d3 2004 2204 '+divisor+' ffff dc80 dc80 0604 0804 00')),field=70).compile()
 
+    def test_screen_sprite_block_allocates_draws_tints_and_frees(self):
+        # fe d4 (80086fd0): modes 0/2 are 3 bytes; modes 1/3 are 11 bytes
+        # with four 800acdec operands.
+        code=bytes.fromhex('fe d4 00  fe d4 01 0080 0604 0804 0080  fe d4 01 1404 4081 2080 0180  fe d4 01 2080 0a80 0b80 0280'
+                           '  fe d4 03 1404 0080 1804 ff80  fe d4 02 00')
+        nodes=FieldEventCompiler(bundle(code),field=70).compile()['flow']['nodes']
+        def edge(pc):return nodes[f'pc.{pc:04x}']['transitions'][0]
+        self.assertEqual((edge(0)['commands'],edge(0)['to']),([dict(type='screen.sprites',args=dict(active=True),**{'await':False})],'pc.0003'))
+        self.assertEqual(edge(3)['commands'],[dict(type='screen.sprite',args=dict(sprite=0,offset=[-4,-12]),args_from=dict(x=['vars','1030'],y=['vars','1032']),**{'await':False})])
+        self.assertEqual(edge(3)['to'],'pc.000e')
+        self.assertEqual(edge(14)['commands'],[dict(type='screen.sprite',args=dict(x=320,y=32,offset=[-4,-4]),args_from=dict(sprite=['vars','1044']),**{'await':False})])
+        self.assertEqual(edge(25)['commands'][0]['args'],dict(sprite=32,x=10,y=11,offset=[0,0]))
+        self.assertEqual(edge(36)['commands'],[dict(type='screen.sprite.color',args=dict(red=0,blue=255),args_from=dict(sprite=['vars','1044'],green=['vars','1048']),**{'await':False})])
+        self.assertEqual((edge(47)['commands'],edge(47)['to']),([dict(type='screen.sprites',args=dict(active=False),**{'await':False})],'pc.0032'))
+        for source,message in (('fe d4 01 2180 0080 0080 0080 00','outside the 33-entry block'),('fe d4 01 0080 0080 0080 0004 00','unimplemented variable command operand'),('fe d4 04 00','unknown screen sprite mode')):
+            with self.assertRaisesRegex(ValueError,message):FieldEventCompiler(bundle(bytes.fromhex(source)),field=70).compile()
+
+    def test_texture_file_upload_becomes_an_installed_patch(self):
+        # fe 77 (8008a2e8): load (3 bytes), upload (12 bytes: file, x, y,
+        # palette row, flags) and free (3 bytes); each ends the frame.
+        code=bytes.fromhex('fe 77 00  fe 77 01 0c00 4001 0001 ff00 f0  fe 77 02 00')
+        nodes=FieldEventCompiler(bundle(code),field=70).compile()['flow']['nodes']
+        wait=dict(type='wait',args=dict(ticks=1),**{'await':True})
+        self.assertEqual(nodes['pc.0000']['transitions'][0]['commands'],[wait])
+        self.assertEqual(nodes['pc.0003']['transitions'][0]['commands'],[dict(type='textures.patch',args=dict(patch='tim.12.320.256.255'),**{'await':False}),wait])
+        self.assertEqual(nodes['pc.0003']['transitions'][0]['source']['bytes'],'fe77010c0040010001ff00f0')
+        self.assertEqual(nodes['pc.000f']['transitions'][0]['commands'],[wait])
+        self.assertIn('pc.0012',nodes)
+        for source,message in (('fe 77 00 00','unpaired texture file load'),('fe 77 00 fe 77 01 0c00 4001 0001 ff00 70 00','unpaired texture file load'),
+                               ('fe 77 01 0c00 4001 0001 ff00 b0 00','unimplemented variable command operand'),('fe 77 01 0c00 4001 0001 1800 f0 00','invalid texture upload'),
+                               ('fe 77 01 4500 c002 0001 0000 f0 00','screen picture upload'),('fe 77 03 00','unknown texture upload phase')):
+            with self.assertRaisesRegex(ValueError,message):FieldEventCompiler(bundle(bytes.fromhex(source)),field=70).compile()
+
+    def test_palette_row_fade_captures_scales_and_releases(self):
+        # fe dd (800871b0): capture and scale are 7 bytes, release and the
+        # bare frame end 3; only the scale continues within the frame.
+        code=bytes.fromhex('fe dd 00 ea81 0280  fe dd 01 0180 0404  fe dd 01 0080 2080  fe dd 03  fe dd 02 00')
+        nodes=FieldEventCompiler(bundle(code),field=70).compile()['flow']['nodes']
+        wait=dict(type='wait',args=dict(ticks=1),**{'await':True})
+        self.assertEqual(nodes['pc.0000']['transitions'][0]['commands'],[dict(type='textures.palette.capture',args=dict(row=490,rows=2),**{'await':False}),wait])
+        self.assertEqual(nodes['pc.0007']['transitions'][0]['commands'],[dict(type='textures.palette.fade',args=dict(row=1),args_from=dict(factor=['vars','1028']),**{'await':False})])
+        self.assertEqual(nodes['pc.0007']['transitions'][0]['to'],'pc.000e')
+        self.assertEqual(nodes['pc.000e']['transitions'][0]['commands'],[dict(type='textures.palette.fade',args=dict(row=0,factor=32),**{'await':False})])
+        self.assertEqual(nodes['pc.0015']['transitions'][0]['commands'],[wait])
+        self.assertEqual(nodes['pc.0018']['transitions'][0]['commands'],[dict(type='textures.palette.release',args={},**{'await':False}),wait])
+        self.assertIn('pc.001b',nodes)
+        for source,message in (('fe dd 00 ff81 0280 00','palette capture outside VRAM'),('fe dd 00 ea81 0080 00','palette capture outside VRAM'),('fe dd 01 0004 2080 00','unimplemented variable command operand'),('fe dd 04 00','unknown palette fade mode')):
+            with self.assertRaisesRegex(ValueError,message):FieldEventCompiler(bundle(bytes.fromhex(source)),field=70).compile()
+
     def test_scripted_party_follow_mode_uses_shared_commands(self):
         for opcode,immediate in ((0x43,True),(0x44,False)):
             flow=FieldEventCompiler(bundle(bytes((0xfe,opcode,0))),field=69).compile()['flow']

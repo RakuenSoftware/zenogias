@@ -150,6 +150,8 @@ public sealed class FieldEncounterState
 /// <summary>One scene owns its actual script requests and flags. Campaign stats and source words stay on XenoWorld.</summary>
 public sealed class XenoFieldState
 {
+    /// <summary>The fe d4 screen sprite block, once a script of this field uses it.</summary>
+    public XenoScreenSprites? ScreenSprites;
     public bool GearGraphics;
     /// <summary>Positional-sound listener selected by fe 8a: 0 player, 1 camera eye, 2 camera target.</summary>
     public int SoundListener;

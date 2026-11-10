@@ -143,6 +143,54 @@ class FieldAssetTests(unittest.TestCase):
         self.assertEqual(image.getpixel((0, 0)), (255, 0, 0, 255))
         self.assertEqual(image.getpixel((1, 0)), (0, 0, 0, 0))
 
+    def test_tim_upload_replaces_pixels_and_its_palette_row(self):
+        # fe 77 / US80070340: pixels go to the instruction's (x,y); the palette
+        # goes to (0,0xe8+row), or stays at the TIM's rectangle for row 0xff.
+        palette=struct.pack('<I4H',12+2*16,32,490,16,1)+struct.pack('<16H',*range(1,17))
+        pixels=struct.pack('<I4H',12+2*2*2,640,0,2,2)+struct.pack('<4H',0x3210,0x7654,0xba98,0xfedc)
+        class Disc:
+            dirs={4:100}
+            def file(self,index):
+                return {100+0x7fb+12-2:struct.pack('<2I',16,8)+palette+pixels,100+0x7fb+13-2:struct.pack('<2I',16,2)+pixels,100+0x7fb+14-2:struct.pack('<2I',17,2)+pixels,100+0x7fb+15-2:struct.pack('<2I',16,2)+pixels[:-2]}[index]
+        importer=FieldAssetImporter.__new__(FieldAssetImporter);importer.disc=Disc();importer.textures={}
+        importer.texture_words=np.zeros((512,1024),dtype=np.uint16)
+        self.assertEqual(importer.upload_tim(12,320,256,0xff),((320,256,2,2),(32,490,16,1)))
+        self.assertEqual(importer.texture_words[256:258,320:322].tolist(),[[0x3210,0x7654],[0xba98,0xfedc]])
+        self.assertEqual(importer.texture_words[490,32:48].tolist(),list(range(1,17)))
+        self.assertEqual(int(importer.texture_words.astype(bool).sum()),20)
+        self.assertEqual(importer.upload_tim(12,704,0,1),((704,0,2,2),(0,233,16,1)))
+        self.assertEqual(importer.texture_words[233,:16].tolist(),list(range(1,17)))
+        self.assertEqual(importer.upload_tim(13,1022,510,0),((1022,510,2,2),))
+        image=importer.textures[importer.texture(5|0x10,(490<<6)|2,(0,0,8,2))].convert('RGBA')
+        self.assertEqual([image.getpixel((x,0)) for x in range(4)],[(8,0,0,255),(16,0,0,255),(24,0,0,255),(32,0,0,255)])
+        for file,position,message in ((14,(0,0),'not a TIM'),(15,(0,0),'Invalid field texture upload bounds'),(13,(1023,0),'Invalid field texture upload bounds')):
+            with self.assertRaisesRegex(ValueError,message):importer.upload_tim(file,*position,0)
+
+    def test_palette_scale_equals_the_decoded_pixel_function(self):
+        # fe dd / US80026f44. The runtime rescales decoded pixels; that must
+        # equal decoding the texture again from the scaled palette row.
+        self.assertEqual(FieldAssetImporter.scale_palette([0,0x7fff,0x8000,0x0421,0x8421,0x7c1f,0x03e0],16).tolist(),[0,0x3def,0x8001,1,0x8001,0x3c0f,0x01e0])
+        self.assertEqual(FieldAssetImporter.scale_palette([0x7fff,0x8000,0x0421],0).tolist(),[1,0x8001,1])
+        self.assertEqual(FieldAssetImporter.scale_palette([0x7fff,0x1234],33).tolist(),[0x7fff,0x1234])
+        self.assertEqual(FieldAssetImporter.scale_palette([0x7fff,0x8000,0],32).tolist(),[0x7fff,0x8001,0])
+        random=np.random.default_rng(7)
+        importer=FieldAssetImporter.__new__(FieldAssetImporter);importer.textures={}
+        importer.texture_words=random.integers(0,0x10000,(512,1024),dtype=np.uint16)
+        importer.texture_words[490,:8]=[0,0x8000,0x0001,0x7fff,0xffff,0x0400,0x0020,0x8020]
+        original=np.asarray(importer.textures[importer.texture(5|(1<<7)|0x10,490<<6,(0,0,256,64))].convert('RGBA')).copy()
+        words=importer.texture_words[490,:256].copy();channels=np.arange(32)
+        for first,second in ((0,None),(1,None),(13,None),(31,None),(32,None),(20,7),(0,32),(32,32)):
+            lookup=channels*first>>5;scaled=FieldAssetImporter.scale_palette(words,first)
+            if second is not None:lookup=lookup*second>>5;scaled=FieldAssetImporter.scale_palette(scaled,second)
+            importer.textures={};importer.texture_words[490,:256]=scaled
+            expected=np.asarray(importer.textures[importer.texture(5|(1<<7)|0x10,490<<6,(0,0,256,64))].convert('RGBA'))
+            # Mirror of XenoPaletteFades.Redraw.
+            table=np.array([lookup[(value*31+127)//255]*255//31 for value in range(256)],dtype=np.uint8)
+            drawn=original.copy();opaque=original[:,:,3]!=0
+            drawn[:,:,:3]=np.where(opaque[:,:,None],table[original[:,:,:3]],original[:,:,:3])
+            drawn[:,:,0]=np.where(opaque&(drawn[:,:,:3].max(axis=2)==0),8,drawn[:,:,0])
+            self.assertTrue(np.array_equal(drawn,expected),(first,second))
+
     def test_walkmesh_preserves_authored_neighbours_and_blocked_material(self):
         data = bytearray(128)
         struct.pack_into('<I', data, 0, 1)

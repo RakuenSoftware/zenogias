@@ -23,6 +23,8 @@ public partial class FieldView : Node3D, IScenePresentation
     private readonly Dictionary<string, int> _effectModelPackages = new();
     private TitleLoop _loop = null!;
     private XenogearsAssets _assets = null!;
+    /// <summary>Installed palette rows the field's scripts fade (fe dd), when it has any.</summary>
+    public XenoPaletteFades? PaletteFades { get; private set; }
     public override void _Notification(int what)
     {
         if (what != NotificationPredelete) return;
@@ -37,6 +39,7 @@ public partial class FieldView : Node3D, IScenePresentation
         using var content = _assets.FieldContent(identifier); if (content.Count == 0) { _loop.FieldFailed("Missing installed field " + _loop.FieldId); return; }
         using var Document = content["document"].AsGodotDictionary(); using var Textures = content["textures"].AsGodotDictionary(); Definition=new(Document); Field = new FieldScene { AdditiveHighlightLimit = 4 }; AddChild(Field);
         var result = Field.LoadField(Document, Textures); if (result != Error.Ok) { _loop.FieldFailed("Cannot construct installed field: " + result); return; } Field.ControlEnabled = !battle;
+        PaletteFades = XenoPaletteFades.Load(Field, Document, Textures);
         if (!battle && (_loop.FieldId == 1 || _loop.FieldId is >= 5 and <= 14) && SetRoundedArchitecture(true) != Error.Ok) { _loop.FieldFailed("Cannot prepare rounded Lahan architecture."); return; }
         var lighting = Document.GetValueOrDefault("lighting", new GDictionary()).AsGodotDictionary();
         bool linearLighting = lighting.GetValueOrDefault("color_space", "").AsString() == "linear";
