@@ -854,7 +854,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             if((mask&0x08)!=0)actor.Status8c=0;
             return CommandResult.Success;
         }
-        if(arguments.Operation is CombatOperation.Healing or CombatOperation.ResourceDamage or CombatOperation.Recovery or CombatOperation.GearRepair)
+        if(arguments.Operation is CombatOperation.Healing or CombatOperation.ResourceDamage or CombatOperation.Recovery or CombatOperation.GearRepair or CombatOperation.GearFrameRepair)
         {
             var attacker=arguments.Attacker;var target=arguments.Target;
             if(attacker==null || target==null || !ReferenceEquals(battle[attacker.Slot],attacker) || !ReferenceEquals(battle[target.Slot],target) || !attacker.Filled || !target.Filled)return new(false,"Invalid combat participant.");
@@ -867,6 +867,14 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 t.Status7c=t.Status80=t.Status84=t.Status88=t.Status8c=0;
                 packet.Type=2;packet.Amount=unchecked((ushort)t.MaxHp)*arguments.Power/10;
                 battle.RecoveryMask|=1<<target.Slot;
+            }
+            else if(arguments.Operation==CombatOperation.GearFrameRepair)
+            {
+                // Retail 8009e278 (Gear result kind 3, Fix Frame HP): the recipient Gear's special-options byte times its
+                // maximum HP, over ten. The records carry the ether flag, which only feeds the driver's cast roll
+                // (8009c28c -> 80096824) for a command-loadout-1 attacker.
+                if(a.CommandLoadout==1)return new(false,"Unconverted Gear Ether division.");
+                packet.Type=2;packet.Amount=GearSpecialOptions.FrameRepairAmount(t.Gear.SpecialOptions,t.Gear.MaxHp);
             }
             else if(arguments.Operation==CombatOperation.GearRepair)
             {

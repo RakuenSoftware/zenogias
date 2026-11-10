@@ -31,6 +31,7 @@ public sealed partial class BattleEncounter
         bool cancel=(pressed&0x40)!=0 && (pressed&0xf020)==0,confirm=(pressed&0x20)!=0 && (pressed&0xf000)==0;
         if (selection.Stage==BattleSelectionStage.List)
         {
+            if(selection.Kind==BattleSelectionKind.SpecialOptions)return SpecialOptionListButtons(direction,confirm,cancel);
             int index=selection.Scroll*2+selection.Cursor;bool techniques=selection.Kind==BattleSelectionKind.Techniques;int count=techniques?16:48,cells=techniques?12:16;
             if (direction>=0)
             {
@@ -76,6 +77,7 @@ public sealed partial class BattleEncounter
             {
                 int mask=(selection.Descriptor&7)!=0?State.AbilityTargets.Mask:1<<selection.Target;
                 if(mask==0 || (mask&State.AbilityTargets.Mask)!=mask)return false;
+                if(selection.Kind==BattleSelectionKind.SpecialOptions)return CommitSpecialOption(mask);
                 if(selection.Kind==BattleSelectionKind.Techniques)
                 {
                     if(!TechniqueAvailable(selection.Technique))return false;

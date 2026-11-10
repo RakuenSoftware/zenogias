@@ -41,6 +41,7 @@ public sealed partial class AttackProfile
                     "recovery"=>new CombatCommand(CombatOperation.Recovery,actor,target,Power:record.GetProperty("power").GetInt32()),
                     "gear_fuel"=>new CombatCommand(CombatOperation.GearFuel,actor,target,Power:record.GetProperty("power").GetInt32(),StatSelector:record.GetProperty("stat_selector").GetInt32()),
                     "gear_repair"=>new CombatCommand(CombatOperation.GearRepair,actor,target,Power:record.GetProperty("power").GetInt32()),
+                    "gear_frame_repair"=>new CombatCommand(CombatOperation.GearFrameRepair,actor,target),
                     "resource_damage" or "maximum_hp_damage"=>new CombatCommand(CombatOperation.ResourceDamage,actor,target,Power:record.GetProperty("power").GetInt32(),Accuracy:record.GetProperty("accuracy").GetInt32(),AccuracyMode:record.GetProperty("accuracy_mode").GetInt32(),StatSelector:record.TryGetProperty("stat_selector",out var resourceStat)?resourceStat.GetInt32():6),
                     "drain"=>new CombatCommand(CombatOperation.Drain,actor,target,Power:record.GetProperty("power").GetInt32(),Accuracy:record.GetProperty("accuracy").GetInt32(),AccuracyMode:record.GetProperty("accuracy_mode").GetInt32(),StatSelector:record.GetProperty("stat_selector").GetInt32()),
                     _=>throw new ArgumentException("Unconverted native attack operation.")

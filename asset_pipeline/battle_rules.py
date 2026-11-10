@@ -1396,6 +1396,32 @@ class BattleRulesCompiler:
         if len(attack)!=40:raise ValueError('Attack records are forty bytes.')
         return list(attack[0x20:0x24])
 
+    SPECIAL_OPTION_DISABLE=(4,2,1,0x1000)
+
+    @staticmethod
+    def special_options(records,decoded):
+        """The four Special Options of a party Gear: slot records 37..40 (8008cfb8 lists them, 8008cde4 queues them).
+
+        Option i is listed when the pilot's Gear command word (+1ah of the ability record) has bit 8000h>>i
+        (80089c6c, table 800c3468) and the actor's command word +7ah lacks {4,2,1,1000h}[i] (800c324e..323a). Its
+        fuel cost is the record's halfword +24h (80097d5c replaces option 0's when the Gear has special options);
+        confirming opens the target selector 80085084 with the record's halfword +0, and 8008add0 performs record
+        37+i (state +2e6 = 10h+i). The record table is extended to index 40 in place; an option whose record does
+        not convert stays listed but uninstalled, so confirming it is refused rather than approximated.
+        """
+        import struct
+        if len(records)<41*40:return []
+        if len(decoded)<41:decoded.extend([None]*(41-len(decoded)))
+        options=[]
+        for option in range(4):
+            index=37+option;record=records[index*40:(index+1)*40]
+            if not any(record):options.append(None);continue
+            try:decoded[index]=BattleRulesCompiler.attack_record(record,mounted=True);reason=None
+            except ValueError as error:reason=str(error)
+            options.append(dict(option=option,record=index,animation=record[2],descriptor=struct.unpack_from('<H',record)[0],cost=struct.unpack_from('<H',record,0x24)[0],
+                disable=BattleRulesCompiler.SPECIAL_OPTION_DISABLE[option],**(dict(installed=False,reason=reason) if reason else {})))
+        return options if any(options) else []
+
     @staticmethod
     def attack_record(attack,mounted=False):
         """Decode one source calculation record for the native WOL command executor.
@@ -1416,6 +1442,11 @@ class BattleRulesCompiler:
             # Group 0bh adds its byte to the armour-loss percentage (+99h).
             if flags&~0x8101 or not (group==0 and mask in (0x10,0x20,0x80,0x100,0x200)) and not (group==0x0b and 0<mask<256):raise ValueError('Unconverted Gear status selector.')
             return dict(operation='gear_status',power=attack[0x11],accuracy=struct.unpack_from('<b',attack,0x1c)[0],group=group,mask=mask)
+        if mounted and attack[0x16]==3 and flags in (0x100,0x8100):
+            # 8009e278 (Fix Frame HP): result 2 for the recipient, its Gear's special-options byte (+4fh) times its
+            # maximum HP (+64h) as a 32-bit product, divided by ten unsigned. No other record byte is read; the
+            # ether flag only matters through the driver's cast roll (8009c28c), which the runtime rejects.
+            return dict(operation='gear_frame_repair')
         if mounted and attack[0x16]==4 and not flags:
             return dict(operation='gear_repair',power=attack[0x11]) # 8009e2ec: the same Gear-maximum fraction as on-foot kind7.
         if mounted and attack[0x16] in (6,7) and not flags:

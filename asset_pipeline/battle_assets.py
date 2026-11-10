@@ -329,7 +329,8 @@ class BattleAssetImporter(RigAssetImporter):
                     decoded[index]=BattleRulesCompiler.attack_record(record,mounted=True)
                     techniques.append(dict(ability=0,record=index,animation=record[2],cost=record[0x13],descriptor=struct.unpack_from('<H',record)[0],effect=6,prepare=-1))
                 elif character==3:decoded=decoded[:7]
-                party_attacks.append(dict(character=character,gear=gear,records=decoded,techniques=techniques,
+                special_options=BattleRulesCompiler.special_options(records,decoded) if gear>=0 else []
+                party_attacks.append(dict(character=character,gear=gear,records=decoded,techniques=techniques,**(dict(special_options=special_options) if special_options else {}),
                     descriptors=[BattleRulesCompiler.attack_descriptor(records[index*40:(index+1)*40]) if record is not None else None for index,record in enumerate(decoded)]))
                 chain=BattleRulesCompiler.basic_chain(self.disc)
                 party_attacks[-1]['inputs']=[[dict(record=(input if gear>=0 else chain[step*3+input]-1),animation=(records[input*40+2] if gear>=0 else chain[step*3+input]-1),action_points=(-1 if step==0 else 0) if gear>=0 else input+1,fuel=struct.unpack_from('<H',records,input*40+36)[0] if gear>=0 else 0,next_chain=0 if gear>=0 else chain[step*3+input],relocate=gear<0) for input in range(3)] for step in range(8)]
@@ -694,6 +695,22 @@ class BattleAssetImporter(RigAssetImporter):
                                 end=table.find(b'\0',offset)
                                 if end<0:raise ValueError('Unterminated original technique text.')
                                 if table[offset:end] not in (b'',b'\x01'):labels[label]=table[offset:end]
+                # Special Options: 800930ac names entry Gear*4+i of system bank 52 (80033a8c); 8009382c draws lines
+                # 2*(Gear*4+i) and +1 of the table 8007fe3c loads (800288ec(3): the file after the Gear Ether texts).
+                option_text=self.disc.file(self.disc.dirs[35]+1)
+                for identity in sorted(gear for gear in pilots if pilots[gear]<4):
+                    for option in range(4):
+                        requests=[(f'option.name.{identity}.{option}',system[52],identity*4+option)]
+                        requests.extend((f'option.description{line}.{identity}.{option}',option_text,(identity*4+option)*2+line) for line in range(2))
+                        for label,table,entry in requests:
+                            entries=struct.unpack_from('<I',table)[0]+1
+                            if entries>1024 or len(table)<4+entries*2:raise ValueError('Invalid original Special Option text table.')
+                            if entry>=entries:continue
+                            offset=struct.unpack_from('<H',table,4+entry*2)[0]
+                            if not 4+entries*2<=offset<len(table):raise ValueError('Invalid original Special Option text offset.')
+                            end=table.find(b'\0',offset)
+                            if end<0:raise ValueError('Unterminated original Special Option text.')
+                            if table[offset:end] not in (b'',b'\x01'):labels[label]=table[offset:end]
                 if len(records)<48*16:raise ValueError('Truncated Item descriptors.')
                 document['items']=dict(descriptors=[struct.unpack_from('<H',records,index*16+4)[0] for index in range(48)])
                 document['window_style']=dict(color=[136/255,118/255,84/255,1],blend='subtract')
@@ -731,7 +748,8 @@ class BattleAssetImporter(RigAssetImporter):
                 filename=label_folder+'/'+label['file'];key=label_prefix+identifier
                 # 80090a18 samples a 96-pixel-wide name strip. Preserve the
                 # source clip instead of squeezing long names into the column.
-                if identifier.startswith('item.name.') and label['width']>96:
+                # 800930ac's Special Option list sprite is 96 pixels wide as well (80076ce8 w=60h).
+                if identifier.startswith(('item.name.','option.name.')) and label['width']>96:
                     with Image.open(destination/filename) as image:image.crop((0,0,96,13)).save(destination/filename)
                     label['width']=96
                 assets[key]=dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
@@ -1051,6 +1069,19 @@ class BattleAssetImporter(RigAssetImporter):
                     animations=[entry['animation'] for entry in profile['inputs'][0]]+deathblows+[entry['animation'] for entry in profile.get('techniques',[])]
                     # A Gear status record publishes no damage result when applied (FFh) and result 6 otherwise.
                     status_animations={entry['animation'] for entry in profile.get('techniques',[]) if profile['records'][entry['record']]['operation']=='gear_status'}
+                    # Special Options (8008add0 performs record 37+i): a self-targeted record (descriptor 4000h) draws on
+                    # its own Gear, the others on each opponent. One whose drawing does not convert stays uninstalled.
+                    self_drawn=[]
+                    for entry in profile.get('special_options',[]):
+                        if entry is None or entry.get('installed') is False:continue
+                        recipients=[actor] if entry['descriptor']&0x4000 else targets
+                        if not all(cinematic.convertible(actor,target,entry['animation'],with_effects=True) for target in recipients):
+                            entry.update(installed=False,reason='Unconverted Special Option drawing.');continue
+                        entry['installed']=True
+                        if entry['descriptor']&0x4000:self_drawn.append(entry['animation'])
+                        elif entry['animation'] not in animations:animations.append(entry['animation'])
+                    for animation in self_drawn:
+                        for damage in (0,2,4,5):drawing(actor,actor,animation,damage,'attack')
                 else:
                     if not context['actors'][str(actor)].get('rig'):continue
                     animations=sorted({animation for flow in combat['decisions'] if flow['source']['slot']==actor for animation in flow['source']['animation_ids']})
