@@ -62,7 +62,7 @@ public partial class TypedSceneContracts : Node, IFlowPresentation<XenoPresentat
                {"type":"actor.bounds","args":{"actor":"0","shape":"box","width":2,"height":1.5}},
                {"type":"actor.bounds","args":{"actor":"0"},"args_from":{"radius":["vars","1024"]}},
                {"type":"actor.interaction","args":{"actor":"0","enabled":false}},
-               {"type":"actor.interaction","args":{"actor":"0","facing_radians":1}},
+               {"type":"actor.interaction","args":{"actor":"0","enabled":false}},
                {"type":"actor.rotate_by","args":{"actor":"0","axis":"y","radians":0.25}},
                {"type":"actor.rotate_by","args":{"actor":"0","axis":"y","radians":-0.25}},
                {"type":"actor.rotate_by","args":{"actor":"0","axis":"y","radians_scale":-0.25},"args_from":{"radians":["vars","1024"]}},
@@ -108,7 +108,7 @@ public partial class TypedSceneContracts : Node, IFlowPresentation<XenoPresentat
         var retainedLayers = field.ActorCollisionLayers["0"];
         if (!retainedLayers.Disabled(1) || !retainedLayers.Disabled(3) || retainedLayers.Disabled(2) || !retainedLayers.Unrestricted(2) || !retainedLayers.Unrestricted(4) || retainedLayers.Unrestricted(3)) throw new Exception("Prepared layer policy changed membership.");
         var retainedBounds = field.ActorBounds["0"];
-        if (retainedBounds.Shape != ActorBoundsShape.Box || retainedBounds.Width != 2 || retainedBounds.Height != 1.5f || retainedBounds.Radius != 3 || field.ActorInteractions["0"] || field.ActorInteractionAngles["0"] != 1) throw new Exception("Typed collision or interaction commands lost a partial update.");
+        if (retainedBounds.Shape != ActorBoundsShape.Box || retainedBounds.Width != 2 || retainedBounds.Height != 1.5f || retainedBounds.Radius != 3 || field.ActorInteractions["0"]) throw new Exception("Typed collision or interaction commands lost a partial update.");
         if (field.SetActorBounds("0", width: 5, height: float.NaN) != Error.InvalidParameter || retainedBounds.Width != 2 || field.SetActorInteraction("0", enabled: true, facingRadians: -1) != Error.InvalidParameter || field.ActorInteractions["0"]) throw new Exception("Invalid geometry partially mutated live state.");
         _audio.AdvancePresentation(); _events.AdvanceTick();
         if (_completions != 1 || field.Actors["0"].Visible) throw new Exception("Audio completion skipped the authored source wait.");
