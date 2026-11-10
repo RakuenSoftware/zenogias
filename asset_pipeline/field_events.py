@@ -76,6 +76,12 @@ class FieldEventCompiler:
         self.sprite_bank_count=sprite_bank_count
         self.triggers = triggers or []
         self.entries = list(struct.unpack_from('<32H', script, 0x84 + actor * 64))
+        # Retail 0x8008b978 selects the first actor whose script-0 entry starts
+        # `16 <character>`. It compares only the operand's low byte.
+        self.party_initializers={}
+        for candidate in range(self.actors):
+            entry=struct.unpack_from('<H',script,0x84+candidate*64)[0]
+            if entry+1<len(self.code) and self.code[entry]==0x16:self.party_initializers.setdefault(self.code[entry+1],candidate)
         self.id = f'field.{field}.actor.{actor}' if self.title else f'field.{field}.actor.{actor}.script.{slot}'
         self.nodes = {}
         self.variables = {str(v): 0 for v in [0x400, 0x402, 0x404, 0x406, 0x408, 0x46]}
@@ -593,6 +599,14 @@ class FieldEventCompiler:
                 # 0x800ae2a0), so identities 12..0xfb can never be party members
                 # and, like fc, always take the absent path.
                 never_present = character is not None and 12<=character<=0xfc
+                # Identity 11 is Margie as a field guest: FE18 0B places her in a
+                # party slot, 0x8008a7dc loads her drawing from directory 4 file
+                # 11+5 like any member, and 0x800a31e8 stores her identity in the
+                # kernel party bytes. The kernel holds eleven 0xa4-byte character
+                # records (0x26c..0x977); an index of 11 would address Gear record
+                # 0. She therefore needs a field-only guest membership in the
+                # roster before her actors and joins can be converted.
+                if character==11:raise ValueError(f'Unresolved party character selector at {pc:#x}: identity 11 is the field guest Margie, who has no roster record.')
                 if character is not None and not never_present and character not in (*range(11),255):raise ValueError(f'Unresolved party character selector at {pc:#x}')
                 # Absent party members terminate their actor's initialization.
                 # Variable selectors are read when this native flow executes.
@@ -1319,20 +1333,42 @@ class FieldEventCompiler:
                         effects.append(dict(op='copy',path=path,value_path=variable(self.word(pc+offset)),scale=scale));bindings[axis]=path
                 command('camera.view_rotation',args,bindings=bindings or None)
             elif op==0xfe and ex==0x1a:
-                length=2
-                if self.slot!=0:raise ValueError('Post-initialization party loading needs actor reinitialization.')
-                # Installed immutable resources bind synchronously when subsequent
-                # party entry actors initialize. There is no compressed-CD wait.
+                # Retail 0x8008b894 parks while no party load is staged
+                # ([0x800adbc4]==0xff) or its CD read is busy, binds the loaded
+                # drawing to the party slot and calls 0x8008b978 with the staged
+                # character [0x800adbc8]; it then clears the stage. Installed
+                # immutable resources bind synchronously: there is no CD wait.
+                length=2;staged=['party_load','character']
+                if self.slot==0:
+                    # During field initialization ([0x800adb1c]==0) 0x8008b978
+                    # only sets the availability bit, which FE18/FEC6 already
+                    # published. The entry actors that follow bind the drawing.
+                    set_value(staged,0xff)
+                else:
+                    # Reached other than from the FE18/FEC6 that staged the
+                    # load: select the staged character when this executes.
+                    # With no staged load the script parks here, as in retail.
+                    source=dict(field=self.field,actor=self.actor,pc=pc,callers=list(stack),bytes=self.code[pc:pc+length].hex())
+                    self.nodes[key]=dict(transitions=[edge for character in range(11) for edge in self.party_load_edges(key,character,self.node_name(pc+length,stack),source,dict(path=staged,value=character))])
+                    queue.append((pc+length,stack));continue
             elif op==0xfe and ex==0x18:
                 length=3;character=self.code[pc+2]
+                if character==11:raise ValueError('Invalid staged party character: identity 11 is the field guest Margie, who has no roster record.')
                 if character>10:raise ValueError('Invalid staged party character.')
                 present=self.node_name(pc+5,stack);added=self.node_name(pc+3,stack)
-                self.nodes[key]=dict(transitions=[dict(automatic=True,when={'any':[dict(path=['party'],op='contains',value=character),dict(path=['party'],op='size_gte',value=3)]},effects=[dict(op='array_add',path=['available_party'],value=character,unique=True)],to=present),dict(automatic=True,effects=[dict(op='array_add',path=['party'],value=character,unique=True,maximum_count=3),dict(op='array_add',path=['available_party'],value=character,unique=True)],to=added)])
+                # A placed character continues at pc+3, the FE1A that binds it.
+                # After initialization that FE1A reinitializes the character's
+                # actor; lower it on this edge, where the character is known.
+                loads=self.slot!=0 and self.code[pc+3:pc+5]==bytes((0xfe,0x1a))
+                if loads:
+                    source=dict(field=self.field,actor=self.actor,pc=pc+3,callers=list(stack),bytes='fe1a')
+                    added=key+'.load';self.nodes[added]=dict(transitions=self.party_load_edges(added,character,present,source))
+                self.nodes[key]=dict(transitions=[dict(automatic=True,when={'any':[dict(path=['party'],op='contains',value=character),dict(path=['party'],op='size_gte',value=3)]},effects=[dict(op='array_add',path=['available_party'],value=character,unique=True)],to=present),dict(automatic=True,effects=[dict(op='array_add',path=['party'],value=character,unique=True,maximum_count=3),dict(op='array_add',path=['available_party'],value=character,unique=True)]+([] if loads else [dict(op='set',path=['party_load','character'],value=character)]),to=added)])
                 for edge in self.nodes[key]['transitions']:
                     for slot in range(3):
                         selector=['entities',str(self.actor),'party_slot_index']
                         edge['effects'].extend([dict(op='set',path=selector,value=slot),dict(op='copy',path=variable(0x3e+slot*2),value_path=['party'],index_path=selector,default=255)])
-                queue.extend([(pc+3,stack),(pc+5,stack)]);continue
+                queue.extend([(pc+5,stack)] if loads else [(pc+3,stack),(pc+5,stack)]);continue
             elif op==0xfe and ex==0xc6:
                 # Retail 0x8008bc80 is FE18 with a 0x800acdec operand (u16 at
                 # pc+2: literal when bit 15 is set, otherwise a variable read).
@@ -1345,9 +1381,14 @@ class FieldEventCompiler:
                 placed=self.node_name(pc+4,stack);skipped=self.node_name(pc+6,stack)
                 source=dict(field=self.field,actor=self.actor,pc=pc,callers=list(stack),bytes=self.code[pc:pc+length].hex())
                 selector=['entities',str(self.actor),'party_slot_index']
+                # As for FE18, the FE1A at pc+4 is lowered on the placing edge.
+                loads=self.slot!=0 and self.code[pc+4:pc+6]==bytes((0xfe,0x1a))
                 def roster_edges(character,selected):
+                    loaded=placed
+                    if loads:
+                        loaded=f'{key}.load.{character}';self.nodes[loaded]=dict(transitions=self.party_load_edges(loaded,character,skipped,dict(field=self.field,actor=self.actor,pc=pc+4,callers=list(stack),bytes='fe1a')))
                     edges=[dict(automatic=True,when={'any':[dict(path=['party'],op='contains',value=character),dict(path=['party'],op='size_gte',value=3)]},effects=[dict(op='array_add',path=['available_party'],value=character,unique=True)],to=skipped,source=source),
-                           dict(automatic=True,effects=[dict(op='array_add',path=['party'],value=character,unique=True,maximum_count=3),dict(op='array_add',path=['available_party'],value=character,unique=True)],to=placed,source=source)]
+                           dict(automatic=True,effects=[dict(op='array_add',path=['party'],value=character,unique=True,maximum_count=3),dict(op='array_add',path=['available_party'],value=character,unique=True)]+([] if loads else [dict(op='set',path=['party_load','character'],value=character)]),to=loaded,source=source)]
                     for edge in edges:
                         if selected is not None:edge['when']={'all':[selected,edge['when']]} if 'when' in edge else selected
                         for slot in range(3):edge['effects'].extend([dict(op='set',path=selector,value=slot),dict(op='copy',path=variable(0x3e+slot*2),value_path=['party'],index_path=selector,default=255)])
@@ -1355,6 +1396,7 @@ class FieldEventCompiler:
                 if operand&0x8000:
                     character=operand&0x7fff
                     if character==0xff:transitions=[dict(automatic=True,to=skipped,source=source)]
+                    elif character==11:raise ValueError('Invalid staged party character: identity 11 is the field guest Margie, who has no roster record.')
                     elif character>10:raise ValueError('Invalid staged party character.')
                     else:transitions=roster_edges(character,None)
                 else:
@@ -1364,7 +1406,7 @@ class FieldEventCompiler:
                     transitions=[dict(automatic=True,when=dict(path=chosen,value=0xff),to=skipped,source=source)]
                     for character in range(11):transitions.extend(roster_edges(character,dict(path=chosen,value=character)))
                 self.nodes[key]=dict(transitions=transitions)
-                queue.extend([(pc+4,stack),(pc+6,stack)]);continue
+                queue.extend([(pc+6,stack)] if loads else [(pc+4,stack),(pc+6,stack)]);continue
             elif op == 0xfe and ex==0x19:
                 length = 3
                 selected=self.code[pc+2]
@@ -2101,6 +2143,46 @@ class FieldEventCompiler:
         boot = dict(id='boot', start_action='boot', entry='logos', enter_commands=[dict(type='movie.play', args=dict(asset='boot_movie'), **{'await': True})], nodes=dict(logos=dict(transitions=[dict(action='event.complete', when=dict(scope='facts', path=['command_id'], value_path=['_event_pending', 'boot']), effects=[dict(op='set', path=['boot_done'], value=True)], end='complete')])))
         return dict(schema=1, presentation_hz=30, catalog=[boot, flow], world=world, actions={"input.buttons": {"effects": [dict(op="copy", path=["input", "buttons"], scope="facts", value_path=["buttons"])]}, "title.return":dict(when=dict(path=['boot_done'],value=False),effects=[dict(op='set',path=['boot_done'],value=True)])}, source=dict(field=self.field, variable_signed={key:not bool(self.source[int(key)//16]&(1<<((int(key)//2)%8))) for key in self.variables}, script_sha256=hashlib.sha256(self.source).hexdigest(), entries=self.entries, compiler='Xeno FieldEventCompiler; Noah field/opcodes.cpp reference'))
 
+    def party_load_edges(self,name,character,following,source,selected=None):
+        """Lower a post-initialization FE1A for one staged character.
+
+        Retail 0x8008b978 reinitializes the first actor whose initializer
+        starts `16 <character>`: 0x80080a74 resets its entity record (flags
+        0xb0/0x800, all eight script slots idle), 0x8008d380 copies the leader's
+        [0x800b226c] position and walkmesh layer, 0x800a1ec8(0xffff) runs its
+        initializer to its return and 0x80077268 moves every following party
+        actor onto the leader. A character without such an actor keeps only
+        the availability bit that FE18/FEC6 already published.
+        """
+        staged=['party_load','character'];target=self.party_initializers.get(character)
+        guard=dict(when=selected) if selected is not None else {}
+        clear=[dict(op='set',path=staged,value=0xff)] if selected is not None else []
+        if target is None:return [dict(automatic=True,**guard,effects=clear,to=following,source=source)]
+        if target==self.actor:
+            # Retail keeps the caller running in the reset record's first slot.
+            # No converted field relies on it; refuse it when it is certain,
+            # and fault instead of guessing on a dynamically staged character.
+            if selected is None:raise ValueError('A party actor cannot reinitialize its own running script.')
+            return [dict(automatic=True,**guard,effects=[dict(op='require',path=staged,minimum=-1,maximum=-1,message='A party actor cannot reinitialize its own running script.')],to=following,source=source)]
+        restarting=f'{name}.reinitialize.{character}';joining=restarting+'.joining'
+        # The reset first retires the actor's running scripts; only then may
+        # its initializer become eligible again.
+        self.nodes[restarting]=dict(transitions=[dict(automatic=True,effects=self.restart_effects(target),to=joining,source=source)])
+        # Retail runs that initializer inside this instruction.
+        self.nodes[joining]=dict(transitions=[dict(automatic=True,when=dict(path=['entities',str(target),'initialized'],value=True),commands=[dict(type='party.regroup',args={},**{'await':False})],to=following,source=dict(source,party_reinitialized=character))])
+        return [dict(automatic=True,**guard,effects=clear+self.reinitialize_effects(target),commands=[dict(type='actor.reinitialize',args=dict(actor=str(target),leader=True),**{'await':False})],to=restarting,source=source)]
+
+    @staticmethod
+    def reinitialize_effects(actor):
+        """Retail 0x80080a74: default entity flags and no running script slot."""
+        entity=['entities',str(actor)]
+        return [dict(op='add',path=entity+['script_generation'],value=1),dict(op='set',path=entity+['flags0'],value=0xb0),dict(op='set',path=entity+['flags4'],value=0x800)]
+
+    @staticmethod
+    def restart_effects(actor):
+        """Make the actor's script-0 flow eligible exactly as at field load."""
+        return [dict(op='set',path=['entities',str(actor),'initialized'],value=False),dict(op='add',path=['initialized_count'],value=-1)]
+
     @staticmethod
     def node_name(pc, stack=()):
         return f'pc.{pc:04x}' + ('.return.' + '.'.join(f'{p:04x}' for p in stack) if stack else '')
@@ -2131,6 +2213,60 @@ class FieldEventCompiler:
             complete.add(name)
         visit(self.node_name(self.entries[self.slot]))
         for name in list(self.nodes):visit(name)
+
+
+def link_party_reinitialization(catalog,requests):
+    """Bind post-initialization party loads (FE1A, retail 0x8008b978) across a field's flows.
+
+    The joining actor's initializer becomes restartable, its pending script
+    requests are dropped with its slots, and in Gear graphics mode
+    ([0x8004f34c]&0xc000, set by FE1E) the Gear actor that OP5C registered for
+    the joining member's party slot (table 0x8006f990) is reset and
+    reinitialized after the pilot, without the leader's placement.
+    """
+    flows={flow['id']:flow for flow in catalog}
+    def named_edges():
+        for flow in catalog:
+            for name,node in list(flow['nodes'].items()):
+                for edge in node['transitions']:yield flow,name,edge
+    def edges():
+        for flow,_,edge in named_edges():yield flow,edge
+    gear_mode=any(command['type']=='party.graphics' and command['args'].get('gears') for _,edge in edges() for command in edge.get('commands',[]))
+    gear_actors=sorted({int(command['args']['actor']) for flow,edge in edges() if flow['id'].endswith('.script.0') for command in edge.get('commands',[]) if command['type']=='actor.gear'})
+    for flow,name,edge in list(named_edges()):
+        source=edge.get('source',{})
+        if 'party_reinitialized' not in source:continue
+        character=source['party_reinitialized'];edge['source']={name:value for name,value in source.items() if name!='party_reinitialized'}
+        if not gear_mode or not gear_actors:continue
+        caller=int(flow['id'].split('.')[3]);following=edge['to'];selecting=edge['to']=name+'.gear';transitions=[]
+        for slot in range(3):
+            for gear in gear_actors:
+                if gear==caller:raise ValueError('A party Gear actor cannot reinitialize its own running script.')
+                restarting=f'{selecting}.{slot}.{gear}';joining=restarting+'.joining'
+                transitions.append(dict(automatic=True,when={'all':[dict(path=['gear_graphics'],value=True),dict(path=['party',str(slot)],value=character),dict(path=['gear_actors',str(slot)],value=gear)]},effects=FieldEventCompiler.reinitialize_effects(gear),commands=[dict(type='actor.reinitialize',args=dict(actor=str(gear),leader=False),**{'await':False})],to=restarting,source=edge['source']))
+                flow['nodes'][restarting]=dict(transitions=[dict(automatic=True,effects=FieldEventCompiler.restart_effects(gear),to=joining,source=edge['source'])])
+                flow['nodes'][joining]=dict(transitions=[dict(automatic=True,when=dict(path=['entities',str(gear),'initialized'],value=True),to=following,source=edge['source'])])
+        # On foot, or with no Gear registered for that slot, nothing follows.
+        transitions.append(dict(automatic=True,to=following,source=edge['source']))
+        flow['nodes'][selecting]=dict(transitions=transitions)
+    restarted=set()
+    for flow,edge in edges():
+        for command in edge.get('commands',[]):
+            if command['type']!='actor.reinitialize':continue
+            actor=command['args']['actor'];restarted.add(actor)
+            # The reset idles all eight script slots: queued calls are lost.
+            for name in requests:
+                if name.startswith(actor+'.'):edge['effects'].extend(dict(op='copy',path=['requests',name,phase],value_path=['requests',name,'requested']) for phase in ('running','completed'))
+    for actor in sorted(restarted,key=int):
+        field=catalog[0]['id'].split('.')[1];initializer=flows.get(f'field.{field}.actor.{actor}.script.0')
+        if initializer is None:continue
+        # A parked initializer still owns its flow: retire it with the other
+        # slots, then let the cleared `initialized` word start it again.
+        own=f'{actor}.0';generation=['entities',actor,'script_generation']
+        initializer['repeatable']=True
+        initializer.setdefault('enter',[]).append(dict(op='copy',path=['requests',own,'generation'],value_path=generation))
+        initializer['end_when']=[dict(when=dict(path=['requests',own,'generation'],op='ne',value_path=generation),reason='slots_cleared')]
+        initializer['cancel_wait_on_end']=True
 
 
 def compile_disc_title(disc):
@@ -2399,6 +2535,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                             edge['effects'].extend(dict(op='copy',path=['requests',name,phase],value_path=['requests',name,'requested']) for phase in ('running','completed'))
         flow['pause_when'] = {'any':paused}
         flow['when'] = {'all':[dict(path=['first_tick'],value=True),dict(path=['checkpoint','pending'],value=False),flow['when'],{'not':flow['pause_when']}]}
+    link_party_reinitialization(catalog,requests)
     entities = {}
     for actor in range(actor_count):
         x, y, z = struct.unpack_from('<3h', bundle, 0x190 + actor * 16 + 8)
