@@ -75,6 +75,29 @@ public partial class ValidateYggdrasilDeparture : Node
             if (!left || loop.FieldId!=80 || loop.FieldEntry!=1) throw new InvalidOperationException($"The departure did not name field 80 entry 1: field={loop.FieldId} entry={loop.FieldEntry} frames={seen}.");
             var end=frames[frames.GetArrayLength()-1];
             if (travel.YggdrasilX!=end[0].GetInt32() || travel.YggdrasilZ!=end[1].GetInt32() || travel.YggdrasilHeading!=end[2].GetInt32() || travel.ArrivesAtSavedPosition || !ReferenceEquals(loop.Campaign,campaign)) throw new InvalidOperationException("The campaign's saved Yggdrasil cells differ from retail at the end of the departure.");
+            // Field 80 is the arrival at Bart's Lair: its own script plays and changes to the hideout (79:4 or 76:1).
+            int settled=0; bool reached=false;
+            if (Array.IndexOf(OS.GetCmdlineUserArgs(),"--continue")>=0)
+            {
+                for (int tick=0;tick<6000;tick++)
+                {
+                    if (loop.Failure!="") throw new InvalidOperationException(loop.Failure);
+                    if (loop.FieldMovie is {Active:not null} movie) loop.FieldMovieFinished(movie.Receipt);
+                    // Field 80 hands over to the dock (79:4) whose arrival scene then runs; that scene is the S02 lanes' business.
+                    if (loop.FieldId is 79 or 76 && !loop.Paused && !scenes.IsTransitioning && IsInstanceValid(loop.FieldView) && loop.PresentationPrepared && ++settled>=600) { reached=true; break; }
+                    if (loop.Paused || scenes.IsTransitioning || !IsInstanceValid(loop.FieldView) || !loop.PresentationPrepared) { await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame); continue; }
+                    var field=loop.FieldView!.Field; field.SetPhysicsProcess(false); field.AdvanceDialogue();
+                    loop._PhysicsProcess(1d/loop.SceneTickHz);
+                    if (tick%8==0) await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
+                    if (tick%900==0) GD.Print($"YGGDRASIL_ARRIVAL tick={tick} field={loop.FieldId} entry={loop.FieldEntry} progress={campaign.Variables.Read(0,false)} control={field.ControlEnabled} dialogues={field.Dialogues.Count}");
+                }
+                if (!reached) { await Capture("stuck"); GD.Print($"YGGDRASIL_ARRIVAL_STATE battle={loop.NativeBattle?.Field}.{loop.NativeBattle?.Formation} transition={loop.FieldView?.ScriptState?.Transition.Phase} movie={loop.FieldMovie?.Active?.Asset} programs={string.Join(',',loop.FieldView?.ScriptProgramNames??[])}"); }
+                if (!reached) throw new InvalidOperationException($"Field 80 did not hand over to the hideout: field={loop.FieldId} progress={campaign.Variables.Read(0,false)}.");
+                await Capture("hideout");
+                GD.Print($"XENO_BART_LAIR_ARRIVAL_PASS from=80 field={loop.FieldId} entry={loop.FieldEntry} progress={campaign.Variables.Read(0,false)} control={loop.FieldView!.Field.ControlEnabled} same_campaign={(ReferenceEquals(loop.Campaign,campaign)?1:0)}");
+                foreach (string argument in OS.GetCmdlineUserArgs()) if (argument.StartsWith("--world-out="))
+                { using var output=System.IO.File.Create(argument[12..]); using var writer=new Utf8JsonWriter(output); campaign.WriteSave(writer); }
+            }
             GD.Print($"XENO_YGGDRASIL_DEPARTURE_PASS configuration=2 mode=3 frames={frames.GetArrayLength()} saved_position={travel.YggdrasilX},{travel.YggdrasilZ} heading={travel.YggdrasilHeading} flag_2000_cleared=1 field=80 entry=1 rendered={(DisplayServer.GetName()=="headless"?0:1)}");
             loop.Paused=true; GetTree().Quit();
         }
