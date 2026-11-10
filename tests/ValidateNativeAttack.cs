@@ -60,7 +60,8 @@ public partial class ValidateNativeAttack:FieldView
                 Field.ApplyCharacterCue(new() { Kind=family=="characters"?CharacterCueKind.Visible:CharacterCueKind.Retire,Actor=actor,Flag=family=="characters" });
                 if (family=="characters") Field.SetActorAnimation(actor,"animation.1");
             }
-            var world=new XenoWorld();world.Roster.AddInactive(new(0) { Hp=100,MaxHp=100,Attack=21,Hit=85,Agility=10,ApPerTurn=3 });world.Roster.AddInactive(new(2) { Hp=120,MaxHp=120,Attack=24,Hit=90,Agility=12,ApPerTurn=3,CommandLoadout=2 });world.Roster.SetActive(new[]{0,2});
+            int second=2;foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--second="))second=int.Parse(argument[9..],System.Globalization.CultureInfo.InvariantCulture);
+            var world=new XenoWorld();world.Roster.AddInactive(new(0) { Hp=100,MaxHp=100,Attack=21,Hit=85,Agility=10,ApPerTurn=3 });world.Roster.AddInactive(new(second) { Hp=120,MaxHp=120,Attack=24,Hit=90,Agility=12,ApPerTurn=3,CommandLoadout=2 });world.Roster.SetActive(new[]{0,second});
             using var source=JsonDocument.Parse(System.IO.File.ReadAllText(Path.Combine(folder,"encounter.json")));
             var encounter=new BattleEncounter(world,source.RootElement,new(new XenogearsCombatRules()));var state=encounter.State;
             state.Phase=BattlePhase.Player;state.Cycle.Stage=TurnStage.Active;state.Cycle.Slot=0;state.Cycle.Requested=1;state.RemainingAp=3;

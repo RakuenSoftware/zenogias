@@ -23,13 +23,15 @@ def main():
     parser.add_argument('--death',action='store_true')
     parser.add_argument('--party-death',action='store_true')
     parser.add_argument('--enemy-kind',type=int,choices=(0,1))
+    parser.add_argument('--second',type=int,default=2,help='Party member drawn in slot 1 beside Fei (run the scene with the same --second).')
     parser.add_argument('--export',required=True,type=Path)
     args=parser.parse_args();folder=args.export;folder.mkdir(parents=True,exist_ok=True)
     with XenogearsDisc(args.disc) as disc:
         arena=BattleAssetImporter(disc,15,3 if args.enemy_kind==0 else 0);document=arena.export(folder)
-        encounter=arena.native_combat();enemy=arena.configuration[8]&127
+        pair=(0,args.second);second=BattleAssetImporter.party_sprite_identifier(args.second)
+        encounter=arena.native_combat(pair);enemy=arena.configuration[8]&127
         effects=BattleEffectCompiler(disc,{str(slot):dict(extent_path=['battle_frames',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) for slot in (0,1,3)},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
-        assets=arena.install_party_sprites(folder,(0,2),(0,1,21) if args.party_death else (0,1),effects=effects,battle_attack_voice_enabled=args.party_death)
+        assets=arena.install_party_sprites(folder,pair,(0,1,21) if args.party_death else (0,1),effects=effects,battle_attack_voice_enabled=args.party_death)
         assets.update(arena.install_enemy_sprites(folder,(0,1),effects=effects))
         origins=(0,) if args.dynamic_reactions else (0,1) if args.all_basic else (0,)
         if args.movement or args.death or args.party_death:
@@ -40,20 +42,20 @@ def main():
             reactions=[dict(actor=actor,origin=-1 if args.dynamic_reactions else 3,animation=animation,request=effects.on_foot_action(f'party.base.{character}',actor,3,animation,0,reaction=True,profile=character,dynamic_target=args.dynamic_reactions)["request"]) for character,actor in ((0,0),(2,1)) for animation in (8,9,10,12,15)]
         cases=[]
         if args.party_death:
-            for character,actor in ((0,0),(2,1)):
-                descriptor=assets['character.'+('battle-fei' if character==0 else 'battle-citan')]['source']['death']
+            for character,actor in ((0,0),(args.second,1)):
+                descriptor=assets['character.'+BattleAssetImporter.party_sprite_identifier(character)]['source']['death']
                 clip=effects.party_death(character,actor,descriptor)
                 cases.append(dict(actor=3,target=actor,animation=21,record=next(index for index,record in enumerate(encounter['enemy_attacks']) if record is not None and record['operation']=='physical'),damage=0,party_death=True,voice_tick=descriptor['voice_tick'],voice_marker=f"battle.voice.{descriptor['voice_sample']}",request=clip['request']))
         elif args.death:
             clip=effects.on_foot_action(f'enemy.1.{enemy}',3,0,21,0,reaction=True)
             cases.append(dict(actor=0,target=3,animation=21,record=0,damage=0,death=True,request=clip['request']))
         elif args.movement:
-            for bank,actor,target,profile in (('party.base.0',0,3,0),('party.base.2',1,3,2),(f'enemy.1.{enemy}',3,0,None)):
+            for bank,actor,target,profile in (('party.base.0',0,3,0),(f'party.base.{args.second}',1,3,args.second),(f'enemy.1.{enemy}',3,0,None)):
                 for animation in (2,3,4):
                     clip=effects.on_foot_action(bank,actor,target,animation,0,movement=True,destination_path=['battle','movement_goal'],profile=profile)
                     cases.append(dict(actor=actor,target=target,animation=animation,record=0,damage=0,movement=True,request=clip['request']))
         elif args.enemy_kind is None:
-            for character,actor in ((0,0),(2,1)) if args.all_basic else ((0,0),):
+            for character,actor in ((0,0),(args.second,1)) if args.all_basic else ((0,0),):
                 for animation in range(7) if args.all_basic else (0,):
                     for damage in (0,4,5) if args.all_basic else (0,):
                         clip=effects.on_foot_action(character,actor,3,animation,damage,profile=character)
@@ -82,7 +84,7 @@ def main():
         for case in program['cases']:case['starter']=indexes[case['starter']]
         program['source'].pop('symbols',None)
         document['objects'].extend([dict(id=0,model=-1,sprite=True,position=document['party_slots'][0]['position']),dict(id=1,model=-1,sprite=True,position=document['party_slots'][1]['position']),dict(id=3,model=-1,sprite=True,position=document['enemy_characters'][0]['position'])]+effects.actors)
-        document['characters']=[dict(id=0,asset='battle-fei'),dict(id=1,asset='battle-citan'),dict(id=3,asset=f'enemy-1-{enemy}')]
+        document['characters']=[dict(id=0,asset='battle-fei'),dict(id=1,asset=second),dict(id=3,asset=f'enemy-1-{enemy}')]
         document['effect_actors']=effects.actors;document['combatants']=[]
         for name,filename in document['textures'].items():
             key='graphics/native-attack/'+name;assets[key]=dict(file=filename);document['textures'][name]=key
