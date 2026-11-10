@@ -51,6 +51,36 @@ public sealed partial class BattlingView : Node3D
     /// <summary>The root node's Y rotation word (node +0x46) as the exporter's mirrored rotation: 4096 a turn.</summary>
     public static float ToHeading(int angle)=>(short)angle*Mathf.Tau/4096;
     public RigInstance Gear(int player)=>_rigs[player];
+    readonly Node3D[][] _bones=new Node3D[2][];
+    readonly Node3D?[][] _parts=new Node3D?[2][];
+
+    /// <summary>Shows a fighter's model in the pose its node words hold (the simulation's, blending included): each
+    /// bone node takes the exporter's mapping of its rotation (RotMatrix order, mirrored axes) and translation, and a
+    /// part is drawn unless its hidden bit is set (8008aa18).</summary>
+    public void ApplyPose(int player, BattlingBody body)
+    {
+        var bones=_bones[player]; var parts=_parts[player];
+        var words=body.Pose.Bones;
+        for (int index=0;index<bones.Length;index++)
+        {
+            ref readonly var bone=ref words[index];
+            bones[index].Quaternion=Rotation(bone.RotationX,bone.RotationY,bone.RotationZ);
+            bones[index].Position=new(bone.TranslationX/UnitScale,-bone.TranslationY/UnitScale,bone.TranslationZ/UnitScale);
+            if (parts[index] is { } part) part.Visible=!body.Hidden[index];
+        }
+    }
+
+    /// <summary>asset_pipeline.battling_export.quaternions for one bone: Rx * Ry * Rz of 4096ths of a turn on the
+    /// mirrored axes.</summary>
+    public static Quaternion Rotation(int x, int y, int z)
+    {
+        double hx=-x*Math.Tau/8192, hy=y*Math.Tau/8192, hz=-z*Math.Tau/8192;
+        double sx=Math.Sin(hx), sy=Math.Sin(hy), sz=Math.Sin(hz), cx=Math.Cos(hx), cy=Math.Cos(hy), cz=Math.Cos(hz);
+        return new((float)(sx*cy*cz+cx*sy*sz),(float)(cx*sy*cz-sx*cy*sz),(float)(cx*cy*sz+sx*sy*cz),(float)(cx*cy*cz-sx*sy*sz));
+    }
+
+    /// <summary>The fight HUD's gauges (80087068) are not drawn yet; the static frame, icons and plates are.</summary>
+    public void ShowGauges(BattlingFighter first, BattlingFighter second) { }
 
     /// <summary>Builds the scene for two Gears over the typed scene state, which the caller has started.</summary>
     public void Open(BattlingInstallation installation, BattlingScene scene, int firstGear, int secondGear, int palette)
@@ -182,6 +212,13 @@ public sealed partial class BattlingView : Node3D
         if (Field.ActivateRig(rig)!=Error.Ok) throw new InvalidOperationException("Cannot activate the rig of Battling Gear "+gear.Id+".");
         _rigs[player]=rig;
         Pose(player,gear.StandMotion,0);
+        int count=Installation.Content.Gears[gear.Id].Rest.Length;
+        _bones[player]=new Node3D[count]; _parts[player]=new Node3D?[count];
+        for (int index=0;index<count;index++)
+        {
+            _bones[player][index]=rig.FindChild("Bone"+index,true,false) as Node3D ?? throw new ArgumentException($"The rig of Battling Gear {gear.Id} has no Bone{index}.");
+            _parts[player][index]=rig.FindChild("Part"+index,true,false) as Node3D;
+        }
     }
 
     /// <summary>Shows one retail frame of a distinct motion. The clip has one key per retail frame at 30 a second;

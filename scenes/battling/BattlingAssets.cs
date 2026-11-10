@@ -41,6 +41,9 @@ public sealed class BattlingInstallation
     public readonly BattlingArctangent Arctangent;
     public readonly string TerrainMesh, TerrainAtlas;
     readonly int _paletteRule, _paletteGear, _paletteIndex;
+    BattlingContent? _content;
+    /// <summary>The simulation's view of the catalogue (BattlingContent), loaded on first use.</summary>
+    public BattlingContent Content=>_content??=BattlingMode.Content(Directory);
 
     static JsonDocument Read(string path)
     {

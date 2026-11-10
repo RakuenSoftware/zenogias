@@ -436,8 +436,8 @@ def program_tables(program):
       weight (80073564), u8 behaviour (80073588), u8 life (8007357c), u8 speed
       (80073570), u8 mode (80073594), u8 spawn effect (800735a4).
     """
-    tree = _bytes(program, COMBO_TREE, 30)
-    if any(state >= 15 for state in tree):
+    tree = _bytes(program, COMBO_TREE, 32)
+    if any(state >= 15 for state in tree[:30]):
         raise ValueError('Invalid Battling combo tree.')
     types = _bytes(program, ANIMATION_TYPES, ANIMATION_TYPE_COUNT * 2)
     animations = []
@@ -454,6 +454,39 @@ def program_tables(program):
         projectiles.append(dict(homing=homing, behaviour=behaviour, life=life, speed=speed, mode=mode, spawn_effect=effect))
     return dict(combo_tree=[[tree[state * 2], tree[state * 2 + 1]] for state in range(15)],
                 animation_types=animations, projectile_types=projectiles)
+
+
+GEAR_CLASS_TABLE = 0x800701c0
+# 8008ffec: three command bytes per move index 0..13 that the computer opponent queues for a combo.
+COMPUTER_SEQUENCES = 0x800925a4
+# 80084d5c..80084dbc: the fighter setup switches on Gear id - 3 (0x28 cases) through the jump table 800701c0 and
+# ORs class bits into fighter +0x90a; 80084d88 falls through into 80084d98. 80084dc0 (Gear 13) builds the extra
+# model and sets no bit; 80084dd0 is the common exit.
+GEAR_CLASS_TARGETS = {0x80084d88: 3, 0x80084d98: 2, 0x80084dac: 4, 0x80084dc0: 0, 0x80084dd0: 0}
+# Kernel 80035884 / 800358a0: the analog axis byte for a d-pad nibble (held word >> 12).
+PAD_AXIS_X, PAD_AXIS_Y = 0x8005020c, 0x8005021c
+
+
+def gear_class_bits(program):
+    """Fighter +0x90a for every Gear id: the class bits the setup switch 80084d5c ORs in."""
+    targets = struct.unpack('<40I', _bytes(program, GEAR_CLASS_TABLE, 160))
+    if any(target not in GEAR_CLASS_TARGETS for target in targets):
+        raise ValueError('Unexpected Battling Gear class switch.')
+    return [GEAR_CLASS_TARGETS[targets[gear - 3]] if 3 <= gear < 0x2b else 0 for gear in range(GEAR_COUNT)]
+
+
+def pad_axes(executable):
+    """The kernel d-pad axis tables 8005020c and 8005021c (16 bytes each) of the disc's PS-X EXE."""
+    load = struct.unpack_from('<I', executable, 24)[0]
+    tables = []
+    for address in (PAD_AXIS_X, PAD_AXIS_Y):
+        offset = 2048 + address - load
+        if not 2048 <= offset <= len(executable) - 16:
+            raise ValueError('The pad axis table lies outside the executable.')
+        tables.append(list(executable[offset:offset + 16]))
+    if tables[0][0] != 0x80 or tables[1][0] != 0x80:
+        raise ValueError('Unexpected pad axis tables.')
+    return tables
 
 
 def terrain_corner_table(program):

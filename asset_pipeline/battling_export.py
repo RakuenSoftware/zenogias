@@ -33,7 +33,7 @@ from .battling_assets import (
     PROGRAM_BASE, GEAR_COUNT, MOTION_SLOTS, TERRAIN_TRIANGLES, battling_gears, battling_program, common_textures, decode_events,
     decode_parameters, expand_motion, gear_container, gear_environment_map, gear_images, gear_model_file, gear_portrait,
     glyph_table, joint_offset, model_block_vertices, nameplate_clut, program_tables, sky_colours, terrain_cell_texels,
-    terrain_corner_table)
+    terrain_corner_table, COMBO_TREE, COMPUTER_SEQUENCES, gear_class_bits, pad_axes)
 from .battling_terrain import ARENA_CENTRE, FIGHTER_RADIUS, battling_terrain
 from .rig_assets import RigAssetImporter
 from .xenogears_disc import unpack
@@ -558,6 +558,9 @@ class BattlingAssetExporter:
         tile_page_words = [[row[column] | row[column + 1] << 8 for column in range(0, 256, 2)] for row in third['indices']]
         gears = [self.gear(record, root, plate_clut, tile_page_words) for record in records]
         tables = program_tables(program)
+        class_bits = gear_class_bits(program)
+        for gear in gears:
+            gear['class_bits'] = class_bits[gear['id']]
         for gear in gears:
             if any(combo['animation'] is not None and combo['animation'] >= len(tables['animation_types']) for combo in gear['combos']):
                 raise ValueError('Battling combo animation has no type.')
@@ -566,7 +569,9 @@ class BattlingAssetExporter:
         catalog = dict(schema=SCHEMA, frame_rate=FRAME_RATE, source=dict(program_sha256=hashlib.sha256(program).hexdigest()),
                        motion_channels=['rotation_x', 'rotation_y', 'rotation_z', 'translation_x', 'translation_y', 'translation_z'],
                        arena='arena/terrain.json', font='ui/font.json', ui='ui/index.json', effects='effects/index.json', gears=gears,
-                       arctangent_octant=arctangent_octant(self.disc.executable()), **tables)
+                       arctangent_octant=arctangent_octant(self.disc.executable()), combo_tree_raw=list(program[COMBO_TREE - PROGRAM_BASE:COMBO_TREE - PROGRAM_BASE + 32]),
+                       computer_sequences=list(program[COMPUTER_SEQUENCES - PROGRAM_BASE:COMPUTER_SEQUENCES - PROGRAM_BASE + 42]),
+                       pad_axes=dict(zip(('x', 'y'), pad_axes(self.disc.executable()))), **tables)
         (root / 'catalog.json').write_text(json.dumps(catalog, separators=(',', ':')) + '\n')
         assets = {}
         for path in sorted(root.rglob('*')):
