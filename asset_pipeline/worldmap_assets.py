@@ -26,7 +26,7 @@ class WorldMapAssetImporter(FieldAssetImporter):
         self.textures={}
 
     def install(self,destination,configuration=0,*,audio_cache=None,battles=True):
-        if configuration not in (0,1):raise ValueError('Only verified Lahan and Blackmoon world-map configurations are enabled.')
+        if configuration not in (0,1,2):raise ValueError('Only the Lahan, Blackmoon and first Yggdrasil world-map configurations are enabled.')
         destination=Path(destination)
         assets={}
         directory=self.disc.dirs[0x24]
@@ -125,7 +125,8 @@ class WorldMapAssetImporter(FieldAssetImporter):
             while len(entries)<=entry['id']:entries.append(dict(entries[0]))
             entries[entry['id']]=dict(position=[entry['x']/64,0,-entry['z']/64],layer=0,camera=0,facing=0)
         # The field scene carries the party on foot only: exit group 0.
-        kinds=dict(confirm=0,contact=1)
+        # Message regions (kind 4, 80094300) show their text while the party is inside and lead nowhere.
+        kinds=dict(confirm=0,contact=1,message=4)
         if any(exit['kind'] not in kinds for exit in package.exit_groups[0]):raise ValueError('Untranslated opening world map exit type.')
         exits=[dict(x=exit['x']/64,z=-(exit['z']+exit['depth'])/64,width=exit['width']/64,depth=exit['depth']/64,field=exit['field']|exit['field_flags'],entry=exit['entry'],mode=exit['name'],kind=kinds[exit['kind']]) for exit in package.exit_groups[0]]
         document=dict(schema=1,presentation_hz=30,models=models,objects=objects,walkmeshes=[dict(vertices=vertices,triangles=triangles)],entries=entries,textures={},character_assets={'0':'worldmap-fei'},movement_classes=dict(player=4),source=dict(worldmap=configuration,metadata_sha256=hashlib.sha256(metadata).hexdigest()),worldmap_exits=exits)
@@ -159,7 +160,14 @@ class WorldMapAssetImporter(FieldAssetImporter):
         for index,exit in enumerate(exits):
             inside={'all':[dict(path=['entities','1','position','x'],op='gte',value=exit['x']),dict(path=['entities','1','position','x'],op='lte',value=exit['x']+exit['width']),dict(path=['entities','1','position','z'],op='gte',value=exit['z']),dict(path=['entities','1','position','z'],op='lte',value=exit['z']+exit['depth'])]}
             title=package.names[exit['mode']]
-            catalog.append(dict(id='worldmap.exit.'+str(index),auto_start=True,repeatable=True,when=inside,entry='prompt',enter_commands=[dict(type='screen.prompt',args=dict(text=title,visible=True))] if exit['kind']==0 else [],nodes={'prompt':dict(transitions=[dict(automatic=True,when={'not':inside},commands=[dict(type='screen.prompt',args=dict(visible=False))],end='left'),dict(automatic=True,when=dict(path=['input','buttons'],op='mask',value=32) if exit['kind']==0 else {},commands=[dict(type='field.change',args=dict(field=exit['field'],entry=exit['entry']),**{'await':True})],to='depart')]),'depart':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending','worldmap.exit.'+str(index)]),end='departed')])}))
+            leave=[dict(automatic=True,when={'not':inside},commands=[dict(type='screen.prompt',args=dict(visible=False))],end='left')]
+            if exit['kind']!=4:leave.append(dict(automatic=True,when=dict(path=['input','buttons'],op='mask',value=32) if exit['kind']==0 else {},commands=[dict(type='field.change',args=dict(field=exit['field'],entry=exit['entry']),**{'await':True})],to='depart'))
+            catalog.append(dict(id='worldmap.exit.'+str(index),auto_start=True,repeatable=True,when=inside,entry='prompt',enter_commands=[dict(type='screen.prompt',args=dict(text=title,visible=True))] if exit['kind'] in (0,4) else [],nodes={'prompt':dict(transitions=leave),**({} if exit['kind']==4 else {'depart':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending','worldmap.exit.'+str(index)]),end='departed')])})}))
+        # 8008fef8..8008ff38: a scripted Yggdrasil departure names its field when it is done.
+        for mode,departure in rules.yggdrasil['departures'].items():
+            catalog.append(dict(id='worldmap.departure.'+mode,auto_start=True,when=dict(path=['world_map_departure','finished'],op='eq',value=int(mode)),entry='leave',nodes={
+                'leave':dict(transitions=[dict(automatic=True,commands=[dict(type='field.change',args=dict(field=departure['field'],entry=departure['entry']),**{'await':True})],to='depart')]),
+                'depart':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending','worldmap.departure.'+mode]),end='departed')])}))
         entity=dict(enabled=True,initialized=True,update_tick=0,flags0=0x4000,flags4=0,destination=dict(x=0,z=0),dialogue_style=dict(x=0,y=0,width=0,height=0,flags=0))
         world=dict(vars={'0':7,'2':1},party=initial['party'],party_frame_mask=initial['party_frame_mask'],available_party=initial['available_party'],character_stats=initial['character_stats'],
             mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'],inventory=initial['inventory'],inventory_slots=initial['inventory_slots'],gold=initial['gold'],ammunition_counters=initial['ammunition_counters'],random_seed=0,

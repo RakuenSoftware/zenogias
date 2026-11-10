@@ -89,7 +89,7 @@ public partial class WorldMapMinimap : Control
         if(!Shown || _world() is not { } world)return;
         DrawTextureRect(_background,_rect,false);
         // 800742a0..800744f0: 32 bits of the variable pair, low bit first.
-        uint bits=(uint)(world.Variables.Read(_variable,false)&0xffff)|(uint)(world.Variables.Read(_variable+1,false)&0xffff)<<16;
+        uint bits=(uint)(world.Variables.Read(_variable*2,false)&0xffff)|(uint)(world.Variables.Read(_variable*2+2,false)&0xffff)<<16;
         var travel=world.WorldMap;
         for(int index=0;index<32;index++,bits>>=1)
         {

@@ -121,6 +121,35 @@ public sealed class WorldMapEncounters
         return start;
     }
 
+    /// <summary>A scripted Yggdrasil departure owns the map while it flies (arrival modes 2..5 start one,
+    /// 8008e474); encounters, the party task and the menu read are idle then.</summary>
+    public WorldMapYggdrasil? Departure { get; private set; }
+    /// <summary>The departure's arrival mode once it has named its field (8008fef8..8008ff38), else 0.</summary>
+    public int DepartureFinished { get; private set; }
+    private int _departureMode;
+    /// <summary>Map frames the departure has run.</summary>
+    public int DepartureFrames { get; private set; }
+
+    /// <summary>80073448 + 8008e190: an aboard arrival in a scripted mode starts the Yggdrasil at the saved position
+    /// when travel flag 0x2000 is set (and clears it), otherwise at the entry point.</summary>
+    public void BeginDeparture(XenoWorld world, int mode, int entryX, int entryZ)
+    {
+        var travel = world.WorldMap; var rules = Package.Yggdrasil ?? throw new InvalidOperationException("The installed map has no Yggdrasil rules.");
+        if (!travel.Aboard) throw new InvalidOperationException($"World-map arrival mode {mode} needs the party aboard the Yggdrasil (travel flag 0x4000).");
+        int x = entryX, z = entryZ;
+        if (travel.ArrivesAtSavedPosition) { x = (short)travel.YggdrasilX; z = (short)travel.YggdrasilZ; travel.Flags = (ushort)(travel.Flags & ~0x2000); }
+        Departure = new WorldMapYggdrasil(rules, mode, x, z, travel.YggdrasilHeading, travel.YggdrasilType); _departureMode = mode; _entered = true; Enabled = false;
+    }
+
+    /// <summary>One map frame of the departure; the campaign's saved cells follow the ship.</summary>
+    public bool AdvanceDeparture(XenoWorld world)
+    {
+        if (Departure is not { } ship || DepartureFinished != 0) return false;
+        bool done = ship.Advance(); ship.Store(world.WorldMap); DepartureFrames++;
+        if (done) { DepartureFinished = _departureMode; Enabled = false; }
+        return done;
+    }
+
     /// <summary>The party's last map position (20.12) seen by Advance.</summary>
     public int X => _partyX;
     public int Z => _partyZ;
@@ -129,7 +158,7 @@ public sealed class WorldMapEncounters
     /// <summary>80090b88..80090c44 (party task): the triangle press edge (0x10) requests the main menu only while the
     /// party stands outside every exit and message region of its group (0x80094238 leaves the shown name 8009bd24
     /// and the message 800a2e68 at -1). The field scene carries the party on foot: group 0.</summary>
-    public bool MenuRequested(int pressed, bool pending) => (pressed & 0x10) != 0 && !pending && Package.ExitAt(0, _partyX, _partyZ) < 0;
+    public bool MenuRequested(int pressed, bool pending) => (pressed & 0x10) != 0 && !pending && Departure == null && Package.ExitAt(0, _partyX, _partyZ) < 0;
 
     /// <summary>80071890..800718e8 (map loop): a pending request opens the menu only with no fade (8009c178) and
     /// encounters enabled (8009d554); otherwise it is dropped (80071974). Travel modes 1..3 open the kernel menu
