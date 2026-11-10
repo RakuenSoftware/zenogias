@@ -62,6 +62,27 @@ class BattleEffectsTests(unittest.TestCase):
             compiler.link_flow(flow)
             self.assertEqual(edge['commands'],[] if expected is None else [dict(type='actor.animation',args=dict(actor='1',animation=expected))])
 
+    def test_animated_gear_reaction_runs_the_attackers_script_on_the_recipient(self):
+        # Retail 800aec2c: byte +4 selects 800aa564, whose 800aa934 call passes the attacking Gear as script source.
+        import struct
+        from types import SimpleNamespace
+        def link(animated,flags,damage=0):
+            compiler=BattleCinematicCompiler.__new__(BattleCinematicCompiler);requests=[]
+            compiler.context=dict(actors={'0':dict(rig='attacker'),'3':dict(rig='recipient')})
+            compiler.rigs={'recipient':SimpleNamespace(data1=[b'',b'',b'',b'x'],parts=lambda data:[bytes(12)+struct.pack('<H',flags)])}
+            compiler.request=lambda flow,key,edge,index,args:requests.append(args)
+            command=dict(type='compiler.gear_reaction',args=dict(actor='0',record=dict(animated=animated,reactions=[10,11,8,9,1]),context=dict(target='3',origin='0',damage_type=damage)))
+            flow=dict(id='reaction',nodes=dict(start=dict(transitions=[dict(automatic=True,commands=[command],end='complete')])))
+            compiler.link_flow(flow);return requests
+        self.assertEqual(link(True,0),[dict(actor='3',origin='3',target='0',action=10,script_actor='0')])
+        self.assertEqual(link(False,0),[dict(actor='3',origin='3',target='0',action=10)])
+        self.assertEqual(link(True,2),[dict(actor='3',origin='3',target='0',action=11)])
+        self.assertEqual(link(True,0,4),[dict(actor='3',origin='3',target='0',action=9,script_actor='0')])
+        compiler=BattleCinematicCompiler.__new__(BattleCinematicCompiler);compiler.context=dict(actors={'1':dict(rig=None,reaction_animations={10:12})})
+        command=dict(type='compiler.gear_reaction',args=dict(actor='0',record=dict(animated=True,reactions=[10,11,8,9,1]),context=dict(target='1',origin='0',damage_type=0)))
+        with self.assertRaisesRegex(ValueError,'sprite recipient'):
+            compiler.link_flow(dict(id='reaction',nodes=dict(start=dict(transitions=[dict(automatic=True,commands=[command],end='complete')]))))
+
     def test_model_controller_keeps_signed_scale_and_indexed_rotation_without_sprite_drawings(self):
         compiler=BattleEffectCompiler(None)
         compiler.sources[None]=struct.pack('<2H',0x4700,2)+bytes.fromhex('b8 01 e5 00 0a c8 ae 00 b5 00 e7 feff 30 8e')

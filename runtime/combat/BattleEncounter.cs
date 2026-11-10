@@ -19,6 +19,7 @@ public sealed partial class BattleEncounter
     private readonly int[] _rewardCategories;
     private readonly BattleItem[] _items=new BattleItem[48];
     private readonly BattlePlayerAttack[,,,] _playerAttacks=new BattlePlayerAttack[3,2,8,3];
+    private readonly BattleGearAttack[]?[] _gearAttacks=new BattleGearAttack[]?[3];
     private readonly BattleTechnique?[][][] _techniques=[[new BattleTechnique?[16],new BattleTechnique?[16]],[new BattleTechnique?[16],new BattleTechnique?[16]],[new BattleTechnique?[16],new BattleTechnique?[16]]];
     private readonly CombatCommand[] _calculate=new CombatCommand[BattleState.SlotCount];
     private readonly BattleParticipant[][] _opponents=new BattleParticipant[BattleState.SlotCount][];
@@ -109,6 +110,10 @@ public sealed partial class BattleEncounter
                 State[slot].Row=State[slot].Mounted?slot:partyRows[slot].GetInt32();
                 State[slot].FootRow=partyRows[slot].GetInt32();
                 State[slot].Character.CommandsDefault=State[slot].Character.CommandsEnabled;
+                // Retail 8009823c..8009845c: the level starts at zero; its ceiling is the highest tier
+                // holding any learned Gear Deathblow (bits 1c00h, 380h, 70h of the character's third ability word).
+                int learned=State[slot].Character.Abilities2;
+                State[slot].AttackLevel=0;State[slot].MaxAttackLevel=(learned&0x70)!=0?3:(learned&0x380)!=0?2:(learned&0x1c00)!=0?1:0;
             }
             foreach (var enemy in source.GetProperty("enemies").EnumerateArray())
             {
@@ -175,6 +180,18 @@ public sealed partial class BattleEncounter
                                 int ability=technique.GetProperty("ability").GetInt32(),record=technique.GetProperty("record").GetInt32(),cost=technique.GetProperty("cost").GetInt32(),animation=technique.GetProperty("animation").GetInt32(),descriptor=technique.GetProperty("descriptor").GetInt32();
                                 if((uint)ability>=16 || (uint)record>=profile.GetProperty("records").GetArrayLength() || profile.GetProperty("records")[record].ValueKind==JsonValueKind.Null || cost<0 || animation<0 || (descriptor&~0xf001)!=0 || _techniques[slot][gear<0?0:1][ability]!=null)throw new ArgumentException("Invalid original technique definition.");
                                 _techniques[slot][gear<0?0:1][ability]=new(record,animation,cost,descriptor,technique.TryGetProperty("prepare",out var prepare)?prepare.GetInt32():-1);
+                            }
+                            if(gear>=0 && profile.TryGetProperty("gear_attacks",out var gearAttacks))
+                            {
+                                if(gearAttacks.GetArrayLength()!=15)throw new ArgumentException("Invalid original Gear attack table.");
+                                var table=new BattleGearAttack[15];
+                                for(int entryIndex=0;entryIndex<15;entryIndex++)
+                                {
+                                    var entry=gearAttacks[entryIndex];int entryRecord=entry.GetProperty("record").GetInt32(),entryAnimation=entry.GetProperty("animation").GetInt32(),entryFuel=entry.GetProperty("fuel").GetInt32();
+                                    if(entryRecord!=entryIndex || entryRecord>=profile.GetProperty("records").GetArrayLength() || profile.GetProperty("records")[entryRecord].ValueKind==JsonValueKind.Null || entryAnimation<0 || (uint)entryFuel>65535)throw new ArgumentException("Invalid original Gear attack definition.");
+                                    table[entryIndex]=new(entryRecord,entryAnimation,entryFuel,!entry.TryGetProperty("installed",out var installed) || installed.GetBoolean());
+                                }
+                                _gearAttacks[slot]=table;
                             }
                             var inputs=profile.GetProperty("inputs");if(inputs.GetArrayLength()!=8)throw new ArgumentException("Missing original attack input choices.");
                             for(int step=0;step<8;step++)

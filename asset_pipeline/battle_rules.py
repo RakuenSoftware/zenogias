@@ -1352,21 +1352,30 @@ class BattleRulesCompiler:
         return list(overlay[0x800c34b4-0x8006faf0:0x800c34b4-0x8006faf0+24])
 
     @staticmethod
-    def attack_record(attack):
-        """Decode one source calculation record for the native WOL command executor."""
+    def attack_record(attack,mounted=False):
+        """Decode one source calculation record for the native WOL command executor.
+
+        A mounted attacker's kind byte indexes the Gear table at 800c34dc; kind1
+        there is the Gear status handler (8009d354 -> 8009dbfc), not healing.
+        """
         import struct
         if len(attack)!=40:
             raise ValueError('Invalid original attack record length.')
         flags=struct.unpack_from('<H',attack,10)[0]
+        if mounted and attack[0x16]==1:
+            if flags&~0x8101 or attack[0x1d]!=0 or struct.unpack_from('<H',attack,0x1e)[0]!=0x10:raise ValueError('Unconverted Gear status selector.')
+            return dict(operation='gear_status',power=attack[0x11],accuracy=struct.unpack_from('<b',attack,0x1c)[0],group=attack[0x1d],mask=struct.unpack_from('<H',attack,0x1e)[0])
+        if mounted and attack[0x16]!=0:raise ValueError(f'Unconverted Gear attack result kind {attack[0x16]}.')
         if flags&0x100 and attack[0x16]!=0:raise ValueError('Unconverted ether result kind.')
         if attack[0x16]==0:
             if flags&0x100 and (attack[0x1a]!=1 or attack[0x1b]!=1):raise ValueError('Unconverted ether power or defence selector.')
-            if not flags&0x100 and (attack[0x1a]==1 or attack[0x1b] or attack[0x22]):raise ValueError('Unverified physical stat or element selector.')
+            if not flags&0x100 and (attack[0x1a]==1 or attack[0x1b] or attack[0x22] and not mounted):raise ValueError('Unverified physical stat or element selector.')
             if flags&~0x9d01 or attack[0x10]&~0xf0 or attack[0x1a] not in (0,1,2) or attack[0x1b] not in (0,1) or attack[0x22]&~0x3f:
                 raise ValueError('Physical record requires another weapon, element or damage handler.')
             return dict(operation='physical',power=attack[0x11],hit_modifier=struct.unpack_from('<b',attack,0x15)[0],
                         **(dict(attack_flags=flags) if flags else {}),**(dict(power_components=attack[0x10]) if attack[0x10] else {}),
-                        **(dict(power_mode=attack[0x1a]) if attack[0x1a] else {}),**(dict(defence_mode=attack[0x1b]) if attack[0x1b] else {}),**(dict(element=attack[0x22]) if attack[0x22] else {}))
+                        **(dict(power_mode=attack[0x1a]) if attack[0x1a] else {}),**(dict(defence_mode=attack[0x1b]) if attack[0x1b] else {}),**(dict(element=attack[0x22]) if attack[0x22] else {}),
+                        **(dict(resist_mask=struct.unpack_from('<H',attack,8)[0]) if mounted and struct.unpack_from('<H',attack,8)[0] else {}))
         if attack[0x16]==3:
             chance_mode,mode=attack[0x18],attack[0x1a]
             if chance_mode not in (0,1) or mode not in (0,1,2,3,5):

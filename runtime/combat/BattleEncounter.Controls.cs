@@ -66,7 +66,7 @@ public sealed partial class BattleEncounter
         }
         if (controls.Menu==5 && (pressed&0x40)!=0 && (pressed&0xf020)==0)
         {
-            if (State.FormationCommitted) return EndAttack();
+            if (State.FormationCommitted || actor.Mounted && State.GearStep!=0) return EndAttack();
             if (State.RemainingAp==actor.Character.ApPerTurn)
             {
                 controls.Menu=1;controls.PreviewReset=checked(controls.PreviewReset+1);actor.Position=actor.Home;return true;

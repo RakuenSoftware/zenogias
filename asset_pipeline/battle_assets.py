@@ -169,16 +169,29 @@ class BattleAssetImporter(RigAssetImporter):
                 gear=self.disc.initial_campaign_state()['assigned_gears'][str(character)] if mounted else -1
                 if gear<0 and mounted:raise ValueError('Mounted character has no assigned Gear.')
                 records=unpack(banks[16+gear if gear>=0 else 4+character])
-                decoded=[BattleRulesCompiler.attack_record(records[index*40:(index+1)*40]) if index<7 else None for index in range((22 if gear>=0 else 23) if character==0 else 7)]
+                # Retail 80094230 sends every mounted attacker to the Gear driver
+                # (8009c198), whose own result table (800c34dc) decodes the kind byte.
+                decoded=[BattleRulesCompiler.attack_record(records[index*40:(index+1)*40],mounted=gear>=0) if index<(18 if gear>=0 else 7) else None for index in range((22 if gear>=0 else 23) if character in (0,3) else 18 if gear>=0 else 7)]
                 techniques=[]
                 if character==0:
                     index=21 if gear>=0 else 22;record=records[index*40:(index+1)*40]
                     if struct.unpack_from('<H',record)[0]!=0x1000 or record[0x13]!=2 or record[2]!=(48 if gear>=0 else 30):raise ValueError('Unverified initial Fei Ether definition.')
-                    decoded[index]=BattleRulesCompiler.attack_record(record)
+                    decoded[index]=BattleRulesCompiler.attack_record(record,mounted=gear>=0)
                     techniques.append(dict(ability=0,record=index,animation=record[2],cost=record[0x13],descriptor=struct.unpack_from('<H',record)[0],effect=6 if gear>=0 else 14,prepare=-1 if gear>=0 else 17))
+                elif character==3 and gear>=0:
+                    # Brigandier's first Ether record: Gear status kind1 (8009d354).
+                    index=21;record=records[index*40:(index+1)*40]
+                    if struct.unpack_from('<H',record)[0]!=0x3000 or record[0x13]!=2 or record[2]!=48 or record[0x16]!=1:raise ValueError('Unverified initial Bart Gear Ether definition.')
+                    decoded[index]=BattleRulesCompiler.attack_record(record,mounted=True)
+                    techniques.append(dict(ability=0,record=index,animation=record[2],cost=record[0x13],descriptor=struct.unpack_from('<H',record)[0],effect=6,prepare=-1))
+                elif character==3:decoded=decoded[:7]
                 party_attacks.append(dict(character=character,gear=gear,records=decoded,techniques=techniques))
                 chain=BattleRulesCompiler.basic_chain(self.disc)
                 party_attacks[-1]['inputs']=[[dict(record=(input if gear>=0 else chain[step*3+input]-1),animation=(records[input*40+2] if gear>=0 else chain[step*3+input]-1),action_points=(-1 if step==0 else 0) if gear>=0 else input+1,fuel=struct.unpack_from('<H',records,input*40+36)[0] if gear>=0 else 0,next_chain=0 if gear>=0 else chain[step*3+input],relocate=gear<0) for input in range(3)] for step in range(8)]
+                if gear>=0:
+                    # Retail 8009a2d4 copies the fuel word at +24h of the first fifteen
+                    # slot records; 80083948 selects 3+3*tier+input (12+input in mode 4).
+                    party_attacks[-1]['gear_attacks']=[dict(record=index,animation=records[index*40+2],fuel=struct.unpack_from('<H',records,index*40+36)[0]) for index in range(15)]
         layout=original['battle_layout']
         result_resource=unpack(RigAssetImporter.parts(self.disc.file(self.disc.dirs[18]))[0])
         result_flags=struct.unpack_from('<H',self.disc.file(self.disc.dirs[16]+1),0x22b6)[0]
@@ -500,12 +513,14 @@ class BattleAssetImporter(RigAssetImporter):
                         labels[f'item.{kind}.{identifier}']=encoded
                 labels['technique.label.slash']=bytes((21,))
                 # Chi/Ether names and two original description lines per entry.
-                for form,identities in ((0,range(3)),(1,range(3))):
+                # Gear Ether names (system bank 20) are indexed by pilot; their descriptions by Gear.
+                pilots={gear:int(character) for character,gear in self.disc.initial_campaign_state()['assigned_gears'].items() if gear>=0}
+                for form,identities in ((0,range(3)),(1,sorted(gear for gear in pilots if pilots[gear]<4))):
                     description_table=self.disc.file(self.disc.dirs[35]-1+form)
                     for identity in identities:
                         name_table=system[identity if form==0 else 20]
                         for ability in range(16):
-                            requests=[(f'technique.name.{form}.{identity}.{ability}',name_table,ability if form==0 else identity*16+ability)]
+                            requests=[(f'technique.name.{form}.{identity}.{ability}',name_table,ability if form==0 else pilots[identity]*16+ability)]
                             requests.extend((f'technique.description{line}.{form}.{identity}.{ability}',description_table,(identity*16+ability)*2+line) for line in range(2))
                             for label,table,entry in requests:
                                 entries=struct.unpack_from('<I',table)[0]+1
@@ -832,8 +847,15 @@ class BattleAssetImporter(RigAssetImporter):
             for actor in tuple(range(len(self.party_characters)))+tuple(enemy['slot'] for enemy in combat['enemies']):
                 if actor<3:
                     profile=next(profile for profile in combat['party_attacks'] if profile['character']==self.party_characters[actor] and profile['gear']>=0)
-                    animations=[entry['animation'] for entry in profile['inputs'][0]]+[entry['animation'] for entry in profile.get('techniques',[])]
                     targets=[enemy['slot'] for enemy in combat['enemies'] if context['actors'][str(enemy['slot'])].get('rig') or context['actors'][str(enemy['slot'])].get('reaction_animations')]
+                    # Tier Deathblows (records 3..11) share the basic-attack action bank. One whose
+                    # drawing is not yet convertible stays in the record table but is marked
+                    # uninstalled, so the command refuses it instead of playing nothing.
+                    deathblows=[]
+                    for entry in profile.get('gear_attacks',[]):
+                        entry['installed']=entry['record']<3 or 3<=entry['record']<12 and all(cinematic.convertible(actor,target,entry['animation']) for target in targets)
+                        if 3<=entry['record']<12 and entry['installed']:deathblows.append(entry['animation'])
+                    animations=[entry['animation'] for entry in profile['inputs'][0]]+deathblows+[entry['animation'] for entry in profile.get('techniques',[])]
                 else:
                     if not context['actors'][str(actor)].get('rig'):continue
                     animations=sorted({animation for flow in combat['decisions'] if flow['source']['slot']==actor for animation in flow['source']['animation_ids']})

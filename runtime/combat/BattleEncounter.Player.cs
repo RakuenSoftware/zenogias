@@ -1,3 +1,4 @@
+using System;
 using Wol.Engine.Combat;
 
 namespace Xeno.Combat;
@@ -22,7 +23,9 @@ public sealed partial class BattleEncounter
     public bool Attack(int cost,int target)
     {
         if(cost is <1 or >3 || !PlayerCanAct || !IsPlayerTarget(target) || (uint)State.Chain>=8 || State.FormationCommitted && State.SelectedTarget!=target) return false;
-        var actor=State[State.Cycle.Slot];ref readonly var input=ref _playerAttacks[actor.Slot,actor.Mounted?1:0,State.Chain,cost-1];
+        var actor=State[State.Cycle.Slot];
+        if(actor.Mounted && _gearAttacks[actor.Slot]!=null)return GearAttack(actor,cost,target);
+        ref readonly var input=ref _playerAttacks[actor.Slot,actor.Mounted?1:0,State.Chain,cost-1];
         int points=input.ActionPoints<0?actor.Character.ApPerTurn:input.ActionPoints;
         if(points<=0 || State.RemainingAp<points || actor.Character.Gear.Fuel<input.Fuel || (actor.Character.CommandsEnabled&(0x8000>>(cost-1)))!=0)return false;
         actor.Character.Gear.Fuel-=input.Fuel;State.Chain=input.NextChain;State.RemainingAp=(State.RemainingAp-points)&255;
@@ -31,15 +34,70 @@ public sealed partial class BattleEncounter
         State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:input.DamageRecord,Animation:input.Animation,TargetMask:1<<target));
         var queue=State.Queue;queue.ExpectedActor=State[State.Cycle.Slot];queue.ExpectedProgram=BattleProgram.PlayerAttack;queue.Requested=checked(queue.Requested+1);return true;
     }
+    /// <summary>The Gear attack table the current mounted player uses, or empty.</summary>
+    public ReadOnlySpan<BattleGearAttack> GearAttacks=>State.Cycle.Slot is >=0 and <3 && State[State.Cycle.Slot].Mounted && _gearAttacks[State.Cycle.Slot] is { } table?table:ReadOnlySpan<BattleGearAttack>.Empty;
+    /// <summary>The record a strength input would queue now: a basic attack, or the opened tier's Deathblow. -1 when retail ignores the input.</summary>
+    public int GearRecord(int cost)
+    {
+        if(cost is <1 or >3 || State.Cycle.Slot is <0 or >2)return -1;
+        var actor=State[State.Cycle.Slot];if(!actor.Mounted || _gearAttacks[actor.Slot] is not { } table)return -1;
+        if((actor.Character.CommandsEnabled&(0x8000>>(cost-1)))!=0)return -1;
+        if(State.GearStep==0)return cost-1;
+        int record=3+State.GearTier*3+cost-1;
+        // Retail 80086b88: the Deathblow's learned bit (table 800c34cc is the identity for records 0..14).
+        if(State.GearTier<0 || (actor.Character.Abilities2&(0x8000>>record))==0 || !table[record].Installed)return -1;
+        return record;
+    }
+    /// <summary>
+    /// Retail 80083948. The first strength input queues a basic attack; when the level latched at
+    /// turn start reaches that strength, the matching Deathblow tier opens (80086f98) and a second
+    /// input queues record 3+3*tier+input. Each record spends its own fuel word.
+    /// </summary>
+    private bool GearAttack(BattleParticipant actor,int cost,int target)
+    {
+        var table=_gearAttacks[actor.Slot]!;int record=GearRecord(cost);if(record<0)return false;
+        ref readonly var attack=ref table[record];var gear=actor.Character.Gear;
+        if(gear.Fuel<attack.Fuel)return false;
+        gear.Fuel-=attack.Fuel;
+        bool continues=false;
+        if(State.GearStep==0)
+        {
+            int level=State.GearTurnLevel,learned=actor.Character.Abilities2,disabled=actor.Character.CommandsEnabled;
+            if(level is >=1 and <=3 && level>=cost)
+            {
+                State.GearTier=cost-1;int first=3+State.GearTier*3;
+                // 800872e4..80087720: the tier's first learned record keeps the list open by itself;
+                // the other two also need their strength command enabled.
+                continues=(learned&(0x8000>>first))!=0 || (learned&(0x8000>>(first+1)))!=0 && (disabled&0x4000)==0 || (learned&(0x8000>>(first+2)))!=0 && (disabled&0x2000)==0;
+            }
+        }
+        State.GearStep++;State.RemainingAp=continues?actor.Character.ApPerTurn:0;
+        State.SelectedTarget=target;actor.CurrentTarget=target;State.PlayerHitMask=1<<target;State.Controls.TargetMask=0;
+        State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:attack.DamageRecord,Animation:attack.Animation,TargetMask:1<<target));
+        var queue=State.Queue;queue.ExpectedActor=actor;queue.ExpectedProgram=BattleProgram.PlayerAttack;queue.Requested=checked(queue.Requested+1);return true;
+    }
     public bool Defend()
     {
         if (!PlayerCanAct || State.FormationCommitted) return false;
         var actor=State[State.Cycle.Slot];if (!actor.Filled || actor.Hp<=0 || (actor.Status7c&0x8000)!=0) return false;
+        if(actor.Mounted)
+        {
+            if(State.GearStep!=0)return false;
+            // Retail Charge (80082d84): the same guard flag as Defend, then fuel += 30 (or Gear byte 57h
+            // times the first record's fuel), +20 per attack level (8009a370..8009a3e0), capped at the tank.
+            var gear=actor.Character.Gear;int amount=gear.Attribute57!=0?(gear.Attribute57&255)*(_gearAttacks[actor.Slot] is { } table?table[0].Fuel:0):30;
+            amount&=0xffff;if(actor.AttackLevel is >=1 and <=3)amount=(amount+actor.AttackLevel*20)&0xffff;
+            gear.Fuel=Math.Min(gear.MaxFuel,(gear.Fuel+amount)&0xffff);
+            // 8009aa9c: a Gear with part flag 10h in its second passive word sheds these conditions while charging.
+            if((gear.Status82&0x10)!=0){gear.Status7c&=0xfe4f;actor.Character.Status7c&=0xefff;}
+        }
         actor.Character.EntityFlags=(actor.Character.EntityFlags|1)&255;State.Cycle.Completed=State.Cycle.Requested;return true;
     }
     public bool EndAttack()
     {
-        if (!PlayerCanAct || !State.FormationCommitted || State.RemainingAp<=0) return false;
+        if (!PlayerCanAct || State.RemainingAp<=0) return false;
+        // Retail 80083a00: cancelling after a Gear's first input closes the turn without a Deathblow.
+        if(!(State.FormationCommitted || State.Cycle.Slot is >=0 and <3 && State[State.Cycle.Slot].Mounted && State.GearStep!=0))return false;
         var actor=State[State.Cycle.Slot];if (!actor.Filled || actor.Hp<=0) return false;
         State.PlayerPlan.Add(new BattleAction(BattleActionKind.Return) { Home=actor.Home });
         var queue=State.Queue;queue.ExpectedActor=actor;queue.ExpectedProgram=BattleProgram.PlayerReturn;queue.Requested=checked(queue.Requested+1);return true;
