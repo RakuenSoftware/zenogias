@@ -2,11 +2,26 @@
 import struct
 
 
-def messages(bundle):
-    if len(bundle)>=4 and struct.unpack_from('<I',bundle)[0]==0xffff:return []
+def messages(bundle, overflow=None):
+    if len(bundle)>=4 and struct.unpack_from('<I',bundle)[0]==0xffff:
+        if overflow is not None:raise ValueError(f'Dialogue {overflow} reads an empty message block.')
+        return []
     count = struct.unpack_from('<I', bundle)[0] + 1
     offsets = struct.unpack_from(f'<{count}H', bundle, 4)
     result = []
+    if overflow is not None:
+        # Retail 80033728 returns block + u16[block+4+index*2] and 8003373c /
+        # 80033760 read the size pair at block + 4+count*2+index*2; none of them
+        # compares the index with the count. An index past the table therefore
+        # reads its offset out of the size pairs (or the text) and its size out
+        # of the text. That is defined only while every byte read stays inside
+        # the block: past it retail prints whatever the heap holds.
+        if overflow < count:raise ValueError('The message index is inside its table.')
+        metadata = 4+count*2+overflow*2
+        if 4+overflow*2+2 > len(bundle) or metadata+2 > len(bundle):raise ValueError(f'Dialogue {overflow} reads its offset outside the message block.')
+        start = struct.unpack_from('<H', bundle, 4+overflow*2)[0]
+        if bundle.find(b'\0', start) < 0:raise ValueError(f'Dialogue {overflow} reads its text outside the message block.')
+        offsets = (start,)
     punctuation = {16:' ',17:'+',18:',',19:'-',20:'.',21:'/',58:'[',59:']',60:'=',87:'!',88:'"',89:'#',90:'%',91:'&',92:"'",93:'(',94:')',95:':',96:'?'}
     for index, offset in enumerate(offsets):
         cursor, text, tokens, automatic = offset, '', [], 0
@@ -54,6 +69,10 @@ def messages(bundle):
             elif 16<=value<254:text += chr(0xe000+value)
             else:tokens.append(dict(type='unresolved_character', offset=len(text), value=value))
         metadata = 4+count*2+index*2
+        if overflow is not None:
+            metadata = 4+count*2+overflow*2
+            if any(token['type'].startswith('unresolved') for token in tokens):raise ValueError(f'Dialogue {overflow} reads bytes that are not message text.')
+            return dict(text=text, tokens=tokens, auto_close_ticks=automatic, dimensions=dict(width=bundle[metadata],height=bundle[metadata+1]))
         dimensions = dict(width=bundle[metadata],height=bundle[metadata+1]) if metadata+2<=min(offsets) else {}
         result.append(dict(text=text, tokens=tokens, auto_close_ticks=automatic,dimensions=dimensions))
     return result

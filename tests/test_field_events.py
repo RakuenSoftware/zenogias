@@ -1521,6 +1521,41 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual({name:effects[4][name] for name in ('op','path','value_path','bits')},dict(op='copy',path=['vars','1180'],value_path=draw,bits=16))
         self.assertEqual(flow['nodes']['pc.0005']['transitions'][0]['effects'],[dict(op='random',path=['vars','1180'],maximum=5,seed_path=['random_seed'])])
 
+    def test_exit_approach_binds_variable_destinations(self):
+        # 47 (80092ea0 -> 80092894): field@2 and entry@4 through 800acdec.
+        edge=FieldEventCompiler(bundle(bytes.fromhex('47 00 0804 0a04')),field=15).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='field.exit',args=dict(actor='0'),args_from=dict(field=['vars','1032'],entry=['vars','1034']),**{'await':True})])
+        edge=FieldEventCompiler(bundle(bytes.fromhex('47 00 0580 0280')),field=15).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='field.exit',args=dict(actor='0',field=5,entry=2),**{'await':True})])
+
+    def test_strip_velocity_dispatches_a_variable_bank(self):
+        # fe 40 (80092148): bank@2 variable; only banks holding the strip write.
+        animations=[dict(actor=0,pc=0,parameters=[0,0,16,16,1,0,0,1]),dict(actor=0,pc=0,parameters=[0,0,16,32,2,0,0,1])]
+        nodes=FieldEventCompiler(bundle(bytes.fromhex('fe40 0c04 0180 ff00 00')),field=15,texture_animations=animations).compile()['flow']['nodes']
+        edges=nodes['pc.0000']['transitions']
+        self.assertEqual(len(edges),2)
+        self.assertEqual(edges[0]['when'],dict(path=['vars','1036'],value=1))
+        self.assertEqual(edges[0]['commands'],[dict(type='textures.strips.velocity',args=dict(animation='1',strip=1,velocity=-1),**{'await':False})])
+        self.assertEqual((edges[1]['commands'],edges[1]['to']),([],'pc.0008'))
+
+    def test_movie_sector_offset_is_unsigned(self):
+        # fe a0: 800a7290 reads 800c3a2a with lhu.
+        edge=FieldEventCompiler(bundle(bytes.fromhex('fea0 0600 a08c 110e 9411 0000 f8 00')),field=15).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'][0]['args']['sector_offset'],36000)
+
+    def test_dialogue_index_past_the_table_follows_the_retail_read(self):
+        # 80033728 has no bounds check: index 1 of a one-message block reads
+        # its offset from the size pair. Outside the block it stays rejected.
+        from asset_pipeline.text import messages
+        block=struct.pack('<IH2B',0,8,9,0)+bytes((32,33,0))
+        self.assertEqual(messages(block,overflow=1)['text'],'B')
+        self.assertEqual(messages(block,overflow=1)['dimensions'],dict(width=32,height=33))
+        flow=FieldEventCompiler(bundle(bytes.fromhex('d2 0100 00 00')),field=15,dialogs=messages(block),dialog_block=block).compile()['flow']
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args']['message']['text'],'B')
+        far=struct.pack('<IH2B',0,8,200,0)+bytes((32,33,0))
+        with self.assertRaisesRegex(ValueError,'outside the message block'):messages(far,overflow=1)
+        with self.assertRaisesRegex(ValueError,'Missing dialogue 1'):FieldEventCompiler(bundle(bytes.fromhex('d2 0100 00 00')),field=15,dialogs=messages(block)).compile()
+
     def test_field_changes_bind_variable_destinations(self):
         # 98/12 read every operand through the literal-or-variable reader.
         flow=FieldEventCompiler(bundle(bytes.fromhex('98 02 04 01 80')),field=14).compile()['flow']
