@@ -99,6 +99,7 @@ public partial class ValidateVramPictures : Node, IFlowPresentation<XenoPresenta
             else if (step.TryGetProperty("display", out var display)) { string path = display.GetString()!; _vram.Display = () => Image.LoadFromFile(path); }
             else throw new Exception("Unknown VRAM step in " + name);
         }
+        if (_vram.Flush() != Error.Ok) throw new Exception("The composed pictures failed to flush.");
         int count = 0, bytes = 0, index = 0;
         foreach (var check in item.GetProperty("checks").EnumerateArray()) { bytes += Check(textures, check.GetProperty("texture").GetString()!, check.GetProperty("expected").GetString()!, name + "-" + index++); count++; }
         await Show(field, name);

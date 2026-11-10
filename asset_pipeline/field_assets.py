@@ -1160,6 +1160,9 @@ class FieldAssetImporter:
             decoded = {}
             for patch,operation in operations.items():
                 target=write(patch)
+                if getattr(self,'compose_copies',False) and not self.uploads(operation):
+                    # Copies run on the live VRAM words (export_vram): nothing to decode here.
+                    decoded[patch]={};targets[patch]=target;document['texture_patches'][patch]={};continue
                 if isinstance(target[0],tuple):palette_uploads[patch]=[row for x,y,width,height in target[1:] for row in range(y,y+height)]
                 self.textures = {}
                 changed = {}

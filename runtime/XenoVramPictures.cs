@@ -26,7 +26,7 @@ public sealed class XenoVramPictures
     private sealed class Picture
     {
         public required string Name; public required ImageTexture Texture; public required int[] Map; public required int Depth, Palette, PictureWidth, PictureHeight;
-        public required Image.Format Format; public required bool Mipmaps; public Rect2I Words, Colours; public byte[] Pixels = [];
+        public required Image.Format Format; public required bool Mipmaps; public Rect2I Words, Colours; public byte[] Pixels = []; public bool Dirty;
     }
     private sealed class Movie { public required string Data; public required Rect2I Rectangle; public required int[] Ticks; public ushort[]? Frames; }
     public enum MovieWait : byte { Started, Stopped }
@@ -125,7 +125,7 @@ public sealed class XenoVramPictures
     public bool HasCopy(string patch) => _copySources.ContainsKey(patch);
     public bool HasMovie(string movie) => _movies.ContainsKey(movie);
     public ushort Word(int x, int y) => _words[y * Width + x];
-    /// <summary>The RGBA8 pixels now in a composed picture, or null.</summary>
+    /// <summary>The RGBA8 pixels of a composed picture as last flushed, or null.</summary>
     public byte[]? Pixels(string texture) { foreach (var picture in _pictures) if (picture.Name == texture) return picture.Pixels; return null; }
     public IEnumerable<string> PictureNames { get { foreach (var picture in _pictures) yield return picture.Name; } }
 
@@ -150,11 +150,17 @@ public sealed class XenoVramPictures
         if (picture.Mipmaps && image.GenerateMipmaps() != Error.Ok) return Error.Failed;
         picture.Texture.Update(image); return Error.Ok;
     }
-    /// <summary>Decode again every picture that reads a word of the written rectangle.</summary>
+    /// <summary>Mark every picture that reads a word of the written rectangle; Flush decodes them again.</summary>
     private Error Written(Rect2I area)
     {
         foreach (var picture in _pictures)
-            if (picture.Words.Intersects(area) || picture.Colours.Size.X > 0 && picture.Colours.Intersects(area)) { var shown = Present(picture); if (shown != Error.Ok) return shown; }
+            if (picture.Words.Intersects(area) || picture.Colours.Size.X > 0 && picture.Colours.Intersects(area)) picture.Dirty = true;
+        return Error.Ok;
+    }
+    /// <summary>Decode the pictures written since the last flush; the GPU samples them when the frame is drawn.</summary>
+    public Error Flush()
+    {
+        foreach (var picture in _pictures) if (picture.Dirty) { picture.Dirty = false; var shown = Present(picture); if (shown != Error.Ok) return shown; }
         return Error.Ok;
     }
     /// <summary>MoveImage: the source words are read whole before any is written.</summary>
@@ -208,7 +214,7 @@ public sealed class XenoVramPictures
         var saved = new ushort[320 * 224]; for (int row = 0; row < 224; row++) Array.Copy(_words, (256 + row) * Width + 704, saved, row * 320, 320);
         var loaded = LoadImage(new Rect2I(704, 256, 320, 224), FrameWords(frame), present: false); if (loaded != Error.Ok) return loaded;
         var moved = MoveImage(new Rect2I(704, 256, 320, 255), new Vector2I(320, 255));
-        var restored = LoadImage(new Rect2I(704, 256, 320, 224), saved); return moved != Error.Ok ? moved : restored;
+        var restored = LoadImage(new Rect2I(704, 256, 320, 224), saved); return moved != Error.Ok ? moved : restored != Error.Ok ? restored : Flush();
     }
     /// <summary>fe 67: state 2 and a request; the movie loop starts the stream after the frame.</summary>
     public Error RequestMovie(string movie)
@@ -234,6 +240,10 @@ public sealed class XenoVramPictures
     }
     /// <summary>After a field frame's scripts: the waits read the movie state the scripts saw, then the movie loop runs.</summary>
     public Error EndTick()
+    {
+        var served = ServeTick(); return served != Error.Ok ? served : Flush();
+    }
+    private Error ServeTick()
     {
         for (int index = 0; index < _waits.Count;)
         {
