@@ -78,12 +78,6 @@ public partial class XenogearsAudioInstallation : Node
                 output.Write(new byte[44]);
                 int? loopStart = null, loopEnd = null;
                 var selectedBanks=new bool[256];
-                // Banks the caller proved retail cannot have registered here. The driver's bank opcodes
-                // (8003e44c, 8003e4f0) look the id up in the registered list (800383ec) and, when absent,
-                // use the list head 80059558: the first bank registered at boot, never released.
-                var fallbackBanks=new HashSet<int>();var fallenBanks=new SortedSet<int>();
-                if(request.TryGetProperty("fallback_banks",out var fallbackList))foreach(var value in fallbackList.EnumerateArray())fallbackBanks.Add(value.GetInt32());
-                long head=sandbox.Call("read_word",0x80059558L).AsInt64();
                 int quietTicks = 0, frames = 0, maxTicks = checked(request.GetProperty("maximum_seconds").GetInt32() * 240);
                 bool finished = false;int missingBank=-1;
                 for (int tick = 0; tick < maxTicks; tick++)
@@ -107,16 +101,8 @@ public partial class XenogearsAudioInstallation : Node
                             uint address=BinaryPrimitives.ReadUInt32LittleEndian(bytes[0x2c..]);
                             byte[] actual=sandbox.Call("read_memory",(long)address+0x20,2).AsByteArray();
                             int loadedBank=BinaryPrimitives.ReadUInt16LittleEndian(actual);
-                            if(loadedBank!=requestedBank)
-                            {
-                                if(!fallbackBanks.Contains(requestedBank)||address!=(uint)head){missingBank=requestedBank;break;}
-                                // 8003e5bc reads the instrument record at bank+0x30+16*n with no bound; only records
-                                // inside the head bank's copied header (its +0x10 size) are original data.
-                                int headerSize=BinaryPrimitives.ReadInt32LittleEndian(sandbox.Call("read_memory",head+0x10,4).AsByteArray());
-                                if(0x30+16*(bytes[0x26]+1)>headerSize)throw new InvalidDataException($"{request.GetProperty("kind").GetString()} {request.GetProperty("sound_id").GetInt32()}: absent bank {requestedBank} falls back to instrument {bytes[0x26]} beyond the resident bank header.");
-                                fallenBanks.Add(requestedBank);
-                            }
-                            else selectedBanks[requestedBank]=true;
+                            if(loadedBank!=requestedBank){missingBank=requestedBank;break;}
+                            selectedBanks[requestedBank]=true;
                         }
                         active = true;
                         if (BinaryPrimitives.ReadUInt32LittleEndian(bytes[24..]) != 0)
@@ -138,7 +124,7 @@ public partial class XenogearsAudioInstallation : Node
                 output.Write(16); output.Write((short)1); output.Write((short)2); output.Write(44100); output.Write(44100 * 4); output.Write((short)4); output.Write((short)16);
                 output.Write(Encoding.ASCII.GetBytes("data")); output.Write(frames * 4);
                 var usedBanks=new List<int>();for(int bank=0;bank<selectedBanks.Length;bank++)if(selectedBanks[bank])usedBanks.Add(bank);
-                results.Add(new { loop_start = loopEnd.HasValue ? loopStart : null, frames, sample_rate = 44100, source = fallenBanks.Count==0 ? (object)new { executable_sha256 = catalog.FileDigests["SLUS_006.64"], sample_banks=usedBanks } : new { executable_sha256 = catalog.FileDigests["SLUS_006.64"], sample_banks=usedBanks, absent_banks=fallenBanks } });
+                results.Add(new { loop_start = loopEnd.HasValue ? loopStart : null, frames, sample_rate = 44100, source = new { executable_sha256 = catalog.FileDigests["SLUS_006.64"], sample_banks=usedBanks } });
             }
             FileAccess.WriteAllText(job.GetProperty("result").GetString()!, JsonSerializer.Serialize(results));
             GD.Print((needsBanks?"XENO_SHARED_AUDIO_BANKS_REQUIRED requests=":"XENO_SHARED_AUDIO_INSTALL_PASS assets=") + results.Count); GetTree().Quit();

@@ -40,40 +40,6 @@ class AudioInstallationReuse(unittest.TestCase):
         self.assertEqual(records[1]['source']['sample_banks'],[4,0,42])
         self.assertEqual(records[1]['source']['additional_bank_sha256'],records[2]['source']['additional_bank_sha256'])
 
-    def test_unbanked_field_sound_plays_absent_banks_on_the_boot_list_head(self):
-        # 8003e4f0/8003e44c keep the registered-list head (bank 0) when 800383ec finds no bank; an unbanked
-        # field sound has only the boot banks and the music bank registered (field 290's sound test, sound 300).
-        def bank(identifier):
-            result=bytearray(48);result[:4]=b'wds ';struct.pack_into('<H',result,32,identifier);return bytes(result)
-        jobs=[]
-        class Disc:
-            path=Path('/owned/disc.bin');dirs={4:500,28:1000}
-            def file(self,index):
-                if index in (24,26,27,1005):return bank({24:0,26:1,27:2,1005:5}[index])
-                if index==500+0xa8-2:
-                    sequence=bytearray(32);sequence[:4]=b'seds';return bytes(sequence)
-                if 1017<=index<1017+160:return b''
-                raise AssertionError(index)
-        def render(arguments,**_):
-            job=json.loads(Path(arguments[-1].removeprefix('--audio-job=')).read_text());records=[]
-            for request in job['requests']:
-                jobs.append(dict(request))
-                wanted={300:198,301:38}.get(request['sound_id'])
-                if wanted is not None and wanted not in request.get('fallback_banks',[]):records.append(dict(required_sample_bank=wanted))
-                else:records.append(dict(source=dict(sample_banks=[0],absent_banks=request.get('fallback_banks',[]))))
-            Path(job['result']).write_text(json.dumps(records))
-            return type('Result',(),dict(returncode=0,stdout='',stderr=''))()
-        with tempfile.TemporaryDirectory() as temporary,patch.dict('os.environ',{'GODOT_BIN':'owned-godot'}),patch('asset_pipeline.audio_assets.subprocess.run',side_effect=render):
-            records=AudioAssetImporter(Disc()).render([('sound',300,Path(temporary)/'300.wav')])
-            self.assertEqual(records[0]['source']['absent_banks'],[198])
-            self.assertEqual(jobs[-1]['fallback_banks'],[198])
-            # A boot-resident bank cannot be absent: the request stays rejected.
-            with self.assertRaisesRegex(ValueError,'No original sample bank 38 supplies sound 301'):
-                AudioAssetImporter(Disc()).render([('sound',301,Path(temporary)/'301.wav')])
-            # Only unbanked field sounds have the proven residency; other families still reject.
-            with self.assertRaisesRegex(ValueError,'No original sample bank 198 supplies field_sound'):
-                AudioAssetImporter(Disc()).render([('field_sound',(5<<16)|300,Path(temporary)/'f.wav')])
-
     def test_field_music_selects_the_resident_common_bank1(self):
         def bank(identifier):
             result=bytearray(48);result[:4]=b'wds ';struct.pack_into('<H',result,32,identifier);return bytes(result)

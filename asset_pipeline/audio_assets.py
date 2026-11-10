@@ -46,9 +46,6 @@ class AudioAssetImporter:
                 if cache is not None:cache[(disc,kind,identifier)]=((destination/filename).read_bytes(),dict(converted[(kind,identifier)]))
             return {key:converted[identity] for key,identity in aliases.items()}
 
-    # 80019734..80019764: directory 0 files 2..5 (banks 0, 38, 1, 2) are registered at boot.
-    BOOT_RESIDENT_BANKS=frozenset((0,38,1,2))
-
     def __init__(self, disc):
         self.disc = disc
 
@@ -264,7 +261,6 @@ class AudioAssetImporter:
                                  destination=str(destination),maximum_seconds=maximum_seconds))
                 provenance.append(dict(sequence_sha256=hashlib.sha256(sequence).hexdigest(),bank_sha256=hashlib.sha256(bank).hexdigest(),**(dict(additional_bank_sha256=[hashlib.sha256(value).hexdigest() for value in additional_banks]) if additional_banks else {})))
             pending=list(range(len(jobs)));records=[None]*len(jobs);discovered={}
-            boot_banks=self.BOOT_RESIDENT_BANKS
             while pending:
                 (folder/'job.json').write_text(json.dumps(dict(disc=str(self.disc.path.resolve()),requests=[jobs[index] for index in pending],result=str(folder/'result.json'))))
                 (folder/'result.json').unlink(missing_ok=True)
@@ -297,17 +293,6 @@ class AudioAssetImporter:
                             candidate=self.disc.file(self.disc.dirs[28]+17+candidate_index*2)
                             if len(candidate)>=34 and candidate[:4]==b'wds ' and struct.unpack_from('<H',candidate,32)[0]==bank_id:
                                 payload=candidate;break
-                        if payload is None and job['kind']=='sound' and bank_id not in boot_banks:
-                            # An unbanked field sound plays while slot 3 (80062524) holds bank 2: the field's
-                            # start (80077f04) copies the boot bank-2 handle 800595ac into it, and only fe b0
-                            # (8008aacc) replaces it. The registered banks are then the boot banks 0, 38, 1, 2
-                            # (80019734..80019764), the music bank (found above) and nothing else, so a bank
-                            # the music list does not supply is absent. The driver's bank opcodes 8003e44c and
-                            # 8003e4f0 look the id up (800383ec) and, when it is absent, keep the list head
-                            # 80059558: bank 0, registered first at boot and never released (its handle is not
-                            # stored). The original sequence therefore plays those notes on bank 0.
-                            if bank_id in job.setdefault('fallback_banks',[]):raise ValueError(f'Absent sample bank {bank_id} did not fall back for {job["kind"]} {job["sound_id"]}.')
-                            job['fallback_banks'].append(bank_id);retry.append(index);continue
                         if payload is None:raise ValueError(f'No original sample bank {bank_id} supplies {job["kind"]} {job["sound_id"]}.')
                         path=folder/f'discovered-bank-{bank_id}.bin';path.write_bytes(payload);discovered[bank_id]=(str(path),hashlib.sha256(payload).hexdigest())
                     path,digest=discovered[bank_id];job['additional_banks'].append(path);provenance[index].setdefault('additional_bank_sha256',[]).append(digest);retry.append(index)
