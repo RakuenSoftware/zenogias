@@ -37,11 +37,14 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
         var accumulatedWrite=Integer("input/accumulated", _ => field.Input.Accumulated, (_, value) => field.Input.Accumulated = checked((int)value));
         var pressedWrite=Integer("input/pressed", _ => field.Input.Pressed, (_, value) => field.Input.Pressed = checked((int)value));
         var serialWrite=Integer("input/serial", _ => field.Input.Serial, (_, value) => field.Input.Serial = value);
-        InputButtons=(world,buttons)=>
+        // d5 (80092628) stores the raw operand at 800b217a; the next pad read (80074754) applies it.
+        Integer("input/enabled_mask", _ => field.Input.EnabledMask, (_, value) => field.Input.EnabledMask = value is >=0 and <=ushort.MaxValue ? (int)value : throw new ArgumentOutOfRangeException(nameof(value),"A button mask is one pad word."));
+        InputButtons=(world,raw)=>
         {
-            if ((uint)buttons>ushort.MaxValue) throw new ArgumentOutOfRangeException(nameof(buttons));
-            int previous=field.Input.Buttons;
-            pressedWrite(world,field.Input.Pressed|(buttons&~previous));
+            if ((uint)raw>ushort.MaxValue) throw new ArgumentOutOfRangeException(nameof(raw));
+            int mask=field.Input.EnabledMask,buttons=raw&mask,previous=field.Input.Buttons,edges=raw&~field.Input.Raw&mask;
+            field.Input.Raw=raw;
+            pressedWrite(world,field.Input.Pressed|edges);
             accumulatedWrite(world,field.Input.Accumulated|buttons);
             if (previous!=buttons) serialWrite(world,checked(field.Input.Serial+1));
             buttonsWrite(world,buttons);

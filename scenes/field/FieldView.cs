@@ -178,6 +178,10 @@ public partial class FieldView : Node3D, IScenePresentation
     public override void _UnhandledInput(InputEvent @event)
     {
         if (_loop.Paused || Encounter!=null) return;
+        // Retail 80074754 masks the field's pad words (opcode d5), so talking, dialogue advance (0x20) and choice
+        // movement (0x1000 / 0x4000) stop with their buttons. Battles read the pad outside that mask.
+        int enabled=ScriptState?.Input.EnabledMask??0xffff;
+        if (@event.IsActionPressed("ui_accept") && (enabled&0x20)==0 || @event.IsActionPressed("ui_up") && (enabled&0x1000)==0 || @event.IsActionPressed("ui_down") && (enabled&0x4000)==0) return;
         if (@event.IsActionPressed("ui_accept")) { if (Field.Dialogues.Count == 0) Field.RequestInteraction(); else Field.AdvanceDialogue(); GetViewport().SetInputAsHandled(); }
         else if (Field.Dialogues.Count > 0 && (@event.IsActionPressed("ui_up") || @event.IsActionPressed("ui_down"))) { Field.SelectDialogue(@event.IsActionPressed("ui_up") ? -1 : 1); GetViewport().SetInputAsHandled(); }
     }

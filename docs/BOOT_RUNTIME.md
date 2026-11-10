@@ -222,6 +222,26 @@ The owned-field qualifier also accepts `--field-program=<converted-program>`.
 Its ready-state idle fixture validates original source waits independently of
 the unconverted render initializers; it is not a village-completion claim.
 
+Field registers that scripts read back are typed field state, reset with the
+field. `input/enabled_mask` is opcode d5's pad mask (800b217a, 0xffff on entry):
+the source button word has the retail logical layout (L1 0x4, R1 0x8, menu 0x10,
+confirm 0x20, cancel/run 0x40, jump 0x80, Select 0x100, Start 0x800, up/right/
+down/left 0x1000-0x8000), and the mask filters it before scripts, movement,
+dialogue and the menu read it. Press edges come from the unmasked word, so a
+button held through an unmask is held, not pressed. Battles read the pad
+unmasked. The scene's manual camera rotation reads its own actions; the script's
+request is kept and switched off while the mask drops both rotation buttons.
+`presentation/camera/snapshot/*` are the hidden registers 800af938 / 800af936 /
+800af930 that 99 and fe 6d fill from `presentation/camera/follow/*`: the 12-bit
+heading, the pitch in degrees and distance*zoom>>12, the units a0 takes, so a
+variable-operand a0 restores a snapshot. `presentation/camera/<part>/goal` is
+the pre-response destination (800af8b0 / 800af8c0) that ad/ae and the 60/64/ab
+captures read; `current` stays the eased position that fe a8/a9 read. A 74
+sound chosen by a variable binds a table over every value its variable is
+proven to hold. `tests/field_register_contracts.tscn` checks these against the
+shared scene and audio owners on an isolated display, with zero managed bytes
+on the repeated path.
+
 Dialogue messages and box styles are typed data. Reopening a prepared layout
 reuses its native controls and shaped pages; choice navigation does not modify
 the authored text. Xeno binds the retail choice wrapping and selected-row tint.

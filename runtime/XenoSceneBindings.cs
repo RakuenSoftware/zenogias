@@ -623,7 +623,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             {
                 bool accepted = type switch
                 {
-                    "sound.play" => property.Name is "asset" or "channel" or "channels" or "volume" or "pan" or "loop" or "actor",
+                    "sound.play" => property.Name is "asset" or "assets" or "channel" or "channels" or "volume" or "pan" or "loop" or "actor",
                     "sound.stop" => property.Name is "channel" or "asset", "sound.pan" => property.Name is "channel" or "pan",
                     "sound.volume" => property.Name is "asset" or "channel" or "volume" or "ticks", "sound.wait" => property.Name == "channels",
                     "music.play" => property.Name is "asset" or "key" or "volume", "music.stop" => false,
@@ -636,6 +636,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             Func<XenoWorld, long> ticks = args.TryGetProperty("ticks", out var valueTicks) ? IntegerLiteral(valueTicks) : static _ => 1;
             Func<XenoWorld, long> channel = args.TryGetProperty("channel", out var valueChannel) ? IntegerLiteral(valueChannel) : static _ => 0;
             Func<XenoWorld, double> scale = args.TryGetProperty("scale", out var valueScale) ? NumberLiteral(valueScale) : static _ => 1;
+            Func<XenoWorld, long>? selectedSound = null;
             if (command.TryGetProperty("args_from", out var operands))
                 foreach (var property in operands.EnumerateObject())
                 {
@@ -647,12 +648,49 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                         case "ticks" when type is "sound.volume" or "music.fade" or "music.tempo": ticks = IntegerPath(property.Value); break;
                         case "channel" when type is "sound.play" or "sound.stop" or "sound.pan" or "sound.volume": channel = IntegerPath(property.Value); break;
                         case "scale" when type == "music.tempo": scale = NumberPath(property.Value); break;
+                        case "asset" when type == "sound.play": selectedSound = IntegerPath(property.Value); break;
                         default: throw new ArgumentException("Unbound " + type + " operand: " + property.Name);
                     }
                 }
             var audio = _audio; XenoPresentationAction apply; bool ownsCompletion = false;
             switch (type)
             {
+                case "sound.play" when selectedSound != null:
+                {
+                    // 74 with a variable operand (8008f668 reads it through 800acdec). The converter proves the
+                    // values the variable can hold and installs each one; the table is resolved here, once.
+                    if (args.TryGetProperty("asset", out _) || args.TryGetProperty("actor", out _) || args.TryGetProperty("channels", out _) || args.TryGetProperty("loop", out _) || !args.TryGetProperty("assets", out var table) || table.ValueKind != JsonValueKind.Object)
+                        throw new ArgumentException("A variable sound selects from an installed table on one channel.");
+                    int highest = 0;
+                    foreach (var entry in table.EnumerateObject())
+                    {
+                        if (!int.TryParse(entry.Name, NumberStyles.None, CultureInfo.InvariantCulture, out int number) || number is < 1 or > 0x7fff) throw new ArgumentException("Invalid variable sound number: " + entry.Name);
+                        highest = Math.Max(highest, number);
+                    }
+                    if (highest == 0) throw new ArgumentException("A variable sound needs at least one installed sound.");
+                    var sounds = new AudioStream?[highest + 1];
+                    foreach (var entry in table.EnumerateObject())
+                    {
+                        string soundId = entry.Value.ValueKind == JsonValueKind.String ? entry.Value.GetString()! : entry.Value.GetInt32().ToString(CultureInfo.InvariantCulture);
+                        if (!_streams.TryGetValue(("sound", soundId), out var sound))
+                        {
+                            sound = _loadAudio("sound", soundId) ?? throw new ArgumentException("Missing installed sound " + soundId);
+                            double length = sound.GetLength(); if (!double.IsFinite(length) || length < 0) throw new ArgumentException("Invalid installed audio duration: " + soundId);
+                            _streams.Add(("sound", soundId), sound);
+                        }
+                        sounds[int.Parse(entry.Name, CultureInfo.InvariantCulture)] = sound;
+                    }
+                    var select = selectedSound;
+                    apply = (XenoWorld world, in PresentationReceipt _) =>
+                    {
+                        long number = select(world); int target = checked((int)channel(world));
+                        // Sound zero has no voices: retail releases the channel pair instead of playing.
+                        if (number == 0) return audio.StopSound(target);
+                        if ((ulong)number >= (ulong)sounds.Length || sounds[number] is not { } chosen) return Error.InvalidParameter;
+                        return audio.PlaySound(chosen, target, default, (float)volume(world), (float)pan(world));
+                    };
+                    break;
+                }
                 case "sound.play":
                 case "music.play":
                 case "sound.volume" when args.TryGetProperty("asset",out _):

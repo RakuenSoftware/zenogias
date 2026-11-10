@@ -81,13 +81,31 @@ public sealed class FieldCameraOrbitOperands
     public double Heading,Pitch,Distance;
     public Vector3 Point;
 }
+/// <summary>Retail hidden camera registers 800af938 / 800af936 / 800af930, in retail units: the follow camera's
+/// 12-bit heading, pitch in degrees and distance*zoom>>12. Opcode 99 and fe 6d fill them; f0/af/b0/b1 read or overwrite them.</summary>
+public sealed class FieldCameraSnapshot
+{
+    public int Heading,Pitch,Distance;
+}
+/// <summary>The script's own manual-rotation request (76/77 and their kin). The scene's switch is this request
+/// gated by the d5 button mask, because retail rotates from the masked pad word.</summary>
+public sealed class FieldCameraOrbitControl
+{
+    public bool Enabled; public float Step=MathF.PI/4; public int Ticks=8;
+}
 public sealed class FieldInputState
 {
     public int Buttons, Accumulated, Pressed;
+    /// <summary>Opcode d5 / 800b217a: enabled pad-1 buttons, 0xffff on field entry. Retail 80074754 ANDs the
+    /// held, pressed and repeat words with it; runtime source bits use the same layout as that logical pad word.</summary>
+    public int EnabledMask=0xffff;
+    /// <summary>The unmasked source word. Press edges come from it, so re-enabling a held button does not fabricate a press.</summary>
+    public int Raw;
     public long Serial;
-    public void SetButtons(int buttons)
+    public void SetButtons(int raw)
     {
-        Pressed|=buttons&~Buttons; Accumulated|=buttons;
+        int buttons=raw&EnabledMask;
+        Pressed|=raw&~Raw&EnabledMask; Accumulated|=buttons; Raw=raw;
         if (Buttons!=buttons) { Buttons=buttons; Serial++; }
     }
 }
@@ -157,6 +175,8 @@ public sealed class XenoFieldState
     public readonly FieldParticleOperands ParticleOperands = new();
     public readonly FieldInputState Input = new();
     public readonly FieldCameraOrbitOperands CameraOrbit = new();
+    public readonly FieldCameraSnapshot CameraSnapshot = new();
+    public readonly FieldCameraOrbitControl CameraOrbitControl = new();
     public readonly FieldCheckpointState Checkpoint;
     public readonly FieldMenuState Menu = new();
     public readonly ShopState? Shop;
@@ -234,7 +254,8 @@ public sealed class XenoFieldState
         if (world.TryGetProperty("battle_transition", out var battle)) BattlePending = battle.GetProperty("pending").GetBoolean();
         if (world.TryGetProperty("input", out var input))
         {
-            Input.Buttons = input.GetProperty("buttons").GetInt32(); Input.Accumulated = input.GetProperty("accumulated").GetInt32();
+            Input.Buttons = Input.Raw = input.GetProperty("buttons").GetInt32(); Input.Accumulated = input.GetProperty("accumulated").GetInt32();
+            if (input.TryGetProperty("enabled_mask", out var enabledMask)) Input.EnabledMask = enabledMask.GetInt32() is >=0 and <=0xffff and var mask ? mask : throw new ArgumentException("Invalid installed button mask.");
             if (input.TryGetProperty("pressed", out var pressed)) Input.Pressed = pressed.GetInt32(); if (input.TryGetProperty("serial", out var serial)) Input.Serial = serial.GetInt64();
         }
         if (checkpoint==null && world.TryGetProperty("checkpoint", out var initialCheckpoint))
