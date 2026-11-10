@@ -515,6 +515,11 @@ JSON, executes each original attack and waits for its exact completion and effec
 retirement. The medium attack must visibly activate its original mode-15 model;
 unused model effects start hidden. Motion controllers retain their actual fixed
 sixteen local registers, including after an invocation is lowered to motion data.
+A finite mode-15 loop whose body is one E7 scale step, one C8/AE indexed spin and
+one wait lowers to a single `model.motion` command and one source-clock wait. The
+shared engine's `ModelInstance` applies the step on the actor clock, holds it
+during actor-clock pauses and stops it on retirement, instead of the event runtime
+dispatching scale and rotation commands every iteration.
 
 This focused check supplies a successful-hit presentation context and suppresses
 combat damage-display dispatch. It does not qualify player controls, fuel use,
