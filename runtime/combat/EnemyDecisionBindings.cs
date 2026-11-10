@@ -47,7 +47,9 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
             ReadOnlyInteger("battle_slots/"+selected+"/status7c",world=>world.Battle![selected].Filled?world.Battle[selected].Status7c:0);
             // Bit 0x80 of the placement byte (condition 9B, 8007ef60) and entity +84 (8007a628's protected bit 0x20).
             ReadOnlyBoolean("battle_slots/"+selected+"/reserve",world=>world.Battle![selected].Reserve);
-            ReadOnlyInteger("battle_slots/"+selected+"/status84",world=>world.Battle![selected].Filled?world.Battle[selected].Character.Status84:0);
+            // Command 29 (8007a280 write) stores +84 of the acting enemy's own record as a raw halfword.
+            if (slot<3) ReadOnlyInteger("battle_slots/"+selected+"/status84",world=>world.Battle![selected].Filled?world.Battle[selected].Character.Status84:0);
+            else Integer("battle_slots/"+selected+"/status84",world=>world.Battle![selected].Filled?world.Battle[selected].Character.Status84:0,(world,value)=>world.Battle![selected].Character.Status84=unchecked((ushort)value));
             // Enemy command 2c (8007b578 -> 8007a280, table 8006fbdc) reads the first masked entity's own record:
             // +4e and the status words +7e..+8e and +34..+38. Command 29 writes the same words of the acting enemy.
             foreach (var (name,read,write) in EntityWords)

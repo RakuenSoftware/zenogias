@@ -178,8 +178,8 @@ class BattleEnemyCompiler:
                 # word-property table 8006fbdc. Selector 0 is maximum HP +4e,
                 # 1 is current HP +4c and 3 is the status-immunity word +7e.
                 # The store is a raw halfword: no status bit changes with it.
-                # Selectors 2 and 6 (+7c, +84) are written by the turn rules, not converted as raw stores here.
-                if a not in self.WORD_PROPERTIES or a in (2,6):raise ValueError(f'Unverified enemy word-property selector {a} at {pc:#x}.')
+                # Selector 2 (+7c) is not converted as a raw store: the slot's status7c is its Gear's when mounted.
+                if a not in self.WORD_PROPERTIES or a==2:raise ValueError(f'Unverified enemy word-property selector {a} at {pc:#x}.')
                 effects.append(set_(['battle_slots',str(self.slot),self.WORD_PROPERTIES[a]],b|(c<<8)))
             elif op==0x2b:
                 # Retail 8007b4b8: the target is the first masked entity of

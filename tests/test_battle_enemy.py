@@ -132,7 +132,7 @@ class BattleEnemyTests(unittest.TestCase):
             [(actor+['agility'],10),(actor+['ether'],0x2e),(actor+['max_hp'],400),(actor+['hp'],350),(actor+['status7e'],0xffff)])
         for selector in (0,1,3,8,14,23,24):
             with self.subTest(byte=selector),self.assertRaisesRegex(ValueError,'byte-property'):self.compile(f'28 {selector:02x} 01 00 fd ff ff ff')
-        for selector in (2,6,12,20,24):
+        for selector in (2,12,20,24):
             with self.subTest(word=selector),self.assertRaisesRegex(ValueError,'word-property'):self.compile(f'29 {selector:02x} 01 00 fd ff ff ff')
 
     def test_target_byte_property_requires_a_proven_self_mask(self):

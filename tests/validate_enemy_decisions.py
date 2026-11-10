@@ -302,7 +302,7 @@ def main():
                         case(f'own_byte_property_{enemy}_{selector}_{value}',BattleEnemyCompiler(code+bytes.fromhex('fdffffff'),0,8,enemy),state,[(['battle_slots',str(enemy),field],value),(['battle_slots',str(enemy),'ether' if field=='agility' else 'agility'],88 if field=='agility' else 77)])
             # 29 (8007b3e4 -> 8007a280): halfword property. 0 is +4e, 1 is +4c, 3 is +7e.
             for enemy in (3,4):
-                for selector,field,offset in ((0,'max_hp',0x4e),(1,'hp',0x4c),(3,'status7e',0x7e)):
+                for selector,field,offset in ((0,'max_hp',0x4e),(1,'hp',0x4c),(3,'status7e',0x7e),(6,'status84',0x84),(4,'status80',0x80),(23,'status38',0x38)):
                     for value in (0,350,400,0x8000,0xffff):
                         code=bytes((0x29,selector,value&255,value>>8));cpu=machine(code,enemy-3)
                         cpu.mem_write(entity(enemy,0x7c),struct.pack('<H',0x1234));finish(cpu,0x8007b3e4)
@@ -433,7 +433,7 @@ def main():
                         expected += [(['battle_slots',str(slot),key],value) for key,value in zip(('readiness','readiness_saved','readiness_ready','readiness_half'),values)]
                     if agility_write is not None:expected.append((['battle_slots','3','agility'],agility_write))
                     case(f'reload_all_{seed}_{filled}_{agility_write}_{mounted_party}',BattleEnemyCompiler(program+bytes.fromhex('fdffffff'),0,len(program)+4,enemy),state,expected)
-            print('XENO_ENEMY_STATE_OPCODE_SOURCE_PASS opcodes=28.2,28.4-7,28.9-13,29.0,29.1,29.3,2b.self,47.protected,4f,63,69,74 readers=56,59,9b')
+            print('XENO_ENEMY_STATE_OPCODE_SOURCE_PASS opcodes=28.2,28.4-7,28.9-13,29.0,29.1,29.3,29.4,29.6,29.23,2b.self,47.protected,4f,63,69,74 readers=56,59,9b')
             # Kislev decisions. Clauses dispatch from 8007f8c0 through 8006fe0c + (opcode-0x80)*4; each
             # predicate returns its truth in v0. A held clause runs the commands behind it (byte 15 = 1),
             # a failed one skips to the next clause (byte 15 = 2).
