@@ -13,7 +13,7 @@ from .text import messages
 
 
 # Fields whose complete event scripts have been checked on the chronological route.
-VERIFIED_FIELDS=frozenset((490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 278, 280, 281, 287, 515))
+VERIFIED_FIELDS=frozenset((490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 278, 280, 281, 287, 293, 515))
 
 # Campaign cells at [8005a39c] (0x8006d634) that field scripts share with the world-map program
 # (private FAT file 37). The map readers and writers are cited in runtime/WorldMapTravelState.cs.
