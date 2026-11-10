@@ -985,6 +985,11 @@ class BattleEffectCompiler:
                 value=packed&511;value=value-512 if value&256 else value
                 axis={0xcd:'angle_x',0xce:'angle_y',0xcf:'angle'}[op]
                 emit([dict(type='sprite.style',args=dict(actor=actor,mirror_angle=op!=0xcd,**{axis if packed&0x1000 else axis+'_delta':value*math.tau/512*(1 if op==0xce else -1)}))])
+            elif op==0xeb:
+                # Kernel sprite handler 800213dc adds twice the operand to the transform's z scale (+0a), as
+                # e9/ea (80021374/800213a8) do for x (+06) and y (+08). Sprite pieces are flat quads (z = 0),
+                # so the z scale moves no vertex and leaves the drawing unchanged.
+                pc+=2
             elif op in (0xe9,0xea):
                 value=struct.unpack_from('<h',data,pc)[0];pc+=2
                 if mode==9:continue

@@ -271,9 +271,11 @@ class GearEventCompiler:
             if index>=0x40:
                 if self.extra is None:raise ValueError('A Gear pose requires its original auxiliary resource.')
                 records = self.rig.parts(self.extra[0])
+                if not 0<=index-0x40<len(records):raise ValueError('The Gear action references an absent pose.')
                 data = records[index-0x40]
                 name = f'bank{self.bank}_'+('frame' if hold else 'pose')+str(index)
             else:
+                if not 0<=index<len(self.poses):raise ValueError('The Gear action references an absent pose.')
                 data = self.poses[index]
                 name = ('frame_' if hold else 'pose_')+str(index)
             if loop and not hold:name+='_loop'
