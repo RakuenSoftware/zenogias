@@ -147,7 +147,10 @@ STORY_ROSTERS=(
     # the members the route has made available: Fei, Elly, Citan and Bart from the Thames (311 to 323 add them,
     # fe 18) and Rico (346 and 352 add him beside Elly, Citan and Bart). Billy is left out: his gun records
     # (flags 8820h) do not convert yet, so a party holding him is refused at battle entry ("no imported attack
-    # records"). 383:15 (Id) tests a party without Fei and is not declared.
+    # records").
+    # Id (383:15): the launching script tests the party for Elly, Bart, Billy, Rico and Chu-Chu and never for
+    # Fei, who is absent from this fight; the library is the Aquvy one without him.
+    ((383,),(15,),BattleRoster((1,2,3,5))),
     ((333,334,336,337,338,339,341,*range(343,351),353,355,363,*range(368,376),377,379,384,385,387),None,BattleRoster((0,1,2,3,5))),
 )
 
