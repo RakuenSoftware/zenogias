@@ -231,7 +231,7 @@ class RigAssetImporter(FieldAssetImporter):
             if sum(a*b for a,b in zip(values[index-1],values[index]))<0:values[index]=[-value for value in values[index]]
         return values
 
-    def animation(self,name,samples,visibility=None,*,rotation_bones=None,root_samples=None):
+    def animation(self,name,samples,visibility=None,*,rotation_bones=None,root_samples=None,scale_samples=None,scale_bones=()):
         duration = max(1,len(samples)-1)/self.ANIMATION_RATE
         times = [i/self.ANIMATION_RATE for i in range(len(samples))] if len(samples)>1 else [0.0]
         time_accessor = self.accessor(times,'SCALAR')
@@ -245,6 +245,12 @@ class RigAssetImporter(FieldAssetImporter):
                         if sum(a*b for a,b in zip(values[index-1],values[index]))<0:values[index]=[-value for value in values[index]]
                 animation['samplers'].append(dict(input=time_accessor,output=self.accessor(values,'VEC4' if kind==0 else 'VEC3'),interpolation='LINEAR'))
                 animation['channels'].append(dict(sampler=len(animation['samplers'])-1,target=dict(node=bone+1,path=path)))
+        # Bone scale (record +4c..+50, 4096 = 1): written by OP62 mode 2 and OP1D scale tracks. A bone node's
+        # scale also scales its children, as the retail matrix chain does.
+        for bone in sorted(scale_bones):
+            if len(scale_samples)!=len(samples):raise ValueError('Gear bone scale samples lost their clip clock.')
+            animation['samplers'].append(dict(input=time_accessor,output=self.accessor([[float(value)/4096 for value in sample[bone]] for sample in scale_samples],'VEC3'),interpolation='LINEAR'))
+            animation['channels'].append(dict(sampler=len(animation['samplers'])-1,target=dict(node=bone+1,path='scale')))
         for bone,visible in (visibility or {}).items():
             if bone not in self.mesh_nodes:continue
             animation['samplers'].append(dict(input=time_accessor,output=self.accessor([[1 if visible else 0]*3]*len(samples),'VEC3'),interpolation='STEP'))
@@ -323,6 +329,14 @@ class RigAssetImporter(FieldAssetImporter):
             root_y=0;root_angle=0;root_height=False;root_velocity=np.zeros(3,dtype=np.int32);root_acceleration=np.zeros(3,dtype=np.int32);root_turn=None;ground_branch=None;root_authored=False
             # Root X/Z rotation (radians) and its timed track; Y stays root_angle.
             root_tilt=[0.0,0.0];root_tilt_turn=None;root_group=None
+            # Bone scales and their OP1D scale tracks (selector 2): bone -> [start, target, ticks, elapsed, group, repeat].
+            scale=np.full((len(r),3),4096,dtype=np.float64);scale_tracks={};scaled_bones=set()
+            def scale_step():
+                for bone,track in scale_tracks.items():
+                    start,target,ticks,elapsed=track[0],track[1],track[2],track[3]+1
+                    if elapsed>ticks and track[5]:elapsed=1
+                    track[3]=min(elapsed,ticks)
+                    scale[bone]=start+(target-start)*track[3]/ticks
             while pc<len(code):
                 instruction = struct.unpack_from('<H',code,pc)[0]
                 op,arg = instruction&255,instruction>>8
@@ -332,6 +346,10 @@ class RigAssetImporter(FieldAssetImporter):
                     if root_turn is not None:advance=max(advance,root_turn[2]-root_turn[3])
                     if root_tilt_turn is not None:advance=max(advance,root_tilt_turn[2]-root_tilt_turn[3])
                     terminal=True;loop=pending_loop
+                    repeating={track[2] for track in scale_tracks.values() if track[5]}
+                    if repeating:
+                        if len(repeating)>1 or pending is not None or any(track[3] for track in scale_tracks.values() if track[5]):raise ValueError('Looping Gear scale tracks need one shared period.')
+                        advance=max(advance,repeating.pop());loop=True
                 elif op==1:
                     # Field mechaOverlay case 1 uses counter > operand. The
                     # battle variant uses >=; these are distinct source clocks.
@@ -378,6 +396,14 @@ class RigAssetImporter(FieldAssetImporter):
                     start=struct.unpack_from('<3h',code,pc+4)
                     target=struct.unpack_from('<3h',code,pc+10)
                     ticks=struct.unpack_from('<H',code,pc+16)[0];pc+=18
+                    if selector&7==2 and arg!=0:
+                        # A scale track (selector 2, absolute start): linear from start to target over its ticks;
+                        # repeat restarts it until the tracks are released.
+                        if selector!=2 or mode or repeat not in (0,1) or not ticks or not 1<=arg<=len(r) or pending is not None or procedural is not None:
+                            raise ValueError(f'Unconverted field Gear scale track: resource={self.resource} animation={identifier} pc={pc-20:#x}.')
+                        scale_tracks[arg-1]=[np.asarray(start,dtype=np.float64),np.asarray(target,dtype=np.float64),ticks,0,group,repeat]
+                        scale[arg-1]=start;scaled_bones.add(arg-1);dirty=True
+                        continue
                     if arg==0:
                         # Record 0 is the model root that OP41 (801e4fe4) turns
                         # through its +0x54 rotation, so a root track is a timed
@@ -396,6 +422,10 @@ class RigAssetImporter(FieldAssetImporter):
                     if procedural['ticks']!=ticks:raise ValueError('Procedural Gear tracks need their independent clocks.')
                     procedural['bones'].add(arg-1);procedural['group']=group;has_live_pose=True
                     r[arg-1]=np.asarray(target,dtype=np.int32);dirty=True
+                elif op==0x21 and any(track[4]==arg for track in scale_tracks.values()):
+                    if procedural is not None or any(track[4]==arg and track[5] for track in scale_tracks.values()):raise ValueError('A wait on a repeating Gear scale track never ends.')
+                    advance=max(track[2]-track[3] for track in scale_tracks.values() if track[4]==arg)
+                    if pending is not None:advance=max(advance,len(pending)-1)
                 elif op==0x21:
                     if procedural is not None:
                         if arg!=procedural['group']:raise ValueError('Unconverted procedural Gear wait group.')
@@ -424,7 +454,22 @@ class RigAssetImporter(FieldAssetImporter):
                     elif op==0x4c:root_velocity=(root_velocity+vector+32768)%65536-32768
                     else:root_acceleration=vector
                     root_authored=True
-                else:raise ValueError(f'Unconverted Gear animation command {op:#x}.')
+                elif op==0x1e:
+                    # Field mecha 801e4668 stores the byte at +37h; 801e3714/801e4b94 then build the bone matrices with
+                    # 801dc848, which also refreshes a bone whose parent changed, instead of 801dc5c0. The exported rig
+                    # always composes children through their parents, which is what value 1 asks for.
+                    if arg!=1:raise ValueError('Unconverted field Gear matrix refresh mode.')
+                elif op==0x62:
+                    # 801e57e0 -> 801e7094: one bone's rotation (mode 0, +54..58), translation (1, +5c..64) or scale
+                    # (2, +4c..50), set or added (bit 20h). Bit 80h repeats it down the children; 40h is not established.
+                    bone=struct.unpack_from('<H',code,pc)[0];vector=np.asarray(struct.unpack_from('<3h',code,pc+2),dtype=np.int32);pc+=8
+                    if arg&~0x23 or arg&3==3 or not 1<=bone<=len(r):raise ValueError(f'Unconverted field Gear bone write mode {arg:#x}.')
+                    relative=bool(arg&0x20)
+                    if arg&3==0:r[bone-1]=(r[bone-1]+vector if relative else vector)
+                    elif arg&3==1:p[bone-1]=(p[bone-1]+vector if relative else vector)
+                    else:
+                        scale[bone-1]=(scale[bone-1]+vector if relative else vector);scaled_bones.add(bone-1);scale_tracks.pop(bone-1,None)
+                    dirty=True
                 if advance is not None:
                     if advance or dirty or not clips:
                         if pending is None:samples=[(r,p)]*(advance+1)
@@ -432,7 +477,9 @@ class RigAssetImporter(FieldAssetImporter):
                             period=max(1,len(pending)-1)
                             samples=[pending[t%period] if pending_loop and t>=len(pending) else pending[min(t,len(pending)-1)] for t in range(advance+1)]
                         root_samples=[(root_y,root_angle,*root_tilt)]
+                        scale_samples=[scale.copy()]
                         for tick in range(1,advance+1):
+                            scale_step();scale_samples.append(scale.copy())
                             root_velocity=(root_velocity+root_acceleration+32768)%65536-32768
                             if root_height:root_y+=math.floor(int(root_velocity[1])*self.scale)
                             if root_turn is not None:
@@ -442,9 +489,9 @@ class RigAssetImporter(FieldAssetImporter):
                                 root_tilt=[a+(b-a)*progress for a,b in zip(root_tilt_turn[0],root_tilt_turn[1])]
                             root_samples.append((root_y,root_angle,*root_tilt))
                             if root_height and root_y>0 and ground_branch is not None:
-                                pc=ground_branch;ground_branch=None;terminal=False;advance=tick;samples=samples[:tick+1];break
+                                pc=ground_branch;ground_branch=None;terminal=False;advance=tick;samples=samples[:tick+1];scale_samples=scale_samples[:tick+1];break
                         name=f'{identifier}_{len(clips)}'
-                        self.animation(name,samples,visibility,rotation_bones=procedural['bones'] if procedural is not None else None,root_samples=root_samples if root_authored else None);clips.append(name)
+                        self.animation(name,samples,visibility,rotation_bones=procedural['bones'] if procedural is not None else None,root_samples=root_samples if root_authored else None,scale_samples=scale_samples,scale_bones=scaled_bones);clips.append(name)
                         clock=getattr(self,'PRESENTATION_RATE',60)/self.ANIMATION_RATE
                         if procedural is not None:
                             if op!=0x21:raise ValueError('An interrupted procedural Gear track needs its retained target clock.')

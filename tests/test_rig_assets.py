@@ -25,6 +25,30 @@ class RigAssetsTests(unittest.TestCase):
         quaternion=np.frombuffer(rig.binary,dtype='<f4',count=4,offset=view['byteOffset'])
         np.testing.assert_allclose(quaternion,[0,0,2**-.5,2**-.5],atol=1e-6)
 
+    def test_bone_scale_writes_and_tracks_grow_then_loop(self):
+        # Rig 57 animation 7 shape: OP1E 1, OP62 mode 2 collapses bone 1, then a scale track grows it over
+        # 4 ticks (group 3), a wait on that group, and a repeating 2-tick track loops at the program end.
+        pose=bytearray(36);struct.pack_into('<4H',pose,0,1,1,0,1);struct.pack_into('<2H',pose,12,1,1)
+        track=lambda start,target,ticks,repeat:bytes.fromhex('1d01')+bytes((2,0,3,repeat))+struct.pack('<7h',*(start,)*3,*(target,)*3,ticks)
+        code=bytes.fromhex('1e01 6202 0100')+struct.pack('<3h',1,1,1)+track(1,4096,4,0)+bytes.fromhex('2103')+track(4000,4096,2,1)+bytes.fromhex('0000')
+        rig=RigAssetImporter.__new__(RigAssetImporter)
+        rig.data1=[b'',b'',struct.pack('<2h',-1,-1)];rig.data2=[b'animation',b'']
+        rig.resource=4;rig.scale=1;rig.model_yaw=0;rig.poses_only=False;rig.animation_ids=(0,);rig.textures={};rig.binary=bytearray();rig.PRESENTATION_RATE=30
+        rig.native=dict(nodes=[],meshes=[],materials=[],textures=[],images=[],samplers=[],accessors=[],bufferViews=[])
+        with tempfile.TemporaryDirectory() as folder,patch.object(rig,'load_textures'),patch.object(rig,'model',return_value=dict(blocks=[])),patch.object(rig,'parts',side_effect=lambda data:[b'poses',code] if data==b'animation' else [bytes(pose)]):rig.export(Path(folder))
+        self.assertEqual(rig.native['extras']['animation_plans']['0'],dict(clips=['0_0','0_1'],loop=True))
+        def scales(clip):
+            animation=next(item for item in rig.native['animations'] if item['name']==clip)
+            channel=next(channel for channel in animation['channels'] if channel['target']==dict(node=1,path='scale'))
+            accessor=rig.native['accessors'][animation['samplers'][channel['sampler']]['output']]
+            view=rig.native['bufferViews'][accessor['bufferView']]
+            return np.frombuffer(rig.binary,dtype='<f4',count=accessor['count']*3,offset=view['byteOffset']).reshape(-1,3)[:,0]*4096
+        np.testing.assert_allclose(scales('0_0'),[1,1024.75,2048.5,3072.25,4096],atol=.01)
+        np.testing.assert_allclose(scales('0_1'),[4000,4048,4096],atol=.01)
+        for program,message in ((bytes.fromhex('1e00 0000'),'matrix refresh'),(bytes.fromhex('6280 0100')+struct.pack('<3h',1,1,1)+bytes.fromhex('0000'),'bone write mode'),(track(1,4096,4,1)+bytes.fromhex('2103 0000'),'never ends')):
+            rig.native['animations']=[]
+            with tempfile.TemporaryDirectory() as folder,patch.object(rig,'load_textures'),patch.object(rig,'model',return_value=dict(blocks=[])),patch.object(rig,'parts',side_effect=lambda data,program=program:[b'poses',program] if data==b'animation' else [bytes(pose)]),self.assertRaisesRegex(ValueError,message):rig.export(Path(folder))
+
     def test_procedural_root_track_is_a_timed_root_turn(self):
         # OP1D on record 0 turns the model root, as OP41 does: from the live
         # root angle to the absolute target (selector 20) over its ticks.
