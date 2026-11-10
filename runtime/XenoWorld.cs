@@ -37,6 +37,13 @@ public sealed partial class XenoWorld
     public readonly ushort[] ScriptRegisters=new ushort[5];
     public uint Gold;
     public InventoryState Inventory { get; } = new();
+    /// <summary>
+    /// Save block +0x22b8..0x2317: the loaded-ammunition counters. The Equip screen reads and writes the one of a character
+    /// weapon id at +0x2286+id (801df188), so ids 50..99 own the first fifty. The New Game block holds 100 in each.
+    /// </summary>
+    public int[] AmmunitionCounters { get; } = NewAmmunitionCounters();
+    public const int FirstAmmunition=50;
+    private static int[] NewAmmunitionCounters() { var counters=new int[96];Array.Fill(counters,100);return counters; }
     public BattleState? Battle { get; private set; }
 
     public BattleState BeginBattle()
@@ -87,6 +94,8 @@ public sealed partial class CharacterState(int id)
     public int WeightTenths;
     /// <summary>Record +0x6f..0x72: the ammunition rows of a gun user.</summary>
     public int[] Ammunition { get; } = new int[4];
+    /// <summary>Record +0x6b..0x6e: a gun user's further guns. The Equip screen pairs ammunition rows 1..3 with the first three (801dea08) and never writes them.</summary>
+    public int[] ExtraGuns { get; } = new int[4];
     public int PowerTrait0,PowerTrait1,PowerTrait2,PowerTrait3;
     public bool Mounted, Available, PartyLocked;
     public int[] Accessories { get; } = new int[3];

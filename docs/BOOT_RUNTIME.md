@@ -972,10 +972,19 @@ the field then stands still until the menu closes. Installation writes
 and the character weapon and accessory records the menu program reads. An
 installation made before this has no catalogue; the button then only warns.
 
+The Equip screen (801e05d0 in character mode, from the main menu and from
+Status) edits the roster record and inventory banks 1 and 2 in place: hovering
+a candidate writes it into the record and recalculates it, confirm exchanges
+with the bank, cancel restores the snapshot. Original behaviour is kept,
+including an item lost when it returns to a stack of 99 or to a full bank, and
+the gun user's first ammunition row unloading when the gun changes. The Gear
+mode of that screen is not converted.
+
 ```sh
 .venv/bin/python tests/validate_main_menu.py            # request, dispatch, body variant, top level, Status loop
 .venv/bin/python tests/validate_field_items.py          # 801e31c0 for every item, whole Items screen 801dbe54
 .venv/bin/python tests/validate_character_equipment.py  # 801e36d4, 801e3a80, weight
+.venv/bin/python tests/validate_menu_equip.py           # 801de5cc, 801dfb68, 801df0d4, 801df890, 801e0434, whole Equip screen 801e05d0
 ```
 
 Each runs the original routines under emulation and compares the typed state

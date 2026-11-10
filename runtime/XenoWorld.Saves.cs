@@ -17,6 +17,7 @@ public sealed partial class XenoWorld
         writer.WriteStartArray("script_registers"); foreach (ushort register in ScriptRegisters) writer.WriteNumberValue(register); writer.WriteEndArray();
         writer.WriteStartArray("marker_registers"); foreach (ushort register in MarkerRegisters) writer.WriteNumberValue(register); writer.WriteEndArray();
         writer.WriteNumber("record_overwrites",RecordOverwrites);
+        writer.WriteStartArray("ammunition_counters"); foreach (int counter in AmmunitionCounters) writer.WriteNumberValue(counter); writer.WriteEndArray();
         writer.WriteStartArray("active"); foreach (var member in Roster.Active) writer.WriteNumberValue(member.Id); writer.WriteEndArray();
         writer.WriteStartArray("characters"); foreach (var member in Roster.Active) member.WriteSave(writer); foreach (var member in Roster.Inactive) member.WriteSave(writer); writer.WriteEndArray();
         writer.WritePropertyName("names"); Names.WriteSave(writer);
@@ -40,6 +41,12 @@ public sealed partial class XenoWorld
         {
             world.RecordOverwrites=overwrites.GetUInt16();
             if((world.RecordOverwrites&~0x3000)!=0)throw new ArgumentException("A save has unknown character record overwrite flags.");
+        }
+        // A save written before the counters were typed keeps the New Game value: nothing could have changed them.
+        if(source.TryGetProperty("ammunition_counters",out var counters))
+        {
+            if(counters.GetArrayLength()!=world.AmmunitionCounters.Length)throw new ArgumentException("A save has the wrong ammunition counter count.");
+            int counter=0;foreach(var value in counters.EnumerateArray()){int amount=value.GetInt32();if(amount is <0 or >255)throw new ArgumentException("A save has an invalid ammunition counter.");world.AmmunitionCounters[counter++]=amount;}
         }
         if(source.TryGetProperty("names",out var names))world.Names.ReadSave(names);
         var variables=source.GetProperty("variables");
@@ -95,6 +102,7 @@ public sealed partial class CharacterState
         writer.WriteNumber(nameof(SecondWeaponTrait3),SecondWeaponTrait3);
         writer.WriteNumber(nameof(WeightTenths),WeightTenths);
         writer.WriteStartArray(nameof(Ammunition));foreach(int ammunition in Ammunition)writer.WriteNumberValue(ammunition);writer.WriteEndArray();
+        writer.WriteStartArray(nameof(ExtraGuns));foreach(int gun in ExtraGuns)writer.WriteNumberValue(gun);writer.WriteEndArray();
         writer.WriteNumber(nameof(Level),Level);
         writer.WriteNumber(nameof(EtherLevel),EtherLevel);
         writer.WriteNumber(nameof(Abilities0),Abilities0);
@@ -231,6 +239,11 @@ public sealed partial class CharacterState
         {
             if(ammunition.GetArrayLength()!=character.Ammunition.Length)throw new ArgumentException("The saved ammunition rows have an invalid shape.");
             for(int row=0;row<character.Ammunition.Length;row++)character.Ammunition[row]=ammunition[row].GetInt32();
+        }
+        if(source.TryGetProperty(nameof(ExtraGuns),out var guns))
+        {
+            if(guns.GetArrayLength()!=character.ExtraGuns.Length)throw new ArgumentException("The saved extra guns have an invalid shape.");
+            for(int gun=0;gun<character.ExtraGuns.Length;gun++)character.ExtraGuns[gun]=guns[gun].GetInt32();
         }
         character.Gear.ReadSave(source.GetProperty(nameof(Gear))); return character;
     }

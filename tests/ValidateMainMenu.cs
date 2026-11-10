@@ -40,7 +40,11 @@ public partial class ValidateMainMenu : Node
             world.Roster.SetActive(new[]{0,2,3});
             var bank=new ItemStack[FieldItemRules.Items];
             bank[0]=new() {Item=1,Quantity=2};bank[1]=new() {Item=10,Quantity=1};bank[3]=new() {Item=5,Quantity=1};bank[4]=new() {Item=50,Quantity=1};bank[5]=new() {Item=51,Quantity=3};bank[40]=new() {Item=6,Quantity=9};
-            world.Inventory.Categories=[bank];
+            // Bank 1 holds character weapons and ammunition, bank 2 accessories: the Equip screen exchanges with their raw slots.
+            var weapons=new ItemStack[100];var accessories=new ItemStack[200];
+            weapons[0]=new() {Item=17,Quantity=1};weapons[1]=new() {Item=50,Quantity=3};weapons[2]=new() {Item=5,Quantity=1};weapons[3]=new() {Item=32,Quantity=1};weapons[4]=new() {Item=53,Quantity=2};
+            accessories[0]=new() {Item=92,Quantity=1};accessories[1]=new() {Item=2,Quantity=1};accessories[2]=new() {Item=16,Quantity=2};accessories[5]=new() {Item=90,Quantity=99};
+            world.Inventory.Categories=[bank,weapons,accessories];
             int closed=0;
             if(menu.Present(world,0,0,()=>closed++)!=Error.Ok)throw new Exception("The main menu did not open.");
             var state=menu.State;
@@ -107,16 +111,93 @@ public partial class ValidateMainMenu : Node
             if(status.Member!=2 || status.Character.Id!=3)throw new Exception("The previous member did not wrap.");
             await Action("ui_down");if(status.Option!=StatusOption.Abilities)throw new Exception("Down did not step from Skills to Abilities.");
             await Action("ui_down",2);if(status.Option!=StatusOption.Skills)throw new Exception("The option cursor did not wrap.");
+            // Status -> Equip runs the Equip loop on the member on show (Bart): the only whip in stock is his one candidate.
+            await Action("ui_down",2);await Action("ui_accept");
+            var equip=menu.Equip??throw new Exception("The Status screen's Equip option did not open the Equip screen.");
+            if(equip.Member!=2 || equip.Character.Id!=3 || equip.Row!=0 || equip.Page!=0 || equip.ListOpen)throw new Exception("Equip did not start on the Status member's weapon row.");
+            await Action("ui_accept");
+            // Opening previews the first candidate at once: the Iron Whip's power shows against the snapshot.
+            if(!equip.ListOpen || equip.Count!=1 || equip.Candidate(0)!=17 || equip.Quantity(0)!=1 || members[3].WeaponId!=17 || equip.Shown.Attack-equip.Before.Attack!=catalog.Equipment.Weapons[17].Power)throw new Exception("The weapon list did not preview Bart's whip.");
+            await Action("ui_accept");
+            if(equip.ListOpen || members[3].WeaponId!=17 || weapons[0].Item!=0 || weapons[0].Quantity!=0)throw new Exception("Confirm did not take the whip from the bank.");
+            // No candidate is left: the preview blanks the row, and confirming the blank puts the weapon back.
+            await Action("ui_accept");
+            if(!equip.ListOpen || equip.Count!=0 || members[3].WeaponId!=0)throw new Exception("An empty weapon list did not preview a blank row.");
+            await Action("ui_accept");
+            if(equip.ListOpen || members[3].WeaponId!=17 || members[3].PowerTrait0!=catalog.Equipment.Weapons[17].Power)throw new Exception("A weapon row was emptied.");
+            int shownBefore=status.Recalculations;
+            await Action("ui_cancel");
+            if(menu.Equip!=null || menu.StatusScreen!=status || status.Member!=2 || status.Recalculations!=shownBefore+1 || status.Shown.Attack!=20+catalog.Equipment.Weapons[17].Power)throw new Exception("Leaving Equip did not show the Status member again.");
             await Action("ui_cancel");
             if(menu.StatusScreen!=null || !menu.IsOpen || state.Entry!=MainMenuEntry.Status)throw new Exception("Cancel did not return from Status.");
+            // Equip from the main menu: Fei wears Martial Wear and a Power Ring.
+            await Action("ui_down");await Action("ui_accept");
+            equip=menu.Equip??throw new Exception("The Equip entry did not open its screen.");
+            if(equip.Member!=0 || equip.Row!=0 || equip.Equipped(1)!=1 || equip.Equipped(2)!=90 || equip.Shown.Attack!=23 || equip.Shown.Defence!=12)throw new Exception("Equip did not open on Fei's rows.");
+            await Capture(capture,"equip-rows");
+            await Action("ui_right");if(equip.Page!=0)throw new Exception("A character without guns has an ammunition page.");
+            await Action("ui_up");if(equip.Row!=3)throw new Exception("Up did not wrap to the last row.");
+            await Action("ui_down",2);await Action("ui_accept");
+            // The accessory list starts with the blank row, which is previewed first: Martial Wear's armour leaves the defence.
+            if(equip.Row!=1 || !equip.ListOpen || equip.Count!=5 || equip.Candidate(0)!=0 || equip.Candidate(1)!=92 || equip.Candidate(2)!=2 || equip.Candidate(3)!=16 || equip.Candidate(4)!=90 || equip.Quantity(4)!=99)throw new Exception("The accessory list is not the bank's wearable stacks after a blank row.");
+            if(members[0].Accessories[0]!=0 || equip.Before.Defence!=12 || equip.Shown.Defence!=10)throw new Exception("The blank row was not previewed against the snapshot.");
+            await Capture(capture,"equip-candidates");
             await Action("ui_down",2);
+            if(equip.Cursor!=2 || members[0].Accessories[0]!=2 || equip.Shown.Defence!=10+catalog.Equipment.Accessories[2].Armour || accessories[1].Quantity!=1)throw new Exception("Moving over a candidate did not preview it without touching the bank.");
+            await Capture(capture,"equip-preview");
+            await Action("ui_up");await Action("ui_accept");
+            // Stamina Ring leaves its stack, whose slot the sweep frees only after Martial Wear took the first empty one.
+            if(equip.ListOpen || members[0].Accessories[0]!=92 || members[0].Armour!=0 || members[0].DefenceBonus!=2 || accessories[0].Item!=0 || accessories[3].Item!=1 || accessories[3].Quantity!=1)throw new Exception("Confirm did not exchange the accessory with the bank.");
+            await Action("ui_down");await Action("ui_accept");
+            if(equip.Row!=2 || equip.Count!=5 || members[0].Accessories[1]!=0 || members[0].AttackBonus!=0 || equip.Shown.Attack!=21)throw new Exception("The second accessory row was not previewed.");
+            await Action("ui_cancel");
+            if(equip.ListOpen || members[0].Accessories[1]!=90 || members[0].AttackBonus!=2 || equip.Shown.Attack!=23 || accessories[5].Quantity!=99)throw new Exception("Cancel did not restore the snapshot.");
+            // The original loses an item returned to a stack of 99.
+            await Action("ui_accept");await Action("ui_down",2);
+            if(equip.Candidate(2)!=16)throw new Exception("The list order is not the bank's slot order.");
+            await Action("ui_accept");
+            if(members[0].Accessories[1]!=16 || accessories[2].Quantity!=1 || accessories[5].Quantity!=99)throw new Exception("An accessory returned to a full stack was not lost as in the original.");
+            // Headgear is exclusive: with a cap worn, another row no longer lists caps.
+            await Action("ui_down");await Action("ui_accept");
+            if(equip.Row!=3 || equip.Count!=4 || equip.Candidate(1)!=2 || equip.Candidate(2)!=1 || equip.Candidate(3)!=90)throw new Exception("A second headgear was offered.");
+            await Action("ui_cancel");
+            int rebuilt=equip.Recalculations;
+            await Action("ui_page_down");
+            if(equip.Member!=1 || equip.Character.Id!=2 || equip.Row!=3 || equip.Recalculations!=rebuilt+1)throw new Exception("The shoulder code did not switch the Equip member.");
+            await Action("ui_cancel");
+            if(menu.Equip!=null || !menu.IsOpen || state.Entry!=MainMenuEntry.Equip)throw new Exception("Cancel did not return from Equip.");
+            await Action("ui_down");
             await Action("ui_cancel");
             if(menu.IsOpen || closed!=1 || state.RememberedCursor!=(int)MainMenuEntry.Items)throw new Exception("Cancel did not leave the menu and remember its cursor.");
             // The fe 99 word preselects File and keeps the remembered cursor.
             if(menu.Present(world,1,1,()=>closed++)!=Error.Ok || state.Entry!=MainMenuEntry.File || !state.GearVariant)throw new Exception("The fe 99 word did not preselect File.");
-            await Action("ui_down");await Action("ui_accept");
-            if(menu.IsOpen || closed!=2 || state.RememberedCursor!=(int)MainMenuEntry.Items)throw new Exception("Exit did not leave the menu.");
-            GD.Print($"XENO_MAIN_MENU_PASS entries={catalog.Labels.Length} remembered_cursor=1 gear_refused=1 items_list=1 mark_use_swap=1 target_step=1 consume_clear=1 battle_only_inert=1 location_gate=1 drive=1 party_item=1 paging=1 status_recalculation=1 status_members=1 agility_quirk=1 closed={closed}");
+            // Billy's second page: a new gun unloads the first ammunition row and opens its list by itself.
+            members[4].Available=true;members[4].CommandLoadout=4;members[4].WeaponId=31;members[4].ExtraGuns[0]=35;members[4].ExtraGuns[1]=35;members[4].ExtraGuns[2]=37;
+            members[4].Ammunition[0]=50;members[4].Ammunition[1]=67;members[4].Ammunition[2]=69;members[4].Ammunition[3]=57;
+            await Action("ui_cancel");
+            world.Roster.SetActive(new[]{0,4,3});
+            if(closed!=2 || menu.Present(world,0,1,()=>closed++)!=Error.Ok)throw new Exception("The menu did not reopen with Billy.");
+            await Action("ui_up",4);await Action("ui_accept");
+            equip=menu.Equip??throw new Exception("The Equip entry did not open its screen.");
+            await Action("ui_page_down");
+            if(equip.Character.Id!=4 || equip.Page!=0)throw new Exception("The next member is not Billy.");
+            await Action("ui_right");
+            if(equip.Page!=1 || equip.Equipped(0)!=50 || equip.Equipped(3)!=57)throw new Exception("Billy has no ammunition page.");
+            await Capture(capture,"equip-ammunition-rows");
+            await Action("ui_left");await Action("ui_accept");
+            if(equip.Page!=0 || !equip.ListOpen || equip.Count!=1 || equip.Candidate(0)!=32 || members[4].WeaponId!=32)throw new Exception("Billy's weapon list is not the guns below class 5.");
+            await Action("ui_accept");
+            // 801e0434 returned the loaded ammunition to its stack; the list of the new gun's class opened and previews its first entry.
+            if(members[4].WeaponId!=32 || weapons[0].Item!=31 || weapons[0].Quantity!=1 || weapons[3].Item!=0 || weapons[1].Quantity!=4)throw new Exception("The new gun did not unload the first ammunition row.");
+            if(equip.Page!=1 || equip.Row!=0 || !equip.ListOpen || equip.Count!=1 || equip.Candidate(0)!=53 || members[4].Ammunition[0]!=53 || equip.Before.Attack!=catalog.Equipment.Weapons[57].Power*6/10)throw new Exception("The ammunition list did not open by itself.");
+            await Capture(capture,"equip-ammunition");
+            await Action("ui_accept");
+            if(equip.ListOpen || members[4].Ammunition[0]!=53 || weapons[4].Quantity!=1 || world.AmmunitionCounters[3]!=100 || equip.Shown.Attack!=(catalog.Equipment.Weapons[53].Power+catalog.Equipment.Weapons[57].Power)*6/10)throw new Exception("The ammunition was not loaded.");
+            await Action("ui_cancel");
+            if(menu.Equip!=null || state.Entry!=MainMenuEntry.Equip)throw new Exception("Cancel did not return from Equip.");
+            await Action("ui_down",5);await Action("ui_accept");
+            if(menu.IsOpen || closed!=3 || state.RememberedCursor!=(int)MainMenuEntry.Items)throw new Exception("Exit did not leave the menu.");
+            GD.Print($"XENO_MAIN_MENU_PASS entries={catalog.Labels.Length} remembered_cursor=1 gear_refused=1 items_list=1 mark_use_swap=1 target_step=1 consume_clear=1 battle_only_inert=1 location_gate=1 drive=1 party_item=1 paging=1 status_recalculation=1 status_members=1 agility_quirk=1 equip_rows=1 equip_candidates=1 equip_preview=1 equip_exchange=1 equip_cancel=1 equip_full_stack_quirk=1 equip_exclusive_group=1 equip_member=1 equip_from_status=1 equip_ammunition=1 closed={closed}");
             GetTree().Quit();
         }
         catch(Exception error){GD.PushError(error.ToString());GetTree().Quit(1);}

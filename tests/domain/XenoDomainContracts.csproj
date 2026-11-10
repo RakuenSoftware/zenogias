@@ -38,6 +38,8 @@
     <Compile Include="../../runtime/MainMenuItems.cs" />
     <Compile Include="../../runtime/CharacterEquipment.cs" />
     <Compile Include="../../runtime/MainMenuStatus.cs" />
+    <Compile Include="../../runtime/MainMenuEquip.cs" />
+    <Compile Include="EquipContracts.cs" />
     <Compile Include="CharacterEquipmentContracts.cs" />
     <Compile Include="MainMenuContracts.cs" />
     <Compile Include="FieldItemContracts.cs" />

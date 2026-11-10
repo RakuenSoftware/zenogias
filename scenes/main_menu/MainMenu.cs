@@ -42,7 +42,7 @@ public partial class MainMenu : CanvasLayer
     /// <summary>Drops the screen without its completion, when its field retires underneath it.</summary>
     public void Abandon()
     {
-        if(!IsOpen)return;_items?.Abandon();_items=null;_statusScreen?.Abandon();_statusScreen=null;State.Close();Clear();_closed=null;
+        if(!IsOpen)return;_equip?.Abandon();_equip=null;_items?.Abandon();_items=null;_statusScreen?.Abandon();_statusScreen=null;State.Close();Clear();_closed=null;
     }
     private void Clear()
     {
@@ -91,6 +91,7 @@ public partial class MainMenu : CanvasLayer
     public MainMenuResult Press(string input)
     {
         if(!IsOpen)return MainMenuResult.None;
+        if(_equip!=null)return PressEquip(input);
         if(_items!=null)return PressItems(input);
         if(_statusScreen!=null)return PressStatus(input);
         var result=State.Press(input switch
@@ -106,6 +107,8 @@ public partial class MainMenu : CanvasLayer
             if(_items.Open(State)){BuildItems();RefreshItems("");return result;}
             _items=null;
         }
+        // 801c5410: Equip opens on the menu's member (work+0x4dc).
+        if(result==MainMenuResult.Entered && State.Entry==MainMenuEntry.Equip && OpenEquip(State.Member))return result;
         if(result==MainMenuResult.Entered && State.Entry==MainMenuEntry.Status)
         {
             _statusScreen=new StatusScreenState(Catalog!.Equipment);
@@ -170,6 +173,8 @@ public partial class MainMenu : CanvasLayer
         int code=input switch { "right"=>0,"down"=>1,"left"=>2,"up"=>3,"accept"=>4,"cancel"=>5,"next"=>9,"previous"=>10,_=>throw new ArgumentException("Unknown Status input: "+input) };
         var result=screen.Press(code);
         if(result==StatusScreenResult.Closed){_statusScreen=null;Build();Refresh("");return MainMenuResult.Moved;}
+        // 801e2e54: the Equip option runs the Equip loop on the member on show.
+        if(result==StatusScreenResult.Entered && screen.Option==StatusOption.Equip && OpenEquip(screen.Member))return MainMenuResult.Moved;
         RefreshStatus(result switch
         {
             StatusScreenResult.Refused=>"This character has no deathblows.",
@@ -241,8 +246,8 @@ public partial class MainMenu : CanvasLayer
             if(@event.IsActionPressed(action,true))
             {
                 GetViewport().SetInputAsHandled();
-                // The shoulder codes (9 and 10) page the Items list and change the Status member.
-                if(input is "next" or "previous" && _items==null && _statusScreen==null)return;
+                // The shoulder codes (9 and 10) page the Items list and change the Status or Equip member.
+                if(input is "next" or "previous" && _items==null && _statusScreen==null && _equip==null)return;
                 Press(input);return;
             }
     }

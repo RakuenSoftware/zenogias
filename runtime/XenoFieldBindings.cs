@@ -140,6 +140,11 @@ public partial class XenoFieldBindings<TPresentation> : FlowStateSchema<XenoWorl
     public XenoWorld CreateCampaign(JsonElement program)
     {
         var source = program.GetProperty("world"); var world = new XenoWorld();
+        if(source.TryGetProperty("ammunition_counters",out var counters))
+        {
+            if(counters.GetArrayLength()!=world.AmmunitionCounters.Length)throw new ArgumentException("Invalid original ammunition counter count.");
+            int counter=0;foreach(var value in counters.EnumerateArray())world.AmmunitionCounters[counter++]=value.GetByte();
+        }
         if(source.TryGetProperty("party_frame_mask",out var frameMask))world.PartyFrameMask=frameMask.GetUInt32();
         foreach (var character in source.GetProperty("character_stats").EnumerateObject())
         {

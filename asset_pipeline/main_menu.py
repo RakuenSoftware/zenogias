@@ -63,13 +63,24 @@ class MainMenuImporter:
         system = RigAssetImporter.parts(unpack(disc.file(disc.dirs[1] + 5)))
         weapons = unpack(tables[1]);accessories = unpack(tables[2]);weapon_names = messages(system[23]);accessory_names = messages(system[17])
         if len(weapons) < self.WEAPONS * 16 or len(accessories) < self.ACCESSORIES * 16 or len(weapon_names) < self.WEAPONS or len(accessory_names) < 150:raise ValueError('Truncated original equipment tables.')
-        self.weapons = [dict(Name=weapon_names[item]['text'].strip('\n'), Mask=struct.unpack_from('<H', weapons, item * 16)[0], Class=weapons[item * 16 + 6],
+        # 801c76fc..7740 loads members 52 and 53 as the description text of character weapons and accessories
+        # ([work+0x434]+0xa00, +0xa04); 801dff5c draws lines id*3..id*3+2 of the hovered entry.
+        weapon_text = messages(unpack(tables[52]));accessory_text = messages(unpack(tables[53]))
+        if len(weapon_text) != self.WEAPONS * 3 or len(accessory_text) != 450:raise ValueError('Unverified original equipment descriptions.')
+        def described(text, item):return ' '.join(line for line in (text[item * 3 + row]['text'].strip('\n') for row in range(3)) if line) if item * 3 + 2 < len(text) else ''
+        self.weapons = [dict(Name=weapon_names[item]['text'].strip('\n'), Description=described(weapon_text, item), Mask=struct.unpack_from('<H', weapons, item * 16)[0], Class=weapons[item * 16 + 6],
                              Trait0=struct.unpack_from('<H', weapons, item * 16 + 8)[0], Trait2=weapons[item * 16 + 10], Trait3=weapons[item * 16 + 11], Power=weapons[item * 16 + 12])
                         for item in range(self.WEAPONS)]
-        self.accessories = [dict(Name=accessory_names[item]['text'].strip('\n') if item < len(accessory_names) else '', Mask=struct.unpack_from('<H', accessories, item * 16)[0], Armour=accessories[item * 16 + 8],
+        self.accessories = [dict(Name=accessory_names[item]['text'].strip('\n') if item < len(accessory_names) else '', Description=described(accessory_text, item), Mask=struct.unpack_from('<H', accessories, item * 16)[0], Armour=accessories[item * 16 + 8],
                                  Effect=accessories[item * 16 + 9], Value=struct.unpack_from('<H', accessories, item * 16 + 10)[0], Amount=accessories[item * 16 + 12],
                                  Select=accessories[item * 16 + 13], Group=struct.unpack_from('<H', accessories, item * 16 + 14)[0]) for item in range(self.ACCESSORIES)]
         if any(record['Effect'] > 10 for record in self.accessories):raise ValueError('Unverified accessory effect type.')
+        # The Equip screen (801e05d0) relies on these: the wearer test 801c865c masks with 1 << id (801e96a8), the
+        # row-mode input table 801c515c, and loaded-ammunition counters that start at 100 in the New Game block.
+        if struct.unpack_from('<16H', self.overlay, 0x801e96a8 - self.BASE) != tuple(1 << character for character in range(16)):raise ValueError('Unverified original wearer masks.')
+        if struct.unpack_from('<11I', self.overlay, 0x801c515c - self.BASE) != (0x801e0c5c, 0x801e0c9c, 0x801e0c5c, 0x801e0cd4, 0x801e0c04, 0x801e0bfc, 0x801e0f24, 0x801e0f24, 0x801e0f24, 0x801e0d08, 0x801e0d2c):raise ValueError('Unverified original Equip inputs.')
+        kernel = disc.file(disc.dirs[16] + 1);offset, count = disc.AMMUNITION_COUNTERS
+        if len(kernel) < offset + count or any(value != 100 for value in kernel[offset:offset + count]):raise ValueError('Unverified initial ammunition counters.')
         usable = [item for item, record in enumerate(self.items) if record['Availability'] & 0x80]
         if usable != [1, 2, 3, 4, 5, 6, 7, 8, 9, 33, 34, 46, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 63, 64, 65, 72, 73, 74, 75]:raise ValueError('Unverified field-usable items.')
         if [item for item in usable if self.items[item]['Availability'] & 0x20] != [50]:raise ValueError('Unverified location-gated items.')
