@@ -263,6 +263,12 @@ checks stepping on, the edge stop, passing under, jump landing, turning with the
 model, surface travel, the flush case and zero managed allocation. The engine's
 own `FIELD_SURFACE_CARRY_CONTRACT_OK` contract mirrors it but cannot run from the
 pinned copy.
+Every installed surface actor (fields 15, 23, 35 and 69) is a model entity whose
+flags0 is 0xb0. Retail 0x80084158 skips an entity only for flags0 bit 0 and takes
+the flags4 0x80 branch before the flags0 0x80 test that switches off the body
+cylinder, so the scene fixture carries those flags: a surface stays a surface while
+`ActorPhysicsState.Collision` is false, and a hidden actor (a disabled entity is
+hidden by its own instructions) has none.
 Collision policies are prepared once and shared as immutable configuration.
 Whole-style and whole-position assignments bind concrete structs on their owners.
 The shared record-binding contract verifies released JSON, component notifications,
@@ -605,6 +611,10 @@ rolling tree, Elly rescue battle, camp and morning handoff. Supply the campaign
 written by the mountain qualifier's `--forest-world-out` option and matching
 installed assets. The driver uses normal movement and battle input. It steps aside
 for the rolling tree and preserves earned resources and canonical roster records.
+Steep faces (0x400000) refuse a walking step and slide a standing body down, so the
+driver holds the direction of the higher ground and jumps again on each landing;
+the Dazil driver routes over level ground and crosses a sliding face only where no
+level route exists.
 `--camp-world-out=<path>` retains the earned camp entry for focused checks;
 `--field=25` resumes that entry. The morning campaign can be checked with
 `--field=23 --entry=1`. Run these rendered checks on an isolated display.
