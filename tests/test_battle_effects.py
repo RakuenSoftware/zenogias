@@ -386,6 +386,15 @@ class BattleEffectsTests(unittest.TestCase):
         self.assertEqual([sample['flip_x'] for sample in samples[0]],[False,True,False,True,False])
         self.assertIn(None,compiler.directional_banks)
 
+    def test_frame_steps_past_the_bank_keep_the_last_drawing(self):
+        # Retail 800c122c/800c128c step the u16 frame without a bound; 8001dae8 composes nothing past the bank.
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('be0100 00 00 20 20 8e');frames=[]
+        compiler.sprites[None]=SimpleNamespace(frame=frames.append,frame_count=2)
+        root=compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        names=[command['args']['name'] for node in root['flow']['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.animation']
+        self.assertEqual(frames,[1,2,2,1]);self.assertEqual(names,['frame.1','frame.2','frame.2','frame.1'])
+
     def test_approach_callback_interrupts_a_native_hold_loop(self):
         compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
         compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('bcc0 fb080008 31 e1ffff 8b8e')
@@ -443,7 +452,7 @@ class BattleEffectsTests(unittest.TestCase):
 
     def test_packed_frame_flips_survive_increment_and_clear_on_a_new_frame(self):
         compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('be0102 01 20 be0300 8e')
-        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None,frame_count=511)
         compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
         names=[command['args']['name'] for flow in compiler.catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.animation']
         self.assertEqual(names,['frame.1.flip1','frame.2.flip1','frame.1.flip1','frame.3'])
@@ -452,7 +461,7 @@ class BattleEffectsTests(unittest.TestCase):
     def test_scale_deltas_double_and_wrap_like_source_shorts(self):
         compiler=BattleEffectCompiler(None)
         compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('e7ffff e70100 e9ff7f ea0080 8e')
-        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None,frame_count=511)
         compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
         commands=[command['args'] for flow in compiler.catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='sprite.style']
         self.assertEqual([command['scale'] for command in commands if 'scale' in command],[8190/4096,2])
@@ -462,17 +471,17 @@ class BattleEffectsTests(unittest.TestCase):
     def test_rectangle_tasks_ignore_transform_block_operations(self):
         compiler=BattleEffectCompiler(None)
         compiler.sources[None]=struct.pack('<3H',0x4100,4,0)+bytes.fromhex('cf0010 e9ffff eaffff b500 e70080 8e')
-        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None,frame_count=511)
         compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
         commands=[command for flow in compiler.catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
         self.assertFalse(any(command['type']=='sprite.style' for command in commands))
 
     def test_gpu_refresh_keeps_the_current_native_frame_without_admitting_subgroups(self):
         compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('be0700 93 20 8e')
-        frames=[];compiler.sprites[None]=SimpleNamespace(frame=lambda number:frames.append(number))
+        frames=[];compiler.sprites[None]=SimpleNamespace(frame=lambda number:frames.append(number),frame_count=511)
         compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
         self.assertEqual(frames,[7,6])
-        compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('cf0002 93 8e');compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('cf0002 93 8e');compiler.sprites[None]=SimpleNamespace(frame=lambda number:None,frame_count=511)
         with self.assertRaisesRegex(ValueError,'subgroup rotation'):compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
 
     def test_child_render_mode_can_inherit_its_parent(self):
