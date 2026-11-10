@@ -207,6 +207,7 @@ internal static class XenoDomainContracts
         }
         BattleContracts.Run();
         BattleClosingContracts.Run();
+        EnemyDecisionContracts.RunState();
         var world = new XenoWorld(); var fei = new CharacterState(0) { Hp = 100, MaxHp = 100 };
         world.Roster.AddInactive(fei); world.Roster.AddInactive(new(2)); world.Roster.SetActive(new[] { 0 });
         var battle = world.BeginBattle(); battle[3].SetEnemy(new(20) { Hp = 40, MaxHp = 100 });

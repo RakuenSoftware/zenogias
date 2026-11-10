@@ -68,8 +68,11 @@ class BattleEnemyTests(unittest.TestCase):
             self.assertEqual(chosen['when'],{'all':[dict(path=actor+['filled'],value=True),dict(path=actor+['hidden'],value=False),{'not':dict(path=actor+['status7c'],op='mask',value=0xc002)},dict(path=actor+['hp'],op='lte',value_path=lowest)]})
             self.assertEqual(chosen['effects'],[dict(op='copy',path=lowest,value_path=actor+['hp']),dict(op='set',path=output,value=1<<slot)])
             self.assertEqual(chosen['to'],skipped['to']);self.assertNotIn('when',skipped)
-        # The protected-slot filter (+84 bit 20) is not readable by decisions.
-        with self.assertRaisesRegex(ValueError,'protected'):self.compile('47 01 00 00 fd ff ff ff')
+        # b==0 adds 8007a628's protected-slot filter (+84 bit 20) before the HP order.
+        filtered=self.compile('47 01 00 00 fd ff ff ff')
+        for slot in range(3):
+            actor=['battle_slots',str(slot)];when=filtered['nodes'][f'pc.0000.context.0.lowest.{slot}']['transitions'][0]['when']['all']
+            self.assertEqual(when[3:],[{'not':dict(path=actor+['status84'],op='mask',value=0x20)},dict(path=actor+['hp'],op='lte',value_path=lowest)])
         with self.assertRaises(ValueError):self.compile('47 08 01 00 fd ff ff ff')
 
     def test_word_property_selects_hp_or_status_only(self):
@@ -86,10 +89,76 @@ class BattleEnemyTests(unittest.TestCase):
         for selector in (0,3,23):
             with self.subTest(selector=selector),self.assertRaisesRegex(ValueError,'word-property'):self.compile(f'2c 03 {selector:02x} 01 fd ff ff ff')
 
-    def test_story_opcodes_needing_unbound_runtime_state_stay_rejected(self):
-        # 74 readiness reset, 4f party row count, 69 damage packet, 28/29/2b
-        # stat writes and 63 formation removal have no decision binding.
-        for opcode in (0x74,0x4f,0x69,0x28,0x29,0x2b,0x63):
+    def effects(self,flow):
+        return [effect for _,edge in self.edges(flow) for effect in edge.get('effects',[])]
+
+    def test_readiness_reload_names_one_native_command_and_reads_no_operand(self):
+        # 74 (8007e934 -> 80078508).
+        for operands in ('00 00 00','01 08 b1'):
+            flow=self.compile(f'74 {operands} fd ff ff ff')
+            self.assertEqual([effect for effect in self.effects(flow) if effect.get('command')!='xenogears.ai.begin'],[dict(op='combat',path=['battle_ai'],command='xenogears.ai.reload_readiness',arguments={})])
+
+    def test_row_counts_name_party_and_enemy_twins(self):
+        # 4f (8007cea4) is the party loop of 50 (8007cfb8).
+        for opcode,command in ((0x4f,'xenogears.ai.count_party_row'),(0x50,'xenogears.ai.count_row')):
+            flow=self.compile(f'{opcode:02x} 05 02 09 fd ff ff ff')
+            self.assertIn(dict(op='combat',path=['battle_ai','enemies','3'],command=command,arguments=dict(slot=3,byte=5,word=2)),self.effects(flow))
+            for operands in ('10 00 00','00 08 00'):
+                with self.assertRaises(ValueError):self.compile(f'{opcode:02x} {operands} fd ff ff ff')
+
+    def test_miss_reaction_rewrites_the_acting_enemys_damage_packet(self):
+        # 69 (8007e674).
+        flow=self.compile('69 07 08 09 fd ff ff ff');actor=['battle_slots','3']
+        self.assertEqual([effect for effect in self.effects(flow) if effect['op']=='set'],[dict(op='set',path=actor+['damage_amount'],value=0),dict(op='set',path=actor+['damage_type'],value=4)])
+
+    def test_own_byte_and_word_properties(self):
+        # 28 (8007b3b0, table 8006fb7c) and 29 (8007b3e4, table 8006fbdc).
+        actor=['battle_slots','3']
+        flow=self.compile('28 06 0a 77 28 09 2e 00 29 00 90 01 29 01 5e 01 29 03 ff ff fd ff ff ff')
+        self.assertEqual([(effect['path'],effect['value']) for effect in self.effects(flow) if effect['op']=='set'],
+            [(actor+['agility'],10),(actor+['ether'],0x2e),(actor+['max_hp'],400),(actor+['hp'],350),(actor+['status7e'],0xffff)])
+        for selector in (0,1,5,7,8,10,23,24):
+            with self.subTest(byte=selector),self.assertRaisesRegex(ValueError,'byte-property'):self.compile(f'28 {selector:02x} 01 00 fd ff ff ff')
+        for selector in (2,4,12,23,24):
+            with self.subTest(word=selector),self.assertRaisesRegex(ValueError,'word-property'):self.compile(f'29 {selector:02x} 01 00 fd ff ff ff')
+
+    def test_target_byte_property_requires_a_proven_self_mask(self):
+        # 2b (8007b4b8): a party target takes a different retail path.
+        actor=['battle_slots','3'];value=['battle_ai','enemies','3','bytes','1']
+        proven=('80 00 00 00 64 00 00 00 2b 01 09 00 fd ff ff ff',
+                '80 00 00 00 64 00 00 00 3e 01 ff 00 81 01 00 00 01 00 0e 00 fd ff ff ff 80 00 00 00 2b 01 09 00 fd ff ff ff',
+                '80 00 00 00 64 02 00 00 82 01 01 00 40 01 00 00 80 00 00 00 2b 01 06 02 fd ff ff ff')
+        for index,code in enumerate(proven):
+            with self.subTest(code=code):
+                self.assertIn(dict(op='copy',path=actor+['ether' if index<2 else 'agility'],value_path=value),self.effects(self.compile(code)))
+        unproven=('2b 01 09 00 fd ff ff ff',                                                  # no definition
+                  '64 00 00 00 2b 01 09 00 fd ff ff ff',                                      # entry without an always-true group
+                  '81 00 00 00 64 00 00 00 80 00 00 00 2b 01 09 00 fd ff ff ff',              # conditional definition
+                  '80 00 00 00 64 00 00 00 40 00 00 00 2b 01 09 00 fd ff ff ff',              # replaced by a party target
+                  '80 00 00 00 64 00 00 00 81 00 00 00 47 00 01 00 80 00 00 00 2b 01 09 00 fd ff ff ff',
+                  '80 00 00 00 64 01 00 00 2b 01 09 00 fd ff ff ff',                          # another word
+                  '80 00 00 00 64 00 00 00 f0 00 00 00 2b 01 09 00 fd ff ff ff')              # unknown command between
+        for code in unproven:
+            source=bytes.fromhex(code)
+            with self.subTest(code=code):
+                self.assertFalse(BattleEnemyCompiler(source,0,len(source),3).holds_self_mask(len(source)-8,0))
+                if code is not unproven[-1]:
+                    with self.assertRaisesRegex(ValueError,'self mask'):self.compile(code)
+        for code in proven:
+            source=bytes.fromhex(code);self.assertTrue(BattleEnemyCompiler(source,0,len(source),3).holds_self_mask(len(source)-8,source[-5]))
+        with self.assertRaisesRegex(ValueError,'byte-property'):self.compile('80 00 00 00 64 00 00 00 2b 01 05 00 fd ff ff ff')
+        with self.assertRaises(ValueError):self.compile('80 00 00 00 64 00 00 00 2b 10 09 00 fd ff ff ff')
+
+    def test_placement_byte_and_reserve_condition(self):
+        # 63 (8007e154) stores any byte; 9b (8007ef44) reads only bit 0x80.
+        for value in (0,1,0x80,0xff):
+            flow=self.compile(f'63 {value:02x} 07 08 fd ff ff ff')
+            self.assertIn(dict(op='combat',path=['battle_ai','enemies','3'],command='xenogears.ai.set_hidden',arguments=dict(slot=3,value=value)),self.effects(flow))
+        flow=self.compile('9b 00 00 00 01 00 0e 00 fd ff ff ff 80 00 00 00 01 00 0e 00 fd ff ff ff')
+        self.assertEqual(flow['nodes']['pc.0000.context.0']['transitions'][0]['when'],dict(path=['battle_slots','3','reserve'],value=True))
+
+    def test_unconverted_opcodes_stay_rejected(self):
+        for opcode in (0x02,0x2a,0x42,0x6b,0x73,0x75):
             with self.subTest(opcode=opcode),self.assertRaisesRegex(ValueError,f'opcode {opcode:02x}'):self.compile(f'{opcode:02x} 01 01 00 fd ff ff ff')
 
     def test_bad_operands_and_incomplete_clauses_are_rejected(self):

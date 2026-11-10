@@ -1403,6 +1403,14 @@ class BattleRulesCompiler:
             return dict(operation='gear_repair',power=attack[0x11])
         if attack[0x16]==4 and attack[0x1a] in (0,6) and attack[0x18] in (0,1) and (attack[0x1a]==6 or attack[0x11]>0):
             return dict(operation='resource_damage',power=attack[0x11],stat_selector=attack[0x1a],accuracy=attack[0x1c],accuracy_mode=attack[0x18])
+        if attack[0x16]==5 and not flags:
+            # Retail 80095bac (result table 800c348c + 5*4): one rand()%100 draw;
+            # accuracy +1c below the roll publishes miss type 6 for the target.
+            # Otherwise the bits of +1d clear the target entity's own words:
+            # 80 keeps only +7c's c000 bits, 40 zeroes +80 and clears bit 20 of
+            # the command word +7a, 20 zeroes +84, 10 zeroes +88, 08 zeroes +8c.
+            # No other record byte is read and bits 07 select nothing.
+            return dict(operation='status_clear',accuracy=attack[0x1c],mask=attack[0x1d])
         raise ValueError(f'Unconverted attack result kind {attack[0x16]}.')
 
     @staticmethod

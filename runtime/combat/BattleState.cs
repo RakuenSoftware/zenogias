@@ -14,7 +14,14 @@ public sealed class BattleParticipant
     public int Slot => _slot;
     public CharacterState Character => _character ?? throw new InvalidOperationException("An empty encounter slot has no character.");
     public bool Filled => _character != null;
-    public bool Hidden,SourceMirror;
+    /// <summary>Retail placement byte 800c3eb7 + slot*0x1c. Any non-zero value removes the participant from
+    /// targeting (8007a628, 8007a744), survivor counts (8007d610), the living-side mask (800725cc, 80072714) and
+    /// drawing (800a93f8). Only bit 0x80 marks the reserve body that enemy command 56 (8007d3d0) may reveal and
+    /// condition 9B (8007ef60) reports; enemy command 63 stores other values.</summary>
+    public byte HiddenState;
+    public bool Hidden { get=>HiddenState!=0; set=>HiddenState=value?(byte)0x80:(byte)0; }
+    public bool Reserve=>(HiddenState&0x80)!=0;
+    public bool SourceMirror;
     public bool Mounted => Filled && Character.Mounted;
     public long Hp => Mounted ? Character.Gear.Hp : Character.Hp;
     public long MaxHp => Mounted ? Character.Gear.MaxHp : Character.MaxHp;
@@ -184,7 +191,7 @@ public sealed class BattleState
     }
 }
 
-public enum CombatOperation : byte { Physical, Healing, ResourceDamage, Drain, Status, PostAttack, ApplyDamage, StatusDuration, ExpireStatus, TickReadiness, SelectReady, ReloadReadiness, InitializeReadiness, BeginDecision, AppendAction, ChooseTarget, ChooseHiddenEnemy, ChooseMatchingLoadout, SelectPartyRow, CountRow, NavigateTarget, PrioritizeTargets, BeginSequence, AdvanceSequence, FinishSequence, CalculatePlan, AdvanceTurn, AwardResults, PublishNotices, CommitRewardGold, RollDrops, DeliverResults, FinalizeResults, ApplyLevels, ApplyApLevels, ApplyUnlocks, AttemptEscape, ItemEffect, ConsumeItem, SelectAbilityTargets, BuildItemInventory, ItemTransaction, Recovery, GearRepair, GearStatus, GearFuel }
+public enum CombatOperation : byte { Physical, Healing, ResourceDamage, Drain, Status, PostAttack, ApplyDamage, StatusDuration, ExpireStatus, TickReadiness, SelectReady, ReloadReadiness, InitializeReadiness, BeginDecision, AppendAction, ChooseTarget, ChooseHiddenEnemy, ChooseMatchingLoadout, SelectPartyRow, CountRow, NavigateTarget, PrioritizeTargets, BeginSequence, AdvanceSequence, FinishSequence, CalculatePlan, AdvanceTurn, AwardResults, PublishNotices, CommitRewardGold, RollDrops, DeliverResults, FinalizeResults, ApplyLevels, ApplyApLevels, ApplyUnlocks, AttemptEscape, ItemEffect, ConsumeItem, SelectAbilityTargets, BuildItemInventory, ItemTransaction, Recovery, GearRepair, GearStatus, GearFuel, ReloadAllReadiness, SetHidden, ClearStatus }
 
 /// <summary>Concrete, load-bound request parameters; participant references never contain stat copies.</summary>
 public readonly record struct CombatCommand(

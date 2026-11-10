@@ -102,3 +102,11 @@ class BattleRulesTests(unittest.TestCase):
             record[0x16]=kind
             with self.subTest(kind=kind),self.assertRaisesRegex(ValueError,'ether result kind'):BattleRulesCompiler.attack_record(bytes(record))
 
+    def test_status_clearing_result_keeps_only_its_accuracy_and_mask(self):
+        # Kind 5 (80095bac) reads +1c and +1d; the record of battles 152:13/15 is 64 c0.
+        record=bytearray(40);record[0x16]=5;record[0x1c]=0x64;record[0x1d]=0xc0;record[0x20]=0x12
+        self.assertEqual(BattleRulesCompiler.attack_record(bytes(record)),dict(operation='status_clear',accuracy=100,mask=0xc0))
+        for flags in (1,0x800,0x4000):
+            flagged=bytearray(record);flagged[10:12]=flags.to_bytes(2,'little')
+            with self.subTest(flags=flags),self.assertRaisesRegex(ValueError,'result kind 5'):BattleRulesCompiler.attack_record(bytes(flagged))
+
