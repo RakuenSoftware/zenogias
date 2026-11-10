@@ -292,6 +292,13 @@ class FieldAssetImporter:
                     (destination / filename).write_bytes(image.read_bytes())
                     assets[key] = dict(file=filename, sha256=hashlib.sha256(image.read_bytes()).hexdigest())
                     document['textures'][image.stem] = key
+                # Live-composed VRAM words and texture movie frames (export_vram).
+                for blob in sorted(folder.glob('*.gz')):
+                    key = f'data/field.{field}.{blob.stem}'
+                    filename = f'field-{field}-{blob.name}'
+                    (destination / filename).write_bytes(blob.read_bytes())
+                    assets[key] = dict(file=filename, sha256=hashlib.sha256(blob.read_bytes()).hexdigest())
+                    document.setdefault('data', {})[blob.stem] = key
                 filename = f'field-{field}.json'
                 data = (json.dumps(document, separators=(',', ':')) + '\n').encode()
                 (destination / filename).write_bytes(data)
@@ -534,6 +541,134 @@ class FieldAssetImporter:
             return columns,rows
         u,v,width,height=tuple(map(int,region)) if region else (0,0,256,256)
         return page(u,v,width,height)
+
+    @staticmethod
+    def uploads(operation):
+        """True for a fe 77 TIM upload, False for an e1 MoveImage copy."""
+        return isinstance(operation,bytes) and operation[:3]==bytes((0xfe,0x77,1))
+
+    @staticmethod
+    def copy_rectangle(operation):
+        return tuple(struct.unpack_from('<6H',operation,1)) if isinstance(operation,bytes) else tuple(operation)
+
+    @staticmethod
+    def movies(program):
+        return [command['args'] for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='textures.movie']
+
+    def texel_sources(self, texture):
+        """VRAM word column, row and texel-within-word of every pixel of an installed texture (-1 outside its regions)."""
+        _,status,clut,*region=texture.split('-');status=int(status,16)
+        packing={0:4,1:2,2:1}[(status>>7)&3];columns,rows=self.texel_words(texture)
+        def sub(u,v,width,height):return np.broadcast_to(np.arange(u,u+width,dtype=np.int32)[None,:]%packing,(height,width))
+        if region and region[0]=='atlas':
+            width,height,regions=self.texture_layouts[texture];subs=np.full((height,width),-1,dtype=np.int32)
+            for u,v,w,h,x,y in regions:
+                padded=np.pad(sub(u,v,w,h),8,mode='edge');bottom,right=min(height,y+h+16),min(width,x+w+16)
+                subs[y:bottom,x:right]=padded[:bottom-y,:right-x]
+            return columns,rows,subs
+        u,v,width,height=tuple(map(int,region)) if region else (0,0,256,256)
+        return columns,rows,sub(u,v,width,height)
+
+    def picture_footprint(self, texture):
+        """Pixel words and palette words (column, row arrays) an installed texture reads."""
+        _,status,clut,*_=texture.split('-');status=int(status,16);clut=int(clut,16)
+        columns,rows=self.texel_words(texture);inside=columns>=0
+        depth=(status>>7)&3
+        palette=None if depth==2 else ((clut&63)*16,clut>>6,16 if depth==0 else 256)
+        return columns[inside],rows[inside],palette
+
+    def reads(self, texture, rectangles):
+        """Whether an installed texture reads a pixel or palette word of any of the rectangles."""
+        columns,rows,palette=self.picture_footprint(texture)
+        if not len(columns):return False
+        read=np.zeros((512,1024),dtype=bool);read[rows,columns]=True
+        if palette is not None:read[palette[1],palette[0]:palette[0]+palette[2]]=True
+        return any(read[y:y+height,x:x+width].any() for x,y,width,height in rectangles)
+
+    @staticmethod
+    def compose_picture(words, source, depth, palette):
+        """Decode a live-composed picture from VRAM words and its texel map as the runtime does (RGBA8 array)."""
+        words=np.asarray(words,dtype=np.uint16).reshape(-1);inside=source>=0;texels=np.where(inside,source,0)
+        word=words[texels>>2].astype(np.int64)
+        if depth==2:colour=word
+        else:
+            bits=4 if depth==0 else 8
+            colour=words[palette[1]*1024+palette[0]+((word>>((texels&3)*bits))&((1<<bits)-1))].astype(np.int64)
+        colour=np.where(inside,colour,0);pixels=np.zeros(source.shape+(4,),dtype=np.uint8)
+        for channel,shift in enumerate((0,5,10)):pixels[...,channel]=((colour>>shift)&31)*255//31
+        pixels[...,3]=np.where(colour==0,0,255);return pixels
+
+    def old_frame_pictures(self):
+        """Pictures that read the mode-5 field change rectangle and no installed word at all.
+
+        800a62a4 moves the old frame to (320,255) after the new field has been
+        loaded (fields 131-154 change into 155 so). A picture with installed
+        words would show them overwritten only after a change into this field
+        in that mode, which the installed field cannot know; a picture whose
+        every word is unwritten exists only for such a copy, so it is composed.
+        """
+        x,y,width,height=self.OLD_FRAME;found=[]
+        for texture in self.textures:
+            if not texture.startswith('texture-'):continue
+            columns,rows,palette=self.picture_footprint(texture)
+            inside=(columns>=x)&(columns<x+width)&(rows>=y)&(rows<y+height)
+            if inside.any() and not self.texture_words[rows,columns].any():found.append(texture)
+        return found
+
+    def vram_active(self, program, operations):
+        """Whether this field composes pictures from VRAM words at run time."""
+        if getattr(self,'_vram_active',None) is None:
+            frame_copies=any(not self.uploads(operation) and any(self.overlaps(self.copy_rectangle(operation)[:4],buffer) for buffer in self.DRAW_BUFFERS) for operation in operations.values())
+            # fe cb / fe cc read the movie state the composer owns, with or without a movie of this field.
+            controls=any(command['type'] in ('textures.movie','textures.movie_stop','textures.movie_wait') for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]))
+            self._vram_active=bool(getattr(self,'compose_copies',False) or frame_copies or controls or self.old_frame_pictures())
+        return self._vram_active
+
+    @staticmethod
+    def overlaps(a, b):
+        return a[0]<b[0]+b[2] and b[0]<a[0]+a[2] and a[1]<b[1]+b[3] and b[1]<a[1]+a[3]
+
+    def export_vram(self, destination, document, program, operations, atlas_key):
+        """Install the VRAM words, the copies and the per-texel word map of every live-composed picture.
+
+        The runtime applies each e1 copy (80091bbc -> MoveImage 80091adc) to its
+        words in execution order, writes the frames a texture movie (fe 67)
+        decodes and the old frame of a mode-5 field change, and decodes every
+        picture that reads a written word or palette entry again, as the GPU
+        samples the page: 4/8-bit texels through their palette row (a zero colour
+        is transparent), 16-bit texels directly (a zero word is transparent).
+        """
+        import gzip
+        copies={patch:self.copy_rectangle(operation) for patch,operation in operations.items() if not self.uploads(operation)}
+        for sx,sy,width,height,dx,dy in copies.values():
+            if sx+width>1024 or dx+width>1024 or sy+height>512 or dy+height>512:raise ValueError('Texture animation exceeds its atlas.')
+        captures=sorted(patch for patch,(sx,sy,width,height,_,_) in copies.items() if any(self.overlaps((sx,sy,width,height),buffer) for buffer in self.DRAW_BUFFERS))
+        movies={}
+        for movie in self.movies(program):
+            if movie['movie'] in movies:continue
+            words,ends=self.disc.movie_frames(movie['file_number'],first_frame=movie['first_frame'],final_frame=movie['frames'],sector_offset=movie['sector_offset'])
+            name='vram-movie-'+movie['movie'].replace('.','-');(destination/(name+'.gz')).write_bytes(gzip.compress(words.astype('<u2').tobytes(),6,mtime=0))
+            # CdlModeSpeed (801d4298): 150 sectors a second, five a field frame.
+            movies[movie['movie']]=dict(data=name,rectangle=movie['rectangle'],frames=len(ends),ticks=[(end+4)//5 for end in ends])
+        rectangles=[(dx,dy,width,height) for _,_,width,height,dx,dy in copies.values()]+[tuple(movie['rectangle']) for movie in movies.values()]
+        old_frame=self.old_frame_pictures()
+        pictures=sorted(set(old_frame)|{texture for texture in self.textures if texture.startswith('texture-') and self.reads(texture,rectangles)})
+        if atlas_key in pictures:raise ValueError('A live-composed texture write reaches the shared particle page.')
+        for texture in pictures:
+            if any(texture in replacements for replacements in document['texture_patches'].values()):raise ValueError('A texture upload changes a live-composed picture.')
+            if any(region['texture']==texture for regions in document.get('texture_regions',{}).values() for region in regions):raise ValueError('A texture region changes a live-composed picture.')
+            if any(texture in names for names in document.get('palette_rows',{}).values()):raise ValueError('A palette fade reaches a live-composed picture.')
+        if document.get('texture_strip_sources') or any(drawing['texture'] in pictures for strip in document.get('texture_strips',{}).values() for drawing in strip['drawings']):raise ValueError('Texture strips and live-composed pictures need one composed drawing.')
+        blobs=[self.texture_words.astype('<u2').tobytes()];entries=[]
+        for texture in pictures:
+            _,status,clut,*_=texture.split('-');status=int(status,16);clut=int(clut,16)
+            columns,rows,subs=self.texel_sources(texture);inside=columns>=0
+            source=np.where(inside,((rows*1024+columns)<<2)|np.maximum(subs,0),-1).astype('<i4')
+            blobs.append(source.tobytes())
+            entries.append(dict(texture=texture,size=[int(source.shape[1]),int(source.shape[0])],depth=(status>>7)&3,palette=[(clut&63)*16,clut>>6]))
+        (destination/'vram.gz').write_bytes(gzip.compress(b''.join(blobs),6,mtime=0))
+        document['vram']=dict(data='vram',pictures=entries,copies={patch:list(rectangle) for patch,rectangle in sorted(copies.items())},captures=captures,
+                              old_frame=bool(old_frame),movies=movies)
 
     def texture(self, status, clut, rect=None, *, layout=None):
         if layout is not None:
@@ -912,7 +1047,30 @@ class FieldAssetImporter:
                     pointer_half_width=256,pointer_length=768,shadow_radius=1536,turn_step=0x40/4096,startup_ticks=4,
                     dial='compass-dial',letters='compass-letters',pointer='compass-pointer',shadow='compass-shadow')
 
+    # Retail state that the field's own scripts or a field change write while it
+    # runs, and that installed pictures cannot hold once copies depend on each
+    # other: such pictures are composed from VRAM words at run time.
+    COMPOSED_COPY_ERRORS = frozenset(('A texture copy reads a rectangle another copy writes.','Interacting texture animation regions need combined conversion.'))
+    # The draw buffers (800a8124..8148 clear (0, parity<<8, 320+, 224)).
+    DRAW_BUFFERS = ((0,0,320,224),(0,256,320,224))
+    # Field change mode 5 (800a62a4 -> 8004495c) moves (704,256,320,255) to here.
+    OLD_FRAME = (320,255,320,255)
+
     def export(self, destination):
+        destination = Path(destination)
+        destination.mkdir(parents=True, exist_ok=True)
+        existing = set(destination.iterdir())
+        try:
+            return self._export(destination)
+        except ValueError as error:
+            if str(error) not in self.COMPOSED_COPY_ERRORS or getattr(self,'compose_copies',False):raise
+        # Copies that read each other's rectangles: every e1 copy then runs on
+        # the VRAM composer and the pictures it changes are composed live.
+        for path in set(destination.iterdir())-existing:path.unlink()
+        self.__init__(self.disc,self.field);self.compose_copies=True;self._vram_active=None
+        return self._export(destination)
+
+    def _export(self, destination):
         destination = Path(destination)
         destination.mkdir(parents=True, exist_ok=True)
         self.load_textures()
@@ -1083,6 +1241,9 @@ class FieldAssetImporter:
             decoded = {}
             for patch,operation in operations.items():
                 target=write(patch)
+                if getattr(self,'compose_copies',False) and not self.uploads(operation):
+                    # Copies run on the live VRAM words (export_vram): nothing to decode here.
+                    decoded[patch]={};targets[patch]=target;document['texture_patches'][patch]={};continue
                 if isinstance(target[0],tuple):palette_uploads[patch]=[row for x,y,width,height in target[1:] for row in range(y,y+height)]
                 self.textures = {}
                 changed = {}
@@ -1108,7 +1269,11 @@ class FieldAssetImporter:
             writers = {}
             for patch,changed in decoded.items():
                 for texture in changed:writers.setdefault(texture,{}).setdefault(targets[patch],[]).append(patch)
+            composed_live = self.vram_active(program,operations)
             for texture,groups in writers.items():
+                if composed_live and any(not self.uploads(operations[patch]) for patches in groups.values() for patch in patches):
+                    if any(self.uploads(operations[patch]) for patches in groups.values() for patch in patches):raise ValueError('A texture upload changes a live-composed picture.')
+                    continue
                 if len(groups)==1:
                     # One written rectangle: each patch is the whole picture.
                     for patch in next(iter(groups.values())):
@@ -1244,5 +1409,6 @@ class FieldAssetImporter:
                     self.textures[replaced].save(destination/(replaced+'.png'))
                     document.setdefault('texture_strip_sources',{}).setdefault(patch,[]).append(dict(animation=str(number),texture=texture,source=replaced))
             document['texture_strips'][str(number)]=dict(width_words=width,strips=count,shift=4,velocity=(velocity+128)%256-128,drawings=drawings)
+        if self.vram_active(program,operations):self.export_vram(destination,document,program,operations,atlas_key)
         (destination / 'field.json').write_text(json.dumps(document, separators=(',', ':')) + '\n')
         return document

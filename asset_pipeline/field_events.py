@@ -786,28 +786,53 @@ class FieldEventCompiler:
                 else:raise ValueError(f'Field{self.field} {pc:#x}: unknown texture upload phase')
                 command('wait',dict(ticks=1),True)
             elif op == 0xfe and ex == 0x67:
-                # 8008ee14 (20 bytes, nine 800acdec operands): movie file@2,
-                # sector offset@4, first frame@6, last frame@8, mode@10 (low
-                # nibble kept, bit 0x40 to 800adb80, 0xfe sets 800c3a3a),
-                # VRAM x@12, y@14, width@16, height@18. It sets movie state
-                # 800adb74 to 2 and the request 800adb70 without ending the
-                # frame: the stream is decoded into that VRAM rectangle while
-                # the field runs (fields 243 and 665 use (320,256) and (320,0),
-                # 320x224), fe cc (800a0e54) waits for state 0 and fe cb
-                # (800a0eb0) counts in 800adb84. The decoder (801d3538 /
-                # 801d37cc) lies outside the field overlay; its frame pacing
-                # and a movie texture target are not converted.
-                raise ValueError(f'Field{self.field} {pc:#x}: a movie decoded into field textures is not converted')
+                # 8008ee14 (20 bytes, nine 800acdec operands): movie file@2
+                # (800c3a20; 800a72f0 passes file+2 to the decoder 801d37cc),
+                # sector offset@4 (3a2a), first frame@6 (3a2c), last frame@8
+                # (3a2e), mode@10 (3a30: 0xfe sets the loop flag 800c3a3a,
+                # bit 0x40 goes to 800adb80, the low nibble is kept), VRAM
+                # x@12 / y@14 (3a22/3a26, 3a24/3a28: both decode buffers),
+                # width@16, height@18. It sets movie state 800adb74 to 2 and the
+                # request 800adb70, and does not end the frame. The movie loop
+                # 800a7c58 then keeps running the field (800a7f5c: 80077dac,
+                # 8007554c) while the decoder (801d3538 with 800c3a36=0: 16-bit
+                # MDEC output, DecDCTin mode 0 at 801d46a0, no STP bit) writes
+                # each frame into the rectangle; the sector filter 801d6040
+                # drops sectors until the first frame. 800a8060..800a80ac leave
+                # on the stop request 800adb84 (fe cb), on the last frame (unless
+                # looping) and, in state 2, on a pad press of bit 0x80
+                # (800a7fa0); state 2 does not restore VRAM (800a8198), so the
+                # last frame stays in the texture pages.
+                length = 20
+                words = [self.word(pc + offset) for offset in range(2, 20, 2)]
+                if any(not value & 0x8000 for value in words):
+                    # Field 665 reads the sector offset from var 0x400 (11100 /
+                    # 12600, set just before by opcode 35): those sectors of
+                    # disc 1 file 8 hold frames 808 and 958, while disc 2's
+                    # file 8 holds frames 1111 and 1261 there. Its stream is
+                    # disc 2's.
+                    raise ValueError(f'Field{self.field} {pc:#x}: a texture movie operand read from a variable (disc 2 stream)')
+                resource, offset, first, final, mode, x, y, width, height = [value & 0x7fff for value in words]
+                if mode & 0x40:
+                    # 800a7218 passes 3 (realtime XA audio, CdlSetfilter at
+                    # 801d3928) instead of 1 when 800adb80 is set; the loop
+                    # mode 0xfe carries that bit as well.
+                    raise ValueError(f'Field{self.field} {pc:#x}: a texture movie with its XA audio track is not converted')
+                if first < 1 or final < first or (width, height) != (320, 224) or x % 64 or y % 256 or x + width > 1024 or y + height > 512:
+                    raise ValueError(f'Field{self.field} {pc:#x}: unsupported texture movie parameters')
+                command('textures.movie', dict(movie=f'{resource+2}.{offset}.{first}-{final}', file_number=resource + 2, sector_offset=offset, first_frame=first, frames=final, rectangle=[x, y, width, height]))
             elif op == 0xfe and ex in (0xcb,0xcc):
-                # Both belong to fe 67's texture movie (2 bytes each). fe cb
-                # (800a0eb0) adds 1 to 800adb84 and yields; the movie loop
-                # 800a7c58 clears it on entry and, in movie state 2, leaves
-                # when it is nonzero (800a7fb8, 800a8074): a stop request.
-                # fe cc (800a0e54) repeats (pc-1) while movie state 800adb74
-                # is nonzero and yields, then continues at pc+2: a wait for
-                # that movie's end. Disc 1 compiles them only in field 665,
-                # in the slots that drive its fe 67, which is not converted.
-                raise ValueError(f'Field{self.field} {pc:#x}: fe {ex:02x} stops or awaits a movie decoded into field textures (fe 67), which is not converted')
+                length = 2
+                if ex == 0xcb:
+                    # 800a0eb0 adds 1 to the stop request 800adb84 and yields;
+                    # the movie loop clears it on entry (800a7c70) and, in
+                    # movie state 2, leaves when it is set (800a8074).
+                    command('textures.movie_stop', {})
+                    command('wait', dict(ticks=1), True)
+                else:
+                    # 800a0e54 repeats (pc-1, yield) while the movie state
+                    # 800adb74 is nonzero, then continues and yields.
+                    command('textures.movie_wait', dict(until='stopped'), True)
             elif op == 0xfe and ex == 0xe1:
                 # 80087580: operands@2 (source) and @4 (destination) through
                 # 800acdec; copies the 0xa4-byte Gear record at
@@ -3112,7 +3137,14 @@ class FieldEventCompiler:
                 command('menu.open', dict(timeout_ticks=601, timeout_facts=dict(menu_result=1)), True)
             elif op == 0xfe and ex in (0x61, 0x87):
                 length = 2
-                # The preceding movie/menu command owns its completion barrier.
+                if ex == 0x61 and pc >= 20 and self.code[pc-20:pc-18] == b'\xfe\x67':
+                    # 8008e9f8 yields (pc-1) until 800adb7c is set, which the
+                    # movie loop does once the stream runs (800a7e54), then
+                    # clears it and yields once more. After fe 60 the awaited
+                    # movie has ended with the flag set; after fe 67 the
+                    # field runs on, so this waits for the texture movie.
+                    command('textures.movie_wait', dict(until='started'), True)
+                # Otherwise the preceding movie/menu command owns its completion barrier.
             elif op == 0xfe and ex == 0xa0:
                 length=13;flags=self.code[pc+12]
                 if flags&0xf8!=0xf8:raise ValueError(f'Dynamic movie parameters at {pc:#x}')

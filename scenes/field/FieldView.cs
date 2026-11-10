@@ -28,6 +28,8 @@ public partial class FieldView : Node3D, IScenePresentation
     public XenoPaletteFades? PaletteFades { get; private set; }
     public XenoScreenPicture? ScreenPicture { get; private set; }
     public XenoTextureRegions? TextureRegions { get; private set; }
+    /// <summary>Pictures composed from VRAM words at run time (texture copies that read each other, texture movies, mode-5 field change).</summary>
+    public XenoVramPictures? Vram { get; private set; }
     public override void _Notification(int what)
     {
         if (what != NotificationPredelete) return;
@@ -46,6 +48,7 @@ public partial class FieldView : Node3D, IScenePresentation
         PaletteFades = XenoPaletteFades.Load(Field, Document, Textures);
         ScreenPicture = XenoScreenPicture.Load(Field, Document, Textures);
         TextureRegions = XenoTextureRegions.Load(Field, Document, Textures);
+        Vram = XenoVramPictures.Load(Field, Document, Textures, _assets.FieldData(Document));
         if (!battle && (_loop.FieldId == 1 || _loop.FieldId is >= 5 and <= 14) && SetRoundedArchitecture(true) != Error.Ok) { _loop.FieldFailed("Cannot prepare rounded Lahan architecture."); return; }
         var lighting = Document.GetValueOrDefault("lighting", new GDictionary()).AsGodotDictionary();
         bool linearLighting = lighting.GetValueOrDefault("color_space", "").AsString() == "linear";

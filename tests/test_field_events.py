@@ -1835,9 +1835,15 @@ class FieldEventsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'outside the menu text'):save_prompt_text(text,1)
         with self.assertRaisesRegex(ValueError,'two answers'):save_prompt_text(block(['Save?',' ','Yes']),0)
 
-    def test_texture_movie_controls_and_gear_record_copies_stay_rejected_with_their_owner(self):
-        for code in ('fecb 00','fecc 00'):
-            with self.assertRaisesRegex(ValueError,'movie decoded into field textures'):FieldEventCompiler(bundle(bytes.fromhex(code)),field=71).compile()
+    def test_texture_movie_stop_and_wait(self):
+        # fe cb (800a0eb0) raises the stop request 800adb84 and yields; fe cc
+        # (800a0e54) yields while movie state 800adb74 is nonzero.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('fecb fecc 00')),field=71).compile()['flow']
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'],[dict(type='textures.movie_stop',args={},**{'await':False}),dict(type='wait',args=dict(ticks=1),**{'await':True})])
+        waiting=[edge for node in flow['nodes'].values() for edge in node['transitions'] if edge.get('commands') and edge['commands'][0]['type']=='textures.movie_wait']
+        self.assertEqual([edge['commands'] for edge in waiting],[[dict(type='textures.movie_wait',args=dict(until='stopped'),**{'await':True})]])
+
+    def test_gear_record_copies_stay_rejected_with_their_owner(self):
         with self.assertRaisesRegex(ValueError,'Gear record bank'):FieldEventCompiler(bundle(bytes.fromhex('fee1 1080 0b80 00')),field=71).compile()
 
     def test_the_title_program_is_not_a_field_room(self):
@@ -2054,10 +2060,19 @@ class FieldEventsTests(unittest.TestCase):
         for source in ('fe 3e 0400 0008 0008 0008 f0','fe 3d 0400 0008 0008 0008 f0'):
             with self.assertRaisesRegex(ValueError,'Invalid light matrix row'):self.edge(bytes.fromhex(source))
 
-    def test_movie_texture_and_wide_display_stay_rejected_by_name(self):
-        # fe 67 (8008ee14) decodes a movie into VRAM while the field runs;
+    def test_movie_texture_requests_the_stream_and_fe61_waits_for_it(self):
+        # fe 67 (8008ee14), field 243: file 0x0f (decoder file 17), frames 1..0x87,
+        # mode 0, into (320,256,320,224); fe 61 (8008e9f8) then waits for 800adb7c.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('fe 67 0f80 0080 0180 8780 0080 4081 0081 4081 e080 fe61 00')),field=71).compile()['flow']
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'],[dict(type='textures.movie',args=dict(movie='17.0.1-135',file_number=17,sector_offset=0,first_frame=1,frames=135,rectangle=[320,256,320,224]),**{'await':False})])
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['to'],'pc.0014')
+        self.assertEqual(flow['nodes']['pc.0014']['transitions'][0]['commands'],[dict(type='textures.movie_wait',args=dict(until='started'),**{'await':True})])
+        # Field 665's sector offset is var 0x400 (a disc 2 stream); the XA
+        # audio bit 0x40 (loop mode 0xfe carries it) is not converted.
+        with self.assertRaisesRegex(ValueError,'read from a variable'):self.edge(bytes.fromhex('fe 67 0680 0004 5784 df84 fe80 4081 0080 4081 e080'))
+        with self.assertRaisesRegex(ValueError,'XA audio'):self.edge(bytes.fromhex('fe 67 0680 0080 5784 df84 fe80 4081 0080 4081 e080'))
+        with self.assertRaisesRegex(ValueError,'unsupported texture movie'):self.edge(bytes.fromhex('fe 67 0f80 0080 0180 8780 0080 4081 0081 4081 f080'))
         # fe df (80086e1c) switches to the 640-wide picture display.
-        with self.assertRaisesRegex(ValueError,'movie decoded into field textures'):self.edge(bytes.fromhex('fe 67 0f80 0080 0180 8780 0080 4081 0081 4081 e080'))
         with self.assertRaisesRegex(ValueError,'640-wide picture display mode'):self.edge(bytes.fromhex('fe df 0080'))
 
     def test_game_clock_instructions_set_typed_clock_state(self):
