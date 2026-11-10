@@ -9,6 +9,7 @@ import copy
 import math
 import struct
 from .xenogears_disc import XenogearsDisc,unpack
+from .text import messages
 
 
 # Fields whose complete event scripts have been checked on the chronological route.
@@ -53,8 +54,9 @@ class FieldEventCompiler:
             dict(id='field.encounters.check',auto_start=True,repeatable=True,journal_transitions=False,when=dict(path=own+['requested'],op='gt',value_path=own+['completed']),entry='gate',enter=[dict(op='copy',path=own+['running'],value_path=own+['requested'])],on_end=[dict(op='copy',path=own+['completed'],value_path=own+['running'])],nodes=check),
         ],actions={'field.encounter_input':dict(effects=[dict(op='copy',path=own+[name],scope='facts',value_path=[name]) for name in ('buttons','controlled_actor','dialogues')])},world=dict(period=0,count=0,reset_requested=False,countdown=0,timers=[65535]*32,index=0,candidate=0,span=0,found=-1,roll=0,selected=-1,requested=0,running=0,completed=0,buttons=0,controlled_actor='',dialogues={}))
 
-    def __init__(self, script, field=490, actor=0, slot=0, dialogs=None, initial_progress=None, party=None, triggers=None, sprite_bank_count=None, gear_owners=None, player_actor=1, texture_animations=None, static_models=()):
+    def __init__(self, script, field=490, actor=0, slot=0, dialogs=None, initial_progress=None, party=None, triggers=None, sprite_bank_count=None, gear_owners=None, player_actor=1, texture_animations=None, static_models=(), dialog_block=None):
         self.static_models=tuple(static_models)
+        self.dialog_block=dialog_block
         self.source = script
         self.field = field
         if len(script) < 0x84:
@@ -2179,8 +2181,15 @@ class FieldEventCompiler:
                 command('field.change',args,True,bindings or None)
                 terminal = True
             elif op == 0x47:
+                # 80092ea0 -> 80092894 reads the field@2 and the entry@4 through
+                # 800acdec, as 98 (800932d0) reads its own pair.
                 length = 6
-                command('field.exit',dict(actor=str(self.actor),field=immediate(2),entry=immediate(4)),True)
+                args,bindings = dict(actor=str(self.actor)),{}
+                for name,offset in (('field',2),('entry',4)):
+                    operand = self.word(pc+offset)
+                    if operand&0x8000:args[name] = operand&0x7fff
+                    else:bindings[name] = variable(operand)
+                command('field.exit',args,True,bindings or None)
                 terminal = True
             elif op == 0x2d:
                 length = 8
@@ -2314,6 +2323,18 @@ class FieldEventCompiler:
                 identifier=len(self.texture_animations)
                 self.texture_animations.append(dict(actor=self.actor,pc=pc,parameters=list(parameters)))
                 command('textures.strips.start',dict(animation=str(identifier)))
+            elif op==0xfe and ex==0x40 and not self.word(pc+2)&0x8000:
+                # 80092148 reads the bank@2 and the strip@4 through 800acdec and
+                # stores the raw byte@6 only while the strip is below the bank's
+                # count (the 32 halfwords at 800affac); otherwise it writes
+                # nothing. Field 46 walks a variable over the banks, so each
+                # installed bank holding that strip gets its own edge and every
+                # other value passes through.
+                length=8;index=immediate(4);velocity=(self.word(pc+6)+128)%256-128;selector=variable(self.word(pc+2))
+                following=self.node_name(pc+length,stack);source=dict(field=self.field,actor=self.actor,pc=pc,callers=list(stack),bytes=self.code[pc:pc+length].hex())
+                if len(self.texture_animations)>32:raise ValueError('Texture strip banks exceed the original table.')
+                self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=selector,value=bank),effects=[],commands=[dict(type='textures.strips.velocity',args=dict(animation=str(bank),strip=index,velocity=velocity),**{'await':False})],to=following,source=source) for bank,animation in enumerate(self.texture_animations) if index<animation['parameters'][4]]+[dict(automatic=True,effects=[],commands=[],to=following,source=source)])
+                queue.append((pc+length,stack));continue
             elif op==0xfe and ex==0x40:
                 length=8;bank=immediate(2);index=immediate(4);velocity=(self.word(pc+6)+128)%256-128
                 if bank>=len(self.texture_animations) or index>=self.texture_animations[bank]['parameters'][4]:raise ValueError('Unbound texture strip velocity write.')
@@ -2535,8 +2556,15 @@ class FieldEventCompiler:
             elif op in (0xd2, 0xf5, 0xfc,0xd4):
                 length = 5 if op in (0xfc,0xd4) else 4
                 index = self.word(pc + (2 if op in (0xfc,0xd4) else 1))
-                if index >= len(self.dialogs):raise ValueError(f'Missing dialogue {index} at {pc:#x}')
-                args = dict(actor=str(self.actor),message=self.dialogs[index],mode=3 if op==0xf5 else 0,flags=self.code[pc+length-1])
+                if index >= len(self.dialogs):
+                    # 80033728 does not compare the index with the table's count;
+                    # the decoder follows the bytes retail reads while they stay in
+                    # the block (fields 488 and 722 hold such debug leftovers).
+                    if self.dialog_block is None:raise ValueError(f'Missing dialogue {index} at {pc:#x}')
+                    try:message = messages(self.dialog_block,overflow=index)
+                    except ValueError as error:raise ValueError(f'{error} (at {pc:#x})') from None
+                else:message = self.dialogs[index]
+                args = dict(actor=str(self.actor),message=message,mode=3 if op==0xf5 else 0,flags=self.code[pc+length-1])
                 if op in (0xfc,0xd4):
                     anchor = self.code[pc+1]
                     args.update(anchor=str(self.actor if anchor==0xfb else self.player_actor if anchor==0xff else anchor),copy_portrait=op==0xfc)
@@ -2834,8 +2862,15 @@ class FieldEventCompiler:
             elif op == 0xfe and ex == 0xa0:
                 length=13;flags=self.code[pc+12]
                 if flags&0xf8!=0xf8:raise ValueError(f'Dynamic movie parameters at {pc:#x}')
-                resource,offset,first,final,mode=struct.unpack_from('<5h',self.code,pc+2)
-                if resource<0 or offset<0 or first<1 or final<first or mode<0:raise ValueError('Invalid movie frame range.')
+                # 8008ea58 stores five signed immediates (8009cf78.. with byte@12's
+                # 0x80..0x08) at 800c3a20/2a/2c/2e/38. 800a7290 reads the sector
+                # offset 800c3a2a back unsigned (lhu), so field 42's 36000..60000
+                # are ordinary offsets. The fifth value is not fe 60's mode
+                # (800c3a30): 80085788 loads sound file 0x115+n and 80085678 plays
+                # cue list n of the table at 800ae060 against the movie frame.
+                # No runtime consumer reads it yet.
+                resource,offset,first,final,mode=struct.unpack_from('<hH3h',self.code,pc+2)
+                if resource<0 or first<1 or final<first or mode<0:raise ValueError('Invalid movie frame range.')
                 command('movie.play',dict(asset=f'fmv/{resource+2}.{first}-{final}',file_number=resource+2,sector_offset=offset,first_frame=first,frames=final,mode=mode,skippable=False),True)
             elif op == 0xfe and ex == 0x60:
                 length = 10
@@ -3287,7 +3322,8 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     if party is None:party = initial['party']
     bundle = disc.field(field)
     script = unpack(bundle[struct.unpack_from('<I', bundle, 0x144)[0]:])
-    dialogs = messages(unpack(bundle[struct.unpack_from('<I', bundle, 0x14c)[0]:]))
+    dialog_block = unpack(bundle[struct.unpack_from('<I', bundle, 0x14c)[0]:])
+    dialogs = messages(dialog_block)
     if any(token['type']=='item_name' for dialog in dialogs for token in dialog['tokens']):
         from .rig_assets import RigAssetImporter
         system=RigAssetImporter.parts(unpack(disc.file(disc.dirs[1]+5)))
@@ -3346,7 +3382,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                 continue
             requests[f'{actor}.{slot}'] = dict(requested=0,running=0,completed=0,priority=7,order=0)
             try:
-                compiled = FieldEventCompiler(script, field, actor, slot, dialogs, initial_progress, party, triggers,sprite_bank_count,gear_owners=tuple(map(int,initial['assigned_gears'])),player_actor=player_actor,texture_animations=texture_animations,static_models=static_models).compile()
+                compiled = FieldEventCompiler(script, field, actor, slot, dialogs, initial_progress, party, triggers,sprite_bank_count,gear_owners=tuple(map(int,initial['assigned_gears'])),player_actor=player_actor,texture_animations=texture_animations,static_models=static_models,dialog_block=dialog_block).compile()
                 catalog.append(compiled['flow'])
                 variables.update(compiled['variables'])
                 if reachable_only:
