@@ -75,8 +75,10 @@ public sealed partial class XenoSceneBindings
             if (!(property.Name is "field" or "entry" || !approach && property.Name is "mode" or "ticks" || approach && property.Name == "actor")) throw new ArgumentException("Unbound field handoff argument: " + property.Name);
         Func<XenoWorld, long>? target = args.TryGetProperty("field", out var value) ? IntegerLiteral(value) : null,
             entry = args.TryGetProperty("entry", out value) ? IntegerLiteral(value) : null;
-        Func<XenoWorld, long> mode = args.TryGetProperty("mode", out value) ? IntegerLiteral(value) : static _ => 0,
-            ticks = args.TryGetProperty("ticks", out value) ? IntegerLiteral(value) : static _ => 0;
+        // Only opcode 12 writes the transition registers 800b0048 / 800afd14; every other change serves the values the
+        // field program stores on entry and after each change (80070868, 800a63c0): mode 2 over 0x20 frames.
+        Func<XenoWorld, long> mode = args.TryGetProperty("mode", out value) ? IntegerLiteral(value) : static _ => 2,
+            ticks = args.TryGetProperty("ticks", out value) ? IntegerLiteral(value) : static _ => 0x20;
         if (command.TryGetProperty("args_from", out var operands)) foreach (var property in operands.EnumerateObject())
             switch (property.Name)
             {

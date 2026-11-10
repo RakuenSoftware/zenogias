@@ -45,7 +45,7 @@ public partial class ValidateTransport:Node
         var loop=GetNode<TitleLoop>("/root/TitleLoop");loop.SetPhysicsProcess(false);loop.Paused=true;
         try
         {
-            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");string? worldPath=null,capture=null,output=null;Stage stage=Stage.Flyover;bool skipMovies=false,fromShelter=false,repairReturn=false,trace=false,poseCheck=false,sensorRetreat=false,sensorsReturn=false;
+            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");FieldChangeProbe? changeProbe=null;string? worldPath=null,capture=null,output=null;Stage stage=Stage.Flyover;bool skipMovies=false,fromShelter=false,repairReturn=false,trace=false,poseCheck=false,sensorRetreat=false,sensorsReturn=false;
             foreach(string argument in OS.GetCmdlineUserArgs())
             {
                 if(argument=="--dream")stage=Stage.Dream;
@@ -89,6 +89,7 @@ public partial class ValidateTransport:Node
                 else if(argument.StartsWith("--world="))worldPath=argument[8..];
                 else if(argument.StartsWith("--world-out="))output=argument[12..];
                 else if(argument.StartsWith("--capture="))capture=argument[10..];
+                else if(argument.StartsWith("--probe-transitions"))AddChild(changeProbe=new FieldChangeProbe(argument.StartsWith("--probe-transitions=")?argument[20..]:""));
                 else if(argument.StartsWith("--assets="))
                 {
                     string file=argument[9..],folder=System.IO.Path.GetDirectoryName(file)!;using var manifest=JsonDocument.Parse(System.IO.File.ReadAllText(file));
@@ -496,6 +497,12 @@ public partial class ValidateTransport:Node
                 if((tick&7)==0)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
             }
             if(!completed)throw new InvalidOperationException("The original transport scene did not reach its next chronological field.");
+            if(changeProbe!=null)
+            {
+                for(int settle=0;settle<120 && loop.FieldChange!=null;settle++)await ToSignal(GetTree(),SceneTree.SignalName.PhysicsFrame);
+                GD.Print("FIELD_CHANGE_PROBE_SUMMARY "+changeProbe.Summary);
+                if(changeProbe.Failures.Count!=0 || changeProbe.Changes==0)throw new InvalidOperationException("The field change styling differs from the retail loops: "+string.Join("; ",changeProbe.Failures));
+            }
             if(output!=null){using var stream=System.IO.File.Create(output);using var writer=new Utf8JsonWriter(stream);world.WriteSave(writer);}
             GD.Print($"XENO_TRANSPORT_{stage.ToString().ToUpperInvariant()}_PASS original_field={initial} original_next_field={destination} observer_visible={(observer?1:0)} speakers={speakers:x} source_progress={world.Variables.Read(0,false)} canonical_roster=1 battles={victories} escapes={escapes} combat_inputs={combatInputs} commanded_party={commandedParty:x} party_follow={(followed?1:0)} gear_pose={(poseSeen?1:0)} route_maneuvers={maneuvers} route_jumps={jumps} slope_hops={slopeHops}");GetTree().Quit();
         }

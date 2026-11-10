@@ -43,7 +43,7 @@ public partial class TitleLoop : Node
     private SceneManager _scenes = null!;
     public void FieldFailed(string detail)
     {
-        Failure = detail; Paused = true; DropBattleEntry(); if (IsInstanceValid(FieldView)) FieldView!.Field.SetPhysicsProcess(false); GD.PushError(detail);
+        Failure = detail; Paused = true; DropBattleEntry(); DropFieldChange(); if (IsInstanceValid(FieldView)) FieldView!.Field.SetPhysicsProcess(false); GD.PushError(detail);
         if (DisplayServer.GetName() == "headless") return;
         if (FailureDialog == null)
         {
@@ -56,7 +56,7 @@ public partial class TitleLoop : Node
         CloseSaveSlots(); _loadedCheckpoint = null; RetireTitle();
         if (IsInstanceValid(FieldView)) FieldView!.RetireTypedEvents();
         if (_nativeSuspendedField is { } suspended && IsInstanceValid(suspended.View)) suspended.View.RetireTypedEvents();
-        _nativeSuspendedField=null; Campaign=null; NativeBattle=null; _nativeMovieOwner=null; _nativeMovieReceipt=null; DropBattleEntry();
+        _nativeSuspendedField=null; Campaign=null; NativeBattle=null; _nativeMovieOwner=null; _nativeMovieReceipt=null; DropBattleEntry(); DropFieldChange();
 
         for (int channel = 0; channel < 8; channel++) Audio.StopSound(channel);
         // 800790a8: a field that starts with battle result 1 frees the piece an encounter kept (80085eec).
@@ -112,6 +112,8 @@ public partial class TitleLoop : Node
                 scene.SnapCamera(Wol.Engine.World.CameraPart.Target,target+new Vector3(0,.5f,0));
                 _worldMapArrival=null;
             }
+            // 800a5c40 starts the new field's fade-in (and, in modes 2 to 5, draws the old frame over its first frames).
+            if (NativeBattle==null && _fieldChange is { Phase:FieldChangeOverlay.Stage.Loading } change) change.Enter(view.Field,SceneTickHz);
             // A battle stays halted under its entry routine, which resumes it (800b8098 returns before the battle runs).
             if (NativeBattle==null) { Paused=false; ApplyCampaignHandoff(); }
         }

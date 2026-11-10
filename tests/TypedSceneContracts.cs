@@ -1331,7 +1331,7 @@ public partial class TypedSceneContracts : Node, IFlowPresentation<XenoPresentat
         int approachTicks=0;
         while (_transition.Phase==FieldTransitionPhase.Approaching && approachTicks++<180) controlScene.AdvancePresentation();
         if (_transition.Phase!=FieldTransitionPhase.Ready || approachTicks<30 || approachTicks>=180 || controlScene.Actors["0"].Position.X<9.5f ||
-            _transition.Destination!=new FieldDestination(13,2) || _events.Status(1)==FlowStatus.Complete)
+            _transition.Destination!=new FieldDestination(13,2,2,0x20) || _events.Status(1)==FlowStatus.Complete)
             throw new Exception("A native walking exit did not reach its approach target before handing off: "+approachTicks+" "+controlScene.Actors["0"].Position);
         _events.Cancel(1);
         if ((exitState.Entities[0].Flags0&0x80)!=0 || (exitState.Entities[0].Flags4&0x38)!=0) throw new Exception("Cancelling an exit retained its collision or input lock.");
