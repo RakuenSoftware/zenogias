@@ -253,8 +253,13 @@ class FieldAssetImporter:
         assets.update(AudioAssetImporter.install(disc,destination,requests,cache=audio_cache))
         if battles:
             from .battle_assets import BattleAssetImporter
+            from .battle_parties import MountedPartyChoice,story_roster
             for field,formations in LATE_DISC1_BATTLES:
-                if field in fields:assets.update(BattleAssetImporter(disc,field,formations[0]).install(destination,audio_cache=audio_cache,encounters=formations))
+                if field not in fields:continue
+                # A mounted story fight (a fixed party or one linked per ordering) is installed one formation at a time.
+                if isinstance(story_roster(field,formations[0]),MountedPartyChoice) or getattr(story_roster(field,formations[0]),'mounted',False):
+                    for formation in formations:assets.update(BattleAssetImporter(disc,field,formation).install(destination,audio_cache=audio_cache))
+                else:assets.update(BattleAssetImporter(disc,field,formations[0]).install(destination,audio_cache=audio_cache,encounters=formations))
         return assets
 
     @classmethod

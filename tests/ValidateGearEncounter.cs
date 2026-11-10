@@ -47,7 +47,8 @@ public partial class ValidateGearEncounter:Node
                 using var manifest=JsonDocument.Parse(System.IO.File.ReadAllText(file));
                 foreach(var asset in manifest.RootElement.EnumerateObject())assets.ResolvedAssets[asset.Name]=System.IO.Path.Combine(folder,asset.Value.GetProperty("file").GetString()!);
                 assets.ResolvedAssets["field.15.events"]=System.IO.Path.Combine(folder,"gear-entry.json");
-                foreach(string suffix in new[]{"",".combat",".cinematic"})assets.ResolvedAssets["battle.15.0"+suffix]=assets.ResolvedAssets["battle."+battle+suffix];
+                // Every installed key of the formation (a per-ordering install adds .parties and .party.<order>) moves to the host's launch.
+                foreach(var key in System.Linq.Enumerable.ToArray(assets.ResolvedAssets.Keys))if(key=="battle."+battle || key.StartsWith("battle."+battle+".",StringComparison.Ordinal))assets.ResolvedAssets["battle.15.0"+key[("battle."+battle).Length..]]=assets.ResolvedAssets[key];
             }
             bool mixed=Array.Exists(OS.GetCmdlineUserArgs(),static argument=>argument=="--mixed");
             // --route-player: the route validator's visible-state Gear player (levels, learned Deathblows, Wild Smile, Charge).
@@ -60,6 +61,16 @@ public partial class ValidateGearEncounter:Node
             // entry under the cursor, walks the cursor to the last entry and cancels back to the ring (8008cfb8).
             bool specialOptions=Array.Exists(OS.GetCmdlineUserArgs(),static argument=>argument=="--special-options");int specialStage=0,specialWait=0,specialListed=0,specialRefusals=0;
             string capturePrefix="";foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--capture-prefix="))capturePrefix=argument[17..];
+            // --expect-order=<c0,c1,..>: the formation is linked once per party slot order (MountedPartyChoice). The scene checks
+            // that the live packed party opened its own ordering (key, seated pilots, each slot's active rig), lets slot 0 strike
+            // under player input, captures the drawing (--capture=<png>) and passes without fighting on to the result.
+            int[]? expectOrder=null;string orderCapture="";
+            foreach(string argument in OS.GetCmdlineUserArgs())
+            {
+                if(argument.StartsWith("--expect-order="))expectOrder=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(argument[15..].Split(','),static value=>int.Parse(value,System.Globalization.CultureInfo.InvariantCulture)));
+                else if(argument.StartsWith("--capture="))orderCapture=argument[10..];
+            }
+            int orderCaptureTick=-1;bool orderChecked=false;
             bool captured=false;int lastPlaybackTick=0;int partyAttacked=0,partyLanded=0,crossFormHits=0,struckTerms=0;var deathblowShots=new System.Collections.Generic.HashSet<int>();var pendingShots=new System.Collections.Generic.List<(int Tick,int Action)>();int deathblowDelay=120;
             foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--deathblow-delay="))deathblowDelay=int.Parse(argument[18..],System.Globalization.CultureInfo.InvariantCulture);CharacterState? citan=null;long unusedGearFuel=0;
             loop.ChangeField(15);bool invoked=false,sawBattle=false;FieldView? source=null;CharacterState? fei=null;int attacks=0;long initialFuel=0,receipt=0;BattleState? final=null;
@@ -88,6 +99,26 @@ public partial class ValidateGearEncounter:Node
                 if(view.Encounter is { } encounter)
                 {
                     sawBattle=true;final=encounter.State;
+                    if(expectOrder!=null && !orderChecked && encounter.PlayerCanAct)
+                    {
+                        orderChecked=true;string expectedKey="battle.15.0.party."+string.Join('-',expectOrder);
+                        if(loop.NativeBattleKey!=expectedKey)throw new InvalidOperationException($"The live party opened {loop.NativeBattleKey}, not {expectedKey}.");
+                        for(int slot=0;slot<3;slot++)
+                        {
+                            if(slot>=expectOrder.Length){if(final[slot].Filled)throw new InvalidOperationException($"Slot {slot} is filled past the ordering.");continue;}
+                            var seated=final[slot];if(!seated.Filled || seated.Character.Id!=expectOrder[slot] || !seated.Mounted)throw new InvalidOperationException($"Slot {slot} does not seat mounted character {expectOrder[slot]}.");
+                            int gearId=seated.Character.Gear.Id;string rig=$"battle-{battle.Replace('.','-')}-"+(gearId==0?"weltall":"gear"+gearId);
+                            if(!view.Field.Rigs.TryGetValue(slot.ToString(System.Globalization.CultureInfo.InvariantCulture),out var active) || active.Bank!=rig)throw new InvalidOperationException($"Slot {slot} shows {(active==null?"no rig":active.Bank)}, not {rig}.");
+                        }
+                        GD.Print($"XENO_PARTY_ORDER_SEATED key={loop.NativeBattleKey} order={string.Join(',',expectOrder)} gears={string.Join(',',System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0,expectOrder.Length),slot=>final[slot].Character.Gear.Id))}");
+                    }
+                    if(expectOrder!=null && orderCaptureTick<0 && (partyAttacked&1)!=0)orderCaptureTick=tick+deathblowDelay;
+                    if(expectOrder!=null && orderCaptureTick>=0 && tick>=orderCaptureTick && tick%4==0)
+                    {
+                        if(orderCapture!=""){await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);using var image=GetViewport().GetTexture().GetImage();image.SavePng(orderCapture);}
+                        GD.Print($"XENO_PARTY_ORDER_ENCOUNTER_PASS key={loop.NativeBattleKey} order={string.Join(',',expectOrder)} pilot_slot0={final[0].Character.Id} slot0_struck=1 attacks={attacks} player_input=1 capture={(orderCapture==""?"none":orderCapture)}");
+                        GetNode<SceneManager>("/root/SceneManager")._Notification((int)NotificationWMCloseRequest);return;
+                    }
                     if(!ReferenceEquals(fei,final[0].Character) || !final[0].Mounted)throw new InvalidOperationException("Gear entry detached the canonical pilot.");
                     if(mixed && (!ReferenceEquals(citan,final[1].Character) || final[1].Mounted || !final[3].Filled || final[3].Mounted || !final[4].Mounted))throw new InvalidOperationException("The scene lost an individual combatant's form.");
                     if(mixed && !captured && encounter.PlayerCanAct)
