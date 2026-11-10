@@ -609,6 +609,24 @@ the shelter entrance. `--cave-pose-check` defends until a native Gear enemy
 queues pose27, then resumes normal attack input and requires battle completion.
 Queued poses bind their source argument word independently of attack animations.
 
+The transport and cave checks plan their movement with `tests/RouteNavigator.cs`.
+The installed sliding surfaces (`slide_speed`) are ground the controlled body can
+neither stand on nor walk up, so the planner joins level ground by ordinary walking
+and treats every climb, drop or slide as one held direction, optionally with a jump
+press and the run button. Each such maneuver is predicted with the shared engine's
+own surface rules, first when the field is planned and again from the body's actual
+footing before the input is pressed, and the check only reads field state: it still
+moves through normal direction, run and jump input. A climb counts only when the
+body's own jump (`CharacterDefinitions[PlayerId].Jump`) carries it onto level ground
+at or below the altitude the jump reached; it is never walked or carried up a
+sliding face. `ROUTE_NAVIGATOR`, `ROUTE_LEVELS`, `ROUTE_MANEUVER_START` and
+`ROUTE_MANEUVER_END` log the jump apex, the reachable level ground and every
+predicted and actual landing, and each pass line counts `route_maneuvers`,
+`route_jumps` and `slope_hops`. A slope hop is a jump that comes down on a sliding
+face at or below its altitude and is followed at once by another jump from there.
+The planner uses one only where no other route exists and reports it; a destination
+that still cannot be reached fails with `ROUTE_UNREACHABLE` and the levels in reach.
+
 Continue from the earned shelter entrance save with `res://tests/validate_cave_workshop.tscn`
 on an isolated display and `--assets-root=<production-install> --world=<earned-71-world>`.
 It runs Balthasar’s original legend and Sand Sensor briefing, reaches his Gear shop
@@ -630,7 +648,9 @@ then jumps down and follows the original exit65→66. `--sensor-retreat`
 instead takes the lower exit65→67; `--cave-retrace` walks67 entry1→64.
 `--cave-hall-sensor` climbs the Great Hall rock from entry1, disengages the
 second sensor through its original dialogue, and returns64→67 with both
-saved sensor bits set.
+saved sensor bits set. The rock's first ledge stands 3.66 above the floor and a
+Gear's jump reaches 2.59, so this climb needs one slope hop off the rock face;
+the Waterfall Grotto sensor is reached by two running jumps (2.33 and 1.10).
 Each check consumes the preceding earned `--world-out` and retains the canonical
 roster and follower. Natural battles use ordinary player input, including Fei’s
 Ether attack against the armored Gear. Later encounters use the original escape

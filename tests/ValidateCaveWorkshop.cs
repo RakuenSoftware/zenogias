@@ -151,7 +151,7 @@ public partial class ValidateCaveWorkshop : Node
                         var previousTriangle=new int[surface.Triangles.Length];Array.Fill(previousTriangle,-1);int from=field.PlayerTriangle;previousTriangle[from]=from;var search=new Queue<int>();search.Enqueue(from);
                         while(search.TryDequeue(out int current) && previousTriangle[end.Triangle]<0)foreach(int next in surface.Triangles[current].Neighbours)
                         {
-                            if(next<0 || previousTriangle[next]>=0 || !surface.Triangles[next].Walkable || (surface.Triangles[next].BlockedClasses&field.MovementClasses.Player)!=0)continue;
+                            if(next<0 || previousTriangle[next]>=0 || !surface.Triangles[next].Walkable || (surface.Triangles[next].BlockedClasses&field.MovementClasses.Player)!=0 || RouteNavigator.Slides(surface,next))continue; // Sliding surfaces cannot be walked.
                             var tri=surface.Triangles[next];var center=(surface.Vertices[tri.Vertices[0]]+surface.Vertices[tri.Vertices[1]]+surface.Vertices[tri.Vertices[2]])/3;bool occupied=false;
                             foreach(var obstacle in field.ActorBounds)if(obstacle.Key!=field.PlayerId && obstacle.Key!="3" && field.ActorPhysics.GetValueOrDefault(obstacle.Key)?.Collision==true)
                             {
@@ -172,7 +172,7 @@ public partial class ValidateCaveWorkshop : Node
                     {
                         if(x==0 && y==0)continue;var direction=field.Camera.Basis.X*x+field.Camera.Basis.Z*y;direction.Y=0;direction=direction.Normalized();
                         var candidate=field.SurfacePosition(player.Position+direction*(field.MovementSpeed/(float)field.PresentationHz),field.PlayerTriangle,surface,new(Class:field.MovementClasses.Player,AllowUphill:field.PlayerJump.Active || surface.Triangles[field.PlayerTriangle].JumpUpHill));
-                        if(!candidate.Ok)continue;float score=direction.Dot(aim);
+                        if(!candidate.Ok || RouteNavigator.Slides(surface,candidate.Triangle) && !RouteNavigator.Slides(surface,field.PlayerTriangle))continue;float score=direction.Dot(aim);
                         if(score>best){best=score;selected=new(x,y);}
                     }
                     if(selected.X!=0)Input.ActionPress(selected.X>0?"ui_right":"ui_left");if(selected.Y!=0)Input.ActionPress(selected.Y>0?"ui_down":"ui_up");field._PhysicsProcess(0);
