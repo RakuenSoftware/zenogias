@@ -52,4 +52,71 @@ class TargetSideGoalTests(unittest.TestCase):
         self.assertEqual(motion['args']['destination_offset'][0],3/64)
 
 
+class FloorFlagTests(unittest.TestCase):
+    def test_c3_3f_releases_the_floor_that_c3_1f_restores(self):
+        found=[command['args'] for _,command in commands(compile_body([0xc3,0x3f,0xc3,0x1f,0x8e])) if command['type']=='actor.physics']
+        self.assertEqual([args.get('ground') for args in found],[False,True])
+
+
+class LayeredSprite:
+    """A part-composed bank: frame n is an n x 1 picture whose layer for subgroup g is a g+1 wide picture."""
+    def __init__(self,count):
+        self.images={};self.frame_count=count;self.frame_aliases=();self.layer_requests=[]
+
+    def frame(self,number):
+        from PIL import Image
+        if number not in self.images:self.images[number]=(Image.new('RGBA',(max(1,number),1)),dict(size=[max(1,number),1],offset=[0,0]))
+        return self.images[number]
+
+    def layer_frame(self,number,subgroups):
+        from PIL import Image
+        self.layer_requests.append((number,subgroups));return Image.new('RGBA',(subgroups[0]+1,1))
+
+
+class SubgroupOrderTests(unittest.TestCase):
+    def compile(self,body,parent=None):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
+        compiler.sources['character.0']=struct.pack('<2H',0,2)+bytes(body)
+        compiler.sprites['character.0']=LayeredSprite(20)
+        compiler.controller('t','character.0',0,parent,dict(color=[128]*3,scale=2,velocity=[0,0,0],subgroup_depth=True),dict(context=dict(target='3',origin='0')))
+        return compiler
+
+    def names(self,compiler):
+        return [command['args']['name'] for _,command in commands(compiler) if command['type']=='actor.animation']
+
+    def test_c3_35_draws_later_frames_from_their_subgroup_layers_until_c3_36(self):
+        compiler=self.compile([0xbe,3,0, 0xc3,0x35, 0xbe,3,0, 0xbe,4,0, 0xc3,0x36, 0xbe,4,0, 0x8e])
+        self.assertEqual(self.names(compiler),['frame.3','frame.4099','frame.4100','frame.4'])
+        self.assertEqual(sorted(compiler.layered_frames['character.0']),[4099,4100])
+        self.assertEqual(compiler.sprites['character.0'].layer_requests[:8],[(3,(group,)) for group in range(8)])
+
+    def test_a_child_starts_without_the_flag(self):
+        # 80023cb4..80023ce0: a child keeps only bits 3 and 4 of its creator's +3c.
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick']);compiler.owner_by_actor['1000']='actor.0'
+        compiler.sources['character.0']=struct.pack('<2H',0,2)+bytes([0xbe,3,0,0x8e]);compiler.sprites['character.0']=LayeredSprite(20)
+        compiler.controller('t','character.0',0,'1000',dict(color=[128]*3,scale=2,velocity=[0,0,0],subgroup_depth=True),dict(context=dict(target='3',origin='0')))
+        self.assertEqual(self.names(compiler),['frame.3'])
+
+    def test_install_names_one_layer_per_subgroup_nearer_by_a_quarter_unit_each(self):
+        import json,tempfile
+        from pathlib import Path
+        compiler=self.compile([0xc3,0x35, 0xbe,3,0, 0xc3,0x36, 0x8e])
+        with tempfile.TemporaryDirectory() as folder:
+            assets=compiler.install(folder)
+            definition=json.loads((Path(folder)/assets['character.battle-effect.character.0']['file']).read_text())
+        self.assertEqual([layer['depth_bias'] for layer in definition['drawing_layers']],[group/4 for group in range(8)])
+        self.assertEqual(len(definition['frames']['4099']['layers']),8)
+        self.assertNotIn('layers',definition['frames']['3'])
+        self.assertEqual(definition['layered_animations'],[f'frame.4099.{direction}' for direction in range(5)])
+
+    def test_a_root_must_clear_the_flag(self):
+        with self.assertRaises(ValueError):self.compile([0xc3,0x35, 0xbe,3,0, 0x8e])
+
+    def test_other_render_modes_reject_the_flag(self):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
+        compiler.sources['character.0']=struct.pack('<2H',0x0400,2)+bytes([0xc3,0x35,0x8e])  # render mode 4
+        compiler.sprites['character.0']=LayeredSprite(4)
+        with self.assertRaises(ValueError):compiler.controller('t','character.0',0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target='3',origin='0')))
+
+
 if __name__=='__main__':unittest.main()
