@@ -28,6 +28,7 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
         Boolean("first_tick", _ => field.FirstTick, (_, value) => field.FirstTick = value);
         WriteMenuOpen=Boolean("menu_open", _ => field.MenuOpen, (_, value) => field.MenuOpen = value);
         Boolean("pause_disabled",_=>field.PauseDisabled,(_,value)=>field.PauseDisabled=value);
+        RegisterAuthoredRegisters();
         ReadOnlyInteger("presentation/movie_frame", _ => field.Movie.Frame);
         Record("presentation/shared_geometry",static world=>world.GeometryRegisters,static (world,value)=>world.GeometryRegisters=value,FieldGeometryRegisters.Load);
         ReadDependency("presentation/movie_frame", "_event_clock");

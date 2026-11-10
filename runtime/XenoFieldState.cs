@@ -140,6 +140,11 @@ public sealed class XenoFieldState
     /// <summary>Positional-sound attenuation radius in source units once a script issues fe 98.
     /// Until then the shared renderer's tuned local ambience radius applies (see BOOT_RUNTIME.md).</summary>
     public int? SoundRadius;
+    /// <summary>Battle-entry mode registers written by fe b8 and copied at each battle launch.</summary>
+    public readonly BattleEntryRegisters BattleEntry = new();
+    /// <summary>Ordering-table boundary (800b21d4) once a script issues fe 6a: slots above it are not drawn, a far
+    /// cull at (slot + 1) / 4 world units; 4095 is the whole table. Until then the scene camera's own far plane applies.</summary>
+    public int? DepthLimit;
     public int GearShadowScale;
     public int AudioBank=-1;
     public int AudioKeepMask;

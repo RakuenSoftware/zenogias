@@ -256,6 +256,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             // All referenced streams are prepared while this catalog binds; execution has no pending disc load.
             var ready=new XenoPresentation(static (XenoWorld _,in PresentationReceipt __)=>Error.Ok); return _=>ready;
         }
+        if (type is "camera.depth_limit" or "music.transpose" or "roster.overwrite") return BindAuthoredCommand(command);
         if (type == "gear_shop.open") return BindGearShop(command);
         if (type == "game.menu") return BindFieldMenu(command);
         if (type == "movie.play") return BindMovie(command);

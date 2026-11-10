@@ -42,7 +42,7 @@ class FieldEventCompiler:
             'decrement':dict(transitions=[dict(automatic=True,when=dict(path=timer,value=65535),effects=[dict(op='add',path=index,value=1)],to='expire'),dict(automatic=True,effects=[dict(op='math',path=timer,operator='sub',value=1,bits=16,signed=False),dict(op='array_set',path=timers,index_path=index,value_path=timer),dict(op='add',path=index,value=1)],to='expire')]),
             'due':dict(transitions=[dict(automatic=True,when=dict(path=own+['found'],op='lt',value=0),end='complete'),dict(automatic=True,effects=[dict(op='array_set',path=timers,index_path=own+['found'],value=65535),dict(op='random',path=own+['roll'],seed_path=['random_seed'],maximum=sum(weights))],to='select')]),
             'select':dict(transitions=[]),
-            'battle':dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=['battle_transition','pending'],value=True)],commands=[dict(type='battle.play',args=dict(resume=True),args_from=dict(asset=own+['selected']),**{'await':True})],to='returned')]),
+            'battle':dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=['battle_transition','pending'],value=True),dict(op='copy',path=['battle_entry','selected'],value_path=['battle_entry','encounter'])],commands=[dict(type='battle.play',args=dict(resume=True),args_from=dict(asset=own+['selected']),**{'await':True})],to='returned')]),
             'returned':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending','field.encounters.check']),effects=[dict(op='set',path=['battle_transition','pending'],value=False)],end='complete')]),
         }
         for slot in range(15,-1,-1):
@@ -481,6 +481,8 @@ class FieldEventCompiler:
             elif op == 0x71:
                 length=3;value=self.word(pc+1)
                 set_value(['battle_transition','pending'],True)
+                # 800935f8 launches with the scripted entry mode (800b2356).
+                effects.append(dict(op='copy',path=['battle_entry','selected'],value_path=['battle_entry','scripted']))
                 command('battle.play',dict(resume=True,**(dict(asset=value&0x7fff) if value&0x8000 else {})),True,bindings=None if value&0x8000 else dict(asset=variable(value)))
                 completion_mutations.append(dict(op='set',path=['battle_transition','pending'],value=False))
             elif op == 0xfe and ex == 0x72:
@@ -616,6 +618,8 @@ class FieldEventCompiler:
             elif op == 0xfe and ex == 0x84:
                 length = 10
                 destination=immediate(6)
+                # 800934a8 launches with the scripted entry mode (800b2356).
+                effects.append(dict(op='copy',path=['battle_entry','selected'],value_path=['battle_entry','scripted']))
                 if destination==32767:
                     # OPX84 leaves the current field intact for this sentinel
                     # and resumes at its advanced script PC after combat.
@@ -1346,11 +1350,79 @@ class FieldEventCompiler:
                         effects.append(dict(op='copy',path=path,value_path=variable(operand),scale=1/127));bindings[name]=path
                 command('sound.volume',args,bindings=bindings or None)
             elif op == 0xfe and ex==0x6a:
-                length=4
-                # Full PS1 ordering-table linkage has the same visibility as
-                # the shared renderer's ordinary depth-sorted scene. There is
-                # no fixed-size GPU packet table to link at runtime.
-                if immediate(2)!=4095:raise ValueError('A partial field ordering table needs its authored visibility boundary.')
+                # 8008a604 stores N at 800b21d4. The frame (800758ac ->
+                # 80075458 -> 80043b84) links only ordering-table entries
+                # N..0 and hangs the panorama table on slot N (8007587c), so
+                # primitives sorted deeper than N are not drawn. The model
+                # renderer (8002e1c8..) sorts by (AVSZ >> [80050100]); InitGeom
+                # leaves ZSF3 = 0x155 (average depth / 4) and the field sets
+                # the shift to 2 (80070b90), so slot = view depth / 16 and the
+                # 4096 slots span the whole 16-bit depth range. Slot N is
+                # therefore a far cull at (N + 1) * 16 depth units, which is
+                # (N + 1) / 4 world units at the 1/64 field scale. 4095 links
+                # the full table: nothing is culled.
+                length=4;operand=self.word(pc+2)
+                if operand&0x8000:
+                    if (operand&0x7fff)>4095:raise ValueError(f'Field{self.field} {pc:#x}: ordering-table boundary outside its 4096 slots')
+                    command('camera.depth_limit',dict(slot=operand&0x7fff))
+                else:command('camera.depth_limit',{},bindings=dict(slot=variable(operand)))
+            elif op==0xfe and ex==0xb8:
+                # 80087de0 stores the battle-entry mode byte: selector byte 0
+                # writes 800b2355, copied to 8005954c by the main loop's
+                # random-encounter launch (800783a4); any other selector
+                # writes 800b2356, copied by the scripted launches (opcode 71
+                # at 800935f8, fe 84 at 800934a8). Field initialization sets
+                # them to 0 (800708d0) and 5 (80070670). The battle program
+                # passes 8005954c to 800b8098, whose table 80070a10 runs the
+                # standard entry (800b7870) for 0 and 5 and the alternative
+                # entries 801e8588/801e91e8/801e9594/801e893c for 1..4.
+                length=5;operand=self.word(pc+3);register=['battle_entry','scripted' if self.code[pc+2] else 'encounter']
+                if operand&0x8000:
+                    if (operand&0x7fff)>5:raise ValueError(f'Field{self.field} {pc:#x}: unknown battle entry mode {operand&0x7fff}')
+                    set_value(register,operand&0x7fff)
+                else:effects.append(dict(op='copy',path=register,value_path=variable(operand),bits=8,signed=False))
+            elif op==0xfe and ex==0x0f:
+                # 8008c938 -> 8003a948(music, semitones, ticks) ramps the
+                # sequence's pitch offset (+0x7c, added to every voice's
+                # note at 8003ede8 in 1/256 semitones). Byte 6 flags 0x80 and
+                # 0x40 mark signed immediates (8009cf78/8009cfbc). The ramp
+                # counter (+0x84) is stepped at 8003c1dc by the same sequence
+                # update that steps the fe 10 tempo ramp (+0x6c at 8003c188),
+                # so both use the same tick conversion.
+                length=7;flags=self.code[pc+6]
+                if flags&0xc0!=0xc0:raise ValueError(f'Field{self.field} {pc:#x}: unimplemented variable command operand')
+                semitones,ticks=struct.unpack_from('<2h',self.code,pc+2)
+                if ticks<0 or not -48<=semitones<=48:raise ValueError(f'Field{self.field} {pc:#x}: unsupported music transposition {semitones} over {ticks}')
+                command('music.transpose',dict(semitones=semitones,ticks=math.ceil(ticks/8)))
+            elif op==0xfe and ex in (0xd5,0xd6):
+                # 80087960/800879d0 load two campaign marker registers into
+                # variables: fe d5 reads [8005a39c]+1844 and +1846, fe d6
+                # reads +184e and +1852 (the pair fe d7 stores).
+                length=6
+                for index,register in enumerate((0,1) if ex==0xd5 else (2,4)):
+                    effects.append(dict(op='copy',path=variable(self.word(pc+2+2*index)),value_path=['marker_registers',str(register)]))
+            elif op==0xfe and ex==0xd7:
+                # 80087ab8 stores two operands at [8005a39c]+184e and +1852,
+                # clears +1850 and +1854 and sets +1856 to 1. It advances
+                # seven bytes but reads its immediate flags (0x80, 0x40) at
+                # byte 10, as the eleven-byte fe ba does: retail takes them
+                # from whatever follows the instruction.
+                length=7
+                if pc+10>=len(self.code):raise ValueError(f'Field{self.field}: truncated operand at {pc:#x}')
+                flags=self.code[pc+10]
+                for index,register in enumerate((2,4)):
+                    operand=self.word(pc+2+2*index)
+                    if flags&(0x80>>index):set_value(['marker_registers',str(register)],operand)
+                    else:effects.append(dict(op='copy',path=['marker_registers',str(register)],value_path=variable(operand),bits=16,signed=False))
+                for register,value in ((3,0),(5,0),(6,1)):set_value(['marker_registers',str(register)],value)
+            elif op==0xfe and ex==0xd0:
+                # 8008764c copies character record a over record b: the
+                # 0xa4-byte record at [8005a39c]+26c and the 0x20-byte
+                # ability record at +16c0. Overwriting record 9 or 10 also
+                # sets bit 0x2000 or 0x1000 of +22b6.
+                length=6;source,destination=immediate(2),immediate(4)
+                if source>10 or destination>10 or source==destination:raise ValueError(f'Field{self.field} {pc:#x}: invalid character record copy {source} -> {destination}')
+                command('roster.overwrite',dict(source=source,destination=destination))
             elif op==0xfe and ex in (0xc8,0xc9):
                 length=19
                 if self.code[pc+18]!=255:raise ValueError('Dynamic particle view offsets need prepared value bindings.')
