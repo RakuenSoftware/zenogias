@@ -93,6 +93,23 @@ class RigAssetsTests(unittest.TestCase):
         unknown=bytes.fromhex('3300 0000')
         with tempfile.TemporaryDirectory() as folder,patch.object(rig,'load_textures'),patch.object(rig,'model',return_value=dict(blocks=[])),patch.object(rig,'parts',side_effect=lambda data:[bytes(pose),unknown] if data==b'animation' else [bytes(pose)]),self.assertRaisesRegex(ValueError,'animation command 0x33'):rig.export(Path(folder))
 
+    def test_backward_jump_repeats_the_clips_since_its_target_as_one_loop(self):
+        # Rig 15 animation 5 shape: waits after the target, then OP32 back to it with the pose state unchanged.
+        pose=bytearray(36);struct.pack_into('<4H',pose,0,1,1,0,1);struct.pack_into('<2H',pose,12,1,1)
+        def export(code):
+            rig=RigAssetImporter.__new__(RigAssetImporter)
+            rig.data1=[b'',b'',struct.pack('<2h',-1,-1)];rig.data2=[b'animation',b'']
+            rig.resource=15;rig.scale=1;rig.model_yaw=0;rig.poses_only=False;rig.animation_ids=(0,);rig.textures={};rig.binary=bytearray();rig.PRESENTATION_RATE=30
+            rig.native=dict(nodes=[],meshes=[],materials=[],textures=[],images=[],samplers=[],accessors=[],bufferViews=[])
+            with tempfile.TemporaryDirectory() as folder,patch.object(rig,'load_textures'),patch.object(rig,'model',return_value=dict(blocks=[])),patch.object(rig,'parts',side_effect=lambda data:[b'poses',code] if data==b'animation' else [bytes(pose)]):rig.export(Path(folder))
+            return rig
+        rig=export(bytes.fromhex('0c00 0100 0000 0100 0100 0100 0200 3200 f8ff 0000'))
+        self.assertEqual(rig.native['extras']['animation_plans']['0'],dict(clips=['0_0','0_loop'],loop=True))
+        loop=next(item for item in rig.native['animations'] if item['name']=='0_loop')
+        self.assertEqual(rig.native['accessors'][loop['samplers'][0]['input']]['count'],6)
+        for code in ('0c00 3200 0400 0000 0000','0c00 0100 0000 4101 0000 0004 0000 3200 f6ff 0000'):
+            with self.assertRaisesRegex(ValueError,'field Gear (jump|loop state)'):export(bytes.fromhex(code))
+
     def test_procedural_root_track_is_a_timed_root_turn(self):
         # OP1D on record 0 turns the model root, as OP41 does: from the live
         # root angle to the absolute target (selector 20) over its ticks.

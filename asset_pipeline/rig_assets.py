@@ -371,10 +371,35 @@ class RigAssetImporter(FieldAssetImporter):
                     if elapsed>ticks and track[5]:elapsed=1
                     track[3]=min(elapsed,ticks)
                     scale[bone]=start+(target-start)*track[3]/ticks
+            emitted=[];entered={}
             while pc<len(code):
+                # What a backward OP32 needs to repeat from here: the clips made so far and the pose state.
+                settled=(pending is None or len(pending)<=1 and not pending_loop) and procedural is None and root_turn is None and root_tilt_turn is None and not scale_tracks and not node_tracks and pose_goal is None and not has_live_pose
+                entered.setdefault(pc,(len(clips),np.asarray(r).copy(),np.asarray(p).copy(),settled,(root_y,root_angle,tuple(root_tilt),tuple(root_velocity),tuple(root_acceleration),root_height)))
                 instruction = struct.unpack_from('<H',code,pc)[0]
                 op,arg = instruction&255,instruction>>8
                 pc+=2;advance=None;terminal=False
+                if op==0x32:
+                    # Field mecha 801e4db8 -> 801e5858: jump by the signed word after the instruction, relative to
+                    # its own address. A jump back to a point whose pose state recurs here repeats the clips made
+                    # since then forever; they become one looping clip (the engine loops a plan's last clip).
+                    target=pc-2+struct.unpack_from('<h',code,pc)[0]
+                    if target not in entered or target>=pc-2:raise ValueError('Unconverted field Gear jump.')
+                    first,start_r,start_p,quiet,start_root=entered[target]
+                    body=emitted[first:]
+                    settled=(pending is None or len(pending)<=1 and not pending_loop) and procedural is None and root_turn is None and root_tilt_turn is None and not scale_tracks and not node_tracks and pose_goal is None and not has_live_pose
+                    if not quiet or not settled or not body or start_root!=(root_y,root_angle,tuple(root_tilt),tuple(root_velocity),tuple(root_acceleration),root_height) or np.any((np.asarray(start_r)-np.asarray(r))%4096) or not np.array_equal(start_p,p) or any(options['rotation_bones'] is not None for _,_,options in body):
+                        raise ValueError('Unconverted field Gear loop state.')
+                    if any(options['visibility']!=body[0][2]['visibility'] or options['scale_bones']!=body[0][2]['scale_bones'] or (options['root_samples'] is None)!=(body[0][2]['root_samples'] is None) for _,_,options in body):raise ValueError('Unconverted field Gear loop state.')
+                    joined=dict(body[0][2]);samples=list(body[0][1])
+                    for name,clip,options in body[1:]:
+                        samples+=clip[1:];joined['scale_samples']=list(joined['scale_samples'])+list(options['scale_samples'][1:])
+                        if joined['root_samples'] is not None:joined['root_samples']=list(joined['root_samples'])+list(options['root_samples'][1:])
+                    name=f'{identifier}_loop';visibility_now=joined.pop('visibility')
+                    self.animation(name,samples,visibility_now,**joined)
+                    del clips[first:],pose_steps[first:],pose_targets[first:]
+                    clips.append(name);pose_steps.append({});pose_targets.append(None);loop=True
+                    break
                 if op==0:
                     advance=max(0,len(pending)-1) if pending is not None else 0
                     if root_turn is not None:advance=max(advance,root_turn[2]-root_turn[3])
@@ -563,7 +588,9 @@ class RigAssetImporter(FieldAssetImporter):
                             if root_height and root_y>0 and ground_branch is not None:
                                 pc=ground_branch;ground_branch=None;terminal=False;advance=tick;samples=samples[:tick+1];scale_samples=scale_samples[:tick+1];break
                         name=f'{identifier}_{len(clips)}'
-                        self.animation(name,samples,visibility,rotation_bones=procedural['bones'] if procedural is not None else None,root_samples=root_samples if root_authored else None,scale_samples=scale_samples,scale_bones=scaled_bones);clips.append(name)
+                        options=dict(visibility=dict(visibility),rotation_bones=procedural['bones'] if procedural is not None else None,root_samples=root_samples if root_authored else None,scale_samples=scale_samples,scale_bones=set(scaled_bones))
+                        emitted.append((name,samples,options))
+                        self.animation(name,samples,options['visibility'],**{key:value for key,value in options.items() if key!='visibility'});clips.append(name)
                         clock=getattr(self,'PRESENTATION_RATE',60)/self.ANIMATION_RATE
                         if procedural is not None:
                             if op!=0x21:raise ValueError('An interrupted procedural Gear track needs its retained target clock.')
