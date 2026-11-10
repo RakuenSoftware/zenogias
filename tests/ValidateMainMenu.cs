@@ -188,6 +188,8 @@ public partial class ValidateMainMenu : Node
             await Action("ui_up");await Action("ui_accept");
             var skills=menu.Skills??throw new Exception("The Status screen's Skills option did not open the deathblow list.");
             if(skills.Member!=1 || skills.Row(0)!=new DeathblowRow(DeathblowRowState.Learned,"Ukigumo",4,0) || skills.Row(1).Ap!=5 || skills.Row(2)!=new DeathblowRow(DeathblowRowState.Learning,"Jinrai",-1,75) || skills.Row(3).State!=DeathblowRowState.Hidden || skills.Row(7).State!=DeathblowRowState.Hidden)throw new Exception("Citan's deathblow rows are not the original ones.");
+            // 801e97ac row 0 is Triangle, Cross; row 2 Square, Cross.
+            if(AbilityRules.Buttons(catalog.Abilities!,0)!="\u25b3\u2715" || AbilityRules.Buttons(catalog.Abilities!,2)!="\u25a1\u2715" || menu.Status!="")throw new Exception("The deathblow rows do not carry their buttons.");
             await Capture(capture,"skills-list");
             await Action("ui_page_down");
             if(skills.Member!=2 || skills.Character.Id!=3)throw new Exception("The shoulder code did not switch the deathblow list's member.");
@@ -326,7 +328,7 @@ public partial class ValidateMainMenu : Node
             await Action("ui_up",3);
             await Action("ui_down",5);await Action("ui_accept");
             if(menu.IsOpen || closed!=4 || state.RememberedCursor!=(int)MainMenuEntry.Items)throw new Exception("Exit did not leave the menu.");
-            GD.Print($"XENO_MAIN_MENU_PASS entries={catalog.Labels.Length} remembered_cursor=1 gear_refused=1 items_list=1 mark_use_swap=1 target_step=1 consume_clear=1 battle_only_inert=1 location_gate=1 drive=1 party_item=1 paging=1 status_recalculation=1 status_members=1 agility_quirk=1 equip_rows=1 equip_candidates=1 equip_preview=1 equip_exchange=1 equip_cancel=1 equip_full_stack_quirk=1 equip_exclusive_group=1 equip_member=1 equip_from_status=1 equip_ammunition=1 abilities_list=1 ability_use=1 ability_refusal=1 ability_ep_short=1 abilities_from_status=1 skills_list=1 file_options=1 file_save=1 file_copy=1 file_delete=1 play_time=1 experience_to_next=1 gear_page=1 gear_mirror=1 gear_equip=1 gear_option=1 gear_abilities=1 gear_boarding=1 closed={closed}");
+            GD.Print($"XENO_MAIN_MENU_PASS entries={catalog.Labels.Length} remembered_cursor=1 gear_refused=1 items_list=1 mark_use_swap=1 target_step=1 consume_clear=1 battle_only_inert=1 location_gate=1 drive=1 party_item=1 paging=1 status_recalculation=1 status_members=1 agility_quirk=1 equip_rows=1 equip_candidates=1 equip_preview=1 equip_exchange=1 equip_cancel=1 equip_full_stack_quirk=1 equip_exclusive_group=1 equip_member=1 equip_from_status=1 equip_ammunition=1 abilities_list=1 ability_use=1 ability_refusal=1 ability_ep_short=1 abilities_from_status=1 skills_list=1 deathblow_buttons=1 file_options=1 file_save=1 file_copy=1 file_delete=1 play_time=1 experience_to_next=1 gear_page=1 gear_mirror=1 gear_equip=1 gear_option=1 gear_abilities=1 gear_boarding=1 closed={closed}");
             GetTree().Quit();
         }
         catch(Exception error){GD.PushError(error.ToString());GetTree().Quit(1);}

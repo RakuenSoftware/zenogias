@@ -3,7 +3,8 @@
 Runs the play-time digit split 801c7f34 on random counters, the nine-digit form
 801c80b8 on random words, and the party panel's experience figures 801d55b4 on
 random records, recording the digits it hands to the glyph draw 8002675c (the
-only stubbed callee).
+only stubbed callee), and the button glyphs a learned deathblow row draws
+(801e1544, state 1).
 """
 import json
 import os
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from asset_pipeline.main_menu import MainMenuImporter
 from asset_pipeline.xenogears_disc import XenogearsDisc
 from unicorn import UC_HOOK_CODE,Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN
 from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_A3,UC_MIPS_REG_SP,UC_MIPS_REG_RA,UC_MIPS_REG_PC,UC_MIPS_REG_V0
@@ -33,7 +35,7 @@ def call(cpu,function,*arguments,count=2000000):
 def main():
     root=Path(__file__).resolve().parents[1]
     with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 and not sys.argv[1].startswith('--') else '/home/virant/dev/wol/xeno/disc1.bin') as disc:
-        overlay=disc.file(disc.dirs[16]+3);kernel=disc.file(disc.dirs[16]+1)[:SIZE].ljust(SIZE,b'\0')
+        overlay=disc.file(disc.dirs[16]+3);kernel=disc.file(disc.dirs[16]+1)[:SIZE].ljust(SIZE,b'\0');catalog=MainMenuImporter(disc).export_catalog()
     generator=random.Random(0x50414e45)
     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(P(BASE),overlay)
     cpu.mem_write(P(0x800625a0),struct.pack('<I',WORK));cpu.mem_write(P(0x8002675c),STUB)
@@ -69,14 +71,27 @@ def main():
         assert converted==[struct.unpack_from('<I',record,0x44)[0],struct.unpack_from('<I',record,0x48)[0]],trial
         # The draw loop (801d5624) runs over work+0x31e..0x324 and skips the blanks.
         panels.append(dict(character=character,physical=struct.unpack_from('<i',record,0x44)[0],ether=struct.unpack_from('<i',record,0x48)[0],drawn=[len(calls) for calls in drawn]))
-    fixture=dict(times=times,numbers=numbers,panels=panels)
+    # 801e1544(row, 1, x, y): a learned deathblow row; the glyphs its button loop (801e15d4) hands to 8002675c.
+    cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(P(BASE),overlay)
+    for address in range(0x801e1544,0x801e1ac8,4):
+        word=struct.unpack_from('<I',overlay,address-BASE)[0]
+        if word>>26==3:cpu.mem_write(P((word&0x3ffffff)<<2|0x80000000),STUB)
+    cpu.mem_write(P(0x800625a0),struct.pack('<I',WORK));cpu.mem_write(P(WORK+0x438),struct.pack('<I',BUFFER))
+    glyphs=[]
+    def button(emulator,address,size,_):
+        if emulator.reg_read(UC_MIPS_REG_RA)==0x801e1648:glyphs.append(emulator.reg_read(UC_MIPS_REG_A1))
+    cpu.hook_add(UC_HOOK_CODE,button,begin=0x8002675c,end=0x8002675c);buttons=[]
+    for row in range(13):
+        del glyphs[:];cpu.mem_write(P(BUFFER),bytes(0x3000));call(cpu,0x801e1544,row,1,0,0);buttons.append(list(glyphs))
+    assert {glyph for row in buttons for glyph in row}=={0xf9,0xfa,0xfb}
+    fixture=dict(catalog=catalog,times=times,numbers=numbers,panels=panels,buttons=buttons)
     with tempfile.TemporaryDirectory(prefix='xeno-menu-panel-') as temporary:
         path=Path(temporary)/'cases.json';path.write_text(json.dumps(fixture))
         # Without tiering the suite's allocation-free contracts that run after these cases do not see JIT promotion.
         result=subprocess.run(['dotnet','run','--project','tests/domain/XenoDomainContracts.csproj','--','--menu-panel-cases='+str(path)],cwd=root,capture_output=True,text=True,timeout=600,env=dict(os.environ,DOTNET_TieredCompilation='0'))
         assert result.returncode==0 and 'XENO_NATIVE_MENU_PANEL_PASS' in result.stdout,result.stdout[-3000:]+result.stderr[-3000:]
         print(next(line for line in result.stdout.splitlines() if 'XENO_NATIVE_MENU_PANEL_PASS' in line))
-    print(f'XENO_RETAIL_MENU_PANEL_PASS play_time={len(times)} numbers={len(numbers)} panels={len(panels)} time=801c7f34 digits=801c80b8 experience=801d55b4')
+    print(f'XENO_RETAIL_MENU_PANEL_PASS play_time={len(times)} numbers={len(numbers)} panels={len(panels)} deathblow_rows={len(buttons)} time=801c7f34 digits=801c80b8 experience=801d55b4 buttons=801e1544')
 
 if __name__=='__main__':
     main()

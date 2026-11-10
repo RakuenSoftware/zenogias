@@ -113,6 +113,12 @@ class MainMenuImporter:
             # the original would read past it, but those rows have no reachable requirement.
             self.deathblows.append(dict(Names=[line(deathblow_names, row) if row < len(deathblow_names) else '' for row in range(self.DEATHBLOWS)], Ap=[block[(row + 7) * 0x28 + 0x17] for row in range(7)],
                                         Requirements=[list(struct.unpack_from('<7H', requirements, character * 0x110 + row * 14)) for row in range(self.DEATHBLOWS)]))
+        # 801e1544 (state 1) draws the bytes of row i of 801e97ac, five per row, skipping 0xff, as glyphs of the menu set
+        # [work+0x2dc] (bundle member 2, where 0..9 are the digits 801c80b8 produces and 0x10 the money window's G):
+        # 0xf9 is the Cross button, 0xfa Triangle, 0xfb Square. Their AP (3, 1, 2) sums to the AP column of rows 0..6.
+        self.deathblow_buttons = [[glyph for glyph in self.overlay[0x801e97ac - self.BASE + row * 5:0x801e97ac - self.BASE + row * 5 + 5] if glyph != 0xff] for row in range(self.DEATHBLOWS)]
+        if any(glyph not in (0xf9, 0xfa, 0xfb) for row in self.deathblow_buttons for glyph in row):raise ValueError('Unverified deathblow button glyphs.')
+        if [sum({0xf9: 3, 0xfa: 1, 0xfb: 2}[glyph] for glyph in row) for row in self.deathblow_buttons[:7]] != [4, 5, 5, 6, 6, 6, 6]:raise ValueError('Unverified deathblow button AP.')
         if [(character, cell) for character in range(11) for cell in range(self.ETHER_CELLS) if self.ether_usable[character] >> cell & 1 and self.ethers[character][cell]['Party']] != [(4, 2)]:raise ValueError('Unverified whole-party field ethers.')
         if any(self.ether_usable[character] >> cell & 1 and not self.ethers[character][cell]['Name'] for character in range(11) for cell in range(self.ETHER_CELLS)):raise ValueError('A field-usable ether has no name.')
         usable = [item for item, record in enumerate(self.items) if record['Availability'] & 0x80]
@@ -159,7 +165,7 @@ class MainMenuImporter:
 
     def export_catalog(self):
         return dict(Schema=1, Names=self.names, StatusOptions=list(self.STATUS_OPTIONS), GearOptions=list(self.GEAR_OPTIONS), FileOptions=list(self.FILE_OPTIONS), Items=self.items, Weapons=self.weapons, Accessories=self.accessories,
-                    Ethers=self.ethers, EtherUsable=self.ether_usable, Deathblows=self.deathblows,
+                    Ethers=self.ethers, EtherUsable=self.ether_usable, Deathblows=self.deathblows, DeathblowButtons=self.deathblow_buttons,
                     GearEquipment=self.gear_equipment, GearEthers=self.gear_ethers, GearOptionRows=self.gear_options, Boarding=self.boarding,
                     Entries=[dict(Id=identifier, Label=label, Orb=orb, Glyph=glyph) for identifier, label, orb, glyph in self.ENTRIES],
                     Source=dict(directory=16, file=3, base=self.BASE, entry=0x801c62a8, dispatch=0x801c531c, labels=self.LABELS,

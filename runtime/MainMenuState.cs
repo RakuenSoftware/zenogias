@@ -31,7 +31,7 @@ public sealed class MainMenuCatalog
         if(StatusOptions.Length!=StatusScreenState.Options)throw new ArgumentException("The original Status entry has three options.");
         Items=FieldItemRules.Load(source.GetProperty("Items"));
         Equipment=new(source.GetProperty("Weapons"),source.GetProperty("Accessories"));
-        if(source.TryGetProperty("Ethers",out var ethers))Abilities=new(ethers,source.GetProperty("EtherUsable"),source.GetProperty("Deathblows"));
+        if(source.TryGetProperty("Ethers",out var ethers))Abilities=new(ethers,source.GetProperty("EtherUsable"),source.GetProperty("Deathblows"),source.TryGetProperty("DeathblowButtons",out var buttons)?buttons:null);
         if(source.TryGetProperty("GearEquipment",out var gear))Gear=new(gear,source.GetProperty("GearEthers"),source.GetProperty("GearOptionRows"),source.GetProperty("GearOptions"),source.GetProperty("Boarding"));
         var entries=source.GetProperty("Entries");
         if(entries.GetArrayLength()!=MainMenuState.Entries)throw new ArgumentException("The original main menu has seven entries.");
