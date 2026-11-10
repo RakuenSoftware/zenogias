@@ -344,7 +344,7 @@ public partial class FieldView
         {
             var items=state.Items;var selection=state.Selection;
             Field.HideScreenQuads("battle.menu");
-            if((selection.Kind==BattleSelectionKind.Techniques?_battleInterface!.DrawTechniques("battle.items",encounter):_battleInterface!.DrawItems("battle.items",items.Order,encounter.World.Inventory,selection.Cursor,selection.Scroll,selection.Pointer,items.Presentable))!=Error.Ok)throw new InvalidOperationException("Cannot draw the original item selector.");
+            if((selection.Kind switch{BattleSelectionKind.Techniques=>_battleInterface!.DrawTechniques("battle.items",encounter),BattleSelectionKind.SpecialOptions=>_battleInterface!.DrawSpecialOptions("battle.items",encounter),_=>_battleInterface!.DrawItems("battle.items",items.Order,encounter.World.Inventory,selection.Cursor,selection.Scroll,selection.Pointer,items.Presentable)})!=Error.Ok)throw new InvalidOperationException("Cannot draw the original item selector.");
         }
         else
         {
@@ -367,7 +367,10 @@ public partial class FieldView
         // Retail 80076418 -> 800742a0 redraws the party window every frame of the encounter.
         if(_battleInterface!.DrawPartyWindow("battle.party",state)!=Error.Ok)throw new InvalidOperationException("Cannot draw the original party window. Reinstall this battle for its party window columns.");
         // 8007ff14 builds the fuel line when a mounted player's turn opens; 80074ab8 draws it until 800800e8 closes the command phase.
-        if(_battleInterface!.DrawFuelLine("battle.fuel",state,Encounter!.PlayerCanAct)!=Error.Ok)throw new InvalidOperationException("Cannot draw the original Gear fuel line.");
+        // +c7 lasts until the command phase closes (800800e8); +ad until the first action commit (80085c88).
+        bool cockpit=state.Phase==BattlePhase.Player && state.Cycle.Stage==TurnStage.Active && state.Cycle.Slot is >=0 and <3 && state.Cycle.Requested!=state.Cycle.Completed;
+        bool decorated=cockpit && Encounter!.PlayerCanAct && state.GearStep==0 && state.PlayerPlan.Count==0 && state.Selection.Stage!=BattleSelectionStage.Committed;
+        if(_battleInterface!.DrawFuelLine("battle.fuel",state,cockpit,decorated,Encounter!.World.AdvancedDeathblows)!=Error.Ok)throw new InvalidOperationException("Cannot draw the original Gear cockpit panel.");
         if (displays.Requested!=displays.Completed)
         {
             if (!playback.AwaitingPlayback) throw new InvalidOperationException("A hit cue has no playing native action.");

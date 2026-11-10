@@ -70,6 +70,10 @@
     <Compile Include="../../runtime/combat/BattleDamageDisplays.cs" />
     <Compile Include="../../runtime/combat/GearPartyWindow.cs" />
     <Compile Include="../../runtime/combat/GearFuelLine.cs" />
+    <Compile Include="../../runtime/combat/GearSpecialOptions.cs" />
+    <Compile Include="../../runtime/combat/BattlePartyWindow.cs" />
+    <Compile Include="../../runtime/combat/GearCommandPanel.cs" />
+    <Compile Include="../../runtime/combat/GearCockpitDecoration.cs" />
     <Compile Include="../../runtime/combat/BattleEncounter*.cs" />
     <Compile Include="../../runtime/combat/AttackProfile.Import.cs" />
     <Compile Include="../../runtime/combat/BattleDecisions.cs" />
@@ -94,6 +98,9 @@
     <Compile Include="MenuContracts.cs" />
     <Compile Include="GearCombatContracts.cs" />
     <Compile Include="GearFuelLineContracts.cs" />
+    <Compile Include="GearSpecialOptionContracts.cs" />
+    <Compile Include="PartyWindowContracts.cs" />
+    <Compile Include="GearCommandPanelContracts.cs" />
     <Compile Include="TargetMarkerContracts.cs" />
     <Compile Include="NavigationContracts.cs" />
     <Compile Include="ItemContracts.cs" />

@@ -21,6 +21,7 @@ public sealed partial class BattleEncounter
     private readonly BattlePlayerAttack[,,,] _playerAttacks=new BattlePlayerAttack[3,2,8,3];
     private readonly BattleGearAttack[]?[] _gearAttacks=new BattleGearAttack[]?[3];
     private readonly BattleTechnique?[][][] _techniques=[[new BattleTechnique?[16],new BattleTechnique?[16]],[new BattleTechnique?[16],new BattleTechnique?[16]],[new BattleTechnique?[16],new BattleTechnique?[16]]];
+    private readonly GearSpecialOption?[]?[] _specialOptions=new GearSpecialOption?[]?[3];
     private readonly CombatCommand[] _calculate=new CombatCommand[BattleState.SlotCount];
     /// <summary>Compiled reaction programs (program 2) by enemy slot; party attack inputs run them before the commit.</summary>
     private readonly Func<XenoWorld,CommandResult>?[] _reactions=new Func<XenoWorld,CommandResult>?[BattleState.SlotCount];
@@ -197,6 +198,7 @@ public sealed partial class BattleEncounter
                                 }
                                 _gearAttacks[slot]=table;
                             }
+                            if(gear>=0 && profile.TryGetProperty("special_options",out var specialOptions))LoadSpecialOptions(slot,actor,profile.GetProperty("records"),specialOptions);
                             var inputs=profile.GetProperty("inputs");if(inputs.GetArrayLength()!=8)throw new ArgumentException("Missing original attack input choices.");
                             for(int step=0;step<8;step++)
                             {

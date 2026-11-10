@@ -41,6 +41,9 @@ public partial class ValidateGearEncounter:Node
             // --booster: the second party slot opens its first turn with Booster (page 15h) like a player would;
             // --capture-prefix=<path> saves the HUD on the first command ring and on the first turn-end fuel result.
             bool booster=Array.Exists(OS.GetCmdlineUserArgs(),static argument=>argument=="--booster");int boosterStage=0,drains=0;long boosterFuel=0;bool hudShot=false,drainShot=false;
+            // --special-options: on the first mounted turn of slot 0 the player opens Special Options (page 18h), confirms the
+            // entry under the cursor, walks the cursor to the last entry and cancels back to the ring (8008cfb8).
+            bool specialOptions=Array.Exists(OS.GetCmdlineUserArgs(),static argument=>argument=="--special-options");int specialStage=0,specialWait=0,specialListed=0,specialRefusals=0;
             string capturePrefix="";foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--capture-prefix="))capturePrefix=argument[17..];
             bool captured=false;int lastPlaybackTick=0;int partyAttacked=0,partyLanded=0,crossFormHits=0,struckTerms=0;var deathblowShots=new System.Collections.Generic.HashSet<int>();var pendingShots=new System.Collections.Generic.List<(int Tick,int Action)>();int deathblowDelay=120;
             foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--deathblow-delay="))deathblowDelay=int.Parse(argument[18..],System.Globalization.CultureInfo.InvariantCulture);CharacterState? citan=null;long unusedGearFuel=0;
@@ -106,6 +109,39 @@ public partial class ValidateGearEncounter:Node
                         else if(boosterStage==1 && final.Controls.Menu==0x15){buttons=0x20;boosterStage=2;boosterFuel=final[1].Character.Gear.Fuel;GD.Print($"GEAR_BOOSTER_ON slot=1 fuel={boosterFuel} status80={final[1].Character.Gear.Status80:x}");}
                         else if(boosterStage==1)throw new InvalidOperationException($"Booster page is not reachable: menu={final.Controls.Menu:x} disabled={final[1].Character.CommandsEnabled:x}.");
                     }
+                    else if(specialOptions && specialStage<9 && (tick&1)==0 && encounter.PlayerCanAct && final.Cycle.Slot==0 && final[0].Mounted)
+                    {
+                        var selection=final.Selection;bool open=selection.Kind==BattleSelectionKind.SpecialOptions && selection.Stage==BattleSelectionStage.List;
+                        switch(specialStage)
+                        {
+                            case 0 when selection.Stage==BattleSelectionStage.Idle && final.Controls.Menu==0x10:buttons=0x1000;specialStage=1;break;
+                            case 1:if(final.Controls.Menu!=0x13)throw new InvalidOperationException($"Ether page not reached: menu={final.Controls.Menu:x}.");buttons=0x1000;specialStage=2;break;
+                            case 2:if(final.Controls.Menu!=0x18)throw new InvalidOperationException($"Special Options page not reached: menu={final.Controls.Menu:x} disabled={final[0].Character.CommandsEnabled:x}.");buttons=0x20;specialStage=3;break;
+                            case 3:
+                                if(!open)throw new InvalidOperationException("Confirm on page 18h did not open the Special Options list.");
+                                if(++specialWait<8)break;
+                                for(int option=0;option<4;option++)if(encounter.SpecialOptionListed(option))specialListed++;
+                                if(capturePrefix!=""){await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);using var image=GetViewport().GetTexture().GetImage();image.SavePng(capturePrefix+"-special.png");}
+                                specialRefusals=encounter.SpecialOptionRefusals;buttons=0x20;specialStage=4;specialWait=0;break;
+                            case 4:
+                                if(selection.Stage==BattleSelectionStage.Targeting){buttons=0x40;break;} // a listed entry opened the target selector: back to the list
+                                if(!open)throw new InvalidOperationException("The Special Options list closed on confirm.");
+                                if(!encounter.SpecialOptionListed(0) && encounter.SpecialOptionRefusals!=specialRefusals+1)throw new InvalidOperationException("8008cde4 accepted an unlisted Special Option.");
+                                buttons=0x4000;specialStage=5;break;
+                            case 5 or 6 or 7:buttons=0x4000;specialStage++;break;
+                            case 8:
+                                if(selection.Cursor!=3)throw new InvalidOperationException($"The Special Options cursor did not stop on the last entry: {selection.Cursor}.");
+                                if(++specialWait<8)break;
+                                if(capturePrefix!=""){await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);using var image=GetViewport().GetTexture().GetImage();image.SavePng(capturePrefix+"-special-last.png");}
+                                buttons=0x40;specialStage=9;break;
+                        }
+                        if(specialStage==9 && buttons==0x40)GD.Print($"GEAR_SPECIAL_OPTIONS_OPENED listed={specialListed} refusals={encounter.SpecialOptionRefusals} fuel={final[0].Character.Gear.Fuel} learned={final[0].Character.GearCommandFlags:x} commands={final[0].Character.CommandsEnabled:x}");
+                    }
+                    else if(specialOptions && specialStage==9 && (tick&1)==0 && encounter.PlayerCanAct)
+                    {
+                        if(final.Selection.Stage!=BattleSelectionStage.Idle || final.Controls.Menu!=0x18 || !final.Controls.Ready)throw new InvalidOperationException("Cancel did not return to page 18h.");
+                        specialStage=10;GD.Print("GEAR_SPECIAL_OPTIONS_CANCELLED page=18");
+                    }
                     else if(routePlayer && (tick&1)==0 && encounter.PlayerCanAct && final[final.Cycle.Slot].Mounted)buttons=ValidateTransport.GearCommand(encounter);
                     else if((tick&1)==0 && encounter.PlayerCanAct)
                     {
@@ -147,7 +183,8 @@ public partial class ValidateGearEncounter:Node
                     if(mixed && (partyLanded!=3 || partyAttacked!=3 || (crossFormHits&3)!=3 || (crossFormHits&24)!=24 || citan!.Gear.Fuel!=unusedGearFuel))throw new InvalidOperationException($"Mixed scene did not exercise its shared actors: party={partyAttacked} cross_form={crossFormHits}.");
                     if(mixed)GD.Print($"XENO_MIXED_SCENE_PASS mounted_party=1 on_foot_party=1 mounted_enemy=1 on_foot_enemy=1 cross_form_actors={crossFormHits} original_drawings=1 shared_results=1 retained_field_return=1");
                     if(booster && (boosterStage!=2 || drains==0))throw new InvalidOperationException("The Booster was not engaged or drained no fuel at a turn end.");
-                    GD.Print($"XENO_GEAR_ENCOUNTER_PASS booster={(booster?1:0)} fuel_drains={drains} battle={battle} pilot={pilot} gear={fei.Gear.Id} player_input=1 attacks={attacks} fuel_spent={initialFuel-fei.Gear.Fuel} canonical_pilot=1 retained_field_return=1 original_results=1");
+                    if(specialOptions && specialStage!=10)throw new InvalidOperationException("The Special Options list was never opened and cancelled.");
+                    GD.Print($"XENO_GEAR_ENCOUNTER_PASS booster={(booster?1:0)} special_options={(specialOptions?1:0)} fuel_drains={drains} battle={battle} pilot={pilot} gear={fei.Gear.Id} player_input=1 attacks={attacks} fuel_spent={initialFuel-fei.Gear.Fuel} canonical_pilot=1 retained_field_return=1 original_results=1");
                     GetNode<SceneManager>("/root/SceneManager")._Notification((int)NotificationWMCloseRequest);return;
                 }
                 loop._PhysicsProcess(1d/loop.SceneTickHz);if(tick%4==0)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
