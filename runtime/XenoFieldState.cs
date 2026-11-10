@@ -39,6 +39,9 @@ public sealed class ScriptEntityState : ActorPhysicsState
         get => Character!=null && (Flags0&0x01000001)==0x01000000;
         set => Flags0=value?Flags0|0x01000000u:Flags0&~0x01000000u;
     }
+    /// <summary>Retail 80081234 runs the surface push (80082620) for a body whose flags0 has neither 0x1 (disabled)
+    /// nor 0x10000 and whose flags4 & 0x600 is not 0x200.</summary>
+    public override bool SurfacePushed => (Flags0&0x10001)==0 && (Flags4&0x600)!=0x200;
     private float _fixedFacing;
     public override float? FixedFacing
     {
