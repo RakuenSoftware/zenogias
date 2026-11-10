@@ -218,7 +218,7 @@ public partial class ValidateNativeEncounter:Node
                         { if (!encounter.Defend()) throw new InvalidOperationException("The original Defend command failed.");defended=true; }
                     }
                     int buttons=0;
-                    if ((tick&1)==0 && encounter.PlayerCanAct && !defeat) buttons=escape?(state.Controls.Menu==9?0x20:0x8000):(waitEnemy || state.RemainingAp<3) && state.Controls.Menu==5?0x80:0x20;
+                    if ((tick&1)==0 && encounter.PlayerCanAct && !defeat) buttons=escape?(state.Controls.EscapeCommand?0x20:0x8000):(waitEnemy || state.RemainingAp<3) && state.Controls.AttackPage?0x80:0x20;
                     if (escape && state.Phase==BattlePhase.Escaped) sawResults=true;
                     bool holding=false;
                     if (state.Phase==BattlePhase.Victory)

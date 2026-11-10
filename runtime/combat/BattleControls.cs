@@ -11,6 +11,16 @@ public sealed class BattleControls
     public long TurnSeen,PreviewReset;
     public bool Ready=true,ItemsEnabled;
     public int CameraActor=-1,CameraTarget=-1;
+    // Retail menu byte (state +2ddh): pages 1..10 are the on-foot ring, 10h..18h the Gear ring (80080508..800805f8),
+    // 5 the on-foot attack page and 19h the Gear attack page (80083948).
+    public bool AttackPage => Menu is 5 or 0x19;
+    public bool AttackCommand => Menu is 1 or 0x10;
+    public bool ItemCommand => Menu is 2 or 0x11 or 0x16;
+    public bool GuardCommand => Menu is 3 or 0x12;
+    public bool TechniqueCommand => Menu is 4 or 0x13;
+    public bool EscapeCommand => Menu is 9 or 0x17;
+    public bool BoosterCommand => Menu==0x15;
+    public bool SpecialCommand => Menu==0x18;
     public ushort CameraMask => (ushort)(CameraActor<0?TargetMask:(1<<CameraActor)|((uint)CameraTarget<11?1<<CameraTarget:0));
     public readonly BattleTargetMarker[] Markers=new BattleTargetMarker[BattleState.SlotCount];
     public byte[] MarkerColors=[];

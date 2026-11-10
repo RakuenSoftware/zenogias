@@ -5,14 +5,28 @@ namespace Xeno.Combat;
 
 public sealed partial class BattleEncounter
 {
+    private readonly int[] _gearMapping=new int[28];
     public ReadOnlySpan<int> CommandMapping
     {
         get
         {
             if (!ReferenceEquals(World.Battle,State) || State.Cycle.Slot is <0 or >2) return ReadOnlySpan<int>.Empty;
-            int loadout=State[State.Cycle.Slot].Character.CommandLoadout;
+            var actor=State[State.Cycle.Slot];int loadout=actor.Character.CommandLoadout;
             if ((uint)loadout>=_menuMappings.Length) throw new InvalidOperationException("No original command mapping exists for this character.");
-            return _menuMappings[loadout];
+            if(!actor.Mounted || _gearAttacks[actor.Slot] is not { } table)return _menuMappings[loadout];
+            // Retail 8007ff14 (Gear turn setup): after the turn snapshot it writes the three basic records' fuel
+            // costs (low byte of table 800d2c0c) into the slot's selector bytes 10h..12h, 14h..16h and 18h..1ah as
+            // left-aligned digit glyphs 83h+digit; unused cells stay ffh. The attack page layout (18) reads them.
+            _menuMappings[loadout].CopyTo(_gearMapping,0);
+            for(int record=0;record<3;record++)
+            {
+                int cost=table[record].Fuel&255,cell=16+4*record,written=0;
+                _gearMapping[cell]=_gearMapping[cell+1]=_gearMapping[cell+2]=255;
+                if(cost>=100){_gearMapping[cell+written++]=0x83+cost/100;cost%=100;}
+                if(cost>=10 || written!=0){_gearMapping[cell+written++]=0x83+cost/10;cost%=10;}
+                _gearMapping[cell+written]=0x83+cost;
+            }
+            return _gearMapping;
         }
     }
     private CommandResult InitializePlayerControls()
@@ -21,7 +35,9 @@ public sealed partial class BattleEncounter
         var priority=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.PrioritizeTargets,actor,Targets:_opponents[cycle.Slot]));if (!priority.Succeeded) return priority;
         State.Selection.Stage=BattleSelectionStage.Idle;State.Navigation.Order=State.Priority.Entries;
         controls.TurnSeen=cycle.Requested;controls.Ready=true;controls.NavigationArmed=0;
-        controls.Menu=(actor.Status7c&2)!=0?2:(actor.Character.CommandsEnabled&0x40)!=0?4:1;
+        // Retail 80080508..800805f8: a mounted actor opens on Attack (10h), or Ether (13h) when Attack is disabled;
+        // only the on-foot branch moves a confused actor to Item.
+        controls.Menu=actor.Mounted?((actor.Character.CommandsEnabled&0x40)!=0?0x13:0x10):(actor.Status7c&2)!=0?2:(actor.Character.CommandsEnabled&0x40)!=0?4:1;
         State.SelectedTarget=IsPlayerTarget(actor.CurrentTarget)?actor.CurrentTarget:State.Priority.Default;
         controls.CameraActor=cycle.Slot;controls.CameraTarget=State.SelectedTarget;
         controls.TargetMask=State.SelectedTarget<0?0:1<<State.SelectedTarget;return CommandResult.Success;
@@ -37,15 +53,20 @@ public sealed partial class BattleEncounter
         if (!controls.Ready) return false;
         var actor=State[State.Cycle.Slot];int disabled=actor.Character.CommandsEnabled;
         bool confirm=(pressed&0xb0)!=0 && (pressed&0xf000)==0 && ((pressed&0x20)!=0 || (pressed&0x40)==0);
-        if (controls.Menu==3 && confirm) return Defend();
-        if (controls.Menu==9 && confirm) return Escape().Succeeded;
+        // The Gear ring's confirm handlers are the on-foot ones: 80082d84 Charge (guard 8009aa44), 800835b4 Escape
+        // (8009a9d0), 80082be8/80083378 Item (8008bed8), 80082fb4 Ether (8008b478). Booster is 800830dc.
+        if (controls.GuardCommand && confirm) return Defend();
+        if (controls.EscapeCommand && confirm) return Escape().Succeeded;
         // The item capability is enabled only when its actual selector owns this input.
-        if (controls.Menu==2 && confirm) return OpenItems();
-        if (controls.Menu==4 && confirm) return OpenTechniques();
+        if (controls.ItemCommand && confirm) return OpenItems();
+        if (controls.TechniqueCommand && confirm) return OpenTechniques();
+        if (controls.BoosterCommand && confirm) return Booster();
+        // Special Options (80083780 -> 8008cfb8) is not converted: confirm on page 18h is refused.
         int direction=(pressed&0x2000)!=0?0:(pressed&0x4000)!=0?1:(pressed&0x8000)!=0?2:(pressed&0x1000)!=0?3:-1;
-        if (direction>=0 && controls.Menu is 1 or 2 or 3 or 4 or 7 or 8 or 9 or 10)
+        if (direction>=0 && controls.Menu is 1 or 2 or 3 or 4 or 7 or 8 or 9 or 10 or (>=0x10 and <=0x13) or (>=0x15 and <=0x18))
         {
             var route=_menuRoutes[controls.Menu,direction];
+            if(route.Destination==0)throw new InvalidOperationException("Reinstall this battle: its combat package has no routes for the Gear command ring.");
             if (route.Disabled==0 || (disabled&route.Disabled)==0) { controls.Menu=route.Destination;controls.NavigationArmed=0;return true; }
             if (route.Alternate>=0)
             {
@@ -59,22 +80,22 @@ public sealed partial class BattleEncounter
             return false;
         }
         // Retail 800819e0 locks the target cursor once an attack is accepted, on foot and in a Gear.
-        if (controls.Menu==5 && direction>=0 && !State.FormationCommitted && !(actor.Mounted && State.GearStep!=0) && State.SelectedTarget>=0)
+        if (controls.AttackPage && direction>=0 && !State.FormationCommitted && !(actor.Mounted && State.GearStep!=0) && State.SelectedTarget>=0)
         {
             var navigation=State.Navigation;navigation.Current=State.SelectedTarget;navigation.Direction=direction;navigation.Requested=checked(navigation.Requested+1);
             var moved=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.NavigateTarget));if (!moved.Succeeded) throw new InvalidOperationException(moved.Error);
             State.SelectedTarget=navigation.Selected;controls.CameraActor=State.Cycle.Slot;controls.CameraTarget=navigation.Selected;controls.TargetMask=1<<navigation.Selected;return true;
         }
-        if (controls.Menu==5 && (pressed&0x40)!=0 && (pressed&0xf020)==0)
+        if (controls.AttackPage && (pressed&0x40)!=0 && (pressed&0xf020)==0)
         {
             if (State.FormationCommitted || actor.Mounted && State.GearStep!=0) return EndAttack();
             if (State.RemainingAp==actor.Character.ApPerTurn)
             {
-                controls.Menu=1;controls.PreviewReset=checked(controls.PreviewReset+1);actor.Position=actor.Home;return true;
+                controls.Menu=controls.Menu==0x19?0x10:1;controls.PreviewReset=checked(controls.PreviewReset+1);actor.Position=actor.Home;return true;
             }
         }
-        if (controls.Menu==1 && confirm) return Approach(State.SelectedTarget);
-        if (controls.Menu==5 && (pressed&0xf000)==0)
+        if (controls.AttackCommand && confirm) return Approach(State.SelectedTarget);
+        if (controls.AttackPage && (pressed&0xf000)==0)
         {
             if ((pressed&0x20)!=0) return Attack(3,State.SelectedTarget);
             if ((pressed&0x80)!=0 && (pressed&0x60)==0) return Attack(1,State.SelectedTarget);

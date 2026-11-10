@@ -18,6 +18,19 @@ class BattleRulesCompiler:
                 9:((7,0x400,1,0x40),(8,0x10),(3,0),(10,0x100,4,0x20)),
                 10:((7,0x400,1,0x40),(8,0x10),(9,0x80,3,0),(4,0x20)),
             }
+    GEAR_MENU_ROUTES={
+                # Gear ring (handlers 800829f4, 80082bb0, 80082d4c, 80082f7c, 800830a8, 80083340, 80083580, 80083748):
+                # 10h Attack, 11h Item, 12h Charge, 13h Ether; second page 15h Booster, 16h Item, 17h Escape,
+                # 18h Special Options. Command masks: 40h Attack, 8 Item, 200h Ether, 4 Booster, 80h Escape, 800h Special.
+                0x10:((0x15,4),(0x11,8),(0x12,0),(0x13,0x200,0x18,0x800)),
+                0x11:((0x10,0x40),(0x16,8),(0x12,0),(0x13,0x200,0x18,0x800)),
+                0x12:((0x10,0x40),(0x11,8),(0x17,0x80),(0x13,0x200,0x18,0x800)),
+                0x13:((0x10,0x40),(0x11,8),(0x12,0),(0x18,0x800)),
+                0x15:((0x10,0x40),(0x16,8),(0x17,0x80,0x12,0),(0x18,0x800,0x13,0x200)),
+                0x16:((0x15,4,0x10,0x40),(0x11,8),(0x17,0x80,0x12,0),(0x18,0x800,0x13,0x200)),
+                0x17:((0x15,4,0x10,0x40),(0x16,8),(0x12,0),(0x18,0x800,0x13,0x200)),
+                0x18:((0x15,4,0x10,0x40),(0x16,8),(0x17,0x80,0x12,0),(0x13,0x200)),
+            }
     CAMERA_FIT_COMMAND=dict(type='camera.fit',args=dict(reference_distance=64,minimum_distance=16,radius=120,reference_size=[320,224],elevation=3*math.pi/32,response=.125,quantum=1/64,projection_quantum=1,visible_only=False),args_from=dict(actors=['battle','controls','camera_actors']))
     @classmethod
     def from_disc(cls,disc,field,battle,*,party=(),character_library=(),party_capacity=3):
@@ -1339,7 +1352,7 @@ class BattleRulesCompiler:
         overlay=unpack(disc.file(disc.dirs[1]+14));base=0x8006faf0
         if hashlib.sha256(overlay).hexdigest()!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':raise ValueError('Unverified retail menu controls.')
         templates=[list(overlay[pointer-base:pointer-base+8]) for pointer in struct.unpack_from('<19I',overlay,0x800c20f0-base)]
-        return dict(loadouts=[templates[index]+templates[16][:4]+templates[17][:4]+[255]*12 for index in range(16)],routes={str(menu):list(directions) for menu,directions in BattleRulesCompiler.MENU_ROUTES.items()})
+        return dict(loadouts=[templates[index]+templates[16][:4]+templates[17][:4]+[255]*12 for index in range(16)],routes={str(menu):list(directions) for menu,directions in (*BattleRulesCompiler.MENU_ROUTES.items(),*BattleRulesCompiler.GEAR_MENU_ROUTES.items())})
 
     @staticmethod
     def basic_chain(disc):
