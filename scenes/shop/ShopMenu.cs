@@ -35,7 +35,7 @@ public partial class ShopMenu : Node
         if (_graphics==null || _graphicsRevision!=assets.Revision)
         {
             if (!assets.ResolvedAssets.TryGetValue("shop.interface",out string? path)) throw new InvalidOperationException("Missing installed original shop interface.");
-            using var source=JsonDocument.Parse(FileAccess.GetFileAsBytes(path));var graphics=new ShopGraphics(source.RootElement,assets.ResolvedAssets);
+            using var source=JsonDocument.Parse(FileAccess.GetFileAsBytes(path));var graphics=new ShopGraphics(source.RootElement,assets.ResolvedAssets,assets.InterfaceScaling);
             _graphics?.Dispose();_graphics=graphics;_graphicsRevision=assets.Revision;
         }
         if (field.PrepareScreenQuads("shop.backdrop",1)!=Error.Ok || field.PrepareScreenQuads("shop.menu",256)!=Error.Ok) throw new InvalidOperationException("Cannot prepare original merchant drawings.");

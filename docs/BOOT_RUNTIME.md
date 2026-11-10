@@ -289,14 +289,28 @@ godot-dotnet --headless --editor --import --path . --quit
 godot-dotnet --path .
 ```
 
-## Character sprite enhancement
+## Enhanced 2D art and text
 
-The Xenogears Settings dialog includes **Enhanced sprites**. It applies Scale2x
-to native-sized character images in memory, without modifying the installed
-files. Disable it for unfiltered source pixels. Higher-resolution content-pack
-images bypass this filter. The shared renderer retains the authored sprite size
-and foot anchor when image resolution increases. Decoded/enhanced images are
-reused within a field and released from the loader cache at the next field load.
+The shared graphics settings have two independent switches, each with a 2x, 4x
+or 8x factor:
+
+- **Enhanced 2D art** (default on, 2x) enlarges character sprites, dialogue
+  portraits, title/menu images and battle/shop interface tiles with the
+  engine's crisp Scale2x-family filter (AdvMAME2x/4x/8x). No new colours are
+  introduced.
+- **Enhanced text** (default on, 4x) renders the original dialogue font and the
+  pre-rendered battle/shop labels (`*.names.*` textures) at the higher
+  resolution with anti-aliased edges: glyph coverage is interpolated and
+  thresholded, so diagonals and corners become smooth while one-pixel strokes
+  keep their weight and labels keep their exact ink and outline colours.
+
+Either can be switched off for original pixels without affecting the other.
+Enlargement happens in memory when assets load and never modifies installed
+files. Draw sizes, glyph advances and sprite foot anchors stay in original
+pixels; only the sampled texture gains resolution. Higher-resolution
+content-pack sprites bypass the filter. A changed setting applies to title
+images immediately and to field, battle and shop art at the next field load.
+Earlier `xeno/enhance_sprites` preferences migrate to `graphics/enhance_sprites`.
 
 The synthetic check needs no original sprite content:
 

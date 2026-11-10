@@ -24,25 +24,53 @@ public partial class XenogearsAssets : Node
     public Texture2D? TitleTexture;
     public readonly List<ContentPack> Packs = new();
     public readonly List<string> EnabledPacks = new(), PackErrors = new();
-    private readonly Dictionary<(string Path, bool Enhanced, int Width, int Height), Texture2D> _characterImages = new();
+    private readonly Dictionary<(string Path, TextureScaling Scaling, int Width, int Height), Texture2D> _characterImages = new();
     private readonly Dictionary<(int Character, bool Right), Texture2D> _portraitImages = new();
-    private bool _enhanceSprites = true;
-    public bool EnhanceSprites
-    {
-        get => _enhanceSprites;
-        set { if (_enhanceSprites == value) return; _enhanceSprites = value; _characterImages.Clear(); }
-    }
+    /// <summary>Shared display preferences; the autoload in the running game.</summary>
+    public DisplaySettings? Display { get; set; }
+    /// <summary>Enhanced 2D art (sprites, portraits, menus, interface tiles); original pixels when disabled.</summary>
+    public TextureScaling SpriteScaling => Display?.SpriteScaling ?? new(DisplaySettings.DefaultSpriteScale, false);
+    /// <summary>Enhanced text (dialogue font and pre-rendered labels); original pixels when disabled.</summary>
+    public TextureScaling TextScaling => Display?.FontScaling ?? new(DisplaySettings.DefaultFontScale, true);
+    /// <summary>Installed interface textures: pre-rendered text labels follow the text setting, all other tiles the 2D art setting.</summary>
+    public TextureScaling InterfaceScaling(string key) => key.Contains(".names.", StringComparison.Ordinal) ? TextScaling : SpriteScaling;
     public override void _Ready()
     {
         if (FileAccess.FileExists("user://xenogears/manifest.json")) RootPath = "user://xenogears/";
+        var display = GetNode<DisplaySettings>("/root/DisplaySettings"); Display = display;
         using var config = new ConfigFile();
         if (config.Load(DisplaySettings.Preferences) == Error.Ok)
         {
+            // Earlier builds stored a Xeno-only sprite toggle; the shared preference replaces it.
+            if (config.HasSectionKey("xeno", "enhance_sprites") && !config.HasSectionKey("graphics", "enhance_sprites"))
+                display.SetAssetScaling(config.GetValue("xeno", "enhance_sprites", true).AsBool(), display.SpriteScale, display.EnhanceText, display.FontScale);
             using var packs = config.GetValue("content", "packs", new GArray());
             if (packs.VariantType == Variant.Type.Array) foreach (var id in packs.AsGodotArray()) if (id.VariantType == Variant.Type.String) EnabledPacks.Add(id.AsString());
             if (packs.VariantType == Variant.Type.PackedStringArray) EnabledPacks.AddRange(packs.AsStringArray());
         }
         ReloadAssets();
+        display.AssetScalingChanged += OnAssetScalingChanged;
+    }
+    public override void _ExitTree() { if (Display is { } display && IsInstanceValid(display)) display.AssetScalingChanged -= OnAssetScalingChanged; }
+    private void OnAssetScalingChanged()
+    {
+        _characterImages.Clear(); _portraitImages.Clear(); Revision = unchecked(Revision + 1);
+        if (Failure == "") try { LoadTitleTextures(); } catch (FormatException error) { Failure = error.Message; }
+    }
+    private void LoadTitleTextures()
+    {
+        foreach (string key in new[] { "title", "menu_new_game", "menu_continue", "menu_sound", "menu_settings", "menu_cursor", "menu_orb", "menu_orb_selected" })
+        {
+            using var image = new Image();
+            if (image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(ResolvedAssets[key])) != Error.Ok || image.IsEmpty()) throw new FormatException("Cannot decode installed image: " + key);
+            var texture = ScaledTexture(image, SpriteScaling); if (key == "title") TitleTexture = texture; else MenuTextures[key[5..]] = texture;
+        }
+    }
+    /// <summary>Texture at the requested enlargement; draw sizes stay in original pixels.</summary>
+    private static ImageTexture ScaledTexture(Image image, TextureScaling scaling)
+    {
+        if (!scaling.Enlarges) return ImageTexture.CreateFromImage(image);
+        using var enlarged = scaling.Apply(image); return ImageTexture.CreateFromImage(enlarged);
     }
     public long Revision { get; private set; }
     public void ReloadAssets()
@@ -86,12 +114,7 @@ public partial class XenogearsAssets : Node
             var program = title.RootElement;
             if (program.GetProperty("schema").GetInt32() != 1 || program.GetProperty("catalog").ValueKind != JsonValueKind.Array || program.GetProperty("world").ValueKind != JsonValueKind.Object || program.GetProperty("actions").ValueKind != JsonValueKind.Object) throw new FormatException("Installed title events are invalid.");
             BootMovie = new VideoStreamTheora { File = ResolvedAssets["boot_movie"] }; OpeningMovie = new VideoStreamTheora { File = ResolvedAssets["opening_movie"] }; StarsMovie = new VideoStreamTheora { File = ResolvedAssets["stars_movie"] };
-            foreach (string key in new[] { "title", "menu_new_game", "menu_continue", "menu_sound", "menu_settings", "menu_cursor", "menu_orb", "menu_orb_selected" })
-            {
-                using var image = new Image();
-                if (image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(ResolvedAssets[key])) != Error.Ok || image.IsEmpty()) throw new FormatException("Cannot decode installed image: " + key);
-                var texture = ImageTexture.CreateFromImage(image); if (key == "title") TitleTexture = texture; else MenuTextures[key[5..]] = texture;
-            }
+            LoadTitleTextures();
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or FormatException or OverflowException) { Failure = error.Message; }
     }
@@ -150,7 +173,7 @@ public partial class XenogearsAssets : Node
         string asset = "graphics/dialogue.portrait." + character + (right ? ".right" : ".left");
         string path = ResolvedAssets.GetValueOrDefault(asset, ""); if (path == "") return null;
         using var image = Image.LoadFromFile(path); if (image == null) return null;
-        prepared = ImageTexture.CreateFromImage(image); _portraitImages.Add(key, prepared); return prepared;
+        prepared = ScaledTexture(image, SpriteScaling); _portraitImages.Add(key, prepared); return prepared;
     }
     public GDictionary FieldContent(Variant id)
     {
@@ -183,31 +206,15 @@ public partial class XenogearsAssets : Node
         {
             var frame = frames[key].AsGodotDictionary(); string texturePath = ResolvedAssets.GetValueOrDefault(frame.GetValueOrDefault("asset", "").AsString(), "");
             if (texturePath == "") return new();
-            var authored = frame.GetValueOrDefault("size"); int authoredWidth = 0, authoredHeight = 0;
-            if (EnhanceSprites && authored.VariantType == Variant.Type.Array && authored.AsGodotArray().Count == 2) { authoredWidth = authored.AsGodotArray()[0].AsInt32(); authoredHeight = authored.AsGodotArray()[1].AsInt32(); }
-            var cacheKey = (texturePath, EnhanceSprites, authoredWidth, authoredHeight);
+            var authored = frame.GetValueOrDefault("size"); int authoredWidth = 0, authoredHeight = 0; var scaling = SpriteScaling;
+            if (scaling.Enlarges && authored.VariantType == Variant.Type.Array && authored.AsGodotArray().Count == 2) { authoredWidth = authored.AsGodotArray()[0].AsInt32(); authoredHeight = authored.AsGodotArray()[1].AsInt32(); }
+            var cacheKey = (texturePath, scaling, authoredWidth, authoredHeight);
             if (_characterImages.TryGetValue(cacheKey, out var cached)) { images[key] = cached; continue; }
             using var image = new Image(); if (image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok) return new();
             Texture2D texture;
-            if (EnhanceSprites && image.GetWidth() == authoredWidth && image.GetHeight() == authoredHeight)
-            {
-                // Scale2x operates on the user's decoded pixels. Community
-                // images above the authored size bypass the built-in filter.
-                image.Convert(Image.Format.Rgba8); int width = image.GetWidth(), height = image.GetHeight();
-                var source = MemoryMarshal.Cast<byte, uint>(image.GetData()); var bytes = new byte[checked(width * height * 16)]; var output = MemoryMarshal.Cast<byte, uint>(bytes.AsSpan()); int stride = width * 2;
-                for (int y = 0; y < height; y++) for (int x = 0; x < width; x++)
-                {
-                    uint center = source[y * width + x], above = source[Math.Max(0, y - 1) * width + x], below = source[Math.Min(height - 1, y + 1) * width + x];
-                    uint left = source[y * width + Math.Max(0, x - 1)], right = source[y * width + Math.Min(width - 1, x + 1)]; int index = y * 2 * stride + x * 2;
-                    output[index] = output[index + 1] = output[index + stride] = output[index + stride + 1] = center;
-                    if (above != below && left != right)
-                    {
-                        if (left == above) output[index] = left; if (above == right) output[index + 1] = right;
-                        if (left == below) output[index + stride] = left; if (below == right) output[index + stride + 1] = right;
-                    }
-                }
-                using var enhanced = Image.CreateFromData(width * 2, height * 2, false, Image.Format.Rgba8, bytes); texture = ImageTexture.CreateFromImage(enhanced);
-            }
+            // The frame's authored size keeps drawing in original pixels. Community
+            // images above the authored size are used as supplied.
+            if (scaling.Enlarges && image.GetWidth() == authoredWidth && image.GetHeight() == authoredHeight) texture = ScaledTexture(image, scaling);
             else texture = ImageTexture.CreateFromImage(image);
             _characterImages[cacheKey] = texture; images[key] = texture;
         }
@@ -216,7 +223,7 @@ public partial class XenogearsAssets : Node
         foreach (var pair in effects.GetValueOrDefault("textures", new GDictionary()).AsGodotDictionary())
         {
             string texturePath = ResolvedAssets.GetValueOrDefault(pair.Value.AsString(), ""); if (texturePath == "") return new();
-            var cacheKey = (texturePath, false, 0, 0);
+            var cacheKey = (texturePath, TextureScaling.Original, 0, 0);
             if (!_characterImages.TryGetValue(cacheKey, out var texture))
             {
                 using var image = new Image(); if (image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok) return new();
@@ -232,7 +239,7 @@ public partial class XenogearsAssets : Node
         using var definition = System.Text.Json.JsonDocument.Parse(FileAccess.GetFileAsBytes(path));
         string texturePath = ResolvedAssets.GetValueOrDefault(definition.RootElement.GetProperty("texture").GetString()!, ""); if (texturePath == "") return null;
         using var image = Image.LoadFromFile(texturePath); if (image == null) return null;
-        return Wol.Engine.Ui.BitmapFontAsset.Load(definition.RootElement, image);
+        return Wol.Engine.Ui.BitmapFontAsset.Load(definition.RootElement, image, TextScaling.Factor);
     }
     public XenoRigAsset? RigContent(string id)
     {

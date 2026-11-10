@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using Wol.Engine.World;
+using Wol.Engine.Display;
 using Wol.Engine.Ui;
 using ScreenQuad=Wol.Engine.World.FieldScene.ScreenQuad;
 
@@ -47,12 +48,12 @@ public sealed class ShopGraphics : IDisposable
     public Vector2 HeaderPriceOrigin { get; }
     private readonly ScreenGlyphAtlas _atlas;
 
-    public ShopGraphics(JsonElement source,IReadOnlyDictionary<string,string> assets)
+    public ShopGraphics(JsonElement source,IReadOnlyDictionary<string,string> assets,Func<string,TextureScaling>? scaling=null)
     {
         if (source.GetProperty("schema").GetInt32()!=1) throw new ArgumentException("Unsupported original shop graphics schema.");
         try
         {
-        _atlas=new(source,assets);var textures=_atlas.Textures;Glyphs=_atlas.Glyphs;
+        _atlas=new(source,assets,null,scaling);var textures=_atlas.Textures;Glyphs=_atlas.Glyphs;
         foreach (var (name,table) in new[]{("names",Names),("prices",Prices),("sale_prices",SalePrices),("descriptions",Descriptions),("text",Text),("counts",Counts),("row_counts",RowCounts)})
             foreach (var entry in source.GetProperty(name).EnumerateObject())
             {

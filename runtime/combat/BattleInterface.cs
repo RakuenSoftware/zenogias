@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text.Json;
+using Wol.Engine.Display;
 using Wol.Engine.Ui;
 using Wol.Engine.World;
 using ScreenQuad=Wol.Engine.World.FieldScene.ScreenQuad;
@@ -36,12 +37,12 @@ public sealed class BattleInterface : IDisposable
     public int DamageQuadCapacity { get; }
     public int ItemQuadCapacity { get; }
 
-    public BattleInterface(FieldScene scene,JsonElement source,IReadOnlyDictionary<string,string> assets)
+    public BattleInterface(FieldScene scene,JsonElement source,IReadOnlyDictionary<string,string> assets,Func<string,TextureScaling>? scaling=null)
     {
         if (source.GetProperty("schema").GetInt32()!=1) throw new ArgumentException("Unsupported original battle interface schema.");
         _scene=scene;var extra=new List<string>();
         if (source.TryGetProperty("progress_bars",out var bars)) foreach (var bar in bars.EnumerateObject()) extra.Add(bar.Value.GetString()!);
-        _atlas=new(source,assets,extra);
+        _atlas=new(source,assets,extra,scaling);
         try
         {
             _result=source.TryGetProperty("portraits",out var portraits);
