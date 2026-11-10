@@ -23,6 +23,14 @@ internal static class MainMenuContracts
             if(requested)Require(test.GetProperty("parameter").GetInt32()==(test.GetProperty("mode").GetInt32()&0xff),"The original menu parameter is not the fe 99 word.");
             cases++;
         }
+        foreach(var test in root.GetProperty("ownerships").EnumerateArray())
+        {
+            // An entity without flag 0x4000 is not the controlled body: its a7 never reaches the test.
+            bool controlled=test.GetProperty("controlled").GetBoolean();
+            Require(test.GetProperty("ignored").GetBoolean()==!controlled,"The controlled-body test differs from 8009f60c.");
+            if(controlled)Require(MainMenuState.OwnsFrame(test.GetProperty("dialogue").GetBoolean(),test.GetProperty("locked").GetBoolean())==test.GetProperty("owned").GetBoolean(),"Frame ownership differs from 8009f5f4: "+test);
+            cases++;
+        }
         foreach(var test in root.GetProperty("dispatches").EnumerateArray())
         {
             // The original also waits for draw buffer 0 (800adb08), which has no state counterpart.

@@ -65,6 +65,15 @@ def main():
         gates.append(dict(pressed=pressed,disabled=disabled,pending=request!=0xff,control=control,mode=mode,requested=request==0xff and after==0x80,parameter=peek(cpu,0x80059171,'B')))
     assert sum(case['requested'] for case in gates)==6
 
+    # 8009f5f4 (opcode a7): the controlled body's update owns the frame (800adb68 = 1 at 8009f694) or stores "no direction" (8009f9a8).
+    ownerships=[]
+    for flags,slots,lock in itertools.product((0x4000,0),((1,1,1,1),(0,1,1,1),(1,1,0,1),(1,1,1,0),(0,0,0,0)),(0,-1,1)):
+        cpu=machine(executable,field,menu);poke(cpu,0x800b0078,'I',ENTITY);poke(cpu,ENTITY,'I',flags);poke(cpu,0x800b2176,'h',lock);poke(cpu,0x800afe9c,'H',0)
+        for slot,value in enumerate(slots):poke(cpu,0x800c2a14+slot*0x498,'h',value)
+        end=run(cpu,0x8009f5f4,{0x8009f694,0x8009f9a8,0x8009f9bc});assert end in (0x8009f694,0x8009f9a8,0x8009f9bc)
+        ownerships.append(dict(controlled=flags!=0,dialogue=0 in slots,locked=lock!=0,owned=end==0x8009f694,ignored=end==0x8009f9bc))
+    assert sum(case['owned'] for case in ownerships)==1
+
     # 800789b8..: a pending request is served (80078a28) or kept (80078a40).
     dispatches=[]
     for request,buffer,flags in itertools.product((0xff,0x80),(0,1),(0,0x800,0x1000,0x1800,0x4000,0x2000)):
@@ -155,7 +164,7 @@ def main():
         statuses.append(dict(party=party,steps=steps))
     assert any(step['entered']==2 for case in statuses for step in case['steps'])
 
-    fixture=dict(catalog=catalog,statuses=statuses,gates=gates,dispatches=dispatches,variants=variants,opens=opens,loops=loops)
+    fixture=dict(catalog=catalog,ownerships=ownerships,statuses=statuses,gates=gates,dispatches=dispatches,variants=variants,opens=opens,loops=loops)
     export=next((argument[9:] for argument in sys.argv if argument.startswith('--export=')),None)
     if export:
         Path(export).write_text(json.dumps(fixture));print(f'XENO_MAIN_MENU_EXPORTED gates={len(gates)} opens={len(opens)} loops={len(loops)}');return
