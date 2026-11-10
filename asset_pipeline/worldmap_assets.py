@@ -138,6 +138,9 @@ class WorldMapAssetImporter(FieldAssetImporter):
         # mode 7 (Yggdrasil types 3 and 4, never in configurations 0 and 1) takes b+7 instead. b+5 is byte for byte
         # field music 40 with its bank 46 (b+4), in all nine story maps.
         commands.append(dict(type='music.play',args=dict(asset=str(MAP_MUSIC))))
+        # 0x8009161c..0x80091648: the shoulder buttons move the camera heading target by 0x200 (45 degrees) at 0x40 per
+        # frame, eight frames a step.
+        commands.append(dict(type='camera.orbit_control',args=dict(enabled=True,step_radians=math.pi/4,ticks=8)))
         catalog=[dict(id='worldmap.init',auto_start=True,entry='done',enter_commands=commands,nodes={'done':dict(transitions=[dict(automatic=True,end='ready')])})]
         catalog.append(dict(id='worldmap.source_tick',auto_start=True,entry='wait',nodes={
             'wait':dict(transitions=[dict(automatic=True,commands=[dict(type='wait',args=dict(ticks=1),**{'await':True})],to='update')]),
