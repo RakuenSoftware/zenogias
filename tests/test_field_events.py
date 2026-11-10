@@ -394,6 +394,23 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(snap[0]['to'],'pc.000b')
         self.assertEqual(snap[1]['commands'][0]['type'],'actor.move')
 
+    def test_each_source_instruction_counts_against_the_retail_per_frame_budget(self):
+        # 800a2030 runs each actor through 800a1ec8 with limit 8 (800a2250); listed instructions raise the limit.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('59 010000')),field=69,slot=1).compile()['flow']
+        self.assertEqual(flow['instruction_budget'],dict(group=0,per_tick=8,maximum=0x401))
+        meters={name:[edge.get('meter') for edge in node['transitions']] for name,node in flow['nodes'].items()}
+        self.assertEqual(meters['pc.0000'],[0]);self.assertEqual(meters['pc.0001'],[0])
+        # Synthetic completion nodes are not instructions.
+        self.assertTrue(all(value==[None] for name,value in meters.items() if not name.startswith('pc.000') or '.' in name[7:]))
+        # The startup pass runs under its own budget (800a2de0) and an ending edge bounds nothing.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('59 5a 260380 00')),field=69,slot=0).compile()['flow']
+        self.assertFalse([edge for node in flow['nodes'].values() for edge in node['transitions'] if 'meter' in edge])
+        compiler=FieldEventCompiler(bundle(bytes.fromhex('fedd00 fedd02 9c c9000000 fec1 99 d2')),field=69,slot=1)
+        raised=lambda pc,**edge:compiler.budget_raise(pc,edge)
+        self.assertEqual([raised(0),raised(3),raised(6),raised(11),raised(13),raised(14)],[0x20,0,8,4,4,0x28])
+        # C9 raises the limit only when the player is outside the trigger and the jump is taken (80095898).
+        self.assertEqual([raised(7,when=dict(path=['x'],value=1)),raised(7,when={})],[0,1])
+
     def test_disabled_model_parent_is_removed_only_without_future_observers(self):
         from unittest.mock import patch
         from asset_pipeline.field_events import compile_disc_field

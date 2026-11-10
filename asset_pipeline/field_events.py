@@ -118,6 +118,7 @@ class FieldEventCompiler:
             if entry+1<len(self.code) and self.code[entry]==0x16:self.party_initializers.setdefault(self.code[entry+1],candidate)
         self.id = f'field.{field}.actor.{actor}' if self.title else f'field.{field}.actor.{actor}.script.{slot}'
         self.nodes = {}
+        self.startup_edges = set()  # ids of startup-pass edges (run_startup_pass), not counted per frame
         self.variables = {str(v): 0 for v in [0x400, 0x402, 0x404, 0x406, 0x408, 0x46]}
 
     def word(self, pc):
@@ -3411,6 +3412,7 @@ class FieldEventCompiler:
                 flow['when'] = {'all':[dict(path=requested, op='gt', value_path=completed), dict(path=['entities',str(self.actor),'enabled'],value=True)]}
                 flow['enter'] = [dict(op='copy', path=['requests', f'{self.actor}.{self.slot}', 'running'], value_path=requested)]
                 flow['on_end'] = [dict(op='copy', path=completed, value_path=['requests', f'{self.actor}.{self.slot}', 'running'])]
+            self.meter_instructions(flow)
             return dict(flow=flow, variables=self.variables)
         # The title is presented by its installed raster and native menu controls.
         # These stores were never consumed by that renderer or by the translated
@@ -3521,6 +3523,7 @@ class FieldEventCompiler:
         for name in order:
             for edge in self.nodes[name]['transitions']:
                 found = kind(edge)
+                if found != 'external':self.startup_edges.add(id(edge))
                 if found == 'wait':
                     for command in edge['commands']:
                         if command['type'] == 'wait':command['args']['ticks'] = 0
@@ -3538,6 +3541,51 @@ class FieldEventCompiler:
                              commands=[dict(type='actor.position', args=dict(actor=str(self.actor)), args_from=dict(position=own + ['position']), **{'await': False})],
                              to=target, source=edge.get('source')),
                         walk])
+
+    # Retail field runner 800a1ec8, called once per actor per frame by 800a2030 with a0 = 8 (800a2250) and
+    # 800affec = 1 (800a2244): it stores the limit at 800afc7c, runs one instruction per pass (s0 counts them) and
+    # stops after an instruction when s0 reaches [800afc7c] (800a2000..800a2010), when the instruction ended the
+    # frame (800b00c0 and 800affec both 1, 800a1fe4..800a1ff8), or before the next one when s0 > 0x400 (800a1ef8).
+    # The limit is never reset in that mode (800a1f84 skips the 0xffff reload), so an actor runs at most 8
+    # instructions a frame unless instructions raise [800afc7c]. Writers (all +=, never lowered):
+    # FE C1/C2/8F/BD/A5 (+4: 80088544, 80088778, 8008888c, 80088c00, 80088cd8), FE C8/C9 (+4 through 80088d38,
+    # 80088fdc), FE 90..97 (+4: 80089154..80089b10), 99 (+4, 8008fbc0), 9B 60-66 A3 AB AD-B1 F0 F3 EB-EE and FE A8/A9
+    # (+1: 8008fdb0..8009192c, 80090a7c, 80090b00), 87 and C6 (+0x20: 800967a8, 800a1eb8) - each on every path of
+    # its handler. Path-dependent ones: the dialogue helper 8009c5a8 (D2/D4/F5, FC through 8009c01c) adds 0x20 on
+    # entry (8009c5f0) and 8 more when the actor owns no window yet (8009c6e0, the only path that opens it and
+    # advances; with a window it ends the frame at 8009cc8c); 9C advances only when the actor has no window
+    # (8009bb40, +8); FE DD modes 0 and 1 (+0x20: 8008723c, 800872f0); C9/CB add 1 when the player is outside the
+    # trigger and the jump is taken (80095898, 80095a54), 0A/CC when it is outside and the call is skipped (800954f0,
+    # 80095704). FE 1A's synchronous initializer run (8008b978) restores the caller's limit (8008bc3c).
+    INSTRUCTION_BUDGET = dict(per_tick=8, maximum=0x401)
+    BUDGET_RAISES = {**{op: 1 for op in (0x9b, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0xa3, 0xab, 0xad, 0xae, 0xaf, 0xb0, 0xb1, 0xf0, 0xf3, 0xeb, 0xec, 0xed, 0xee)},
+                     0x99: 4, 0x87: 0x20, 0xc6: 0x20, 0x9c: 8, 0xd2: 0x28, 0xd4: 0x28, 0xf5: 0x28, 0xfc: 0x28}
+    BUDGET_RAISES_FE = {**{ex: 4 for ex in (0xc1, 0xc2, 0x8f, 0xbd, 0xa5, 0xc8, 0xc9, 0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97)}, 0xa8: 1, 0xa9: 1}
+    PRIMARY_NODE = __import__('re').compile(r'pc\.[0-9a-f]{4}(\.return(\.[0-9a-f]{4})+)?')
+
+    def budget_raise(self, pc, edge):
+        op = self.code[pc]
+        if op == 0xfe:
+            ex = self.code[pc + 1]
+            if ex == 0xdd:return 0x20 if self.code[pc + 2] in (0, 1) else 0
+            return self.BUDGET_RAISES_FE.get(ex, 0)
+        if op in (0xc9, 0xcb, 0x0a, 0xcc):return 0 if edge.get('when') else 1
+        return self.BUDGET_RAISES.get(op, 0)
+
+    def meter_instructions(self, flow):
+        """Count every executed source instruction against the actor's per-frame budget (see INSTRUCTION_BUDGET).
+
+        One counted transition per source instruction: the edges leaving its own node (the synthetic completion,
+        joining and branch nodes are not instructions). The startup pass's own instructions run under the
+        startup budget instead (run_startup_pass), and an ending edge leaves nothing to bound.
+        """
+        flow['instruction_budget'] = dict(group=self.actor, **self.INSTRUCTION_BUDGET)
+        for name, node in self.nodes.items():
+            if not self.PRIMARY_NODE.fullmatch(name):continue
+            pc = int(name[3:7], 16)
+            for edge in node['transitions']:
+                if 'end' in edge or 'action' in edge or id(edge) in self.startup_edges:continue
+                edge['meter'] = self.budget_raise(pc, edge)
 
     def schedule_cycles(self):
         """Yield unblocked polling cycles to the shared engine's next logical tick.
