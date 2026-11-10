@@ -575,6 +575,11 @@ class BattleEffectCompiler:
                     self.frame_styles.setdefault(sprite_bank,{})[name]=[dict(sample) for sample in drawn]
                     self.frame_view_counts.setdefault(sprite_bank,{})[name]={0:2,1:4,2:8}[flags&3]
                     commands.append(dict(type='actor.animation',args=dict(actor=actor,name=name)))
+                elif op<0x30 and frame&0xffff>self.sprites[sprite_bank].frame_count:
+                    # The battle sprite VM steps the entity's u16 frame through 8001d2b0 without a bound
+                    # (800c122c / 800c128c) and the composer 8001dae8 builds nothing past the bank
+                    # (8001db50..8001db68), so the last composed picture stays: no drawing change.
+                    frame&=0xffff
                 elif frame or op==0xbe:
                     drawn=self.primary_frame(sprite_bank,frame) if state.get('primary_frames') else frame
                     self.sprites[sprite_bank].frame(drawn)

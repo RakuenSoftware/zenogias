@@ -37,6 +37,10 @@ S03_FIELDS=(103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,
 # sound driver refuses to load field sample bank 189 beside the resident banks for its sounds 178 and 181:
 # 80037fd8 -> 1f).
 LATE_DISC1_FIELDS=(326,327,328,329,330,331,332,333,334,335,336,337,338,339,340,341,342,343,344,345,346,347,348,349,350,351,352,353,354,355,356,357,358,359,360,361,362,363,364,365,366,367,368,369,370,371,372,373,374,375,376,377,378,379,380,381,382,383,384,385,386,387,388,405,406,407,408,409,410,412,413,414,415,416,417,418,419,420,421,422,423,424,425,426,427,428,429,430,431,432,433,434,435,436,437,438,439,440,441,442,443,444,445,446,447,448,449,450,451,452,453,454,455,456,459,460,461,462,463,464,465,466,470,471,472,473,474,475,476,477,478,479,480,481,482,484,485,486,487,492,151,163,303,483,494,495,501,502,504,506,507,508,509,510,511,512,513,516,518,519,520,521,522,523,524,526,527,528,529,530,531,532,533,534,535,536,537,538,539,540,541,542,543,544,545,546,547,548,549,550,551,552,553,554,555,556,557,558,559,560,561,562,563,564,565,566,567,568,569,570,571,572,574,575,576,577,578,580,581,582,583,584,585,586,587,588,589,590,591,592,593,594,595,596,597,598,599,600,601,602,603,604,605,606,607,608,609,610,611,457,458,467,468,469,283,411,491,505,525,573,579)
+# Their rigs carry field mecha commands with no converted handler, which a lost guard (92639f6) used to skip as
+# two bytes: rig 18 (326, 335) and rig 67 (491) OP64, which stores a word at mecha +3e (801e5868) whose readers
+# (801dd4f0, 801dd8e4, 801dd954) are not traced; rig 36 (456) OP1A, a VRAM rectangle copy (801e44e4 -> 8004495c).
+LATE_DISC1_FIELDS=tuple(field for field in LATE_DISC1_FIELDS if field not in (326,335,456,491))
 # (field, formations) of those fields whose every reachable formation converts; the first is the one the
 # importer opens. Each field's formation table is installed under its own key, as the route's earlier fields.
 # None yet. Every Aquvy on-foot formation scans complete except for party and effect programs: Bart's (f9, ec)
@@ -90,6 +94,8 @@ class FieldAssetImporter:
         with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:
             temporary = Path(temporary)
             assets.update(cls.install_fields(disc,destination,(4,2,3,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26,29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,62,72,281,*CAVE_FIELDS,71,293,*YGGDRASIL_FIELDS,*LAIR_FIELDS,*S03_FIELDS)))
+            from . import route_s06_s09
+            assets.update(cls.install_fields(disc,destination,route_s06_s09.FIELDS))
             assets.update(cls.install_party_drawings(disc,destination))
             assets.update(BattleAssetImporter(disc,2,1).install(destination))
             from .worldmap_assets import WorldMapAssetImporter
@@ -103,6 +109,7 @@ class FieldAssetImporter:
             programs += [compile_disc_field(disc,field,party=initial_party if field==3 else [0],reachable_only=True) for field in (1,2,3,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26)]
             programs += [compile_disc_field(disc,field,party=[0,2],reachable_only=True) for field in (29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,72,281,*CAVE_FIELDS,71,293,*YGGDRASIL_FIELDS,*LAIR_FIELDS,*S03_FIELDS)]
             programs.append(compile_disc_field(disc,62,initial_progress=43,party=[0,2],reachable_only=True))
+            programs += route_s06_s09.programs(disc)
             special_resources={command['args']['asset'] for program in programs for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.special_animation'}
             for resource in sorted(special_resources):
                 assets.update(CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+resource-2),drawing_layers=SPECIAL_ANIMATION_LAYERS).install(destination,f'special-{resource}'))
@@ -185,6 +192,7 @@ class FieldAssetImporter:
             assets.update(BattleAssetImporter(disc,131,0).install(destination,audio_cache=audio_cache))
             # Disc 1 after the Thames: the fields of S10 to S17 that convert completely.
             assets.update(cls.install_late_disc1(disc,destination,audio_cache=audio_cache))
+            assets.update(route_s06_s09.install_battles(disc,destination,audio_cache=audio_cache))
             cinematic=json.loads((destination/assets['battle.2.1.cinematic']['file']).read_text())
             requests.update(tuple(request) for request in cinematic['audio_requests'])
             # The title field takes music 14 when it starts after a lost battle (8007908c).

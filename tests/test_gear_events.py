@@ -96,6 +96,17 @@ class GearEventsTests(unittest.TestCase):
         compiler=self.compiler(bytes.fromhex('1fff 4100 0000 0000 0000 0200'));compiler.target='5';compiler.context={'actors':{'4':dict(rig='gear',position=dict(x=0,y=0,z=0)),'5':dict(rig='gear',position=dict(x=0,y=0,z=0))}}
         with self.assertRaisesRegex(ValueError,'selected foreign Gear'):compiler.compile()
 
+    def test_home_placement_moves_the_gear_selected_by_op_1f(self):
+        # Retail 800acfd8 writes the X/Z of s4, the object OP1F selected, from the literal slot's home (Gigafoot
+        # action 34 places its hidden half: 1f 04, 4a 03, 1f fd, 4a 03).
+        compiler=self.compiler(bytes.fromhex('1f05 4a04 1ffd 4a04 0200'))
+        compiler.context={'actors':{'4':dict(rig='gear',position=dict(x=0,y=0,z=0)),'5':dict(rig='gear',position=dict(x=0,y=0,z=0))}}
+        nodes=compiler.compile()['catalog'][-1]['nodes']
+        moved=[command['args']['actor'] for node in nodes.values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.position']
+        self.assertEqual(moved,['5','4'])
+        compiler=self.compiler(bytes.fromhex('1f05 4afd 0200'));compiler.context={'actors':{'4':dict(rig='gear',position=dict(x=0,y=0,z=0)),'5':dict(rig='gear',position=dict(x=0,y=0,z=0))}}
+        with self.assertRaisesRegex(ValueError,'selected foreign Gear'):compiler.compile()
+
     def test_timed_hit_cue_preserves_record_boundary_and_native_display_owner(self):
         source=struct.pack('<hBB',7,6,15)+struct.pack('<hBBBB',8,7,0,0,1)
         records,end=GearEventCompiler.timed_events(source,0,2)

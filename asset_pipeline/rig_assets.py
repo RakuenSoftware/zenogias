@@ -487,6 +487,9 @@ class RigAssetImporter(FieldAssetImporter):
                 elif op==0x08:
                     # Releasing tracks freezes their current sampled pose.
                     pending=None;pending_loop=False;pose_goal=None
+                elif op==0x09:
+                    # Field mecha table entry 9 is the common continuation 801e5974 itself: no operand, no effect.
+                    continue
                 elif op in (0x0a,0x0c,0x19):
                     # Track-mask/render flags and the separate timed-event
                     # cursor do not alter the baked bone coordinates.
@@ -693,6 +696,9 @@ class RigAssetImporter(FieldAssetImporter):
                             if refresh!=1:raise ValueError('A Gear bone scale outside matrix refresh mode 1 is not drawn (801dc5c0).')
                             scale[record]=(scale[record]+vector if relative else vector);scaled_bones.add(record);scale_tracks.pop(record,None)
                     dirty=True
+                # The handler table (801dc040) has no default: a command outside the chain above is not converted
+                # (this guard was lost in 92639f6, after which unknown commands were skipped as two bytes).
+                else:raise ValueError(f'Unconverted Gear animation command {op:#x}.')
                 if advance is not None:
                     if advance or dirty or not clips:
                         if bone_tracks:
