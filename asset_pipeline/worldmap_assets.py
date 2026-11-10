@@ -15,6 +15,10 @@ from .xenogears_disc import unpack
 from .worldmap_package import WorldMapPackage
 
 
+# The story maps' sequences b+5 and b+8 are byte-identical to field music 40 and 29 (checked by the installer).
+MAP_MUSIC,MAP_BATTLE_MUSIC=40,29
+
+
 class WorldMapAssetImporter(FieldAssetImporter):
     def __init__(self,disc):
         self.disc=disc
@@ -31,6 +35,9 @@ class WorldMapAssetImporter(FieldAssetImporter):
         suffix=f'.{configuration}' if configuration else ''
         package=WorldMapPackage(self.disc,configuration);rules=package.rules
         if package.base!=base:raise ValueError('World-map configuration base changed.')
+        music=lambda number:self.disc.file(self.disc.dirs[28]+18+number*2)
+        if self.disc.file(directory+base+5-2)!=music(MAP_MUSIC) or self.disc.file(directory+base+8-2)!=music(MAP_BATTLE_MUSIC) or self.disc.file(directory+base+4-2)!=self.disc.file(self.disc.dirs[28]+17+40*2):
+            raise ValueError('The world-map music no longer matches its field music and bank.')
         metadata=package.metadata
         for number in (base+3,base+2):
             data=unpack(self.disc.file(directory+number-2))
@@ -126,7 +133,14 @@ class WorldMapAssetImporter(FieldAssetImporter):
             filename=prefix+'-'+name+'.png';image.save(destination/filename);key=f'graphics/worldmap.{configuration}.'+name;raw=(destination/filename).read_bytes();assets[key]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest());document['textures'][name]=key
         assets.update(CharacterAssetImporter(self.disc.file(directory),motion_hz=60).install(destination,'worldmap-fei',(0,1)))
         initial=self.disc.initial_campaign_state()
-        commands=[dict(type='actor.character',args=dict(actor='1',asset=0)),dict(type='camera.geometry',args=dict(distance=18,vertical_fov=45,azimuth=0,pitch=38)),dict(type='camera.follow',args=dict(actor='1')),dict(type='screen.fade',args=dict(direction='in',ticks=15))]
+        commands=[dict(type='actor.character',args=dict(actor='1',asset=0)),dict(type='camera.geometry',args=dict(distance=rules.camera_distance/64,vertical_fov=math.degrees(2*math.atan(112/rules.projection)),azimuth=0,pitch=rules.camera_pitch*360/4096)),dict(type='camera.follow',args=dict(actor='1')),dict(type='screen.fade',args=dict(direction='in',ticks=15))]
+        # 800725d8..80072628: an arrival from a field plays the map piece b+5 from its start at full volume; travel
+        # mode 7 (Yggdrasil types 3 and 4, never in configurations 0 and 1) takes b+7 instead. b+5 is byte for byte
+        # field music 40 with its bank 46 (b+4), in all nine story maps.
+        commands.append(dict(type='music.play',args=dict(asset=str(MAP_MUSIC))))
+        # 0x8009161c..0x80091648: the shoulder buttons move the camera heading target by 0x200 (45 degrees) at 0x40 per
+        # frame, eight frames a step.
+        commands.append(dict(type='camera.orbit_control',args=dict(enabled=True,step_radians=math.pi/4,ticks=8)))
         catalog=[dict(id='worldmap.init',auto_start=True,entry='done',enter_commands=commands,nodes={'done':dict(transitions=[dict(automatic=True,end='ready')])})]
         catalog.append(dict(id='worldmap.source_tick',auto_start=True,entry='wait',nodes={
             'wait':dict(transitions=[dict(automatic=True,commands=[dict(type='wait',args=dict(ticks=1),**{'await':True})],to='update')]),
@@ -134,8 +148,11 @@ class WorldMapAssetImporter(FieldAssetImporter):
         # 80071774..80071858: the map loop starts the battle the encounter owner chose, with entry mode 0
         # (8005954c), and the map resumes at the same place afterwards (arrival mode bit 0x8000).
         catalog.append(dict(id='worldmap.encounter',auto_start=True,repeatable=True,when=dict(path=['world_map_encounter','formation'],op='gte',value=0),entry='battle',nodes={
-            'battle':dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=['battle_entry','selected'],value=0)],commands=[dict(type='battle.play',args=dict(resume=True),args_from=dict(asset=['world_map_encounter','formation'],source=['world_map_encounter','source']),**{'await':True})],to='returned')]),
-            'returned':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending','worldmap.encounter']),commands=[dict(type='worldmap.returned',args={})],end='complete')])}))
+            # 800711b0..80071258: the map keeps its piece's handle (8004f2fc) and plays b+8, which is field music 29
+            # (sequence and bank 38) in every map, at full volume. 800723a4..800723d0 and 80072644..800726bc on the
+            # return stop it and resume the kept piece from its position, rising to full volume over 0xf0.
+            'battle':dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=['battle_entry','selected'],value=0)],commands=[dict(type='music.play',args=dict(asset=str(MAP_BATTLE_MUSIC),suspend=True)),dict(type='battle.play',args=dict(resume=True),args_from=dict(asset=['world_map_encounter','formation'],source=['world_map_encounter','source']),**{'await':True})],to='returned')]),
+            'returned':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending','worldmap.encounter']),commands=[dict(type='worldmap.returned',args={}),dict(type='music.resume',args=dict(volume=1,ticks=0xf0))],end='complete')])}))
         for index,exit in enumerate(exits):
             inside={'all':[dict(path=['entities','1','position','x'],op='gte',value=exit['x']),dict(path=['entities','1','position','x'],op='lte',value=exit['x']+exit['width']),dict(path=['entities','1','position','z'],op='gte',value=exit['z']),dict(path=['entities','1','position','z'],op='lte',value=exit['z']+exit['depth'])]}
             title=package.names[exit['mode']]
@@ -148,11 +165,15 @@ class WorldMapAssetImporter(FieldAssetImporter):
         installed,missing=([],[]) if not battles else self.install_battles(destination,package,assets,audio_cache)
         # Encounters are armed only when every formation the map can select here is installed; a partial
         # table would either stop the scene or change the retail odds.
+        # The party leader's retail walking speed (WorldMapRules.foot_speed, map units per 30 Hz frame).
+        program['worldmap_travel']=dict(foot_speed=rules.foot_speed*30/64)
         program['worldmap_encounters']=dict(package=f'worldmap.{configuration}.package',armed=bool(battles and installed and not missing),installed=installed,missing=missing)
 
         for key,filename,value in [('field.1024'+suffix,prefix+'.json',document),('field.1024.events'+suffix,prefix+'-events.json',program)]:
             raw=(json.dumps(value,separators=(',',':'))+'\n').encode();(destination/filename).write_bytes(raw);assets[key]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=document['source'])
         assets.update(package.install(destination))
+        from .audio_assets import AudioAssetImporter
+        assets.update(AudioAssetImporter.install(self.disc,destination,{('music',MAP_MUSIC),('music',MAP_BATTLE_MUSIC)},cache=audio_cache))
         return assets
 
     @staticmethod

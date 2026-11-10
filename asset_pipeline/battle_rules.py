@@ -677,15 +677,31 @@ class BattleRulesCompiler:
         ap={str(character):[resource[character*0x110+offset] for offset in (0xcc,0xcd,0xce)]+[50] for character in range(11)}
         unlocks={}
         for character in character_library:
-            # Result 801e3a18 (disc file 2596 at 801de000) runs the same four unlock routines for characters
-            # 0 to 6: 801e3be0 (primary), 801e3d54 (secondary), 801e3e14 and 801e3f28 (derived), each indexed by
-            # the character's own 0x110 record. Chu-Chu (7) and Maria (8) skip the primary routine and take
-            # 801e3fb0 / 801e3ea4 instead, 9 skips 801e3f28 and 10 runs the primary routine alone
-            # (801e3a78..801e3ba8); those four paths are not converted.
-            if isinstance(character,bool) or not isinstance(character,int) or not 0<=character<7:raise ValueError('The Result unlock path of characters 7 to 10 is not converted.')
+            if isinstance(character,bool) or not isinstance(character,int) or not 0<=character<11:raise ValueError('Result unlock character outside the original roster.')
             base=character*0x110
             unlocks[str(character)]=dict(primary=[[struct.unpack_from('<H',resource,base+candidate*14+i*2)[0] for i in range(7)] for candidate in range(13)],
-                levels=list(resource[base+0x100:base+0x10d]),secondary=list(resource[base+0xf0:base+0xfc]),derived_physical=list(resource[base+0xd0:base+0xd9]),derived_ether=list(resource[base+0xe0:base+0xed]))
+                levels=list(resource[base+0x100:base+0x10d]),secondary=list(resource[base+0xf0:base+0xfc]),derived_physical=list(resource[base+0xd0:base+0xd9]),derived_ether=list(resource[base+0xe0:base+0xed]),
+                routines=BattleRulesCompiler.result_unlock_routines(character))
+        return dict(growth_profiles=growth,thresholds=thresholds,ap_thresholds=ap,unlock_profiles=unlocks)
+
+    @staticmethod
+    def result_unlock_routines(character):
+        """Which unlock routines Result 801e3a18 (disc file 2596 at 801de000) runs for a character.
+
+        The dispatcher tests the fighter's character byte (entity +56h) before each routine:
+        * 801e3a78..801e3a88: primary 801e3be0 unless 7 <= character < 9 (Chu-Chu, Maria);
+        * 801e3acc: secondary 801e3d54 unless character == 10;
+        * 801e3b14..801e3b28: derived physical 801e3e14 when character < 7 or character == 9;
+        * 801e3b4c..801e3b58: derived ether 801e3f28 when character < 8;
+        * 801e3b78: character 8 runs 801e3ea4: for each byte i of her own table at +0d0h (801e44e8+950h)
+          until ffh, campaign level (state record +62h) >= that byte sets bit 1000h>>i of ability word 2
+          (state+16c4h+8*20h, her Gear Deathblows), every row, no notice;
+        * 801e3b9c: character 7 runs 801e3fb0, which rebuilds Gear record 7 (state+978h+7*0a4h) from the
+          fighter: max HP (+64h) = 200 * max HP (+4eh), engine output (+3ch) = attack (+58h) / 5 + 1,
+          armour (+70h) and ether defence (+72h) = 10 * max HP.
+        """
+        return dict(primary=not 7<=character<9,secondary=character!=10,derived_physical=character<7 or character==9,
+            derived_ether=character<8,gear_deathblow_levels=character==8,scaled_gear=7 if character==7 else -1)
         return dict(growth_profiles=growth,thresholds=thresholds,ap_thresholds=ap,unlock_profiles=unlocks)
 
     @staticmethod
@@ -729,7 +745,7 @@ class BattleRulesCompiler:
 
     @staticmethod
     def result_unlocks(resource, character_library=(0,2), party_slots=range(3)):
-        """Restore the verified Fei/Citan Result unlock paths (801e3a18).
+        """Restore the Result unlock paths of every character (801e3a18).
 
         Requirements and derived mappings come from each original growth record.
         The secondary routine tests Physical Level +62, not Ether Level +63.
@@ -1415,7 +1431,9 @@ class BattleRulesCompiler:
         if attack[0x16]==0:
             if flags&0x100 and (attack[0x1a]!=1 or attack[0x1b]!=1):raise ValueError('Unconverted ether power or defence selector.')
             if not flags&0x100 and (attack[0x1a]==1 or attack[0x1b] or attack[0x22] and not mounted):raise ValueError('Unverified physical stat or element selector.')
-            if flags&~0x9d01 or attack[0x10]&~0xf0 or attack[0x1a] not in (0,1,2) or attack[0x1b] not in (0,1) or attack[0x22]&~0x3f:
+            # Flag 2000h is read only by the counterattack step 800968c0 (8009693c: no counter, as for an ether
+            # record), which never changes this record's own result; the physical handler ignores it.
+            if flags&~0xbd01 or attack[0x10]&~0xf0 or attack[0x1a] not in (0,1,2) or attack[0x1b] not in (0,1) or attack[0x22]&~0x3f:
                 raise ValueError('Physical record requires another weapon, element or damage handler.')
             return dict(operation='physical',power=attack[0x11],hit_modifier=struct.unpack_from('<b',attack,0x15)[0],
                         **(dict(attack_flags=flags) if flags else {}),**(dict(power_components=attack[0x10]) if attack[0x10] else {}),
@@ -1426,15 +1444,19 @@ class BattleRulesCompiler:
             if chance_mode not in (0,1) or mode not in (0,1,2,3,5):
                 raise ValueError('Unverified drain accuracy/stat selector.')
             return dict(operation='drain',power=attack[0x11],accuracy=attack[0x1c],accuracy_mode=chance_mode,stat_selector=mode)
-        if attack[0x16]==2 and attack[0x1d]==0 and struct.unpack_from('<H',attack,0x1e)[0]==0x400 and not flags:
-            return dict(operation='status',power=attack[0x11],accuracy=attack[0x1c],group=0,mask=0x400)
+        if attack[0x16]==2 and not flags&~0x4000:
+            # Retail 80095a78: 80097964(accuracy +1c, group +1d, mask +1e) on the target, then 800995a0 stores
+            # duration 5 (flag 4000h) or the power byte; without the flag a selector that fails is a miss (type 6).
+            return dict(operation='status',power=attack[0x11],accuracy=attack[0x1c],group=attack[0x1d],mask=struct.unpack_from('<H',attack,0x1e)[0],**(dict(attack_flags=flags) if flags else {}))
         if attack[0x16]==1:
             return dict(operation='healing',power=attack[0x11])
         if attack[0x16]==6 and not flags:
             return dict(operation='recovery',power=attack[0x11])
         if attack[0x16]==7 and not flags:
             return dict(operation='gear_repair',power=attack[0x11])
-        if attack[0x16]==4 and attack[0x1a] in (0,6) and attack[0x18] in (0,1) and (attack[0x1a]==6 or attack[0x11]>0):
+        if attack[0x16]==4 and attack[0x1a]<8 and attack[0x18] in (0,1) and (attack[0x1a]!=0 or attack[0x11]>0):
+            # Retail 80096018: accuracy mode 0 reads the attacker's +60, 1 the record's +1c (any other mode
+            # leaves the caller's register as the threshold); selectors 0-7 are the jump table at 800703a0.
             return dict(operation='resource_damage',power=attack[0x11],stat_selector=attack[0x1a],accuracy=attack[0x1c],accuracy_mode=attack[0x18])
         if attack[0x16]==5 and not flags:
             # Retail 80095bac (result table 800c348c + 5*4): one rand()%100 draw;

@@ -42,7 +42,7 @@ def retail_physical(overlay,record,state,attacker,target,*,post=False,handler=No
     def read(address,size):return cpu.mem_read(address&0x1fffffff,size)
     write(0x8006faf0,overlay);number(0x800c3dfc,0x80100000);write(0x80100000,record)
     fields=[(int(key[6:],16),key,'H') for key in ('status32','status34','status38','status7c','status80','status84','status86','status88','status8a','status8c','status8e')]
-    fields += [(offset,key,fmt) for offset,key,fmt in ((0x5b,'ether','B'),(0x5c,'ether_defence','B'),(0x60,'special_accuracy','B'),(0x4c,'hp','H'),(0x4e,'max_hp','H'),(0x56,'command_loadout','B'),(0x58,'attack','B'),(0x59,'defence','B'),(0x2d,'armour','B'),(0x5e,'hit','B'),(0x5f,'evade','B'),(0x15a,'entity_flags','B'),(0x36,'status36','H'),(0x3a,'kill_tracker','H'),(0x7a,'commands_enabled','H'))]
+    fields += [(offset,key,fmt) for offset,key,fmt in ((0x5b,'ether','B'),(0x5c,'ether_defence','B'),(0x60,'special_accuracy','B'),(0x4c,'hp','H'),(0x4e,'max_hp','H'),(0x50,'ep','H'),(0x56,'command_loadout','B'),(0x58,'attack','B'),(0x59,'defence','B'),(0x2d,'armour','B'),(0x5e,'hit','B'),(0x5f,'evade','B'),(0x15a,'entity_flags','B'),(0x36,'status36','H'),(0x3a,'kill_tracker','H'),(0x7a,'commands_enabled','H'))]
     fields += [(4+i*8,f'power_trait{i}','B') for i in range(4)]
     for i in range(11):
         for offset,key,fmt in fields:
@@ -207,6 +207,34 @@ def main():
                     native_application=retail_apply(overlay,expected);reference_application=apply_reference(expected)
                     assert native_application['battle_slots']['0']['gear_hp']==reference_application['battle_slots']['0']['gear_hp']
                     add(f'cave_resource_damage_{mounted}_{seed}_{divisor}',record,state,expected,catalog=catalog)
+        # Result kind 4 (80096018), every selector of its jump table 800703a0, both accuracy sources,
+        # mounted attacker and target, and the boundary values each selector reads. The 131:1 Big Joe
+        # record (selector 4, accuracy 100 from the record) is the first one.
+        big_joe=bytes.fromhex('00000000000000000000000000000000000000000000040001000400640000001200000000000000')
+        resource_cases=0
+        for selector in range(8):
+            for mode,chance in ((1,100),(1,0),(1,50),(0,None)):
+                for mounted_a,mounted_t in ((False,False),(False,True),(True,False),(True,True)):
+                    for seed in (0,1,7):
+                        for hp,max_hp,gear_hp,gear_max,ep in ((399,400,75001,99999,20),(0,9999,0,10000,0),(500,300,90000,80000,65535),(65535,65535,99999,99999,6554)):
+                            record=bytearray(big_joe);record[0x1a]=selector;record[0x18]=mode;record[0x1c]=chance or 0;record[0x11]=3
+                            record=bytes(record);decoded=BattleRulesCompiler.attack_record(record)
+                            assert decoded['operation']=='resource_damage' and decoded['stat_selector']==selector
+                            state=battle_world();state['random_seed']=seed;state['battle_slots']['3']['special_accuracy']=60
+                            for slot,mounted in (('3',mounted_a),('0',mounted_t)):
+                                state['battle_slots'][slot].update(mounted=mounted,hp=hp,max_hp=max_hp,gear_hp=gear_hp,gear_max_hp=gear_max,ep=ep,status7c=0x40,status80=0x1000)
+                            catalog=[dict(id='battle.rules.physical.3.0.1',parameters=dict(decoded,operation='ResourceDamage',party=False,hit_modifier=0))]
+                            expected=retail_physical(overlay,record,state,3,0,handler=0x80096018)
+                            add(f'resource_{selector}_{mode}_{chance}_{int(mounted_a)}{int(mounted_t)}_{seed}_{hp}_{gear_hp}',record,state,expected,catalog=catalog)
+                            resource_cases+=1
+        record=big_joe;decoded=BattleRulesCompiler.attack_record(record);assert decoded==dict(operation='resource_damage',power=0,stat_selector=4,accuracy=100,accuracy_mode=1)
+        for seed in (0,1,7,31):
+            state=battle_world();state['random_seed']=seed
+            catalog=[dict(id='battle.rules.physical.3.0.1',parameters=dict(decoded,operation='ResourceDamage',party=False,hit_modifier=0))]
+            expected=retail_physical(overlay,record,state,3,0,handler=0x80096018)
+            assert expected['battle']['damage']['0']==dict(type=0,amount=1)
+            add(f'big_joe_131_1_{seed}',record,state,expected,catalog=catalog);resource_cases+=1
+        print(f'XENO_RESOURCE_DAMAGE_ORACLE handler=80096018 table=800703a0 selectors=8 cases={resource_cases}')
         for mounted in (False,True):
             for power in (0,1,4,255):
                 for maximum in (1800,99999,0xffffffff):

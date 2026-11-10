@@ -89,6 +89,15 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
                     case "pitch":registers.Pitch=field.Value.GetDouble();Number(prefix+"pitch",_=>registers.Pitch,(_,value)=>registers.Pitch=value);break;
                     case "camera_ratio":registers.CameraRatio=field.Value.GetInt64();Integer(prefix+"camera_ratio",_=>registers.CameraRatio,(_,value)=>registers.CameraRatio=value);break;
                     case "radius":registers.Radius=field.Value.GetDouble();Number(prefix+"radius",_=>registers.Radius,(_,value)=>registers.Radius=value);break;
+                    case "scale_word":registers.ScaleWord=field.Value.GetInt64();Integer(prefix+"scale_word",_=>registers.ScaleWord,(_,value)=>registers.ScaleWord=value);break;
+                    case "display_scale":registers.DisplayScale=field.Value.GetDouble();Number(prefix+"display_scale",_=>registers.DisplayScale,(_,value)=>registers.DisplayScale=value);break;
+                    case "offset_vector":
+                        registers.OffsetVector=new(field.Value.GetProperty("x").GetSingle(),field.Value.GetProperty("y").GetSingle(),field.Value.GetProperty("z").GetSingle());
+                        for (int index=0;index<3;index++)
+                        {
+                            int axis=index;Number(prefix+"offset_vector/"+"xyz"[axis],_=>registers.OffsetVector[axis],(_,value)=>{ var point=registers.OffsetVector;point[axis]=(float)value;registers.OffsetVector=point; });
+                        }
+                        Record(prefix+"offset_vector",_=>registers.OffsetVector,(_,value)=>registers.OffsetVector=value,static value=>new Vector3(value.GetProperty("x").GetSingle(),value.GetProperty("y").GetSingle(),value.GetProperty("z").GetSingle()),prefix+"offset_vector/x",prefix+"offset_vector/y",prefix+"offset_vector/z");break;
                     case "motion_speed":registers.MotionSpeed=field.Value.GetDouble();Number(prefix+"motion_speed",_=>registers.MotionSpeed,(_,value)=>registers.MotionSpeed=value);break;
                     case "position":
                         registers.Position=new(field.Value.GetProperty("x").GetSingle(),field.Value.GetProperty("y").GetSingle(),field.Value.GetProperty("z").GetSingle());
@@ -105,6 +114,13 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
                             locals[index]=entry.Value.GetInt64();Integer(prefix+"locals/"+entry.Name,_=>locals[index],(_,value)=>locals[index]=value);
                         }
                         break;
+                    case "camera_climb":
+                        registers.CameraClimb=new(field.Value.GetProperty("x").GetSingle(),field.Value.GetProperty("y").GetSingle(),field.Value.GetProperty("z").GetSingle());
+                        for (int index=0;index<3;index++)
+                        {
+                            int axis=index;Number(prefix+"camera_climb/"+"xyz"[axis],_=>registers.CameraClimb[axis],(_,value)=>{ var point=registers.CameraClimb;point[axis]=(float)value;registers.CameraClimb=point; });
+                        }
+                        Record(prefix+"camera_climb",_=>registers.CameraClimb,(_,value)=>registers.CameraClimb=value,static value=>new Vector3(value.GetProperty("x").GetSingle(),value.GetProperty("y").GetSingle(),value.GetProperty("z").GetSingle()),prefix+"camera_climb/x",prefix+"camera_climb/y",prefix+"camera_climb/z");break;
                     case "rotation":
                         registers.Rotation=new(field.Value.GetProperty("x").GetSingle(),field.Value.GetProperty("y").GetSingle(),field.Value.GetProperty("z").GetSingle());
                         for (int index=0;index<3;index++)

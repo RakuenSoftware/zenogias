@@ -199,7 +199,8 @@ class BattleCinematicCompiler:
         """
         if not hasattr(self,'_probe'):
             field,battle,options=self._arguments
-            self._probe=BattleCinematicCompiler(self.disc,field,battle,**options);self._probed={}
+            # The dry run links against the same declared roster (the installer passed as arena).
+            self._probe=BattleCinematicCompiler(self.disc,field,battle,arena=self.arena,**options);self._probed={}
         probe=self._probe;rig=self.rigs[self.context['actors'][actor]['rig']]
         if 32<=action<48 or action>=80:return None,current
         def attempt(bank):
@@ -248,7 +249,8 @@ class BattleCinematicCompiler:
         """Dry-run one root action with all requests it makes; installs nothing into this program."""
         if not hasattr(self,'_probe'):
             field,battle,options=self._arguments
-            self._probe=BattleCinematicCompiler(self.disc,field,battle,**options);self._probed={}
+            # The dry run links against the same declared roster (the installer passed as arena).
+            self._probe=BattleCinematicCompiler(self.disc,field,battle,arena=self.arena,**options);self._probed={}
         probe=self._probe;key=(str(actor),str(target),action,tuple(damage_types))
         if key in self._probed:return self._probed[key]
         probe.context=deepcopy({name:value for name,value in self.context.items() if name!='declare_clone'});probe.context['declare_clone']=probe.declare_clone

@@ -61,6 +61,7 @@
     <Compile Include="FieldItemContracts.cs" />
     <Compile Include="FieldMenuContracts.cs" />
     <Compile Include="PartyGuestContracts.cs" />
+    <Compile Include="StatusRecordContracts.cs" />
     <Compile Include="GearEquipmentContracts.cs" />
     <Compile Include="../../runtime/combat/BattleState.cs" />
     <Compile Include="../../runtime/combat/BattleDrawings.cs" />
@@ -68,6 +69,7 @@
     <Compile Include="../../runtime/combat/BattleItems.cs" />
     <Compile Include="../../runtime/combat/BattleDamageDisplays.cs" />
     <Compile Include="../../runtime/combat/GearPartyWindow.cs" />
+    <Compile Include="../../runtime/combat/GearFuelLine.cs" />
     <Compile Include="../../runtime/combat/BattleEncounter*.cs" />
     <Compile Include="../../runtime/combat/AttackProfile.Import.cs" />
     <Compile Include="../../runtime/combat/BattleDecisions.cs" />
@@ -91,6 +93,7 @@
     <Compile Include="EscapeContracts.cs" />
     <Compile Include="MenuContracts.cs" />
     <Compile Include="GearCombatContracts.cs" />
+    <Compile Include="GearFuelLineContracts.cs" />
     <Compile Include="TargetMarkerContracts.cs" />
     <Compile Include="NavigationContracts.cs" />
     <Compile Include="ItemContracts.cs" />

@@ -12,6 +12,20 @@ import numpy as np
 from PIL import Image
 from .xenogears_disc import unpack
 
+# S01 Yggdrasil rooms beyond the first visits (278/280/281/287/293 are already
+# on the route) and S02 Bart's Lair, entered after field 73 sets progress 54.
+# Field 290 (bridge) is held back: its 'Franz Collection' (actor 19 script 2)
+# plays a random sound 0..413 (a8 random into var 1076, 74 34 04), and some of
+# those sequences select sample banks that are not resident in fields (sound
+# 300 asks bank 198, which no field or music bank supplies).
+YGGDRASIL_FIELDS=(282,288,289,291,292,295,299,301,302,304)
+LAIR_FIELDS=(74,75,76,77,78,79,80,81,82,83,84)
+
+
+# Segment S03 (Bledavik, festival and tournament) fields whose scripts and assets convert and that load and run
+# idle from an earned campaign (tests/validate_field_load.tscn). See field_events.VERIFIED_FIELDS for the rest.
+S03_FIELDS=(105,106,107,108,111,112,113,114,115,116,117,119,120,121,124,126,131,148,149,305,306,307)
+
 
 class FieldAssetImporter:
     @classmethod
@@ -57,7 +71,7 @@ class FieldAssetImporter:
             assets[key] = dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
         with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:
             temporary = Path(temporary)
-            assets.update(cls.install_fields(disc,destination,(4,2,3,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26,29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,62,72,281,*CAVE_FIELDS,71,293)))
+            assets.update(cls.install_fields(disc,destination,(4,2,3,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26,29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,62,72,281,*CAVE_FIELDS,71,293,*YGGDRASIL_FIELDS,*LAIR_FIELDS,*S03_FIELDS)))
             assets.update(cls.install_party_drawings(disc,destination))
             assets.update(BattleAssetImporter(disc,2,1).install(destination))
             from .worldmap_assets import WorldMapAssetImporter
@@ -69,7 +83,7 @@ class FieldAssetImporter:
             # native room scripts for persistent story progress on this route.
             initial_party=disc.initial_campaign_state()['party']
             programs += [compile_disc_field(disc,field,party=initial_party if field==3 else [0],reachable_only=True) for field in (1,2,3,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26)]
-            programs += [compile_disc_field(disc,field,party=[0,2],reachable_only=True) for field in (29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,72,281,*CAVE_FIELDS,71,293)]
+            programs += [compile_disc_field(disc,field,party=[0,2],reachable_only=True) for field in (29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,72,281,*CAVE_FIELDS,71,293,*YGGDRASIL_FIELDS,*LAIR_FIELDS,*S03_FIELDS)]
             programs.append(compile_disc_field(disc,62,initial_progress=43,party=[0,2],reachable_only=True))
             special_resources={command['args']['asset'] for program in programs for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.special_animation'}
             for resource in sorted(special_resources):
@@ -109,9 +123,19 @@ class FieldAssetImporter:
             # Room 20 also contains later-disc scenes under entry IDs 2/3.
             # This route reaches its normal upstairs entrances 0/1; retain the
             # source graph without importing those unrelated late-game movies.
+            # Field 290 actor 30 script 1 (entry 7, set by its script 0 at
+            # 0x1ae3) is the Yggdrasil bridge explosion with Billy that leaves
+            # for field 618: no disc-1 field changes to 290 entry 7. Its fe60
+            # asks file 5 frames 1-537; disc 1's file 5 holds 263 frames and
+            # disc 2's 540. The movie module (FAT file 19 at 801d3000) only
+            # ends at the requested frame number (801d401c..801d4050) and its
+            # CdlReadS (801d42d4) runs on past the file into the next STR
+            # (disc 1 file 6 restarts at frame 1), so the scene needs disc 2.
+            other_disc={(290,'field.290.actor.30.script.1')}
             movies={command['args']['asset']:command['args']
                     for program in programs if program['source']['field']!=20
-                    for flow in program['catalog'] for node in flow['nodes'].values()
+                    for flow in program['catalog'] if (program['source']['field'],flow['id']) not in other_disc
+                    for node in flow['nodes'].values()
                     for edge in node['transitions'] for command in edge.get('commands',[])
                     if command['type']=='movie.play' and command['args']['asset'].startswith('fmv/')}
             for asset,args in sorted(movies.items()):
@@ -139,6 +163,8 @@ class FieldAssetImporter:
                     if formation and weight:assets.update(BattleAssetImporter(disc,field,formation).install(destination,audio_cache=audio_cache))
             # Field 70's script plays the Calamity (battle 15) after main power.
             assets.update(BattleAssetImporter(disc,70,15).install(destination,audio_cache=audio_cache))
+            # Field 131 launches the first tournament round (Gonzalez) itself.
+            assets.update(BattleAssetImporter(disc,131,0).install(destination,audio_cache=audio_cache))
             cinematic=json.loads((destination/assets['battle.2.1.cinematic']['file']).read_text())
             requests.update(tuple(request) for request in cinematic['audio_requests'])
             # The title field takes music 14 when it starts after a lost battle (8007908c).
@@ -318,6 +344,59 @@ class FieldAssetImporter:
         for shift in (0,5,10):result|=((((words>>shift)&31).astype(np.uint32)*scale)>>5).astype(np.uint16)<<shift
         result[(words!=0)&(result==0)]=1
         return result|(words&0x8000)
+
+    @staticmethod
+    def atomic_texture_runs(program):
+        """Group e1 copies that execute in one script step.
+
+        Returns {patch: run} where run is the ordered tuple of fixed-operand
+        texture patches reached through single unconditional edges that carry
+        only one textures.patch command each.
+        """
+        edges={}
+        for flow in program['catalog']:
+            for name,node in flow['nodes'].items():
+                for edge in node['transitions']:
+                    commands=edge.get('commands',[])
+                    if len(commands)==1 and commands[0]['type']=='textures.patch' and 'patch' in commands[0]['args'] and not commands[0].get('args_from'):
+                        edges[(flow['id'],name)]=(commands[0]['args']['patch'],edge.get('to'),len(node['transitions'])==1 and not edge.get('when'))
+        runs={};starts=set(edges)-{(key[0],target) for key,(_,target,_) in edges.items()}
+        for start in starts:
+            run=[];key=start
+            while key in edges:
+                patch,target,single=edges[key];run.append(patch)
+                if not single:break
+                key=(key[0],target)
+            for patch in run:
+                if patch in runs and runs[patch]!=tuple(run):raise ValueError('A texture copy belongs to two different script steps.')
+                runs[patch]=tuple(run)
+        return runs
+
+    def compose_texture_runs(self,texture,groups,runs,operations,clean_words,originals):
+        """Whole pictures for runs that rewrite every rectangle this picture reads, or None."""
+        targets=set(groups);patches={patch for members in groups.values() for patch in members}
+        if not all(patch in runs for patch in patches):return None
+        for patch in patches:
+            if not targets<={target for target,members in groups.items() for member in members if member in runs[patch]}:return None
+        composed={};saved_words,saved_textures=self.texture_words,self.textures
+        try:
+            for run in {runs[patch] for patch in patches}:
+                self.texture_words=clean_words.copy()
+                for patch in run:
+                    operation=operations[patch]
+                    if not isinstance(operation,bytes) or operation[0]!=0xe1:raise ValueError('A composed texture run holds an upload.')
+                    sx,sy,width,height,dx,dy=struct.unpack_from('<6H',operation,1)
+                    if sx+width>1024 or dx+width>1024 or sy+height>512 or dy+height>512:raise ValueError('Texture animation exceeds its atlas.')
+                    self.texture_words[dy:dy+height,dx:dx+width]=self.texture_words[sy:sy+height,sx:sx+width].copy()
+                self.textures={}
+                _,status,clut,*region=texture.split('-')
+                if region and region[0]=='atlas':self.texture(int(status,16),int(clut,16),layout=self.texture_layouts[texture])
+                else:self.texture(int(status,16),int(clut,16),tuple(map(int,region)) if region else None)
+                image=self.textures[texture]
+                for patch in run:
+                    if patch in patches:composed[patch]=image
+        finally:self.texture_words,self.textures=saved_words,saved_textures
+        return composed
 
     @staticmethod
     def page_tables(program):
@@ -952,6 +1031,7 @@ class FieldAssetImporter:
                 document['texture_patches'][patch] = {}
             self.texture_words = words
             self.textures = originals
+            atomic_runs = self.atomic_texture_runs(program)
             writers = {}
             for patch,changed in decoded.items():
                 for texture in changed:writers.setdefault(texture,{}).setdefault(targets[patch],[]).append(patch)
@@ -962,6 +1042,19 @@ class FieldAssetImporter:
                         name = f'patch-{patch}-{texture}'
                         decoded[patch][texture].save(destination/(name+'.png'))
                         document['texture_patches'][patch][texture] = name
+                    continue
+                # e1 (80091bbc) copies with MoveImage (80091adc) and advances
+                # pc by 0xe (80091dd4) without yielding, so consecutive copies
+                # land in one script step before the next frame is drawn. When
+                # every write to this picture belongs to such a run and each
+                # run rewrites every rectangle the picture reads, the picture
+                # after a run is independent of earlier writes: each patch of
+                # the run installs the whole composed picture.
+                composed=self.compose_texture_runs(texture,groups,atomic_runs,operations,clean_words,originals)
+                if composed is not None:
+                    for patch,image in composed.items():
+                        name=f'patch-{patch}-{texture}';image.save(destination/(name+'.png'))
+                        document['texture_patches'][patch][texture]=name
                     continue
                 # Several rectangles of one picture change independently, so
                 # the picture holds the last copy to each: a patch is then the

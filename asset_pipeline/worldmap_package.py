@@ -77,6 +77,14 @@ class WorldMapRules:
         # 0x8009c178 clears on the update that takes it below zero.
         if (code(0x800923dc),code(0x80072324))!=(0x240200f8,0x24020004):raise ValueError('Unverified world-map fade.')
         self.fade_frames=0xf8//4+1
+        # 0x8008a384: the party leader's speed +4a on foot, map units per 30 Hz frame (the step is scaled by it,
+        # 0x8008a72c -> checkWorldmapPosition).
+        if code(0x8008a384)!=0x24020008:raise ValueError('Unverified world-map walking speed.')
+        self.foot_speed=8
+        # 0x80091ba4..0x80091bb8 (camera task init, travel modes 1..5): distance 0x460 (16.16 at 0x8009d3f0) and
+        # pitch -0x260 (0x8009bd38, 4096 per turn); 0x80072bd8 SetGeomScreen(0x100).
+        if (code(0x80091ba4),code(0x80091bb0),code(0x80072bd8))!=(0x3c020046,0x2402fda0,0x24040100):raise ValueError('Unverified world-map camera.')
+        self.camera_distance,self.camera_pitch,self.projection=0x460,0x260,0x100
 
     def configuration(self,progress):
         """0x80071b9c for arrival modes below 8."""

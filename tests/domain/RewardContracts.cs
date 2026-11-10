@@ -112,6 +112,7 @@ internal static class RewardContracts
                     foreach (var field in entry.Value.EnumerateObject())
                     {
                         if (field.Name.StartsWith("proficiency_", StringComparison.Ordinal)) { actor.Proficiency[int.Parse(field.Name[12..])] = field.Value.GetInt32(); continue; }
+                        if (field.Name == "gear_id") { actor.Gear.Id = field.Value.GetInt32(); continue; }
                         string name = string.Concat(field.Name.Split('_').Select(static word => char.ToUpperInvariant(word[0]) + word[1..]));
                         if (typeof(CharacterState).GetField(name) is { } target && target.FieldType.IsPrimitive)
                             target.SetValue(actor, target.FieldType == typeof(long) ? (object)field.Value.GetInt64() : target.FieldType == typeof(uint) ? (object)field.Value.GetUInt32() : target.FieldType == typeof(bool) ? (object)field.Value.GetBoolean() : field.Value.GetInt32());
@@ -210,7 +211,8 @@ internal static class RewardContracts
                 {
                     int index = int.Parse(path[1].GetString()!); var actor = section == "actors" ? world.Roster.Get(index) : battle[index].Character;
                     string key = path[2].GetString()!; string name = string.Concat(key.Split('_').Select(static word => char.ToUpperInvariant(word[0]) + word[1..]));
-                    actual = key.StartsWith("proficiency_", StringComparison.Ordinal) ? actor.Proficiency[int.Parse(key[12..])] : typeof(CharacterState).GetField(name) is { } field ? field.GetValue(actor)! : typeof(CharacterState).GetProperty(name)!.GetValue(actor)!;
+                    if (key.StartsWith("gear.", StringComparison.Ordinal)) { string member = string.Concat(key[5..].Split('_').Select(static word => char.ToUpperInvariant(word[0]) + word[1..])); actual = typeof(GearState).GetField(member)!.GetValue(actor.Gear)!; }
+                    else actual = key.StartsWith("proficiency_", StringComparison.Ordinal) ? actor.Proficiency[int.Parse(key[12..])] : typeof(CharacterState).GetField(name) is { } field ? field.GetValue(actor)! : typeof(CharacterState).GetProperty(name)!.GetValue(actor)!;
                 }
                 else if (section == "inventory_slots")
                 {
@@ -246,7 +248,7 @@ internal static class RewardContracts
             }
             cases++;
         }
-        if (cases != 533) throw new Exception("Reward fixture coverage changed; review the typed arithmetic selection.");
+        if (cases != 701) throw new Exception("Reward fixture coverage changed; review the typed arithmetic selection.");
         Console.WriteLine($"XENO_TYPED_REWARDS_PASS cases={cases} assertions={assertions} original_exp_countup=64 remaining_lifecycle_pending=1");
     }
 }

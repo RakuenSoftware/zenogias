@@ -77,6 +77,13 @@ STORY_ROSTERS=(
     ((2,),(1,),BattleRoster((0,),True,scene='opening')),
     ((2,),(3,),BattleRoster((0,),True,scene='cinematic')),
     ((2,),None,BattleRoster((0,),True)),
+    # World-map regions (source 0x800 + configuration*16 + region, see worldmap_package). The map program
+    # launches with the live party like a field does (0x800711b0 copies the three mount bytes). Configuration
+    # 0 (progress below 24) is walked between Lahan and the Mountain Path, configuration 1 (24..53) between
+    # the Mountain Path, Blackmoon Forest, Dazil and the desert; the parties of the fields on both ends are
+    # Fei and Citan on foot (15, 53, 57, 58 below; the earned forest exit and Dazil saves hold exactly them),
+    # and Elly only travels inside the forest (22..24).
+    (tuple(range(0x800,0x820)),None,BattleRoster((0,2))),
     # Mountain path and desert: Fei and Citan on foot.
     ((15,53,57,58),None,BattleRoster((0,2))),
     # Blackmoon Forest: Fei, Elly and Citan on foot. Formation 15 is the Rankar fight, where Fei boards
