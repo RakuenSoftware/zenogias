@@ -162,7 +162,17 @@ class FieldAssetImporter:
                 document = importer.export(folder)
                 for gear,identifier in document.get('gear_assets',{}).items():
                     key='character.'+identifier
-                    if key not in assets:assets.update(CharacterAssetImporter(unpack(disc.file(disc.dirs[4]+int(gear)+0x10+3))).install(destination,identifier,(0,1,2,3,6,9)))
+                    if key not in assets:
+                        bank=unpack(disc.file(disc.dirs[4]+int(gear)+0x10+3));animations=(0,1,2,3,4,6,9)
+                        # Animation 4 is the fe ae launch. Gear 6's steps its fifth
+                        # view from table frame 54 past the bank's 55 drawings; that
+                        # bank installs without a launch, which the runtime then
+                        # rejects explicitly.
+                        try:CharacterAssetImporter(bank).export(temporary/'launch-probe',(4,))
+                        except ValueError as error:
+                            if str(error)!='Sprite frame index out of bounds.':raise
+                            animations=(0,1,2,3,6,9)
+                        assets.update(CharacterAssetImporter(bank).install(destination,identifier,animations))
                 banks = importer.component(0x13c)
                 count = struct.unpack_from("<I",banks)[0]
                 offsets = list(struct.unpack_from(f"<{count}I",banks,4))+[len(banks)]

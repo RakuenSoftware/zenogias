@@ -214,6 +214,7 @@ public sealed class XenoFieldState
     public readonly ScriptRequestState[] Requests;
     public readonly FieldParticleOperands ParticleOperands = new();
     public readonly FieldInputState Input = new();
+    public readonly FieldLaunchState Launch = new();
     public readonly FieldCameraOrbitOperands CameraOrbit = new();
     public readonly FieldCameraSnapshot CameraSnapshot = new();
     public readonly FieldCameraOrbitControl CameraOrbitControl = new();

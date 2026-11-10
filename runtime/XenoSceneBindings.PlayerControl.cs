@@ -23,6 +23,11 @@ public sealed partial class XenoSceneBindings
             field.SurfacePushHeading=unchecked((ushort)value); scene.SurfacePushHeading=(field.SurfacePushHeading&0xfff)*Mathf.Tau/4096;
         });
         Integer("input/reversed",_=>field.ControlsReversed,(_,value)=>field.ControlsReversed=value is >=0 and <=255?(int)value:throw new ArgumentOutOfRangeException(nameof(value),"The reversed-controls register is one byte."));
+        // fe ae (80096af4): the launch registers, read by the pad controller of actor.update.
+        Integer("input/boost/enabled",_=>field.Launch.Enabled,(_,value)=>field.Launch.Enabled=unchecked((short)value));
+        Integer("input/boost/animation",_=>field.Launch.Animation,(_,value)=>field.Launch.Animation=unchecked((ushort)value));
+        Integer("input/boost/ticks",_=>field.Launch.Ticks,(_,value)=>field.Launch.Ticks=unchecked((ushort)value));
+        Integer("input/boost/counter",_=>field.Launch.Counter,(_,value)=>field.Launch.Counter=unchecked((short)value));
         Integer("presentation/camera/follow/track_height",_=>field.CameraTrackHeight,(_,value)=>
         {
             field.CameraTrackHeight=value is >=0 and <=255?(int)value:throw new ArgumentOutOfRangeException(nameof(value),"The follow-height register is one byte.");

@@ -383,9 +383,26 @@ the camera layer stops the target and compares the held and the tracked target
 over every pair of stopped neighbours. `advanced_deathblows` is bit 0x4000 of
 [8005a39c]+22b6, set by fe d1: it is saved campaign state on `XenoWorld`, read
 by the Result rules for the seventh AP point and the later deathblow unlocks,
-and no longer baked into the installed battle rules. fe ae (the Gear boost
-jump of fields 496-500 and 503) stays an explicit conversion error until the
-Gear rig body has a jump.
+and no longer baked into the installed battle rules. fe ae (80096af4, the Gear
+launch of fields 496-500 and 503) writes `input/boost/enabled`, `/animation`,
+`/ticks` and clears `/counter` (800b2344/2346/2340/2342). Those bodies are
+sprite Gears (5c), and installed field Gear banks now carry animation 4 as
+`locomotion.launches`: takeoff frames, upward velocity (a1), gravity (a3), and
+the forward speed of a0/a5 per 30 Hz frame relative to the bank's walk speed.
+While enabled, the pad controller of `actor.update` (8009f848) launches instead
+of jumping: a press with the counter at zero and a surface that allows the
+body's class (80081f5c) restarts the animation, also in mid-air, where the
+cleared velocity first falls under the launch gravity through the takeoff
+frames; the counter reloads and drops by one each frame. A held direction moves
+the body at the animation's own speed. Gear 6's animation 4 steps past its
+drawings, so that bank installs without a launch and launching it is an
+explicit runtime error. `tests/validate_gear_launch.py disc1.bin
+--installation=<install> [--field=496] [--capture-prefix=<path>]` converts the
+field unmodified with its Gear bank, enters it mounted and checks the
+registers, the launch, the ignored early press, the mid-air restart, the
+landing and the launch step against the walk step (with captures on an
+isolated display). The fe ae palette pass (80078c5c, OR 0c63 over the CLUT
+rows at y 480) is not converted.
 
 Dialogue messages and box styles are typed data. Reopening a prepared layout
 reuses its native controls and shaped pages; choice navigation does not modify

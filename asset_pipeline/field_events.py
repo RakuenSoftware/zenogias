@@ -3142,20 +3142,25 @@ class FieldEventCompiler:
             elif op==0xfe and ex==0xae:
                 # 80096af4 stores three 800acdec operands: enable@2 at
                 # 800b2344, animation@4 at 800b2346 (3 on field entry,
-                # 8007067c) and ticks@6 at 800b2340, and clears the counter
-                # 800b2342; length 8. Enabled, the pad controller (8009f848)
-                # starts a jump on each press of 0x80 once the counter is zero,
-                # without the airborne (flags0 0x1800) and steep-surface tests
-                # of the ordinary jump, sets entity+e8 to 0xff so the pose
-                # restarts, and reloads the counter with `ticks`; the mover
-                # (80083034) poses the jumping body with `animation` instead
-                # of 3 and skips the jump speed selection, and 800821f4 keeps
-                # flags0 0x800 only while that animation is set. Every field
-                # that issues it (496-500, 503: 1, 4, 16) is a Gear field
-                # (fe 1e, 5c bodies): 800821f4 maps animation 4 through
-                # 800adfb8 to rig animation 0 (801e8330). The rig's own jump
-                # motion is not converted, so the instruction stays rejected.
-                raise ValueError(f'Field{self.field} {pc:#x}: the Gear boost jump (fe ae) needs the rig body jump')
+                # 8007067c; 800708b0 clears the enable) and ticks@6 at
+                # 800b2340, and clears the counter 800b2342; length 8.
+                # Enabled, the pad controller (8009f848) starts a launch on
+                # each press of 0x80 once the counter is zero, without the
+                # airborne (flags0 0x1800) test of the ordinary jump: it sets
+                # flags0 0x800, entity+e8 = 0xff so the pose restarts, and
+                # reloads the counter with `ticks`; the counter drops by one
+                # every frame (8009f8f8). The mover (80083034) poses the body
+                # with `animation` instead of 3 and leaves the forward speed
+                # to that animation's a0/a5. Fields 496-500 and 503 issue
+                # (1, 4, 16) on sprite Gear bodies (5c), whose installed bank
+                # carries animation 4 as `locomotion.launches`. The runtime
+                # owner is the pad controller of `actor.update`.
+                length=8
+                for name,offset in (('enabled',2),('animation',4),('ticks',6)):
+                    operand=self.word(pc+offset)
+                    if operand&0x8000:set_value(['input','boost',name],operand&0x7fff)
+                    else:effects.append(dict(op='copy',path=['input','boost',name],value_path=variable(operand)))
+                set_value(['input','boost','counter'],0)
             elif op==0xfe and ex==0xaf:
                 # 8008800c: flag byte@12 marks literal operands (0x80 slot@2,
                 # 0x40 bone@4, 0x20/0x10/0x08 x@6/y@8/z@10). 801e72cc copies

@@ -177,6 +177,7 @@ class CharacterAssetImporter:
         destination = Path(destination)
         destination.mkdir(parents=True, exist_ok=True)
         animations,loops,motions,events,locomotion,physics,completion,loop_starts = {},{},{},{},{},{},{},{}
+        launches,walk_speed = {},None
         instant = []
         context = getattr(self,"model_context",None); saved_words = saved_textures = None
         self.model_textures = {}; model_effects = dict(models=[],textures={},children={}); model_indices = {}; queued_children = set(); uploaded = set()
@@ -208,11 +209,14 @@ class CharacterAssetImporter:
                 gravity*=2048*steps*steps
                 physics[f"animation.{animation_id}"]=dict(hz=motion_hz,gravity_per_tick=gravity/(65536*64))
                 motion,markers = [],[]
+                # Sprite forward speed (obj+0x18, a0/a5), sampled per 60 Hz tick
+                # beside the vertical motion for the boost launch profile.
+                speed,speeds,launch = 0,[],None
                 model_positions,model_rotations,model_scales = [],[],[]; model_scale=4096; rotation=[0,0,0]; model_offset=None; protect_at=None; protection_frames=0; inherit_heading=False; loop_from=-1; visited={}
                 def advance_motion(ticks):
                     nonlocal y,vy
                     for tick in range(ticks):
-                        motion.append(-y/(65536*64))
+                        motion.append(-y/(65536*64));speeds.append(speed)
                         if model_child:
                             if len(motion)>65536:raise ValueError(f'Unbounded model-effect animation at {cursor:#x}, child {child_header:#x}, y {y}, vy {vy}, scale {model_scale}, rotation {rotation}.')
                             model_positions.append([0,-y/(65536*64),0]); model_rotations.append(tuple(rotation)); model_scales.append(model_scale/4096)
@@ -334,13 +338,25 @@ class CharacterAssetImporter:
                         drawing_scale=struct.unpack_from('<b',self.data,cursor)[0]/16;cursor+=1
                         if drawing_scale<=0:raise ValueError('Nonpositive sprite drawing scale requires conversion.')
                         continue
-                    if op == 0xa0:
-                        cursor += 1  # Movement speed is independent of frame timing.
+                    if op in (0xa0,0xa5):
+                        # 80021958 (a0) sets and 80021884 (a5) adds the forward
+                        # speed b*16*(skip+1): source units of 16384 at the
+                        # 30 Hz field clock. It never moves the drawing.
+                        value=struct.unpack_from('<b',self.data,cursor)[0];cursor+=1
+                        speed=value if op==0xa0 else speed+value
+                        continue
+                    if op==0xa3 and not model_child:
+                        # 800217a4: gravity b*4096*(skip+1)^2, replacing the
+                        # header's for the rest of the animation.
+                        gravity=struct.unpack_from('<b',self.data,cursor)[0]*4096*steps*steps;cursor+=1
+                        if not motion:physics[f"animation.{animation_id}"]=dict(hz=motion_hz,gravity_per_tick=gravity/(65536*64))
                         continue
                     if op == 0xa1:
                         vy=struct.unpack_from('<b',self.data,cursor)[0]*8192*steps;cursor+=1
                         if animation_id==3 and direction==0 and vy<0 and gravity>0:
                             locomotion['jump']=dict(animation='animation.3',hz=motion_hz,takeoff_ticks=len(motion)/steps,velocity_per_tick=-vy/(65536*64),gravity_per_tick=gravity/(65536*64))
+                        elif animation_id!=3 and direction==0 and not model_child and vy<0 and gravity>0 and launch is None and len(motion)%steps==0:
+                            launch=dict(animation=f'animation.{animation_id}',hz=motion_hz,takeoff_ticks=len(motion)//steps,velocity_per_tick=-vy/(65536*64),gravity_per_tick=gravity/(65536*64))
                         continue
                     if op==0xcc:
                         # Select the original external local-data window. Frame
@@ -439,6 +455,11 @@ class CharacterAssetImporter:
                 loops[f'{name}.{direction}'] = op==0x82
                 animations[f'animation.{animation_id}.{direction}'] = sequence
                 loops[f'animation.{animation_id}.{direction}'] = op==0x82
+                if launch is not None:
+                    # A launch keeps its last speed until the body lands (87).
+                    launch['speed']=[speeds[tick] for tick in range(0,len(speeds),steps)]
+                    launches[launch['animation']]=launch
+                if direction==0 and animation_id==1 and not model_child:walk_speed=speeds[0] if speeds else None
                 if any(motion):
                     motions[f'{name}.{direction}']=motion
                     motions[f'animation.{animation_id}.{direction}']=motion
@@ -448,6 +469,15 @@ class CharacterAssetImporter:
         if context is not None:
             self.model_textures=dict(context.textures);context.texture_words=saved_words;context.textures=saved_textures
             if uploaded and not model_effects['children']:raise ValueError('Embedded sprite uploads without modeled children need atlas conversion.')
+        if launches and walk_speed and walk_speed>0:
+            # Launch speeds are relative to the walk animation's own speed,
+            # the speed the runtime moves a walking body at. The last listed
+            # speed holds until the body lands (87). A bank without a walk
+            # speed exports no launch; the runtime rejects a launch it lacks.
+            for launch in launches.values():
+                while len(launch['speed'])>1 and launch['speed'][-1]==launch['speed'][-2]:launch['speed'].pop()
+                launch['speed_scale']=[value/walk_speed for value in launch['speed']]
+            locomotion['launches']=launches
         frames = {}
         for number, (image, metadata) in self.images.items():
             image.save(destination / metadata['file'])
