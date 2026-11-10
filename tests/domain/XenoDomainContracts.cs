@@ -231,6 +231,7 @@ internal static class XenoDomainContracts
         BattleContracts.Run();
         ReactionContracts.Run();
         BattleClosingContracts.Run();
+        BattleChainContracts.Run();
         EscortContracts.Run();
         EnemyDecisionContracts.RunState();
         var world = new XenoWorld(); var fei = new CharacterState(0) { Hp = 100, MaxHp = 100 };

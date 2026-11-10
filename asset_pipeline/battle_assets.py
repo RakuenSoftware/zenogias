@@ -251,7 +251,7 @@ class BattleAssetImporter(RigAssetImporter):
                         if animation not in drawings[str(slot)]:drawings[str(slot)].append(animation)
 
     # Halted events that are still installed without their program, and why.
-    EVENTLESS={(2,2):'the closing OP24 (801e7700) chains into the scripted formation 2:0, which has no installed cinematic, and the opening needs OP42/OP43',
+    EVENTLESS={(2,2):'the opening needs OP42/OP43 (801e86d0/801e86f4, the party status window), and its closing OP24 (801e7700) chains into 2:0',
                (70,15):"the closing scene plays Calamity's Gear action 22, whose bone transform track (Gear opcode 1d) has no rig command"}
 
     def rig_importers(self):
