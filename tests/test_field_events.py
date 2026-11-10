@@ -1962,6 +1962,15 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(flow['nodes']['pc.0007']['transitions'][0]['commands'],[dict(type='camera.geometry',args=dict(pitch=30,focal=512),args_from=dict(sector=['vars','8']),**{'await':False})])
         self.assertEqual(flow['nodes']['pc.000e']['transitions'][0]['commands'][0]['args'],dict(azimuth=5*math.pi/4,pitch=30,vertical_fov=math.degrees(2*math.atan(112/512)),distance=16.0,sprite_near=4.0))
 
+    def test_variable_sound_omits_values_its_flow_draws_again(self):
+        from asset_pipeline.field_events import bind_variable_sounds
+        # Field 290's sound test: a8 draws var[0x434]; 02 .. 40 jumps past the redraw unless it equals 3
+        # (as 300, 335..350, 408, 409 there); 01 redraws; 74 plays. The play never reads 0 or 3.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('a8 34 04 05 80 02 34 04 03 00 40 10 00 01 00 00 74 34 04 00')),field=14).compile()['flow']
+        flow['id']='field.14.actor.0.script.0'
+        tables=bind_variable_sounds([flow],{})
+        self.assertEqual(tables,{('vars','1076'):{str(value):value for value in (1,2,4,5)}})
+
     def test_variable_sound_selects_from_the_values_its_variable_can_hold(self):
         from asset_pipeline.field_events import bind_variable_sounds
         # a8: var[0x434] = random 0..5; 35: var[0x434] = 9; 74: play var[0x434].
@@ -1971,9 +1980,15 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(play['to'],'pc.000e')
         self.assertEqual(flow['nodes']['pc.000e']['transitions'][0]['commands'],[dict(type='sound.play',args=dict(asset=7,volume=1.0,pan=0.0,channel=3),**{'await':False})])
         tables=bind_variable_sounds([flow],{})
-        # Zero is the voiceless sound; the runtime releases the channel for it.
-        self.assertEqual(tables,{('vars','1076'):{str(value):value for value in (1,2,3,4,5,9)}})
+        # The flow owns every write, so the play reads the 9 stored just before it.
+        self.assertEqual(tables,{('vars','1076'):{'9':9}})
         self.assertEqual(play['commands'][0]['args']['assets'],tables[('vars','1076')])
+        # Another flow's write can land between them: the table keeps every value the variable can hold.
+        # Zero is the voiceless sound; the runtime releases the channel for it.
+        other=FieldEventCompiler(bundle(bytes.fromhex('35 34 04 0b 00 40 00')),field=14).compile()['flow']
+        flow['id'],other['id']='field.14.actor.0.script.0','field.14.actor.1.script.0'
+        tables=bind_variable_sounds([flow,other],{})
+        self.assertEqual(tables,{('vars','1076'):{str(value):value for value in (1,2,3,4,5,9,11)}})
         # A write that is neither a literal nor a bounded draw defeats the proof.
         flow=FieldEventCompiler(bundle(bytes.fromhex('35 34 04 36 04 00 74 34 04 00')),field=14).compile()['flow']
         with self.assertRaisesRegex(ValueError,'unbounded write: copy'):bind_variable_sounds([flow],{})

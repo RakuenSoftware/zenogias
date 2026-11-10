@@ -14,11 +14,11 @@ from .xenogears_disc import unpack
 
 # S01 Yggdrasil rooms beyond the first visits (278/280/281/287/293 are already
 # on the route) and S02 Bart's Lair, entered after field 73 sets progress 54.
-# Field 290 (bridge) is held back: its 'Franz Collection' (actor 19 script 2)
-# plays a random sound 0..413 (a8 random into var 1076, 74 34 04), and some of
-# those sequences select sample banks that are not resident in fields (sound
-# 300 asks bank 198, which no field or music bank supplies).
-YGGDRASIL_FIELDS=(282,288,289,291,292,295,299,301,302,304)
+# Field 290 (bridge) carries the 'Franz Collection' (actor 19 script 2): a random
+# sound from the resident sequence. The script draws again for 0, 300, 335..350,
+# 408 and 409, exactly the sounds whose sample banks no bridge load supplies
+# (sound 300 -> bank 198), so they are never played (narrow_variable_sounds).
+YGGDRASIL_FIELDS=(282,288,289,290,291,292,295,299,301,302,304)
 LAIR_FIELDS=(74,75,76,77,78,79,80,81,82,83,84)
 
 

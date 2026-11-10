@@ -3506,13 +3506,70 @@ def bind_variable_sounds(catalog, actions):
             if operand['op']=='set' and isinstance(operand.get('value'),int) and not isinstance(operand['value'],bool) and 0<=operand['value']<=0x7fff:values[tuple(path)].add(operand['value'])
             elif operand['op']=='random' and isinstance(operand.get('maximum'),int) and 0<=operand['maximum']<=0x7fff:values[tuple(path)].update(range(operand['maximum']+1))
             else:raise ValueError(f"Variable sound {'/'.join(path)} has an unbounded write: {operand['op']}")
+    reached=narrow_variable_sounds(catalog,actions,values)
     tables={}
     for path,commands in pending.items():
-        table={str(value):value for value in sorted(values[path]) if value}
-        if not table:raise ValueError(f"Variable sound {'/'.join(path)} is never assigned a sound.")
-        for command in commands:command['args']['assets']=dict(table)
-        tables[path]=table
+        for command in commands:
+            selected=reached.get(id(command),values[path])
+            table={str(value):value for value in sorted(selected) if value}
+            if not table:raise ValueError(f"Variable sound {'/'.join(path)} is never assigned a sound.")
+            command['args']['assets']=table
+            tables[path]=dict(tables.get(path,{}),**table)
     return tables
+
+
+def narrow_variable_sounds(catalog, actions, values):
+    """Values each variable sound.play can actually read, following its own flow's guards.
+
+    Field 290's sound test draws var 1076 and loops back to draw again while it equals 0, 300,
+    335..350, 408 or 409 (pc 11d0..1290: `02 34 04 <value> 40` then `01 a411`), so those numbers
+    never reach its sound.play. A flow is narrowed only when it holds every write to the variable
+    (no other actor can change it between the guard and the play); transitions are tried in order
+    (FlowAuthoring: each condition falls through to the next), effects run before commands.
+    Returns {id(command): values}.
+    """
+    writers={}
+    operands=[(None,actions)]+[(flow.get('id'),flow) for flow in catalog]
+    while operands:
+        owner,operand=operands.pop()
+        if isinstance(operand,list):operands.extend((owner,item) for item in operand)
+        elif isinstance(operand,dict):
+            operands.extend((owner,item) for item in operand.values())
+            path=operand.get('path')
+            if isinstance(path,list) and tuple(path) in values and operand.get('op') in ('set','random'):writers.setdefault(tuple(path),set()).add(owner)
+    reached={}
+    for flow in catalog:
+        plays=[(command,tuple(command['args_from']['asset'])) for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='sound.play' and 'asset' in command.get('args_from',{})]
+        for path in {path for _,path in plays}:
+            if writers.get(path,set())-{flow.get('id')}:continue
+            def written(edge):
+                result=None
+                for effect in edge.get('effects',[]):
+                    if effect.get('path')!=list(path):continue
+                    if effect.get('op')=='set':result={effect['value']}
+                    elif effect.get('op')=='random':result=set(range(effect['maximum']+1))
+                    else:return None
+                return result
+            identities={id(play) for play,play_path in plays if play_path==path}
+            incoming={flow['entry']:set(values[path])};pending=[flow['entry']];seen={}
+            while pending:
+                name=pending.pop();remaining=set(incoming[name])
+                for edge in flow['nodes'][name]['transitions']:
+                    when=edge.get('when',{});carried=set(remaining)
+                    if when.get('path')==list(path) and set(when)<={'path','op','value'} and isinstance(when.get('value'),int):
+                        literal=when['value']
+                        if when.get('op','eq')=='eq':carried&={literal};remaining-={literal}
+                        elif when.get('op')=='ne':carried-={literal};remaining&={literal}
+                    after=written(edge)
+                    if after is not None:carried=after
+                    for command in edge.get('commands',[]):
+                        if id(command) in identities:seen[id(command)]=seen.get(id(command),set())|carried
+                    target=edge.get('to')
+                    if target is not None and not carried<=incoming.get(target,set()):incoming[target]=incoming.get(target,set())|carried;pending.append(target)
+                    if not when:break
+            for command,play_path in plays:
+                if play_path==path and id(command) in seen:reached[id(command)]=seen[id(command)]
+    return reached
 
 
 MOVIE_CUE_VOLUME=0x6000/0x7f00

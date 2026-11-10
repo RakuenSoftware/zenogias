@@ -392,7 +392,7 @@ class BattleEffectCompiler:
         polls={};pc_frames={};pc_visits={}
         calls=[]
         stack_pointer=16
-        stack_values=[None]*16
+        stack_values=[None]*16;call_slots=set()
         stack_maximum=[None]*16
         frame=0;table_index=63;frame_views=None
         frame_flip_x=False;frame_flip_y=False
@@ -643,6 +643,7 @@ class BattleEffectCompiler:
                     calls.append((pc+2,stack_pointer))
                     stack_pointer-=3
                     stack_values[stack_pointer:stack_pointer+3]=[None]*3
+                    call_slots.update(range(stack_pointer,stack_pointer+3))
                     stack_maximum[stack_pointer:stack_pointer+3]=[None]*3
                 destination=start+struct.unpack_from('<h',data,pc)[0]
                 if op==0xe1 and start in polls and polls[start]['target']==destination:
@@ -768,6 +769,11 @@ class BattleEffectCompiler:
                     elif 0<=stack_pointer+selector<16 and stack_values[stack_pointer+selector] is not None:
                         operand=stack_values[stack_pointer+selector]
                         effects=[dict(op='copy' if 'value_path' in operand else 'set',path=own+['move_operand'],**operand)]
+                    elif 0<=stack_pointer+selector<16 and stack_pointer+selector not in call_slots and operation in (0xa0,0xa5,0xae,0xb6,0xb7,0xc5):
+                        # Task objects come from the heap (800233a4 -> 80031bdc for every 80023a48 kind); neither the
+                        # object init 80023804 nor the child spawn 80023b84 writes the locals +8e..+9d, so a local read
+                        # before this task writes it holds the previous heap occupant's byte: not provable.
+                        raise ValueError(f'Battle effect operation {operation:#x} at {start:#x} reads task local {stack_pointer+selector} before the task writes it (residual heap byte): owner={identifier}.')
                     else:raise ValueError(f'Untranslated indexed battle effect operation {operation:#x} at {start:#x}: owner={identifier}.')
                     pc+=2
                     if operation==0xa7:
