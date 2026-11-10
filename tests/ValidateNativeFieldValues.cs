@@ -81,7 +81,7 @@ public partial class ValidateNativeFieldValues:FieldView
                         case "inventory":actual=world.Inventory.Quantity(int.Parse(address[1].GetString()!));break;
                         case "inventory_slots":actual=world.Inventory.Slot(int.Parse(address[1].GetString()!),int.Parse(address[2].GetString()!));break;
                         case "party_frame_mask":actual=world.PartyFrameMask;break;
-                        case "party":int selected=int.Parse(address[1].GetString()!);actual=selected<world.Roster.Active.Count?world.Roster.Active[selected].Id:255;break;
+                        case "party":int selected=int.Parse(address[1].GetString()!);actual=world.PartyIdentity(selected);break;
                         case "available_party":
                             int index=int.Parse(address[1].GetString()!),seen=0;actual=-1;
                             foreach(var member in world.Roster.Active)if(member.Available && seen++==index)actual=member.Id;

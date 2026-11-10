@@ -35,7 +35,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         for(int slot=0;slot<3;slot++)
         {
             int selected=slot;string address="party_actors/"+slot;
-            ReadOnlyInteger(address,world=>selected<world.Roster.Active.Count && partyActors!=null && partyActors.TryGetValue(world.Roster.Active[selected].Id,out string? actor)?int.Parse(actor,CultureInfo.InvariantCulture):255);
+            ReadOnlyInteger(address,world=>partyActors!=null && partyActors.TryGetValue(world.PartyIdentity(selected),out string? actor)?int.Parse(actor,CultureInfo.InvariantCulture):255);
             ReadDependency(address,"party");ReadDependency(address,"_event_clock");
         }
 

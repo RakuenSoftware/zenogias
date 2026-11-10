@@ -28,10 +28,10 @@ public sealed partial class XenoSceneBindings
             var regroup=new XenoPresentation((XenoWorld world,in PresentationReceipt _) =>
             {
                 if (!scene.Actors.TryGetValue(scene.PlayerId,out var leader)) return Error.Ok;
-                var party=world.Roster.Active; var position=leader.Position; bool layered=scene.ActorWalkmeshes.TryGetValue(scene.PlayerId,out int layer);
-                for (int slot=1;slot<party.Count;slot++)
+                var position=leader.Position; bool layered=scene.ActorWalkmeshes.TryGetValue(scene.PlayerId,out int layer);
+                for (int slot=1;slot<world.PartyCount;slot++)
                 {
-                    if (!actors.TryGetValue(party[slot].Id,out string? follower) || follower==scene.PlayerId || !scene.Actors.ContainsKey(follower)) continue;
+                    if (!actors.TryGetValue(world.PartyIdentity(slot),out string? follower) || follower==scene.PlayerId || !scene.Actors.ContainsKey(follower)) continue;
                     var moved=scene.SetActorPosition(follower,position); if (moved!=Error.Ok) return moved;
                     if (layered) scene.ActorWalkmeshes[follower]=layer;
                 }

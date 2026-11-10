@@ -23,7 +23,7 @@ public sealed partial class XenoSceneBindings
             if (scene.PlayerId!=actor)
             {
                 body.FollowPlayer=true;
-                for(int slot=1;slot<world.Roster.Active.Count;slot++)if(body.Character==world.Roster.Active[slot]){body.FollowSpacing=slot*10;break;}
+                for(int slot=1;slot<world.PartyCount;slot++)if(body.PartyIdentity==world.PartyIdentity(slot)){body.FollowSpacing=slot*10;break;}
                 return Error.Ok;
             }
             int buttons=field.Input.Buttons;
