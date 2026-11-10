@@ -129,7 +129,7 @@ public partial class ValidateBattleExit : Node
             if(loop.Audio.MusicKey!="29" || !loop.Audio.MusicSuspended)throw new InvalidOperationException($"The launch plays {loop.Audio.MusicKey} (suspended={loop.Audio.MusicSuspended}), not encounter music 29 over the kept field piece.");
             GD.Print($"XENO_BATTLE_EXIT_MUSIC_PASS field_music={fieldMusic} battle_music={loop.Audio.MusicKey} suspended={loop.Audio.MusicSuspended} field_position={fieldPosition:0.00} formation={battle.Formation} walked={walked}");
             // 3. Fight with pad input only.
-            int inputs=0,turns=0;BattlePhase last=BattlePhase.Initializing;bool sawFader=false,titleStarted=false,returned=false,musicFaded=false;
+            int inputs=0,turns=0;string endPose="";BattlePhase last=BattlePhase.Initializing;bool sawFader=false,titleStarted=false,returned=false,musicFaded=false;
             for(int fight=0;fight<200000;fight++,tick++)
             {
                 int buttons=0;
@@ -144,6 +144,8 @@ public partial class ValidateBattleExit : Node
                     }
                     else if(state.Phase==BattlePhase.Victory && fight%10==0)buttons=0x20;
                     if(state.Phase==BattlePhase.Escaped && loop.FieldView.Field.HasColorEffect)sawFader=true;
+                    // 800b853c: the standing on-foot party takes the victory (0x18) or escape (5) animation at the end.
+                    if(state.Phase is BattlePhase.Victory or BattlePhase.Escaped && state[0].Filled && !state[0].Mounted && state[0].Hp>0 && endPose=="" && loop.FieldView.Field.ActorForcedAnimations.TryGetValue(state[0].ActorId,out var pose) && pose.StartsWith("animation.",StringComparison.Ordinal))endPose=pose;
                     if(loop.FieldView.BattleReturnToTitle && loop.Audio.MusicKey=="29" && MusicPlayer is { } fading && fading.VolumeLinear<.99f)musicFaded=true;
                     if(fight%3000==0)GD.Print($"XENO_BATTLE_EXIT_FIGHT phase={state.Phase} party_hp={state[0].Hp}/{(state[1].Filled?state[1].Hp:-1)} enemy_hp={(state[3].Filled?state[3].Hp:-1)} inputs={inputs} music={loop.Audio.MusicKey}");
                 }
@@ -170,6 +172,8 @@ public partial class ValidateBattleExit : Node
             if(!returned)throw new InvalidOperationException($"The battle did not hand the field back (phase={last}).");
             if(outcome=="escape" && (last!=BattlePhase.Escaped || !sawFader && DisplayServer.GetName()!="headless"))throw new InvalidOperationException($"The battle ended in {last} without the escape fader (fader={sawFader}).");
             if(outcome=="win" && last!=BattlePhase.Victory)throw new InvalidOperationException($"The battle ended in {last}, not a victory.");
+            string wantedPose=outcome=="win"?"animation.24":"animation.5";
+            if(endPose!=wantedPose)throw new InvalidOperationException($"The party ended the battle in pose '{endPose}', not {wantedPose} (800b853c).");
             // 4. The field is the retained one, unchanged, and its piece resumes.
             if(retained.ScriptEvents!=events || !ReferenceEquals(loop.Campaign,campaign) || campaign.Battle!=null)throw new InvalidOperationException("The return replaced the campaign or the retained field program.");
             if(fieldState.BattlePending || fieldState.Encounters.Requested!=fieldState.Encounters.Completed)throw new InvalidOperationException("The field still holds its encounter request.");
@@ -187,7 +191,7 @@ public partial class ValidateBattleExit : Node
             }
             if(risen<0)throw new InvalidOperationException("The resumed field piece never reached full volume.");
             var overlay=loop.FieldReturn;
-            GD.Print($"XENO_BATTLE_EXIT_{outcome.ToUpperInvariant()}_PASS phase={last} field_music={fieldMusic} resumed_at={resumedAt:0.00} suspended_at={fieldPosition:0.00} start_volume={volume:0.00} full_after_ticks={risen} retained_field=1 position=1 gold={gold}->{campaign.Gold} escape_fader={(sawFader?1:0)} inputs={inputs} rendered={(DisplayServer.GetName()=="headless"?0:1)}");
+            GD.Print($"XENO_BATTLE_EXIT_{outcome.ToUpperInvariant()}_PASS phase={last} field_music={fieldMusic} resumed_at={resumedAt:0.00} suspended_at={fieldPosition:0.00} start_volume={volume:0.00} full_after_ticks={risen} retained_field=1 position=1 gold={gold}->{campaign.Gold} escape_fader={(sawFader?1:0)} end_pose={endPose} inputs={inputs} rendered={(DisplayServer.GetName()=="headless"?0:1)}");
             GetTree().Quit(0);
         }
         catch(Exception error){GD.PushError("XENO_BATTLE_EXIT_FAIL "+error);GetTree().Quit(1);}

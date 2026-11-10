@@ -25,6 +25,7 @@ public partial class FieldView
     private readonly string[] _damageKeys=["battle.damage.0","battle.damage.1","battle.damage.2","battle.damage.3","battle.damage.4","battle.damage.5","battle.damage.6","battle.damage.7","battle.damage.8","battle.damage.9","battle.damage.10"];
     private readonly string[] _summaryKeys=["battle.result.summary.0","battle.result.summary.1","battle.result.summary.2"];
     private long _battlePlaybackSeen,_battleDeadline;
+    private bool _battlePartyPosed;
     private int _battleLeaveTicks,_battleRouteIndex,_battleDeathCursor,_battleResultStage,_battleResultSlot,_battleNotice;
     private ushort _battleDeadShown,_battlePopupMask;
     private bool _battleTravelFinal,_battleClipWaiting,_battleDrawingStarted,_battleImpactDisplayed;
@@ -106,6 +107,24 @@ public partial class FieldView
         }
     }
 
+    /// <summary>800b853c, after the event's closing run and before the result program: a victory (outcome 0; a victory
+    /// whose event set 800d2d50 counts as 1) gives every party sprite whose animation is not the death animation 0x15
+    /// the victory animation, an escape (2) gives them the escape animation under the fader it has just raised, and a
+    /// defeat poses nobody. tests/validate_battle_party_poses.py runs the routine. Gear bodies take the same call, but
+    /// their animations are not converted, so they keep their stance. The battle camera call in front of it (800bc404)
+    /// is not converted either.</summary>
+    private void PosePartyAtEnd(BattleState state)
+    {
+        bool victory=state.Phase==BattlePhase.Victory && !state.Rewards.SilentResult;
+        if(!victory && state.Phase!=BattlePhase.Escaped)return;
+        if(_battleDrawings!.PartyPoses is not { } poses){GD.PushWarning("This installation predates the party's end-of-battle poses; reinstall the discs to see them.");return;}
+        for(int slot=0;slot<3;slot++)
+        {
+            var member=state[slot];if(!member.Filled || member.Hp<=0 || member.Mounted)continue;
+            int animation=victory?poses.Victory:poses.Escape;
+            if(Field.SetActorAnimation(member.ActorId,"animation."+animation.ToString(System.Globalization.CultureInfo.InvariantCulture))!=Error.Ok)throw new InvalidOperationException($"Missing original end pose {animation} for party slot {slot}.");
+        }
+    }
     /// <summary>Advance one source tick; commands and renderer jobs retain their own exact completion receipts.</summary>
     private void AdvanceBattle()
     {
@@ -120,6 +139,7 @@ public partial class FieldView
             Field.HideScreenQuads("battle.menu");Field.HideScreenQuads("battle.items");
             // The event's closing run (80071548) precedes the result program (80071690).
             if(!encounter.AdvanceClosing())return;
+            if(!_battlePartyPosed){_battlePartyPosed=true;PosePartyAtEnd(state);}
             if(state.Phase==BattlePhase.Victory && state.Rewards.Cancelled) {} // 801e2624: an event that ended the battle awards nothing.
             else if(state.Phase==BattlePhase.Victory && state.Rewards.SilentResult)
             {
