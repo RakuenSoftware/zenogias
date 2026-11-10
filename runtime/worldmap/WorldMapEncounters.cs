@@ -24,7 +24,7 @@ public sealed class WorldMapEncounters
     /// and never starts a battle; the installer records the missing formations.</summary>
     public bool Armed;
     public int Steps { get; private set; }
-    private bool _entered;
+    private bool _entered, _arrived;
     private int _lastX, _lastZ;
 
     public WorldMapEncounters(WorldMapPackage package, bool armed) { Package = package; Armed = armed; }
@@ -105,7 +105,9 @@ public sealed class WorldMapEncounters
     public bool Advance(XenoWorld world, int x, int z, bool busy)
     {
         if (!Armed || Formation >= 0) return false;
-        if (!_entered) { Reset(world.WorldMap.Flags); Enter(); _lastX = x; _lastZ = z; _entered = true; }
+        if (!_entered) { Reset(world.WorldMap.Flags); Enter(); _entered = true; }
+        // An arrival places the party (80073398); only movement after it is a step.
+        if (_arrived) { _lastX = x; _lastZ = z; _arrived = false; }
         if (FadeFrames > 0) FadeFrames--;
         uint seed = world.RandomSeed;
         bool moved = x != _lastX || z != _lastZ; _lastX = x; _lastZ = z;
@@ -117,5 +119,5 @@ public sealed class WorldMapEncounters
     }
 
     /// <summary>Map entry and the return from a battle: encounters are enabled again and the fade restarts (800712f0..80071308, 800723dc).</summary>
-    public void Enter() { Enabled = true; FadeFrames = Package.FadeFrames; Formation = -1; }
+    public void Enter() { Enabled = true; FadeFrames = Package.FadeFrames; Formation = -1; _arrived = true; }
 }
