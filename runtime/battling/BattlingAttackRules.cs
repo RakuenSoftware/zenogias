@@ -197,6 +197,9 @@ public static class BattlingAttackRules
                     {
                         case BattlingEventKind.Hit:
                             if (walked==entry.First) fighter.Flags|=F.VolumeOpen;
+                            // 800740e4 saves the walker's frame register (s5) in its frame; that stack word is the one the camera's
+                            // wall routine later reads unwritten (BattlingMatch.CameraStaleY).
+                            match.RecordFrame=walked; match.StaleWord=walked;
                             HitRecord(fighter,match,content,record,(fighter.Flags&F.VolumeOpen)!=0);
                             if (walked==entry.Last) fighter.Flags&=~F.VolumeOpen;
                             break;
@@ -420,7 +423,7 @@ public static class BattlingAttackRules
             if (shot.Active==0) continue;
             shot.Life--;
             if (shot.Life==-1) { shot.Active=0; continue; }
-            int ground=match.Terrain.Height(in shot.Position,false,out _);
+            int ground=match.Terrain.Height(in shot.Position,false,out match.ShotPlaneY);
             if (ground<shot.Position.Y) { shot.Active=0; match.Record(BattlingPresentationKind.Effect,fighter.Index,in shot.Position,1,0); continue; }
             shot.Previous=shot.Position;
             var toward=new BattlingVector(unchecked(opponent.BodyCentre.X-shot.Position.X),unchecked(opponent.BodyCentre.Y-shot.Position.Y),unchecked(opponent.BodyCentre.Z-shot.Position.Z));

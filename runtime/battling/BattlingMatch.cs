@@ -49,8 +49,13 @@ public sealed class BattlingMatch
     /// <summary>The computer opponent's shared globals and the two blocks (80096f30, 80096f64).</summary>
     public readonly BattlingComputer Computer;
     public readonly BattlingOpponentState[] Opponents;
-    /// <summary>The stack word the camera's wall routine reads unwritten (see BattlingTerrain.WallSlide).</summary>
+    /// <summary>The stack word the camera's wall routine reads unwritten (see BattlingTerrain.WallSlide). The fight update
+    /// and the camera run from the same frame (80085bd0), so the word is the last write at that depth during the update:
+    /// the plane store of player 1's ground query (80078d20 -> 80082488), or later the save of the event walker's frame
+    /// register in 800740e4 (800740f8) when a hit record ran. State.StaleWord keeps it; the lockstep oracle checks it
+    /// every frame (presentation stubbed). UpdateCamera takes it unless a test sets UseRecordFrame false.</summary>
     public int CameraStaleY;
+    public bool UseRecordFrame=true;
 
     public BattlingMatch(BattlingContent content, BattlingTerrain terrain, int firstGear, int secondGear, uint seed)
     {
@@ -259,6 +264,7 @@ public sealed class BattlingMatch
     public void UpdateCamera()
     {
         Camera.Divisor=State.CameraDivisor;
+        if (UseRecordFrame) CameraStaleY=State.StaleWord;
         Camera.Update(in First.Position,in Second.Position,State.Terrain,Content.Arctangent,CameraStaleY);
         State.CameraDivisor=Camera.Divisor; State.CameraSide=Camera.Mirrored?(byte)1:(byte)0;
         State.Bearing=Camera.Bearing; State.DistanceXZ=Camera.DistanceXZ;

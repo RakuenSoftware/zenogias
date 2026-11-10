@@ -518,6 +518,14 @@ public sealed class BattlingMatchState
     /// <summary>The draws retail makes from the same kernel generator for effect colours and positions only. The port
     /// keeps them on their own stream so that presentation cannot change the rules (BATTLING_SPEC 6.3).</summary>
     public BattlingRandom CosmeticRandom=new(1);
+    /// <summary>The animation frame of the last hit record the event walker ran (its s5 that 800740e4 saves at the stack word
+    /// the camera's wall routine 800828f8 reads without writing). Before any hit record ran retail holds an unknown word;
+    /// 0 here.</summary>
+    public int RecordFrame;
+    /// <summary>The unnormalised plane Y of the last ground query (80078d20) and of the last projectile height query (80073644).</summary>
+    public int GroundPlaneY, ShotPlaneY;
+    /// <summary>The stack word the camera's wall routine reads (BattlingMatch.CameraStaleY).</summary>
+    public int StaleWord;
     /// <summary>[800928e8]: the main loop's frame counter, one a frame (80088f4c). Volumes keep its low byte.</summary>
     public int FrameCounter;
     /// <summary>u8 [8009264e]: the trail byte of the rest combo entry 8009264c (1 after the round reset 800790f0).</summary>

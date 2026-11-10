@@ -156,7 +156,7 @@ public static class BattlingMatchContracts
         var cells=new uint[BattlingTerrain.CellCount]; int cellIndex=0;
         foreach (var word in root.GetProperty("terrain").EnumerateArray()) cells[cellIndex++]=word.GetUInt32();
         var terrain=new BattlingTerrain(cells);
-        int bouts=0, frames=0, stages=0, compared=0, hits=0, shots=0, volumes=0, decided=0;
+        var staleSources=new Dictionary<string,int>(); int staleOpen=0, staleChecked=0, bouts=0, frames=0, stages=0, compared=0, hits=0, shots=0, volumes=0, decided=0;
         var stageCounts=new Dictionary<string,int>();
         foreach (var bout in root.GetProperty("bouts").EnumerateArray())
         {
@@ -172,6 +172,7 @@ public static class BattlingMatchContracts
             match.Camera.Mirrored=match.State.CameraSide!=0; match.Camera.Divisor=match.State.CameraDivisor;
             for (int player=0;player<2;player++) { var f=Fighter(match,player); if (f.StartedAnimation<BattlingGearData.Slots) f.Body.Slot=f.StartedAnimation; }
             Check(match,accessors,names,expected,bouts,-1,"initial");
+            match.State.RecordFrame=int.MinValue;
             var samples=new BattlingPadSample[2];
             int frameIndex=0;
             foreach (var frame in bout.GetProperty("frames").EnumerateArray())
@@ -188,7 +189,17 @@ public static class BattlingMatchContracts
                     else if (name=="frame") match.State.FrameCounter++;
                     else if (name=="camera")
                     {
-                        if (frame.TryGetProperty("camera_stale",out var stale)) { if (stale.GetArrayLength()>0) match.CameraStaleY=stale[0].GetInt32(); match.UpdateCamera(); }
+                        if (frame.TryGetProperty("camera_stale",out var stale))
+                        {
+                            if (stale.GetArrayLength()!=1) throw new Exception("The camera calls its wall routine once.");
+                            int word=stale[0].GetInt32();
+                            // Once a hit record ran, the stale word is the walker's frame that 800740e4 saved (State.RecordFrame).
+                            // The first frame of a round (countdown 0x59 after it) reads a word the round's own setup left; open.
+                            if (match.Countdown==0x59) { staleOpen++; }
+                            else if (word!=match.State.StaleWord) throw new Exception($"Camera stale word {word}, port {match.State.StaleWord} (bout {bouts} frame {frameIndex}).");
+                            staleChecked++;
+                            match.UseRecordFrame=false; match.CameraStaleY=word; match.UpdateCamera();
+                        }
                     }
                     else match.Traverse();
                     match.State.ClearEvents();
@@ -207,7 +218,7 @@ public static class BattlingMatchContracts
             if (match.Decided!=0) decided++;
             bouts++;
         }
-        Console.WriteLine($"XENO_TYPED_BATTLING_MATCH_PASS bouts={bouts} frames={frames} stages={stages} values_compared={compared} hit_ticks={hits} live_shot_ticks={shots} live_volume_ticks={volumes} decided={decided}");
+        Console.WriteLine($"XENO_TYPED_BATTLING_MATCH_PASS bouts={bouts} frames={frames} stages={stages} values_compared={compared} hit_ticks={hits} live_shot_ticks={shots} live_volume_ticks={volumes} decided={decided} camera_stale_words={staleChecked} round_first_frames_open={staleOpen}");
     }
 
     static void Check(BattlingMatch match, Accessor[] accessors, JsonElement names, long[] expected, int bout, int frame, string stage)
