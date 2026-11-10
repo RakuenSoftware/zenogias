@@ -65,6 +65,8 @@ public partial class ValidateGearEncounter:Node
                         }
                     }
                     if(mixed && encounter.PlayerCanAct && ((crossFormHits&24)!=24 || final.Cycle.Slot==1 && (partyLanded&2)!=0))encounter.Defend();
+                    // A scripted opening or closing (battle events) shows dialogue: confirm it as the route validators do.
+                    if(view.Field.Dialogues.Count>0 && tick%20==0)view.Field.AdvanceDialogue();
                     int buttons=0;if((tick&1)==0 && encounter.PlayerCanAct)
                     {
                         if(mixed && final.Controls.AttackPage && !final.FormationCommitted)
