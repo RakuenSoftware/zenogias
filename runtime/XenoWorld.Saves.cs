@@ -237,6 +237,7 @@ public sealed partial class GearState
         writer.WriteNumber(nameof(EtherDefence),EtherDefence);
         writer.WriteNumber(nameof(WeightCapacity),WeightCapacity);
         writer.WriteNumber(nameof(Status7e),Status7e);
+        writer.WriteNumber(nameof(FrameAttribute9c),FrameAttribute9c);
         writer.WriteNumber(nameof(FrameAttribute9d),FrameAttribute9d);
         writer.WriteNumber(nameof(FrameAttribute9e),FrameAttribute9e);
         writer.WriteNumber(nameof(FrameAttribute9f),FrameAttribute9f);
@@ -308,6 +309,7 @@ public sealed partial class GearState
         EtherDefence=source.TryGetProperty(nameof(EtherDefence),out var valueEtherDefence)?valueEtherDefence.GetInt32():0;
         WeightCapacity=source.TryGetProperty(nameof(WeightCapacity),out var valueWeightCapacity)?valueWeightCapacity.GetInt32():0;
         Status7e=source.TryGetProperty(nameof(Status7e),out var valueStatus7e)?valueStatus7e.GetInt32():0;
+        FrameAttribute9c=source.TryGetProperty(nameof(FrameAttribute9c),out var valueFrameAttribute9c)?valueFrameAttribute9c.GetInt32():0;
         FrameAttribute9d=source.TryGetProperty(nameof(FrameAttribute9d),out var valueFrameAttribute9d)?valueFrameAttribute9d.GetInt32():0;
         FrameAttribute9e=source.TryGetProperty(nameof(FrameAttribute9e),out var valueFrameAttribute9e)?valueFrameAttribute9e.GetInt32():0;
         FrameAttribute9f=source.TryGetProperty(nameof(FrameAttribute9f),out var valueFrameAttribute9f)?valueFrameAttribute9f.GetInt32():0;

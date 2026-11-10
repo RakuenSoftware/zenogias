@@ -89,6 +89,7 @@ class XenogearsDisc:
         'gear_ether_defence':(0x72,'H'),
         'gear_weight_capacity':(0x75,'B'),
         'gear_status7e':(0x7e,'H'),
+        'gear_frame_attribute9c':(0x9c,'B'),
         'gear_frame_attribute9d':(0x9d,'B'),
         'gear_frame_attribute9e':(0x9e,'B'),
         'gear_frame_attribute9f':(0x9f,'B'),

@@ -275,7 +275,7 @@ class GearEventCompiler:
             self.extra=None if bank is None else self.rig.parts(self.rig.parts(self.rig.auxiliary_data[bank])[0])
             word = struct.unpack_from('<H',self.code,pc)[0]
             op,arg = word&255,word>>8
-            if controlled!=self.actor and op not in (0x1f,0x40):raise ValueError('Unconverted instruction on a selected foreign Gear.')
+            if controlled!=self.actor and op not in (0x1f,0x40,0x6d):raise ValueError('Unconverted instruction on a selected foreign Gear.')
             commands,effects,length,blocking,terminal = [],[],2,False,False
             branches=None
             guard=None
@@ -668,11 +668,17 @@ class GearEventCompiler:
                     if arg!=4:raise ValueError('Unresolved cinematic Gear damage branch.')
                     selected=False
                 else:
-                    if arg not in (0,4,5) or 'damage_type' not in context:raise ValueError('Unresolved Gear damage branch profile.')
+                    if arg not in (0,4,5,8) or 'damage_type' not in context:raise ValueError('Unresolved Gear damage branch profile.')
                     # Retail 800acaa0 groups HP/EP damage as0, restoration/guard
                     # as5, and misses/unhandled packets as4 for every hit target.
                     result=context['damage_type'];normalized=0 if result in (0,1) else 5 if result in (2,3,5) else 4
-                    selected=normalized==arg
+                    if arg==8:
+                        # 800acb50..800acb94: selector 8 ignores the result and requires every
+                        # recipient to be a Gear whose rig flag word (+4ah) has bit 2.
+                        recipient=geometry.get(self.target,{})
+                        if recipient.get('rig') and 'rig_flags' not in recipient:raise ValueError('Unresolved recipient Gear rig flags.')
+                        selected=bool(recipient.get('rig')) and bool(recipient['rig_flags']&2)
+                    else:selected=normalized==arg
                 branches=[(pc+offset if selected else pc+length,{},False)]
             elif op==0x30:
                 length=4
@@ -801,7 +807,8 @@ class GearEventCompiler:
                     guard=dict(path=['rig_resources',self.target,'busy'],op='ne',value=bool(value&1))
                 elif not value&1:raise ValueError('A sprite cannot satisfy a Gear-busy wait.')
             elif op==0x6d:
-                effects.append(dict(op='set',path=['rig_resources',self.actor,'busy'],value=bool(arg&1)))
+                # Retail 800add4c stores bit0 at +38h of the object selected by OP1F (s4), not always the running Gear.
+                effects.append(dict(op='set',path=['rig_resources',controlled,'busy'],value=bool(arg&1)))
             elif op==0x1d:
                 # Retail 800abf2c -> 800af678 starts a scripted transform track
                 # on bone `arg`: bytes flags, kind, group, repeat, then start

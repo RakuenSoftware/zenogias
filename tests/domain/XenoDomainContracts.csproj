@@ -57,6 +57,7 @@
     <Compile Include="MixedEncounterContracts.cs" />
     <Compile Include="EscapeContracts.cs" />
     <Compile Include="MenuContracts.cs" />
+    <Compile Include="GearCombatContracts.cs" />
     <Compile Include="TargetMarkerContracts.cs" />
     <Compile Include="NavigationContracts.cs" />
     <Compile Include="ItemContracts.cs" />

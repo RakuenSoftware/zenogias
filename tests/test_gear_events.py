@@ -67,6 +67,29 @@ class GearEventsTests(unittest.TestCase):
         edge=compiler.compile()['catalog'][-1]['nodes']['pc.0000']['transitions'][0]
         self.assertEqual(edge['effects'],[dict(op='add',path=['battle','display','requested'],value=1)])
 
+    def test_damage_branch_selector_8_tests_the_recipient_rig_flag_not_the_result(self):
+        # Retail 800acb50..800acb94: taken only when every recipient is a Gear whose rig flag word has bit 2.
+        for flags,rig,taken in ((2,'gear',True),(0,'gear',False),(6,'gear',True),(2,None,False)):
+            for kind in (0,4,5):
+                compiler=self.compiler(bytes([0x3e,8,6,0,2,0,2,0]));compiler.target='5'
+                compiler.context={'damage_type':kind,'actors':{'5':dict(rig=rig,rig_flags=flags,position=dict(x=0,y=0,z=0))}}
+                edge=compiler.compile()['catalog'][-1]['nodes']['pc.0000']['transitions'][0]
+                self.assertEqual(edge['to'],'pc.0006' if taken else 'pc.0004')
+        compiler=self.compiler(bytes([0x3e,8,6,0,2,0,2,0]));compiler.target='5';compiler.context={'damage_type':0,'actors':{'5':dict(rig='gear',position=dict(x=0,y=0,z=0))}}
+        with self.assertRaisesRegex(ValueError,'rig flags'):compiler.compile()
+        compiler=self.compiler(bytes([0x3e,9,6,0,2,0,2,0]));compiler.context={'damage_type':0}
+        with self.assertRaisesRegex(ValueError,'damage branch profile'):compiler.compile()
+
+    def test_busy_flag_follows_the_gear_selected_by_op_1f(self):
+        # Retail 800add4c writes +38h of the object OP1F selected (s4).
+        compiler=self.compiler(bytes.fromhex('1fff 6d01 1ffd 6d00 0200'));compiler.target='5'
+        compiler.context={'actors':{'4':dict(rig='gear',position=dict(x=0,y=0,z=0)),'5':dict(rig='gear',position=dict(x=0,y=0,z=0))}}
+        nodes=compiler.compile()['catalog'][-1]['nodes']
+        self.assertEqual(nodes['pc.0002']['transitions'][0]['effects'],[dict(op='set',path=['rig_resources','5','busy'],value=True)])
+        self.assertEqual(nodes['pc.0006']['transitions'][0]['effects'],[dict(op='set',path=['rig_resources','4','busy'],value=False)])
+        compiler=self.compiler(bytes.fromhex('1fff 4800 0200'));compiler.target='5';compiler.context={'actors':{'4':dict(rig='gear',position=dict(x=0,y=0,z=0)),'5':dict(rig='gear',position=dict(x=0,y=0,z=0))}}
+        with self.assertRaisesRegex(ValueError,'selected foreign Gear'):compiler.compile()
+
     def test_timed_hit_cue_preserves_record_boundary_and_native_display_owner(self):
         source=struct.pack('<hBB',7,6,15)+struct.pack('<hBBBB',8,7,0,0,1)
         records,end=GearEventCompiler.timed_events(source,0,2)

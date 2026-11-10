@@ -174,6 +174,8 @@ public sealed partial class GearState
     private StatusValue _status7c,_status7e,_status80,_status82,_status84,_status86;
     internal bool InEncounter;
     public int Status7e { get=>_status7e.Current(InEncounter);set=>_status7e.Set(value,InEncounter); }
+    /// <summary>Gear byte 9ch: the tenths removed from a grazing Gear hit (retail 8009d21c), before part bonuses.</summary>
+    public int FrameAttribute9c;
     public int FrameAttribute9d;
     public int FrameAttribute9e;
     public int FrameAttribute9f;

@@ -58,7 +58,8 @@ public sealed partial class BattleEncounter
             }
             return false;
         }
-        if (controls.Menu==5 && direction>=0 && !State.FormationCommitted && State.SelectedTarget>=0)
+        // Retail 800819e0 locks the target cursor once an attack is accepted, on foot and in a Gear.
+        if (controls.Menu==5 && direction>=0 && !State.FormationCommitted && !(actor.Mounted && State.GearStep!=0) && State.SelectedTarget>=0)
         {
             var navigation=State.Navigation;navigation.Current=State.SelectedTarget;navigation.Direction=direction;navigation.Requested=checked(navigation.Requested+1);
             var moved=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.NavigateTarget));if (!moved.Succeeded) throw new InvalidOperationException(moved.Error);
@@ -66,7 +67,7 @@ public sealed partial class BattleEncounter
         }
         if (controls.Menu==5 && (pressed&0x40)!=0 && (pressed&0xf020)==0)
         {
-            if (State.FormationCommitted) return EndAttack();
+            if (State.FormationCommitted || actor.Mounted && State.GearStep!=0) return EndAttack();
             if (State.RemainingAp==actor.Character.ApPerTurn)
             {
                 controls.Menu=1;controls.PreviewReset=checked(controls.PreviewReset+1);actor.Position=actor.Home;return true;

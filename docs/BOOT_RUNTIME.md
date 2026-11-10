@@ -81,6 +81,7 @@ python tests/validate_enemy_decisions.py --owned-disc
 .venv/bin/python tests/validate_ability_targeting.py disc1.bin
 .venv/bin/python tests/validate_item_transaction.py disc1.bin
 .venv/bin/python tests/validate_target_markers.py disc1.bin
+.venv/bin/python tests/validate_gear_combat.py disc1.bin
 ```
 
 The battle-interface exporter runs bounded retail drawing callbacks offline.
@@ -581,14 +582,47 @@ binds the active party's drawings and required children and observers. Original
 sprite banks are decoded once per bank in a scene, with independent actor clocks.
 Installed JSON is parsed from UTF-8 bytes without intermediate text copies.
 
-The owned-disc physical oracle checks 1,785 on-foot/mounted cases and 158,865
-assertions against the retail routine, including Weltall's seven records,
+The owned-disc physical oracle checks 5,457 on-foot/mounted cases and 670,411
+assertions against the retail routines, including Weltall's seven records,
 component power, pilot-only modifiers, Gear armor and resistance, post-hit
 handling, and source RNG; measured physical commands allocate zero bytes.
 `validate_native_encounters.py` also prepares the original field-2/formation-2
 Gear encounter, imports its five enemy decisions and separate formation sides,
 and executes all seven Weltall records through WOL's exact playback receipts.
 This domain check does not qualify Gear player controls or audiovisual playback.
+Retail 80094230 sends every mounted attacker to the Gear driver (8009c198), whose
+kind table at 800c34dc is not the on-foot table. The native rules follow it: the
+Gear hit roll (8009d3a0: thresholds 85, -60 for an attacker carrying Gear
+condition 10h, +30 for such a recipient, guard grazes below 95), the 4x-3x
+formula with its own variance and graze division (8009cbc4), Ether amplified by
+Gear byte 9eh over 4, the weapon rider, the post routine (8009c6e8) and the Gear
+condition timers (80099cf0). Kind 1 is the Gear status handler (8009dbfc), kind
+4 repair, kinds 6/7 fuel loss/restore. A party Gear's part bonuses are folded
+when read, as the battle initializer 80097d5c folds them (armour 70h+40h, Ether
+defence 72h+42h, 9ch+4ch, 9fh+4dh, 9eh+54h, power scale 74h+56h); no encounter
+copy of the Gear record exists. `validate_physical_damage.py --owned-disc`
+runs more than 3,200 `gear_driver_*` cases against those routines with the
+Calamity encounter's own combatants, including seeds placed on each side of every
+roll threshold. Mounted enemies' records are installed separately
+(`enemy_gear_attacks`) because the same kind byte means something else on foot.
+
+Party Gears keep an attack level for the encounter (retail entity +148h). Each
+calculated basic attack raises it up to a ceiling (+149h) that the initializer
+derives from the pilot's learned Gear Deathblow word: bits 1c00h, 380h and 70h
+allow levels 1, 2 and 3. The attack page (80083948) takes the three strength
+inputs: the first queues basic record 0..2; if the level latched at turn start
+(800d2c34) is at least that strength, tier `strength` opens and a second input
+queues Deathblow record `3 + 3*(first-1) + (second-1)` when its learned bit is
+set. Each record spends its own fuel word (+24h). A tier-N Deathblow leaves the
+level at latch-N (8009c4b4). Cancel after the first input, an unopened tier or a
+tier with nothing learned ends the turn. Charge (80082d84) sets the guard flag
+and restores 30 fuel plus 20 per attack level. Mode 4 (the level above 3, its
+records 12..14), Booster and the special-option page are not converted; a
+Deathblow whose drawing does not convert is installed as unavailable.
+`tests/validate_gear_combat.py disc1.bin` runs the retail initializer, turn
+snapshot, attack page, level update and Charge offline over 3,136 input
+sequences and compares the native encounter step by step.
+
 Enemy word-to-command conversion shifts before narrowing to an 8-bit field, so
 target masks retain their high byte; word unions preserve aliased operands.
 
