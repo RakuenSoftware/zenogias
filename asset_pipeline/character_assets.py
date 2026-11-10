@@ -38,7 +38,7 @@ class CharacterAssetImporter:
             assets['character.'+identifier] = dict(file=filename,sha256=hashlib.sha256(data).hexdigest())
         return assets
 
-    def __init__(self, data, vram=None, origin=(0,0), *, battle_attack_voice_enabled=None, palette_variant=0, motion_hz=30, view_axis="camera", mirror_positive=False, model_context=None):
+    def __init__(self, data, vram=None, origin=(0,0), *, battle_attack_voice_enabled=None, palette_variant=0, motion_hz=30, view_axis="camera", mirror_positive=False, model_context=None, page_origins=None):
         if motion_hz not in (30,60):raise ValueError("Unsupported sprite motion clock.")
         if view_axis not in ("camera","x","z"):raise ValueError("Unsupported sprite view axis.")
         self.view_axis = view_axis
@@ -59,6 +59,8 @@ class CharacterAssetImporter:
         self.frame_count = struct.unpack_from('<H', data, self.frames)[0] & 0x1ff
         self.prebacked = bool(struct.unpack_from('<H',data,self.frames)[0]&0x8000)
         self.vram, self.origin = vram, origin
+        # Script page table: {page: (x, y)} for pages 1 and 2; entry 0 is the bank origin (8002303c).
+        self.page_origins = {0:tuple(origin),**{int(page):tuple(value) for page,value in page_origins.items()}} if page_origins else None
         if self.prebacked and vram is None:raise ValueError('Static NPC sprites require their field atlas.')
         self.images = {}
 
@@ -111,9 +113,25 @@ class CharacterAssetImporter:
                     tx,ty = 768+(page&3)*64,(page>>2)*256
                     cx,cy = (fmt>>1)&240,((fmt>>9)&15)+460
                     colors = self.vram[cy,cx:cx+(1<<bits)]
+                elif getattr(self,'page_origins',None):
+                    # A script page table (fe a6/a7 -> [obj+7c]+18, entry 0 the bank origin): 8001d8b8..8001d930
+                    # takes the page from the entry's x (bits 6..9) and y bit 8, adds (x&63)>>2 to u for either
+                    # depth and y&255 to v.
+                    page=(fmt&14)>>1
+                    if page not in self.page_origins:raise ValueError(f'Sprite sheet page {page} has no entry in its actor page table.')
+                    px,py=self.page_origins[page]
+                    if py&~0x1ff:raise ValueError('Sprite page table row is outside VRAM.')
+                    tx,ty=(px&0x3ff)&~63,py&0x100
+                    u=(u+((px&63)>>2))&255
+                    v=(v+(py&255))&255
+                    palette_bank=getattr(self,'palette_variant',0)*struct.unpack_from('<H',self.data,self.palette)[0]
+                    colors=np.frombuffer(self.data,dtype='<u2',count=1<<bits,offset=self.palette+4+((flags&15)+palette_bank)*32)
                 else:
                     tx=(self.origin[0]+(fmt&14)*32)&~63
                     ty=self.origin[1]&~255
+                    # 8001d934..8001d97c wrap this page to x&0x3ff, inside the frame buffer; a sheet placed
+                    # there comes from the actor's page table (fe a6/a7), which must then be supplied.
+                    if tx>=1024:raise ValueError(f'Sprite sheet page {(fmt&14)>>1} lies past VRAM x=1024 and its actor page table is not known.')
                     u=(u+((self.origin[0]&63)>>(1 if depth else 2)))&255
                     v=(v+(self.origin[1]&255))&255
                     palette_bank=getattr(self,'palette_variant',0)*struct.unpack_from('<H',self.data,self.palette)[0]

@@ -93,6 +93,20 @@ class CharacterAssetsTests(unittest.TestCase):
         self.assertEqual(document['view_axis'],'x');self.assertTrue(document['mirror_positive'])
         with self.assertRaisesRegex(ValueError,'view axis'):CharacterAssetImporter(b'',view_axis='y')
 
+    def test_prebacked_pages_use_the_actor_page_table(self):
+        # Bank origin (960,0): page 1 would wrap to x=0 (8001d934..8001d97c); fe a7 places it at (320,256).
+        data=bytearray(96)
+        struct.pack_into('<4I',data,0,3,16,24,48)        # anim 16 (no animations), frames 24, palette 48
+        struct.pack_into('<2H',data,24,0x8001,4)          # prebacked, one frame at frames+4
+        data[28]=1;struct.pack_into('<H',data,32,16)     # one piece; its tile at frames+16
+        data[34:37]=bytes([0,0,0])                        # piece: flags 0, x 0, y 0
+        data[40:45]=bytes([2,0,0,1,1])                    # tile: page 1, 4-bit, u0 v0, 1x1
+        struct.pack_into('<4H',data,48,1,0,0,31)          # one palette: colour 1 red
+        vram=np.zeros((512,1024),dtype=np.uint16);vram[256,320]=1
+        importer=CharacterAssetImporter(bytes(data),vram,(960,0),page_origins={'1':(320,256)})
+        self.assertEqual(importer.frame(1)[0].getpixel((0,0)),(255,0,0,255))
+        with self.assertRaisesRegex(ValueError,'past VRAM x=1024'):CharacterAssetImporter(bytes(data),vram,(960,0)).frame(1)
+
     def test_counter_past_the_frame_count_keeps_the_previous_drawing(self):
         # Retail 8001db54..8001db68: the builder leaves the drawing unchanged when the counter is past the
         # bank's frames, and the counter is not reset (special 107 steps 1..5 over four frames, then back).

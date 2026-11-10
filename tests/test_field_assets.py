@@ -58,6 +58,15 @@ class FieldAssetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             with self.assertRaisesRegex(ValueError,'Invalid shared compass TIM'):importer.export_compass(Path(folder))
 
+    def test_sprite_page_tables_follow_the_actors_that_select_a_bank(self):
+        def program(*entries):
+            edges=[dict(commands=[dict(type='actor.sprite',args=dict(actor='4',asset=2)),dict(type='actor.sprite',args=dict(actor='5',asset=0))])]
+            return dict(catalog=[dict(nodes={'a':dict(transitions=edges)})],source=dict(sprite_pages=list(entries)))
+        table={'1':[320,256]}
+        self.assertEqual(FieldAssetImporter.page_tables(program(dict(actor=4,pages=table),dict(actor=4,pages=table))),{2:table})
+        with self.assertRaisesRegex(ValueError,'differently'):FieldAssetImporter.page_tables(program(dict(actor=4,pages=table),dict(actor=4,pages={'1':[384,256]})))
+        with self.assertRaisesRegex(ValueError,'variables'):FieldAssetImporter.page_tables(program(dict(actor=5,pages=None)))
+
     def test_strip_source_runs_on_across_texture_pages(self):
         # da in fields 187/283/285 scrolls 128 words from x=704: words 704..767 then 768..831, one picture.
         importer=FieldAssetImporter.__new__(FieldAssetImporter);importer.textures={}

@@ -70,6 +70,12 @@ public partial class RenderFieldAssets : FieldView
                 if (field.SetActorAnimation(parts[1], parts[2]) != Error.Ok) throw new InvalidOperationException("Animation " + parts[2] + " is not available on " + parts[0] + ".");
             }
             field.PrepareEnvironment(); if (field.SetAmbientLight(Colors.White, false) != Error.Ok) throw new InvalidOperationException("Cannot light the field.");
+            foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--position=", StringComparison.Ordinal))
+            {
+                // --position=ACTOR:x,y,z moves an actor to a chosen point (actors placed by events start at their header spot).
+                var parts = arg[11..].Split(':'); var v = parts[1].Split(',');
+                field.Actors[parts[0]].Position = new(float.Parse(v[0], CultureInfo.InvariantCulture), float.Parse(v[1], CultureInfo.InvariantCulture), float.Parse(v[2], CultureInfo.InvariantCulture));
+            }
             var eyeOffset = new Vector3(0, 6, 10);
             foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--eye=", StringComparison.Ordinal)) { var v = arg[6..].Split(','); eyeOffset = new(float.Parse(v[0], CultureInfo.InvariantCulture), float.Parse(v[1], CultureInfo.InvariantCulture), float.Parse(v[2], CultureInfo.InvariantCulture)); }
             var target = focus != "" ? field.Actors[focus].Position : field.HasBounds ? field.Bounds.GetCenter() : Vector3.Zero;

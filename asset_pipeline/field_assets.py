@@ -168,7 +168,7 @@ class FieldAssetImporter:
                 offsets = list(struct.unpack_from(f"<{count}I",banks,4))+[len(banks)]
                 for bank in range(count):
                     origin = struct.unpack_from("<2h",importer.bundle,bank*8)
-                    character = CharacterAssetImporter(banks[offsets[bank]:offsets[bank+1]],np.asarray(importer.vram,dtype=np.uint16).reshape(512,1024),origin,model_context=importer)
+                    character = CharacterAssetImporter(banks[offsets[bank]:offsets[bank+1]],np.asarray(importer.vram,dtype=np.uint16).reshape(512,1024),origin,model_context=importer,page_origins=importer.sprite_page_tables.get(bank))
                     assets.update(character.install(destination,f"field-{field}-{bank}"))
                     palette_count,variants=struct.unpack_from('<2H',character.data,character.palette)
                     if variants>15 or character.palette+4+palette_count*(variants+1)*32>len(character.data):raise ValueError('Invalid field sprite palette variants.')
@@ -308,6 +308,26 @@ class FieldAssetImporter:
         for shift in (0,5,10):result|=((((words>>shift)&31).astype(np.uint32)*scale)>>5).astype(np.uint16)<<shift
         result[(words!=0)&(result==0)]=1
         return result|(words&0x8000)
+
+    @staticmethod
+    def page_tables(program):
+        """Sprite sheet page tables per bank, from the fe a6/a7 placements of the actors that select the bank.
+
+        The table belongs to the actor's sprite object; a bank is converted once, so every actor that selects
+        it and sets a table must agree, and a placement read from a variable cannot be converted.
+        """
+        banks={}
+        for flow in program['catalog']:
+            for node in flow['nodes'].values():
+                for edge in node['transitions']:
+                    for command in edge.get('commands',[]):
+                        if command['type']=='actor.sprite' and isinstance(command['args'].get('asset'),int):banks.setdefault(int(command['args']['actor']),set()).add(command['args']['asset'])
+        tables={}
+        for entry in program.get('source',{}).get('sprite_pages',[]):
+            for bank in banks.get(entry['actor'],()):
+                if entry['pages'] is None:raise ValueError(f'Sprite bank {bank} page table is read from script variables.')
+                if tables.setdefault(bank,entry['pages'])!=entry['pages']:raise ValueError(f'Actors of sprite bank {bank} place its sheet pages differently.')
+        return tables
 
     def strip_picture(self, status, clut, sx, sy, width, height):
         """Decode the VRAM word rectangle a strip animation (da) scrolls, with the drawing texture's depth and palette.
@@ -729,6 +749,7 @@ class FieldAssetImporter:
         self.load_textures()
         from .field_events import compile_disc_field
         program=compile_disc_field(self.disc,self.field,party=[0],reachable_only=True,tolerate_unsupported=True)
+        self.sprite_page_tables=self.page_tables(program)
         uv_actors={int(command['args']['actor']) for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='model.uv_shift'}
         uv_models={struct.unpack_from('<H',self.bundle,0x190+actor*16+14)[0] for actor in uv_actors}
         raw = self.component(0x138)
