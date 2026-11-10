@@ -89,7 +89,7 @@ public partial class ValidateTransport:Node
                 else if(argument.StartsWith("--route="))
                 {
                     // --route=<field>:<goal>,<goal>;<field>:... A goal is an actor id (walk to it; suffix ! to talk to it
-                    // with the action button) or x/y/z. Goals are visited in order each time the field is entered.
+                    // with the action button) or x/y/z[/reach]. Goals are visited in order each time the field is entered.
                     foreach(string leg in argument[8..].Split(';')){var parts=leg.Split(':');storyRoute[int.Parse(parts[0])]=parts[1].Split(',');}
                 }
                 else if(argument=="--cave-generator")stage=Stage.CaveGenerator;
@@ -148,7 +148,7 @@ public partial class ValidateTransport:Node
             int initial=stage switch {Stage.Dream or Stage.Observer=>56,Stage.Cain=>515,Stage.Attack or Stage.SecondAttack=>287,Stage.Surface=>280,Stage.Desert=>278,Stage.Cell=>60,Stage.Deck=>58,Stage.Hold=>57,Stage.Escape=>59,Stage.Launch=>61,Stage.Duel=>62,Stage.CaveFall=>72,Stage.CaveLanding=>281,Stage.CaveEntrance or Stage.CaveHallSensor=>64,Stage.CavePassage or Stage.CaveRetrace=>67,Stage.CaveChamber or Stage.CaveSensor=>65,Stage.CaveShelter or Stage.CaveReturn or Stage.CaveGenerator or Stage.CaveLift=>66,Stage.CavePower=>69,Stage.CaveCalamity=>70,Stage.CaveExit=>73,Stage.Story=>storyField,_=>63};
             int destination=stage switch {Stage.Dream=>515,Stage.Cain=>56,Stage.Observer=>287,Stage.Attack=>280,Stage.Surface=>278,Stage.Desert=>287,Stage.SecondAttack=>60,Stage.Cell=>58,Stage.Deck=>57,Stage.Hold=>59,Stage.Escape=>61,Stage.Launch=>62,Stage.Duel=>72,Stage.CaveFall=>281,Stage.CaveLanding=>64,Stage.CaveEntrance or Stage.CaveHallSensor=>67,Stage.CavePassage=>65,Stage.CaveRetrace=>64,Stage.CaveChamber=>66,Stage.CaveSensor=>sensorRetreat?67:66,Stage.CaveShelter=>71,Stage.CaveReturn=>65,Stage.CaveGenerator=>69,Stage.CavePower=>66,Stage.CaveLift=>70,Stage.CaveCalamity=>73,Stage.CaveExit=>293,Stage.Story=>storyNext,_=>56};
             var path=new System.Collections.Generic.Queue<Vector3>();Xeno.Combat.BattleState? activeBattle=null;
-            bool storySeen=false,storyTalked=false;int storyRoom=-1,storyStep=0,storyQuiet=0;var storyLines=new System.Collections.Generic.HashSet<string>();
+            bool storySeen=false,storyTalked=false,storyLeft=false;int storyRoom=-1,storyStep=0,storyQuiet=0;var storyLines=new System.Collections.Generic.HashSet<string>();
             loop.ChangeField(initial|(stage is Stage.CaveEntrance or Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity?0x4000:0),stage==Stage.Story?storyEntry:repairReturn?2:stage==Stage.CaveLift?(fromShelter?3:2):stage==Stage.CaveCalamity?0:stage==Stage.Hold?1:stage is Stage.CaveReturn or Stage.CaveGenerator?3:stage==Stage.CaveSensor?2:stage==Stage.CavePower?0:stage is Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity?1:0);bool observer=false,preparedOverlay=false,completed=false,captured=false,boulderCaptured=false;int ticks=0,chamberStage=stage==Stage.CaveChamber && sensorsReturn?2:0,chamberChoices=0,chamberQuiet=0,boulderQuiet=0,combatInputs=0,commandedParty=0,playerCameraTicks=0,victories=0,escapes=0,navigationLayer=-1,stationary=0;Vector3 lastPosition=Vector3.Inf,companionOrigin=Vector3.Inf;RouteNavigator? navigator=null;RouteNavigator.Maneuver? pendingLink=null,activeLink=null;RouteNavigator.Route? route=null;ulong waitStarted=0;int savePrompts=0;int linkTicks=0,linkFailures=0,approachTicks=0,offRoute=0,maneuvers=0,jumps=0,unreachable=0,linkHops=0,slopeHops=0;bool linkJumped=false;bool poseSeen=false,followed=false,fighting=false,retreating=false,battleWon=false,battleEscaped=false,duelWon=false,bossWon=false,areaDirections=false,currentSituation=false;ulong speakers=0;
             for(int tick=0;tick<36000;tick++)
             {
@@ -156,7 +156,9 @@ public partial class ValidateTransport:Node
                 if(skipMovies && loop.FieldMovie is {Active:not null} movie)loop.FieldMovieFinished(movie.Receipt);
                 storySeen|=loop.FieldId==initial;
                 if(stage==Stage.Story && storyNext<0 && storySeen && loop.FieldId!=initial){destination=loop.FieldId;GD.Print($"STORY_FIELD_CHANGE from={initial} to={loop.FieldId} progress={world.Variables.Read(0,false)} entry={world.Variables.Read(2,false)}");}
-                if(loop.FieldId==destination)
+                storyLeft|=storySeen && loop.FieldId!=initial;
+                // A story stage may return to the field it started in (--expect=<start field>): it counts after leaving.
+                if(loop.FieldId==destination && (stage!=Stage.Story || destination!=initial || storyLeft))
                 {
                     if(stage==Stage.Flyover && (observer || !preparedOverlay) || stage==Stage.Observer && !observer || ticks<120 || !ReferenceEquals(loop.Campaign,world) || !ReferenceEquals(world.Roster.Get(0),fei) || !ReferenceEquals(world.Roster.Get(2),citan))throw new InvalidOperationException("The transport flyover skipped its drawing, showed the later observer view or replaced the campaign roster.");
                     if(stage==Stage.Desert && (world.Roster.Active[0]!=world.Roster.Get(3) || !world.Roster.Get(3).Mounted || world.Roster.Active[1]!=citan))throw new InvalidOperationException("The native pirate scene did not hand control to mounted Bart beside on-foot Citan.");
@@ -523,7 +525,9 @@ public partial class ValidateTransport:Node
                     else if(goal.Contains('/'))
                     {
                         var point=StoryGoal(field,goal)-player.Position;point.Y=0;
-                        if(point.Length()<.6f){storyStep++;path.Clear();GD.Print($"STORY_WAYPOINT field={loop.FieldId} at={player.Position}");}
+                        // An optional fourth component narrows the reach, e.g. to walk the length of a short ladder.
+                        var axes=goal.Split('/');float reach=axes.Length>3?float.Parse(axes[3],System.Globalization.CultureInfo.InvariantCulture):.6f;
+                        if(point.Length()<reach){storyStep++;path.Clear();GD.Print($"STORY_WAYPOINT field={loop.FieldId} at={player.Position}");}
                     }
                 }
                 if(stage==Stage.Dream && loop.FieldId==56 && (stage==Stage.Escape?view.ScriptState!.Variables.Read(1042,false)==1:ticks>900) && field.ControlEnabled && field.Dialogues.Count==0 && view.ScriptState!.Variables.Read(1048,false)==1)
