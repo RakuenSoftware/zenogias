@@ -20,6 +20,8 @@ public sealed class MainMenuCatalog
     public CharacterEquipmentCatalog Equipment { get; }
     /// <summary>The ether and deathblow tables; a catalogue installed before the Abilities screens has none.</summary>
     public AbilityCatalog? Abilities { get; }
+    /// <summary>The Gear entry's tables; a catalogue installed before the Gear screens has none.</summary>
+    public GearMenuCatalog? Gear { get; }
     public MainMenuCatalog(JsonElement source)
     {
         if(source.GetProperty("Schema").GetInt32()!=1)throw new ArgumentException("Unsupported main-menu catalogue.");
@@ -30,6 +32,7 @@ public sealed class MainMenuCatalog
         Items=FieldItemRules.Load(source.GetProperty("Items"));
         Equipment=new(source.GetProperty("Weapons"),source.GetProperty("Accessories"));
         if(source.TryGetProperty("Ethers",out var ethers))Abilities=new(ethers,source.GetProperty("EtherUsable"),source.GetProperty("Deathblows"));
+        if(source.TryGetProperty("GearEquipment",out var gear))Gear=new(gear,source.GetProperty("GearEthers"),source.GetProperty("GearOptionRows"),source.GetProperty("GearOptions"),source.GetProperty("Boarding"));
         var entries=source.GetProperty("Entries");
         if(entries.GetArrayLength()!=MainMenuState.Entries)throw new ArgumentException("The original main menu has seven entries.");
         Labels=new string[MainMenuState.Entries];int index=0;
@@ -72,6 +75,8 @@ public sealed class MainMenuState
     public bool GearVariant => Variant0179!=0;
     /// <summary>80059171: the field's fe 99 word (800b236c) copied when the button is accepted (80078a98).</summary>
     public int RequestMode { get; private set; }
+    /// <summary>The loaded program's pilot table maps Gear 9 to character 10 (801e3c2c); it is reloaded with every opening.</summary>
+    public bool GearPilotPatched { get; set; }
 
     /// <summary>
     /// 80078a40: the menu button's press edge (pad bit 0x10) requests the menu unless fe 50 disabled it (800b21d0),
@@ -117,7 +122,7 @@ public sealed class MainMenuState
         }
         // The original would run with an empty list; the campaign always has a leader.
         if(first<0)return false;
-        Member=first;Variant0179=variant;RequestMode=requestMode;
+        Member=first;Variant0179=variant;RequestMode=requestMode;GearPilotPatched=false;
         // 801c6ab8: the remembered cursor applies only while the fe 99 word is clear; otherwise File is preselected.
         Cursor=requestMode==0?RememberedCursor:(int)MainMenuEntry.File;
         Campaign=world;return true;
