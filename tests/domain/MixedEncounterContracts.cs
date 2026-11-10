@@ -77,14 +77,17 @@ internal static class MixedEncounterContracts
         // Exercise admission after changing the canonical body's form inside
         // this same encounter. Source light inputs cost one AP on foot, the
         // whole turn plus ten fuel in Weltall, and choose different drawings.
+        // A Gear's basic attack without an open Deathblow tier ends the command phase (80083948), whatever AP remained.
         state.Phase=BattlePhase.Player;state.Cycle.Stage=TurnStage.Active;state.Cycle.Slot=0;state.Cycle.Requested=state.Cycle.Completed+1;state[4].Character.Gear.Hp=100;
         foreach(bool mounted in new[]{false,true})
         {
             state.PlayerPlan.Clear();state.Queue.Completed=state.Queue.Requested;state.RemainingAp=4;state.Chain=0;state.FormationCommitted=false;
+            // Turn start (80085e78/8008024c, 8009a2d4) clears the Gear input state and latches the attack level.
+            state.GearStep=0;state.GearTier=-1;state.GearTurnLevel=state[0].AttackLevel;
             long hp=fei.Hp,gearHp=fei.Gear.Hp;var changed=state.SetMounted(0,mounted);
             if(!changed.Succeeded || !ReferenceEquals(state[0].Character,fei) || fei.Hp!=hp || fei.Gear.Hp!=gearHp || state[0].Home!=(mounted?state.GearPositions[state[0].Row,0]:state.RowPositions[state[0].Row][state[0].Member]))throw new Exception("A body change detached resources or lost its formation: "+changed.Error);
             long fuel=fei.Gear.Fuel;
-            if(!encounter.Attack(1,4) || state.PlayerPlan[^1].Animation!=(mounted?32:0) || state.RemainingAp!=4-(mounted?fei.ApPerTurn:1) || fei.Gear.Fuel!=fuel-(mounted?10:0))throw new Exception("A live form change retained the entry-time attack inputs or costs.");
+            bool admitted=encounter.Attack(1,4);if(!admitted || state.PlayerPlan[^1].Animation!=(mounted?32:0) || state.RemainingAp!=(mounted?0:3) || fei.Gear.Fuel!=fuel-(mounted?10:0))throw new Exception($"A live form change retained the entry-time attack inputs or costs: mounted={mounted} admitted={admitted} animation={(state.PlayerPlan.Count>0?state.PlayerPlan[^1].Animation:-1)} ap={state.RemainingAp} per_turn={fei.ApPerTurn} fuel={fei.Gear.Fuel}/{fuel}");
             if(state.SetMounted(0,!mounted).Succeeded || fei.Mounted!=mounted)throw new Exception("An unfinished action admitted a body change.");
         }
         world.EndBattle();if(fei.InEncounter || citan.InEncounter)throw new Exception("Mixed retirement left a participant live.");
