@@ -49,6 +49,12 @@ public partial class ValidateFieldLoad:Node
                         var waiting=new System.Collections.Generic.List<int>();var entities=loop.FieldView?.ScriptState?.Entities;
                         if(entities!=null)for(int index=0;index<entities.Length;index++)if(!entities[index].Initialized)waiting.Add(index);
                         reason="its actor scripts did not initialize (actors "+string.Join(' ',waiting)+")";
+                        var names=loop.FieldView?.ScriptProgramNames;var events=loop.FieldView?.ScriptEvents;
+                        if(names!=null && events!=null)foreach(int actor in waiting)
+                        {
+                            int slot=-1;for(int index=0;index<names.Count;index++)if(names[index].EndsWith($".actor.{actor}.script.0"))slot=index;
+                            if(slot>=0)GD.Print($"XENO_FIELD_LOAD_WAITING field={field} actor={actor} status={events.Status(slot)} instruction={events.Instruction(slot)} suspended={events.IsSuspended(slot)}");
+                        }
                     }GD.Print($"XENO_FIELD_LOAD_FAILED field={field} entry={entry} reason={reason}");
                     failed.Add(field.ToString());loop.Failure="";loop.Paused=true;continue;
                 }

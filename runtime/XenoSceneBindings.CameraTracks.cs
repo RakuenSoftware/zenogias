@@ -21,7 +21,7 @@ public sealed partial class XenoSceneBindings
                 "camera.interpolate" => property.Name is "component" or "ticks" or "snap_start",
                 "camera.radial" => false,
                 "camera.snap" => property.Name is "component" or "destination" or "destination_actor",
-                "camera.motion" => property.Name is "component" or "destination" or "speed" or "max_ticks" or "stop_distance", _ => false
+                "camera.motion" => property.Name is "component" or "destination" or "destination_actor" or "speed" or "max_ticks" or "stop_distance", _ => false
             };
             if (!accepted) throw new ArgumentException("Unbound " + type + " argument: " + property.Name);
         }
@@ -33,7 +33,7 @@ public sealed partial class XenoSceneBindings
                 "camera.orbit_by" => property.Name is "radians" or "ticks", "camera.pitch" => property.Name is "degrees" or "ticks",
                 "camera.radial" => property.Name is "rotation" or "distance",
                 "camera.interpolate" => property.Name == "ticks", "camera.snap" => property.Name == "destination",
-                "camera.motion" => property.Name is "destination" or "speed" or "max_ticks" or "stop_distance", _ => false
+                "camera.motion" => property.Name is "destination" or "destination_actor" or "speed" or "max_ticks" or "stop_distance", _ => false
             };
             if (!accepted) throw new ArgumentException("Unbound " + type + " operand: " + property.Name);
         }
@@ -74,6 +74,19 @@ public sealed partial class XenoSceneBindings
                     if(x!=null || y!=null || z!=null)throw new ArgumentException("A camera snap needs one destination owner.");
                     if(!scene.Actors.TryGetValue(sourceActor.GetString()!,out var actor))throw new ArgumentException("A camera snap needs an installed drawing actor.");
                     x=_=>actor.Position.X;y=_=>actor.Position.Y;z=_=>actor.Position.Z;
+                }
+                if(type=="camera.motion" && (args.TryGetProperty("destination_actor",out var goalActor) || bound && operands.TryGetProperty("destination_actor",out goalActor)))
+                {
+                    // A goal captured from an actor's current position when the move starts (battle BC C0/C1).
+                    if(x!=null || y!=null || z!=null)throw new ArgumentException("A camera move needs one destination owner.");
+                    Func<XenoWorld,Node3D?> owner;
+                    if(goalActor.ValueKind==JsonValueKind.String)
+                    {
+                        if(!scene.Actors.TryGetValue(goalActor.GetString()!,out var fixedActor))throw new ArgumentException("A camera move needs an installed actor.");
+                        owner=_=>fixedActor;
+                    }
+                    else { var selected=TextPath(goalActor); owner=world=>scene.Actors.TryGetValue(selected(world),out var found)?found:null; }
+                    x=world=>owner(world)?.Position.X??double.NaN;y=world=>owner(world)?.Position.Y??double.NaN;z=world=>owner(world)?.Position.Z??double.NaN;
                 }
                 if (x == null || y == null || z == null) throw new ArgumentException("A camera move needs bound coordinates.");
                 if (type == "camera.snap") apply = (XenoWorld world, in PresentationReceipt _) => scene.SnapCamera(component, new((float)x(world), (float)y(world), (float)z(world)));
