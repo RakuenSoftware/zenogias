@@ -293,7 +293,10 @@ class GearEventCompiler:
             self.extra=None if bank is None else self.rig.parts(self.rig.parts(self.rig.auxiliary_data[bank])[0])
             word = struct.unpack_from('<H',self.code,pc)[0]
             op,arg = word&255,word>>8
-            if controlled!=self.actor and op not in (0x1f,0x40,0x6d):raise ValueError('Unconverted instruction on a selected foreign Gear.')
+            # OP4A with a literal slot (800ace70 -> 800acfd8) writes the X/Z of the object OP1F selected (s4), so it
+            # also places a foreign Gear; FB and the relative selectors resolve against that object (800af438 with
+            # a0=s4) and are not converted there.
+            if controlled!=self.actor and op not in (0x1f,0x40,0x6d) and not (op==0x4a and arg<13):raise ValueError('Unconverted instruction on a selected foreign Gear.')
             commands,effects,length,blocking,terminal = [],[],2,False,False
             branches=None
             guard=None
@@ -519,7 +522,7 @@ class GearEventCompiler:
                     commands.append(dict(type='actor.position',args=dict(actor=self.actor,epsilon=1/64),args_from=dict(anchor=resource+['anchor'],radius=resource+['step'])))
                 else:
                     selected=self.actor if arg==0xfd else origin if arg==0xfe else self.target if arg==0xff else literal(arg)
-                    commands.append(dict(type='actor.position',args=dict(actor=self.actor),args_from=dict(position=['gear_home',selected])))
+                    commands.append(dict(type='actor.position',args=dict(actor=controlled),args_from=dict(position=['gear_home',selected])))
             elif op in (0x54,0x57):
                 if op==0x54:
                     length=4
