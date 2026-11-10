@@ -1092,3 +1092,81 @@ class FieldEventsTests(unittest.TestCase):
         flow = FieldEventCompiler(bundle(bytes.fromhex('21 00 82 00')),field=4).compile()['flow']
         command = flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
         self.assertEqual(command,dict(type='actor.time_scale',args=dict(actor='0',value=0.5),**{'await':False}))
+
+    def test_model_swivel_about_the_vertical_axis_keeps_the_source_sign(self):
+        # d8: +0x12c mode 2 selects the rotation vector (0,angle,0).
+        flow=FieldEventCompiler(bundle(bytes.fromhex('d8 00 88 d8 26 04 00')),field=14).compile()['flow']
+        literal=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(literal,dict(type='actor.model_rotation',args=dict(actor='0',axis='y',radians=math.pi),**{'await':False}))
+        bound=flow['nodes']['pc.0003']['transitions'][0]['commands'][0]
+        self.assertEqual(bound['args'],dict(actor='0',axis='y',radians_scale=math.tau/4096))
+        self.assertEqual(bound['args_from'],dict(radians=['vars','1062']))
+
+    def test_camera_relative_facing_resolves_the_selected_actor(self):
+        # 68: selector ff/fe/fd are the party slots' actors; fb is the caller.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('68 fe 06 80 68 fb 01 80 00')),field=14).compile()['flow']
+        dispatch=flow['nodes']['pc.0000']['transitions']
+        self.assertEqual(dispatch[0]['when'],dict(path=['party_actors','1'],value=0))
+        self.assertEqual(dispatch[0]['commands'],[dict(type='actor.face',args=dict(actor='0',angle=2,relative_camera=True),**{'await':False})])
+        self.assertEqual(dispatch[-1],dict(automatic=True,to='pc.0004'))
+        own=flow['nodes']['pc.0004']['transitions'][0]
+        self.assertEqual(own['commands'],[dict(type='actor.face',args=dict(actor='0',angle=5,relative_camera=True),**{'await':False})])
+        self.assertEqual(own['to'],'pc.0008')
+        for source in ('68 fb 00 04 00','68 fb 10 80 00','68 05 01 80 00'):
+            with self.assertRaises(ValueError):FieldEventCompiler(bundle(bytes.fromhex(source)),field=14).compile()
+
+    def test_bounded_random_draw_reads_a_variable_limit_after_the_draw(self):
+        # a8: var[0x49c] = (rand() * (var[0x448]+1)) >> 15.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('a8 9c 04 48 04 a8 9c 04 05 80 00')),field=14).compile()['flow']
+        draw,span=['entities','0','query_coordinate'],['entities','0','query_target_coordinate']
+        effects=flow['nodes']['pc.0000']['transitions'][0]['effects']
+        self.assertEqual(effects[:4],[
+            dict(op='random',path=draw,maximum=32767,seed_path=['random_seed']),
+            dict(op='copy',path=span,value_path=['vars','1096'],offset=1),
+            dict(op='math',path=draw,operator='mul',value_path=span,bits=32,signed=True),
+            dict(op='math',path=draw,operator='shift_right',value=15,bits=32,signed=True)])
+        self.assertEqual({name:effects[4][name] for name in ('op','path','value_path','bits')},dict(op='copy',path=['vars','1180'],value_path=draw,bits=16))
+        self.assertEqual(flow['nodes']['pc.0005']['transitions'][0]['effects'],[dict(op='random',path=['vars','1180'],maximum=5,seed_path=['random_seed'])])
+
+    def test_field_changes_bind_variable_destinations(self):
+        # 98/12 read every operand through the literal-or-variable reader.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('98 02 04 01 80')),field=14).compile()['flow']
+        edge=flow['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='field.change',args=dict(entry=1),args_from=dict(field=['vars','1026']),**{'await':True})])
+        self.assertEqual(edge['end'],'handoff')
+        flow=FieldEventCompiler(bundle(bytes.fromhex('98 3f c1 02 80')),field=14).compile()['flow']
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'],[dict(type='field.change',args=dict(field=0x413f,entry=2),**{'await':True})])
+        flow=FieldEventCompiler(bundle(bytes.fromhex('12 04 00 03 80 00 80 1e 80')),field=14).compile()['flow']
+        edge=flow['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='field.change',args=dict(entry=3,mode=0,ticks=30),args_from=dict(field=['vars','4']),**{'await':True})])
+        self.assertEqual(edge['end'],'handoff')
+        flow=FieldEventCompiler(bundle(bytes.fromhex('12 0e 80 03 80 10 04 12 04')),field=14).compile()['flow']
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args_from'],dict(mode=['vars','1040'],ticks=['vars','1042']))
+
+    def test_story_progress_copies_into_a_variable(self):
+        # 88: var[0x40e] = var[0].
+        flow=FieldEventCompiler(bundle(bytes.fromhex('88 0e 04 00')),field=14).compile()['flow']
+        edge=flow['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual({name:edge['effects'][0][name] for name in ('op','path','value_path')},dict(op='copy',path=['vars','1038'],value_path=['vars','0']))
+        self.assertEqual(edge['to'],'pc.0003')
+
+    def test_entity_character_query_follows_the_party_slot_registration(self):
+        # 2f: var[0x470] = the running entity's character, or 0xff.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('2f 70 04 00')),field=14).compile()['flow']
+        edges=flow['nodes']['pc.0000']['transitions']
+        for slot in range(3):
+            self.assertEqual(edges[slot]['when'],dict(path=['party_actors',str(slot)],value=0))
+            self.assertEqual({name:edges[slot]['effects'][0][name] for name in ('op','path','value_path')},dict(op='copy',path=['vars','1136'],value_path=['party',str(slot)]))
+            self.assertEqual(edges[slot]['to'],'pc.0003')
+        self.assertEqual(edges[3],dict(automatic=True,effects=[dict(op='set',path=['vars','1136'],value=0xff)],to='pc.0003'))
+
+    def test_heading_walk_binds_a_variable_duration(self):
+        # 44: both the heading@1 and the duration@3 may be variables.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('44 40 05 42 05 44 00 84 10 80 44 00 84 42 05 00')),field=14).compile()['flow']
+        both=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(both,dict(type='actor.walk_heading',args=dict(actor='0',angle_scale=math.tau/4096,heading_offset=math.pi/2),args_from=dict(ticks=['vars','1346'],radians=['vars','1344']),**{'await':True}))
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['to'],'pc.0000.waiting')
+        literal=flow['nodes']['pc.0005']['transitions'][0]['commands'][0]
+        self.assertEqual(literal,dict(type='actor.walk_heading',args=dict(actor='0',ticks=16,radians=math.pi),**{'await':True}))
+        timed=flow['nodes']['pc.000a']['transitions'][0]['commands'][0]
+        self.assertEqual((timed['args'],timed['args_from']),(dict(actor='0',radians=math.pi),dict(ticks=['vars','1346'])))
