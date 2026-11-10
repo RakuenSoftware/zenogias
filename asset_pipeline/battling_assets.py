@@ -86,3 +86,111 @@ def battling_gears(disc):
             combo_damage=dict(zip(COMBO_STATES, record[0xa:0x18])),
             shot_damage=record[0x18]))
     return gears
+
+
+# Motion channels (jump tables 800706e8 / 80070700): node rotation and translation.
+MOTION_CHANNELS = {3: 'rotation_x', 4: 'rotation_y', 5: 'rotation_z', 6: 'translation_x', 7: 'translation_y', 8: 'translation_z'}
+MOTION_SLOTS = 48
+
+
+def _s16(value):
+    return ((value + 0x8000) & 0xffff) - 0x8000
+
+
+def decode_motion(data, offset):
+    """Decode one Gear motion as the stepper 8008b730 plays it.
+
+    Header: s16 frames, s16 0, s16 constants, s16 tracks; then constants
+    {u8 channel|0x80, u8 bone, s16 value} and tracks {u8 channel, u8 bone, u16
+    stream offset from the motion start}. A track value starts at 0 and adds
+    its current delta every frame (8008b8b8..8008b948): a byte below 0x80 is a
+    7-bit signed delta, 0x80..0xbf repeats the current delta for this and the
+    next (byte & 0x3f) frames without reading, and 0xc0..0xff starts a 14-bit
+    signed delta whose high part is the next signed byte.
+    Returns (frames, constants, tracks, end): constants and tracks are keyed by
+    (bone, channel name); a track is its tuple of per-frame values.
+    """
+    if offset < 0 or offset + 8 > len(data):
+        raise ValueError('Battling motion lies outside its Gear file.')
+    frames, zero, constant_count, track_count = struct.unpack_from('<4h', data, offset)
+    if frames < 1 or zero or constant_count < 0 or track_count < 0 or offset + 8 + 4 * (constant_count + track_count) > len(data):
+        raise ValueError('Invalid Battling motion header.')
+    constants, tracks = {}, {}
+    end = offset + 8 + 4 * (constant_count + track_count)
+    for index in range(constant_count + track_count):
+        channel, bone, word = struct.unpack_from('<BBH', data, offset + 8 + 4 * index)
+        constant = index < constant_count
+        if bool(channel & 0x80) != constant or channel & 0x7f not in MOTION_CHANNELS:
+            raise ValueError('Unknown Battling motion channel.')
+        key = (bone, MOTION_CHANNELS[channel & 0x7f])
+        if key in constants or key in tracks:
+            raise ValueError('Battling motion animates a channel twice.')
+        if constant:
+            constants[key] = _s16(word)
+            continue
+        cursor, repeat, delta, value, values = offset + word, 0, 0, 0, []
+        for _ in range(frames):
+            if repeat:
+                repeat -= 1
+            else:
+                if cursor >= len(data):
+                    raise ValueError('Truncated Battling motion track.')
+                byte = data[cursor]
+                cursor += 1
+                if byte < 0x80:
+                    delta = byte - 0x80 if byte & 0x40 else byte
+                elif byte < 0xc0:
+                    repeat = byte & 0x3f
+                else:
+                    if cursor >= len(data):
+                        raise ValueError('Truncated Battling motion track.')
+                    high = data[cursor]
+                    cursor += 1
+                    delta = (byte & 0x3f) | ((high - 0x100 if high & 0x80 else high) << 6)
+            value = _s16(value + delta)
+            values.append(value)
+        tracks[key] = tuple(values)
+        end = max(end, cursor)
+    return frames, constants, tracks, end
+
+
+def gear_container(data):
+    """Split an unpacked Gear file (8008af6c: ten u32 offsets) into typed parts.
+
+    +0x00 skeleton (8008b38c): u32 count, then 16-byte bones {s16 parent (-1 the
+    root), s16 model block (-1 none), s16 rotation[3], s16 translation[3]}.
+    +0x04 the kernel/field model pack. +0x08 motions: u32 count (48), u32
+    offsets from the file start, unused slots repeating motion 0. +0x0c texture
+    uploads. +0x10 the hit/parameter block, +0x14 one u16 per motion slot,
+    +0x18 fifteen 4-byte combo records, +0x20 the icon and name-plate images.
+    """
+    if len(data) < 0x28:
+        raise ValueError('Truncated Battling Gear file.')
+    header = struct.unpack_from('<10I', data, 0)
+    skeleton_at, models_at, motions_at, textures_at, parameters_at, slots_at, combos_at, self_at, images_at, last = header
+    if self_at or last or not all(0x28 <= offset < len(data) for offset in header[:7] + (images_at,)):
+        raise ValueError('Unexpected Battling Gear file header.')
+    bone_count = struct.unpack_from('<I', data, skeleton_at)[0]
+    if not 1 <= bone_count <= 255 or skeleton_at + 4 + bone_count * 16 > len(data):
+        raise ValueError('Invalid Battling skeleton.')
+    block_count = struct.unpack_from('<I', data, models_at)[0]
+    bones = []
+    for index in range(bone_count):
+        parent, block, rx, ry, rz, tx, ty, tz = struct.unpack_from('<8h', data, skeleton_at + 4 + index * 16)
+        if not -1 <= parent < bone_count or parent == index or not -1 <= block < block_count:
+            raise ValueError('Invalid Battling bone.')
+        bones.append(dict(parent=parent, model_block=block, rotation=[rx, ry, rz], translation=[tx, ty, tz]))
+    count = struct.unpack_from('<I', data, motions_at)[0]
+    if count != MOTION_SLOTS:
+        raise ValueError('A Battling Gear has 48 motion slots.')
+    offsets = struct.unpack_from(f'<{count}I', data, motions_at + 4)
+    motions = {}
+    for offset in sorted(set(offsets)):
+        frames, constants, tracks, end = decode_motion(data, offset)
+        if len(constants) + len(tracks) != 6 * bone_count or any(bone >= bone_count for bone, _ in (*constants, *tracks)):
+            raise ValueError('A Battling motion must drive six channels of every bone.')
+        motions[offset] = dict(frames=frames, constants=constants, tracks=tracks, end=end)
+    return dict(bones=bones, model_pack=models_at, model_blocks=block_count, textures=textures_at, parameters=parameters_at,
+                images=images_at, motion_slots=[offsets.index(offset) for offset in offsets], motions=[motions[offset] for offset in offsets],
+                motion_slot_words=list(struct.unpack_from(f'<{MOTION_SLOTS}H', data, slots_at)),
+                combos=[tuple(data[combos_at + index * 4:combos_at + index * 4 + 4]) for index in range(15)])
