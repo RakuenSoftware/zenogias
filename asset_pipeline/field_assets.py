@@ -58,6 +58,8 @@ class FieldAssetImporter:
         with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:
             temporary = Path(temporary)
             assets.update(cls.install_fields(disc,destination,(4,2,3,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26,29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,62,72,281,*CAVE_FIELDS,71,293)))
+            from .castle_nisan_route import FIELDS as castle_nisan_fields,FIELD_PARTIES as castle_nisan_parties
+            assets.update(cls.install_fields(disc,destination,castle_nisan_fields))
             assets.update(cls.install_party_drawings(disc,destination))
             assets.update(BattleAssetImporter(disc,2,1).install(destination))
             from .worldmap_assets import WorldMapAssetImporter
@@ -71,6 +73,7 @@ class FieldAssetImporter:
             programs += [compile_disc_field(disc,field,party=initial_party if field==3 else [0],reachable_only=True) for field in (1,2,3,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26)]
             programs += [compile_disc_field(disc,field,party=[0,2],reachable_only=True) for field in (29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,72,281,*CAVE_FIELDS,71,293)]
             programs.append(compile_disc_field(disc,62,initial_progress=43,party=[0,2],reachable_only=True))
+            programs += [compile_disc_field(disc,field,party=list(party),reachable_only=True) for field,party in castle_nisan_parties]
             special_resources={command['args']['asset'] for program in programs for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.special_animation'}
             for resource in sorted(special_resources):
                 assets.update(CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+resource-2)).install(destination,f'special-{resource}'))
@@ -959,11 +962,23 @@ class FieldAssetImporter:
                 # drawing and a palette fade scales what it composed; a
                 # replaced or copied picture would need those pixels as well.
                 if any(texture in replacements for replacements in document['texture_patches'].values()) or any(region['texture']==texture for regions in document.get('texture_regions',{}).values() for region in regions):raise ValueError('Interacting texture strips and replacements require one composed drawing.')
-                if sx%64+width>64 or sy%256+height>256:raise ValueError('Texture strips cross their decoded source page.')
+                if sy%256+height>256 or sx+width>1024:raise ValueError('Texture strips cross their decoded source page.')
                 source_status=(status&~31)|(sx//64)|((sy//256)<<4)
-                key=self.texture(source_status,clut,((sx%64)*packing,sy%256,width*packing,height))
                 source=f'strip-{number}-{status:04x}-{clut:04x}'
-                self.textures[source]=self.textures[key];self.textures[source].save(destination/(source+'.png'))
+                if sx%64+width<=64:
+                    key=self.texture(source_status,clut,((sx%64)*packing,sy%256,width*packing,height))
+                    self.textures[source]=self.textures[key]
+                else:
+                    # The strip copy is a VRAM rectangle (MoveImage) and may span
+                    # adjacent texture pages: decode each page's columns with the
+                    # drawing's own depth and palette and join them.
+                    key=None;pieces=[];column=sx
+                    while column<sx+width:
+                        span=min(64-column%64,sx+width-column)
+                        piece=self.texture((status&~31)|(column//64)|((sy//256)<<4),clut,((column%64)*packing,sy%256,span*packing,height))
+                        pieces.append(np.asarray(self.textures[piece].convert('RGBA')));column+=span
+                    self.textures[source]=Image.fromarray(np.concatenate(pieces,axis=1),'RGBA')
+                self.textures[source].save(destination/(source+'.png'))
                 drawings.append(dict(texture=texture,source=source,spans=spans))
                 # A copy (e1) over the scrolled picture changes what the
                 # animation draws from then on; a patch that covers it wholly
@@ -971,6 +986,7 @@ class FieldAssetImporter:
                 for patch,target in targets.items():
                     rectangles=target if isinstance(target[0],tuple) else (target,)
                     if not any(x<sx+width and x+w>sx and y<sy+height and y+h>sy for x,y,w,h in rectangles):continue
+                    if key is None:raise ValueError('A texture write into a page-spanning strip source needs composed conversion.')
                     if isinstance(target[0],tuple) or not (target[0]<=sx and target[1]<=sy and target[0]+target[2]>=sx+width and target[1]+target[3]>=sy+height):raise ValueError('A texture write into part of an animated strip source needs composed conversion.')
                     write(patch);kept=self.textures.pop(key)
                     replaced=source+'-patch-'+patch;self.textures[replaced]=self.textures[self.texture(source_status,clut,((sx%64)*packing,sy%256,width*packing,height))]

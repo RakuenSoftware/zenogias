@@ -76,6 +76,41 @@ def main():
                     pixels[y,x:x+length]=source[sy,indices]
                 assert expected.tobytes()==pixels.tobytes(),'Installed texture strip spans differ from original GPU copies.'
     print(f'XENO_RETAIL_TEXTURE_DRAWINGS_PASS cases={len(drawing_cases)} actual_field=49 actual_atlas=1 original_gpu_copy_pixels=1 padding=1')
+    # Field 285 scrolls a 128-word source that spans two texture pages (704-831): the retail constructor and
+    # per-frame copier run with its own operands, and the installed drawings must match their GPU copies.
+    with XenogearsDisc(args.disc) as disc:
+        wide=compile_disc_field(disc,285,party=[0,2],reachable_only=True)['source']['texture_animations']
+    assert [animation['parameters'] for animation in wide]==[[704,0,128,128,1,576,0,65504]],wide
+    operand_values={index*2+1:value for index,value in enumerate(wide[0]['parameters'])}
+    cpu.mem_write(0xafea8,bytes(2))
+    for register,value in ((UC_MIPS_REG_RA,0x801ff000),(UC_MIPS_REG_SP,0x801fe000)):cpu.reg_write(register,value)
+    cpu.emu_start(0x800921e8,0x801ff000,count=100000);record=struct.unpack('<I',cpu.mem_read(0xafeac,4))[0]
+    accumulators=struct.unpack('<I',cpu.mem_read((record&0x1fffffff)+20,4))[0];cpu.mem_write(accumulators&0x1fffffff,bytes(2))
+    wide_cases=[]
+    for tick in range(1,40):
+        copies.clear()
+        for register,value in ((UC_MIPS_REG_A0,record),(UC_MIPS_REG_RA,0x801ff000),(UC_MIPS_REG_SP,0x801fe000)):cpu.reg_write(register,value)
+        cpu.emu_start(0x80027eac,0x801ff000,count=20000);assert len(copies)==2,copies
+        offset=copies[0][0][2];assert copies==[((704,0,offset,128),576+128-offset,0),((704+offset,0,128-offset,128),576,0)],copies
+        wide_cases.append(list(copies))
+    assert len({case[0][0][2] for case in wide_cases})>8
+    with XenogearsDisc(args.disc) as disc,tempfile.TemporaryDirectory(prefix='xeno-native-wide-strip-') as folder:
+        importer=FieldAssetImporter(disc,285);document=importer.export(folder);originals=dict(importer.textures);base_words=importer.texture_words.copy();drawings=document['texture_strips']['0']['drawings']
+        assert drawings and all(drawing['spans'] for drawing in drawings)
+        pages={(int(drawing['texture'].split('-')[1],16)&15) for drawing in drawings};assert pages<={9,10},pages
+        for copies in wide_cases:
+            importer.texture_words=base_words.copy();importer.textures={}
+            for (sx,sy,width,height),dx,dy in copies:importer.texture_words[dy:dy+height,dx:dx+width]=base_words[sy:sy+height,sx:sx+width]
+            for drawing in drawings:
+                target=drawing['texture'];_,status,clut,*region=target.split('-');status=int(status,16);clut=int(clut,16)
+                if region and region[0]=='atlas':key=importer.texture(status,clut,layout=importer.texture_layouts[target])
+                else:key=importer.texture(status,clut,tuple(map(int,region)) if region else None)
+                expected=importer.textures[key].convert('RGBA');pixels=np.asarray(originals[target].convert('RGBA')).copy();source=np.asarray(originals[drawing['source']].convert('RGBA'))
+                for strip,x,y,length,sx,sy,packing,repeat in drawing['spans']:
+                    offset=copies[strip*2][0][2]*packing;indices=(sx+offset+(0 if repeat else np.arange(length)))%source.shape[1]
+                    pixels[y,x:x+length]=source[sy,indices]
+                assert expected.tobytes()==pixels.tobytes(),'Installed page-spanning strip spans differ from original GPU copies.'
+    print(f'XENO_RETAIL_WIDE_TEXTURE_STRIPS_PASS cases={len(wide_cases)} actual_field=285 source_pages=11-12 drawings={len(drawings)} original_gpu_copy_pixels=1')
     fog=[]
     def fog_register(machine,address,*_):
         fog.append((address,machine.reg_read(UC_MIPS_REG_A0)));machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
