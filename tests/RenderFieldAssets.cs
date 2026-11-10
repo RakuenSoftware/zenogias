@@ -12,7 +12,7 @@ namespace Xeno.Tests;
 /// <remarks>
 /// Arguments: --assets=FILE (asset key to {file}, as the converters return it), --field=N,
 /// --character=ID:ACTOR:ANIMATION (repeatable; binds `character.ID` to field actor ACTOR),
-/// --focus=ACTOR, --ticks=N, --every=K, --capture=PREFIX (writes PREFIX-TTTT.png every K ticks).
+/// --focus=ACTOR, --ticks=N, --every=K, --capture=PREFIX (writes PREFIX-TTTT.png every K ticks), --tints=ACTOR:R,G,B:R2,G2,B2.
 /// The run fails when the field or a character does not load, so a capture always shows converted data.
 /// </remarks>
 public partial class RenderFieldAssets : FieldView
@@ -65,11 +65,22 @@ public partial class RenderFieldAssets : FieldView
             {
                 if (parts.Length != 3) throw new InvalidOperationException("--character needs ID:ACTOR:ANIMATION.");
                 var definition = Json("character." + parts[0]).AsGodotDictionary(); var images = new GDictionary();
-                foreach (var frame in definition["frames"].AsGodotDictionary()) images[frame.Key] = Texture(frame.Value.AsGodotDictionary()["asset"].AsString());
+                foreach (var frame in definition["frames"].AsGodotDictionary())
+                {
+                    images[frame.Key] = Texture(frame.Value.AsGodotDictionary()["asset"].AsString());
+                    // Layered drawings: one picture per layer (image key FRAME.layer.N).
+                    if (frame.Value.AsGodotDictionary().TryGetValue("layers", out var layers)) for (int index = 0; index < layers.AsGodotArray().Count; index++) images[frame.Key.AsString() + ".layer." + index] = Texture(layers.AsGodotArray()[index].AsString());
+                }
                 if (field.SetCharacter(parts[1], definition, images) != Error.Ok) throw new InvalidOperationException("Character " + parts[0] + " did not bind to actor " + parts[1] + ".");
                 if (field.SetActorAnimation(parts[1], parts[2]) != Error.Ok) throw new InvalidOperationException("Animation " + parts[2] + " is not available on " + parts[0] + ".");
             }
             field.PrepareEnvironment(); if (field.SetAmbientLight(Colors.White, false) != Error.Ok) throw new InvalidOperationException("Cannot light the field.");
+            foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--tints=", StringComparison.Ordinal))
+            {
+                // --tints=ACTOR:R,G,B:R2,G2,B2 sets the primary and secondary sprite tints (the fe 5f/9a colours / 128).
+                var parts = arg[8..].Split(':'); var first = Array.ConvertAll(parts[1].Split(','), value => double.Parse(value, CultureInfo.InvariantCulture)); var second = Array.ConvertAll(parts[2].Split(','), value => double.Parse(value, CultureInfo.InvariantCulture));
+                if (field.ApplySpriteStyle(parts[0], new() { Red = first[0], Green = first[1], Blue = first[2], SecondRed = second[0], SecondGreen = second[1], SecondBlue = second[2] }) != Error.Ok) throw new InvalidOperationException("Cannot tint actor " + parts[0] + ".");
+            }
             foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--rig=", StringComparison.Ordinal))
             {
                 // --rig=ID:ACTOR:PLAN binds converted rig.ID to an actor and plays one of its plans.
