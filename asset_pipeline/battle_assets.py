@@ -217,7 +217,7 @@ class BattleAssetImporter(RigAssetImporter):
                 program=BattleEventCompiler.from_disc(self.disc,self.field,self.battle,compact_invocations=True,combat_events=True,party=party)
                 self.link_on_foot_event(program,party)
                 kinds={command['type'] for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])}
-                self._on_foot_event=program if kinds<=self.ON_FOOT_EVENT_COMMANDS|{'actor.animation'} else None
+                self._on_foot_event=program if kinds<=self.ON_FOOT_EVENT_COMMANDS|{'actor.animation','compiler.sprite_travel'} else None
             except ValueError:self._on_foot_event=None
         return self._on_foot_event
 
@@ -249,6 +249,47 @@ class BattleAssetImporter(RigAssetImporter):
                         command.update(type='actor.animation',args=dict(actor=str(slot),animation=animation))
                         drawings.setdefault(str(slot),[])
                         if animation not in drawings[str(slot)]:drawings[str(slot)].append(animation)
+
+    @staticmethod
+    def event_sprite_travels(program):
+        """Every OP3E/OP3F request of an on-foot event program, as (command, edge, flow, waiting node name)."""
+        found=[]
+        for flow in program['catalog']:
+            for name,node in flow['nodes'].items():
+                for edge in node['transitions']:
+                    for command in edge.get('commands',[]):
+                        if command['type']!='compiler.sprite_travel':continue
+                        if 'actor' not in command['args']:raise ValueError('An event sprite participant is chosen by the live party order.')
+                        if edge.get('to')!=name+'.waiting' or edge['commands']!=[command]:raise ValueError('Unexpected event sprite travel shape.')
+                        found.append((command,edge,flow,name+'.waiting'))
+        return found
+
+    @staticmethod
+    def link_event_sprite_travels(program,requests):
+        """Replace each OP3E/OP3F request with the drawing it starts and the wait on its release.
+
+        Retail 801e82dc (OP3E) and 801e83c0 (OP3F) mark the participant busy (event state +0x804), store the point
+        in the sprite's target registers (+0xa0..+0xa4) and start the drawing with the end-of-animation callback
+        801e93e8, which clears the busy byte; the instruction is executed again every slice and returns 9 only once
+        the byte is clear. OP3F plays the jump (animation 3, 801e9694), released when its program ends. OP3E
+        (801e95e4) turns to the point, plays the walk (animation 2) and starts the distance task (800bf7c8); the walk
+        restarts through drawing op 82, which calls the callback first (800c1e5c), so the routine continues at the
+        first walk cycle or, when the task stops the walk before that, when the walk's drawing ends.
+        `requests` holds, per request in event_sprite_travels order, the drawing's request register.
+        """
+        travels=BattleAssetImporter.event_sprite_travels(program)
+        if len(travels)!=len(requests):raise ValueError('Every event sprite travel needs its drawing.')
+        steps=None
+        for (command,edge,flow,waiting),request in zip(travels,requests):
+            own=list(request[:-1]);args=command['args']
+            point=[args['source_position'][0]/64,-args['source_position'][1]/64,args['source_position'][2]/64]
+            edge['commands']=[]
+            edge['effects']+=[dict(op='set',path=['battle','movement_goal',axis],value=value) for axis,value in zip('xyz',point)]+[dict(op='add',path=own+['requested'],value=1)]
+            released=dict(path=own+['completed'],op='gte',value_path=own+['requested'])
+            if args['turn']:released={'any':[released,{'all':[dict(path=own+['running'],value_path=own+['requested']),dict(path=own+['cycles'],op='gt',value=0)]}]}
+            transition=flow['nodes'][waiting]['transitions'][0]
+            if transition.get('action')!='event.complete':raise ValueError('Unexpected event sprite travel wait.')
+            flow['nodes'][waiting]['transitions']=[dict(automatic=True,when=released,effects=transition.get('effects',[]),to=transition['to'])]
 
     # Halted events that are still installed without their program, and why.
     EVENTLESS={(2,2):'the opening needs OP42/OP43 (801e86d0/801e86f4, the party status window), and its closing OP24 (801e7700) chains into 2:0',
@@ -1041,12 +1082,26 @@ class BattleAssetImporter(RigAssetImporter):
                             for animation in sorted(effects.target_animations.get(str(actor),set())-installed_reactions):
                                 clip=effects.on_foot_action(bank,actor,enemies[0] if actor<3 else 0,animation,0,reaction=True,profile=profile if actor<3 else None,dynamic_target=True)
                                 reactions.append(dict(actor=actor,character=profile,animation=animation,origin=-1,request=clip['request'],generation=['battle_effects','_pool','reaction.'+str(actor),'generation']))
+                    event_links=[]
+                    if events is not None:
+                        for command,_,_,_ in self.event_sprite_travels(events):
+                            args=command['args'];slot=int(args['actor'])
+                            if slot<3:
+                                if len(library)!=1:raise ValueError('An event sprite travel of a party slot needs a one-member party.')
+                                profile=library[0];bank=f'party.base.{profile}'
+                            else:
+                                enemy=next((enemy for enemy in combat['enemies'] if enemy['slot']==slot),None)
+                                if enemy is None:raise ValueError('An event sprite travel names an empty battle slot.')
+                                profile=None;bank=f'enemy.{importer.configuration[0]}.{enemy["type"]}'
+                            if args['turn']:request=effects.on_foot_action(bank,slot,enemies[0] if slot<3 else 0,2,0,movement=True,destination_path=['battle','movement_goal'],profile=profile,event_travel=True)['request']
+                            else:request=next(clip['request'] for clip in clips if clip['kind']=='movement' and clip['actor']==slot and clip['animation']==args['animation'] and clip['character']==(profile if slot<3 else -1))
+                            event_links.append(request)
                     effects.link_timelines();assets.update(effects.install(folder,document=document))
                     starters=[]
                     for index,clip in enumerate(clips):
                         identifier=f'battle.drawing.request.{index}';clip['starter']=identifier
                         starters.append(dict(id=identifier,repeatable=True,entry='start',nodes={'start':dict(transitions=[dict(automatic=True,effects=[dict(op='add',path=clip['request'],value=1)],end='complete')])}))
-                    program=dict(battle_items=list(item_ids),presentation_hz=60,catalog=effects.catalog+starters,world=dict(vars={},entities={},requests={},battle_drawing=list(actors),battle_effects=effects.world,presentation=dict(effects_active=0)),battle_reactions=reactions,battle_clips=clips,party_poses=self.party_pose_program(),interactions={},source=dict(native_combat=True,battle=importer.battle,field=importer.field,variable_signed={}))
+                    program=dict(battle_event_links=event_links,battle_items=list(item_ids),presentation_hz=60,catalog=effects.catalog+starters,world=dict(vars={},entities={},requests={},battle_drawing=list(actors),battle_effects=effects.world,presentation=dict(effects_active=0)),battle_reactions=reactions,battle_clips=clips,party_poses=self.party_pose_program(),interactions={},source=dict(native_combat=True,battle=importer.battle,field=importer.field,variable_signed={}))
                     program['battle_camera']=deepcopy(BattleRulesCompiler.CAMERA_FIT_COMMAND)
                     program['battle_camera']['args_from']=dict(actors=['battle','action_camera_mask'])
                     program['battle_camera']['args']['allow_empty']=True
@@ -1057,7 +1112,9 @@ class BattleAssetImporter(RigAssetImporter):
                         if clip['kind']=='opening':clip['program']=indexes[clip['request'][1]]
                     for reaction in program['battle_reactions']:reaction['program']=indexes[reaction['request'][1]]
                     program['source'].pop('symbols',None)
+                    event_links=program.pop('battle_event_links')
                     if events is not None:
+                        self.link_event_sprite_travels(events,event_links)
                         # The event's flows run beside the drawings: every one is a controller of the scene
                         # and none depends on a drawing program.
                         first=len(program['catalog']);program['catalog'].extend(events['catalog'])
