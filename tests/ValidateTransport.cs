@@ -13,7 +13,7 @@ public partial class ValidateTransport:Node
     private long reportedAttack=-1;
     /// <summary>Gear commands a player would choose from visible state: Bart keeps Wild Smile on the enemy Gear, each pilot
     /// builds one attack level with a basic attack, spends it on the strongest learned Deathblow, and Charges when fuel runs short.</summary>
-    private static int GearCommand(Xeno.Combat.BattleEncounter encounter)
+    internal static int GearCommand(Xeno.Combat.BattleEncounter encounter)
     {
         var state=encounter.State;var selection=state.Selection;var actor=state[state.Cycle.Slot];var pilot=actor.Character;long fuel=pilot.Gear.Fuel;var table=encounter.GearAttacks;
         if(selection.Stage is Xeno.Combat.BattleSelectionStage.Targeting or Xeno.Combat.BattleSelectionStage.List)return 0x20;

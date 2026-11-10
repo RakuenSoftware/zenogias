@@ -34,9 +34,10 @@ public sealed class BattleInterface : IDisposable
     private readonly List<ScreenQuad> _drawings=new(512),_rasters=new(256),_fills=new(4);
     private bool _invalid;
     private readonly int[] _partyColumns=[],_partyOffsets=[];
-    private readonly PartyWindowGlyph[] _partyGlyphs=new PartyWindowGlyph[27];
+    private readonly PartyWindowGlyph[] _partyGlyphs=new PartyWindowGlyph[27],_fuelGlyphs=new PartyWindowGlyph[GearFuelLine.Capacity];
     public int MenuQuadCapacity { get; }
     public int PartyQuadCapacity { get; }
+    public int FuelQuadCapacity { get; }
     public int DamageQuadCapacity { get; }
     public int ItemQuadCapacity { get; }
 
@@ -109,7 +110,7 @@ public sealed class BattleInterface : IDisposable
                 for (int index=0;index<_partyOffsets.Length;index++) _partyOffsets[index]=offsets[index].GetInt32();
             }
             int largestGlyph=0;foreach (var glyph in _atlas.Glyphs) if (glyph!=null) largestGlyph=Math.Max(largestGlyph,glyph.Length);
-            PartyQuadCapacity=_partyGlyphs.Length*largestGlyph;
+            PartyQuadCapacity=_partyGlyphs.Length*largestGlyph;FuelQuadCapacity=_fuelGlyphs.Length*largestGlyph;
             DamageQuadCapacity=7*largestGlyph;
             ItemQuadCapacity=34*largestGlyph+56;_drawings.EnsureCapacity(ItemQuadCapacity);
             foreach (var menu in _menus)
@@ -183,6 +184,17 @@ public sealed class BattleInterface : IDisposable
             var tint=glyph.Shade switch { 1=>new Color(1,1,0,1),2=>new Color(1,0,0,1),_=>Colors.White };
             _invalid|=_atlas.AppendGlyph(_drawings,glyph.Glyph,new(glyph.X,glyph.Y),tint)!=Error.Ok;
         }
+        return Render(key,Vector2.Zero);
+    }
+    /// <summary>The Gear command panel's fuel line (see <see cref="GearFuelLine"/>) while a mounted player chooses.</summary>
+    public Error DrawFuelLine(string key,BattleState battle,bool visible)
+    {
+        if (_result) return Error.InvalidParameter;
+        if (!visible || !GearFuelLine.Visible(battle)) { _scene.HideScreenQuads(key);return Error.Ok; }
+        var gear=battle[battle.Cycle.Slot].Character.Gear;int count=0;
+        if (!GearFuelLine.Append(_fuelGlyphs,ref count,gear.Fuel,gear.MaxFuel)) return Error.InvalidData;
+        _drawings.Clear();_rasters.Clear();_fills.Clear();_invalid=false;
+        for (int index=0;index<count;index++) _invalid|=_atlas.AppendGlyph(_drawings,_fuelGlyphs[index].Glyph,new(_fuelGlyphs[index].X,_fuelGlyphs[index].Y),Colors.White)!=Error.Ok;
         return Render(key,Vector2.Zero);
     }
     public Error DrawAttackName(int slot,int name,bool visible=true)

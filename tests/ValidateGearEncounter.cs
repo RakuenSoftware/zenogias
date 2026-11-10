@@ -1,5 +1,6 @@
 using Godot;
 using System;
+using System.Linq;
 using System.Text.Json;
 using Wol.Engine;
 using Xeno.Combat;
@@ -22,6 +23,8 @@ public partial class ValidateGearEncounter:Node
                 if(argument.StartsWith("--assets-root=")) {assets.RootPath=argument[14..].TrimEnd('/')+"/";assets.ReloadAssets();if(assets.Failure!="")throw new InvalidOperationException(assets.Failure);}
                 else if(argument.StartsWith("--battle="))battle=argument[9..];
                 else if(argument.StartsWith("--pilot="))pilot=int.Parse(argument[8..],System.Globalization.CultureInfo.InvariantCulture);
+                // --world=<earned save>: the roster (Gear parts, learned Deathblows, resources) a route save earned by play.
+                else if(argument.StartsWith("--world=")){using var saved=JsonDocument.Parse(System.IO.File.ReadAllText(argument[8..]));loop.Campaign=XenoWorld.ReadSave(saved.RootElement);}
             }
             foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--assets="))
             {
@@ -32,17 +35,27 @@ public partial class ValidateGearEncounter:Node
                 foreach(string suffix in new[]{"",".combat",".cinematic"})assets.ResolvedAssets["battle.15.0"+suffix]=assets.ResolvedAssets["battle."+battle+suffix];
             }
             bool mixed=Array.Exists(OS.GetCmdlineUserArgs(),static argument=>argument=="--mixed");
+            // --route-player: the route validator's visible-state Gear player (levels, learned Deathblows, Wild Smile, Charge).
+            bool routePlayer=Array.Exists(OS.GetCmdlineUserArgs(),static argument=>argument=="--route-player");int tickBudget=30000;
+            foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--ticks="))tickBudget=int.Parse(argument[8..],System.Globalization.CultureInfo.InvariantCulture);
             // --booster: the second party slot opens its first turn with Booster (page 15h) like a player would;
             // --capture-prefix=<path> saves the HUD on the first command ring and on the first turn-end fuel result.
             bool booster=Array.Exists(OS.GetCmdlineUserArgs(),static argument=>argument=="--booster");int boosterStage=0,drains=0;long boosterFuel=0;bool hudShot=false,drainShot=false;
             string capturePrefix="";foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--capture-prefix="))capturePrefix=argument[17..];
-            bool captured=false;int lastPlaybackTick=0;int partyAttacked=0,partyLanded=0,crossFormHits=0;CharacterState? citan=null;long unusedGearFuel=0;
+            bool captured=false;int lastPlaybackTick=0;int partyAttacked=0,partyLanded=0,crossFormHits=0,struckTerms=0;var deathblowShots=new System.Collections.Generic.HashSet<int>();var pendingShots=new System.Collections.Generic.List<(int Tick,int Action)>();int deathblowDelay=120;
+            foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--deathblow-delay="))deathblowDelay=int.Parse(argument[18..],System.Globalization.CultureInfo.InvariantCulture);CharacterState? citan=null;long unusedGearFuel=0;
             loop.ChangeField(15);bool invoked=false,sawBattle=false;FieldView? source=null;CharacterState? fei=null;int attacks=0;long initialFuel=0,receipt=0;BattleState? final=null;
-            for(int tick=0;tick<30000;tick++)
+            for(int tick=0;tick<tickBudget;tick++)
             {
                 if(loop.Failure!="")throw new InvalidOperationException(loop.Failure);
                 if(loop.Paused || GetNode<SceneManager>("/root/SceneManager").IsTransitioning) {await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);continue;}
-                var view=loop.FieldView!;view.Field.SetPhysicsProcess(false);
+                // A lost encounter leaves for game over: there is no field view to return to.
+                if(loop.FieldView is not { } view)
+                {
+                    if(sawBattle)throw new InvalidOperationException($"The encounter ended without a field return: phase={final?.Phase} attacks={attacks} party_hp={(final==null?"":string.Join('/',new[]{0,1,2}.Select(slot=>final[slot].Filled?final[slot].Hp:0)))}.");
+                    await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);continue;
+                }
+                view.Field.SetPhysicsProcess(false);
                 if(!invoked && view.ScriptState!.InitializedCount==view.ScriptState.Entities.Length)
                 {
                     invoked=true;source=view;fei=loop.Campaign!.Roster.Get(pilot);initialFuel=fei.Gear.Fuel;
@@ -81,6 +94,11 @@ public partial class ValidateGearEncounter:Node
                         drains++;GD.Print($"GEAR_FUEL_DRAIN slot={slot} amount={final.Displays[slot].Amount} fuel={final[slot].Character.Gear.Fuel}/{final[slot].Character.Gear.MaxFuel}");
                         if(capturePrefix!="" && !drainShot && tick%4==0){drainShot=true;await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);using var image=GetViewport().GetTexture().GetImage();image.SavePng(capturePrefix+"-drain.png");}
                     }
+                    for(int shot=pendingShots.Count-1;shot>=0;shot--)if(tick>=pendingShots[shot].Tick && tick%4==0)
+                    {
+                        int animation=pendingShots[shot].Action;pendingShots.RemoveAt(shot);await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);
+                        using var image=GetViewport().GetTexture().GetImage();image.SavePng($"{capturePrefix}-action{animation}.png");GD.Print($"GEAR_ACTION_CAPTURE action={animation} file={capturePrefix}-action{animation}.png");
+                    }
                     int buttons=0;
                     if(booster && boosterStage<2 && (tick&1)==0 && encounter.PlayerCanAct && final.Cycle.Slot==1 && final[1].Mounted)
                     {
@@ -88,6 +106,7 @@ public partial class ValidateGearEncounter:Node
                         else if(boosterStage==1 && final.Controls.Menu==0x15){buttons=0x20;boosterStage=2;boosterFuel=final[1].Character.Gear.Fuel;GD.Print($"GEAR_BOOSTER_ON slot=1 fuel={boosterFuel} status80={final[1].Character.Gear.Status80:x}");}
                         else if(boosterStage==1)throw new InvalidOperationException($"Booster page is not reachable: menu={final.Controls.Menu:x} disabled={final[1].Character.CommandsEnabled:x}.");
                     }
+                    else if(routePlayer && (tick&1)==0 && encounter.PlayerCanAct && final[final.Cycle.Slot].Mounted)buttons=ValidateTransport.GearCommand(encounter);
                     else if((tick&1)==0 && encounter.PlayerCanAct)
                     {
                         if(mixed && final.Controls.AttackPage && !final.FormationCommitted)
@@ -104,7 +123,14 @@ public partial class ValidateGearEncounter:Node
                         receipt=playback.Requested;lastPlaybackTick=tick;if(playback.Current.Kind==BattleActionKind.Attack) {attacks++;
                             int actor=final.Queue.Actor!.Slot,target=playback.Current.Target;if(actor<3) {partyAttacked|=1<<actor;if(playback.Current.Impact[target].Amount>0)partyLanded|=1<<actor;}
                             if(final[actor].Mounted!=final[target].Mounted)crossFormHits|=1<<actor;
-                            GD.Print($"BATTLE_STRIKE actor={final.Queue.Actor!.Slot} target={playback.Current.Target} damage={playback.Current.Impact[playback.Current.Target].Amount} kind={playback.Current.Impact[playback.Current.Target].Type}");}
+                            GD.Print($"BATTLE_STRIKE actor={final.Queue.Actor!.Slot} target={playback.Current.Target} damage={playback.Current.Impact[playback.Current.Target].Amount} kind={playback.Current.Impact[playback.Current.Target].Type} record={playback.Current.DamageRecord} action={playback.Current.Animation}");
+                            // Party Gear actions past the basic attacks (Deathblows, Wild Smile) are captured mid-drawing, once per action.
+                            if(capturePrefix!="" && actor<3 && final[actor].Mounted && playback.Current.Animation>=35 && !deathblowShots.Contains(playback.Current.Animation)){deathblowShots.Add(playback.Current.Animation);pendingShots.Add((tick+deathblowDelay,playback.Current.Animation));}
+                            if((struckTerms&(1<<actor))==0 && final[actor].Mounted && final[target].Mounted)
+                            {
+                                struckTerms|=1<<actor;var ag=final[actor].Character.Gear;var tg=final[target].Character.Gear;
+                                GD.Print($"GEAR_STRIKE_TERMS actor={actor} gear={ag.Id} engine={ag.EngineId} output={ag.EngineOutput} scale={ag.PowerScale} attr56={ag.Attribute56} target_gear={tg.Id} armour={tg.Armour} armour_bonus={tg.ArmourBonus}");
+                            }}
                     }
                     if(playback.AwaitingPlayback && tick-lastPlaybackTick>2400)throw new InvalidOperationException($"Drawing stalled: actor={final.Queue.Actor!.Slot} kind={playback.Current.Kind} receipt={receipt}.");
                     if(tick%600==0 && playback.AwaitingPlayback)
