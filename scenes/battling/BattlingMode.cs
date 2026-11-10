@@ -91,6 +91,7 @@ public sealed partial class BattlingMode : Node3D
         Sync();
         View.ApplyPose(0,Match.First.Body); View.ApplyPose(1,Match.Second.Body);
         View.ShowGauges(Match.First,Match.Second);
+        View.ShowAnnouncement(Match.Announcement is { } line?BattlingAnnouncements.Text(line,Match.RoundNumber):null);
         View.Present(cut);
         Match.State.ClearEvents();
     }

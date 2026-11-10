@@ -146,7 +146,10 @@ public sealed class BattlingMatch
     /// <summary>80075060 for the decided round.</summary>
     byte RoundResult(bool firstWon)=>BattlingRules.RoundResult(firstWon,new BattlingRoundTally(First.Hp,First.MaxHp,Second.Hp,Second.MaxHp,First.ShotOverheatDamage,First.BoostOverheatDamage,First.AttackPresses,First.ShotsFired));
 
-    void Announce(BattlingAnnouncement text)=>State.Record(BattlingPresentationKind.Announce,BattlingPresentationEvent.NoFighter,BattlingAnchor.None,(int)text,RoundNumber);
+    /// <summary>The announcer line the round state printed in the last tick (8007ec54 at cursor (0xa0, 0x64)); null none.</summary>
+    public BattlingAnnouncement? Announcement;
+
+    void Announce(BattlingAnnouncement text) { Announcement=text; State.Record(BattlingPresentationKind.Announce,BattlingPresentationEvent.NoFighter,BattlingAnchor.None,(int)text,RoundNumber); }
 
     /// <summary>
     /// 800751c8: round ticks count. The scripted bout's event (launch 2) is not ported and refuses to start. Once a
@@ -158,7 +161,7 @@ public sealed class BattlingMatch
     /// </summary>
     public void RoundState()
     {
-        RoundTicks++;
+        RoundTicks++; Announcement=null;
         if ((!BattlingRules.HpAbove(First.Hp,First.MaxHp,0x60) || !BattlingRules.HpAbove(Second.Hp,Second.MaxHp,0x60)) && State.HpFloor!=0)
             throw new NotSupportedException("The scripted bout's event script (launch 2) is not ported.");
         if (Decided!=0)
@@ -170,28 +173,29 @@ public sealed class BattlingMatch
         }
         else if ((First.Flags&F.KnockedOut)!=0)
         {
-            if ((Second.Flags&F.KnockedOut)!=0) { Decided=1; State.ControlEnabled=0; Outcome=2; Draws++; Announce(BattlingAnnouncement.Draw); }
+            if ((Second.Flags&F.KnockedOut)!=0) { Decided=1; State.ControlEnabled=0; Outcome=2; Draws++; }
             else
             {
                 State.ControlEnabled=0; SecondWins++; Decided=1; Outcome=1;
                 HumanWinner=(Second.Flags&F.Computer)!=0?(byte)0:(byte)1;
-                Result=RoundResult(false); Announce(BattlingAnnouncement.KnockOut);
+                Result=RoundResult(false);
             }
         }
         else if ((Second.Flags&F.KnockedOut)!=0)
         {
             Decided=1; State.ControlEnabled=0; Outcome=0; HumanWinner=0; FirstWins++;
-            Result=RoundResult(true); Announce(BattlingAnnouncement.KnockOut);
+            Result=RoundResult(true);
         }
         if (Countdown!=0)
         {
             if (Countdown<0x1e)
             {
-                if (State.ProgramState!=7 && State.GameKind!=4 && Countdown==0x1d) Announce(BattlingAnnouncement.Fight);
+                if (State.ProgramState!=7 && State.GameKind!=4) Announce(BattlingAnnouncement.Fight);
                 State.ControlEnabled=1;
             }
-            else if (Countdown<0x3c) { if (State.ProgramState!=7 && Countdown==0x3b) Announce(BattlingAnnouncement.Ready); }
-            else if (State.ProgramState!=7 && Countdown==0x5a) Announce(State.GameKind==4?BattlingAnnouncement.Practice:BattlingAnnouncement.Round);
+            // 80075548..80075688: READY (START in practice), else ROUND n (PRACTICE); the tether lines are not ported.
+            else if (Countdown<0x3c) { if (State.ProgramState!=7) Announce(State.GameKind==4?BattlingAnnouncement.Start:BattlingAnnouncement.Ready); }
+            else if (State.ProgramState!=7) Announce(State.GameKind==4?BattlingAnnouncement.Practice:BattlingAnnouncement.Round);
             Countdown--;
         }
         State.Distance=BattlingMath.Distance(in First.Position,in Second.Position);

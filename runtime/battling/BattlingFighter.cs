@@ -424,7 +424,18 @@ public enum BattlingPresentationKind : byte
 }
 
 /// <summary>Strings the round state 800751c8 prints through 8007ec54.</summary>
-public enum BattlingAnnouncement { Round=0, Ready=1, Fight=2, KnockOut=3, Draw=4, Practice=5, Tether=6 }
+public enum BattlingAnnouncement { Round=0, Ready=1, Fight=2, KnockOut=3, Draw=4, Practice=5, Start=6 }
+
+public static class BattlingAnnouncements
+{
+    /// <summary>The program's strings: ROUND %d (8006fcb4), READY (8006fc8c), FIGHT!! (8006fc64), KNOCK OUT!! (8006fc48),
+    /// DRAW GAME (8006fc3c), PRACTICE (8006fca8), START (8006fc6c).</summary>
+    public static string Text(BattlingAnnouncement line, int round)=>line switch
+    {
+        BattlingAnnouncement.Round=>"ROUND "+round.ToString(System.Globalization.CultureInfo.InvariantCulture), BattlingAnnouncement.Ready=>"READY", BattlingAnnouncement.Fight=>"FIGHT!!",
+        BattlingAnnouncement.KnockOut=>"KNOCK OUT!!", BattlingAnnouncement.Draw=>"DRAW GAME", BattlingAnnouncement.Practice=>"PRACTICE", _=>"START",
+    };
+}
 
 /// <summary>The point of a fighter record a presentation call was given.</summary>
 public enum BattlingAnchor : byte

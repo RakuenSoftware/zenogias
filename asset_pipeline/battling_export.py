@@ -535,7 +535,9 @@ class BattlingAssetExporter:
         (destination / 'ui/font.json').write_text(json.dumps(dict(schema=SCHEMA, texture='font.png', **glyphs), separators=(',', ':')) + '\n')
         # 80086914..8008691c: the gauge frame's CLUT entry 0 becomes transparent and entry 1 opaque black.
         frame = tims[GAUGE_FRAME_TIM]
-        entries = [(FONT_TIM, 'font.png', tim_image(font)), (GAUGE_FRAME_TIM, 'gauge-frame.png', tim_image(frame, [0, 0x8000] + frame['clut'][2:])),
+        # 8007e6bc..8007e6d0: the text init uploads the font CLUT with entry 0 = 0 (transparent), 2 = 0x9063, 3 = 0xffff.
+        font_clut = [0, font['clut'][1], 0x9063, 0xffff] + font['clut'][4:]
+        entries = [(FONT_TIM, 'font.png', tim_image(font, font_clut)), (GAUGE_FRAME_TIM, 'gauge-frame.png', tim_image(frame, [0, 0x8000] + frame['clut'][2:])),
                    (ETHER_GAUGE_TIM, 'ether-gauge.png', tim_image(tims[ETHER_GAUGE_TIM]))]
         entries += [(index, f'tim-{index:02d}.png', tim_image(tims[index])) for index in UI_TIMS]
         self.texture_index(destination / 'ui', tims, entries)

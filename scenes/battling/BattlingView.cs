@@ -79,8 +79,49 @@ public sealed partial class BattlingView : Node3D
         return new((float)(sx*cy*cz+cx*sy*sz),(float)(cx*sy*cz-sx*cy*sz),(float)(cx*cy*sz+sx*sy*cz),(float)(cx*cy*cz-sx*sy*sz));
     }
 
-    /// <summary>The fight HUD's gauges (80087068) are not drawn yet; the static frame, icons and plates are.</summary>
-    public void ShowGauges(BattlingFighter first, BattlingFighter second) { }
+    public const string GaugeKey="battling.gauges", AnnounceKey="battling.announce";
+    Texture2D _ether=null!;
+    readonly Dictionary<char,(AtlasTexture Texture,int Width,int Height)> _glyphs=new();
+    readonly List<ScreenQuad> _gauges=new(2), _announce=new(16);
+
+    /// <summary>
+    /// The ETHER gauges of 80087068 (800873b0..80087494): TIM 22 (12 x 64) at (6, 0x20) and (0x13a - 12, 0x20), its top
+    /// edge at 0x60 - e with the texture following it, e = heat (fighter +0xb6) >> 6. The quad's colour words are
+    /// not traced (the red byte is 0xff, flashing above 0x38); the texture is drawn unmodulated. The HP bars (three
+    /// untextured quads per side, 80086e70) are not drawn: their template vertices (800868e0) are not traced.
+    /// </summary>
+    public void ShowGauges(BattlingFighter first, BattlingFighter second)
+    {
+        _gauges.Clear();
+        for (int player=0;player<2;player++)
+        {
+            int e=(player==0?first:second).Heat>>6; if (e<=0) continue; if (e>0x40) e=0x40;
+            var region=new AtlasTexture { Atlas=_ether,Region=new Rect2(0,64-e,12,e) };
+            _gauges.Add(new(region,new(player==0?6:SecondFrameRight-12,0x60-e),new(12,e),Colors.White));
+        }
+        if (_gauges.Count==0) { Field.HideScreenQuads(GaugeKey); return; }
+        if (Field.ShowScreenQuads(GaugeKey,_gauges,Vector2.Zero)!=Error.Ok) throw new InvalidOperationException("Cannot show the Battling gauges.");
+        Field.ScreenQuads[GaugeKey].Control.Scale=new(1,224f/BattlingInstallation.ScreenHeight);
+    }
+
+    /// <summary>The announcer line (8007ec54): centred on x 0xa0 by its width (8007eb6c: each glyph's width + 2) at y 0x64;
+    /// each glyph a quad (width | 3) x height of the font (TIM 14, glyph table 80091230), advancing width + 2. The colour
+    /// bytes 800926f0.. are not traced; the font is drawn unmodulated.</summary>
+    public void ShowAnnouncement(string? text)
+    {
+        if (text==null) { Field.HideScreenQuads(AnnounceKey); return; }
+        _announce.Clear(); int width=0;
+        foreach (char character in text) if (_glyphs.TryGetValue(character,out var glyph)) width+=glyph.Width+2;
+        int x=0xa0-width/2;
+        foreach (char character in text)
+        {
+            if (!_glyphs.TryGetValue(character,out var glyph)) continue;
+            if (glyph.Height>0) _announce.Add(new(glyph.Texture,new(x,0x64),new(glyph.Width|3,glyph.Height),Colors.White));
+            x+=glyph.Width+2;
+        }
+        if (Field.ShowScreenQuads(AnnounceKey,_announce,Vector2.Zero)!=Error.Ok) throw new InvalidOperationException("Cannot show the Battling announcer.");
+        Field.ScreenQuads[AnnounceKey].Control.Scale=new(1,224f/BattlingInstallation.ScreenHeight);
+    }
 
     /// <summary>Builds the scene for two Gears over the typed scene state, which the caller has started.</summary>
     public void Open(BattlingInstallation installation, BattlingScene scene, int firstGear, int secondGear, int palette)
@@ -309,6 +350,19 @@ public sealed partial class BattlingView : Node3D
         foreach (var texture in index.RootElement.GetProperty("textures").EnumerateArray()) if (texture.GetProperty("tim").GetInt32()==21) frameFile=texture.GetProperty("file").GetString();
         if (frameFile==null) throw new ArgumentException("The installed Battling interface has no gauge frame.");
         var frame=Texture(Installation.Directory+"/ui/"+frameFile); var frameSize=Size(frame);
+        _ether=Texture(Installation.Directory+"/ui/ether-gauge.png");
+        using (var font=JsonDocument.Parse(FileAccess.GetFileAsBytes(Installation.Directory+"/ui/font.json")))
+        {
+            var atlas=Texture(Installation.Directory+"/ui/"+font.RootElement.GetProperty("texture").GetString());
+            var glyphs=font.RootElement.GetProperty("glyphs");
+            foreach (var entry in font.RootElement.GetProperty("characters").EnumerateArray())
+            {
+                var glyph=glyphs[entry.GetProperty("glyph").GetInt32()];
+                int w=glyph.GetProperty("width").GetInt32(), h=glyph.GetProperty("height").GetInt32();
+                var region=new AtlasTexture { Atlas=atlas,Region=new Rect2(glyph.GetProperty("u").GetInt32(),glyph.GetProperty("v").GetInt32(),w|3,Math.Max(h,1)) };
+                _glyphs[entry.GetProperty("character").GetString()![0]]=(region,w,h);
+            }
+        }
         var firstIcon=Texture(first.Directory+"/icon.png"); var secondIcon=Texture(second.Directory+"/icon.png");
         var firstPlate=Texture(first.Directory+"/nameplate.png"); var secondPlate=Texture(second.Directory+"/nameplate.png");
         _hud.Add(new(frame,FirstFrame,frameSize,Colors.White));
