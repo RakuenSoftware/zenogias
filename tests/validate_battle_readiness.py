@@ -102,6 +102,23 @@ def retail_initialize(executable,overlay,loader,state):
     return assertions
 
 
+def retail_forced_select(overlay,cursor,order,slots,forced):
+    """Turn selector 800723e0 with a combatant named in 800d2dc0 (enemy decision 73, 8007e8e0)."""
+    from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
+    from unicorn.mips_const import UC_MIPS_REG_PC,UC_MIPS_REG_SP
+    cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
+    cpu.mem_write(0x6faf0,overlay);cpu.mem_write(0xc3eac,struct.pack('<I',0x80100000))
+    cpu.mem_write(0xd2dd7,bytes([cursor]));cpu.mem_write(0xd2dd8,bytes(order));cpu.mem_write(0xd2dc0,bytes([forced]))
+    cpu.mem_write(0xd2de4,bytes(slots[str(slot)]['readiness_ready']&255 for slot in range(11)))
+    for slot in range(11):cpu.mem_write(0xd2e06+slot*2,struct.pack('<H',slots[str(slot)]['readiness']))
+    def turn_boundary(machine,address,size,data):machine.emu_stop()
+    cpu.hook_add(UC_HOOK_CODE,turn_boundary,begin=0x80071b94,end=0x80071b94)
+    cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.emu_start(0x800723e0,0x801ff000,count=10000)
+    assert cpu.reg_read(UC_MIPS_REG_PC)==0x80071b94
+    return (cpu.mem_read(0x1002d3,1)[0]-1,cpu.mem_read(0xd2dd7,1)[0],cpu.mem_read(0xd2dc0,1)[0],
+        [struct.unpack('<b',cpu.mem_read(0xd2de4+slot,1))[0] for slot in range(11)],[struct.unpack('<H',cpu.mem_read(0xd2e06+slot*2,2))[0] for slot in range(11)])
+
+
 def retail_select(overlay,cursor,order,slots):
     from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
     from unicorn.mips_const import UC_MIPS_REG_T0,UC_MIPS_REG_PC
@@ -161,6 +178,20 @@ def main():
                 state=copy.deepcopy(selection['initial_world']);state['battle'].update(select_request=1,turn_cursor=cursor,turn_order=order);state['battle_slots']=slots
                 assertions=[dict(path=['battle','active_slot'],value=active),dict(path=['battle','turn_cursor'],value=following),dict(path=['battle','select_completed'],value=1)]
                 cases.append(dict(name=f'selection_{cursor}_{order[0]}_{ready}',catalog_id='selection',world=state,expected=assertions,configuration=dict(transition_budget=1024)))
+    # A combatant named by an enemy decision takes the turn before the order is walked, whoever is ready.
+    forced_cases=0
+    for cursor in (0,4,10):
+        for forced in (0,1,4,8,11):
+            for ready in (0,1<<3,(1<<0)|(1<<7),2047):
+                slots={str(slot):dict(filled=True,readiness_ready=1 if ready&(1<<slot) else 0,readiness=0 if ready&(1<<slot) else 37+slot) for slot in range(11)}
+                order=[6,1,10,3,0,8,7,5,9,2,4]
+                active,following,remaining,flags,counters=retail_forced_select(overlay,cursor,order,slots,forced)
+                if forced:assert (active,following,remaining)==(forced-1,cursor,0) and flags[forced-1]==1 and counters[forced-1]==0
+                state=copy.deepcopy(selection['initial_world']);state['battle'].update(select_request=1,turn_cursor=cursor,turn_order=order,forced_actor=forced);state['battle_slots']=slots
+                assertions=[dict(path=['battle','active_slot'],value=active),dict(path=['battle','turn_cursor'],value=following),dict(path=['battle','forced_actor'],value=remaining),dict(path=['battle','select_completed'],value=1)]
+                for slot in range(11):assertions+=[dict(path=['battle_slots',str(slot),'readiness_ready'],value=flags[slot]),dict(path=['battle_slots',str(slot),'readiness'],value=counters[slot])]
+                cases.append(dict(name=f'forced_selection_{cursor}_{forced}_{ready}',catalog_id='selection',world=state,expected=assertions,configuration=dict(transition_budget=1024)));forced_cases+=1
+    print(f'XENO_BATTLE_FORCED_TURN_SOURCE_PASS cases={forced_cases} selector=800723e0 named_byte=800d2dc0')
     export=next((arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--export-cases=')),None)
     if export:
         Path(export).write_text(json.dumps(dict(catalogs=dict(readiness=package['catalog'],reload=reload['catalog'],initialize=reload['catalog']+initialize['catalog'],selection=selection['catalog']),cases=cases)))

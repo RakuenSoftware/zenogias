@@ -82,6 +82,7 @@ internal static class EnemyDecisionContracts
     {
         using var document=JsonDocument.Parse(source.GetRawText());
         var bindings=new EnemyDecisionBindings(executor);int index=0;
+        EnemyDecisionState.Bind(bindings);
         var programs=new Func<XenoWorld,CommandResult>[source.GetArrayLength()];
         var eligible=new Predicate<XenoWorld>[programs.Length];
         foreach (var program in document.RootElement.EnumerateArray())
@@ -157,6 +158,7 @@ internal static class EnemyDecisionContracts
         if(root=="battle_layout")return battle.AccessibleRows[int.Parse(path[2].GetString()!),int.Parse(path[3].GetString()!)]?1:0;
         if(root=="battle_event_variables")return battle.Script!.Variables[int.Parse(path[1].GetString()!)];
         if(root=="battle_script")return battle.Script!.CombatActive?1:0;
+        if(root=="battle_turns")return battle.Timing.ForcedActor;
         if (root=="battle_slots")
         {
             var actor=battle[int.Parse(path[1].GetString()!)];return path[2].GetString() switch

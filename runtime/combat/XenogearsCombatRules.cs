@@ -647,6 +647,16 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             var timing = battle.Timing; int cursor = timing.Cursor;
             if ((uint)cursor >= BattleState.SlotCount) return new(false, "Invalid battle turn cursor.");
             for (int i = 0; i < BattleState.SlotCount; i++) if ((uint)timing.Order[i] >= BattleState.SlotCount) return new(false, "Invalid battle turn participant.");
+            if (timing.ForcedActor != 0)
+            {
+                // Retail 800723f4..80072454: a combatant named through 800d2dc0 becomes the current actor
+                // before the order is walked; its ready flag is set, its readiness counter cleared and the
+                // order cursor left where it was.
+                int forced = timing.ForcedActor - 1;
+                if ((uint)forced >= BattleState.SlotCount || !battle[forced].Filled) return new(false, "An enemy decision named a turn for an absent combatant.");
+                timing.ForcedActor = 0; battle[forced].ReadinessReady = 1; battle[forced].Readiness = 0; timing.ActiveSlot = forced;
+                timing.SelectCompleted = timing.SelectRequested; return CommandResult.Success;
+            }
             timing.ActiveSlot = -1;
             for (int offset = 0; offset < BattleState.SlotCount; offset++)
             {

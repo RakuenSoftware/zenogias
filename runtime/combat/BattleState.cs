@@ -95,6 +95,8 @@ public sealed class BattleTiming
     public long Requested, Completed, SelectRequested, SelectCompleted, InitializeRequested, InitializeCompleted;
     public int[] Order { get; } = new int[BattleState.SlotCount];
     public int Cursor, ActiveSlot = -1, ReloadValue, ReloadCompletedSlot = -1;
+    /// <summary>Retail 800d2dc0: slot + 1 of the combatant an enemy decision (8007e8e0) named to act next; zero when none.</summary>
+    public int ForcedActor;
 }
 
 public sealed class BattleState
