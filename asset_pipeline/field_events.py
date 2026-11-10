@@ -492,6 +492,48 @@ class FieldEventCompiler:
                         dict(op='math',path=total,operator='add',value_path=coordinate,bits=32,signed=True),
                     ])
                 effects.append(dict(op='copy',path=variable(self.word(pc+2)),value_path=own+['query_root']))
+            elif op == 0xfe and ex == 0x8b:
+                # 80089b54: var[word@2] = the first party slot (8005a444[0..2])
+                # holding the running entity, or 0xff when it is not a member.
+                length=4;following=self.node_name(pc+length,stack);destination=variable(self.word(pc+2))
+                self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=['party_actors',str(slot)],value=self.actor),effects=[dict(op='set',path=destination,value=slot)],to=following) for slot in range(3)]+[dict(automatic=True,effects=[dict(op='set',path=destination,value=0xff)],to=following)])
+                queue.append((pc+length,stack));continue
+            elif op == 0xfe and ex == 0xc3:
+                # 8009e014 sets bits 0x02000800 of the running entity's flags4:
+                # 0x800 is fe 09's mecha suppression; 0x02000000 is only read by
+                # 80076134, which skips the two-colour overlay pair drawn for
+                # entity kinds -0x22/-0x21 (no converted actor has those kinds).
+                length=2
+                effects.append(dict(op='math',path=['entities',str(self.actor),'flags4'],operator='bit_or',value=0x02000800,bits=32,signed=False))
+                command('actor.mecha_suppression',dict(actor=str(self.actor),suppressed=True))
+            elif op == 0xfe and ex == 0x25:
+                # 8008d5c8 stores byte@2 at 800b21cd. 80072ad4 then sets the
+                # follow camera's height from the actor every tick when nonzero
+                # instead of fixing it once; the shared follow camera already tracks.
+                length=3
+                if self.code[pc+2]==0:raise ValueError('Unverified fixed follow-camera height.')
+            elif op == 0xfe and ex == 0x5e:
+                # 8008f2d8 -> 80023290 selects the actor sprite's semi-transparency
+                # mode (bits 5..7 of +3c), the same mapping as battle effect BA.
+                length=4;mode=immediate(2)&7
+                command('sprite.style',dict(actor=str(self.actor),blend={0:'mix',1:'mix',2:'add',3:'subtract',4:'add',5:'mix',6:'add',7:'subtract'}[mode],opacity=0.5 if mode in (1,5) else 0.25 if mode==4 else 1.0))
+            elif op == 0xfe and ex == 0xb7:
+                # 80087e5c stores a signed halfword at 800b234c (reset to 0xff on
+                # field entry). 800798bc then uses it instead of the controlled
+                # body's Gear flags to choose the main-menu mode (800788b8).
+                length=4;operand=self.word(pc+2)
+                if operand&0x8000:set_value(['presentation','menu_override'],operand&0x7fff) # 800acdec: 15-bit literal
+                else:effects.append(dict(op='copy',path=['presentation','menu_override'],value_path=variable(operand),bits=16,signed=True))
+            elif op == 0xfe and ex == 0x68:
+                # 80092c20 -> 80092894 mode 1 steers the controlled actor toward
+                # source (x,z) like held input, finishing within 16 units or after
+                # 65 blocked ticks; the exit approach is the same routine's mode 0.
+                # Byte@6 bits 0x80/0x40 select signed immediates for x@2 and z@4.
+                length=7;flags=self.code[pc+6];args,bound={},{}
+                for axis,offset,mask in (('x',2,0x80),('z',4,0x40)):
+                    if flags&mask:args[axis]=struct.unpack_from('<h',self.code,pc+offset)[0]
+                    else:bound[axis]=variable(self.word(pc+offset))
+                commands.append(dict(type='player.approach',args=args,**(dict(args_from=bound) if bound else {}),**{'await':True}));wait=True
             elif op == 0xfe and ex == 0x7f:
                 length=2
                 command('wait',dict(ticks=1),True)
@@ -994,8 +1036,19 @@ class FieldEventCompiler:
                         bindings[channel]=path
                 command('sprite.style',args,bindings=bindings or None)
             elif op == 0xfe and ex == 0x03:
-                length = 4
-                command('actor.scale',dict(actor=str(self.actor),value=immediate(2)/4096))
+                # 8008d0f4 stores one 4.12 value as all three model-matrix scale
+                # axes (+f4/f6/f8) and rebuilds the matrix (80072254).
+                length = 4;operand=self.word(pc+2)
+                if operand&0x8000:command('actor.scale',dict(actor=str(self.actor),value=(operand&0x7fff)/4096))
+                else:
+                    path=['entities',str(self.actor),'query_value']
+                    effects.append(dict(op='copy',path=path,value_path=variable(operand),scale=1/4096))
+                    command('actor.scale',dict(actor=str(self.actor)),bindings=dict(value=path))
+            elif op == 0xfe and ex == 0x08:
+                # 8008d180: the same matrix rebuild with independent x/y/z 4.12
+                # scales at @2/@4/@6 (literal operands carry bit 15).
+                length = 8
+                command('actor.scale',dict(actor=str(self.actor),axes=[immediate(offset)/4096 for offset in (2,4,6)]))
             elif op == 0xfe and ex == 0x53:
                 length = 2
                 set_value(['encounters_enabled'],True)

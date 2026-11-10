@@ -228,6 +228,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         var args = command.GetProperty("args");
         if (_nativeBattleDrawing && type=="actor.animation" && args.TryGetProperty("animation",out var reactionAnimation) && reactionAnimation.GetInt32() is >1 and <32) return BindBattleReaction(command);
         if (type is "field.change" or "field.exit") return BindFieldTransition(command);
+        if (type == "player.approach") return BindPlayerApproach(command);
         if (type == "worldmap.enter") return BindWorldMapTransition(command);
         if (type=="actor.mecha_suppression")
         {
@@ -720,7 +721,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                     "control.enabled" => property.Name == "enabled", "actor.visible" => property.Name == "visible", "actor.turn" => property.Name == "radians",
                     "actor.face" => property.Name is "angle" or "radians" or "relative_camera", "actor.position" => property.Name is "position" or "anchor" or "radius" or "epsilon" or "relative",
                     "actor.animation" => property.Name is "name" or "animation" or "special", "actor.animation_release" => property.Name == "animation",
-                    "actor.scale" or "actor.sprite_scale" => property.Name == "value",
+                    "actor.scale" or "actor.sprite_scale" => property.Name == "value" || type == "actor.scale" && property.Name == "axes",
                     "actor.time_scale" => property.Name is "value" or "source_ticks", _ => false
                 };
                 if (!accepted) throw new ArgumentException("Unbound " + type + " argument: " + property.Name);
@@ -782,6 +783,10 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                     apply = (XenoWorld _, in PresentationReceipt _) => scene.SetActorAnimation(actorId, animation); break;
                 case "actor.animation_release": apply = (XenoWorld _, in PresentationReceipt _) => scene.ReleaseActorAnimation(actorId); break;
                 case "actor.sprite_scale": apply = (XenoWorld world, in PresentationReceipt _) => scene.SetSpriteVisualScale(actorId,(float)value(world)); break;
+                case "actor.scale" when args.TryGetProperty("axes", out var axes):
+                    if (axes.GetArrayLength() != 3) throw new ArgumentException("A per-axis actor scale needs three components.");
+                    var axisScale = new Vector3(axes[0].GetSingle(), axes[1].GetSingle(), axes[2].GetSingle());
+                    apply = (XenoWorld _, in PresentationReceipt _) => scene.SetActorScale(actorId, axisScale); break;
                 case "actor.scale": apply = (XenoWorld world, in PresentationReceipt _) => scene.SetActorScale(actorId, (float)value(world)); break;
                 default: apply = (XenoWorld world, in PresentationReceipt _) => scene.SetActorTimeScale(actorId, (float)(sourceTicks==null?value(world):256/Math.Max(1,sourceTicks(world)))); break;
             }

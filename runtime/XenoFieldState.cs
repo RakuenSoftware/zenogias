@@ -135,6 +135,8 @@ public sealed class XenoFieldState
     public bool GearGraphics;
     /// <summary>Positional-sound listener selected by fe 8a: 0 player, 1 camera eye, 2 camera target.</summary>
     public int SoundListener;
+    /// <summary>fe b7 override of the main-menu body mode (800b234c, read by 800798bc); 0xff derives it from the controlled body.</summary>
+    public int MenuOverride = 0xff;
     /// <summary>Positional-sound attenuation radius in source units once a script issues fe 98.
     /// Until then the shared renderer's tuned local ambience radius applies (see BOOT_RUNTIME.md).</summary>
     public int? SoundRadius;

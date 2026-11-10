@@ -41,6 +41,31 @@ public sealed partial class XenoSceneBindings
         return _ => prepared;
     }
 
+    /// <summary>Retail 80092894 mode 1: steer the controlled actor toward a source (x,z) point as with held input.</summary>
+    private Func<XenoWorld, XenoPresentation> BindPlayerApproach(JsonElement command)
+    {
+        if (!command.TryGetProperty("await", out var awaited) || !awaited.GetBoolean()) throw new ArgumentException("A player approach requires an owned receipt.");
+        var args = command.GetProperty("args"); Func<XenoWorld, long>? x = null, z = null;
+        foreach (var property in args.EnumerateObject())
+            switch (property.Name) { case "x": x = IntegerLiteral(property.Value); break; case "z": z = IntegerLiteral(property.Value); break; default: throw new ArgumentException("Unbound player approach argument: " + property.Name); }
+        if (command.TryGetProperty("args_from", out var operands)) foreach (var property in operands.EnumerateObject())
+            switch (property.Name) { case "x": x = IntegerPath(property.Value); break; case "z": z = IntegerPath(property.Value); break; default: throw new ArgumentException("Unbound player approach operand: " + property.Name); }
+        if (x == null || z == null) throw new ArgumentException("A player approach requires both source coordinates.");
+        var scene = _scene; var field = Field;
+        foreach (var actor in scene.Actors.Keys)
+            if (scene.PrepareActorTravel(actor) != Error.Ok) throw new ArgumentException("Cannot prepare the approach actor: " + actor);
+        ActorTravelCompletion arrived = (in PresentationReceipt receipt, ActorTravelEnd _) => field.Events?.Complete(receipt);
+        var prepared = new XenoPresentation((XenoWorld world, in PresentationReceipt receipt) =>
+        {
+            if (!scene.Actors.TryGetValue(scene.PlayerId, out var player)) return Error.DoesNotExist;
+            long sourceX = x(world), sourceZ = z(world);
+            if (sourceX is < -32768 or > 32767 || sourceZ is < -32768 or > 32767) return Error.InvalidParameter;
+            // The same speed, 16-unit arrival radius and 65 blocked ticks as the exit approach.
+            return scene.ApproachActor(scene.PlayerId, new(sourceX / 64f, player.Position.Y, sourceZ / 64f), 8f / 64 * (float)scene.PresentationHz, 16f / 64, 65, 1f / 64, receipt, arrived);
+        }, OwnsCompletion: true);
+        return _ => prepared;
+    }
+
     private Func<XenoWorld, XenoPresentation> BindFieldTransition(JsonElement command)
     {
         string type = command.GetProperty("type").GetString()!; bool approach = type == "field.exit";
