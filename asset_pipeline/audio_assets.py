@@ -80,9 +80,14 @@ class AudioAssetImporter:
                         additional_banks.append(resident)
                     if kind=='field_sound':
                         resource,sound_id=divmod(identifier,65536)
-                        selected=self.disc.file(self.disc.dirs[28]+resource)
-                        if resource>=128 or selected[:4]!=b'wds ':raise ValueError('Invalid original field sample bank.')
-                        additional_banks.append(selected)
+                        # 8008aacc: resource n < 0x80 is index n+2 of directory 0x1c,
+                        # n >= 0x80 index (n&0x7f)+0x1f of directory 0x2d (80028470(0x2c,1));
+                        # 8004f370, which would select directory 0x1c file 4, is never set.
+                        if not 0<=resource<0x100:raise ValueError('Invalid original field sample bank.')
+                        selected=self.disc.file(self.disc.dirs[28]+resource if resource<0x80 else self.disc.dirs[45]+(resource&0x7f)+0x1d)
+                        if selected[:4]!=b'wds ':raise ValueError('Invalid original field sample bank.')
+                        # Resource 0 is the resident bank 0 itself (byte-identical to file 24).
+                        if selected!=bank:additional_banks.append(selected)
                 elif kind=='battle_sound':
                     # Battle-event loader reads file4 in directory20. The disc FAT
                     # directory entry addresses file2, hence the two-file offset.

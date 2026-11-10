@@ -2298,13 +2298,20 @@ class FieldEventCompiler:
                     queue.append((pc+length,stack));continue
             elif op == 0x12:
                 # 80093200 runs 98's handler, then reads the transition
-                # mode@5 and its duration@7 through 800acdec as well.
+                # mode@5 (800b0048) and its duration@7 (800afd14) through
+                # 800acdec as well. 800a5c40 serves modes 0..6 (jump table
+                # 8006fdac); a larger mode skips the styling and a zero
+                # duration divides by zero in the fader steps of modes 0, 1,
+                # 2 and 4 (80071dcc, 800a5710, 80071e58, 800a56a8), so both
+                # are rejected. Mode 6 with no duration leaves the fader black.
                 length = 9
                 args,bindings = {},{}
                 for name,offset in (('field',1),('entry',3),('mode',5),('ticks',7)):
                     operand = self.word(pc+offset)
                     if operand&0x8000:args[name] = operand&0x7fff
                     else:bindings[name] = variable(operand)
+                if args.get('mode',0)>6:raise ValueError(f'Field{self.field} {pc:#x}: field change transition mode {args["mode"]} is outside the original table.')
+                if 'ticks' in args and 'mode' in args and args['ticks']==0 and args['mode'] in (0,1,2,4):raise ValueError(f'Field{self.field} {pc:#x}: field change transition mode {args["mode"]} has no duration.')
                 command('field.change',args,True,bindings or None)
                 terminal = True
             elif op == 0x47:
@@ -2434,13 +2441,18 @@ class FieldEventCompiler:
                 # 800acdec operands; phase 1 registers the read file. A
                 # resource below 0x80 is file resource+2 of directory 0x1c.
                 # Bit 0x80 selects file (resource&0x7f)+0x1f of directory 0x2c,
-                # or file 4 of directory 0x1c while 8004f370 is 1; that family
-                # (fields 321 and 725, through a variable) is not installed.
+                # or file 4 of directory 0x1c while 8004f370 is 1. 8004f370 is
+                # only cleared (8001ab68); no field, Gear, battle or menu code
+                # writes it, so the directory 0x2d family (80028470(0x2c,1))
+                # applies. Fields 321 and 725 name the bank through a variable
+                # that the script sets to literals before each load; the
+                # catalog pass resolves those values (bind_variable_banks).
                 mode=self.code[pc+2]
                 if mode==0:
-                    length=7;slot=immediate(3);resource=immediate(5)
-                    if slot!=3 or resource>=128:raise ValueError('Unqualified field sample-bank slot or resource.')
-                    set_value(['audio_bank'],resource)
+                    length=7;slot=immediate(3);operand=self.word(pc+5)
+                    if slot!=3:raise ValueError('Unqualified field sample-bank slot or resource.')
+                    if operand&0x8000:set_value(['audio_bank'],operand&0x7fff)
+                    else:effects.append(dict(op='copy',path=['audio_bank'],value_path=variable(operand)))
                 elif mode==1:length=3 # Installed immutable audio is already resident.
                 else:raise ValueError('Unknown field sample-bank loading phase.')
             elif op == 0xfe and ex==0x4e:
@@ -3408,6 +3420,29 @@ def bind_variable_sounds(catalog, actions):
     return tables
 
 
+def bind_variable_banks(catalog, actions):
+    """Values a variable sample-bank load (fe b0) can name.
+
+    Every write to the variable in the field must be a literal; the initial zero
+    counts too. Each value must be a bank resource 8008aacc can read (below
+    0x100). Returns the sorted values per variable path.
+    """
+    paths={tuple(effect['value_path']) for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[]) if effect.get('path')==['audio_bank'] and effect.get('op')=='copy'}
+    if not paths:return {}
+    conditions=frozenset(('eq','ne','lt','lte','gt','gte','mask','mask_missing','contains','size_gte','inside_polygon'))
+    values={path:{0} for path in paths};operands=[catalog,actions]
+    while operands:
+        operand=operands.pop()
+        if isinstance(operand,list):operands.extend(operand)
+        elif isinstance(operand,dict):
+            operands.extend(operand.values())
+            path=operand.get('path')
+            if not isinstance(path,list) or tuple(path) not in values or operand.get('op','eq') in conditions:continue
+            if operand['op']=='set' and isinstance(operand.get('value'),int) and not isinstance(operand['value'],bool) and 0<=operand['value']<0x100:values[tuple(path)].add(operand['value'])
+            else:raise ValueError(f"Variable sample bank {'/'.join(path)} has an unbounded write: {operand['op']}")
+    return {path:sorted(found) for path,found in values.items()}
+
+
 def bind_variable_patches(catalog, actions):
     """Install one patch per value a variable texture copy (e1) can select.
 
@@ -3928,7 +3963,15 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                 field_rules=dict(square_roots=list(struct.unpack_from('<192h',executable,2048+0x80056a00-load)))
                 break
             operands.extend(operand)
-    audio_resources=sorted({effect['value'] for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[]) if effect.get('path')==['audio_bank']})
+    bank_values={}
+    try:bank_values=bind_variable_banks(catalog,actions)
+    except ValueError as error:
+        if not tolerate_unsupported:raise ValueError(f'Field{field} translation incomplete: {error}')
+        errors.append(dict(actor=None, slot=None, error=f'Field{field}: {error}'))
+    def bank_selection(effect):
+        if effect.get('op')=='copy':return set(bank_values.get(tuple(effect['value_path']),()))
+        return {effect['value']}
+    audio_resources=sorted({value for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[]) if effect.get('path')==['audio_bank'] for value in bank_selection(effect)})
     audio_requests=set()
     try:bind_variable_sounds(catalog,actions)
     except ValueError as error:
@@ -3944,14 +3987,38 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
             # Preserve bank loads that dominate a sound in this source flow.
             # Cross-flow state remains conditional; a local load makes other
             # banks (and the unbanked installation) unreachable for that sound.
-            incoming={flow['entry']:{None}}
+            # A bank named by a variable (fe b0 in fields 321, 725) is followed
+            # with the literal values of that variable and of the flow's
+            # variable sound together, so each bank keeps only the sounds the
+            # script stores alongside it.
+            effects_of=[effect for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[])]
+            sources={tuple(effect['value_path']) for effect in effects_of if effect.get('path')==['audio_bank'] and effect.get('op')=='copy'}
+            voices={tuple(command['args_from']['asset']) for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='sound.play' and 'asset' in command.get('args_from',{})}
+            source=next(iter(sources)) if len(sources)==1 else None;voice=next(iter(voices)) if len(voices)==1 and source else None
+            def transfer(states,edge):
+                result=set()
+                for bank,held,spoken in states:
+                    for effect in edge.get('effects',[]):
+                        path=tuple(effect.get('path',()))
+                        literal=effect.get('value') if effect.get('op')=='set' and isinstance(effect.get('value'),int) and not isinstance(effect.get('value'),bool) else None
+                        if path==('audio_bank',):
+                            if effect.get('op')=='copy':
+                                if tuple(effect['value_path'])==source and held is not None:bank=('bank',held)
+                                else:bank=('banks',tuple(bank_selection(effect)))
+                            else:bank=('bank',effect['value'])
+                        elif source and path==source:held=literal
+                        elif voice and path==voice:spoken=literal
+                    result.add((bank,held,spoken))
+                return result
+            def banks(bank):
+                if bank is None:return {None}
+                return {bank[1]} if bank[0]=='bank' else set(bank[1])
+            incoming={flow['entry']:{(None,0 if source else None,0 if voice else None)}}
             pending=[flow['entry']]
             while pending:
                 name=pending.pop()
                 for edge in flow['nodes'][name]['transitions']:
-                    selected=set(incoming[name])
-                    for effect in edge.get('effects',[]):
-                        if effect.get('path')==['audio_bank']:selected={effect['value']}
+                    selected=transfer(incoming[name],edge)
                     target=edge.get('to')
                     if target is not None:
                         previous=incoming.setdefault(target,set())
@@ -3962,13 +4029,15 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                     sounds=[command for command in edge.get('commands',[]) if command['type']=='sound.play' and (isinstance(command['args'].get('asset'),int) or 'assets' in command['args'])]
                     if sounds:
                         from copy import deepcopy
-                        selected=set(incoming.get(name,{None}))
-                        for effect in edge.get('effects',[]):
-                            if effect.get('path')==['audio_bank']:selected={effect['value']}
+                        states=transfer(incoming.get(name,{(None,None,None)}),edge)
+                        selected=set().union(*(banks(bank) for bank,_,_ in states))
                         for resource in audio_resources if None in selected else sorted(selected):
+                            spoken={value for bank,_,value in states if resource in banks(bank)}
                             variant=deepcopy(edge);variant['when']={'all':[edge.get('when',{}),dict(path=['audio_bank'],value=resource)]}
                             for command in variant['commands']:
                                 if command['type']=='sound.play' and 'assets' in command['args']:
+                                    if voice and tuple(command.get('args_from',{}).get('asset',()))==voice and None not in spoken and spoken:
+                                        command['args']['assets']={number:sound for number,sound in command['args']['assets'].items() if int(number) in spoken}
                                     for number,sound in command['args']['assets'].items():
                                         alias=f'field-bank-{resource}.{sound}'
                                         command['args']['assets'][number]=alias;audio_requests.add(('field_sound',(resource<<16)|sound,'sound/'+alias))
