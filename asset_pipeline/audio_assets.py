@@ -206,7 +206,12 @@ class AudioAssetImporter:
                     sequence = self.disc.file(self.disc.dirs[28]+18+identifier*2)
                     bank_id = struct.unpack_from('<H',sequence,22)[0]
                     bank = None
-                    for index in range(80):
+                    if bank_id==0:
+                        # Bank 0 is the resident sample bank (file 24, 'wds ' id 0), always loaded; directory 28
+                        # holds only the field banks. Music 36 ("zonbi") is the one sequence on disc 1 that names it.
+                        resident=self.disc.file(24)
+                        if resident[:4]==b'wds ' and struct.unpack_from('<H',resident,32)[0]==0:bank=resident
+                    for index in range(80 if bank is None else 0):
                         candidate = self.disc.file(self.disc.dirs[28]+17+index*2)
                         if candidate[:4]==b'wds ' and struct.unpack_from('<H',candidate,32)[0]==bank_id:
                             bank = candidate

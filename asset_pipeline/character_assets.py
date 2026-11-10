@@ -73,6 +73,10 @@ class CharacterAssetImporter:
         base = self.frames + struct.unpack_from('<H', self.data, self.frames + number * 2)[0]
         header = self.data[base]
         count = header & 63
+        if count==0:
+            # A frame with no pieces (header 00 00 00 00, e.g. field 101 bank 0 frame 19) draws nothing, like frame 0.
+            self.images[number] = Image.new('RGBA',(1,1)),dict(file=f'frame-{number:03d}.png',size=[1,1],offset=[0,0])
+            return self.images[number]
         cursor = base + (4+count*2 if self.prebacked else 6+count*4)
         pieces = []
         groups = {i:[0,0,0] for i in range(8)}
