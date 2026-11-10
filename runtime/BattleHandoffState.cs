@@ -3,12 +3,14 @@ using Wol.Engine.Flow;
 namespace Xeno;
 
 /// <summary>The battle-entry mode byte the field hands to the battle program (8005954c, read by 800b8098).
-/// Encounter and Scripted both run the standard captured-screen entry (800b7870, 86 frames over a white clear);
-/// only Encounter (0) also runs the party entry placement at 801e6bf0. The other four replace the standard entry
-/// with 82-frame routines over a black clear: Tiles (801e8588) cuts the captured screen into fading 32-pixel tiles
-/// that travel in depth, StillTiles (801e893c) is the same routine with that travel disabled (801e963c) and is the
-/// one mode that leaves the field's music playing (80071290), Spin (801e91e8) turns and zooms the whole captured
-/// screen quickly, and Tumble (801e9594) is that routine's slow variant (801e9680).</summary>
+/// Encounter and Scripted both run the standard entry (800b7870, 86 frames over a clear that fades from white): the
+/// captured field screen breaks into 560 triangles that fly at the viewer. Only Encounter (0) also starts party
+/// action 0x17 (801e6be0). The other four replace the standard entry with 82-frame routines over a black clear:
+/// Tiles (801e8588) draws the captured screen as additive 32-pixel tiles that approach and fade, StillTiles
+/// (801e893c) is the same routine with the approach disabled (801e963c) and is the one mode that leaves the field's
+/// music playing (80071290), Spin (801e91e8) bends the captured screen with a growing depth wave while it rushes at
+/// the viewer, and Tumble (801e9594) is that routine's slow travelling-ripple variant (801e9680). BattleEntryTransition
+/// holds the routines; the member names predate their rendering.</summary>
 public enum BattleEntryMode : byte { Encounter=0, Tiles=1, Spin=2, Tumble=3, StillTiles=4, Scripted=5 }
 
 /// <summary>Field fe b8 registers: 800b2355 for random encounters, 800b2356 for scripted battles, and the value a
@@ -23,7 +25,7 @@ public readonly record struct BattleHandoff(int Field, int Formation, bool Resum
 {
     /// <summary>Every entry but StillTiles stops the field's music once the battle has loaded (80071290).</summary>
     public bool KeepsFieldMusic=>Entry==BattleEntryMode.StillTiles;
-    /// <summary>Only the random-encounter default runs the party entry placement (801e6be0).</summary>
+    /// <summary>Only the random-encounter default starts party action 0x17 on entry (801e6be0).</summary>
     public bool RunsPartyEntry=>Entry==BattleEntryMode.Encounter;
 }
 

@@ -784,8 +784,7 @@ every field at N = 0x720 (80070990); the runtime applies a boundary only once a 
 issues one. fe b8 (80087de0) writes the battle-entry mode for random encounters (800b2355)
 or scripted battles (800b2356); each launch copies its register to `battle_entry/selected`
 and `BattleHandoff.Entry` carries it to the battle scene. The modes are documented on
-`BattleEntryMode`; the entry transitions themselves and the field-music stop that mode 4
-skips are not presented yet. fe 0f (8008c938) lowers to `music.transpose`, a semitone ramp
+`BattleEntryMode`, and "Battle entry and exit" below describes how they are presented. fe 0f (8008c938) lowers to `music.transpose`, a semitone ramp
 on the shared audio owner's pitch-shift effect that composes with the tempo ramp. fe d5/d6/d7
 read and store seven campaign words at `[8005a39c]+1844..1856` (`marker_registers`, saved).
 fe d0 (8008764c) lowers to `roster.overwrite`: `XenoWorld.OverwriteCharacter` copies one
@@ -864,6 +863,66 @@ Talk and contact requests use the original priorities 3 and 4. A higher-priority
 scene request can interrupt a waiting conversation; treating all interactions
 as priority 0 deadlocks Citan’s rest sequence when the called scene asks him to
 continue. Original VRAM allocation and the generated captures remain local.
+
+## Battle entry and exit
+
+The battle program hands the entry mode to 800b8098, which runs one routine before the battle
+starts. Every routine reads the frame the field last showed back from the display (320 by 224,
+stored at 2c0,100 with each pixel's mask bit set so black stays opaque), draws it as textured
+triangles through a 512 projection centred on 160,112 and waits VSync(2) per frame, so a
+routine frame is 1/30 s. `BattleEntryTransition` steps the same state one frame at a time and
+`BattleEntryOverlay` draws it over the scene change; `TitleLoop.EnterBattle` owns the sequence.
+
+| Mode | Routine | Frames | Presentation |
+| --- | --- | --- | --- |
+| 0, 5, above 5 | 800b7870 | 86 | 20 by 14 cells of 16 pixels, each cut into two triangles (800b7424). A piece waits distance / 1024 frames, then flies at the viewer from depth 4000 with its own spin, 1/16 drag and gravity (800b6f0c). Shade starts at ff (twice the texel) and loses 6 per use of its draw buffer; the clear colour starts white and loses 12 per buffer use. |
+| 1 | 801e8588 | 82 | 10 by 7 cells of 32 pixels at depth 2000, additive over a black clear, shade 80 losing 3 per buffer use, approaching by 40 per frame (801e7f4c): the screen zooms to 2.8 times and fades. |
+| 4 | 801e893c | 82 | Mode 1 with flag 801e963c set: no approach, the screen only fades. |
+| 2 | 801e91e8 | 82 | The 20 by 14 mesh at depth 2000, averaged with the black clear. Each vertex is displaced in depth by cos(3 d / 5) times an amplitude growing 600 per frame (d is its distance from the centre) and shaded 80 plus displacement / 32; the mesh approaches by 40 + 10 n and darkens by 14 per frame from frame 25 (801e8964, 801e8a64). |
+| 3 | 801e9594 | 82 | Mode 2 with flag 801e9680 set: sin(700 + a0 n + 2 d), amplitude 400 + 80 n until frame 67, then 18 darker per frame; approach 3c per frame. |
+
+Retail steps the routine while the disc loads the battle and leaves it when both are done. Here
+the scene load blocks the frame, so the captured screen is held until the battle scene is ready
+and the routine then runs its own frame count in real time; the battle stays paused beneath it.
+The pieces of the standard routine are seeded from the campaign's random seed with the C library
+generator retail uses (8003fa38), without advancing the campaign's seed. Positions keep their
+fraction instead of rounding to console pixels. A headless run has no frame to capture and
+changes scene at once.
+
+After the routine, 800711a0 puts the screen under an additive white fader and releases it over
+0x14 frames unless battle flag 0x20 (800c3d48, `initial_event_halted` in the installed package)
+leaves the screen to the battle's event script; the runtime presents the release for battles
+without that flag. The field's music is stopped when the battle's entry phase ends, 0x10 frames
+later (801e6d34, 800712a4), except after mode 4, and a resumed field starts its last music
+command again. Battle music itself (800711d4, started when the field set 800594f8) is not
+presented.
+
+Mode 0 also starts action 0x17 on each party actor after saving its position (801e6be0); the
+action scripts branch on the mode with opcode 0x33 (800ac818), which the Gear compiler resolves
+with `transition`. The runtime does not start that action on entry yet, so the party stands in
+place.
+
+Leaving a battle, 800b853c presents the outcome: a victory (800c48ea without bits c0) plays
+party action 0x18, an escape (bit 40) raises an additive white fader over 0x28 frames while the
+party plays action 5 and 0x28 frames pass, and a defeat (bit 80) presents nothing there. The
+runtime presents the escape fader and its 0x28 frames. 80071680 then requests a fader to
+40,40,40 over 0x40 frames, but the program steps only two more frames (801e2184) before it
+selects the next game mode (800199cc: field, world map or, after a defeat, the game-over
+program), so the field returns on a cut, as the runtime's resume does.
+
+```sh
+.venv/bin/python tests/validate_battle_entry.py disc1.bin --export-cases=.cache/battle-entry/cases.json
+addons/wol_engine/.dependencies/godot-api/editor/Godot_v4.7.2-stable_mono_linux.x86_64 --headless --path . res://tests/battle_entry_contracts.tscn -- --cases=$PWD/.cache/battle-entry/cases.json
+gamescope --backend headless -w 960 -h 672 -W 960 -H 672 -- addons/wol_engine/.dependencies/godot-api/editor/Godot_v4.7.2-stable_mono_linux.x86_64 --display-driver x11 --audio-driver Dummy --rendering-method gl_compatibility --path . res://tests/validate_battle_entry.tscn -- --assets-root=<install> --world=<save> --field=66 --gear --entry=3 --mode=1 --capture-prefix=.cache/battle-entry/cave
+```
+
+The first command runs the retail routines (the standard pieces, the tiles and the wave mesh)
+with the SDK's coprocessor calls supplied and exports their state after chosen frames; the
+second replays those cases against `BattleEntryTransition` and requires equal piece positions,
+angles and shades, equal wave depths and shades, and the matching projection. The third enters
+an installed field from an earned save, writes the mode to the fe b8 encounter register, lets
+the field's own encounter check launch the battle, captures the routine, and checks its frame
+count, that the battle did not advance beneath it, and the field music afterwards.
 
 ## Display and graphics
 
