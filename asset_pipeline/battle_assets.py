@@ -260,7 +260,9 @@ class BattleAssetImporter(RigAssetImporter):
             initial=BattleEventCompiler.from_disc(self.disc,self.field,self.battle,native_encounter=True)
             event_source=dict(initial_event_halted=True,event_sha256=initial['source']['script_sha256'])
         decisions=self.enemy_decisions()
-        original=self.battle_state(character_library,mounted_party=mounted_party)
+        # Party slots are placeholders the live roster replaces on entry, so a library larger than the three
+        # slots seats its first three members here; every member's attack kit is still installed below.
+        original=self.battle_state(character_library[:3] if not mounted_party else character_library,mounted_party=mounted_party)
         enemies=[]
         for key,actor in original['battle_slots'].items():
             slot=int(key)
