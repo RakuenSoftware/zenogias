@@ -58,6 +58,18 @@ class FieldAssetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             with self.assertRaisesRegex(ValueError,'Invalid shared compass TIM'):importer.export_compass(Path(folder))
 
+    def test_strip_source_runs_on_across_texture_pages(self):
+        # da in fields 187/283/285 scrolls 128 words from x=704: words 704..767 then 768..831, one picture.
+        importer=FieldAssetImporter.__new__(FieldAssetImporter);importer.textures={}
+        importer.texture_words=np.zeros((512,1024),dtype=np.uint16)
+        importer.texture_words[0,767]=0x1000;importer.texture_words[0,768]=0x0002   # 4-bit index 1 then index 2
+        importer.texture_words[480,0:16]=[0,31,31<<5]+[0]*13                          # palette row 480: red, green
+        picture=importer.strip_picture(9|(0<<7),480<<6,704,0,128,2).convert('RGBA')
+        self.assertEqual(picture.size,(512,2))
+        self.assertEqual(picture.getpixel((63*4+3,0)),(255,0,0,255))
+        self.assertEqual(picture.getpixel((64*4,0)),(0,255,0,255))
+        self.assertEqual(importer.textures,{})
+
     def test_copy_footprint_names_every_pixel_its_vram_words_feed(self):
         # Overlapping e1 copies (fields 525, 573) are drawn as the whole footprint of each rectangle, in order.
         importer=FieldAssetImporter.__new__(FieldAssetImporter)

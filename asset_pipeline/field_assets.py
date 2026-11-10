@@ -309,6 +309,26 @@ class FieldAssetImporter:
         result[(words!=0)&(result==0)]=1
         return result|(words&0x8000)
 
+    def strip_picture(self, status, clut, sx, sy, width, height):
+        """Decode the VRAM word rectangle a strip animation (da) scrolls, with the drawing texture's depth and palette.
+
+        The source is a plain MoveImage rectangle and may run on across 64-word texture pages (187, 283, 285 read
+        128 words from x=704); each page is decoded alone and the columns are joined in VRAM order. The decode is
+        fresh, so it reflects the current texture words.
+        """
+        packing=4>>((status>>7)&3);pieces=[];x=sx
+        while x<sx+width:
+            words=min(64-x%64,sx+width-x);source_status=(status&~31)|(x//64)|((sy//256)<<4)
+            rectangle=((x%64)*packing,sy%256,words*packing,height)
+            cached=f'texture-{source_status:04x}-{clut:04x}'+''.join(f'-{value}' for value in rectangle);kept=self.textures.pop(cached,None)
+            pieces.append(self.textures.pop(self.texture(source_status,clut,rectangle)))
+            if kept is not None:self.textures[cached]=kept
+            x+=words
+        if len(pieces)==1:return pieces[0]
+        joined=Image.new('RGBA',(width*packing,height));offset=0
+        for piece in pieces:joined.paste(piece.convert('RGBA'),(offset,0));offset+=piece.width
+        return joined
+
     def footprint(self, texture, rectangle):
         """The pixels of an installed texture that sample VRAM words inside `rectangle` (x, y, width, height)."""
         x,y,width,height=rectangle
@@ -994,11 +1014,10 @@ class FieldAssetImporter:
                 # drawing and a palette fade scales what it composed; a
                 # replaced or copied picture would need those pixels as well.
                 if any(texture in replacements for replacements in document['texture_patches'].values()) or any(region['texture']==texture for regions in document.get('texture_regions',{}).values() for region in regions):raise ValueError('Interacting texture strips and replacements require one composed drawing.')
-                if sx%64+width>64 or sy%256+height>256:raise ValueError('Texture strips cross their decoded source page.')
-                source_status=(status&~31)|(sx//64)|((sy//256)<<4)
-                key=self.texture(source_status,clut,((sx%64)*packing,sy%256,width*packing,height))
+                if sy%256+height>256:raise ValueError('Texture strips cross their decoded source page.')
+                def strip_source():return self.strip_picture(status,clut,sx,sy,width,height)
                 source=f'strip-{number}-{status:04x}-{clut:04x}'
-                self.textures[source]=self.textures[key];self.textures[source].save(destination/(source+'.png'))
+                self.textures[source]=strip_source();self.textures[source].save(destination/(source+'.png'))
                 drawings.append(dict(texture=texture,source=source,spans=spans))
                 # A copy (e1) over the scrolled picture changes what the
                 # animation draws from then on; a patch that covers it wholly
@@ -1007,9 +1026,9 @@ class FieldAssetImporter:
                     rectangles=target if isinstance(target[0],tuple) else (target,)
                     if not any(x<sx+width and x+w>sx and y<sy+height and y+h>sy for x,y,w,h in rectangles):continue
                     if isinstance(target[0],tuple) or not (target[0]<=sx and target[1]<=sy and target[0]+target[2]>=sx+width and target[1]+target[3]>=sy+height):raise ValueError('A texture write into part of an animated strip source needs composed conversion.')
-                    write(patch);kept=self.textures.pop(key)
-                    replaced=source+'-patch-'+patch;self.textures[replaced]=self.textures[self.texture(source_status,clut,((sx%64)*packing,sy%256,width*packing,height))]
-                    self.textures[key]=kept;self.texture_words=clean_words
+                    write(patch)
+                    replaced=source+'-patch-'+patch;self.textures[replaced]=strip_source()
+                    self.texture_words=clean_words
                     self.textures[replaced].save(destination/(replaced+'.png'))
                     document.setdefault('texture_strip_sources',{}).setdefault(patch,[]).append(dict(animation=str(number),texture=texture,source=replaced))
             document['texture_strips'][str(number)]=dict(width_words=width,strips=count,shift=4,velocity=(velocity+128)%256-128,drawings=drawings)

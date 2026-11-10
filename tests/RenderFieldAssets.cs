@@ -74,7 +74,13 @@ public partial class RenderFieldAssets : FieldView
             foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--eye=", StringComparison.Ordinal)) { var v = arg[6..].Split(','); eyeOffset = new(float.Parse(v[0], CultureInfo.InvariantCulture), float.Parse(v[1], CultureInfo.InvariantCulture), float.Parse(v[2], CultureInfo.InvariantCulture)); }
             var target = focus != "" ? field.Actors[focus].Position : field.HasBounds ? field.Bounds.GetCenter() : Vector3.Zero;
             field.SnapCamera(CameraPart.Target, target); field.SnapCamera(CameraPart.Eye, target + eyeOffset);
-            int captured = 0;
+            int captured = 0; var stripTextures = new List<string>();
+            foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--strips=", StringComparison.Ordinal))
+                foreach (string id in arg[9..].Split(','))
+                {
+                    if (field.StartTextureStripAnimation(id) != Error.Ok) throw new InvalidOperationException("Texture strip " + id + " did not start.");
+                    foreach (var drawing in document["texture_strips"].AsGodotDictionary()[id].AsGodotDictionary()["drawings"].AsGodotArray()) stripTextures.Add(drawing.AsGodotDictionary()["texture"].AsString());
+                }
             foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--patches=", StringComparison.Ordinal))
             {
                 // Texture copies applied in command order, as the field's events would; each step saves the pictures drawn into.
@@ -97,6 +103,7 @@ public partial class RenderFieldAssets : FieldView
                 await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
                 using var image = GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb();
                 image.SavePng($"{capture}-{tick:0000}.png"); captured++;
+                foreach (string texture in stripTextures) { using var drawn = field.TextureStripTexture(texture)?.GetImage() ?? throw new InvalidOperationException("No strip surface for " + texture); drawn.SavePng($"{capture}-strip-{tick:0000}-{texture}.png"); }
             }
             GD.Print($"XENO_RENDER_FIELD_ASSETS_PASS field={fieldId} characters={characters.Count} captures={captured}");
             GetTree().Quit();
