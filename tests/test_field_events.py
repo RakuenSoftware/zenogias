@@ -1,6 +1,7 @@
 """Compiler contracts use synthetic source instructions; retail integration is local."""
 import struct
 import math
+import json
 import unittest
 from asset_pipeline.field_events import FieldEventCompiler
 
@@ -1088,7 +1089,8 @@ class FieldEventsTests(unittest.TestCase):
         self.assertNotIn('commands',present)
         self.assertEqual(absent['end'],'absent_party')
         choices=flow['nodes'][present['to']]['transitions']
-        self.assertEqual(len(choices),11)
+        # The eleven roster characters and the field guest (identity 11).
+        self.assertEqual(len(choices),12)
         for character,edge in enumerate(choices):
             self.assertEqual(edge['when'],dict(path=['vars','62'],value=character))
             self.assertEqual(edge['commands'],[dict(type='actor.character',args=dict(actor='0',asset=character))])
@@ -1314,7 +1316,7 @@ class FieldEventsTests(unittest.TestCase):
     def test_variable_party_join_places_or_marks_available_and_skips_the_load(self):
         flow = FieldEventCompiler(bundle(bytes.fromhex('fe c6 42 04 fe 1a 00')),field=4).compile()['flow']
         edges = flow['nodes']['pc.0000']['transitions']
-        self.assertEqual(len(edges),23)
+        self.assertEqual(len(edges),25)
         self.assertEqual((edges[0]['when'],edges[0]['to']),(dict(path=['vars','1090'],value=255),'pc.0006'))
         self.assertNotIn('effects',edges[0])
         kept,placed = edges[7],edges[8]
@@ -1329,16 +1331,24 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(literal[1]['effects'][0],dict(op='array_add',path=['party'],value=3,unique=True,maximum_count=3))
         nobody = FieldEventCompiler(bundle(bytes.fromhex('fe c6 ff 80 fe 1a 00')),field=4).compile()['flow']['nodes']['pc.0000']['transitions']
         self.assertEqual([(edge['to'],'effects' in edge) for edge in nobody],[('pc.0006',False)])
+        # Identity 11, the field guest, takes a slot like a roster character.
+        guest = FieldEventCompiler(bundle(bytes.fromhex('fe c6 0b 80 fe 1a 00')),field=4).compile()['flow']['nodes']['pc.0000']['transitions']
+        self.assertEqual([edge['to'] for edge in guest],['pc.0006','pc.0004'])
+        self.assertEqual(guest[1]['effects'][:2],[dict(op='array_add',path=['party'],value=11,unique=True,maximum_count=3),dict(op='array_add',path=['available_party'],value=11,unique=True)])
+        self.assertEqual((edges[23]['when'],edges[24]['when']),({'all':[dict(path=['vars','1090'],value=11),{'any':[dict(path=['party'],op='contains',value=11),dict(path=['party'],op='size_gte',value=3)]}]},dict(path=['vars','1090'],value=11)))
         with self.assertRaisesRegex(ValueError,'Invalid staged party character'):
-            FieldEventCompiler(bundle(bytes.fromhex('fe c6 0b 80 fe 1a 00')),field=4).compile()
+            FieldEventCompiler(bundle(bytes.fromhex('fe c6 0c 80 fe 1a 00')),field=4).compile()
 
     def test_availability_branch_tests_the_roster_availability_set(self):
         flow = FieldEventCompiler(bundle(bytes.fromhex('b9 09 05 00 00 00')),field=4).compile()['flow']
         available,unavailable = flow['nodes']['pc.0000']['transitions']
         self.assertEqual((available['when'],available['to']),(dict(path=['available_party'],op='contains',value=9),'pc.0004'))
         self.assertEqual((unavailable['when'],unavailable['to']),({},'pc.0005'))
+        # Bit 11 is the field guest's recruited bit; no identity owns bit 12.
+        guest = FieldEventCompiler(bundle(bytes.fromhex('b9 0b 05 00 00 00')),field=4).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(guest['when'],dict(path=['available_party'],op='contains',value=11))
         with self.assertRaisesRegex(ValueError,'availability bit'):
-            FieldEventCompiler(bundle(bytes.fromhex('b9 0b 05 00 00 00')),field=4).compile()
+            FieldEventCompiler(bundle(bytes.fromhex('b9 0c 05 00 00 00')),field=4).compile()
 
     def test_out_of_table_party_identities_always_take_the_absent_path(self):
         for code in ('16 0e 80 00','16 fc 80 00','fe 21 0e 80 00'):
@@ -1347,11 +1357,51 @@ class FieldEventsTests(unittest.TestCase):
             self.assertEqual(len(edges),1)
             self.assertEqual(edges[0]['end'],'absent_party')
             self.assertNotIn('when',edges[0])
-        # Identity 11 can be placed (FE18 0B) but has no roster record yet.
-        with self.assertRaisesRegex(ValueError,'Unresolved party character selector at 0x0: identity 11 is the field guest Margie'):
-            FieldEventCompiler(bundle(bytes.fromhex('16 0b 80 00')),field=69).compile()
-        with self.assertRaisesRegex(ValueError,'Invalid staged party character: identity 11 is the field guest Margie'):
-            FieldEventCompiler(bundle(bytes.fromhex('fe 18 0b fe 1a 00')),field=69).compile()
+
+    def test_field_guest_actor_and_join_use_party_membership_without_a_character_record(self):
+        # 16 0b: Margie's actor is present while a party slot holds identity 11 (0x8009fa00) and binds her drawing.
+        present,absent = FieldEventCompiler(bundle(bytes.fromhex('16 0b 80 00')),field=69).compile()['flow']['nodes']['pc.0000']['transitions']
+        self.assertEqual(present['when'],dict(path=['party'],op='contains',value=11))
+        self.assertEqual(present['commands'],[dict(type='actor.character',args=dict(actor='0',asset=11))])
+        self.assertEqual((absent['end'],absent['commands']),('absent_party',[dict(type='actor.visible',args=dict(actor='0',visible=False))]))
+        # fe 18 0b in an initializer: a free slot takes her, a full party only records the recruited bit.
+        compiled = FieldEventCompiler(bundle(bytes.fromhex('fe 18 0b fe 1a 00')),field=69).compile()
+        kept,placed = compiled['flow']['nodes']['pc.0000']['transitions']
+        self.assertEqual(kept['when'],{'any':[dict(path=['party'],op='contains',value=11),dict(path=['party'],op='size_gte',value=3)]})
+        self.assertEqual((kept['to'],kept['effects'][0]),('pc.0005',dict(op='array_add',path=['available_party'],value=11,unique=True)))
+        self.assertEqual((placed['to'],placed['effects'][:3]),('pc.0003',[dict(op='array_add',path=['party'],value=11,unique=True,maximum_count=3),dict(op='array_add',path=['available_party'],value=11,unique=True),dict(op='set',path=['party_load','character'],value=11)]))
+        # Her slot is published to the party-slot words like any other identity.
+        self.assertIn(dict(op='copy',path=['vars','66'],value_path=['party'],index_path=['entities','0','party_slot_index'],default=255),placed['effects'])
+        # No effect or command of either instruction names a character record.
+        self.assertNotIn('character_stats',json.dumps(compiled['flow']))
+        # fe 19 0b empties her slot; ba/bb 0b set and clear recruited bit 11.
+        left = FieldEventCompiler(bundle(bytes.fromhex('fe 19 0b 00')),field=69).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(left['effects'][0],dict(op='array_remove',path=['party'],value=11))
+        for code,effect in (('ba 0b 00',dict(op='array_add',path=['available_party'],value=11,unique=True)),('bb 0b 00',dict(op='array_remove',path=['available_party'],value=11))):
+            self.assertEqual(FieldEventCompiler(bundle(bytes.fromhex(code)),field=69).compile()['flow']['nodes']['pc.0000']['transitions'][0]['effects'],[effect])
+        # fe 3b 0b: her actors clear bit 11 of the 16-bit frame word, which no reader keeps.
+        frame = FieldEventCompiler(bundle(bytes.fromhex('fe 3b 0b 80 00')),field=69).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(frame['effects'],[dict(op='math',path=['party_frame_mask'],operator='clear_bit',value=11,bits=16,signed=False)])
+        with self.assertRaisesRegex(ValueError,'Invalid party-frame character selector'):
+            FieldEventCompiler(bundle(bytes.fromhex('fe 3b 0c 80 00')),field=69).compile()
+        # Identities above 11 have no drawing, slot owner or recruited bit.
+        for code,message in (('fe 18 0c fe 1a 00','Invalid staged party character'),('bb 0c 00','availability bit')):
+            with self.assertRaisesRegex(ValueError,message):
+                FieldEventCompiler(bundle(bytes.fromhex(code)),field=69).compile()
+
+    def test_field_guest_joining_after_initialization_reinitializes_her_actor(self):
+        # Actor 0 changes the party in script 2; actor 1's initializer starts 16 0b.
+        header=bytearray(0x84+2*0x40);struct.pack_into('<I',header,0x80,2)
+        code=bytes.fromhex('00')+bytes.fromhex('fe 18 0b fe 1a 00')+bytes.fromhex('16 0b 80 00')
+        struct.pack_into('<3H',header,0x84,0,0,1);struct.pack_into('<H',header,0x84+0x40,7)
+        flow = FieldEventCompiler(bytes(header)+code,field=69,actor=0,slot=2).compile()['flow']
+        kept,placed = flow['nodes']['pc.0001']['transitions']
+        self.assertEqual(kept['to'],'pc.0006')
+        self.assertNotIn(dict(op='set',path=['party_load','character'],value=11),placed['effects'])
+        load = flow['nodes'][placed['to']]['transitions']
+        self.assertEqual([command for edge in load for command in edge.get('commands',[])],[dict(type='actor.reinitialize',args=dict(actor='1',leader=True),**{'await':False})])
+        joining = flow['nodes'][flow['nodes'][load[0]['to']]['transitions'][0]['to']]['transitions'][0]
+        self.assertEqual((joining['when'],joining['commands'],joining['to']),(dict(path=['entities','1','initialized'],value=True),[dict(type='party.regroup',args={},**{'await':False})],'pc.0006'))
 
     def test_actor_state_and_position_queries_resolve_follower_party_slots(self):
         for opcode,enabled in ((0x27,False),(0x28,True),(0x29,False)):
@@ -1959,19 +2009,19 @@ class PartyReinitializationTests(unittest.TestCase):
         following = FieldEventCompiler.node_name(int(entry[3:], 16) + 6)
         edges = flow['nodes'][entry]['transitions']
         placed = {edge['when']['value']: edge for edge in edges if edge.get('when', {}).get('path') == ['vars', '1090'] and edge['when'].get('value') != 255}
-        self.assertEqual(sorted(placed), list(range(11)))
+        self.assertEqual(sorted(placed), list(range(12)))
         self.assertEqual(placed[3]['to'], entry + '.load.3')
         reset, = flow['nodes'][entry + '.load.3']['transitions']
         self.assertEqual(reset['commands'][0]['args'], dict(actor='3', leader=True))
         self.assertEqual(flow['nodes'][entry + '.load.4']['transitions'], [dict(automatic=True, effects=[], to=following, source=reset['source'])])
-        self.assertTrue(all(edge['to'] == following for edge in edges if edge['to'] not in {f'{entry}.load.{character}' for character in range(11)}))
+        self.assertTrue(all(edge['to'] == following for edge in edges if edge['to'] not in {f'{entry}.load.{character}' for character in range(12)}))
 
     def test_detached_party_load_selects_the_staged_character_or_parks(self):
         # Reached by a jump, not from the instruction that staged the load.
         flow = self.compile('fe 1a 00')
         entry = flow['entry']
         edges = flow['nodes'][entry]['transitions']
-        self.assertEqual([edge['when'] for edge in edges], [dict(path=['party_load', 'character'], value=character) for character in range(11)])
+        self.assertEqual([edge['when'] for edge in edges], [dict(path=['party_load', 'character'], value=character) for character in range(12)])
         self.assertEqual(edges[2]['effects'][0], dict(op='set', path=['party_load', 'character'], value=0xff))
         self.assertEqual(edges[2]['commands'][0]['args'], dict(actor='2', leader=True))
         self.assertEqual((edges[5]['effects'], 'commands' in edges[5]), ([dict(op='set', path=['party_load', 'character'], value=0xff)], False))
