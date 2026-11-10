@@ -271,6 +271,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             if (participant == null || !ReferenceEquals(battle[participant.Slot], participant) || !participant.Filled || arguments.Profiles == null || arguments.Targets == null) return new(false, "Invalid combat action plan.");
             if (queue.Playback.Phase!=SequencePhase.Prepared || queue.PlanRequested<=0 || queue.Running!=queue.Requested || !ReferenceEquals(queue.Actor,participant)) return new(false,"The calculation has no prepared sequence owner.");
             if (queue.PlanCompleted==queue.PlanRequested) return CommandResult.Success;
+            battle.Decisions.ReactionEndsTurn = false; if (battle.Decisions.ReadyProgram == BattleProgram.Reaction) { battle.Decisions.ReadySlot = -1; battle.Decisions.ReadyProgram = BattleProgram.None; }
             var actor = participant.Character; AttackProfile? profile = null;
             foreach (var candidate in arguments.Profiles)
                 if (candidate.Character == -1) { profile = candidate; break; } else if (candidate.Character == actor.Id && candidate.Gear == (participant.Mounted ? actor.Gear.Id : -1)) profile = candidate;
@@ -311,9 +312,11 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 }
                 if (action.Kind==BattleActionKind.Item)
                 {
+                    battle.DefeatedMask=0;
                     var use=executor.ExecuteChild(world,new CombatCommand(CombatOperation.ItemTransaction,participant,Target:battle[action.Target],Mask:action.TargetMask,Variable:action.Argument,ModifierTarget:battle[action.Target],Item:action.Item));
                     if (!use.Succeeded) return use;
                     for (int slot=0;slot<BattleState.SlotCount;slot++) action.Impact[slot]=battle.Damage[slot];
+                    if (queue.Program==BattleProgram.PlayerItem && participant.Slot<3) PublishCommitted(battle,participant,in action);
                     continue;
                 }
                 if (action.Kind != BattleActionKind.Attack) continue;
@@ -322,6 +325,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 for (int targetSlot=0;targetSlot<11;targetSlot++) if ((action.TargetMask&(1<<targetSlot))!=0) { action.Target=targetSlot;break; }
                 if(action.TargetMask!=0)participant.CurrentTarget=action.Target;
                 aggregate.Clear(); for (int i = 0; i < aggregate.Length; i++) aggregate[i].Type = -1;
+                battle.DefeatedMask = 0; int evaluated = action.DamageRecord;
                 foreach (var target in arguments.Targets)
                 {
                     if ((action.TargetMask & (1 << target.Slot)) == 0) continue;
@@ -332,14 +336,24 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                         // records 15..17, and its mode-4 records 12..14 use the same three.
                         int footRecord = action.DamageRecord < 3 ? action.DamageRecord + 15 : action.DamageRecord + 3;
                         if ((uint)footRecord >= profile.Records.Length || profile.Records[footRecord] is not { } foot) return new(false, "Unsupported Gear record against a recipient on foot.");
-                        targetRecipients = foot;
+                        targetRecipients = foot; evaluated = footRecord;
                     }
+                    else evaluated = action.DamageRecord;
                     if ((uint)target.Slot >= targetRecipients.Length || targetRecipients[target.Slot] is not { } steps) return new(false, "Missing combat target command profile.");
                     var result = executor.ExecuteSteps(world, steps); if (!result.Succeeded) return result;
                     if (participant.Mounted) AdvanceAttackLevel(battle, participant, action.DamageRecord);
                     for (int slot = 0; slot < BattleState.SlotCount; slot++) if (battle.Damage[slot].Type != -1) aggregate[slot] = battle.Damage[slot];
                 }
                 aggregate.CopyTo(battle.Damage);
+                DescribeAttack(battle, participant, profile, evaluated, action.DamageRecord);
+                if (queue.Program == BattleProgram.PlayerAttack && participant.Slot < 3)
+                {
+                    // Retail 80087af0: inputs are published and the target's reaction runs between the
+                    // evaluation and the commit 80085c88, so a reaction can rewrite the uncommitted packet.
+                    var reacted = React(world, battle, participant, arguments.Reactions);
+                    if (!reacted.Succeeded) return reacted;
+                    for (int slot = 0; slot < BattleState.SlotCount; slot++) aggregate[slot] = battle.Damage[slot];
+                }
                 var apply = new CombatCommand(CombatOperation.ApplyDamage);
                 var application = Execute(world, apply, executor); if (!application.Succeeded) return application;
                 for (int slot = 0; slot < BattleState.SlotCount; slot++)
@@ -347,9 +361,12 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     action.Impact[slot]=aggregate[slot];
                     if (aggregate[slot].Type!=-1 && battle[slot].Filled && battle[slot].Hp<=0) action.DefeatedMask|=(ushort)(1<<slot);
                 }
+                battle.DefeatedMask |= action.DefeatedMask;
+                if (queue.Program == BattleProgram.PlayerTechnique && participant.Slot < 3) PublishCommitted(battle, participant, in action);
                 if (participant.Slot < 3 && !participant.Mounted && action.DamageRecord < 7 && actor.Proficiency[action.DamageRecord] < 65000)
                     actor.Proficiency[action.DamageRecord] = (actor.Proficiency[action.DamageRecord] + actor.LearningRate + actor.LearningModifier) & 0xffff;
             }
+            AppendReaction(battle);
             queue.PlanCompleted = queue.PlanRequested; return CommandResult.Success;
         }
         if (arguments.Operation == CombatOperation.AdvanceTurn)
@@ -478,7 +495,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         }
         if (arguments.Operation == CombatOperation.BeginDecision)
         {
-            Array.Clear(battle.Decisions.Contexts); battle.Decisions.Plan.Clear(); return CommandResult.Success;
+            Array.Clear(battle.Decisions.Contexts); battle.Decisions.Plan.Clear(); battle.Decisions.ReactionEndsTurn = false; return CommandResult.Success;
         }
         if (arguments.Operation == CombatOperation.AppendAction)
         {

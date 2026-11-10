@@ -211,6 +211,7 @@ internal static class XenoDomainContracts
             Console.WriteLine($"XENO_TYPED_OWNED_CAMPAIGN_PASS characters={imported.Roster.Active.Count + imported.Roster.Inactive.Count} active={imported.Roster.Active.Count} inventory_categories={imported.Inventory.Categories.Length} canonical_encounter=1");
         }
         BattleContracts.Run();
+        ReactionContracts.Run();
         BattleClosingContracts.Run();
         EnemyDecisionContracts.RunState();
         var world = new XenoWorld(); var fei = new CharacterState(0) { Hp = 100, MaxHp = 100 };
