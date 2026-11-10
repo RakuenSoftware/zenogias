@@ -89,11 +89,13 @@ public partial class FieldSurfaceCarryContracts : Node, IFlowPresentation<XenoPr
         if (!field.ActorCollisionSurfaces.Contains("1") || !field.ActorCarrySurfaces.Contains("1")) throw new Exception("The surface flags did not reach the renderer.");
         Lift(1); Place(37); Walk(Vector3.Right, 60);
         if (body.Position.X >= 38 || body.Position.X < 37.9f || body.Position.Y != 0 || field.PlayerSupport != "") throw new Exception("A raised surface did not stop the body at its edge: " + body.Position);
-        // A hidden model is no surface (a disabled entity is hidden by its own instructions).
-        plate.Visible = false; Walk(Vector3.Right, 60);
-        if (body.Position.X < 42 || body.Position.Y != 0 || field.PlayerSupport != "") throw new Exception("A hidden surface stopped the body: " + body.Position);
-        plate.Visible = true; Place(37); Walk(Vector3.Right, 60);
-        if (body.Position.X >= 38 || body.Position.Y != 0) throw new Exception("A shown surface did not stop the body again: " + body.Position);
+        // Retail 80084158 skips only a disabled entity (flags0 bit 0): its model is no surface, whatever is drawn.
+        state.Entities[1].Flags0 |= 1; Walk(Vector3.Right, 60);
+        if (body.Position.X < 42 || body.Position.Y != 0 || field.PlayerSupport != "") throw new Exception("A disabled entity's surface stopped the body: " + body.Position);
+        state.Entities[1].Flags0 &= ~1u; Place(37); Walk(Vector3.Right, 60);
+        if (body.Position.X >= 38 || body.Position.Y != 0) throw new Exception("An enabled surface did not stop the body again: " + body.Position);
+        plate.Visible = false; Place(37); Walk(Vector3.Right, 60); plate.Visible = true;
+        if (body.Position.X >= 38 || body.Position.Y != 0) throw new Exception("An undrawn but enabled surface let the body through: " + body.Position);
         Lift(4.5f); Walk(Vector3.Right, 60);
         if (body.Position.X < 42 || body.Position.Y != 0 || field.PlayerSupport != "") throw new Exception("The body did not pass under a surface above its head: " + body.Position);
 
