@@ -1298,8 +1298,11 @@ class FieldEventsTests(unittest.TestCase):
             self.assertEqual(len(edges),1)
             self.assertEqual(edges[0]['end'],'absent_party')
             self.assertNotIn('when',edges[0])
-        with self.assertRaisesRegex(ValueError,'Unresolved party character selector'):
+        # Identity 11 can be placed (FE18 0B) but has no roster record yet.
+        with self.assertRaisesRegex(ValueError,'Unresolved party character selector at 0x0: identity 11 is the field guest Margie'):
             FieldEventCompiler(bundle(bytes.fromhex('16 0b 80 00')),field=69).compile()
+        with self.assertRaisesRegex(ValueError,'Invalid staged party character: identity 11 is the field guest Margie'):
+            FieldEventCompiler(bundle(bytes.fromhex('fe 18 0b fe 1a 00')),field=69).compile()
 
     def test_actor_state_and_position_queries_resolve_follower_party_slots(self):
         for opcode,enabled in ((0x27,False),(0x28,True),(0x29,False)):
@@ -1673,3 +1676,158 @@ class FieldEventsTests(unittest.TestCase):
             self.assertEqual(edge['effects'],[step for variable,channel in (('1024','r'),('1026','b')) for step in (
                 dict(op='copy',path=scratch,value_path=['vars',variable]),dict(op='math',path=scratch,operator='bit_and',value=255,bits=32,signed=False),
                 dict(op='copy',path=['entities','0','query_color',channel],value_path=scratch,scale=1/255))])
+
+
+def field_bundle(scripts):
+    """A field script whose actors each list their (slot, code) scripts."""
+    result = bytearray(0x84 + len(scripts) * 0x40)
+    struct.pack_into('<I', result, 0x80, len(scripts))
+    code = bytearray(b'\x00')
+    for actor, slots in enumerate(scripts):
+        for slot, source in slots.items():
+            struct.pack_into('<H', result, 0x84 + actor * 64 + slot * 2, len(code))
+            code += bytes.fromhex(source)
+    return bytes(result) + bytes(code)
+
+
+class PartyReinitializationTests(unittest.TestCase):
+    # Actor 0 controls the event; actors 1..3 start `16 <character>` for Fei, Citan and Bart.
+    SCRIPTS = [{0: '00', 1: '00'}, {0: '16 00 80 00', 1: '00'}, {0: '16 02 80 00', 1: '00', 2: '00'}, {0: '16 03 80 00', 1: '00'}]
+
+    def compile(self, code, slot=2, scripts=None):
+        scripts = [dict(actor) for actor in (scripts or self.SCRIPTS)]
+        scripts[0][slot] = code
+        return FieldEventCompiler(field_bundle(scripts), field=15, actor=0, slot=slot).compile()['flow']
+
+    def test_literal_party_join_reinitializes_the_characters_actor_after_initialization(self):
+        flow = self.compile('fe 18 02 fe 1a 00')
+        entry = flow['entry']
+        present, placed = flow['nodes'][entry]['transitions']
+        following = FieldEventCompiler.node_name(int(entry[3:], 16) + 5)
+        self.assertEqual(present['to'], following)
+        self.assertEqual(placed['to'], entry + '.load')
+        # The staged character is known on this edge: no dynamic selection and nothing left staged.
+        self.assertNotIn(dict(op='set', path=['party_load', 'character'], value=2), placed['effects'])
+        self.assertNotIn(FieldEventCompiler.node_name(int(entry[3:], 16) + 3), flow['nodes'])
+        reset, = flow['nodes'][entry + '.load']['transitions']
+        self.assertNotIn('when', reset)
+        self.assertEqual(reset['effects'], [
+            dict(op='add', path=['entities', '2', 'script_generation'], value=1),
+            dict(op='set', path=['entities', '2', 'flags0'], value=0xb0),
+            dict(op='set', path=['entities', '2', 'flags4'], value=0x800)])
+        self.assertEqual(reset['commands'], [dict(type='actor.reinitialize', args=dict(actor='2', leader=True), **{'await': False})])
+        restart, = flow['nodes'][reset['to']]['transitions']
+        self.assertEqual(restart['effects'], [dict(op='set', path=['entities', '2', 'initialized'], value=False), dict(op='add', path=['initialized_count'], value=-1)])
+        joined, = flow['nodes'][restart['to']]['transitions']
+        self.assertEqual(joined['when'], dict(path=['entities', '2', 'initialized'], value=True))
+        self.assertEqual(joined['commands'], [dict(type='party.regroup', args={}, **{'await': False})])
+        self.assertEqual(joined['to'], following)
+
+    def test_party_join_without_a_character_actor_only_keeps_the_roster_change(self):
+        flow = self.compile('fe 18 05 fe 1a 00')
+        entry = flow['entry']
+        load, = flow['nodes'][entry + '.load']['transitions']
+        self.assertEqual(load.get('effects'), [])
+        self.assertNotIn('commands', load)
+        self.assertEqual(load['to'], FieldEventCompiler.node_name(int(entry[3:], 16) + 5))
+
+    def test_variable_party_join_reinitializes_the_selected_characters_actor(self):
+        flow = self.compile('fe c6 42 04 fe 1a 00')
+        entry = flow['entry']
+        following = FieldEventCompiler.node_name(int(entry[3:], 16) + 6)
+        edges = flow['nodes'][entry]['transitions']
+        placed = {edge['when']['value']: edge for edge in edges if edge.get('when', {}).get('path') == ['vars', '1090'] and edge['when'].get('value') != 255}
+        self.assertEqual(sorted(placed), list(range(11)))
+        self.assertEqual(placed[3]['to'], entry + '.load.3')
+        reset, = flow['nodes'][entry + '.load.3']['transitions']
+        self.assertEqual(reset['commands'][0]['args'], dict(actor='3', leader=True))
+        self.assertEqual(flow['nodes'][entry + '.load.4']['transitions'], [dict(automatic=True, effects=[], to=following, source=reset['source'])])
+        self.assertTrue(all(edge['to'] == following for edge in edges if edge['to'] not in {f'{entry}.load.{character}' for character in range(11)}))
+
+    def test_detached_party_load_selects_the_staged_character_or_parks(self):
+        # Reached by a jump, not from the instruction that staged the load.
+        flow = self.compile('fe 1a 00')
+        entry = flow['entry']
+        edges = flow['nodes'][entry]['transitions']
+        self.assertEqual([edge['when'] for edge in edges], [dict(path=['party_load', 'character'], value=character) for character in range(11)])
+        self.assertEqual(edges[2]['effects'][0], dict(op='set', path=['party_load', 'character'], value=0xff))
+        self.assertEqual(edges[2]['commands'][0]['args'], dict(actor='2', leader=True))
+        self.assertEqual((edges[5]['effects'], 'commands' in edges[5]), ([dict(op='set', path=['party_load', 'character'], value=0xff)], False))
+        # A join that is not followed by its load stages the character for it.
+        staged = self.compile('fe 18 02 00')
+        self.assertIn(dict(op='set', path=['party_load', 'character'], value=2), staged['nodes'][staged['entry']]['transitions'][1]['effects'])
+
+    def test_party_load_during_initialization_only_clears_the_staged_character(self):
+        flow = self.compile('fe 18 02 fe 1a 00', slot=0)
+        entry = flow['entry']
+        placed = flow['nodes'][entry]['transitions'][1]
+        self.assertEqual(placed['to'], FieldEventCompiler.node_name(int(entry[3:], 16) + 3))
+        self.assertIn(dict(op='set', path=['party_load', 'character'], value=2), placed['effects'])
+        load, = flow['nodes'][placed['to']]['transitions']
+        self.assertEqual(load['effects'], [dict(op='set', path=['party_load', 'character'], value=0xff)])
+        self.assertEqual(load['commands'], [])
+
+    def test_a_party_actor_cannot_reinitialize_its_own_running_script(self):
+        scripts = [{0: '16 02 80 00', 1: '00'}, {0: '16 00 80 00', 1: '00'}]
+        with self.assertRaisesRegex(ValueError, 'cannot reinitialize its own running script'):
+            self.compile('fe 18 02 fe 1a 00', scripts=scripts)
+        # A dynamically staged character faults at run time instead of being guessed.
+        guarded = self.compile('fe 1a 00', scripts=scripts)
+        own = guarded['nodes'][guarded['entry']]['transitions'][2]
+        self.assertEqual(own['effects'][0]['op'], 'require')
+        self.assertNotIn('commands', own)
+
+    def catalog(self, extra=None, gears=False):
+        scripts = [dict(actor) for actor in self.SCRIPTS] + [dict(actor) for actor in (extra or [])]
+        scripts[0][2] = 'fe 18 02 fe 1a 00'
+        source = field_bundle(scripts)
+        flows = [FieldEventCompiler(source, field=15, actor=actor, slot=slot).compile()['flow'] for actor, slots in enumerate(scripts) for slot in slots]
+        if gears:
+            flows[0]['nodes'][flows[0]['entry']]['transitions'][0].setdefault('commands', []).append(dict(type='party.graphics', args=dict(gears=True, shadow_scale=1), **{'await': False}))
+        requests = {f'{actor}.{slot}': dict(requested=0, running=0, completed=0, priority=7, order=0) for actor, slots in enumerate(scripts) for slot in slots}
+        return flows, requests
+
+    def test_reinitialized_actor_restarts_its_initializer_and_drops_its_script_slots(self):
+        from asset_pipeline.field_events import link_party_reinitialization
+        flows, requests = self.catalog()
+        link_party_reinitialization(flows, requests)
+        by_id = {flow['id']: flow for flow in flows}
+        initializer = by_id['field.15.actor.2.script.0']
+        self.assertTrue(initializer['repeatable'])
+        self.assertEqual(initializer['enter'], [dict(op='copy', path=['requests', '2.0', 'generation'], value_path=['entities', '2', 'script_generation'])])
+        self.assertEqual(initializer['end_when'], [dict(when=dict(path=['requests', '2.0', 'generation'], op='ne', value_path=['entities', '2', 'script_generation']), reason='slots_cleared')])
+        for other in ('field.15.actor.1.script.0', 'field.15.actor.3.script.0'):
+            self.assertNotIn('repeatable', by_id[other])
+        caller = by_id['field.15.actor.0.script.2']
+        reset, = caller['nodes'][caller['entry'] + '.load']['transitions']
+        for name in ('2.0', '2.1', '2.2'):
+            for phase in ('running', 'completed'):
+                self.assertIn(dict(op='copy', path=['requests', name, phase], value_path=['requests', name, 'requested']), reset['effects'])
+        self.assertFalse(any(effect.get('path', [])[:2] == ['requests', '3.1'] for effect in reset['effects']))
+        # On foot nothing follows the pilot, and the conversion marker is not installed.
+        joined, = caller['nodes'][caller['entry'] + '.load.reinitialize.2.joining']['transitions']
+        self.assertEqual(joined['to'], FieldEventCompiler.node_name(int(caller['entry'][3:], 16) + 5))
+        self.assertNotIn('party_reinitialized', joined['source'])
+
+    def test_gear_graphics_also_reinitialize_the_gear_registered_for_the_joined_slot(self):
+        from asset_pipeline.field_events import link_party_reinitialization
+        flows, requests = self.catalog(extra=[{0: '5c 01 80 00'}], gears=True)
+        link_party_reinitialization(flows, requests)
+        by_id = {flow['id']: flow for flow in flows}
+        caller = by_id['field.15.actor.0.script.2']
+        following = FieldEventCompiler.node_name(int(caller['entry'][3:], 16) + 5)
+        joining = caller['entry'] + '.load.reinitialize.2.joining'
+        joined, = caller['nodes'][joining]['transitions']
+        self.assertEqual(joined['to'], joining + '.gear')
+        selection = caller['nodes'][joining + '.gear']['transitions']
+        self.assertEqual(len(selection), 4)
+        for slot, edge in enumerate(selection[:3]):
+            self.assertEqual(edge['when'], {'all': [dict(path=['gear_graphics'], value=True), dict(path=['party', str(slot)], value=2), dict(path=['gear_actors', str(slot)], value=4)]})
+            # The Gear is reset and initialized without the leader's placement or a second gather.
+            self.assertEqual(edge['commands'], [dict(type='actor.reinitialize', args=dict(actor='4', leader=False), **{'await': False})])
+            restart, = caller['nodes'][edge['to']]['transitions']
+            self.assertEqual(restart['effects'], FieldEventCompiler.restart_effects(4))
+            done, = caller['nodes'][restart['to']]['transitions']
+            self.assertEqual((done['when'], done['to'], 'commands' in done), (dict(path=['entities', '4', 'initialized'], value=True), following, False))
+        self.assertEqual((selection[3].get('when'), selection[3]['to']), (None, following))
+        self.assertTrue(by_id['field.15.actor.4.script.0']['repeatable'])
