@@ -47,6 +47,10 @@ class BattleEnemyCompiler:
         compiler=cls(source,table+relative,limit,slot);compiler.program=program
         return compiler
 
+    # Entity-record fields reached through 80079ed8 (bytes) and 8007a280 (words).
+    BYTE_PROPERTIES={6:'agility',9:'ether'}
+    WORD_PROPERTIES={0:'max_hp',1:'hp',3:'status7e'}
+
     def instruction(self, pc):
         if pc < self.entry or pc + 4 > self.limit or (pc-self.entry) % 4:
             raise ValueError(f'Enemy decision leaves its routine at {pc:#x}.')
@@ -56,6 +60,36 @@ class BattleEnemyCompiler:
         if bank not in ('bytes', 'words') or not 0 <= index < (16 if bank == 'bytes' else 8):
             raise ValueError('Invalid enemy variable index.')
         return self.base + [bank, str(index)]
+
+    # Destination word of every converted command that stores a word variable.
+    WORD_WRITERS={0x05:0,0x26:2,0x2c:0,0x40:0,0x41:0,0x43:0,0x47:0,0x4a:0,0x54:0,0x56:0,0x64:0,0x65:0,0x66:0,0x67:0}
+    WORD_PRESERVING=frozenset((0x01,0x04,0x06,0x08,0x0c,0x28,0x29,0x2b,0x2f,0x39,0x3a,0x3b,0x3c,0x3d,0x3e,0x4f,0x50,0x52,0x58,0x59,0x62,0x63,0x69,0x70,0x72,0x74))
+
+    def holds_self_mask(self, pc, word):
+        """Prove that word[word] is this enemy's own mask whenever pc executes.
+
+        A program is a list of groups: condition instructions (80..ef) and
+        then commands. A failed condition skips to the next condition after
+        the group's commands; FD/FF end the run. Every run that reaches pc
+        therefore passed each earlier always-true (80) group, so a `64 word`
+        there (retail 8007e1d0, 80089c08(slot)) reaches pc unless a later
+        instruction in program order can store that word again.
+        """
+        known=False;always=False;commands=True;at=self.entry
+        while at<pc:
+            op,a,b,c=self.instruction(at)
+            if 0x80<=op<0xf0:
+                if commands:always=True;commands=False
+                if op!=0x80:always=False
+            else:
+                commands=True
+                if op in (0xfd,0xff):always=False
+                elif op==0x64 and a==word:known=known or always
+                elif op in self.WORD_WRITERS:
+                    if (a,b,c)[self.WORD_WRITERS[op]]==word:known=False
+                elif op not in self.WORD_PRESERVING:known=False
+            at+=4
+        return known
 
     def compile(self):
         pending = [(self.entry, 0)]
@@ -126,6 +160,51 @@ class BattleEnemyCompiler:
                 while previous>=self.entry and self.source[previous] in (6,0x2f):previous-=4
                 if previous<self.entry or tuple(self.source[previous:previous+4])!=(0x64,c,0,0):raise ValueError('Gear resource assignment requires its verified enemy self mask.')
                 effects.append(copy(['battle_slots',str(self.slot),'gear_hp' if b else 'gear_max_hp'],self.base+['fixed',str(a)]))
+            elif op==0x28:
+                # Retail 8007b3b0 -> 80079ed8(enemy+3,a,b,write): the byte-property
+                # table 8006fb7c selects a field of the acting enemy's own entity
+                # record (800ccce8 + slot*0x170) and stores b. Selector 6 is
+                # agility +5a, which the readiness reload 80098af8 reads at its
+                # next draw; selector 9 is ether +5b. c is not read.
+                if a not in self.BYTE_PROPERTIES:raise ValueError(f'Unverified enemy byte-property selector {a} at {pc:#x}.')
+                effects.append(set_(['battle_slots',str(self.slot),self.BYTE_PROPERTIES[a]],b))
+            elif op==0x29:
+                # Retail 8007b3e4 -> 8007a280(enemy+3,a,b|c<<8,write): the
+                # word-property table 8006fbdc. Selector 0 is maximum HP +4e,
+                # 1 is current HP +4c and 3 is the status-immunity word +7e.
+                # The store is a raw halfword: no status bit changes with it.
+                if a not in self.WORD_PROPERTIES:raise ValueError(f'Unverified enemy word-property selector {a} at {pc:#x}.')
+                effects.append(set_(['battle_slots',str(self.slot),self.WORD_PROPERTIES[a]],b|(c<<8)))
+            elif op==0x2b:
+                # Retail 8007b4b8: the target is the first masked entity of
+                # word[c] (80079e7c). A party target instead stores context
+                # type 0x20 at 800d2e5c and advances the context cursor; any
+                # other target, including the sentinel of an empty mask, has
+                # byte property b (table 8006fb7c) set to byte[a]. Only the
+                # acting enemy itself is a proven target here.
+                self.variable('bytes',a);self.variable('words',c)
+                if b not in self.BYTE_PROPERTIES:raise ValueError(f'Unverified enemy byte-property selector {b} at {pc:#x}.')
+                if not self.holds_self_mask(pc,c):raise ValueError(f'Enemy byte-property assignment requires its verified enemy self mask at {pc:#x}.')
+                effects.append(copy(['battle_slots',str(self.slot),self.BYTE_PROPERTIES[b]],self.variable('bytes',a)))
+            elif op==0x63:
+                # Retail 8007e154 stores a in the acting enemy's placement byte
+                # 800c3eb7. Bit 0x80 then calls 80087edc(slot,slot), which
+                # returns because both rows are equal; any other value calls
+                # 800883ac, which removes the enemy from its formation row
+                # (count 800d301c decremented, member bit 800d301d cleared).
+                effects.append(dict(op='combat',path=self.base,command='xenogears.ai.set_hidden',arguments=dict(slot=self.slot,value=a)))
+            elif op==0x69:
+                # Retail 8007e674: the acting enemy's pending damage packet
+                # becomes amount zero (800d2c54 + slot*4) of type 4, the miss
+                # result (800d2c88 + slot). No operand is read.
+                effects += [set_(['battle_slots',str(self.slot),'damage_amount'],0),set_(['battle_slots',str(self.slot),'damage_type'],4)]
+            elif op==0x74:
+                # Retail 8007e934 -> 80078508: every filled slot 0..10 reloads
+                # its readiness and saved readiness through 80098af8 (one RNG
+                # draw each, in slot order), an empty slot stores 0xff, and all
+                # ready and half-step cells clear. The turn order and cursor
+                # stay. No operand is read.
+                effects.append(dict(op='combat',path=['battle_ai'],command='xenogears.ai.reload_readiness',arguments={}))
             elif op==0x70:
                 # Retail 8007e7c0 writes the live event's halfword bank.
                 effects += [set_(['battle_event_variables',str(a)],b),set_(['battle_script','combat_active'],False)]
@@ -215,15 +294,16 @@ class BattleEnemyCompiler:
                 # party slot 0..2 with the lowest current HP (+4c, unsigned
                 # halfword; a later slot wins ties) among those passing
                 # 8007a628: filled, not hidden, status +7c without c002.
-                # b==0 additionally rejects protected slots (+84 bit 20),
-                # which enemy decisions cannot read. With no candidate the
-                # initial index zero still publishes slot 0's mask.
-                if b==0:raise ValueError('Unconverted protected-target filter for the weakest party member.')
+                # b==0 additionally rejects protected slots (+84 bit 20).
+                # With no candidate the initial index zero still publishes
+                # slot 0's mask.
                 output=self.variable('words',a);lowest=self.scratch+['quotient']
                 self.nodes[name]=dict(transitions=[dict(automatic=True,effects=[set_(lowest,65535),set_(output,1)],to=name+'.lowest.0')])
                 for candidate in range(3):
                     actor=['battle_slots',str(candidate)];following=name+f'.lowest.{candidate+1}' if candidate<2 else key(target,cursor)
-                    conditions=[dict(path=actor+['filled'],value=True),dict(path=actor+['hidden'],value=False),{'not':dict(path=actor+['status7c'],op='mask',value=0xc002)},dict(path=actor+['hp'],op='lte',value_path=lowest)]
+                    conditions=[dict(path=actor+['filled'],value=True),dict(path=actor+['hidden'],value=False),{'not':dict(path=actor+['status7c'],op='mask',value=0xc002)}]
+                    if b==0:conditions.append({'not':dict(path=actor+['status84'],op='mask',value=0x20)})
+                    conditions.append(dict(path=actor+['hp'],op='lte',value_path=lowest))
                     self.nodes[name+f'.lowest.{candidate}']=dict(transitions=[dict(automatic=True,when={'all':conditions},effects=[copy(lowest,actor+['hp']),set_(output,1<<candidate)],to=following),dict(automatic=True,to=following)])
                 pending.append((target,cursor));continue
             elif op == 0x54:
@@ -232,11 +312,17 @@ class BattleEnemyCompiler:
             elif op == 0x56:
                 self.variable('words',a)
                 effects.append(dict(op='combat',path=self.base,command='xenogears.ai.choose_hidden_enemy',arguments=dict(slot=self.slot,word=a,allow_protected=b!=0)))
-            elif op == 0x50:
+            elif op in (0x4f,0x50):
+                # Retail 8007cfb8 (50) counts into byte[a] the enemy slots 3..10
+                # that pass 8007a628(slot,0) and stand in the row (800c3eb4) of
+                # the first masked entity of word[b]; 8007cea4 (4f) is the same
+                # loop over party slots 0..2. c is not read.
                 self.variable('bytes',a);self.variable('words',b)
-                effects.append(dict(op='combat',path=self.base,command='xenogears.ai.count_row',arguments=dict(slot=self.slot,byte=a,word=b)))
+                effects.append(dict(op='combat',path=self.base,command='xenogears.ai.count_party_row' if op==0x4f else 'xenogears.ai.count_row',arguments=dict(slot=self.slot,byte=a,word=b)))
             elif op==0x9b:
-                conditions=dict(path=['battle_slots',str(self.slot),'hidden'],value=True)
+                # Retail 8007ef44 returns placement byte 800c3eb7 >> 7: only
+                # the reserve bit, not the other values command 63 stores.
+                conditions=dict(path=['battle_slots',str(self.slot),'reserve'],value=True)
             elif op in (0x80,0x9a):
                 pass
             elif op==0x62:

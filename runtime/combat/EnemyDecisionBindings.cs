@@ -38,11 +38,16 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
         for (int slot=0;slot<BattleState.SlotCount;slot++)
         {
             int selected=slot;
-            ReadOnlyInteger("battle_slots/"+selected+"/hp",world=>world.Battle![selected].Filled?world.Battle[selected].Character.Hp:0);
+            // Entity +4c. Enemy command 29 (8007b3e4) stores a raw halfword in the acting enemy's own record.
+            if (slot<3) ReadOnlyInteger("battle_slots/"+selected+"/hp",world=>world.Battle![selected].Filled?world.Battle[selected].Character.Hp:0);
+            else Integer("battle_slots/"+selected+"/hp",world=>world.Battle![selected].Filled?world.Battle[selected].Character.Hp:0,(world,value)=>world.Battle![selected].Character.Hp=unchecked((ushort)value));
             ReadOnlyBoolean("battle_slots/"+selected+"/filled",world=>world.Battle![selected].Filled);
             ReadOnlyBoolean("battle_slots/"+selected+"/hidden",world=>world.Battle![selected].Hidden);
             ReadOnlyBoolean("battle_slots/"+selected+"/mounted",world=>world.Battle![selected].Filled && world.Battle[selected].Mounted);
             ReadOnlyInteger("battle_slots/"+selected+"/status7c",world=>world.Battle![selected].Filled?world.Battle[selected].Status7c:0);
+            // Bit 0x80 of the placement byte (condition 9B, 8007ef60) and entity +84 (8007a628's protected bit 0x20).
+            ReadOnlyBoolean("battle_slots/"+selected+"/reserve",world=>world.Battle![selected].Reserve);
+            ReadOnlyInteger("battle_slots/"+selected+"/status84",world=>world.Battle![selected].Filled?world.Battle[selected].Character.Status84:0);
             if (slot<3) continue;
             int index=slot-3;string prefix="battle_ai/enemies/"+slot+"/";
             for (int variable=0;variable<16;variable++)
@@ -58,6 +63,15 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
             {
                 int cell=variable;Integer(prefix+"fixed/"+cell,world=>world.Battle!.Decisions.Enemies[index].Fixed[cell],(world,value)=>world.Battle!.Decisions.Enemies[index].Fixed[cell]=unchecked((int)value));
             }
+            // Enemy commands 28/2b (80079ed8) and 29 (8007a280) write the acting enemy's own entity record:
+            // byte +5a agility, byte +5b ether, halfword +4e maximum HP and halfword +7e status immunity.
+            Integer(actor+"agility",world=>world.Battle![selected].Character.Agility,(world,value)=>world.Battle![selected].Character.Agility=unchecked((byte)value));
+            Integer(actor+"ether",world=>world.Battle![selected].Character.Ether,(world,value)=>world.Battle![selected].Character.Ether=unchecked((byte)value));
+            Integer(actor+"max_hp",world=>world.Battle![selected].Character.MaxHp,(world,value)=>world.Battle![selected].Character.MaxHp=unchecked((ushort)value));
+            Integer(actor+"status7e",world=>world.Battle![selected].Character.Status7e,(world,value)=>world.Battle![selected].Character.Status7e=unchecked((ushort)value));
+            // Enemy command 69 (8007e674) rewrites the acting enemy's pending damage packet (800d2c54, 800d2c88).
+            Integer(actor+"damage_amount",world=>world.Battle!.Damage[selected].Amount,(world,value)=>world.Battle!.Damage[selected].Amount=value);
+            Integer(actor+"damage_type",world=>world.Battle!.Damage[selected].Type,(world,value)=>world.Battle!.Damage[selected].Type=checked((int)value));
             Integer(actor+"gear_hp",world=>world.Battle![selected].Character.Gear.Hp,(world,value)=>world.Battle![selected].Character.Gear.Hp=value);
             Integer(actor+"gear_max_hp",world=>world.Battle![selected].Character.Gear.MaxHp,(world,value)=>world.Battle![selected].Character.Gear.MaxHp=value);
             Integer(actor+"exp_reward",world=>world.Battle![selected].ExpReward,(world,value)=>world.Battle![selected].ExpReward=unchecked((uint)value));
@@ -77,7 +91,7 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
         if (effect.GetProperty("op").GetString()!="combat") return base.BindEffect(effect);
         foreach (var property in effect.EnumerateObject()) if (property.Name is not ("op" or "path" or "command" or "arguments")) throw new ArgumentException("Unbound enemy command property: "+property.Name);
         var arguments=effect.GetProperty("arguments");string name=effect.GetProperty("command").GetString()!;
-        int slot=-1,cursor=0,variable=0,word=0,loadout=0;bool mounted=false,protectedTargets=false;TargetRow row=TargetRow.Any;BattleActionKind kind=BattleActionKind.End;
+        int slot=-1,cursor=0,variable=0,word=0,loadout=0;bool mounted=false,protectedTargets=false,party=false;TargetRow row=TargetRow.Any;BattleActionKind kind=BattleActionKind.End;
         foreach (var property in arguments.EnumerateObject())
         {
             bool valid=name switch
@@ -88,7 +102,9 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
                 "xenogears.ai.choose_loadout"=>property.Name is "slot" or "word" or "loadout",
                 "xenogears.ai.choose_hidden_enemy"=>property.Name is "slot" or "word" or "allow_protected",
                 "xenogears.ai.party_row_targets"=>property.Name is "slot" or "destination" or "source",
-                "xenogears.ai.count_row"=>property.Name is "slot" or "byte" or "word",_=>false
+                "xenogears.ai.count_row" or "xenogears.ai.count_party_row"=>property.Name is "slot" or "byte" or "word",
+                "xenogears.ai.reload_readiness"=>false,
+                "xenogears.ai.set_hidden"=>property.Name is "slot" or "value",_=>false
             };
             if (!valid) throw new ArgumentException("Unbound enemy command argument: "+property.Name);
         }
@@ -118,8 +134,12 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
             case "xenogears.ai.party_row_targets":
                 operation=CombatOperation.SelectPartyRow;slot=arguments.GetProperty("slot").GetInt32();variable=arguments.GetProperty("destination").GetInt32();word=arguments.GetProperty("source").GetInt32();
                 if((uint)variable>=8 || (uint)word>=8)throw new ArgumentException("Invalid original enemy row-mask operands.");break;
+            case "xenogears.ai.reload_readiness":operation=CombatOperation.ReloadAllReadiness;break;
+            case "xenogears.ai.set_hidden":
+                operation=CombatOperation.SetHidden;slot=arguments.GetProperty("slot").GetInt32();loadout=arguments.GetProperty("value").GetByte();break;
             case "xenogears.ai.count_row":
-                operation=CombatOperation.CountRow;slot=arguments.GetProperty("slot").GetInt32();variable=arguments.GetProperty("byte").GetInt32();word=arguments.GetProperty("word").GetInt32();
+            case "xenogears.ai.count_party_row":
+                operation=CombatOperation.CountRow;party=name=="xenogears.ai.count_party_row";slot=arguments.GetProperty("slot").GetInt32();variable=arguments.GetProperty("byte").GetInt32();word=arguments.GetProperty("word").GetInt32();
                 if ((uint)variable>=16 || (uint)word>=8) throw new ArgumentException("Invalid original enemy row-count operands.");break;
             default:throw new ArgumentException("Unknown native enemy operation: "+name);
         }
@@ -129,7 +149,7 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
         var commands=_commands;
         return world=>
         {
-            var command=new CombatCommand(operation,Attacker:slot<0?null:world.Battle![slot],Mounted:mounted,AllowProtected:protectedTargets,TargetRow:row,Variable:variable,WordVariable:word,Group:loadout,Cursor:cursor,ActionKind:kind);
+            var command=new CombatCommand(operation,Attacker:slot<0?null:world.Battle![slot],Mounted:mounted,AllowProtected:protectedTargets,TargetRow:row,Variable:variable,WordVariable:word,Group:loadout,Cursor:cursor,ActionKind:kind,Party:party);
             var result=commands.ExecuteChild(world,command);if (!result.Succeeded) throw new InvalidOperationException(result.Error);
         };
     }

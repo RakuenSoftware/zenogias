@@ -468,6 +468,26 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             battle.Decisions.Plan.Add(new(arguments.ActionKind, row[cursor,1], unchecked((sbyte)row[cursor,arguments.ActionKind==BattleActionKind.Animation?4:2]), row[cursor,3], unchecked((short)(row[cursor,4] | row[cursor,5] << 8)), row[cursor,6] | row[cursor,7] << 8, row[cursor,4]));
             return CommandResult.Success;
         }
+        if (arguments.Operation == CombatOperation.SetHidden)
+        {
+            // Retail 8007e154 (enemy command 63) stores its operand in the acting enemy's placement byte
+            // 800c3eb7. With bit 0x80 it calls the row move 80087edc(slot,slot), which returns at its
+            // first test because both rows are the same. Otherwise 800883ac removes the enemy from its
+            // formation row (800d301c + (row + 8 + 16*mounted)*4): the count is decremented without a
+            // guard and the member bit (800c3eb5) is cleared.
+            var participant = arguments.Attacker;
+            if (participant == null || participant.Slot < 3 || !ReferenceEquals(battle[participant.Slot], participant) || !participant.Filled || (uint)arguments.Group > 255) return new(false, "Invalid enemy participant.");
+            participant.HiddenState = (byte)arguments.Group;
+            if ((arguments.Group & 0x80) == 0)
+            {
+                int row = participant.Row + 8 + (participant.Mounted ? 16 : 0);
+                if ((uint)row >= (uint)battle.Formations.Length || (uint)participant.Member >= 16) return new(false, "The enemy has no formation row to leave.");
+                ref var formation = ref battle.Formations[row];
+                formation.Count = (formation.Count - 1) & 0xff;
+                formation.MemberMask = formation.MemberMask & ~(1 << participant.Member) & 0xff;
+            }
+            return CommandResult.Success;
+        }
         if (arguments.Operation is CombatOperation.ChooseTarget or CombatOperation.ChooseHiddenEnemy or CombatOperation.ChooseMatchingLoadout or CombatOperation.CountRow or CombatOperation.SelectPartyRow)
         {
             var participant = arguments.Attacker;
@@ -501,7 +521,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 Span<int> candidates = stackalloc int[11]; int candidateCount = 0;
                 for (int slot = matching?0:3; slot < BattleState.SlotCount; slot++)
                 {
-                    var target = battle[slot]; if (!target.Filled || target.Hidden==matching) continue;
+                    // 8007d1dc (54) rejects any non-zero placement byte; 8007d3d0 (56) requires its bit 0x80.
+                    var target = battle[slot]; if (!target.Filled || (matching ? target.Hidden : !target.Reserve)) continue;
                     var actor = target.Character;
                     if(matching) {if((actor.Status7c&0xc000)!=0 || actor.CommandLoadout!=arguments.Group)continue;}
                     else if ((actor.Status7c & 0xc002) != 0 || !arguments.AllowProtected && (actor.Status84 & 0x20) != 0) continue;
@@ -535,7 +556,9 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             int mask = memory.Words[arguments.WordVariable], first = 11, count = 0;
             for (int slot = 0; slot < BattleState.SlotCount; slot++) if ((mask & (1 << slot)) != 0) { first = slot; break; }
             int selectedRow = first == 11 ? battle.SentinelRow : battle[first].Row;
-            for (int slot = 3; slot < BattleState.SlotCount; slot++)
+            // 8007cfb8 (50) tests enemy slots 3..10; its twin 8007cea4 (4f) tests party slots 0..2.
+            // Both use 8007a628(slot,0) and the row byte 800c3eb4.
+            for (int slot = arguments.Party ? 0 : 3; slot < (arguments.Party ? 3 : BattleState.SlotCount); slot++)
             {
                 var target = battle[slot]; if (!target.Filled) continue; var actor = target.Character;
                 if (!target.Hidden && (actor.Status7c & 0xc002) == 0 && (actor.Status84 & 0x20) == 0 && target.Row == selectedRow) count++;
@@ -639,29 +662,19 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         {
             var participant = arguments.Target;
             if (participant == null || !ReferenceEquals(battle[participant.Slot], participant) || !participant.Filled) return new(false, "Invalid battle turn participant.");
-            var actor = participant.Character; int slot = participant.Slot;
-            int score = slot < 3 && participant.Mounted ? actor.Gear.Agility : actor.Agility;
-            if (slot < 3) score = unchecked(score - participant.ActionModifier);
-            score = slot < 3 && score <= 0 ? 9 : unchecked(score * 9);
-            if (score > 165) score = 160;
-            uint seed = unchecked(world.RandomSeed * 1103515245u + 12345u); world.RandomSeed = seed;
-            battle.Timing.ReloadValue = (165 - score - ((int)((seed >> 16) & 7) - 4)) & 255;
-            battle.Timing.ReloadCompletedSlot = slot; battle.Timing.ReloadTarget = null; return CommandResult.Success;
+            battle.Timing.ReloadValue = ReloadValue(world, participant);
+            battle.Timing.ReloadCompletedSlot = participant.Slot; battle.Timing.ReloadTarget = null; return CommandResult.Success;
+        }
+        if (arguments.Operation == CombatOperation.ReloadAllReadiness)
+        {
+            // Enemy command 74 (8007e934 -> 80078508): the reload loop alone. The turn order, its
+            // cursor, the clock and the pending end-of-turn reload request are not touched.
+            ReloadAll(world, battle); return CommandResult.Success;
         }
         if (arguments.Operation == CombatOperation.InitializeReadiness)
         {
             var timing = battle.Timing; timing.Enabled = false; timing.Cursor = 0;
-            for (int slot = 0; slot < BattleState.SlotCount; slot++)
-            {
-                var participant = battle[slot]; participant.ReadinessReady = 0; participant.ReadinessHalf = 0; int delay = 255;
-                if (participant.Filled)
-                {
-                    var reload = new CombatCommand(CombatOperation.ReloadReadiness, Target: participant);
-                    var result = Execute(world, reload, executor); if (!result.Succeeded) return result;
-                    delay = timing.ReloadValue;
-                }
-                participant.Readiness = delay; participant.ReadinessSaved = delay;
-            }
+            ReloadAll(world, battle);
             uint seed = world.RandomSeed; int used = 0, draws = 0, count = 0;
             while (count < BattleState.SlotCount)
             {
@@ -1041,5 +1054,30 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         }
         battle.DamageResultMask = resultMask;
         return CommandResult.Success;
+    }
+
+    /// <summary>Retail 80098af8: one RNG draw. Enemies use agility +5a; a party member subtracts the action modifier.</summary>
+    private static int ReloadValue(XenoWorld world, BattleParticipant participant)
+    {
+        var actor = participant.Character; int slot = participant.Slot;
+        int score = slot < 3 && participant.Mounted ? actor.Gear.Agility : actor.Agility;
+        if (slot < 3) score = unchecked(score - participant.ActionModifier);
+        score = slot < 3 && score <= 0 ? 9 : unchecked(score * 9);
+        if (score > 165) score = 160;
+        uint seed = unchecked(world.RandomSeed * 1103515245u + 12345u); world.RandomSeed = seed;
+        return (165 - score - ((int)((seed >> 16) & 7) - 4)) & 255;
+    }
+
+    /// <summary>Retail 80078508: for slots 0..10 in order, a filled slot (800d2dcc) reloads its readiness
+    /// (800d2e06) and saved readiness (800d2df0) with one draw each and an empty slot stores 0xff; every
+    /// ready byte (800d2de4) and half-step word (800d2e1c) is cleared.</summary>
+    private static void ReloadAll(XenoWorld world, BattleState battle)
+    {
+        for (int slot = 0; slot < BattleState.SlotCount; slot++)
+        {
+            var participant = battle[slot];
+            int delay = participant.Filled ? ReloadValue(world, participant) : 255;
+            participant.Readiness = delay; participant.ReadinessSaved = delay; participant.ReadinessReady = 0; participant.ReadinessHalf = 0;
+        }
     }
 }

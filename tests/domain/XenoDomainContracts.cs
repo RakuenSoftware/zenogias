@@ -199,6 +199,7 @@ internal static class XenoDomainContracts
             Console.WriteLine($"XENO_TYPED_OWNED_CAMPAIGN_PASS characters={imported.Roster.Active.Count + imported.Roster.Inactive.Count} active={imported.Roster.Active.Count} inventory_categories={imported.Inventory.Categories.Length} canonical_encounter=1");
         }
         BattleContracts.Run();
+        EnemyDecisionContracts.RunState();
         var world = new XenoWorld(); var fei = new CharacterState(0) { Hp = 100, MaxHp = 100 };
         world.Roster.AddInactive(fei); world.Roster.AddInactive(new(2)); world.Roster.SetActive(new[] { 0 });
         var battle = world.BeginBattle(); battle[3].SetEnemy(new(20) { Hp = 40, MaxHp = 100 });
