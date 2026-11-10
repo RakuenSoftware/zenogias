@@ -1425,7 +1425,7 @@ public partial class TypedSceneContracts : Node, IFlowPresentation<XenoPresentat
             bindings.Seal(); _events=new(world,new[] { compiled },this,bindings.ClockObservers); var cuedState=bindings.Field; cuedState.Events=_events; var cued=cuedState.Movie;
             _events.Start(0); _events.Drain(); var receipt=cued.Receipt;
             var taken=new System.Collections.Generic.List<(int Frame,int Channel)>();
-            void Take() { while (cued.TakeCue(receipt,out var cue)) { if (cue.Sound!=tone || Math.Abs(cue.Volume-0x6000/(float)0x7f00)>1e-4f) throw new Exception("A movie cue lost its installed sound or driver volume."); taken.Add((cued.Frame,cue.Channel)); } }
+            void Take() { while (cued.TakeCue(receipt,out var cue)) { if (!ReferenceEquals(cue.Sound,tone) || Math.Abs(cue.Volume-0x6000/(float)0x7f00)>1e-4f) throw new Exception("A movie cue lost its installed sound or driver volume."); taken.Add((cued.Frame,cue.Channel)); } }
             Take(); cued.SetFrame(receipt,159); Take();
             if (taken.Count!=2 || taken[0]!=(100,7) || taken[1]!=(100,6)) throw new Exception("Movie cues at frame 0 did not play at the first frame in list order.");
             cued.SetFrame(receipt,160); Take(); cued.SetFrame(receipt,200); Take();

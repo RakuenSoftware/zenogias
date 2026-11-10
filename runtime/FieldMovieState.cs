@@ -4,8 +4,8 @@ using Wol.Engine.Flow;
 namespace Xeno;
 
 public sealed record FieldMoviePlan(string Asset, int FirstFrame, int FinalFrame, bool Skippable, int Mode, int FileNumber, int SectorOffset, MovieCue[]? Cues = null);
-/// <summary>A sound fe a0's cue list plays once the movie reaches FirstFrame + Frame (80085678).</summary>
-public readonly record struct MovieCue(int Frame, Godot.AudioStream Sound, int Channel, float Volume);
+/// <summary>A sound fe a0's cue list plays once the movie reaches FirstFrame + Frame (80085678). The sound is the engine stream the bindings installed, untyped so this state stays engine-free.</summary>
+public readonly record struct MovieCue(int Frame, object Sound, int Channel, float Volume);
 
 /// <summary>The field owns its movie and completion; decoding observes this request without copying game state.</summary>
 public sealed class FieldMovieState
