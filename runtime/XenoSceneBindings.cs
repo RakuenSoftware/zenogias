@@ -479,7 +479,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             if (_bindRig == null) throw new ArgumentException("No installed rig resource importer is bound.");
             var prepared = _bindRig(command); return _ => prepared;
         }
-        if (type is "rig.animation" or "rig.stop" or "rig.wait" or "rig.root_stop" or "rig.terrain_follow" or "rig.heading" or "rig.ribbon" or "actor.rig_visible" or "rig.part_visible" or "rig.copy_pose") return BindRigPresentation(command);
+        if (type is "rig.animation" or "rig.stop" or "rig.wait" or "rig.root_stop" or "rig.terrain_follow" or "rig.heading" or "rig.ribbon" or "actor.rig_visible" or "rig.part_visible" or "rig.copy_pose" or "rig.track") return BindRigPresentation(command);
         if (type is "actor.attach" or "actor.detach" or "actor.remove" or "actor.parent" or "actor.camera_space") return BindActorAttachment(command);
         if (type is "actor.offset" or "actor.owner" or "actor.protect" or "actor.clear_owned" or "actor.retire" or "actor.transform_track") return BindActorCue(command);
         if (type == "actor.deformation")

@@ -26,6 +26,25 @@ public sealed partial class XenoSceneBindings
             if (scene.PrepareActorPresentation(source) != Error.Ok) throw new ArgumentException("Missing installed rig pose source: " + source);
             apply = (XenoWorld _, in PresentationReceipt _) => scene.CopyRigPose(actor, source);
         }
+        else if (type == "rig.track")
+        {
+            // Source Gear OP1D: a scripted transform track on one bone, stepped on the rig's pose clock.
+            foreach (var property in args.EnumerateObject())
+                if (property.Name is not ("actor" or "node" or "channel" or "curve" or "start" or "end" or "steps" or "period" or "relative_start" or "relative_end" or "continue" or "rotation_order" or "quantum")) throw new ArgumentException("Unbound rig track argument: " + property.Name);
+            if (awaited) throw new ArgumentException("A rig node track owns no blocking receipt.");
+            static Vector3 Triple(JsonElement value) => value.GetArrayLength() == 3 ? new(value[0].GetSingle(), value[1].GetSingle(), value[2].GetSingle()) : throw new ArgumentException("A rig track value needs three components.");
+            string node = args.GetProperty("node").GetString()!;
+            if (scene.BindAttachmentAnchor(actor, node, out var anchor) != Error.Ok || anchor == null) throw new ArgumentException("No installed rig track node: " + node);
+            var request = new RigNodeTrackRequest(node,
+                args.GetProperty("channel").GetString() switch { "rotation" => RigNodeChannel.Rotation, "position" => RigNodeChannel.Position, "scale" => RigNodeChannel.Scale, _ => throw new ArgumentException("Invalid rig track channel.") },
+                args.GetProperty("curve").GetString() switch { "linear" => RigNodeCurve.Linear, "approach" => RigNodeCurve.Approach, "accelerate" => RigNodeCurve.Accelerate, _ => throw new ArgumentException("Invalid rig track curve.") },
+                Triple(args.GetProperty("start")), Triple(args.GetProperty("end")), args.GetProperty("steps").GetInt32(), args.TryGetProperty("period", out var period) ? period.GetInt32() : 1,
+                args.TryGetProperty("relative_start", out var flag) && flag.GetBoolean(), args.TryGetProperty("relative_end", out flag) && flag.GetBoolean(), args.TryGetProperty("continue", out flag) && flag.GetBoolean(),
+                !args.TryGetProperty("rotation_order", out var order) ? EulerOrder.Xyz : order.GetString() switch { "xyz" => EulerOrder.Xyz, "yxz" => EulerOrder.Yxz, _ => throw new ArgumentException("Invalid rig track Euler order.") },
+                args.TryGetProperty("quantum", out var quantum) ? quantum.GetSingle() : 0);
+            if (request.Steps < 1 || request.Period < 1 || !float.IsFinite(request.Quantum) || request.Quantum < 0) throw new ArgumentException("Invalid rig track length, clock or unit.");
+            apply = (XenoWorld _, in PresentationReceipt _) => scene.StartRigNodeTrack(actor, request);
+        }
         else if (type is "actor.rig_visible" or "rig.part_visible")
         {
             foreach (var property in args.EnumerateObject()) if (!(property.Name is "actor" or "visible" || type == "rig.part_visible" && property.Name == "part")) throw new ArgumentException("Unbound rig visibility argument: " + property.Name);

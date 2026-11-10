@@ -684,6 +684,16 @@ class BattleEffectCompiler:
                             effects.append(dict(op='copy',path=own+['display_color',str(index)],value_path=path,scale=1/(255 if mode==9 or state.get('motion_line') else 128)))
                         emit([dict(type='sprite.style',args=dict(actor=actor,opacity=state['opacity']),args_from={name:own+['display_color',str(index)] for index,name in enumerate(('red','green','blue'))})],effects)
                         continue
+                    if operation==0xa1:
+                        # Battle C8 (800c1fc8) resolves the local (8001fba4) and
+                        # passes its address to the kernel dispatcher 8001fbe4 as
+                        # the operand pointer. Kernel A1 (800219ac) reads that
+                        # byte signed (800219d8) and replaces the vertical
+                        # velocity, exactly as the literal form below does.
+                        self.world[identifier].setdefault('vertical_speed',0.0)
+                        effects += [dict(op='math',path=own+['move_operand'],operator='bit_and',value=255,bits=8,signed=True),dict(op='copy',path=own+['vertical_speed'],value_path=own+['move_operand'],scale=-8192*60/(65536*64))]
+                        emit([dict(type='actor.motion',args=dict(actor=actor,integration='explicit'),args_from=dict(velocity_y=own+['vertical_speed']))],effects)
+                        continue
                     if operation not in (0xa0,0xa5,0xae,0xc5):raise ValueError(f'Untranslated indexed battle effect operation {operation:#x} at {start:#x}: owner={identifier}.')
                 else:
                     effects=[dict(op='set',path=own+['move_operand'],value=data[pc])];pc+=1

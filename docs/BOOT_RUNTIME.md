@@ -795,6 +795,24 @@ retirement. The medium attack must visibly activate its original mode-15 model;
 unused model effects start hidden. Motion controllers retain their actual fixed
 sixteen local registers, including after an invocation is lowered to motion data.
 
+Gear camera tracks (OP65/66/67) and scripted bone tracks (OP1D) step once per 30 Hz
+bone step, like the poses: retail 800a9a50 takes one step per two vertical blanks and
+hands the same count to the Gear updates and the camera update 800b026c. `camera.bind`
+and `camera.channel` carry the length in presentation ticks, the ticks per step
+(`period`) and the wait tag (`group`); an approach closes 1/duration of the remaining
+distance per step. OP69 is `camera.wait` with `frame_group`/`period`: it returns on
+the first camera step after no track of that tag is still moving, which for an
+approach depends on live positions. OP1D lowers to `rig.track` (rotation or
+translation of one non-root bone; linear, approach or accelerate), which overrides
+the playing clip on that node until the rig's next animation or stop. Root, scale,
+persistent-group (FF) and aim tracks are rejected.
+`python tests/validate_gear_tracks.py disc1.bin` runs 716 bone-track and 28
+camera-track cases and the step clock against the retail handlers;
+`res://tests/gear_presentation_contracts.tscn` checks the engine against the same
+integer models on the 60 Hz battle clock, including Clawknight's spinning claw
+(action 39) and the wait lengths. `python tests/validate_gear_sound_banks.py disc1.bin`
+renders the sounds of attack banks 5, 173, 194 and 198 through the original driver.
+
 This focused check supplies a successful-hit presentation context and suppresses
 combat damage-display dispatch. It does not qualify player controls, fuel use,
 calculated damage, complete encounters or pixel-identical PlayStation blending.
