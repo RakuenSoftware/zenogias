@@ -36,7 +36,7 @@ public sealed class ScriptEntityState : ActorPhysicsState
     }
     public override bool FollowPlayer
     {
-        get => Character!=null && (Flags0&0x01000001)==0x01000000;
+        get => PartyIdentity!=XenoWorld.EmptyPartySlot && (Flags0&0x01000001)==0x01000000;
         set => Flags0=value?Flags0|0x01000000u:Flags0&~0x01000000u;
     }
     private float _fixedFacing;
@@ -68,6 +68,9 @@ public sealed class ScriptEntityState : ActorPhysicsState
     public uint Flags4;
     public double ForcedElevation, BaseHeight;
     public CharacterState? Character;
+    /// <summary>The party identity opcode 16 bound to this actor (entity +0xe4); 255 while it is no party actor.
+    /// The field guest (11) has an identity and no <see cref="Character"/> record.</summary>
+    public int PartyIdentity=XenoWorld.EmptyPartySlot;
     public Vector3 Destination;
     public int DestinationTicks;
     public FieldDialogueStyle Dialogue;
@@ -76,7 +79,7 @@ public sealed class ScriptEntityState : ActorPhysicsState
     /// flow effects so that their observers are notified; installed physics configuration is not script state.</summary>
     public void ResetScriptRegisters()
     {
-        Jump=default; FollowSpacing=10; _fixedFacing=0; SurfaceContact=false; QueryVisible=false; Character=null;
+        Jump=default; FollowSpacing=10; _fixedFacing=0; SurfaceContact=false; QueryVisible=false; Character=null; PartyIdentity=XenoWorld.EmptyPartySlot;
         Destination=default; DestinationTicks=0; ForcedElevation=0; BaseHeight=0;
         InventorySlot=InventoryFree=ItemQuery=ItemCount=GoldOperand=PartySlotIndex=0;
         QueryColor=default; QueryMaterial=QueryCoordinate=QueryTargetCoordinate=QueryValue=0; TurnAngle=TurnDirection=TurnClamp=0;
@@ -160,8 +163,6 @@ public sealed class FieldEncounterState
 /// <summary>One scene owns its actual script requests and flags. Campaign stats and source words stay on XenoWorld.</summary>
 public sealed class XenoFieldState
 {
-    /// <summary>The fe d4 screen sprite block, once a script of this field uses it.</summary>
-    public XenoScreenSprites? ScreenSprites;
     public bool GearGraphics;
     /// <summary>Character staged by fe 18/fe c6 for the fe 1a that binds it (800adbc8); 0xff while none is staged (800adbc4).</summary>
     public int StagedPartyCharacter = 0xff;
@@ -171,8 +172,14 @@ public sealed class XenoFieldState
     public int MenuOverride = 0xff;
     /// <summary>fe b5 request counter (800b2348): while nonzero fe 23 / fe 24 place party members instead of walking them.</summary>
     public int PartyMoveInstant;
-    /// <summary>fe 39 pad-walk speed scale (800b218c), 12-bit fixed; 0x1000 on field entry.</summary>
-    public int PlayerSpeedScale = 0x1000;
+    /// <summary>fe 39 surface-push speed scale (800b218c), signed 12-bit fixed; 0x1000 on field entry.</summary>
+    public int SurfacePushScale = 0x1000;
+    /// <summary>7f surface-push heading offset (800b2178), a 12-bit angle added to each pushing material's direction.</summary>
+    public int SurfacePushHeading;
+    /// <summary>fe d9 byte (800b2354): nonzero turns every d-pad walk heading by half a turn.</summary>
+    public int ControlsReversed;
+    /// <summary>fe 25 byte (800b21cd): zero holds the follow camera's height while its target is stopped by the camera layer.</summary>
+    public int CameraTrackHeight;
     /// <summary>fe 9e draw-environment clip rectangle in source pixels; the whole 320x224 frame on field entry.</summary>
     public int ClipX, ClipY, ClipWidth = 320, ClipHeight = 224;
     /// <summary>Positional-sound attenuation radius in source units once a script issues fe 98.
@@ -210,6 +217,12 @@ public sealed class XenoFieldState
     public readonly NameEntryState? NameEntry;
     /// <summary>800b21d0, written by fe 4f/50/53/54 and cleared on field entry: the menu button does not open the main menu while set (80078a5c, 80079a18). Scripted menus ignore it.</summary>
     public bool MenuDisabled;
+    /// <summary>800adb68: the controlled body's update (8009f5f4) owned this frame; the script runner clears it first (800a2070).</summary>
+    public bool PlayerControlTick;
+    /// <summary>The entity that update belongs to (800b226c); -1 until a controlled body has updated.</summary>
+    public int ControlledEntity = -1;
+    /// <summary>800adb64 == 0x80: the menu button asked for the main menu (80078a90); served by 800789b8.</summary>
+    public bool MainMenuRequested;
     /// <summary>800b21d1, written by fe 51/52/53/54 and cleared on field entry: the compass is not drawn while set (80074360, 80074488).</summary>
     public bool CompassHidden;
     /// <summary>fe 56's copy of the entry a later save resumes at ([8005a39c]+0x1932/+0x2320); -1 until a script writes it.</summary>
@@ -221,6 +234,7 @@ public sealed class XenoFieldState
     public readonly FieldMovieState Movie = new();
     public WorldMapArrival? WorldMapArrival { get; internal set; }
     public readonly BattleHandoffState BattleHandoff = new();
+    public readonly BattlingHandoffState Battling = new();
     public BattleEffectsState Effects { get; } = new();
     public BattleCinematicState? Cinematic { get; internal set; }
     public readonly int FieldId;

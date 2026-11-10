@@ -17,6 +17,9 @@ public partial class ValidateNativeEncounter:Node
         try
         {
             var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");
+            // --assets-root=<installation> selects the owned installation the packages below supplement.
+            foreach (string argument in OS.GetCmdlineUserArgs())
+                if(argument.StartsWith("--assets-root=")) {assets.RootPath=argument[14..].TrimEnd('/')+"/";assets.ReloadAssets();if(assets.Failure!="")throw new InvalidOperationException(assets.Failure);}
             foreach (string argument in OS.GetCmdlineUserArgs())
             {
                 if (argument.StartsWith("--assets="))

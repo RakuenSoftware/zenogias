@@ -1,0 +1,316 @@
+using System;
+using Wol.Engine.Combat;
+
+namespace Xeno.Combat;
+
+/// <summary>
+/// Retail US Gear calculation driver (8009c198). 80094230 routes every mounted
+/// attacker here; its kind table at 800c34dc is separate from the on-foot one.
+/// </summary>
+public sealed partial class XenogearsCombatRules
+{
+    // Retail 80097d5c folds a party Gear's part bonuses into its encounter record
+    // (70+=40, 72+=42, 9c+=4c, 9f+=4d, 9e+=54, 3f=74+56). Enemy records are used as stored.
+    internal static int GearArmour(BattleParticipant actor)=>actor.Slot<3?unchecked((ushort)(actor.Character.Gear.Armour+actor.Character.Gear.ArmourBonus)):actor.Character.Gear.Armour;
+    internal static int GearEtherDefence(BattleParticipant actor)=>actor.Slot<3?unchecked((ushort)(actor.Character.Gear.EtherDefence+actor.Character.Gear.EtherDefenceBonus)):actor.Character.Gear.EtherDefence;
+    internal static int GearPowerScale(BattleParticipant actor)=>actor.Slot<3?unchecked((byte)(actor.Character.Gear.PowerScale+actor.Character.Gear.Attribute56)):actor.Character.Gear.PowerScale;
+    internal static int GearAim(BattleParticipant actor)=>unchecked((sbyte)(actor.Slot<3?actor.Character.Gear.FrameAttribute9f+actor.Character.Gear.PowerBonus:actor.Character.Gear.FrameAttribute9f));
+    internal static int GearGrazeGuard(BattleParticipant actor)=>actor.Slot<3?unchecked((byte)(actor.Character.Gear.FrameAttribute9c+actor.Character.Gear.AccuracyBonus)):actor.Character.Gear.FrameAttribute9c;
+    internal static int GearEtherAmplifier(BattleParticipant actor)=>actor.Slot<3?unchecked((byte)(actor.Character.Gear.FrameAttribute9e+actor.Character.Gear.Attribute54)):actor.Character.Gear.FrameAttribute9e;
+
+    /// <summary>Retail 80096fbc: the attack term shared by the on-foot and Gear result handlers.</summary>
+    private static bool Offence(in CombatCommand arguments,BattleParticipant attacker,BattleParticipant target,out int offence,out string? error)
+    {
+        var a=attacker.Character;var t=target.Character;var gear=a.Gear;error=null;offence=0;bool ether=(arguments.AttackFlags&0x100)!=0;
+        int aAccuracy=a.Status84|a.Status86,aPower=a.Status88|a.Status8a,aElement=a.Status8c|a.Status8e;
+        int factor=4+((aAccuracy&0x2000)!=0?1:0)-((a.Status7c&0x200)!=0?1:0);
+        if(!ether && !attacker.Mounted && (aAccuracy&0x400)!=0)
+        {
+            int divisor=unchecked((int)a.MaxHp)/10;
+            if(divisor==0){error="Integer division by zero.";return false;}
+            factor+=10-unchecked((int)a.Hp)/divisor;
+        }
+        // Mounted power comes from the pilot-owned Gear, without the on-foot attack/desperation multiplier.
+        offence=attacker.Mounted
+            ?gear.EngineOutput*(GearPowerScale(attacker)+(((gear.Status80|gear.Status82)&0x1000)!=0?2:0))
+            :a.Attack*(factor&255)/4;
+        int components=arguments.PowerComponents,componentPower=0;
+        if(components!=0)
+        {
+            if((components&(attacker.Mounted?0x18:0x08))!=0){error="Unsupported physical power component selector.";return false;}
+            if((components&0x80)!=0)componentPower+=attacker.Mounted?gear.PowerTrait0:a.PowerTrait0;
+            if((components&0x40)!=0)componentPower+=attacker.Mounted?gear.PowerTrait1:a.PowerTrait1;
+            if((components&0x20)!=0)componentPower+=attacker.Mounted?gear.PowerTrait2:a.PowerTrait2;
+            if((components&0x10)!=0)componentPower+=a.PowerTrait3;
+            if((aElement&1)!=0)componentPower+=componentPower/2;
+        }
+        if(arguments.PowerMode==1)
+        {
+            int etherFactor=4+((aPower&0x8000)!=0?1:0)-((a.Status80&0x400)!=0?1:0);
+            offence=a.Ether;
+            if(ether)offence=offence*(etherFactor&255)/4*((aPower&0x2000)!=0?2:1);
+            componentPower=0;
+        }
+        offence=unchecked((ushort)(arguments.PowerMode==2?(offence+componentPower)*arguments.Power/20:offence+componentPower));
+        if(!arguments.Party)return true;
+        // Party-only tail (800973d0..800975fc): record element bits 20h/10h against the target's weakness word.
+        if((arguments.Element&0x20)!=0)
+        {
+            if((t.Status38&0x20)!=0)offence=unchecked((ushort)(offence+(offence>>2)));
+            if((t.Status38&0x60)==0x60)offence=unchecked((ushort)(offence+(offence>>2)));
+        }
+        if(a.CommandLoadout==10)offence=unchecked((ushort)(offence+offence/5));
+        if((arguments.Element&0x10)!=0 && (t.Status38&0x10)!=0)
+        {
+            offence=unchecked((ushort)(offence+(offence>>2)));offence=unchecked((ushort)(offence+(offence>>2)));
+        }
+        return true;
+    }
+
+    /// <summary>Retail 80097610: the defence term shared by both result handlers.</summary>
+    private static int Defence(BattleState battle,in CombatCommand arguments,BattleParticipant target)
+    {
+        var t=target.Character;bool ether=(arguments.AttackFlags&0x100)!=0;
+        int defence=target.Mounted?GearArmour(target):t.Defence+t.Armour;
+        if(!target.Mounted && ((t.Status84|t.Status86)&0x100)!=0)defence=t.Defence*3/2+t.Armour;
+        if(arguments.DefenceMode==1)defence=t.EtherDefence*(ether && ((t.Status88|t.Status8a)&0x4000)!=0?3:2)/2;
+        defence=unchecked((ushort)defence);
+        int dead=0;
+        for(int slot=0;slot<3;slot++)if(battle[slot].Filled && (battle[slot].Character.Status7c&0x8000)!=0)dead++;
+        int traits=t.Status32;
+        if(!target.Mounted && dead>0)
+        {
+            if(!ether && (traits&4)!=0)defence=unchecked((ushort)(defence*(4-dead)/4));
+            if(!ether && (traits&2)!=0)defence=unchecked((ushort)(defence*(dead+2)/2));
+            if((traits&1)!=0)defence=unchecked((ushort)(defence*(dead+2)/2));
+        }
+        return defence;
+    }
+
+    /// <summary>Retail 80096494: weapon/record element against weakness and resistance, then the trait-10h scalings.</summary>
+    private static void ElementModifier(in CombatCommand arguments,BattleParticipant attacker,BattleParticipant target,ref int offence,ref int defence,ref int hit)
+    {
+        var a=attacker.Character;var t=target.Character;bool ether=(arguments.AttackFlags&0x100)!=0;
+        int attackElements=attacker.Mounted?a.Gear.Status84|a.Gear.Status86:a.Status8c|a.Status8e;
+        int targetElements=target.Mounted?t.Gear.Status84|t.Gear.Status86:t.Status8c|t.Status8e;
+        int weaponElement=attackElements>>12;
+        int element=(arguments.Element&0x3f)!=0?arguments.Element&0x3f:weaponElement,resistance=(targetElements>>8)&15;
+        int weak=t.Status38&element&63;int elementFactor=weak!=0?((t.Status38&0x40)!=0?18:15)+((element&weaponElement)!=0?2:0):10;
+        if((resistance&element)!=0)
+        {
+            int reduction=(targetElements&4)!=0?6:3;
+            if(ether){elementFactor-=reduction;if((targetElements&8)!=0)hit=4;}
+            if((targetElements&2)!=0){elementFactor-=reduction;if((targetElements&8)!=0)hit=4;}
+        }
+        if(element==2 && (resistance&1)!=0 || element==1 && (resistance&2)!=0 || element==4 && (resistance&8)!=0 || element==8 && (resistance&4)!=0)elementFactor+=3;
+        offence=unchecked((ushort)(offence*Math.Max(1,elementFactor)/10));
+        if((a.Status32&16)!=0)offence=unchecked((ushort)(offence+offence/5));
+        if((t.Status32&16)!=0)defence=unchecked((ushort)(defence+defence/5));
+    }
+
+    private static int Roll(XenoWorld world)
+    {
+        uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;return (int)((seed>>16)&32767);
+    }
+
+    /// <summary>Retail 8009d3a0: 1 hit, 2 graze, 3 miss.</summary>
+    private static int GearHit(XenoWorld world,in CombatCommand arguments,BattleParticipant attacker,BattleParticipant target,out string? error)
+    {
+        error=null;var a=attacker.Character;var t=target.Character;var aGear=a.Gear;var tGear=t.Gear;int flags=arguments.AttackFlags;
+        if((flags&0x200)!=0 && (t.Status34&8)!=0)return 3;
+        if((flags&0x1000)!=0 || ((t.Status84|t.Status86)&0x100)!=0)return 3;
+        if((t.Status7c&0x2000)!=0 || (t.Status80&0x1000)!=0 || (flags&0x8000)!=0)return 1;
+        // 8006f8ea+id is the save's ammunition table; id0 reads the progression flag low byte, always zero.
+        if(aGear.PrimaryWeaponId!=0 || a.CommandLoadout==4){error="Unconverted Gear ammunition weapon.";return 0;}
+        int hit=a.Hit+GearAim(attacker),evade=t.Evade,targetAim=GearAim(target);
+        if(targetAim!=0)evade+=unchecked((int)((uint)(targetAim+(targetAim<0?1:0))>>1));
+        if(((aGear.Status80|aGear.Status82)&0x800)!=0){int half=unchecked((short)hit);hit+=(half+(half<0?1:0))>>1;}
+        int blind=(aGear.Status7c&0x10)!=0?0x3c:0,exposed=0;
+        if(target.Mounted)
+        {
+            if(((tGear.Status80|tGear.Status82)&0x400)!=0){int half=unchecked((short)evade);evade+=(half+(half<0?1:0))>>1;}
+            if((tGear.Status7c&0x10)!=0)exposed=0x1e;
+            if((tGear.Status7c&0xc00)!=0)return 1;
+        }
+        else
+        {
+            int half=unchecked((short)hit);hit=unchecked((int)((uint)(half+(half<0?1:0))>>1));
+            if(((t.Status84|t.Status86)&0x800)!=0){int quick=unchecked((short)evade);evade+=(quick+(quick<0?1:0))>>1;}
+        }
+        if((t.EntityFlags&1)!=0)return Roll(world)%100<95?2:1;
+        int difference=unchecked(hit+arguments.HitModifier-evade),guard=t.Status84|t.Status86;
+        if((guard&0x20)!=0)return unchecked((short)(Roll(world)%100-difference))<50?1:3;
+        if((guard&0x40)!=0)return unchecked((short)(Roll(world)%100-difference))<50?1:2;
+        int threshold=unchecked((short)(exposed+0x55-blind));
+        if(unchecked((short)(Roll(world)%100-difference))>=threshold)return 3;
+        return unchecked((short)(Roll(world)%100-difference))<threshold?1:2;
+    }
+
+    /// <summary>Retail 8009dbfc for a mounted target: the record selector or the attacker's weapon rider.</summary>
+    private static bool GearStatus(XenoWorld world,BattleParticipant target,int accuracy,int group,int mask,int duration,out string? error)
+    {
+        error=null;if(!target.Mounted)return false;
+        if(accuracy<Roll(world)%100)return false;
+        var gear=target.Character.Gear;
+        if(group==0x0b)
+        {
+            // 8009e074..8009e0cc: an unprotected Gear loses that percentage of armour, capped at 99; the result is "applied" either way.
+            if((gear.Status7e&0x40)==0)target.GearDefenceLoss=Math.Min(99,(target.GearDefenceLoss+mask)&255);
+            return true;
+        }
+        if(group!=0 || mask is not (0 or 0x10)){error="Unconverted Gear status selector.";return false;}
+        if((gear.Status7e&mask)!=0)return false;
+        if(mask==0x10)target.Character.StatusTimers[4]=duration&255;
+        gear.Status7c=(gear.Status7c|mask)&0xffff;return true;
+    }
+
+    private CommandResult ExecuteGearStatus(XenoWorld world,BattleState battle,in CombatCommand arguments)
+    {
+        var attacker=arguments.Attacker;var target=arguments.Target;
+        if(attacker==null || target==null || !ReferenceEquals(battle[attacker.Slot],attacker) || !ReferenceEquals(battle[target.Slot],target) || !attacker.Filled || !target.Filled)return new(false,"Invalid combat participant.");
+        foreach(ref var damage in battle.Damage.AsSpan()){damage.Type=-1;damage.Amount=0;}
+        // Retail 8009d354: an unapplied status publishes result 6.
+        bool applied=GearStatus(world,target,arguments.Accuracy,arguments.Group,arguments.Mask,arguments.Power,out var error);
+        if(error!=null)return new(false,error);
+        if(!applied)battle.Damage[target.Slot].Type=6;
+        return CommandResult.Success;
+    }
+
+    /// <summary>Retail 8009e410 (result 0ah) and 8009e48c (result 0bh): power/20 of the recipient Gear's fuel capacity.</summary>
+    private CommandResult ExecuteGearFuel(BattleState battle,in CombatCommand arguments)
+    {
+        var attacker=arguments.Attacker;var target=arguments.Target;
+        if(attacker==null || target==null || !ReferenceEquals(battle[attacker.Slot],attacker) || !ReferenceEquals(battle[target.Slot],target) || !attacker.Filled || !target.Filled || arguments.StatSelector is not (10 or 11))return new(false,"Invalid combat participant.");
+        foreach(ref var damage in battle.Damage.AsSpan()){damage.Type=-1;damage.Amount=0;}
+        ref var packet=ref battle.Damage[target.Slot];packet.Type=arguments.StatSelector;packet.Amount=unchecked((ushort)target.Character.Gear.MaxFuel)*arguments.Power/20;
+        return CommandResult.Success;
+    }
+
+    /// <summary>Retail 8009cbc4, plus the driver's weapon rider (8009c3e4..8009c414).</summary>
+    private CommandResult ExecuteGearPhysical(XenoWorld world,BattleState battle,in CombatCommand arguments,BattleParticipant attacker,BattleParticipant target)
+    {
+        var a=attacker.Character;var t=target.Character;var aGear=a.Gear;var tGear=t.Gear;int flags=arguments.AttackFlags;bool ether=(flags&0x100)!=0;
+        if((aGear.Status84&0x2000)!=0)return new(false,"Unconverted Gear accuracy boost.");
+        if(ether && a.CommandLoadout==1)return new(false,"Unconverted Gear Ether division.");
+        ref var packet=ref battle.Damage[target.Slot];
+        int power=arguments.Power,hit=GearHit(world,arguments,attacker,target,out var error);if(error!=null)return new(false,error);
+        if(!Offence(arguments,attacker,target,out int offence,out error))return new(false,error!);
+        offence=unchecked((short)offence);
+        if(ether)
+        {
+            int amplifier=GearEtherAmplifier(attacker);if((aGear.Status7c&0x100)!=0 || amplifier==0)amplifier=4;
+            offence=amplifier*unchecked((ushort)offence)/4;
+            if(((aGear.Status80|aGear.Status82)&0x40)!=0)offence+=unchecked((ushort)offence)>>1;
+        }
+        offence=unchecked((ushort)offence);
+        int defence=Defence(battle,arguments,target),loss=target.GearDefenceLoss;
+        if(ether)
+        {
+            // 8009da34..8009daf4: only the Gear's own Ether defence loses the armour-loss percentage.
+            int gearDefence=GearEtherDefence(target);if(loss!=0 && gearDefence!=0)gearDefence=gearDefence*(100-loss)/100;
+            if(target.Mounted)defence+=gearDefence;
+            if(((tGear.Status80|tGear.Status82)&0x20)!=0)defence+=unchecked((ushort)defence)>>1;
+        }
+        else if(loss!=0)defence=unchecked((ushort)defence)*(100-loss)/100;
+        defence=unchecked((ushort)defence);
+        ElementModifier(arguments,attacker,target,ref offence,ref defence,ref hit);
+        int aPower=aGear.Status80|aGear.Status82,tPower=tGear.Status80|tGear.Status82;
+        if((aPower&8)!=0)offence=unchecked((ushort)(offence+offence/5));
+        if((aPower&2)!=0)offence=unchecked((ushort)(offence+offence/10));
+        if((aPower&4)!=0)offence=unchecked((ushort)(offence-offence/5));
+        if((aPower&1)!=0)offence=unchecked((ushort)(offence-offence/10));
+        if((tPower&4)!=0)defence=unchecked((ushort)(defence+defence/5));
+        if((tPower&1)!=0)defence=unchecked((ushort)(defence+defence/10));
+        if((tPower&8)!=0)defence=unchecked((ushort)(defence-defence/5));
+        if((tPower&2)!=0)defence=unchecked((ushort)(defence-defence/10));
+        if((arguments.Element&0x10)!=0)
+        {
+            if((t.Status82&0x40)==0)t.Status80=(t.Status80|0x40)&0xffff;
+            int recovery=aGear.Status84|aGear.Status86;ref var self=ref battle.Damage[attacker.Slot];
+            if((recovery&0x4000)!=0){self.Type=3;self.Amount=unchecked((ushort)(unchecked((ushort)a.MaxEp)/10))*2;}
+            if((recovery&0x1000)!=0){self.Type=2;self.Amount=unchecked((uint)aGear.MaxHp)/10*2;}
+        }
+        if((arguments.Element&0x20)!=0 && (t.Status82&0x80)==0)t.Status80=(t.Status80|0x80)&0xffff;
+        if((t.Status80&0x40)!=0){defence=unchecked((ushort)(defence-(defence>>2)));t.Status80&=0xffbf;}
+        if((a.Status80&0x80)!=0){offence=unchecked((ushort)(offence-(offence>>2)));a.Status80&=0xff7f;}
+        if((flags&0x400)!=0)power=20;
+        int amount=defence!=0?(ether?5:4)*offence-(ether?4:3)*defence:(ether?5:4)*offence;
+        if(arguments.PowerMode<2)amount=unchecked(power*amount)/20;
+        if(amount<=0)amount=0;
+        else if(amount<15)amount+=Roll(world)%3;
+        else amount+=Roll(world)%(amount/15+2);
+        if(arguments.Mask!=0)
+        {
+            int index=0;while(index<16 && (arguments.Mask&(0x8000>>index))==0)index++;
+            int resistance=tGear.StatusDurations[index&15];
+            if(resistance!=0)amount=resistance<20?amount*(20-resistance)/20:0;
+        }
+        switch(hit)
+        {
+            case 1:packet.Type=0;break;
+            case 2:packet.Type=5;if(amount!=0)amount=amount*(10-Math.Min(9,GearGrazeGuard(target)))/20;break;
+            case 3:amount=0;packet.Type=4;break;
+            case 4:packet.Type=2;break;
+        }
+        packet.Amount=Math.Clamp(amount,0,9999);
+        if(packet.Type==0 && (flags&0x800)!=0)
+        {
+            GearStatus(world,target,unchecked((sbyte)aGear.WeaponAccuracy0),aGear.WeaponStatusChance0,aGear.WeaponStatusMask0,5,out error);
+            if(error!=null)return new(false,error);
+        }
+        else if(packet.Type==0 && (flags&0x4000)!=0)return new(false,"Unconverted Gear record status rider.");
+        return CommandResult.Success;
+    }
+
+    /// <summary>Retail 8009c6e8..8009c9b0 and 8009cb68, after each Gear result.</summary>
+    private static CommandResult GearPostAttack(XenoWorld world,BattleState battle,BattleParticipant attacker,BattleParticipant target)
+    {
+        var t=target.Character;var tGear=t.Gear;ref var packet=ref battle.Damage[target.Slot];
+        if(packet.Type==0 && (t.Status80&0x2000)!=0 && Roll(world)%100<80){t.Status80&=0xdfff;tGear.Status7c&=0xefff;}
+        if(packet.Type==10 && (tGear.Status7e&0x80)!=0)packet.Amount=0;
+        if(packet.Type==0)
+        {
+            if((t.Status32&0x80)!=0)
+            {
+                uint amount=unchecked((uint)packet.Amount);
+                packet.Amount=Roll(world)%100<(t.CommandLoadout==0?80:60)?amount>>1:unchecked(amount+(amount>>1));
+            }
+            if((t.Status32&0x20)!=0){ref var self=ref battle.Damage[attacker.Slot];self.Type=0;self.Amount=packet.Amount;}
+        }
+        if((t.Status8a&0x200)!=0 && packet.Type==1)packet.Amount=0;
+        t.Status84=(tGear.Status80&0x200)!=0?(t.Status84|0x20)&0xffff:t.Status84&0xffdf;
+        return CommandResult.Success;
+    }
+
+    /// <summary>Retail 80099cf0: a Gear's own timed conditions, checked once before its turn.</summary>
+    private static void ExpireGearStatus(CharacterState actor)
+    {
+        var gear=actor.Gear;var timers=actor.StatusTimers;
+        void Tick(int timer,int mask,bool second,bool pilot=false)
+        {
+            if(((second?gear.Status80:gear.Status7c)&mask)==0)return;
+            int remaining=(timers[timer-1]-1)&255;timers[timer-1]=remaining;if(remaining!=0)return;
+            if(second)gear.Status80&=0xffff^mask;else gear.Status7c&=0xffff^mask;
+            if(pilot)actor.Status7c&=0xefff;
+        }
+        Tick(1,0x200,false);Tick(2,0x100,false);Tick(3,0x80,false);Tick(4,0x20,false,true);Tick(5,0x10,false);Tick(7,0xf000,false);Tick(8,0xf00,false);
+        Tick(10,0x1000,true);Tick(11,0x40,true);Tick(12,0x20,true);
+    }
+
+    /// <summary>Retail 8009c4b4 head: the attacking party Gear's attack level and Hyper gauge.</summary>
+    internal static void AdvanceAttackLevel(BattleState battle,BattleParticipant attacker,int record)
+    {
+        if(attacker.Slot>=3)return;
+        if(record<3)
+        {
+            int level=(attacker.AttackLevel+1)&255;
+            if(level>attacker.MaxAttackLevel)level=(level-1)&255;
+            attacker.AttackLevel=level;
+        }
+        if(record is >=3 and <12)
+        {
+            attacker.AttackLevel=(battle.GearTurnLevel+255-(record-3)/3)&255;
+            attacker.HyperGauge=(attacker.HyperGauge+record/3+(record switch{5=>1,8=>2,11=>3,_=>0}))&255;
+        }
+    }
+}

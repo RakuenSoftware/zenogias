@@ -13,10 +13,13 @@ from .gear_events import GearEventCompiler
 
 
 class BattleCinematicCompiler:
-    def __init__(self,disc,field=2,battle=1,*,compact_identifiers=True,native_encounter=False,transition=0,actors=None,combat_events=False):
+    def __init__(self,disc,field=2,battle=1,*,compact_identifiers=True,native_encounter=False,transition=0,actors=None,combat_events=False,arena=None):
         self.disc=disc
+        self._arguments=(field,battle,dict(compact_identifiers=compact_identifiers,native_encounter=native_encounter,transition=transition,actors=actors,combat_events=combat_events))
         self.compact_identifiers=compact_identifiers
-        self.arena=BattleAssetImporter(disc,field,battle)
+        # The installer passes itself so the linked rigs are those of its declared roster.
+        self.arena=arena if arena is not None else BattleAssetImporter(disc,field,battle)
+        if (self.arena.field,self.arena.battle)!=(field,battle):raise ValueError('The battle arena belongs to another formation.')
         self.rigs=self.arena.rig_importers()
         self.context=self.arena.event_context(self.rigs)
         if actors is not None:self.context['actors']=deepcopy(actors)
@@ -24,6 +27,7 @@ class BattleCinematicCompiler:
         # Encounter and cinematic model banks keep the constructor's mode0.
         for actor,body in self.context['actors'].items():
             body['model_mode']=int((native_encounter or combat_events) and int(actor)<3)
+            if body.get('rig'):body['rig_flags']=struct.unpack_from('<H',self.rigs[body['rig']].parts(self.rigs[body['rig']].data1[3])[0],12)[0]
             if native_encounter or combat_events:
                 body.update(height_path=['battle_frames',actor,'frame_height'],extent_path=['battle_frames',actor,'frame_extent'])
         self.context['cinematic_without_damage_display']=not native_encounter
@@ -32,7 +36,10 @@ class BattleCinematicCompiler:
         bundles={command['args']['asset'] for flow in self.program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='battle.choreography_bind'}
         if len(bundles)>1:raise ValueError('Unconverted choreography bank replacement.')
         self.choreography_bundle=next(iter(bundles),0)
-        self.program['source']['gear_playback_rate']=self.rigs[self.arena.rig_namespace+'-weltall'].ANIMATION_RATE
+        # Every battle rig is sampled on one clock (rig_importers); the party need not include Weltall.
+        rates={rig.ANIMATION_RATE for rig in self.rigs.values()}
+        if len(rates)!=1:raise ValueError('Battle Gear rigs do not share one playback rate.')
+        self.program['source']['gear_playback_rate']=rates.pop()
         self.program['configuration']['batch_clock_completions']=True
         self.variants={}
         self.pending=[]
@@ -131,21 +138,8 @@ class BattleCinematicCompiler:
         world['gear_timelines'][actor]=dict(key='',serial=0,active=False,hit_type=0,volume=1.0)
         return actor
 
-    def compile(self, ambient_emitters=(), *, effects=None):
-        self.program['presentation_hz']=60
-        choreography=BattleChoreographyCompiler.from_disc(self.disc,self.choreography_bundle)
-        self.program['catalog']=choreography['catalog']+self.program['catalog']
-        self.program['world'].update(deepcopy(choreography['world']))
-        for flow in list(self.program['catalog']):
-            for key,node in list(flow['nodes'].items()):
-                for edge in node['transitions']:
-                    for index,command in enumerate(edge.get('commands',[])):
-                        if command['type'] in ('battle.rig_action','battle.rig_animation'):
-                            self.request(flow,key,edge,index,command['args'],command.get('await',False))
-                            break
-            self.link_flow(flow)
-        for actor in self.context['actors']:
-            if self.context['actors'][actor].get('rig') and not any(variant[0]==actor for variant in self.variants.values()):self.variant(actor,actor,'0',10,0)
+    def compile_variants(self):
+        """Compile every requested Gear action and the drawings those actions request in turn."""
         while self.pending:
             identity=self.pending.pop(0)
             actor,origin,target,action,bank,damage_type,ability,script_actor=self.variants[identity]
@@ -185,6 +179,41 @@ class BattleCinematicCompiler:
             main.setdefault('end_when',[]).append(dict(when=cancelled,reason='replaced'))
             self.program['catalog'].extend(program['catalog'])
             for timeline_id,timeline in program['timelines'].items():self.timeline(actor,timeline_id,timeline)
+
+    def convertible(self,actor,target,action,damage_types=(0,2,4,5)):
+        """Dry-run one root action with all requests it makes; installs nothing into this program."""
+        if not hasattr(self,'_probe'):
+            field,battle,options=self._arguments
+            self._probe=BattleCinematicCompiler(self.disc,field,battle,**options);self._probed={}
+        probe=self._probe;key=(str(actor),str(target),action,tuple(damage_types))
+        if key in self._probed:return self._probed[key]
+        probe.context=deepcopy({name:value for name,value in self.context.items() if name!='declare_clone'});probe.context['declare_clone']=probe.declare_clone
+        known=set(probe.variants);probe.pending=[]
+        try:
+            for damage_type in damage_types:probe.variant(key[0],key[0],key[1],action,damage_type)
+            probe.compile_variants();result=True
+        except ValueError:
+            # A failed closure must not leave half-registered drawings for a later probe to trust.
+            for identity in set(probe.variants)-known:del probe.variants[identity]
+            probe.pending=[];result=False
+        self._probed[key]=result;return result
+
+    def compile(self, ambient_emitters=(), *, effects=None):
+        self.program['presentation_hz']=60
+        choreography=BattleChoreographyCompiler.from_disc(self.disc,self.choreography_bundle)
+        self.program['catalog']=choreography['catalog']+self.program['catalog']
+        self.program['world'].update(deepcopy(choreography['world']))
+        for flow in list(self.program['catalog']):
+            for key,node in list(flow['nodes'].items()):
+                for edge in node['transitions']:
+                    for index,command in enumerate(edge.get('commands',[])):
+                        if command['type'] in ('battle.rig_action','battle.rig_animation'):
+                            self.request(flow,key,edge,index,command['args'],command.get('await',False))
+                            break
+            self.link_flow(flow)
+        for actor in self.context['actors']:
+            if self.context['actors'][actor].get('rig') and not any(variant[0]==actor for variant in self.variants.values()):self.variant(actor,actor,'0',10,0)
+        self.compile_variants()
         for actor in self.program['world']['rig_resources']:self.director(actor)
         # Gear positions bind the actual native actor roots; the clock transports no position table.
         for actor in self.program['world']['rig_resources']:
@@ -399,7 +428,10 @@ class BattleCinematicCompiler:
                             if args['context'].get('damage_type') in (-1,6,7):
                                 edge['commands'].remove(command)
                                 continue
-                            if record['animated']:raise ValueError('Untranslated animated Gear reaction dispatch.')
+                            # Retail 800aec2c: a set byte +4 dispatches through 800aa564, which hands
+                            # 800aa934 the attacking Gear as the script source; 800aa454 passes the
+                            # recipient itself. A recipient with rig flag 2 always takes the plain path.
+                            animated=bool(record['animated']);source=str(args['actor']) if animated else None
                             recipient=str(args['context']['target'])
                             rig_id=self.context['actors'][recipient].get('rig')
                             damage=args['context'].get('damage_type',0)
@@ -410,15 +442,17 @@ class BattleCinematicCompiler:
                                 rig=self.rigs[rig_id]
                                 flags=struct.unpack_from('<H',rig.parts(rig.data1[3])[0],12)[0]
                                 if choice==0 and flags&2:choice=1
+                                if flags&2:animated=False
                             animation=record['reactions'][choice]
                             if not rig_id:
+                                if animated:raise ValueError('Untranslated animated Gear reaction on a sprite recipient.')
                                 translations=self.context['actors'][recipient].get('reaction_animations',{})
                                 if animation not in translations:raise ValueError(f'A mixed target needs its authored reaction drawing: actor={recipient}, animation={animation}.')
                                 animation=translations[animation]
                                 if animation<=1:edge['commands'].remove(command)
                                 else:command.update(type='actor.animation',args=dict(actor=recipient,animation=animation))
                                 continue
-                            args=dict(actor=recipient,origin=recipient,target=str(args['context']['origin']),action=animation)
+                            args=dict(actor=recipient,origin=recipient,target=str(args['context']['origin']),action=animation,**(dict(script_actor=source) if animated else {}))
                         if not self.context['actors'][str(args['actor'])].get('rig') or 'script_actor' in args and not self.context['actors'][str(args['script_actor'])].get('rig'):
                             # US800aa934 returns for either null mecha pointer,
                             # regardless of action. On-foot reactions are linked

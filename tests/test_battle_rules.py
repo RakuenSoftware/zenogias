@@ -70,6 +70,22 @@ class BattleRulesTests(unittest.TestCase):
         self.assertFalse(any(edge.get('commands') for node in flow['nodes'].values() for edge in node['transitions']))
         self.assertEqual(flow['on_end'][-1],dict(op='add',path=['battle','damage_request'],value=1))
 
+    def test_mounted_records_decode_through_the_gear_result_table(self):
+        # Retail 800c34dc: kind1 is the Gear status handler; kind0 keeps its record element and resist mask.
+        import struct
+        status=bytearray(40);status[0x11]=10;status[0x16]=1;status[0x1c]=100;struct.pack_into('<H',status,0x1e,0x10);struct.pack_into('<H',status,10,0x8101)
+        self.assertEqual(BattleRulesCompiler.attack_record(bytes(status),mounted=True),dict(operation='gear_status',power=10,accuracy=100,group=0,mask=0x10))
+        plain=bytearray(status);struct.pack_into('<H',plain,10,0)
+        self.assertEqual(BattleRulesCompiler.attack_record(bytes(plain))['operation'],'healing')
+        for offset,value in ((0x1d,1),(0x1e,0x20)):
+            record=bytearray(status);record[offset]=value
+            with self.assertRaisesRegex(ValueError,'Gear status selector'):BattleRulesCompiler.attack_record(bytes(record),mounted=True)
+        record=bytearray(40);record[0x16]=2
+        with self.assertRaisesRegex(ValueError,'Gear attack result kind 2'):BattleRulesCompiler.attack_record(bytes(record),mounted=True)
+        deathblow=bytearray(40);deathblow[0x11]=60;deathblow[0x15]=80;deathblow[0x1a]=2;deathblow[0x22]=0x20;struct.pack_into('<H',deathblow,10,0x400);struct.pack_into('<H',deathblow,8,0x1000)
+        self.assertEqual(BattleRulesCompiler.attack_record(bytes(deathblow),mounted=True),dict(operation='physical',power=60,hit_modifier=80,attack_flags=0x400,power_mode=2,element=0x20,resist_mask=0x1000))
+        with self.assertRaisesRegex(ValueError,'element selector'):BattleRulesCompiler.attack_record(bytes(deathblow))
+
     def test_post_result_rejects_ether_and_invalid_records(self):
         record=bytearray(40);record[0x16]=3
         with self.assertRaises(ValueError):BattleRulesCompiler.post_attack(bytes(record[:39]),3,0,9)

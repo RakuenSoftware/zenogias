@@ -96,7 +96,7 @@ class AudioAssetImporter:
                         from .battle_assets import BattleAssetImporter
                         from .rig_assets import RigAssetImporter
                         character,sound_id=divmod(identifier,256)
-                        if character not in (0,1,2):raise ValueError('Unverified character attack sound resource.')
+                        if not 0<=character<len(BattleAssetImporter.PARTY_SPRITE_FILES):raise ValueError('Unverified character attack sound resource.')
                         # Basic attack fragments use the character sprite's file
                         # number +17, in directory2D (battleSpriteLoader.cpp).
                         bundle=self.disc.file(self.disc.dirs[45]+BattleAssetImporter.PARTY_SPRITE_FILES[character]+15)
@@ -157,9 +157,24 @@ class AudioAssetImporter:
                 elif kind=='gear_sound':
                     from .rig_assets import RigAssetImporter
                     auxiliary,sound_id=divmod(identifier,256)
-                    if auxiliary not in (2,6,166,167,220):raise ValueError('Unverified Gear sound resource.')
+                    # Every listed bank is reached the same way: the Gear's
+                    # action-26 setup runs OP04, whose selector indexes the
+                    # table at Battle overlay 800c3530 and adds its operand.
+                    # Party Gears use selector 0 (base 1): Weltall 2, Heimdal 5
+                    # (`04 04 00 00`), Brigandier 6. Mounted enemies use
+                    # selector 2 (base 164): 166/167 in the cave, Schpariel
+                    # 173, Sword Seraph 194, Clawknight 198. Each resource is
+                    # directory 2A file bank-2 with two members, the second a
+                    # six-entry container whose entry 1 is sequence 256 on
+                    # resident bank 0 (checked below). 198 carries only that
+                    # sequence; its own samples are absent, not misplaced.
+                    if auxiliary not in (2,5,6,166,167,173,194,198,220):raise ValueError('Unverified Gear sound resource.')
                     resource=RigAssetImporter.parts(self.disc.file(self.disc.dirs[42]+auxiliary-2))
-                    sequence=RigAssetImporter.parts(resource[1])[1]
+                    if len(resource)!=2:raise ValueError('Gear sound resource is not a model and sound pair.')
+                    members=RigAssetImporter.parts(resource[1])
+                    if len(members)!=6:raise ValueError('Gear sound resource has no six-entry sound container.')
+                    sequence=members[1]
+                    if len(sequence)<24:raise ValueError('Gear sound resource has no sequence.')
                     bank=self.disc.file(24)
                     if sequence[:4]!=b'seds' or struct.unpack_from('<H',sequence,22)[0]!=0 or bank[:4]!=b'wds ' or struct.unpack_from('<H',bank,32)[0]!=0:
                         raise ValueError('Gear sound sequence does not match the verified sample bank.')

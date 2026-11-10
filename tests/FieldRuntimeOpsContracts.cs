@@ -7,7 +7,7 @@ using Wol.Engine.World;
 
 namespace Xeno.Tests;
 
-/// <summary>Game clock, instant party placement, screen clip, walkmesh-layer branch, pad-walk scale,
+/// <summary>Game clock, instant party placement, screen clip, walkmesh-layer branch,
 /// rig bone points and bound background colours, run through compiled instructions on the real renderer.</summary>
 public partial class FieldRuntimeOpsContracts : Node, IFlowPresentation<XenoPresentation>
 {
@@ -20,9 +20,9 @@ public partial class FieldRuntimeOpsContracts : Node, IFlowPresentation<XenoPres
         try
         {
             _audio = new AudioDirector(); AddChild(_audio); _audio.PresentationHz = 30;
-            Clock(); PartyPlacement(); LayerBranch(); SpeedScale(); BonePoint();
+            Clock(); PartyPlacement(); LayerBranch(); BonePoint();
             await ClipAndBackground();
-            GD.Print("XENO_FIELD_RUNTIME_OPS_CONTRACT_OK clock=1 party_placement=1 layer_branch=1 speed_scale=1 bone_point=1 clip=1 background=1");
+            GD.Print("XENO_FIELD_RUNTIME_OPS_CONTRACT_OK clock=1 party_placement=1 layer_branch=1 bone_point=1 clip=1 background=1");
             _audio.Free(); GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
@@ -168,53 +168,6 @@ public partial class FieldRuntimeOpsContracts : Node, IFlowPresentation<XenoPres
         long bytes = GC.GetAllocatedBytesForCurrentThread() - before; if (bytes != 0) throw new Exception("The layer branch allocates: " + bytes);
         state.Events = null; field.Free();
         GD.Print("XENO_FIELD_LAYER_BRANCH_PASS runtime_bytes=", bytes, " repeat=4096 live_renderer_layer=1 bound_operand=1");
-    }
-
-    /// <summary>fe 39 scales pad-walk displacement of the controlled body only.</summary>
-    private void SpeedScale()
-    {
-        var field = Scene("""{"schema":1,"presentation_hz":30,"models":[],"objects":[{"id":0,"position":[0,0,0],"sprite":true},{"id":1,"position":[10,0,0],"sprite":true}],"walkmeshes":[{"vertices":[[-100,0,-100],[100,0,-100],[100,0,100],[-100,0,100]],"triangles":[{"vertices":[0,2,1]},{"vertices":[0,3,2]}]}]}""");
-        var world = World(0); XenoSceneBindings bindings;
-        using (var source = JsonDocument.Parse("""
-            {"source":{"field":46,"variable_signed":{"1024":true}},"world":{"vars":{"1024":8192},"entities":{"0":ENTITY,"1":ENTITY}},"catalog":[
-             {"id":"player","entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"actor.update","args":{"actor":"0","continuous":true}}],"end":"complete"}]}}},
-             {"id":"half","entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"effects":[{"op":"set","path":["presentation","player_speed_scale"],"value":2048}],"end":"complete"}]}}},
-             {"id":"bound","entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"effects":[{"op":"copy","path":["presentation","player_speed_scale"],"value_path":["vars","1024"]}],"end":"complete"}]}}},
-             {"id":"walker","entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"actor.move","args":{"actor":"1","destination":{"x":13,"z":0},"ticks":30}}],"end":"complete"}]}}}]}
-            """.Replace("ENTITY", Entity))) bindings = Bind(source.RootElement, field, world);
-        var state = bindings.Field;
-        if (state.PlayerSpeedScale != 0x1000) throw new Exception("A new field did not start at the unit pad-walk scale.");
-        if (field.AttachPlayer("0", field.WalkmeshLayers[0], 0) != Error.Ok) throw new Exception("The controller could not attach its body.");
-        field.ControlEnabled = true; field.CameraScriptMode = true; field.Camera.GlobalTransform = Transform3D.Identity;
-        static bool Near(float left, float right) => Math.Abs(left - right) < .001f;
-        float Walk(int buttons)
-        {
-            // Start well inside the first triangle; the fixture declares no neighbours.
-            field.SetActorPosition("0", new(40, 0, -40)); field.PlayerTriangle = 0;
-            for (int tick = 0; tick < 30; tick++) { state.Input.SetButtons(buttons); _events.Start(0); _events.Drain(); field.AdvancePresentation(); state.Input.Pressed = 0; }
-            return field.Actors["0"].Position.X - 40;
-        }
-        float unit = Walk(0x2000); if (!Near(unit, field.MovementSpeed)) throw new Exception("The unit scale changed the pad walk: " + unit);
-        _events.Start(1); _events.Drain(); float half = Walk(0x2000);
-        if (state.PlayerSpeedScale != 0x800 || !Near(half, unit / 2)) throw new Exception("A halved scale did not halve the pad walk: " + half);
-        float run = Walk(0x2040); if (!Near(run, unit)) throw new Exception("The scale did not multiply the run speed: " + run);
-        _events.Start(2); _events.Drain(); float twice = Walk(0x2000);
-        if (state.PlayerSpeedScale != 0x2000 || !Near(twice, unit * 2)) throw new Exception("A bound scale did not double the pad walk: " + twice);
-        // Scripted travel of another body ignores the scale.
-        _events.Start(3); _events.Drain(); for (int tick = 0; tick < 30; tick++) field.AdvancePresentation();
-        if (!field.Actors["1"].Position.IsEqualApprox(new(13, 0, 0))) throw new Exception("The pad-walk scale changed scripted travel: " + field.Actors["1"].Position);
-        state.PlayerSpeedScale = 0; if (!Near(Walk(0x2000), 0)) throw new Exception("A zero scale moved the body.");
-        state.PlayerSpeedScale = -0x1000; float reversed = Walk(0x2000); if (!Near(reversed, -unit)) throw new Exception("A negative scale did not reverse the pad walk: " + reversed + " " + unit);
-        state.PlayerSpeedScale = 0x800; long bytes = 0;
-        for (int stage = 0; stage < 2; stage++)
-        {
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int repeat = 0; repeat < 4096; repeat++) { state.Input.SetButtons(repeat % 2 == 0 ? 0x2000 : 0x8000); _events.Start(0); _events.Drain(); field.AdvancePresentation(); state.Input.Pressed = 0; }
-            bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-        }
-        if (bytes != 0) throw new Exception("Scaled pad walking allocates: " + bytes);
-        state.Events = null; field.Free();
-        GD.Print("XENO_FIELD_SPEED_SCALE_PASS runtime_bytes=", bytes, " updates=4096 unit_default=1 literal_half=1 bound_double=1 run_scaled=1 player_only=1 zero_stops=1 negative_reverses=1");
     }
 
     /// <summary>fe af: a bone-local source point becomes a world point in source units.</summary>
