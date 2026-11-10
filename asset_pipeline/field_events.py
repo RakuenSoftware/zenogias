@@ -1293,6 +1293,23 @@ class FieldEventCompiler:
                 set_value(['entities',str(actor),'enabled'],op == 0x28)
                 if op == 0x29:command('actor.visible',dict(actor=str(actor),visible=False))
                 command('actor.stop',dict(actor=str(actor)))
+            elif op==0xfe and ex==0x17 and (self.code[pc+2] in (0xfd,0xfe) or self.code[pc+3] in (0xfd,0xfe)):
+                # 8009aa00 resolves both operands with 8009cdb4 (fe/fd = the
+                # second/third party actors), skips the instruction when either
+                # slot is empty (0xff) and turns the first toward the second.
+                length=4;following=self.node_name(pc+length,stack)
+                def candidates(operand):
+                    if operand in (0xfd,0xfe):return [(dict(path=['party_actors',str(0xff-operand)],value=target),target) for target in range(self.actors)]
+                    resolved=self.actor if operand==0xfb else self.player_actor if operand==0xff else operand
+                    if resolved>=self.actors:raise ValueError(f'Unresolved facing actor at {pc:#x}')
+                    return [(None,resolved)]
+                transitions=[]
+                for first_when,first in candidates(self.code[pc+2]):
+                    for second_when,second in candidates(self.code[pc+3]):
+                        conditions=[when for when in (first_when,second_when) if when]
+                        transitions.append(dict(automatic=True,when=conditions[0] if len(conditions)==1 else {'all':conditions},commands=[dict(type='actor.face_actor',args=dict(actor=str(first),target=str(second)),**{'await':False})],to=following))
+                self.nodes[key]=dict(transitions=transitions+[dict(automatic=True,to=following)])
+                queue.append((pc+length,stack));continue
             elif op == 0x6f or (op==0xfe and ex==0x17):
                 length = 2 if op==0x6f else 4
                 actor = self.actor
