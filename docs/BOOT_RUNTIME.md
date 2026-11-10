@@ -780,7 +780,7 @@ palette row with a zero colour transparent, 16-bit with a zero word
 transparent). A draw-buffer copy first writes the displayed frame into the
 buffer; a mode-5 change hands the captured old frame over before the new
 field's first frame. A picture is composed for the old frame only when every
-word it reads there is unwritten in the installed VRAM.
+word it reads is unwritten in the installed VRAM (a blank picture).
 
 `fe 67` (8008ee14) asks the movie loop (800a7c58, state 2) to decode an STR
 range into a VRAM rectangle while the field keeps running. Its frames are
