@@ -267,8 +267,10 @@ class AudioAssetImporter:
                         if struct.unpack_from('<H',Path(path).read_bytes(),32)[0]==bank_id:raise ValueError(f'Original sample bank {bank_id} was loaded but became unavailable for {job["kind"]} {job["sound_id"]}.')
                     if bank_id not in discovered:
                         payload=None
-                        for candidate_index in range(80):
-                            candidate=self.disc.file(self.disc.dirs[28]+17+candidate_index*2)
+                        # The boot loader keeps directory0 files 4 and 5 (files 26 and 27, banks 1 and 2) resident
+                        # beside bank0, as the field sounds above rely on; music that switches to them (FC/7C 1,
+                        # e.g. music 24, 26, 36, 37) finds them there before any field bank.
+                        for candidate in [self.disc.file(26),self.disc.file(27)]+[self.disc.file(self.disc.dirs[28]+17+index*2) for index in range(80)]:
                             if len(candidate)>=34 and candidate[:4]==b'wds ' and struct.unpack_from('<H',candidate,32)[0]==bank_id:
                                 payload=candidate;break
                         if payload is None:raise ValueError(f'No original sample bank {bank_id} supplies {job["kind"]} {job["sound_id"]}.')
