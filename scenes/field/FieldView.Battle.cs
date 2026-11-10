@@ -183,7 +183,11 @@ public partial class FieldView
                 if(_battleLeaveTicks++<0x28*2)return;
             }
             var finalized=encounter.FinalizeResults();if (!finalized.Succeeded) throw new InvalidOperationException(finalized.Error);
-            BattleExit=encounter.Exit;BattleReturnToTitle=BattleExit==BattleExit.GameOver;BattleReturned=true;return;
+            BattleExit=encounter.Exit;BattleReturnToTitle=BattleExit==BattleExit.GameOver;
+            // 80070edc: end byte 0x81 fades the music to silence over 0xf0 (8003a89c) before the result program selects
+            // the next mode. A battle with an event (800c3d48) first asks 801e563c, which is not converted.
+            if(BattleReturnToTitle && !BattleOwnsOpeningScreen && _loop.Audio.FadeMusic(0,0xf0)!=Error.Ok)throw new InvalidOperationException("Cannot fade the music of a lost battle.");
+            BattleReturned=true;return;
         }
         var progressed=encounter.AdvanceTick();if (!progressed.Succeeded) throw new InvalidOperationException(progressed.Error);
         if (playback.AwaitingPlayback)
