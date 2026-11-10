@@ -817,7 +817,10 @@ class FieldAssetImporter:
             document['particle_shapes'][str(index)] = dict(texture=name,size=[width/2,height/2],offset=[dx/4,-dy/4],filter='linear')
         # FE77 uploads to (704,256) are whole screen pictures for FE9D/FE9C.
         pictures=sorted({command['args']['picture'] for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='screen.picture.load'})
-        if pictures:
+        # FE9B copies the displayed frame into the picture instead (800a4748).
+        captured=any(command['type']=='screen.picture' and command['args'].get('mode')=='dissolve' for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]))
+        if captured:document['screen_capture']=True
+        if pictures or captured:
             document['screen_pictures']={}
             for picture in pictures:
                 name='picture-'+picture.replace('.','-');self.textures[name]=self.screen_picture(int(picture.split('.')[1]))

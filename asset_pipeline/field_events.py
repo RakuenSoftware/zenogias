@@ -1254,11 +1254,18 @@ class FieldEventCompiler:
                 for offset,axis,scale in ((2,'x',64),(4,'z',64),(6,'y',-64)):
                     effects.append(dict(op='copy',path=variable(self.word(pc+offset)),value_path=['presentation','camera',component,'current',axis],scale=scale,rounding='floor',bits=16,signed=True))
             elif op==0xfe and ex==0x9b:
-                # US800a5924 consumes this request after the script pass. Its
-                # mode1 renderer fades the retained field to black over n frames.
-                length=4
-                set_value(['screen_transition','ticks'],max(1,immediate(2)))
-                effects.append(dict(op='add',path=['screen_transition','requested'],value=1))
+                # 8008ef5c stores the 800acdec duration in 800adb3c and mode 1
+                # in 800adb38, as fe 9c / fe 9d store modes 2 / 3. 800a5924
+                # serves mode 1 like mode 2 (800a5a7c) after first copying the
+                # displayed frame (0,0,320,224) to the picture at (704,256)
+                # (800a4748 -> 800a476c, MoveImage 8004495c): the frame is
+                # drawn alone for four frames without updating the field
+                # (800a5884), then the field fades in from black (80071e58)
+                # while the frame, added on top, dims from 0x80 to 0 over N
+                # frames (800a5600) - a dissolve from the frozen frame.
+                length=4;ticks=self.word(pc+2)
+                if not ticks&0x8000 or not ticks&0x7fff:raise ValueError(f'Field{self.field} {pc:#x}: unimplemented variable command operand')
+                command('screen.picture',dict(mode='dissolve',ticks=ticks&0x7fff))
             elif op==0xf7:
                 length=5
                 set_value(['encounters','period'],immediate(1))
@@ -3979,13 +3986,6 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
             for edge in node['transitions']:
                 for command in edge.get('commands',[]):
                     if command['type']=='sound.play':audio_requests.update(('sound',sound,f'sound/{sound}') for sound in command['args'].get('assets',{}).values() if isinstance(sound,int))
-    if any(effect.get('path',[])[:1]==['screen_transition'] for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[])):
-        pending=dict(path=['screen_transition','requested'],op='gt',value_path=['screen_transition','completed'])
-        for flow in catalog:flow['pause_when']={'any':[flow['pause_when'],pending]} if 'pause_when' in flow else pending
-        identity='field.screen_transition'
-        catalog.append(dict(id=identity,auto_start=True,repeatable=True,when=pending,entry='fade',enter=[dict(op='copy',path=['screen_transition','running'],value_path=['screen_transition','requested'])],on_end=[dict(op='copy',path=['screen_transition','completed'],value_path=['screen_transition','running'])],nodes=dict(
-            fade=dict(transitions=[dict(automatic=True,commands=[dict(type='presentation.pause',args=dict(domain='actors'),args_from=dict(ticks=['screen_transition','ticks'])),dict(type='screen.fade',args=dict(direction='out'),args_from=dict(ticks=['screen_transition','ticks'])),dict(type='wait',args={},args_from=dict(ticks=['screen_transition','ticks']),**{'await':True})],to='finished')]),
-            finished=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identity]),end='complete')]))))
     # Opcode 49 tables index script bytes; publish each referenced table as
     # the halfword at every byte offset from its base to the end of the code.
     code=script[0x84+struct.unpack_from('<I',script,0x80)[0]*0x40:]

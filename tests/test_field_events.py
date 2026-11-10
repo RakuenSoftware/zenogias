@@ -259,6 +259,17 @@ class FieldEventsTests(unittest.TestCase):
         for source in ('fe 9d 0400 00','fe 9c 0080 00'):
             with self.assertRaisesRegex(ValueError,'unimplemented variable command operand'):FieldEventCompiler(bundle(bytes.fromhex(source)),field=70).compile()
 
+    def test_displayed_frame_dissolve_requests_screen_picture_mode_one(self):
+        # fe 9b (8008ef5c, 4 bytes) stores mode 1 and the duration for
+        # 800a5924, which copies the displayed frame to the picture and then
+        # serves it as fe 9c's dissolve; it neither waits nor pauses scripts.
+        catalog=FieldEventCompiler(bundle(bytes.fromhex('fe 9b 1e80 00')),field=70).compile()
+        edge=catalog['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='screen.picture',args=dict(mode='dissolve',ticks=30),**{'await':False})])
+        self.assertEqual(edge.get('effects',[]),[])
+        for source in ('fe 9b 0400 00','fe 9b 0080 00'):
+            with self.assertRaisesRegex(ValueError,'unimplemented variable command operand'):FieldEventCompiler(bundle(bytes.fromhex(source)),field=70).compile()
+
     def test_palette_row_fade_captures_scales_and_releases(self):
         # fe dd (800871b0): capture and scale are 7 bytes, release and the
         # bare frame end 3; only the scale continues within the frame.
