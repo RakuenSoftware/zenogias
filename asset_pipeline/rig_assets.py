@@ -460,15 +460,28 @@ class RigAssetImporter(FieldAssetImporter):
                     # always composes children through their parents, which is what value 1 asks for.
                     if arg!=1:raise ValueError('Unconverted field Gear matrix refresh mode.')
                 elif op==0x62:
-                    # 801e57e0 -> 801e7094: one bone's rotation (mode 0, +54..58), translation (1, +5c..64) or scale
-                    # (2, +4c..50), set or added (bit 20h). Bit 80h repeats it down the children; 40h is not established.
+                    # 801e57e0 -> 801e7094: mode bits 0..2 select rotation (0, +54..58), translation (1, +5c..64) or,
+                    # for any other value, scale (+4c..50); bit 20h adds instead of setting; bit 80h repeats the write on
+                    # every record whose parent is this one, recursively (801e71e4..801e7260). Bit 40h is never tested.
                     bone=struct.unpack_from('<H',code,pc)[0];vector=np.asarray(struct.unpack_from('<3h',code,pc+2),dtype=np.int32);pc+=8
-                    if arg&~0x23 or arg&3==3 or not 1<=bone<=len(r):raise ValueError(f'Unconverted field Gear bone write mode {arg:#x}.')
-                    relative=bool(arg&0x20)
-                    if arg&3==0:r[bone-1]=(r[bone-1]+vector if relative else vector)
-                    elif arg&3==1:p[bone-1]=(p[bone-1]+vector if relative else vector)
-                    else:
-                        scale[bone-1]=(scale[bone-1]+vector if relative else vector);scaled_bones.add(bone-1);scale_tracks.pop(bone-1,None)
+                    if bone==0:
+                        # Record 0 is the model root (as for OP41 and root OP1D tracks): its rotation is the root
+                        # tilt (x, z) and turn (y). Root translation and scale are not established.
+                        if arg&7 or arg&0x80:raise ValueError(f'Unconverted field Gear root write mode {arg:#x}.')
+                        angles=[float(value)*math.tau/4096 for value in vector]
+                        if arg&0x20:root_tilt=[root_tilt[0]+angles[0],root_tilt[1]+angles[2]];root_angle+=angles[1]
+                        else:root_tilt=[angles[0],angles[2]];root_angle=angles[1]
+                        root_turn=None;root_tilt_turn=None;root_authored=True;dirty=True
+                        continue
+                    if not 1<=bone<=len(r):raise ValueError(f'Field Gear bone write outside the rig: {bone}.')
+                    relative=bool(arg&0x20);targets=[bone-1]
+                    if arg&0x80:
+                        for record in targets:targets.extend(child for child,(_,parent) in enumerate(links) if parent==record)
+                    for record in targets:
+                        if arg&7==0:r[record]=(r[record]+vector if relative else vector)
+                        elif arg&7==1:p[record]=(p[record]+vector if relative else vector)
+                        else:
+                            scale[record]=(scale[record]+vector if relative else vector);scaled_bones.add(record);scale_tracks.pop(record,None)
                     dirty=True
                 if advance is not None:
                     if advance or dirty or not clips:

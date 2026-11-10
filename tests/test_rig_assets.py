@@ -45,7 +45,7 @@ class RigAssetsTests(unittest.TestCase):
             return np.frombuffer(rig.binary,dtype='<f4',count=accessor['count']*3,offset=view['byteOffset']).reshape(-1,3)[:,0]*4096
         np.testing.assert_allclose(scales('0_0'),[1,1024.75,2048.5,3072.25,4096],atol=.01)
         np.testing.assert_allclose(scales('0_1'),[4000,4048,4096],atol=.01)
-        for program,message in ((bytes.fromhex('1e00 0000'),'matrix refresh'),(bytes.fromhex('6280 0100')+struct.pack('<3h',1,1,1)+bytes.fromhex('0000'),'bone write mode'),(track(1,4096,4,1)+bytes.fromhex('2103 0000'),'never ends')):
+        for program,message in ((bytes.fromhex('1e00 0000'),'matrix refresh'),(bytes.fromhex('6200 0900')+struct.pack('<3h',1,1,1)+bytes.fromhex('0000'),'outside the rig'),(bytes.fromhex('6261 0000')+struct.pack('<3h',1,1,1)+bytes.fromhex('0000'),'root write mode'),(track(1,4096,4,1)+bytes.fromhex('2103 0000'),'never ends')):
             rig.native['animations']=[]
             with tempfile.TemporaryDirectory() as folder,patch.object(rig,'load_textures'),patch.object(rig,'model',return_value=dict(blocks=[])),patch.object(rig,'parts',side_effect=lambda data,program=program:[b'poses',program] if data==b'animation' else [bytes(pose)]),self.assertRaisesRegex(ValueError,message):rig.export(Path(folder))
 
