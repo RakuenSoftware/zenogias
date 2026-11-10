@@ -59,7 +59,7 @@ public partial class ValidateNativeEncounter:Node
             XenoWorld? campaign=null;CharacterState? fei=null;FieldView? source=null;
             FlowRuntime<XenoWorld,XenoPresentation>? originalEvents=null;long parkedClock=-1;
             long loadBytes=0,loadStart=0,loadHeap=0;
-            bool invoked=false,sawBattle=false,sawResults=false,defended=false;int attacks=0,enemyAttacks=0,ready=0;long lastReceipt=0,tickBytes=0,maxTick=0;int measuredTicks=0;
+            bool invoked=false,sawBattle=false,sawResults=false,defended=false;int attacks=0,enemyAttacks=0,ready=0,publishedInputs=0;long lastReceipt=0,tickBytes=0,maxTick=0;int measuredTicks=0;
             for (int tick=0;tick<60000;tick++)
             {
                 if (loop.Failure!="") throw new InvalidOperationException(loop.Failure);
@@ -209,6 +209,16 @@ public partial class ValidateNativeEncounter:Node
                     if (state.Queue.Playback.AwaitingPlayback && lastReceipt!=state.Queue.Playback.Requested)
                     {
                         lastReceipt=state.Queue.Playback.Requested;if (state.Queue.Playback.Current.Kind==BattleActionKind.Attack) { attacks++;if (state.Queue.Actor!.Slot>=3) enemyAttacks++; }
+                        // Retail 80087af0 -> 80079840: a party attack input publishes the enemy target's reaction inputs
+                        // (word 7 attacker mask, bytes 9..13 descriptor and record) before its own commit.
+                        ref readonly var played=ref state.Queue.Playback.Current;
+                        if(played.Kind==BattleActionKind.Attack && state.Queue.Program==BattleProgram.PlayerAttack && state.Queue.Actor!.Slot<3 && played.Target>=3)
+                        {
+                            var inputs=state.Decisions.Enemies[played.Target-3];
+                            if(inputs.Words[7]!=1<<state.Queue.Actor.Slot || inputs.Bytes[13]!=(byte)played.DamageRecord || inputs.Bytes[9]!=state.LastAttack.Kind || inputs.Bytes[9]==0)
+                                throw new InvalidOperationException($"A party attack did not publish its target's reaction inputs: word7={inputs.Words[7]} byte9={inputs.Bytes[9]} byte13={inputs.Bytes[13]} record={played.DamageRecord}.");
+                            publishedInputs++;
+                        }
                     }
                     bool waitEnemy=Array.IndexOf(OS.GetCmdlineUserArgs(),"--wait-enemy")>=0 && enemyAttacks==0;
                     if (encounter.PlayerCanAct && (defeat || waitEnemy))
@@ -253,6 +263,8 @@ public partial class ValidateNativeEncounter:Node
                         if(holdResults && !heldResultChecked)throw new InvalidOperationException("The held-confirm qualification never reached its summary.");
                         if (tickBytes!=0) throw new InvalidOperationException("Native combat playback allocated "+tickBytes+" bytes.");
                         GD.Print($"XENO_NATIVE_COMBAT_TICKS measured={measuredTicks} bytes={tickBytes} max_us={maxTick*1e6/System.Diagnostics.Stopwatch.Frequency:F3}");
+                        if(!escape && publishedInputs<1)throw new InvalidOperationException("No party attack published reaction inputs.");
+                        GD.Print($"XENO_NATIVE_COMBAT_REACTION_INPUTS published={publishedInputs}");
                         GD.Print($"{(escape?"XENO_NATIVE_ESCAPE_HOST_PASS":"XENO_NATIVE_ENCOUNTER_PASS")} attacks={attacks} enemy_attacks={enemyAttacks} results=1 field_resume=1 same_campaign=1 same_fei=1 native_rules=1 original_drawings=1");
                         GetNode<SceneManager>("/root/SceneManager")._Notification((int)NotificationWMCloseRequest);return;
                     }

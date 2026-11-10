@@ -25,19 +25,32 @@ internal static class XenoDomainContracts
         foreach (string argument in args.Where(static item => item.StartsWith("--shop-cases=", StringComparison.Ordinal))) ShopSourceContracts.Run(argument[13..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--turn-cases=", StringComparison.Ordinal))) TurnSourceContracts.Run(argument[13..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--enemy-cases=", StringComparison.Ordinal))) EnemyDecisionContracts.Run(argument[14..]);
+        foreach (string argument in args.Where(static item => item.StartsWith("--reaction-encounter=", StringComparison.Ordinal))) ReactionContracts.RunEncounter(argument[21..]);
+        foreach (string argument in args.Where(static item => item.StartsWith("--reaction-ends-encounter=", StringComparison.Ordinal))) ReactionContracts.RunEndingEncounter(argument[26..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--encounters=", StringComparison.Ordinal))) EncounterContracts.Run(argument[13..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--escape-cases=", StringComparison.Ordinal))) EscapeContracts.Run(argument[15..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--damage-cases=", StringComparison.Ordinal))) { using var cases=JsonDocument.Parse(File.ReadAllText(argument[15..]));Xeno.Tests.DamageDisplayContracts.Run(cases.RootElement); }
         foreach (string argument in args.Where(static item => item.StartsWith("--menu-cases=", StringComparison.Ordinal))) MenuContracts.Run(argument[13..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--gear-combat-cases=", StringComparison.Ordinal))) GearCombatContracts.Run(argument[20..]);
+        foreach (string argument in args.Where(static item => item.StartsWith("--foot-deathblow-cases=", StringComparison.Ordinal))) FootDeathblowContracts.Run(argument[23..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--gear-simulation=", StringComparison.Ordinal))) GearCombatContracts.Simulate(argument[18..]);
+        foreach (string argument in args.Where(static item => item.StartsWith("--gear-hud-cases=", StringComparison.Ordinal))) GearCombatContracts.RunHud(argument[17..]);
+        foreach (string argument in args.Where(static item => item.StartsWith("--gear-fuel-line-cases=", StringComparison.Ordinal))) GearFuelLineContracts.Run(argument[23..]);
+        foreach (string argument in args.Where(static item => item.StartsWith("--gear-special-option-cases=", StringComparison.Ordinal))) GearSpecialOptionContracts.Run(argument[28..]);
+        foreach (string argument in args.Where(static item => item.StartsWith("--party-window-cases=", StringComparison.Ordinal))) PartyWindowContracts.Run(argument[21..]);
+        foreach (string argument in args.Where(static item => item.StartsWith("--gear-command-panel-cases=", StringComparison.Ordinal))) GearCommandPanelContracts.Run(argument[27..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--main-menu-cases=", StringComparison.Ordinal))) MainMenuContracts.Run(argument[18..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--field-item-cases=", StringComparison.Ordinal))) FieldItemContracts.Run(argument[19..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--character-equipment-cases=", StringComparison.Ordinal))) CharacterEquipmentContracts.Run(argument[28..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--menu-equip-cases=", StringComparison.Ordinal))) EquipContracts.Run(argument[19..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--menu-ability-cases=", StringComparison.Ordinal))) AbilityMenuContracts.Run(argument[21..]);
+        foreach (string argument in args.Where(static item => item.StartsWith("--menu-gear-cases=", StringComparison.Ordinal))) GearMenuContracts.Run(argument[18..]);
+        foreach (string argument in args.Where(static item => item.StartsWith("--menu-panel-cases=", StringComparison.Ordinal))) MainMenuPanelContracts.Run(argument[19..]);
+        foreach (string argument in args.Where(static item => item.StartsWith("--menu-file-cases=", StringComparison.Ordinal))) MainMenuFileContracts.Run(argument[18..]);
+        foreach (string argument in args.Where(static item => item.StartsWith("--debug-item-cases=", StringComparison.Ordinal))) DebugItemContracts.Run(argument[19..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--item-cases=", StringComparison.Ordinal))) ItemContracts.Run(argument[13..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--marker-cases=", StringComparison.Ordinal))) TargetMarkerContracts.Run(argument[15..]);
+        foreach (string argument in args.Where(static item => item.StartsWith("--dialogue-number-cases=", StringComparison.Ordinal))) Xeno.Tests.DialogueNumberContracts.Run(argument[24..]);
         foreach(string argument in args.Where(static item=>item.StartsWith("--effect-program=",StringComparison.Ordinal)))
         {
             using var program=JsonDocument.Parse(File.ReadAllText(argument[17..]));
@@ -45,6 +58,7 @@ internal static class XenoDomainContracts
             Console.WriteLine($"XENO_TYPED_EFFECT_PROGRAM_PASS file={Path.GetFileName(argument[17..])} invocations={bindings.Field.Effects.Invocations.Length} motions={bindings.Field.Effects.Motions.Length}");
         }
         SaveContracts.Run();
+        StatusRecordContracts.Run();
         FieldMenuContracts.Run();
         PartyGuestContracts.Run();
         ShopContracts.Run();
@@ -211,7 +225,9 @@ internal static class XenoDomainContracts
             Console.WriteLine($"XENO_TYPED_OWNED_CAMPAIGN_PASS characters={imported.Roster.Active.Count + imported.Roster.Inactive.Count} active={imported.Roster.Active.Count} inventory_categories={imported.Inventory.Categories.Length} canonical_encounter=1");
         }
         BattleContracts.Run();
+        ReactionContracts.Run();
         BattleClosingContracts.Run();
+        EscortContracts.Run();
         EnemyDecisionContracts.RunState();
         var world = new XenoWorld(); var fei = new CharacterState(0) { Hp = 100, MaxHp = 100 };
         world.Roster.AddInactive(fei); world.Roster.AddInactive(new(2)); world.Roster.SetActive(new[] { 0 });foreach(var fielded in world.Roster.Active)fielded.Available=true;
@@ -236,8 +252,10 @@ internal static class XenoDomainContracts
         foreach (string file in args)
         {
             if(file.StartsWith("--gear-equipment=",StringComparison.Ordinal)) { GearEquipmentContracts.Run(file[17..]);continue; }
-            if(file.StartsWith("--main-menu-cases=",StringComparison.Ordinal) || file.StartsWith("--field-item-cases=",StringComparison.Ordinal) || file.StartsWith("--character-equipment-cases=",StringComparison.Ordinal) || file.StartsWith("--menu-equip-cases=",StringComparison.Ordinal) || file.StartsWith("--menu-ability-cases=",StringComparison.Ordinal))continue;
-            if (file.StartsWith("--effect-program=",StringComparison.Ordinal) || file.StartsWith("--battling-result-cases=", StringComparison.Ordinal) || file.StartsWith("--battling-math-cases=", StringComparison.Ordinal) || file.StartsWith("--battling-fighter-cases=", StringComparison.Ordinal) || file.StartsWith("--battling-camera-cases=", StringComparison.Ordinal) || file.StartsWith("--turn-cases=", StringComparison.Ordinal) || file.StartsWith("--shop-cases=", StringComparison.Ordinal) || file.StartsWith("--angle-cases=", StringComparison.Ordinal) || file.StartsWith("--angle-step-cases=", StringComparison.Ordinal) || file.StartsWith("--item-menu-cases=", StringComparison.Ordinal) || file.StartsWith("--entry-cases=", StringComparison.Ordinal) || file.StartsWith("--damage-application-cases=", StringComparison.Ordinal) || file.StartsWith("--navigation-cases=", StringComparison.Ordinal) || file.StartsWith("--status-cases=", StringComparison.Ordinal) || file.StartsWith("--marker-cases=", StringComparison.Ordinal) || file.StartsWith("--item-cases=", StringComparison.Ordinal) || file.StartsWith("--menu-cases=", StringComparison.Ordinal) || file.StartsWith("--gear-combat-cases=", StringComparison.Ordinal) || file.StartsWith("--gear-simulation=", StringComparison.Ordinal) || file.StartsWith("--damage-cases=", StringComparison.Ordinal) || file.StartsWith("--escape-cases=", StringComparison.Ordinal) || file.StartsWith("--encounters=", StringComparison.Ordinal) || file.StartsWith("--enemy-cases=", StringComparison.Ordinal) || file.StartsWith("--field-program=", StringComparison.Ordinal) || file.StartsWith("--title-program=", StringComparison.Ordinal)) continue;
+            if(file.StartsWith("--dialogue-number-cases=",StringComparison.Ordinal))continue;
+            if(file.StartsWith("--reaction-encounter=",StringComparison.Ordinal) || file.StartsWith("--reaction-ends-encounter=",StringComparison.Ordinal))continue;
+            if(file.StartsWith("--main-menu-cases=",StringComparison.Ordinal) || file.StartsWith("--field-item-cases=",StringComparison.Ordinal) || file.StartsWith("--character-equipment-cases=",StringComparison.Ordinal) || file.StartsWith("--menu-equip-cases=",StringComparison.Ordinal) || file.StartsWith("--menu-ability-cases=",StringComparison.Ordinal) || file.StartsWith("--menu-gear-cases=",StringComparison.Ordinal) || file.StartsWith("--menu-panel-cases=",StringComparison.Ordinal) || file.StartsWith("--menu-file-cases=",StringComparison.Ordinal) || file.StartsWith("--debug-item-cases=",StringComparison.Ordinal))continue;
+            if (file.StartsWith("--effect-program=",StringComparison.Ordinal) || file.StartsWith("--battling-result-cases=", StringComparison.Ordinal) || file.StartsWith("--battling-math-cases=", StringComparison.Ordinal) || file.StartsWith("--battling-fighter-cases=", StringComparison.Ordinal) || file.StartsWith("--battling-camera-cases=", StringComparison.Ordinal) || file.StartsWith("--turn-cases=", StringComparison.Ordinal) || file.StartsWith("--shop-cases=", StringComparison.Ordinal) || file.StartsWith("--angle-cases=", StringComparison.Ordinal) || file.StartsWith("--angle-step-cases=", StringComparison.Ordinal) || file.StartsWith("--item-menu-cases=", StringComparison.Ordinal) || file.StartsWith("--entry-cases=", StringComparison.Ordinal) || file.StartsWith("--damage-application-cases=", StringComparison.Ordinal) || file.StartsWith("--navigation-cases=", StringComparison.Ordinal) || file.StartsWith("--status-cases=", StringComparison.Ordinal) || file.StartsWith("--marker-cases=", StringComparison.Ordinal) || file.StartsWith("--item-cases=", StringComparison.Ordinal) || file.StartsWith("--menu-cases=", StringComparison.Ordinal) || file.StartsWith("--gear-combat-cases=", StringComparison.Ordinal) || file.StartsWith("--gear-simulation=", StringComparison.Ordinal) || file.StartsWith("--gear-hud-cases=", StringComparison.Ordinal) || file.StartsWith("--damage-cases=", StringComparison.Ordinal) || file.StartsWith("--escape-cases=", StringComparison.Ordinal) || file.StartsWith("--encounters=", StringComparison.Ordinal) || file.StartsWith("--enemy-cases=", StringComparison.Ordinal) || file.StartsWith("--field-program=", StringComparison.Ordinal) || file.StartsWith("--title-program=", StringComparison.Ordinal) || file.StartsWith("--gear-fuel-line-cases=", StringComparison.Ordinal) || file.StartsWith("--gear-special-option-cases=", StringComparison.Ordinal) || file.StartsWith("--party-window-cases=", StringComparison.Ordinal) || file.StartsWith("--gear-command-panel-cases=", StringComparison.Ordinal)) continue;
             if (Path.GetFileName(file).StartsWith("readiness", StringComparison.Ordinal)) { ReadinessContracts.Run(file); continue; }
             if (Path.GetFileName(file).StartsWith("result", StringComparison.Ordinal)) { RewardContracts.Run(file); continue; }
             using var fixture = JsonDocument.Parse(File.ReadAllText(file)); int cases = 0, assertions = 0; long physicalBytes=0;

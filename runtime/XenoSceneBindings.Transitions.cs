@@ -54,12 +54,22 @@ public sealed partial class XenoSceneBindings
         var scene = _scene; var field = Field;
         foreach (var actor in scene.Actors.Keys)
             if (scene.PrepareActorTravel(actor) != Error.Ok) throw new ArgumentException("Cannot prepare the approach actor: " + actor);
-        ActorTravelCompletion arrived = (in PresentationReceipt receipt, ActorTravelEnd _) => field.Events?.Complete(receipt);
+        string steered = ""; ScriptEntityState? steeredBody = null;
+        // Mode 1 clears the steered body's flags4 0x38 (and so its unrestricted walkmesh layers) on either ending.
+        ActorTravelCompletion arrived = (in PresentationReceipt receipt, ActorTravelEnd _) =>
+        {
+            if (steered != "") ApproachLayerPolicy.End(scene, steered);
+            if (steeredBody != null) steeredBody.Flags4 &= ~0x38u;
+            steered = ""; steeredBody = null; field.Events?.Complete(receipt);
+        };
         var prepared = new XenoPresentation((XenoWorld world, in PresentationReceipt receipt) =>
         {
             if (!scene.Actors.TryGetValue(scene.PlayerId, out var player)) return Error.DoesNotExist;
+            if (!int.TryParse(scene.PlayerId, NumberStyles.None, CultureInfo.InvariantCulture, out int controlled) || (uint)controlled >= field.Entities.Length) return Error.DoesNotExist;
             long sourceX = x(world), sourceZ = z(world);
             if (sourceX is < -32768 or > 32767 || sourceZ is < -32768 or > 32767) return Error.InvalidParameter;
+            var layers = ApproachLayerPolicy.Begin(scene, scene.PlayerId); if (layers != Error.Ok) return layers;
+            steered = scene.PlayerId; steeredBody = field.Entities[controlled]; steeredBody.Flags4 |= 0x38;
             // The same speed, 16-unit arrival radius and 65 blocked ticks as the exit approach.
             return scene.ApproachActor(scene.PlayerId, new(sourceX / 64f, player.Position.Y, sourceZ / 64f), 8f / 64 * (float)scene.PresentationHz, 16f / 64, 65, 1f / 64, receipt, arrived);
         }, OwnsCompletion: true);
@@ -75,8 +85,10 @@ public sealed partial class XenoSceneBindings
             if (!(property.Name is "field" or "entry" || !approach && property.Name is "mode" or "ticks" || approach && property.Name == "actor")) throw new ArgumentException("Unbound field handoff argument: " + property.Name);
         Func<XenoWorld, long>? target = args.TryGetProperty("field", out var value) ? IntegerLiteral(value) : null,
             entry = args.TryGetProperty("entry", out value) ? IntegerLiteral(value) : null;
-        Func<XenoWorld, long> mode = args.TryGetProperty("mode", out value) ? IntegerLiteral(value) : static _ => 0,
-            ticks = args.TryGetProperty("ticks", out value) ? IntegerLiteral(value) : static _ => 0;
+        // Only opcode 12 writes the transition registers 800b0048 / 800afd14; every other change serves the values the
+        // field program stores on entry and after each change (80070868, 800a63c0): mode 2 over 0x20 frames.
+        Func<XenoWorld, long> mode = args.TryGetProperty("mode", out value) ? IntegerLiteral(value) : static _ => 2,
+            ticks = args.TryGetProperty("ticks", out value) ? IntegerLiteral(value) : static _ => 0x20;
         if (command.TryGetProperty("args_from", out var operands)) foreach (var property in operands.EnumerateObject())
             switch (property.Name)
             {

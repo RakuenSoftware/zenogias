@@ -19,7 +19,12 @@ public record struct BattleAction(BattleActionKind Kind, int DamageRecord = 0, i
     public BattleWaypoint[]? Route;
     public DamagePackets Impact;
     public ushort DefeatedMask;
+    /// <summary>Slot + 1 of the combatant that queued this action when it is not the sequence actor (an enemy reaction, 800793f0); zero for the actor.</summary>
+    public int Owner;
 }
+
+/// <summary>Retail 800d2ca4..a8: the four descriptor bytes 20h..23h of an attack record and the record index.</summary>
+public record struct AttackInput(byte Kind,byte Byte21,byte Element,byte Byte23,byte Record);
 
 public readonly record struct BattleWaypoint(Vector3 Position,int Animation);
 
@@ -32,6 +37,8 @@ public sealed partial class AttackProfile
 {
     public int Character = -1, Gear = -1;
     public CommandStep<XenoWorld, CombatCommand>[][][] Records { get; init; } = [];
+    /// <summary>Bytes 20h..23h of each original record, published to enemy reaction inputs (retail 80099fb0).</summary>
+    public uint[] Descriptors { get; init; } = [];
 }
 
 public enum BattleProgram : byte { None, Turn, EndTurn, Reaction, PlayerApproach, PlayerAttack, PlayerMove, PlayerReturn, PlayerItem, PlayerTechnique }
@@ -75,6 +82,8 @@ public sealed class EnemyDecisions
     public int ReadySlot = -1, TurnSlot = -1, ReactionSlot = -1, EndTurnSlot = -1;
     public uint Quotient;
     public BattleProgram ReadyProgram;
+    /// <summary>Retail 80079ab0 returns 1 when its reaction program executed opcode 62 (80079bb0).</summary>
+    public bool ReactionEndsTurn;
 }
 
 public sealed class TargetNavigation

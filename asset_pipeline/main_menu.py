@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import struct
 
+from .gear_equipment import GearEquipmentImporter
 from .name_entry import NameEntryImporter
 from .rig_assets import RigAssetImporter
 from .text import messages
@@ -112,6 +113,12 @@ class MainMenuImporter:
             # the original would read past it, but those rows have no reachable requirement.
             self.deathblows.append(dict(Names=[line(deathblow_names, row) if row < len(deathblow_names) else '' for row in range(self.DEATHBLOWS)], Ap=[block[(row + 7) * 0x28 + 0x17] for row in range(7)],
                                         Requirements=[list(struct.unpack_from('<7H', requirements, character * 0x110 + row * 14)) for row in range(self.DEATHBLOWS)]))
+        # 801e1544 (state 1) draws the bytes of row i of 801e97ac, five per row, skipping 0xff, as glyphs of the menu set
+        # [work+0x2dc] (bundle member 2, where 0..9 are the digits 801c80b8 produces and 0x10 the money window's G):
+        # 0xf9 is the Cross button, 0xfa Triangle, 0xfb Square. Their AP (3, 1, 2) sums to the AP column of rows 0..6.
+        self.deathblow_buttons = [[glyph for glyph in self.overlay[0x801e97ac - self.BASE + row * 5:0x801e97ac - self.BASE + row * 5 + 5] if glyph != 0xff] for row in range(self.DEATHBLOWS)]
+        if any(glyph not in (0xf9, 0xfa, 0xfb) for row in self.deathblow_buttons for glyph in row):raise ValueError('Unverified deathblow button glyphs.')
+        if [sum({0xf9: 3, 0xfa: 1, 0xfb: 2}[glyph] for glyph in row) for row in self.deathblow_buttons[:7]] != [4, 5, 5, 6, 6, 6, 6]:raise ValueError('Unverified deathblow button AP.')
         if [(character, cell) for character in range(11) for cell in range(self.ETHER_CELLS) if self.ether_usable[character] >> cell & 1 and self.ethers[character][cell]['Party']] != [(4, 2)]:raise ValueError('Unverified whole-party field ethers.')
         if any(self.ether_usable[character] >> cell & 1 and not self.ethers[character][cell]['Name'] for character in range(11) for cell in range(self.ETHER_CELLS)):raise ValueError('A field-usable ether has no name.')
         usable = [item for item, record in enumerate(self.items) if record['Availability'] & 0x80]
@@ -119,9 +126,47 @@ class MainMenuImporter:
         if [item for item in usable if self.items[item]['Availability'] & 0x20] != [50]:raise ValueError('Unverified location-gated items.')
         if any(self.items[item]['Flags'] & ~0xc007 for item in usable):raise ValueError('A field-usable item carries an effect the field routine ignores.')
 
+        self._gear(disc, tables, system)
+
+    # 801e3c2c / 801e433c read the pilot table 801e9808 (byte-equal to the Gear shop's 801d70f4); 801e3ecc mirrors Gear
+    # g < 7 into the record its jump table 801c522c names, passing it in a1 with `ori a1, zero, linked` at these addresses.
+    PILOTS = (0, 0, 1, 2, 3, 4, 5, 7, 8, 6, 1, 9, 3, 4, 5, 0, 9, 15, 15, 15)
+    LINKS = ((0x801e3f1c, 0x801e3f58, 1), (0x801e3f5c, 0x801e3f98, 15), (0x801e3f9c, 0x801e3fd8, 10), (0x801e3fdc, 0x801e4018, 11),
+             (0x801e401c, 0x801e4058, 12), (0x801e4080, 0x801e40bc, 13), (0x801e4114, 0x801e414c, 14))
+    # Gear blocks (table members 22+gear) hold sixteen Gear ether rows at +0x348 and four option rows at +0x5c8; Gears 17..19 are
+    # shorter than that, so no list of theirs is defined.
+    GEAR_BLOCKS = 17
+
+    def _gear(self, disc, tables, system):
+        if tuple(self.overlay[0x801e9808 - self.BASE:0x801e9808 - self.BASE + 20]) != self.PILOTS:raise ValueError('Unverified original Gear pilot table.')
+        shop = disc.file(disc.dirs[16] + 8)
+        if tuple(shop[0x120f4:0x120f4 + 20]) != self.PILOTS:raise ValueError('The menu and shop Gear pilot tables differ.')
+        for gear, (case, call, linked) in enumerate(self.LINKS):
+            if struct.unpack_from('<I', self.overlay, 0x801c522c + gear * 4 - self.BASE)[0] != case or struct.unpack_from('<I', self.overlay, call - self.BASE)[0] != 0x34050000 | linked:raise ValueError('Unverified original Gear mirror.')
+        # 801e23cc: the four Gear options (label row 2) and the texts 801ea568: Equip, Ability, Ability, Get on / Get off.
+        menu_text = messages(unpack(RigAssetImporter.parts(disc.file(disc.dirs[16] - 1))[3]))
+        if tuple(self.overlay[0x801ea568 - self.BASE:0x801ea568 - self.BASE + 12]) != (0x12, 0x11, 0x77, 0x78, 0x13, 0x14, 0x12, 0x11, 0x77, 0x79, 0x13, 0x14):raise ValueError('Unverified original Gear texts.')
+        self.boarding = [menu_text[0x78]['text'].strip(), menu_text[0x79]['text'].strip()]
+        if self.boarding != ['Get on', 'Get off']:raise ValueError('Unverified original Get on / Get off texts: ' + repr(self.boarding))
+        self.gear_equipment = GearEquipmentImporter(disc).export_catalog()
+        ether_names = messages(system[48]); option_names = messages(system[52]); ether_text = messages(unpack(tables[20])); option_text = messages(unpack(tables[21]))
+        line = lambda text, index:text[index]['text'].strip() if index < len(text) else ''
+        self.gear_ethers = []; self.gear_options = []
+        for gear in range(self.GEAR_BLOCKS):
+            block = unpack(tables[22 + gear])
+            if len(block) < 0x5c8 + 4 * 0x28:raise ValueError('Truncated original Gear block.')
+            # 801dc3d8 modes 1 and 2: cost +0x13 of a Gear ether row, flags +0 (bit 0: every slot) and fuel +0x24 of an option row.
+            self.gear_ethers.append([dict(Name=line(ether_names, gear * 16 + cell), Description=' '.join(text for text in (line(ether_text, (gear * 16 + cell) * 2 + row) for row in range(2)) if text),
+                                          Cost=block[0x348 + cell * 0x28 + 0x13]) for cell in range(self.ETHER_CELLS)])
+            self.gear_options.append([dict(Name=line(option_names, gear * 4 + option), Description=' '.join(text for text in (line(option_text, gear * 8 + option * 2 + row) for row in range(2)) if text),
+                                           Fuel=struct.unpack_from('<H', block, 0x5c8 + option * 0x28 + 0x24)[0], Party=bool(struct.unpack_from('<H', block, 0x5c8 + option * 0x28)[0] & 1)) for option in range(4)])
+            # 801e4998 computes the first option's fuel when the block is loaded; the disc leaves it 0.
+            if self.gear_options[-1][0]['Name'] != 'Fix Frame HP' or self.gear_options[-1][0]['Fuel'] != 0 or self.gear_options[-1][0]['Party']:raise ValueError('Unverified original Fix Frame HP row.')
+
     def export_catalog(self):
         return dict(Schema=1, Names=self.names, StatusOptions=list(self.STATUS_OPTIONS), GearOptions=list(self.GEAR_OPTIONS), FileOptions=list(self.FILE_OPTIONS), Items=self.items, Weapons=self.weapons, Accessories=self.accessories,
-                    Ethers=self.ethers, EtherUsable=self.ether_usable, Deathblows=self.deathblows,
+                    Ethers=self.ethers, EtherUsable=self.ether_usable, Deathblows=self.deathblows, DeathblowButtons=self.deathblow_buttons,
+                    GearEquipment=self.gear_equipment, GearEthers=self.gear_ethers, GearOptionRows=self.gear_options, Boarding=self.boarding,
                     Entries=[dict(Id=identifier, Label=label, Orb=orb, Glyph=glyph) for identifier, label, orb, glyph in self.ENTRIES],
                     Source=dict(directory=16, file=3, base=self.BASE, entry=0x801c62a8, dispatch=0x801c531c, labels=self.LABELS,
                                 overlay_sha256=hashlib.sha256(self.overlay).hexdigest()))

@@ -50,13 +50,31 @@ public sealed partial class XenoSceneBindings
     private Func<XenoWorld,XenoPresentation> BindFieldMenu(JsonElement command)
     {
         if (!command.TryGetProperty("await",out var awaited) || !awaited.GetBoolean()) throw new ArgumentException("A field menu requires an owned source invocation.");
-        var args=command.GetProperty("args"); Func<XenoWorld,long>? mode=null;
+        var args=command.GetProperty("args"); Func<XenoWorld,long>? mode=null; SavePromptPlan? prompt=null;
         foreach (var property in args.EnumerateObject())
-            if (property.Name=="mode") mode=IntegerLiteral(property.Value); else throw new ArgumentException("Unbound field menu argument: "+property.Name);
+            if (property.Name=="mode") mode=IntegerLiteral(property.Value);
+            else if (property.Name=="save_prompt") prompt=SavePrompt(property.Value);
+            else throw new ArgumentException("Unbound field menu argument: "+property.Name);
         if (command.TryGetProperty("args_from",out var operands)) foreach (var property in operands.EnumerateObject())
             if (property.Name=="mode") mode=IntegerPath(property.Value); else throw new ArgumentException("Unbound field menu operand: "+property.Name);
         if (mode==null) throw new ArgumentException("A field menu needs its source mode.");
-        var menu=Field.Menu; var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt receipt)=>menu.Request(checked((int)mode(world)),receipt)?Error.Ok:Error.Busy,OwnsCompletion:true);
+        if (prompt!=null && (!args.TryGetProperty("mode",out var literal) || literal.GetInt32()!=1)) throw new ArgumentException("A save prompt precedes only the save-point menu.");
+        var menu=Field.Menu; var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt receipt)=>menu.Request(checked((int)mode(world)),receipt,prompt)?Error.Ok:Error.Busy,OwnsCompletion:true);
         return _=>prepared;
+    }
+
+    internal static SavePromptPlan SavePrompt(JsonElement source)
+    {
+        static SavePromptQuestion Question(JsonElement question)
+        {
+            foreach (var property in question.EnumerateObject()) if (property.Name is not ("lines" or "choices")) throw new ArgumentException("Unbound save prompt text: "+property.Name);
+            var rows=question.GetProperty("lines"); var choices=question.GetProperty("choices");
+            if (rows.GetArrayLength() is <1 or >2 || choices.GetArrayLength()!=2) throw new ArgumentException("A save prompt question needs one or two rows and two answers.");
+            var lines=new string[rows.GetArrayLength()]; for (int row=0;row<lines.Length;row++) lines[row]=rows[row].GetString() is { Length:>0 } text?text:throw new ArgumentException("An empty save prompt row.");
+            string left=choices[0].GetString() is { Length:>0 } first?first:throw new ArgumentException("An empty save prompt answer."),right=choices[1].GetString() is { Length:>0 } second?second:throw new ArgumentException("An empty save prompt answer.");
+            return new(lines,left,right);
+        }
+        foreach (var property in source.EnumerateObject()) if (property.Name is not ("question" or "confirmation")) throw new ArgumentException("Unbound save prompt question: "+property.Name);
+        return new(Question(source.GetProperty("question")),Question(source.GetProperty("confirmation")));
     }
 }

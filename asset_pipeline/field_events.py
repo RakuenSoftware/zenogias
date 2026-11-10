@@ -13,7 +13,13 @@ from .text import messages
 
 
 # Fields whose complete event scripts have been checked on the chronological route.
-VERIFIED_FIELDS=frozenset((490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 278, 280, 281, 287, 293, 515))
+VERIFIED_FIELDS=frozenset((490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 278, 280, 281, 282, 287, 288, 289, 290, 291, 292, 293, 295, 299, 301, 302, 304, 515,
+    # S03 Bledavik and the tournament. Not yet: 125/130 (two-colour sprite layers, fe 5f/9a modes 1-2), 102/129 (sound
+    # 359 needs sample bank 2 under an unproven field bank 6), 101 (d8 model swivel on a rig actor), 109/110/122 (init
+    # flows stall in the runtime: 109/110 actor 13 at its op 59 steer + one-frame wait, 122 actor 16 at its awaited op 10
+    # walk, with the actors after them in the init chain never starting; those inits read no story value the
+    # progress-52 save leaves unset, so the save is not the cause).
+    103, 104, 105, 106, 107, 108, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 123, 124, 126, 127, 128, 131, 148, 149, 305, 306, 307))
 # Disc 1 after the Thames (S10-S17): every script slot compiles; installed by FieldAssetImporter.install_late_disc1.
 VERIFIED_FIELDS|=frozenset((326,327,328,329,330,331,332,333,334,335,336,337,338,339,340,341,342,343,344,345,346,347,348,349,350,351,352,353,354,355,356,357,358,359,360,361,362,363,364,365,366,367,368,369,370,371,372,373,374,375,376,377,378,379,380,381,382,383,384,385,386,387,388,405,406,407,408,409,410,412,413,414,415,416,417,418,419,420,421,422,423,424,425,426,427,428,429,430,431,432,433,434,435,436,437,438,439,440,441,442,443,444,445,446,447,448,449,450,451,452,453,454,455,456,459,460,461,462,463,464,465,466,470,471,472,473,474,475,476,477,478,479,480,481,482,484,485,486,487,492,151,163,303,483,494,495,501,502,504,506,507,508,509,510,511,512,513,516,518,519,520,521,522,523,524,526,527,528,529,530,531,532,533,534,535,536,537,538,539,540,541,542,543,544,545,546,547,548,549,550,551,552,553,554,555,556,557,558,559,560,561,562,563,564,565,566,567,568,569,570,571,572,574,575,576,577,578,580,581,582,583,584,585,586,587,588,589,590,591,592,593,594,595,596,597,598,599,600,601,602,603,604,605,606,607,608,609,610,611,457,458,467,468,469))
 
@@ -77,7 +83,7 @@ class FieldEventCompiler:
             dict(id='field.encounters.check',auto_start=True,repeatable=True,journal_transitions=False,when=dict(path=own+['requested'],op='gt',value_path=own+['completed']),entry='gate',enter=[dict(op='copy',path=own+['running'],value_path=own+['requested'])],on_end=[dict(op='copy',path=own+['completed'],value_path=own+['running'])],nodes=check),
         ],actions={'field.encounter_input':dict(effects=[dict(op='copy',path=own+[name],scope='facts',value_path=[name]) for name in ('buttons','controlled_actor','dialogues')])},world=dict(period=0,count=0,reset_requested=False,countdown=0,timers=[65535]*32,index=0,candidate=0,span=0,found=-1,roll=0,selected=-1,requested=0,running=0,completed=0,buttons=0,controlled_actor='',dialogues={}))
 
-    def __init__(self, script, field=490, actor=0, slot=0, dialogs=None, initial_progress=None, party=None, triggers=None, sprite_bank_count=None, gear_owners=None, player_actor=1, texture_animations=None, static_models=(), dialog_block=None):
+    def __init__(self, script, field=490, actor=0, slot=0, dialogs=None, initial_progress=None, party=None, triggers=None, sprite_bank_count=None, gear_owners=None, player_actor=1, texture_animations=None, static_models=(), dialog_block=None, sprite_pages=None):
         self.static_models=tuple(static_models)
         self.dialog_block=dialog_block
         self.source = script
@@ -96,6 +102,7 @@ class FieldEventCompiler:
         self.party = party
         self.player_actor=player_actor
         self.texture_animations=[] if texture_animations is None else texture_animations
+        self.sprite_pages=[] if sprite_pages is None else sprite_pages
         self.gear_owners=None if gear_owners is None else tuple(gear_owners)
         if sprite_bank_count is not None and (not isinstance(sprite_bank_count,int) or not 0<=sprite_bank_count<=256):raise ValueError("Invalid installed sprite bank count.")
         self.sprite_bank_count=sprite_bank_count
@@ -791,6 +798,24 @@ class FieldEventCompiler:
                 # 801d37cc) lies outside the field overlay; its frame pacing
                 # and a movie texture target are not converted.
                 raise ValueError(f'Field{self.field} {pc:#x}: a movie decoded into field textures is not converted')
+            elif op == 0xfe and ex in (0xcb,0xcc):
+                # Both belong to fe 67's texture movie (2 bytes each). fe cb
+                # (800a0eb0) adds 1 to 800adb84 and yields; the movie loop
+                # 800a7c58 clears it on entry and, in movie state 2, leaves
+                # when it is nonzero (800a7fb8, 800a8074): a stop request.
+                # fe cc (800a0e54) repeats (pc-1) while movie state 800adb74
+                # is nonzero and yields, then continues at pc+2: a wait for
+                # that movie's end. Disc 1 compiles them only in field 665,
+                # in the slots that drive its fe 67, which is not converted.
+                raise ValueError(f'Field{self.field} {pc:#x}: fe {ex:02x} stops or awaits a movie decoded into field textures (fe 67), which is not converted')
+            elif op == 0xfe and ex == 0xe1:
+                # 80087580: operands@2 (source) and @4 (destination) through
+                # 800acdec; copies the 0xa4-byte Gear record at
+                # [8005a39c]+0x978+0xa4*source over the destination's, then
+                # pc+6. Field 618 copies Gears 0x10, 4, 5, 6 over 0x0b..0x0e.
+                # The roster keeps one Gear per pilot (CharacterState.Gear);
+                # records of Gears no pilot holds have no typed owner.
+                raise ValueError(f'Field{self.field} {pc:#x}: a Gear record copy needs the Gear record bank, which has no typed owner')
             elif op == 0xfe and ex == 0xdf:
                 # 80086e1c, one 800acdec operand, 4 bytes. Mode 0 clears all of
                 # VRAM (ClearImage 0,0,1280,512) and rebuilds both draw and
@@ -1155,10 +1180,17 @@ class FieldEventCompiler:
                 target=self.actor if target==0xfb else target
                 if target>=self.actors:raise ValueError(f'Unresolved camera-relative facing actor {target:#x} at {pc:#x}')
                 commands.append(face(target))
+            elif op==0x67 and self.code[pc+1] in (0xfd,0xfe):
+                # 8009abfc -> 8009a958 resolves operand@1 with 8009cdb4 (fe/fd =
+                # second/third party actors) and skips an empty slot (0xff).
+                length=4;slot=str(0xff-self.code[pc+1]);angle=immediate(2)%8;following=self.node_name(pc+length,stack)
+                self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=['party_actors',slot],value=actor),commands=[dict(type='actor.face',args=dict(actor=str(actor),angle=angle,relative_camera=False),**{'await':False})],to=following) for actor in range(self.actors)]+[dict(automatic=True,to=following)])
+                queue.append((pc+length,stack));continue
             elif op in (0x67,0xaa):
                 length = 4 if op==0x67 else 2
                 target = self.code[pc+1] if op==0x67 else self.actor
                 target = self.actor if target==0xfb else self.player_actor if target==0xff else target
+                if target>=self.actors:raise ValueError(f'Unresolved facing actor {target:#x} at {pc:#x}')
                 value = immediate(2) if op==0x67 else self.code[pc+1]
                 command('actor.face',dict(actor=str(target),angle=(value+(4 if op==0xaa else 0))%8,relative_camera=op==0xaa))
             elif op==0xf8:
@@ -1256,11 +1288,18 @@ class FieldEventCompiler:
                 for offset,axis,scale in ((2,'x',64),(4,'z',64),(6,'y',-64)):
                     effects.append(dict(op='copy',path=variable(self.word(pc+offset)),value_path=['presentation','camera',component,'current',axis],scale=scale,rounding='floor',bits=16,signed=True))
             elif op==0xfe and ex==0x9b:
-                # US800a5924 consumes this request after the script pass. Its
-                # mode1 renderer fades the retained field to black over n frames.
-                length=4
-                set_value(['screen_transition','ticks'],max(1,immediate(2)))
-                effects.append(dict(op='add',path=['screen_transition','requested'],value=1))
+                # 8008ef5c stores the 800acdec duration in 800adb3c and mode 1
+                # in 800adb38, as fe 9c / fe 9d store modes 2 / 3. 800a5924
+                # serves mode 1 like mode 2 (800a5a7c) after first copying the
+                # displayed frame (0,0,320,224) to the picture at (704,256)
+                # (800a4748 -> 800a476c, MoveImage 8004495c): the frame is
+                # drawn alone for four frames without updating the field
+                # (800a5884), then the field fades in from black (80071e58)
+                # while the frame, added on top, dims from 0x80 to 0 over N
+                # frames (800a5600) - a dissolve from the frozen frame.
+                length=4;ticks=self.word(pc+2)
+                if not ticks&0x8000 or not ticks&0x7fff:raise ValueError(f'Field{self.field} {pc:#x}: unimplemented variable command operand')
+                command('screen.picture',dict(mode='dissolve',ticks=ticks&0x7fff))
             elif op==0xf7:
                 length=5
                 set_value(['encounters','period'],immediate(1))
@@ -1295,6 +1334,23 @@ class FieldEventCompiler:
                 set_value(['entities',str(actor),'enabled'],op == 0x28)
                 if op == 0x29:command('actor.visible',dict(actor=str(actor),visible=False))
                 command('actor.stop',dict(actor=str(actor)))
+            elif op==0xfe and ex==0x17 and (self.code[pc+2] in (0xfd,0xfe) or self.code[pc+3] in (0xfd,0xfe)):
+                # 8009aa00 resolves both operands with 8009cdb4 (fe/fd = the
+                # second/third party actors), skips the instruction when either
+                # slot is empty (0xff) and turns the first toward the second.
+                length=4;following=self.node_name(pc+length,stack)
+                def candidates(operand):
+                    if operand in (0xfd,0xfe):return [(dict(path=['party_actors',str(0xff-operand)],value=target),target) for target in range(self.actors)]
+                    resolved=self.actor if operand==0xfb else self.player_actor if operand==0xff else operand
+                    if resolved>=self.actors:raise ValueError(f'Unresolved facing actor at {pc:#x}')
+                    return [(None,resolved)]
+                transitions=[]
+                for first_when,first in candidates(self.code[pc+2]):
+                    for second_when,second in candidates(self.code[pc+3]):
+                        conditions=[when for when in (first_when,second_when) if when]
+                        transitions.append(dict(automatic=True,when=conditions[0] if len(conditions)==1 else {'all':conditions},commands=[dict(type='actor.face_actor',args=dict(actor=str(first),target=str(second)),**{'await':False})],to=following))
+                self.nodes[key]=dict(transitions=transitions+[dict(automatic=True,to=following)])
+                queue.append((pc+length,stack));continue
             elif op == 0x6f or (op==0xfe and ex==0x17):
                 length = 2 if op==0x6f else 4
                 actor = self.actor
@@ -1650,6 +1706,9 @@ class FieldEventCompiler:
                 # colour, so only mode 3, which sets both, is expressed.
                 first=4 if ex==0x9a else 3;length=first+6;mode=self.code[pc+2];target=self.code[pc+3] if ex==0x9a else self.actor
                 if mode!=3:raise ValueError('A partial actor colour bank requires its original alternate drawing mode.')
+                # 8009cdb4(2): ff, fe and fd name the actors of party slots 0-2 ([8005a444..a44c]),
+                # fb the running entity; an empty slot (ff) leaves the colours unchanged (8008f0cc).
+                slot=['party_actors',str(0xff-target)] if target in (0xfd,0xfe) else None
                 target=self.actor if target==0xfb else self.player_actor if target==0xff else target
                 args=dict(actor=str(target));bindings={}
                 for channel,offset in (('red',first),('green',first+2),('blue',first+4)):
@@ -1660,6 +1719,11 @@ class FieldEventCompiler:
                         effects.append(dict(op='copy',path=['entities',str(self.actor),'query_coordinate'],value_path=variable(operand),bits=8,signed=False))
                         effects.append(dict(op='copy',path=path,value_path=['entities',str(self.actor),'query_coordinate'],scale=1/128))
                         bindings[channel]=path
+                if slot is not None:
+                    following=self.node_name(pc+length,stack)
+                    styled=lambda actor:dict(type='sprite.style',args=dict(args,actor=str(actor)),**({'args_from':bindings} if bindings else {}),**{'await':False})
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=slot,value=actor),effects=list(effects),commands=[styled(actor)],to=following) for actor in range(self.actors)]+[dict(automatic=True,effects=list(effects),to=following)])
+                    queue.append((pc+length,stack));continue
                 command('sprite.style',args,bindings=bindings or None)
             elif op == 0xfe and ex == 0x03:
                 # 8008d0f4 stores one 4.12 value as all three model-matrix scale
@@ -2028,16 +2092,20 @@ class FieldEventCompiler:
                 for character in self.gear_owners:
                     for current,maximum in (('gear_hp','gear_max_hp'),('gear_fuel','gear_max_fuel')):
                         effects.append(dict(op='copy',path=['character_stats',str(character),current],value_path=['character_stats',str(character),maximum]))
-            elif op==0xfe and ex==0xa6:
-                # US800888a4 allocates an alternate eight-byte VRAM upload
-                # descriptor and stores original/new texture-page locations.
-                # Decoded immutable atlases have independent image storage.
-                length=6
-            elif op==0xfe and ex==0xa7:
-                # US800889bc replaces the two VRAM animation upload buffers.
-                # Immutable decoded character banks have independent image
-                # resources; they do not share console upload addresses.
-                length=10
+            elif op==0xfe and ex in (0xa6,0xa7):
+                # US800888a4 (a6) and US800889bc (a7) give the running actor's sprite a page table through
+                # 8002303c: entry 0 is the bank origin, entries 1 (and 2 for a7) come from operand pairs read
+                # by 800acdec, x=(first&15)*64 and y=(first>>4)*256+second. The prebacked frame builder
+                # (8001d8b8..8001d930) then takes each tile's texture page from this table instead of
+                # origin+page*64. Sprite sheets are converted at install time, so the placements are
+                # recorded for the installer; the remaining record fields they set (+12c/+130) only mirror them.
+                length=6 if ex==0xa6 else 10;pages={}
+                for page in range(1,2 if ex==0xa6 else 3):
+                    first,second=self.word(pc+2+(page-1)*4),self.word(pc+4+(page-1)*4)
+                    if not first&second&0x8000:pages=None;break
+                    first&=0x7fff;second&=0x7fff
+                    pages[str(page)]=[(first&15)*64,(first>>4)*256+second]
+                self.sprite_pages.append(dict(actor=self.actor,pc=pc,pages=pages))
             elif op==0xfe and ex==0x1b:
                 # US8008b5d4 adds signed byte-wrapped UV deltas to model
                 # triangles. Prepared full texture pages preserve those deltas.
@@ -2293,13 +2361,20 @@ class FieldEventCompiler:
                     queue.append((pc+length,stack));continue
             elif op == 0x12:
                 # 80093200 runs 98's handler, then reads the transition
-                # mode@5 and its duration@7 through 800acdec as well.
+                # mode@5 (800b0048) and its duration@7 (800afd14) through
+                # 800acdec as well. 800a5c40 serves modes 0..6 (jump table
+                # 8006fdac); a larger mode skips the styling and a zero
+                # duration divides by zero in the fader steps of modes 0, 1,
+                # 2 and 4 (80071dcc, 800a5710, 80071e58, 800a56a8), so both
+                # are rejected. Mode 6 with no duration leaves the fader black.
                 length = 9
                 args,bindings = {},{}
                 for name,offset in (('field',1),('entry',3),('mode',5),('ticks',7)):
                     operand = self.word(pc+offset)
                     if operand&0x8000:args[name] = operand&0x7fff
                     else:bindings[name] = variable(operand)
+                if args.get('mode',0)>6:raise ValueError(f'Field{self.field} {pc:#x}: field change transition mode {args["mode"]} is outside the original table.')
+                if 'ticks' in args and 'mode' in args and args['ticks']==0 and args['mode'] in (0,1,2,4):raise ValueError(f'Field{self.field} {pc:#x}: field change transition mode {args["mode"]} has no duration.')
                 command('field.change',args,True,bindings or None)
                 terminal = True
             elif op == 0x47:
@@ -2429,13 +2504,18 @@ class FieldEventCompiler:
                 # 800acdec operands; phase 1 registers the read file. A
                 # resource below 0x80 is file resource+2 of directory 0x1c.
                 # Bit 0x80 selects file (resource&0x7f)+0x1f of directory 0x2c,
-                # or file 4 of directory 0x1c while 8004f370 is 1; that family
-                # (fields 321 and 725, through a variable) is not installed.
+                # or file 4 of directory 0x1c while 8004f370 is 1. 8004f370 is
+                # only cleared (8001ab68); no field, Gear, battle or menu code
+                # writes it, so the directory 0x2d family (80028470(0x2c,1))
+                # applies. Fields 321 and 725 name the bank through a variable
+                # that the script sets to literals before each load; the
+                # catalog pass resolves those values (bind_variable_banks).
                 mode=self.code[pc+2]
                 if mode==0:
-                    length=7;slot=immediate(3);resource=immediate(5)
-                    if slot!=3 or resource>=128:raise ValueError('Unqualified field sample-bank slot or resource.')
-                    set_value(['audio_bank'],resource)
+                    length=7;slot=immediate(3);operand=self.word(pc+5)
+                    if slot!=3:raise ValueError('Unqualified field sample-bank slot or resource.')
+                    if operand&0x8000:set_value(['audio_bank'],operand&0x7fff)
+                    else:effects.append(dict(op='copy',path=['audio_bank'],value_path=variable(operand)))
                 elif mode==1:length=3 # Installed immutable audio is already resident.
                 else:raise ValueError('Unknown field sample-bank loading phase.')
             elif op == 0xfe and ex==0x4e:
@@ -2714,6 +2794,13 @@ class FieldEventCompiler:
                 command('dialogue.open', args)
                 commands[-1]['args_from'] = dict(style=['entities',str(self.actor),'dialogue_style'])
                 if 'variants' in args['message']:commands[-1]['args_from']['message']=['unsigned_vars','28']
+                registers=sorted({token['register'] for token in message.get('tokens',()) if token['type']=='number'})
+                if registers:
+                    # 8009c5a8 -> 8007f8dc copies script variables 16, 18, 1a and 1c (800a3018, signed or
+                    # unsigned by the variable's flag) into window words +70..+7c as the window opens; the
+                    # number controls format those words, so later variable writes do not reach the text.
+                    # Each name variant (0F04, word +80) keeps the same number controls.
+                    for register in registers:commands[-1]['args_from'][f'number{register}']=variable(0x16+2*register)
             elif op == 0x9c:
                 length = 1
                 command('dialogue.wait', dict(actor=str(self.actor)), True)
@@ -2768,6 +2855,25 @@ class FieldEventCompiler:
                 effects.extend([dict(op='math',path=['entities',str(self.actor),'flags0'],operator='bit_and',value=-0x40001,bits=32,signed=False),dict(op='math',path=['entities',str(self.actor),'flags0'],operator='bit_or',value=0x400000,bits=32,signed=False)])
                 set_value(['entities',str(self.actor),'forced_elevation'],0)
                 effects.append(dict(op='copy',path=['entities',str(self.actor),'base_height'],value_path=['entities',str(self.actor),'position','y']))
+            elif op==0xfe and ex==0xda:
+                # 80093790 stores 1 in the menu argument byte 80059171, raises
+                # menu request 6 (800adb64) and yields. The menu dispatcher
+                # loads file 2603 (menu directory +11, a copy of 2597) and
+                # exe 8001c578 (jump table 800183bc[5]) runs 801c57a4: it sets
+                # 80059171 to 1 again and asks menu text 0x7d..0x7f ("Save?",
+                # "No / Yes", 801cacf8 -> 801d2f4c draws three rows). The
+                # chooser 801caa38 starts on the right entry (0x143) and
+                # returns 1 for the left one. Left (No) or cancel (801ea8fc)
+                # asks 0x80..0x82 ("Are you sure you / don't need to save?",
+                # "Yes / No"): left there skips saving, anything else opens
+                # File in save mode (801c531c with 801e96a4/a5 set). Field 612
+                # follows it with fe 87 and its field change. The prompt is
+                # the save-point menu (menu argument 1) behind the two
+                # questions; compile_disc_field installs their retail text.
+                length=2
+                set_value(['menu_open'],True)
+                command('game.menu',dict(mode=1,save_prompt=dict(question=0x7d,confirmation=0x80)),True)
+                completion_mutations.append(dict(op='set',path=['menu_open'],value=False))
             elif op==0xfe and ex==0x55:
                 length=2
                 set_value(['menu_open'],True)
@@ -3013,13 +3119,14 @@ class FieldEventCompiler:
                 # 8008ea58 stores five signed immediates (8009cf78.. with byte@12's
                 # 0x80..0x08) at 800c3a20/2a/2c/2e/38. 800a7290 reads the sector
                 # offset 800c3a2a back unsigned (lhu), so field 42's 36000..60000
-                # are ordinary offsets. The fifth value is not fe 60's mode
-                # (800c3a30): 80085788 loads sound file 0x115+n and 80085678 plays
-                # cue list n of the table at 800ae060 against the movie frame.
-                # No runtime consumer reads it yet.
-                resource,offset,first,final,mode=struct.unpack_from('<hH3h',self.code,pc+2)
-                if resource<0 or first<1 or final<first or mode<0:raise ValueError('Invalid movie frame range.')
-                command('movie.play',dict(asset=f'fmv/{resource+2}.{first}-{final}',file_number=resource+2,sector_offset=offset,first_frame=first,frames=final,mode=mode,skippable=False),True)
+                # are ordinary offsets. The fifth value (800c3a38) is not fe 60's
+                # mode (800c3a30): unless it is 0xff, 80085788 loads sound set
+                # index 0x115+n of directory 0x1c and 80085678 plays cue list n
+                # of the table at 800ae060 against the movie frame; the catalog
+                # pass (bind_movie_cues) installs that list.
+                resource,offset,first,final,cue_list=struct.unpack_from('<hH3h',self.code,pc+2)
+                if resource<0 or first<1 or final<first or not 0<=cue_list<=0xff:raise ValueError('Invalid movie frame range.')
+                command('movie.play',dict(asset=f'fmv/{resource+2}.{first}-{final}',file_number=resource+2,sector_offset=offset,first_frame=first,frames=final,**(dict(cue_list=cue_list) if cue_list!=0xff else {}),skippable=False),True)
             elif op == 0xfe and ex == 0x60:
                 length = 10
                 values = [self.word(pc + i) for i in (2, 4, 6, 8)]
@@ -3144,20 +3251,25 @@ class FieldEventCompiler:
             elif op==0xfe and ex==0xae:
                 # 80096af4 stores three 800acdec operands: enable@2 at
                 # 800b2344, animation@4 at 800b2346 (3 on field entry,
-                # 8007067c) and ticks@6 at 800b2340, and clears the counter
-                # 800b2342; length 8. Enabled, the pad controller (8009f848)
-                # starts a jump on each press of 0x80 once the counter is zero,
-                # without the airborne (flags0 0x1800) and steep-surface tests
-                # of the ordinary jump, sets entity+e8 to 0xff so the pose
-                # restarts, and reloads the counter with `ticks`; the mover
-                # (80083034) poses the jumping body with `animation` instead
-                # of 3 and skips the jump speed selection, and 800821f4 keeps
-                # flags0 0x800 only while that animation is set. Every field
-                # that issues it (496-500, 503: 1, 4, 16) is a Gear field
-                # (fe 1e, 5c bodies): 800821f4 maps animation 4 through
-                # 800adfb8 to rig animation 0 (801e8330). The rig's own jump
-                # motion is not converted, so the instruction stays rejected.
-                raise ValueError(f'Field{self.field} {pc:#x}: the Gear boost jump (fe ae) needs the rig body jump')
+                # 8007067c; 800708b0 clears the enable) and ticks@6 at
+                # 800b2340, and clears the counter 800b2342; length 8.
+                # Enabled, the pad controller (8009f848) starts a launch on
+                # each press of 0x80 once the counter is zero, without the
+                # airborne (flags0 0x1800) test of the ordinary jump: it sets
+                # flags0 0x800, entity+e8 = 0xff so the pose restarts, and
+                # reloads the counter with `ticks`; the counter drops by one
+                # every frame (8009f8f8). The mover (80083034) poses the body
+                # with `animation` instead of 3 and leaves the forward speed
+                # to that animation's a0/a5. Fields 496-500 and 503 issue
+                # (1, 4, 16) on sprite Gear bodies (5c), whose installed bank
+                # carries animation 4 as `locomotion.launches`. The runtime
+                # owner is the pad controller of `actor.update`.
+                length=8
+                for name,offset in (('enabled',2),('animation',4),('ticks',6)):
+                    operand=self.word(pc+offset)
+                    if operand&0x8000:set_value(['input','boost',name],operand&0x7fff)
+                    else:effects.append(dict(op='copy',path=['input','boost',name],value_path=variable(operand)))
+                set_value(['input','boost','counter'],0)
             elif op==0xfe and ex==0xaf:
                 # 8008800c: flag byte@12 marks literal operands (0x80 slot@2,
                 # 0x40 bone@4, 0x20/0x10/0x08 x@6/y@8/z@10). 801e72cc copies
@@ -3403,6 +3515,66 @@ def bind_variable_sounds(catalog, actions):
     return tables
 
 
+MOVIE_CUE_VOLUME=0x6000/0x7f00
+
+
+def bind_movie_cues(disc, catalog):
+    """Replace each fe a0 cue list number with the sounds 80085678 plays.
+
+    800ae060 holds {frame, sound} halfword pairs, lists closed by frame 0xffff
+    and the table opening with one; 80085788 starts list n after the (n+1)th
+    close. Every movie frame 80085678 plays the next sounds whose frame plus the
+    movie's first frame (800c3a2c) has been reached, through 80039ec4: sound
+    byte 0 of the set, on driver channel ((sound >> 7) & 0xe) ^ 8 - the slot
+    2c a script sound on channel c uses (8003a20c) for c = (sound >> 8) ^ 4 -
+    at driver volume 0x6000 where scripts play at 0x7f00 (80039f18).
+    Returns the audio requests for the installed sounds.
+    """
+    commands=[command for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='movie.play' and 'cue_list' in command['args']]
+    if not commands:return set()
+    overlay=unpack(disc.file(36));base=0x8006faf0;start=0x800ae060-base
+    if struct.unpack_from('<H',overlay,start)[0]!=0xffff:raise ValueError('The movie cue table does not open with a closed list.')
+    requests=set()
+    for command in commands:
+        args=command['args'];number=args.pop('cue_list');cursor=start;closed=0
+        while closed<number+1:
+            if cursor>=len(overlay):raise ValueError('Movie cue list beyond the original table.')
+            if struct.unpack_from('<H',overlay,cursor)[0]==0xffff:closed+=1
+            cursor+=4
+        cues=[]
+        while True:
+            frame,sound=struct.unpack_from('<2H',overlay,cursor);cursor+=4
+            if frame==0xffff:break
+            if sound>>8>7:raise ValueError('A movie cue names a channel beyond the driver slots.')
+            alias=f'movie-cue-{number}.{sound&0xff}'
+            cues.append([frame,alias,(sound>>8)^4]);requests.add(('movie_sound',(number<<16)|(sound&0xff),'sound/'+alias))
+        args['cues']=cues;args['cue_volume']=MOVIE_CUE_VOLUME
+    return requests
+
+
+def bind_variable_banks(catalog, actions):
+    """Values a variable sample-bank load (fe b0) can name.
+
+    Every write to the variable in the field must be a literal; the initial zero
+    counts too. Each value must be a bank resource 8008aacc can read (below
+    0x100). Returns the sorted values per variable path.
+    """
+    paths={tuple(effect['value_path']) for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[]) if effect.get('path')==['audio_bank'] and effect.get('op')=='copy'}
+    if not paths:return {}
+    conditions=frozenset(('eq','ne','lt','lte','gt','gte','mask','mask_missing','contains','size_gte','inside_polygon'))
+    values={path:{0} for path in paths};operands=[catalog,actions]
+    while operands:
+        operand=operands.pop()
+        if isinstance(operand,list):operands.extend(operand)
+        elif isinstance(operand,dict):
+            operands.extend(operand.values())
+            path=operand.get('path')
+            if not isinstance(path,list) or tuple(path) not in values or operand.get('op','eq') in conditions:continue
+            if operand['op']=='set' and isinstance(operand.get('value'),int) and not isinstance(operand['value'],bool) and 0<=operand['value']<0x100:values[tuple(path)].add(operand['value'])
+            else:raise ValueError(f"Variable sample bank {'/'.join(path)} has an unbounded write: {operand['op']}")
+    return {path:sorted(found) for path,found in values.items()}
+
+
 def bind_variable_patches(catalog, actions):
     """Install one patch per value a variable texture copy (e1) can select.
 
@@ -3521,6 +3693,32 @@ def link_party_reinitialization(catalog,requests):
         initializer['cancel_wait_on_end']=True
 
 
+def save_prompt_text(menu_text, first):
+    """Retail 801d2f4c draws menu text rows first..first+2: two question rows
+    and a row holding both answers, left then right, split by spaces."""
+    from .text import messages
+    rows=messages(menu_text)
+    if first+2>=len(rows):raise ValueError(f'Save prompt text {first:#x} lies outside the menu text.')
+    lines=[rows[first+index]['text'].strip() for index in range(2)]
+    choices=rows[first+2]['text'].split()
+    if len(choices)!=2 or not lines[0]:raise ValueError(f'Save prompt text {first:#x} is not two rows and two answers.')
+    return dict(lines=[line for line in lines if line],choices=choices)
+
+def bind_save_prompts(catalog, disc):
+    """Replace the menu text indices of fe da save prompts with their retail rows."""
+    menu_text=None
+    for flow in catalog:
+        for node in flow['nodes'].values():
+            for edge in node['transitions']:
+                for command in edge.get('commands',[]):
+                    prompt=command['args'].get('save_prompt') if command['type']=='game.menu' else None
+                    if prompt is None or not isinstance(prompt.get('question'),int):continue
+                    if menu_text is None:
+                        from .rig_assets import RigAssetImporter
+                        # The menu program's text (menu directory -1, member 3).
+                        menu_text=unpack(RigAssetImporter.parts(disc.file(disc.dirs[16]-1))[3])
+                    command['args']['save_prompt']=dict(question=save_prompt_text(menu_text,prompt['question']),confirmation=save_prompt_text(menu_text,prompt['confirmation']))
+
 def compile_disc_title(disc):
     bundle = disc.field(490)
     offset = struct.unpack_from('<I', bundle, 0x144)[0]
@@ -3530,6 +3728,10 @@ def compile_disc_title(disc):
 
 def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progress=None, party=None, reachable_only=False):
     from .text import messages
+    # Field490 is the title program, not a room: the executable loads it at
+    # boot (8001b7e4) and its one actor's two entry points form one flow that
+    # compile_disc_title lowers. Its program has no per-slot field flows.
+    if field==490:raise ValueError('Field490 is the title program; compile it with compile_disc_title.')
     initial = disc.initial_campaign_state()
     if party is None:party = initial['party']
     bundle = disc.field(field)
@@ -3562,7 +3764,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     actor_count = struct.unpack_from('<I', script, 0x80)[0]
     object_count=struct.unpack_from('<H',bundle,0x18c)[0]
     static_models=tuple(index for index in range(actor_count,object_count) if not struct.unpack_from('<H',bundle,0x190+index*16)[0]&0x40)
-    texture_animations=[]
+    texture_animations=[];sprite_pages=[]
     sprite_banks=unpack(bundle[struct.unpack_from('<I',bundle,0x13c)[0]:])
     sprite_bank_count=struct.unpack_from('<I',sprite_banks)[0]
     # Link the source's first party-character initializer to its authored actor.
@@ -3594,7 +3796,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                 continue
             requests[f'{actor}.{slot}'] = dict(requested=0,running=0,completed=0,priority=7,order=0)
             try:
-                compiled = FieldEventCompiler(script, field, actor, slot, dialogs, initial_progress, party, triggers,sprite_bank_count,gear_owners=tuple(map(int,initial['assigned_gears'])),player_actor=player_actor,texture_animations=texture_animations,static_models=static_models,dialog_block=dialog_block).compile()
+                compiled = FieldEventCompiler(script, field, actor, slot, dialogs, initial_progress, party, triggers,sprite_bank_count,gear_owners=tuple(map(int,initial['assigned_gears'])),player_actor=player_actor,texture_animations=texture_animations,static_models=static_models,dialog_block=dialog_block,sprite_pages=sprite_pages).compile()
                 catalog.append(compiled['flow'])
                 variables.update(compiled['variables'])
                 if reachable_only:
@@ -3609,6 +3811,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                 errors.append(dict(actor=actor, slot=slot, error=str(error)))
     if errors and not tolerate_unsupported:
         raise ValueError(f'Field{field} translation incomplete: {errors[0]}')
+    bind_save_prompts(catalog,disc)
     if field==4:
         # User-directed input overlay: the five introductory paragraphs advance
         # on their native dialogue receipt, not the original fixed reading hold.
@@ -3923,8 +4126,20 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                 field_rules=dict(square_roots=list(struct.unpack_from('<192h',executable,2048+0x80056a00-load)))
                 break
             operands.extend(operand)
-    audio_resources=sorted({effect['value'] for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[]) if effect.get('path')==['audio_bank']})
+    bank_values={}
+    try:bank_values=bind_variable_banks(catalog,actions)
+    except ValueError as error:
+        if not tolerate_unsupported:raise ValueError(f'Field{field} translation incomplete: {error}')
+        errors.append(dict(actor=None, slot=None, error=f'Field{field}: {error}'))
+    def bank_selection(effect):
+        if effect.get('op')=='copy':return set(bank_values.get(tuple(effect['value_path']),()))
+        return {effect['value']}
+    audio_resources=sorted({value for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[]) if effect.get('path')==['audio_bank'] for value in bank_selection(effect)})
     audio_requests=set()
+    try:audio_requests.update(bind_movie_cues(disc,catalog))
+    except ValueError as error:
+        if not tolerate_unsupported:raise ValueError(f'Field{field} translation incomplete: {error}')
+        errors.append(dict(actor=None, slot=None, error=f'Field{field}: {error}'))
     try:bind_variable_sounds(catalog,actions)
     except ValueError as error:
         if not tolerate_unsupported:raise ValueError(f'Field{field} translation incomplete: {error}')
@@ -3939,14 +4154,38 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
             # Preserve bank loads that dominate a sound in this source flow.
             # Cross-flow state remains conditional; a local load makes other
             # banks (and the unbanked installation) unreachable for that sound.
-            incoming={flow['entry']:{None}}
+            # A bank named by a variable (fe b0 in fields 321, 725) is followed
+            # with the literal values of that variable and of the flow's
+            # variable sound together, so each bank keeps only the sounds the
+            # script stores alongside it.
+            effects_of=[effect for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[])]
+            sources={tuple(effect['value_path']) for effect in effects_of if effect.get('path')==['audio_bank'] and effect.get('op')=='copy'}
+            voices={tuple(command['args_from']['asset']) for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='sound.play' and 'asset' in command.get('args_from',{})}
+            source=next(iter(sources)) if len(sources)==1 else None;voice=next(iter(voices)) if len(voices)==1 and source else None
+            def transfer(states,edge):
+                result=set()
+                for bank,held,spoken in states:
+                    for effect in edge.get('effects',[]):
+                        path=tuple(effect.get('path',()))
+                        literal=effect.get('value') if effect.get('op')=='set' and isinstance(effect.get('value'),int) and not isinstance(effect.get('value'),bool) else None
+                        if path==('audio_bank',):
+                            if effect.get('op')=='copy':
+                                if tuple(effect['value_path'])==source and held is not None:bank=('bank',held)
+                                else:bank=('banks',tuple(bank_selection(effect)))
+                            else:bank=('bank',effect['value'])
+                        elif source and path==source:held=literal
+                        elif voice and path==voice:spoken=literal
+                    result.add((bank,held,spoken))
+                return result
+            def banks(bank):
+                if bank is None:return {None}
+                return {bank[1]} if bank[0]=='bank' else set(bank[1])
+            incoming={flow['entry']:{(None,0 if source else None,0 if voice else None)}}
             pending=[flow['entry']]
             while pending:
                 name=pending.pop()
                 for edge in flow['nodes'][name]['transitions']:
-                    selected=set(incoming[name])
-                    for effect in edge.get('effects',[]):
-                        if effect.get('path')==['audio_bank']:selected={effect['value']}
+                    selected=transfer(incoming[name],edge)
                     target=edge.get('to')
                     if target is not None:
                         previous=incoming.setdefault(target,set())
@@ -3957,13 +4196,15 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                     sounds=[command for command in edge.get('commands',[]) if command['type']=='sound.play' and (isinstance(command['args'].get('asset'),int) or 'assets' in command['args'])]
                     if sounds:
                         from copy import deepcopy
-                        selected=set(incoming.get(name,{None}))
-                        for effect in edge.get('effects',[]):
-                            if effect.get('path')==['audio_bank']:selected={effect['value']}
+                        states=transfer(incoming.get(name,{(None,None,None)}),edge)
+                        selected=set().union(*(banks(bank) for bank,_,_ in states))
                         for resource in audio_resources if None in selected else sorted(selected):
+                            spoken={value for bank,_,value in states if resource in banks(bank)}
                             variant=deepcopy(edge);variant['when']={'all':[edge.get('when',{}),dict(path=['audio_bank'],value=resource)]}
                             for command in variant['commands']:
                                 if command['type']=='sound.play' and 'assets' in command['args']:
+                                    if voice and tuple(command.get('args_from',{}).get('asset',()))==voice and None not in spoken and spoken:
+                                        command['args']['assets']={number:sound for number,sound in command['args']['assets'].items() if int(number) in spoken}
                                     for number,sound in command['args']['assets'].items():
                                         alias=f'field-bank-{resource}.{sound}'
                                         command['args']['assets'][number]=alias;audio_requests.add(('field_sound',(resource<<16)|sound,'sound/'+alias))
@@ -3981,13 +4222,6 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
             for edge in node['transitions']:
                 for command in edge.get('commands',[]):
                     if command['type']=='sound.play':audio_requests.update(('sound',sound,f'sound/{sound}') for sound in command['args'].get('assets',{}).values() if isinstance(sound,int))
-    if any(effect.get('path',[])[:1]==['screen_transition'] for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[])):
-        pending=dict(path=['screen_transition','requested'],op='gt',value_path=['screen_transition','completed'])
-        for flow in catalog:flow['pause_when']={'any':[flow['pause_when'],pending]} if 'pause_when' in flow else pending
-        identity='field.screen_transition'
-        catalog.append(dict(id=identity,auto_start=True,repeatable=True,when=pending,entry='fade',enter=[dict(op='copy',path=['screen_transition','running'],value_path=['screen_transition','requested'])],on_end=[dict(op='copy',path=['screen_transition','completed'],value_path=['screen_transition','running'])],nodes=dict(
-            fade=dict(transitions=[dict(automatic=True,commands=[dict(type='presentation.pause',args=dict(domain='actors'),args_from=dict(ticks=['screen_transition','ticks'])),dict(type='screen.fade',args=dict(direction='out'),args_from=dict(ticks=['screen_transition','ticks'])),dict(type='wait',args={},args_from=dict(ticks=['screen_transition','ticks']),**{'await':True})],to='finished')]),
-            finished=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identity]),end='complete')]))))
     # Opcode 49 tables index script bytes; publish each referenced table as
     # the halfword at every byte offset from its base to the end of the code.
     code=script[0x84+struct.unpack_from('<I',script,0x80)[0]*0x40:]
@@ -4001,4 +4235,4 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     return dict(schema=1,presentation_hz=30,catalog=catalog,actions=actions,audio_requests=sorted(audio_requests),interactions=interactions,field_rules=field_rules,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
                 world=dict(checkpoint=checkpoint,battle_transition=dict(pending=False),screen_transition=dict(requested=0,running=0,completed=0,ticks=1),initialized_count=0,first_tick=False,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=encounters,encounters_enabled=True,vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, inventory_slots=initial['inventory_slots'], gold=initial['gold'], ammunition_counters=initial['ammunition_counters'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0,accumulated=0),**shop_world),
-                source=dict(field=field, texture_animations=texture_animations, texture_patches=texture_patches, player_actor=player_actor, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest(), variable_signed={str(offset):not bool(script[offset//16]&(1<<((offset//2)%8))) for offset in sorted(set(map(int,variables))|{0x3e,0x40,0x42}|({0} if initial_progress is not None else set()))}), errors=errors)
+                source=dict(field=field, texture_animations=texture_animations, sprite_pages=sprite_pages, texture_patches=texture_patches, player_actor=player_actor, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest(), variable_signed={str(offset):not bool(script[offset//16]&(1<<((offset//2)%8))) for offset in sorted(set(map(int,variables))|{0x3e,0x40,0x42}|({0} if initial_progress is not None else set()))}), errors=errors)

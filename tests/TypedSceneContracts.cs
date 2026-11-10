@@ -1026,6 +1026,25 @@ public partial class TypedSceneContracts : Node, IFlowPresentation<XenoPresentat
         }
         if(boundRibbonBytes!=0)throw new Exception("Typed ribbon start/stop allocated: "+boundRibbonBytes);
         GD.Print("XENO_TYPED_RIG_RIBBON_PASS runtime_bytes="+boundRibbonBytes+" repeat=128 released_json=1 bound_anchor=1 surviving_strips=1");
+        {
+            // Gear timed record type 3 (retail 800a0368 samples RTPS screen points; 800a2fd8 draws them unchanged):
+            // a screen-space strip keeps each sample's screen position after the camera moves.
+            if(rigScene.BindAttachmentAnchor("0","Joint",out var joint)!=Error.Ok || joint==null || boundRibbon.GetViewport().GetCamera3D() is not { } screenCamera) throw new Exception("The screen ribbon fixture has no anchor or camera.");
+            boundRibbon.Clear();var saved=screenCamera.GlobalTransform;
+            if(boundRibbon.Start(joint,Vector3.Zero,Vector3.Up,Colors.Red,Colors.Black,1,8,1,-1,0,true)!=Error.Ok || !boundRibbon.ScreenSpace) throw new Exception("The screen ribbon did not start.");
+            boundRibbon.Advance(0);joint.GlobalPosition+=new Vector3(.5f,0,0);boundRibbon.Advance(1);
+            Vector2 sampled=screenCamera.UnprojectPosition(joint.ToGlobal(Vector3.Up));
+            MeshInstance3D? drawn=null;foreach(var child in boundRibbon.GetChildren())if(child is MeshInstance3D { Visible:true } mesh)drawn=mesh;
+            if(drawn==null) throw new Exception("The screen ribbon drew no segment.");
+            var corners=(Vector3[])drawn.Mesh.SurfaceGetArrays(0)[(int)Mesh.ArrayType.Vertex];
+            boundRibbon.Stop();screenCamera.GlobalTransform=saved.Translated(new Vector3(2,1,-1)).RotatedLocal(Vector3.Up,.3f);boundRibbon.Advance(2);
+            Vector2 later=screenCamera.UnprojectPosition(boundRibbon.GlobalTransform*corners[3]);
+            screenCamera.GlobalTransform=saved;
+            if(boundRibbon.Start(joint,Vector3.Zero,Vector3.Up,Colors.Red,Colors.Black,1,8,1)!=Error.Busy) throw new Exception("A fading screen strip accepted a world-space restart.");
+            boundRibbon.Clear();boundRibbon.Advance(3);
+            if(sampled.DistanceTo(later)>.01f) throw new Exception($"The screen ribbon moved on screen with the camera: {sampled} -> {later}.");
+            GD.Print($"XENO_TYPED_SCREEN_RIBBON_PASS sampled={sampled} after_camera_move={later} mode_switch_guard=1");
+        }
         var interruptionClip=new RigAnimation { Clips=["a"],BlendTicks=4 }; var stopClip=new RigAnimation { Stop=true };
         if (rigScene.PrepareRigAnimation("0",interruptionClip)!=Error.Ok) throw new Exception("The retained interruption clip did not bind.");
         var rigResults=new System.Collections.Generic.List<(long Sequence,RigAnimationEnd End)>(8);
@@ -1331,7 +1350,7 @@ public partial class TypedSceneContracts : Node, IFlowPresentation<XenoPresentat
         int approachTicks=0;
         while (_transition.Phase==FieldTransitionPhase.Approaching && approachTicks++<180) controlScene.AdvancePresentation();
         if (_transition.Phase!=FieldTransitionPhase.Ready || approachTicks<30 || approachTicks>=180 || controlScene.Actors["0"].Position.X<9.5f ||
-            _transition.Destination!=new FieldDestination(13,2) || _events.Status(1)==FlowStatus.Complete)
+            _transition.Destination!=new FieldDestination(13,2,2,0x20) || _events.Status(1)==FlowStatus.Complete)
             throw new Exception("A native walking exit did not reach its approach target before handing off: "+approachTicks+" "+controlScene.Actors["0"].Position);
         _events.Cancel(1);
         if ((exitState.Entities[0].Flags0&0x80)!=0 || (exitState.Entities[0].Flags4&0x38)!=0) throw new Exception("Cancelling an exit retained its collision or input lock.");
@@ -1358,6 +1377,7 @@ public partial class TypedSceneContracts : Node, IFlowPresentation<XenoPresentat
         GD.Print("XENO_TYPED_FIELD_TRANSITION_PASS runtime_bytes=",exitBytes," repeat=1024 source_directions=1 entry=1 styling=1 collision_approach=1 blocked_exit=1 terminal_receipt=1 exact_cancel=1 no_state_transfer=1 released_json=1");
         GD.Print("XENO_TYPED_WORLDMAP_HANDOFF_PASS explicit_yaw=1 current_yaw=1 signed_sentinel=1 travel_mode=1 source_field_variables_preserved=1 owned_terminal_receipt=1 released_json=1");
         exitState.Events=null; _transition=null;
+        ScriptedApproachContract(host,world);
         controlState.Events=null; controlScene.Free(); _field=field;
         XenoFieldState movieState;
         using (var source=JsonDocument.Parse("""
@@ -1394,6 +1414,26 @@ public partial class TypedSceneContracts : Node, IFlowPresentation<XenoPresentat
         }
         if (movieBytes!=0) throw new Exception("Native movie requests or frame completion allocate: "+movieBytes);
         GD.Print("XENO_TYPED_FIELD_MOVIE_PASS runtime_bytes=",movieBytes," repeat=1024 installed_plan=1 source_frames=1 exact_complete=1 exact_cancel=1 stale_decoder_rejected=1 released_json=1");
+        // fe a0 cue lists (80085678): each sound plays once, in list order, when first frame + cue frame is reached.
+        using (var source=JsonDocument.Parse("""
+            {"source":{},"world":{"entities":{}},"catalog":[{"id":"cued-movie","entry":"start","nodes":{
+             "start":{"transitions":[{"automatic":true,"commands":[{"type":"movie.play","args":{"asset":"movie.cued","first_frame":100,"frames":200,"file_number":8,"sector_offset":0,"skippable":false,"cues":[[0,"cue.a",7],[0,"cue.b",6],[60,"cue.c",0]],"cue_volume":0.7559055},"await":true}],"end":"complete"}]}}}]}
+            """))
+        {
+            var tone=new AudioStreamWav { Data=new byte[64], Format=AudioStreamWav.FormatEnum.Format16Bits, MixRate=44100 };
+            var bindings=new XenoSceneBindings(source.RootElement,field,_audio,(family,id)=>family=="sound" && id.StartsWith("cue.")?tone:null);
+            var compiled=FlowProgram<XenoWorld,XenoPresentation>.Compile(source.RootElement.GetProperty("catalog")[0],bindings);
+            bindings.Seal(); _events=new(world,new[] { compiled },this,bindings.ClockObservers); var cuedState=bindings.Field; cuedState.Events=_events; var cued=cuedState.Movie;
+            _events.Start(0); _events.Drain(); var receipt=cued.Receipt;
+            var taken=new System.Collections.Generic.List<(int Frame,int Channel)>();
+            void Take() { while (cued.TakeCue(receipt,out var cue)) { if (!ReferenceEquals(cue.Sound,tone) || Math.Abs(cue.Volume-0x6000/(float)0x7f00)>1e-4f) throw new Exception("A movie cue lost its installed sound or driver volume."); taken.Add((cued.Frame,cue.Channel)); } }
+            Take(); cued.SetFrame(receipt,159); Take();
+            if (taken.Count!=2 || taken[0]!=(100,7) || taken[1]!=(100,6)) throw new Exception("Movie cues at frame 0 did not play at the first frame in list order.");
+            cued.SetFrame(receipt,160); Take(); cued.SetFrame(receipt,200); Take();
+            if (taken.Count!=3 || taken[2]!=(160,0)) throw new Exception("A movie cue did not play exactly once when its frame was reached.");
+            cued.Finish(_events,receipt); _events.Drain();
+        }
+        GD.Print("XENO_TYPED_FIELD_MOVIE_CUES_PASS cues=3 order=1 once=1 volume=1");
         movieState.Events=null; _movie=null;
         XenoFieldState menuField;
         using (var source=JsonDocument.Parse("""
@@ -1424,6 +1464,33 @@ public partial class TypedSceneContracts : Node, IFlowPresentation<XenoPresentat
         if (menuBytes!=0) throw new Exception("Native field menu lifetimes allocate during dispatch, completion or cancellation: "+menuBytes);
         GD.Print("XENO_TYPED_FIELD_MENU_PASS runtime_bytes=0 repeat=1024 source_mode=1 exact_owner=1 native_wait=1 completion_once=1 cancellation=1 stale_rejected=1 released_json=1");
         menuField.Events=null; _menu=null;
+        // fe da: the save-point menu behind the menu program's two questions (801c57a4).
+        using (var source=JsonDocument.Parse("""
+            {"source":{"variable_signed":{}},"world":{"vars":{},"entities":{},"menu_open":false},"catalog":[{"id":"save-prompt","entry":"start","nodes":{
+             "start":{"transitions":[{"automatic":true,"commands":[{"type":"game.menu","args":{"mode":1,"save_prompt":{"question":{"lines":["Save?"],"choices":["No","Yes"]},"confirmation":{"lines":["Are you sure you","don't need to save?"],"choices":["Yes","No"]}}},"await":true}],"end":"complete"}]}}}]}
+            """))
+        {
+            var bindings=new XenoSceneBindings(source.RootElement,field,_audio,static (_,_)=>null);
+            var program=FlowProgram<XenoWorld,XenoPresentation>.Compile(source.RootElement.GetProperty("catalog")[0],bindings);
+            bindings.Seal(); _events=new(world,new[] {program},this,bindings.ClockObservers); var promptField=bindings.Field; promptField.Events=_events; _menu=promptField.Menu;
+            _events.Start(0); _events.Drain(); var promptReceipt=_menu.Receipt!.Value;
+            if (_menu.Mode!=1 || _menu.SavePrompt is not { Question:{ Left:"No",Right:"Yes",Lines:["Save?"] },Confirmation:{ Left:"Yes",Right:"No",Lines:["Are you sure you","don't need to save?"] } })
+                throw new Exception("The fe da save prompt lost its retail rows or answers.");
+            if (!_menu.Finish(_events,promptReceipt) || _menu.SavePrompt!=null) throw new Exception("A finished save prompt kept its plan.");
+            _events.Drain(); if (_events.Status(0)!=FlowStatus.Complete) throw new Exception("A declined save prompt did not return to its script.");
+            promptField.Events=null; _menu=null;
+        }
+        foreach (string malformed in new[] {
+            """{"mode":0,"save_prompt":{"question":{"lines":["Save?"],"choices":["No","Yes"]},"confirmation":{"lines":["Sure?"],"choices":["Yes","No"]}}}""",
+            """{"mode":1,"save_prompt":{"question":{"lines":["Save?"],"choices":["No"]},"confirmation":{"lines":["Sure?"],"choices":["Yes","No"]}}}""",
+            """{"mode":1,"save_prompt":{"question":{"lines":["Save?"],"choices":["No","Yes"]}}}""" })
+        {
+            using var source=JsonDocument.Parse("{\"source\":{\"variable_signed\":{}},\"world\":{\"vars\":{},\"entities\":{}},\"catalog\":[{\"id\":\"bad\",\"entry\":\"start\",\"nodes\":{\"start\":{\"transitions\":[{\"automatic\":true,\"commands\":[{\"type\":\"game.menu\",\"args\":"+malformed+",\"await\":true}],\"end\":\"complete\"}]}}}]}");
+            var bindings=new XenoSceneBindings(source.RootElement,field,_audio,static (_,_)=>null); bool refused=false;
+            try { FlowProgram<XenoWorld,XenoPresentation>.Compile(source.RootElement.GetProperty("catalog")[0],bindings); } catch (Exception error) when (error is ArgumentException or KeyNotFoundException or InvalidOperationException) { refused=true; }
+            if (!refused) throw new Exception("A malformed save prompt was bound: "+malformed);
+        }
+        GD.Print("XENO_TYPED_SAVE_PROMPT_PASS retail_rows=1 answers=2 malformed_rejected=3 completion_once=1");
         XenoFieldState battleField;
         using (var source=JsonDocument.Parse("""
             {"source":{"field":2,"variable_signed":{"1024":true,"1026":true}},"world":{"vars":{"1024":3,"1026":0},"entities":{}},"catalog":[
@@ -1467,5 +1534,57 @@ public partial class TypedSceneContracts : Node, IFlowPresentation<XenoPresentat
         battleField.Events=null; _battleHandoff=null;
         _audio.CommandCompleted -= AudioCompleted; field.Free(); state.Events = null;
         GD.Print("XENO_TYPED_SCENE_CONTRACT_OK runtime_bytes=", bytes, " native_actor=1 canonical_roster=1 native_audio=1 source_wait=1 typed_result=1 released_json=1 no_command_bags=1");
+    }
+
+    /// <summary>Retail 80092894 mode 1 (player.approach) sets the controlled body's flags4 0x38, so 8007c780 skips the
+    /// triangle material mask on every walkmesh layer while it steers, and clears the bits when it arrives or has held
+    /// still for 65 frames. Field 302's entry scene walks through the door strip whose material blocks the player class.</summary>
+    private void ScriptedApproachContract(Node host,XenoWorld world)
+    {
+        var previousField=_field; var previousEvents=_events;
+        var scene=_field=new FieldScene(); host.AddChild(scene); scene.SetPhysicsProcess(false);
+        using (var geometry=Json.ParseString("""{"schema":1,"presentation_hz":30,"models":[],"movement_classes":{"player":4,"actor":1},"objects":[{"id":0,"position":[0,0,0],"sprite":true}],"walkmeshes":[{"vertices":[[-2,0,-1],[-2,0,1],[4,0,-1],[4,0,1],[6,0,-1],[6,0,1],[14,0,-1],[14,0,1]],"triangles":[{"vertices":[0,1,3],"neighbours":[-1,-1,1]},{"vertices":[0,3,2],"neighbours":[0,2,-1]},{"vertices":[2,3,5],"neighbours":[1,-1,3],"blocked_classes":4},{"vertices":[2,5,4],"neighbours":[2,4,-1],"blocked_classes":4},{"vertices":[4,5,7],"neighbours":[3,-1,5]},{"vertices":[4,7,6],"neighbours":[4,-1,-1]}]}]}""").AsGodotDictionary())
+        using (var images=new Godot.Collections.Dictionary()) if (scene.LoadField(geometry,images)!=Error.Ok) throw new Exception("Scripted-approach geometry did not load.");
+        XenoFieldState state;
+        using (var source=JsonDocument.Parse("""
+            {"source":{"variable_signed":{}},"world":{"vars":{},"entities":{
+             "0":{"initialized":true,"enabled":true,"update_tick":0,"flags0":16384,"flags4":0,"destination":{"x":0,"z":0},"dialogue_style":{"x":0,"y":0,"width":0,"height":0,"flags":0}}}},
+             "catalog":[{"id":"approach-through","entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"player.approach","args":{"x":640,"z":0},"await":true}],"end":"complete"}]}}},
+              {"id":"approach-held","entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"player.approach","args":{"x":1920,"z":0},"await":true}],"end":"complete"}]}}}]}
+            """))
+        {
+            var bindings=new XenoSceneBindings(source.RootElement,scene,_audio,static (_,_)=>null);
+            var compiled=new FlowProgram<XenoWorld,XenoPresentation>[2];
+            for (int slot=0;slot<2;slot++) compiled[slot]=FlowProgram<XenoWorld,XenoPresentation>.Compile(source.RootElement.GetProperty("catalog")[slot],bindings);
+            bindings.Seal(); _events=new(world,compiled,this,bindings.ClockObservers); state=bindings.Field; state.Events=_events;
+        }
+        if (scene.AttachPlayer("0",scene.WalkmeshLayers[0],0)!=Error.Ok) throw new Exception("The scripted approach could not attach its body.");
+        // Pad walking stops at the door strip: its material blocks the player class.
+        scene.SetActorPosition("0",Vector3.Zero); scene.PlayerTriangle=1;
+        for (int tick=0;tick<60;tick++) scene.MoveActor(Vector3.Right,1d/30,"0");
+        if (scene.Actors["0"].Position.X>4.01f) throw new Exception("The blocked material did not stop pad walking: "+scene.Actors["0"].Position);
+        long bytes=0; int through=0,held=0;
+        for (int pass=0;pass<2;pass++)
+        {
+            long before=GC.GetAllocatedBytesForCurrentThread();
+            for (int repeat=0;repeat<16;repeat++)
+            {
+                scene.SetActorPosition("0",Vector3.Zero); scene.PlayerTriangle=1;
+                _events.Start(0); _events.Drain();
+                if ((state.Entities[0].Flags4&0x38)!=0x38 || !scene.ActorCollisionLayers["0"].Unrestricted(0) || !scene.ActorCollisionLayers["0"].Unrestricted(2))
+                    throw new Exception("The scripted approach did not set flags4 0x38 on the steered body.");
+                through=0; while (_events.Status(0)!=FlowStatus.Complete && through++<300) { scene.AdvancePresentation(); _events.Drain(); }
+                if (through>=300 || scene.Actors["0"].Position.X<9.74f || (state.Entities[0].Flags4&0x38)!=0 || scene.ActorCollisionLayers["0"].Unrestricted(0))
+                    throw new Exception("The scripted approach did not cross the blocked strip or kept its layers: "+through+" "+scene.Actors["0"].Position);
+                _events.Start(1); _events.Drain();
+                held=0; while (_events.Status(1)!=FlowStatus.Complete && held++<600) { scene.AdvancePresentation(); _events.Drain(); }
+                if (held>=600 || scene.Actors["0"].Position.X>14.01f || (state.Entities[0].Flags4&0x38)!=0 || scene.ActorCollisionLayers["0"].Unrestricted(0))
+                    throw new Exception("A held scripted approach did not end after 65 still frames or kept its layers: "+held+" "+scene.Actors["0"].Position);
+            }
+            bytes=GC.GetAllocatedBytesForCurrentThread()-before;
+        }
+        if (bytes!=0) throw new Exception("The scripted approach allocates at dispatch, completion or source ticks: "+bytes);
+        GD.Print("XENO_SCRIPTED_APPROACH_LAYERS_PASS runtime_bytes=",bytes," repeat=16 pad_blocked=1 material_unrestricted=1 cleared_on_arrival=1 cleared_after_65_still=1 through_ticks=",through," held_ticks=",held);
+        state.Events=null; scene.Free(); _field=previousField; _events=previousEvents;
     }
 }

@@ -26,13 +26,13 @@ class GearEquipmentImporter:
                 if name=='Frames':row.update(Price=u16(10),MaxHp=u32(4),Weight=u16(8),Agility=byte(20),Attribute9e=byte(21),Attribute9d=byte(22),Attribute9f=byte(23))
                 elif name=='Engines':row.update(Price=u16(10),MaxFuel=u16(6),Output=byte(12),Scale=byte(13),Response=byte(14))
                 elif name=='Armour':row.update(Price=u16(4),Defence=u16(8),EtherDefence=u16(10))
-                elif name=='Accessories':row.update(Price=u16(4),Weight=u16(6),Defence=byte(13),EtherDefence=byte(14),Fire=byte(16),Water=byte(17),Wind=byte(18),Earth=byte(19),Power=byte(20),Effect=byte(21),EffectValue=u16(22),Accuracy=byte(24),Duration=byte(26))
-                else:row.update(Price=u16(8),Compatibility=u32(4),PowerTrait=byte(14),Accuracy=byte(16),StatusChance=byte(17),StatusMask=u16(18))
+                elif name=='Accessories':row.update(Price=u16(4),Weight=u16(6),Defence=byte(13),EtherDefence=byte(14),Fire=byte(16),Water=byte(17),Wind=byte(18),Earth=byte(19),Power=byte(20),Effect=byte(21),EffectValue=u16(22),Accuracy=byte(24),Duration=byte(26),EtherAmp=byte(27),Group=u16(8))
+                else:row.update(Price=u16(8),Compatibility=u32(4),PowerTrait=byte(14),Accuracy=byte(16),StatusChance=byte(17),StatusMask=u16(18),Class=byte(15))
                 rows.append(row)
             self.catalog[name]=rows
         kernel=disc.file(disc.dirs[16]+1)
         self.catalog['PilotNames']=self.pilot_names(kernel)
-        self.catalog['Defaults']=[dict(Frame=kernel[at+2],Engine=kernel[at+3],PrimaryWeapon=kernel[at+4],SecondaryWeapon=kernel[at+5],TertiaryWeapon=kernel[at+7],Armour=kernel[at+8],Accessories=list(kernel[at+9:at+12]),Weapon=kernel[at+12],WeightCapacity=kernel[at+0x75]) for at in range(0x978,0x978+20*0xa4,0xa4)]
+        self.catalog['Defaults']=[dict(Frame=kernel[at+2],Engine=kernel[at+3],PrimaryWeapon=kernel[at+4],SecondaryWeapon=kernel[at+5],TertiaryWeapon=kernel[at+7],Armour=kernel[at+8],Accessories=list(kernel[at+9:at+12]),Weapon=kernel[at+12],WeightCapacity=kernel[at+0x75],SecondGun=kernel[at+0xf],Attribute74=kernel[at+0x74]) for at in range(0x978,0x978+20*0xa4,0xa4)]
 
     @staticmethod
     def pilot_names(kernel):

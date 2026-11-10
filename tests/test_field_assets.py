@@ -58,6 +58,45 @@ class FieldAssetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             with self.assertRaisesRegex(ValueError,'Invalid shared compass TIM'):importer.export_compass(Path(folder))
 
+    def test_sprite_page_tables_follow_the_actors_that_select_a_bank(self):
+        def program(*entries):
+            edges=[dict(commands=[dict(type='actor.sprite',args=dict(actor='4',asset=2)),dict(type='actor.sprite',args=dict(actor='5',asset=0))])]
+            return dict(catalog=[dict(nodes={'a':dict(transitions=edges)})],source=dict(sprite_pages=list(entries)))
+        table={'1':[320,256]}
+        self.assertEqual(FieldAssetImporter.page_tables(program(dict(actor=4,pages=table),dict(actor=4,pages=table))),{2:table})
+        with self.assertRaisesRegex(ValueError,'differently'):FieldAssetImporter.page_tables(program(dict(actor=4,pages=table),dict(actor=4,pages={'1':[384,256]})))
+        with self.assertRaisesRegex(ValueError,'variables'):FieldAssetImporter.page_tables(program(dict(actor=5,pages=None)))
+
+    def test_strip_source_runs_on_across_texture_pages(self):
+        # da in fields 187/283/285 scrolls 128 words from x=704: words 704..767 then 768..831, one picture.
+        importer=FieldAssetImporter.__new__(FieldAssetImporter);importer.textures={}
+        importer.texture_words=np.zeros((512,1024),dtype=np.uint16)
+        importer.texture_words[0,767]=0x1000;importer.texture_words[0,768]=0x0002   # 4-bit index 1 then index 2
+        importer.texture_words[480,0:16]=[0,31,31<<5]+[0]*13                          # palette row 480: red, green
+        picture=importer.strip_picture(9|(0<<7),480<<6,704,0,128,2).convert('RGBA')
+        self.assertEqual(picture.size,(512,2))
+        self.assertEqual(picture.getpixel((63*4+3,0)),(255,0,0,255))
+        self.assertEqual(picture.getpixel((64*4,0)),(0,255,0,255))
+        self.assertEqual(importer.textures,{})
+
+    def test_copy_footprint_names_every_pixel_its_vram_words_feed(self):
+        # Overlapping e1 copies (fields 525, 573) are drawn as the whole footprint of each rectangle, in order.
+        importer=FieldAssetImporter.__new__(FieldAssetImporter)
+        def footprint(texture,rectangle):
+            x,y,width,height=rectangle;columns,rows=importer.texel_words(texture)
+            return (columns>=x)&(columns<x+width)&(rows>=y)&(rows<y+height)
+        # 4-bit page at x=576 (status 9): word 576+n feeds pixels 4n..4n+3.
+        mask=footprint('texture-0009-7b80-0-0-64-32',(577,10,2,3))
+        self.assertEqual(mask.shape,(32,64))
+        self.assertEqual(sorted({int(column) for column in np.nonzero(mask)[1]}),list(range(4,12)))
+        self.assertEqual(sorted({int(row) for row in np.nonzero(mask)[0]}),[10,11,12])
+        # 8-bit atlas tile from u=4: word 578 feeds u 4..5, the tile edge, so it also feeds the 8-pixel padding.
+        importer.texture_layouts={'texture-0089-7b80-atlas-x':(40,40,[(4,0,8,4,0,0)])}
+        mask=footprint('texture-0089-7b80-atlas-x',(578,0,1,1))
+        rows,columns=np.nonzero(mask)
+        self.assertEqual((int(rows.min()),int(rows.max())),(0,8))
+        self.assertEqual((int(columns.min()),int(columns.max())),(0,9))
+
     def test_padded_regions_keep_large_models_batched_below_surface_limit(self):
         count=300;raw=bytearray(0xa0+count*16)
         struct.pack_into('<I',raw,0,1)
@@ -235,6 +274,19 @@ class FieldAssetTests(unittest.TestCase):
         self.assertEqual(image.getpixel((0, 0)), (255, 0, 0, 255))
         self.assertEqual(image.getpixel((1, 0)), (0, 0, 0, 0))
 
+    def test_texel_words_map_page_and_padded_atlas_pixels_to_vram(self):
+        # Overlapping e1 rectangles are drawn by the words each texel reads.
+        importer=object.__new__(FieldAssetImporter);importer.textures={}
+        importer.texture_words=np.zeros((512,1024),dtype=np.uint16)
+        columns,rows=importer.texel_words('texture-0001-0000-4-2-8-3')
+        # 4-bit page 1 (x 64): four texels share a word.
+        self.assertEqual(columns.tolist(),[[65,65,65,65,66,66,66,66]]*3);self.assertEqual(rows[:,0].tolist(),[2,3,4])
+        key=importer.texture(0x105,0,layout=(40,40,[(2,0,4,4,0,0)]))
+        columns,rows=importer.texel_words(key)
+        # 16-bit page (320,0): tile texels 8..11 read words 322..325; the edge copy clamps.
+        self.assertEqual(columns[8,:14].tolist(),[322]*9+[323,324,325,325,325])
+        self.assertEqual(rows[:14,8].tolist(),[0]*9+[1,2,3,3,3])
+
     def test_tim_upload_replaces_pixels_and_its_palette_row(self):
         # fe 77 / US80070340: pixels go to the instruction's (x,y); the palette
         # goes to (0,0xe8+row), or stays at the TIM's rectangle for row 0xff.
@@ -353,3 +405,21 @@ class FieldAssetTests(unittest.TestCase):
             self.assertEqual(message['auto_close_ticks'],1)
         with self.assertRaisesRegex(ValueError,'Nonterminal confirmable'):
             messages(struct.pack('<IH2B',0,8,24,4)+bytes((32,15,13,128,33,0)))
+
+
+class AtomicTextureRunTests(unittest.TestCase):
+    @staticmethod
+    def program(nodes):
+        return dict(catalog=[dict(id='flow',nodes=nodes)])
+
+    def test_consecutive_copies_form_one_script_step(self):
+        patch=lambda name,to:dict(transitions=[dict(to=to,commands=[dict(type='textures.patch',args=dict(patch=name))])])
+        nodes={'a':patch('05c7','b'),'b':patch('05d5','c'),'c':dict(transitions=[dict(to='d',commands=[dict(type='wait',args=dict(ticks=31))])]),'d':patch('0612','e'),'e':patch('0620','f')}
+        runs=FieldAssetImporter.atomic_texture_runs(self.program(nodes))
+        self.assertEqual(runs,{'05c7':('05c7','05d5'),'05d5':('05c7','05d5'),'0612':('0612','0620'),'0620':('0612','0620')})
+
+    def test_a_branch_ends_the_step(self):
+        nodes={'a':dict(transitions=[dict(to='b',commands=[dict(type='textures.patch',args=dict(patch='1'))]),dict(to='c',when={'path':['x'],'value':1},commands=[])]),
+               'b':dict(transitions=[dict(to='c',commands=[dict(type='textures.patch',args=dict(patch='2'))])])}
+        runs=FieldAssetImporter.atomic_texture_runs(self.program(nodes))
+        self.assertEqual(runs['1'],('1',))

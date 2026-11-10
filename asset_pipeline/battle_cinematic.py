@@ -199,7 +199,8 @@ class BattleCinematicCompiler:
         """
         if not hasattr(self,'_probe'):
             field,battle,options=self._arguments
-            self._probe=BattleCinematicCompiler(self.disc,field,battle,**options);self._probed={}
+            # The dry run links against the same declared roster (the installer passed as arena).
+            self._probe=BattleCinematicCompiler(self.disc,field,battle,arena=self.arena,**options);self._probed={}
         probe=self._probe;rig=self.rigs[self.context['actors'][actor]['rig']]
         if 32<=action<48 or action>=80:return None,current
         def attempt(bank):
@@ -244,21 +245,34 @@ class BattleCinematicCompiler:
                         if left is not None:carried[actor]=left
                     break
 
-    def convertible(self,actor,target,action,damage_types=(0,2,4,5)):
-        """Dry-run one root action with all requests it makes; installs nothing into this program."""
+    def convertible(self,actor,target,action,damage_types=(0,2,4,5),with_effects=False):
+        """Dry-run one root action with all requests it makes; installs nothing into this program.
+
+        with_effects also compiles the Gear effect programs the action requests (normally compiled only when the
+        whole program links), so an action whose effect does not convert is reported here instead of failing the
+        install later.
+        """
         if not hasattr(self,'_probe'):
             field,battle,options=self._arguments
-            self._probe=BattleCinematicCompiler(self.disc,field,battle,**options);self._probed={}
-        probe=self._probe;key=(str(actor),str(target),action,tuple(damage_types))
+            # The dry run links against the same declared roster (the installer passed as arena).
+            self._probe=BattleCinematicCompiler(self.disc,field,battle,arena=self.arena,**options);self._probed={}
+        probe=self._probe;key=(str(actor),str(target),action,tuple(damage_types),with_effects)
         if key in self._probed:return self._probed[key]
+        requested=set(probe.effect_requests)
         probe.context=deepcopy({name:value for name,value in self.context.items() if name!='declare_clone'});probe.context['declare_clone']=probe.declare_clone
         known=set(probe.variants);probe.pending=[]
         try:
             for damage_type in damage_types:probe.variant(key[0],key[0],key[1],action,damage_type)
             probe.compile_variants();result=True
+            if with_effects:
+                from .battle_effects import BattleEffectCompiler
+                scratch=BattleEffectCompiler(self.disc,probe.context['actors'],asset_namespace=f'{self.arena.field}.{self.arena.battle}.probe',clock_path=['presentation','actor_tick'])
+                for identifier,args in list(probe.effect_requests.items()):
+                    if identifier not in requested:scratch.compile(identifier,args,probe.rigs[probe.context['actors'][args['actor']]['rig']])
         except ValueError:
             # A failed closure must not leave half-registered drawings for a later probe to trust.
             for identity in set(probe.variants)-known:del probe.variants[identity]
+            for identifier in set(probe.effect_requests)-requested:del probe.effect_requests[identifier]
             probe.pending=[];result=False
         self._probed[key]=result;return result
 

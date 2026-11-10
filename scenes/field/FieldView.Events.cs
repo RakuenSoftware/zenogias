@@ -42,6 +42,8 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
             if(package.Configuration!=program.GetProperty("source").GetProperty("worldmap").GetInt32())throw new InvalidOperationException("The installed world-map package belongs to another map.");
             bindings.BindWorldMap(new WorldMapEncounters(package,mapEncounters.GetProperty("armed").GetBoolean()));
         }
+        // The map party leader walks at the retail speed (8 map units per frame at 30 Hz, 0x8008a384).
+        if(program.TryGetProperty("worldmap_travel",out var mapTravel))Field.MovementSpeed=mapTravel.GetProperty("foot_speed").GetSingle();
         var catalog = program.GetProperty("catalog"); var programs = new FlowProgram<XenoWorld, XenoPresentation>[programSlots.IsEmpty?catalog.GetArrayLength():programSlots.Length]; int slot = 0;
         _scriptProgramNames=new string[programs.Length];
         while(slot<programs.Length)

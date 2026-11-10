@@ -61,18 +61,27 @@ class AudioAssetImporter:
             folder = Path(temporary)
             jobs,provenance = [],[]
             for request_index,(kind,identifier,destination) in enumerate(requests):
-                if kind not in ('music','sound','field_sound','gear_sound','gear_base_sound','party_gear_sound','battle_sound','battle_voice','character_sound','sprite_sound','ability_sound'):raise ValueError('Unknown audio asset family.')
+                if kind not in ('music','sound','field_sound','movie_sound','gear_sound','gear_base_sound','party_gear_sound','battle_sound','battle_voice','character_sound','sprite_sound','ability_sound'):raise ValueError('Unknown audio asset family.')
                 sound_id=identifier;additional_banks=[]
-                if kind in ('sound','field_sound'):
+                if kind in ('sound','field_sound','movie_sound'):
                     bank = self.disc.file(24)
                     sequence = self.disc.file(self.disc.dirs[4]+0xa8-2)
+                    if kind=='movie_sound':
+                        # 80085788: fe a0 cue list n reads sound set index 0x115+n of
+                        # directory 0x1c; 80085678 plays its sounds against the movie.
+                        cue_list,sound_id=divmod(identifier,65536)
+                        if not 0<=cue_list<0xff:raise ValueError('Invalid original movie cue list.')
+                        sequence=self.disc.file(self.disc.dirs[28]+0x115+cue_list-2)
+                        if sequence[:4]!=b'seds' or len(sequence)<24:raise ValueError('Movie cue list has no original sound set.')
+                        # 80085678 names a sound by the set's identifier (handle +0x14) in the high half.
+                        sound_id|=struct.unpack_from('<H',sequence,20)[0]<<16
                     # The field's common sequences also select resident bank1
                     # (night insects, sound273); file26 is the same bank1 used
                     # by the original battle loader's directory2C/file6.
                     common=self.disc.file(26)
                     if common[:4]!=b'wds ' or struct.unpack_from('<H',common,32)[0]!=1:raise ValueError('Missing original common field sample bank1.')
                     additional_banks=[common]
-                    if kind=='sound':
+                    if kind in ('sound','movie_sound'):
                         # The boot loader also keeps directory0/file5 resident.
                         # Field explosions (for example sound148) select bank2.
                         resident=self.disc.file(27)
@@ -80,9 +89,14 @@ class AudioAssetImporter:
                         additional_banks.append(resident)
                     if kind=='field_sound':
                         resource,sound_id=divmod(identifier,65536)
-                        selected=self.disc.file(self.disc.dirs[28]+resource)
-                        if resource>=128 or selected[:4]!=b'wds ':raise ValueError('Invalid original field sample bank.')
-                        additional_banks.append(selected)
+                        # 8008aacc: resource n < 0x80 is index n+2 of directory 0x1c,
+                        # n >= 0x80 index (n&0x7f)+0x1f of directory 0x2d (80028470(0x2c,1));
+                        # 8004f370, which would select directory 0x1c file 4, is never set.
+                        if not 0<=resource<0x100:raise ValueError('Invalid original field sample bank.')
+                        selected=self.disc.file(self.disc.dirs[28]+resource if resource<0x80 else self.disc.dirs[45]+(resource&0x7f)+0x1d)
+                        if selected[:4]!=b'wds ':raise ValueError('Invalid original field sample bank.')
+                        # Resource 0 is the resident bank 0 itself (byte-identical to file 24).
+                        if selected!=bank:additional_banks.append(selected)
                 elif kind=='battle_sound':
                     # Battle-event loader reads file4 in directory20. The disc FAT
                     # directory entry addresses file2, hence the two-file offset.
@@ -188,8 +202,9 @@ class AudioAssetImporter:
                     # Vierge is selector 0 operand 3 (`04 03 00 00`, bank 4) and Stier
                     # operand 7 (`04 07 00 00`, bank 8); the second Gigafoot model of
                     # enemy set 2 is selector 3 (base 99) operand 9, bank 108, which
-                    # like 198 holds the sequence alone.
-                    if auxiliary not in (2,4,5,6,8,108,166,167,173,194,198,220):raise ValueError('Unverified Gear sound resource.')
+                    # like 198 holds the sequence alone. The guest Gear 0x11 of formation flag
+                    # 0x10 is selector 0 operand 0x12 (`04 12 00 00`), bank 19, also the sequence alone.
+                    if auxiliary not in (2,4,5,6,8,19,108,166,167,173,194,198,220):raise ValueError('Unverified Gear sound resource.')
                     resource=RigAssetImporter.parts(self.disc.file(self.disc.dirs[42]+auxiliary-2))
                     if len(resource)!=2:raise ValueError('Gear sound resource is not a model and sound pair.')
                     members=RigAssetImporter.parts(resource[1])
@@ -269,7 +284,7 @@ class AudioAssetImporter:
                         payload=None
                         # The boot loader keeps directory0 files 4 and 5 (files 26 and 27, banks 1 and 2) resident
                         # beside bank0, as the field sounds above rely on; music that switches to them (FC/7C 1,
-                        # e.g. music 24, 26, 36, 37) finds them there before any field bank.
+                        # e.g. music 24 in field 80, the Lair hangar, and 26, 36, 37) finds them there before any field bank.
                         for candidate in (self.disc.file(file) for file in (26,27,*(self.disc.dirs[28]+17+index*2 for index in range(80)))):
                             if len(candidate)>=34 and candidate[:4]==b'wds ' and struct.unpack_from('<H',candidate,32)[0]==bank_id:
                                 payload=candidate;break

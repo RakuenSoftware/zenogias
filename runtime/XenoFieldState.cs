@@ -140,23 +140,42 @@ public sealed class FieldCheckpointState
         return checkpoint;
     }
 }
+/// <summary>One question of the menu program's save prompt: its text rows and its two answers, left then right.</summary>
+public sealed record SavePromptQuestion(string[] Lines,string Left,string Right);
+public enum SavePromptStep { Question, Confirmation, Save, Declined }
+/// <summary>Menu request 6 (fe da, menu program 801c57a4): "Save?" then, unless saving, "Are you sure you don't need to save?".</summary>
+public sealed record SavePromptPlan(SavePromptQuestion Question,SavePromptQuestion Confirmation)
+{
+    /// <summary>801caa38 starts on the right answer and returns 1 for the left one; cancel (801ea8fc) returns 0.
+    /// 801c57a4: the question's left answer (No) or cancel asks the confirmation; its right answer saves. The
+    /// confirmation's left answer (Yes) declines; its right answer (No) or cancel saves.</summary>
+    public static SavePromptStep Answer(SavePromptStep step,bool left,bool cancelled) => step switch
+    {
+        SavePromptStep.Question => left || cancelled ? SavePromptStep.Confirmation : SavePromptStep.Save,
+        SavePromptStep.Confirmation => left && !cancelled ? SavePromptStep.Declined : SavePromptStep.Save,
+        _ => throw new InvalidOperationException("The save prompt has already been answered.")
+    };
+}
 public sealed class FieldMenuState
 {
     public int Mode { get; private set; }
+    /// <summary>The fe da prompt in front of the save-point menu; null for the menu-button and fe 55 invocations.</summary>
+    public SavePromptPlan? SavePrompt { get; private set; }
     public PresentationReceipt? Receipt { get; private set; }
-    public bool Request(int mode,in PresentationReceipt receipt)
+    public bool Request(int mode,in PresentationReceipt receipt,SavePromptPlan? prompt=null)
     {
         if (Receipt.HasValue || !receipt.Awaited) return false;
-        Mode=mode; Receipt=receipt; return true;
+        if (prompt!=null && mode!=1) throw new ArgumentException("A save prompt precedes only the save-point menu.");
+        Mode=mode; SavePrompt=prompt; Receipt=receipt; return true;
     }
     public bool Finish(IFlowControl<XenoWorld> events,in PresentationReceipt receipt)
     {
         if (Receipt!=receipt || !events.Complete(receipt)) return false;
-        Receipt=null; return true;
+        Receipt=null; SavePrompt=null; return true;
     }
     public bool Cancel(in PresentationReceipt receipt)
     {
-        if (Receipt!=receipt) return false; Receipt=null; return true;
+        if (Receipt!=receipt) return false; Receipt=null; SavePrompt=null; return true;
     }
 }
 public sealed class FieldEncounterState
@@ -214,6 +233,7 @@ public sealed class XenoFieldState
     public readonly ScriptRequestState[] Requests;
     public readonly FieldParticleOperands ParticleOperands = new();
     public readonly FieldInputState Input = new();
+    public readonly FieldLaunchState Launch = new();
     public readonly FieldCameraOrbitOperands CameraOrbit = new();
     public readonly FieldCameraSnapshot CameraSnapshot = new();
     public readonly FieldCameraOrbitControl CameraOrbitControl = new();

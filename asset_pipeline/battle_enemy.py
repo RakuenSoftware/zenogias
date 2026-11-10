@@ -140,6 +140,11 @@ class BattleEnemyCompiler:
                     # never needs to dispatch source context byte offsets.
                     kind={0:'end',1:'attack',2:'approach',3:'default_animation',4:'animation',7:'copy_enemy',12:'show_name',13:'prepare_ability',14:'delay',15:'camera',16:'hide_name'}.get(b)
                     if kind is None:raise ValueError(f'Untranslated enemy action context {b} at {pc:#x}.')
+                    if self.program==2 and kind not in ('end','show_name','delay','hide_name'):
+                        # Retail 800793f0 queues a reaction's contexts behind the player's attack; an
+                        # attack context (80078998) would evaluate and commit inside the reaction,
+                        # before the player's own commit. No disc-1 reaction reaches one.
+                        raise ValueError(f'Unconverted reaction action context {b} at {pc:#x}.')
                     if b==13:
                         if pc<self.entry+4 or self.source[pc-4:pc-2]!=bytes((0x3d,4)):raise ValueError('A queued ability needs its authored literal argument.')
                         self.ability_ids.add(struct.unpack_from('<H',self.source,pc-2)[0])
@@ -350,8 +355,10 @@ class BattleEnemyCompiler:
             elif op==0x62:
                 # Retail table entry 8006fc3c+61*4 is the dispatcher's common
                 # exit 8007f89c itself: no handler runs, no operand is read
-                # and only the program counter advances.
-                pass
+                # and only the program counter advances. The reaction runner
+                # 80079ab0 alone tests the opcode first (80079bb0) and then
+                # returns 1, which ends an on-foot attacker's turn.
+                if self.program==2:effects.append(set_(['battle_ai','reaction_ends_turn'],True))
             elif op in (0x81,0x82,0x83,0x85,0x8f,0x90):
                 word=op in (0x82,0x90)
                 conditions=dict(path=self.variable('words' if word else 'bytes',a),op={0x81:'eq',0x82:'eq',0x83:'lte',0x85:'gte',0x8f:'ne',0x90:'ne'}[op],value=b+c*256 if word else b)

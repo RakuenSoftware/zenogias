@@ -70,6 +70,16 @@ public sealed class BattleParticipant
             if (ReferenceEquals(active[index], record)) { _character = record; _mounted = record.Mounted; record.BeginEncounter(); return; }
         throw new InvalidOperationException("An encounter cannot use an inactive party member.");
     }
+    /// <summary>A guest Gear of formation flag 10h: an encounter-local record in a party slot that no roster owns
+    /// (loader 801e5488..801e5590, 8009b098). It acts as a party fighter and is discarded with the encounter.</summary>
+    public bool Guest { get; private set; }
+    internal void SetGuest(CharacterState guest)
+    {
+        ArgumentNullException.ThrowIfNull(guest);
+        if (_roster != null || _character != null || _slot >= 3) throw new InvalidOperationException("A guest Gear needs an empty party slot outside the roster.");
+        // 801e4120: every entity of a guest-Gear formation is mounted.
+        _character = guest; _mounted = true; Guest = true; guest.BeginEncounter();
+    }
     public void SetEnemy(CharacterState enemy)
     {
         ArgumentNullException.ThrowIfNull(enemy);
@@ -155,6 +165,9 @@ public sealed class BattleState
     public Vector3[,] GearPositions { get; } = new Vector3[8,2];
     public BattleWaypoint[][][] Routes { get; set; } = [];
     public int RemainingAp, Chain, PlayerHitMask, SelectedTarget = -1;
+    /// <summary>Retail [800c3eac]+2cch/+2d6h: this turn's on-foot input codes (0 = X, 2 = 1-AP, 3 = 2-AP input), cleared at turn start (80085e78).</summary>
+    public readonly byte[] InputCodes = new byte[FootDeathblowPatterns.Width];
+    public int InputCount;
     /// <summary>Retail Gear attack input: completed inputs this turn ([800c3eac]+2e7h), the opened Deathblow tier (+2cch, -1 when closed) and the level latched at turn start (800d2c34).</summary>
     public int GearStep, GearTier = -1, GearTurnLevel;
     public bool FormationCommitted;
@@ -163,6 +176,14 @@ public sealed class BattleState
     public BattleRewards Rewards { get; set; } = new();
     public bool HealBaseStats;
     public int DamageResultMask,RecoveryMask;
+    /// <summary>
+    /// Retail 800d2ca4..a8: bytes 20h..23h of the last evaluated attack record (byte 22h takes the attacker's
+    /// element when its low six bits are clear) and the record index (800d2caa). Written once per attack
+    /// evaluation by 80099fb0 (on foot) or 8009c9c4 (Gear); item evaluation leaves it stale.
+    /// </summary>
+    public AttackInput LastAttack;
+    /// <summary>Retail 800c48e8: cleared when an evaluation starts (80085ccc, 80085c48), set by the commit 80085618.</summary>
+    public int DefeatedMask;
     public BattleParticipant this[int slot] => _participants[slot];
 
     /// <summary>Change a party participant's body without replacing its roster record or resources.</summary>
@@ -193,6 +214,18 @@ public sealed class BattleState
         actor.SetBody(mounted);actor.Character.Mounted=mounted;actor.Row=row;actor.Member=member;actor.Home=home;actor.Position=home;return CommandResult.Success;
     }
 
+    /// <summary>Formation flag 10h (loader 801e5384..801e54ac) replaces the packed party: battle slot 0 is party slot 0
+    /// (8006f368, no available/frame test), slots 1 and 2 are the two guest records, and every slot is mounted
+    /// (801e4120).</summary>
+    internal void FieldEscort(XenoWorld world,CharacterState first,CharacterState second)
+    {
+        var leader=world.PartyRecord(0) ?? throw new InvalidOperationException("A guest-Gear formation needs a member in party slot 0.");
+        for (int slot=0;slot<3;slot++) if (_participants[slot].Filled) _participants[slot].Character.EndEncounter();
+        _participants[0]=new(world.Roster,0,leader,true);
+        _participants[1]=new(1);_participants[1].SetGuest(first);
+        _participants[2]=new(2);_participants[2].SetGuest(second);
+    }
+
     internal BattleState(XenoWorld world)
     {
         for (int slot = 0; slot < SlotCount; slot++)
@@ -203,7 +236,7 @@ public sealed class BattleState
     }
 }
 
-public enum CombatOperation : byte { Physical, Healing, ResourceDamage, Drain, Status, PostAttack, ApplyDamage, StatusDuration, ExpireStatus, TickReadiness, SelectReady, ReloadReadiness, InitializeReadiness, BeginDecision, AppendAction, ChooseTarget, ChooseHiddenEnemy, ChooseMatchingLoadout, SelectPartyRow, CountRow, NavigateTarget, PrioritizeTargets, BeginSequence, AdvanceSequence, FinishSequence, CalculatePlan, AdvanceTurn, AwardResults, PublishNotices, CommitRewardGold, RollDrops, DeliverResults, FinalizeResults, ApplyLevels, ApplyApLevels, ApplyUnlocks, AttemptEscape, ItemEffect, ConsumeItem, SelectAbilityTargets, BuildItemInventory, ItemTransaction, Recovery, GearRepair, GearStatus, GearFuel, ReloadAllReadiness, SetHidden, ClearStatus }
+public enum CombatOperation : byte { Physical, Healing, ResourceDamage, Drain, Status, PostAttack, ApplyDamage, StatusDuration, ExpireStatus, TickReadiness, SelectReady, ReloadReadiness, InitializeReadiness, BeginDecision, AppendAction, ChooseTarget, ChooseHiddenEnemy, ChooseMatchingLoadout, SelectPartyRow, CountRow, NavigateTarget, PrioritizeTargets, BeginSequence, AdvanceSequence, FinishSequence, CalculatePlan, AdvanceTurn, AwardResults, PublishNotices, CommitRewardGold, RollDrops, DeliverResults, FinalizeResults, ApplyLevels, ApplyApLevels, ApplyUnlocks, AttemptEscape, ItemEffect, ConsumeItem, SelectAbilityTargets, BuildItemInventory, ItemTransaction, Recovery, GearRepair, GearStatus, GearFuel, ReloadAllReadiness, SetHidden, ClearStatus, GearFrameRepair }
 
 /// <summary>Concrete, load-bound request parameters; participant references never contain stat copies.</summary>
 public readonly record struct CombatCommand(
@@ -237,4 +270,5 @@ public readonly record struct CombatCommand(
     BattleParticipant[]? Targets = null,
     AttackProfile[]? Profiles = null,
     int[]? Categories = null,
-    BattleItem Item = default);
+    BattleItem Item = default,
+    Func<XenoWorld,CommandResult>?[]? Reactions = null);

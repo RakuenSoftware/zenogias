@@ -40,12 +40,13 @@ public sealed partial class XenoSceneBindings
                 return value;
             };
         }
-        Func<XenoWorld,long>? messageIndex=null,portraitIndex=null;
+        Func<XenoWorld,long>? messageIndex=null,portraitIndex=null; var numberRegisters=new Func<XenoWorld,long>?[4];
         if (command.TryGetProperty("args_from", out var operands))
             foreach (var operand in operands.EnumerateObject())
             {
                 if (type=="dialogue.portrait" && operand.Name=="character") { portraitIndex=IntegerPath(operand.Value); continue; }
                 if (type=="dialogue.open" && operand.Name=="message") { messageIndex=IntegerPath(operand.Value); continue; }
+                if (type=="dialogue.open" && operand.Name is "number0" or "number1" or "number2" or "number3") { numberRegisters[operand.Name[^1]-'0']=IntegerPath(operand.Value); continue; }
                 if (type != "dialogue.open" || operand.Name != "style") throw new ArgumentException("Unbound dialogue operand: " + operand.Name);
                 var path = operand.Value;
                 if (path.GetArrayLength()==2 && path[0].GetString()=="presentation" && path[1].GetString()=="dialogue_style" && field.Cinematic is { } cinematic) { style=_=>cinematic.Dialogue; continue; }
@@ -112,7 +113,7 @@ public sealed partial class XenoSceneBindings
             case "dialogue.close": execute = (XenoWorld _, in PresentationReceipt _) => { scene.CloseDialogue(actorId); return Error.Ok; }; break;
             default:
                 var sourceMessage=args.GetProperty("message");
-                DialogueMessage?[] messages;
+                DialogueMessage?[] messages; DialogueNumberTemplate?[] numbered; int numberMask=0;
                 if (sourceMessage.TryGetProperty("variants",out var variants))
                 {
                     if (messageIndex==null || variants.GetArrayLength()==0) throw new ArgumentException("A dialogue variant needs its bound source parameter.");
@@ -122,19 +123,23 @@ public sealed partial class XenoSceneBindings
                         int index=variant.GetProperty("index").GetInt32();
                         if (index is <0 or >1279) throw new ArgumentException("Invalid original dialogue name index."); maximum=Math.Max(maximum,index);
                     }
-                    messages=new DialogueMessage?[maximum+1];
+                    messages=new DialogueMessage?[maximum+1]; numbered=new DialogueNumberTemplate?[maximum+1];
                     foreach (var variant in variants.EnumerateArray())
                     {
                         int index=variant.GetProperty("index").GetInt32();
-                        if (messages[index]!=null) throw new ArgumentException("Duplicate installed dialogue name index.");
-                        messages[index]=DialogueMessage.Load(variant.GetProperty("message"));
+                        if (messages[index]!=null || numbered[index]!=null) throw new ArgumentException("Duplicate installed dialogue name index.");
+                        numbered[index]=DialogueNumberTemplate.Load(variant.GetProperty("message"));
+                        if (numbered[index] is { } template) numberMask|=template.RegisterMask; else messages[index]=DialogueMessage.Load(variant.GetProperty("message"));
                     }
                 }
                 else
                 {
                     if (messageIndex!=null) throw new ArgumentException("A dialogue parameter has no installed variants.");
-                    messages=[DialogueMessage.Load(sourceMessage)];
+                    numbered=[DialogueNumberTemplate.Load(sourceMessage)];
+                    if (numbered[0] is { } template) { numberMask=template.RegisterMask; messages=[null]; } else messages=[DialogueMessage.Load(sourceMessage)];
                 }
+                for (int register=0;register<4;register++)
+                    if ((numberMask>>register&1)!=0 != (numberRegisters[register]!=null)) throw new ArgumentException("A dialogue number control needs exactly its bound window register.");
                 scene.PrepareDialogue(actorId);
                 var font=scene.DialogueFont??ThemeDB.FallbackFont;
                 foreach (var preparedMessage in messages)
@@ -153,8 +158,16 @@ public sealed partial class XenoSceneBindings
                 bool dismiss = !args.TryGetProperty("dismiss_on_confirm", out var confirm) || confirm.GetBoolean();
                 execute = (XenoWorld world, in PresentationReceipt _) =>
                 {
-                    long messageKey=messageIndex?.Invoke(world)??0;
-                    if ((ulong)messageKey>=(ulong)messages.Length || messages[messageKey] is not { } message) return Error.InvalidData;
+                    DialogueMessage message; long messageKey=messageIndex?.Invoke(world)??0;
+                    if ((ulong)messageKey>=(ulong)messages.Length) return Error.InvalidData;
+                    if (numbered[messageKey] is { } template)
+                    {
+                        Span<long> words=stackalloc long[4];
+                        for (int register=0;register<4;register++) words[register]=numberRegisters[register]?.Invoke(world)??0;
+                        message=template.Open(words);
+                    }
+                    else if (messages[messageKey] is { } selected) message=selected;
+                    else return Error.InvalidData;
                     var current = style(world); uint flags = literalFlags; DialogueStyle layout;
                     if (world.Battle != null || field.Cinematic != null)
                     {

@@ -31,6 +31,15 @@ class MessageControlTests(unittest.TestCase):
         self.assertEqual(message['text'],'A.B')
         self.assertEqual(message['tokens'],[dict(type='item_name',offset=1),dict(type='pause',offset=2,ticks=4)])
 
+    def test_number_controls_name_their_window_register_and_glyph_row(self):
+        from asset_pipeline.text import format_number
+        source=struct.pack('<IHBB',0,8,24,4)+bytes((32,15,10,1,15,12,0,15,9,3,0))
+        tokens=messages(source)[0]['tokens']
+        self.assertEqual([(t['type'],t['offset'],t['register'],'minus' in t) for t in tokens],[('number',1,1,False),('number',1,0,True),('number',1,3,False)])
+        self.assertEqual(tokens[0]['digits'],'0123456789')
+        self.assertEqual([format_number(tokens[0],150),format_number(tokens[0],-1),format_number(tokens[1],7),format_number(tokens[1],-7)],['150','4294967295','+7','-7'])
+        with self.assertRaises(ValueError):messages(struct.pack('<IHBB',0,8,24,4)+bytes((15,10,4,0)))
+
     def test_source_pause_and_close_counters_are_normalized(self):
         for value in range(256):
             source = struct.pack('<IHBB', 0, 8, 12, 4) + bytes((15,0,value,32,15,2,value,0))
