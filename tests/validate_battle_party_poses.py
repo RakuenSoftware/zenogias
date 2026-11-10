@@ -9,6 +9,12 @@ death animation 0x15; outcome 1 (defeat, or a victory whose event set 800d2d50) 
 animation. The routines run unmodified in an emulator; their callees are recorded and returned from:
 800245d8 (sprite animation), 800bfc80 (retire the sprite's child effects), 800b39c0 (fader), 800be790 (one frame),
 800bc404 (battle camera on an actor mask), 800ba8f4 (ground the sprite).
+
+Opening flight: for every party sprite bank, animation 0x17 runs with the retail handlers of each operation that moves
+the sprite (kernel 8001fbe4 for bc d8/a9/aa/a3/a1/8a, battle 800ba768 for op 89, mover 80022cdc per tick) on a flat
+floor, in both facings, and the converted drawing program (BattleEffectCompiler.party_opening) must issue the same
+operations with the same values; the retail landing comes after exactly the flight ticks the converted jump computes.
+Gear bodies: the only store of a sprite into 800ccb3c is 801e6890 (801e67a4), so no Gear is posed.
 """
 import hashlib
 import math
@@ -194,6 +200,24 @@ def check_openings(disc,executable,overlay,loader):
     return checked
 
 
+def party_sprite_writers(overlay,loader):
+    """Every store into the party/enemy sprite table 800ccb3c (800c3eb0+8c8c) in the battle overlay and its loader:
+    returns (address, stored register) for the stores of a value other than zero."""
+    from capstone import Cs,CS_ARCH_MIPS,CS_MODE_MIPS32,CS_MODE_LITTLE_ENDIAN
+    md=Cs(CS_ARCH_MIPS,CS_MODE_MIPS32|CS_MODE_LITTLE_ENDIAN);md.skipdata=True;found=[]
+    for base,code in ((0x8006faf0,overlay),(0x801e4000,loader)):
+        instructions=list(md.disasm(code,base))
+        for index,instruction in enumerate(instructions):
+            if instruction.mnemonic=='ori' and instruction.op_str.endswith('$zero, 0x8c8c'):
+                offset=instruction.op_str.split(',')[0];pointer=None
+                for following in instructions[index+1:index+8]:
+                    operands=[part.strip() for part in following.op_str.split(',')]
+                    if following.mnemonic=='addu' and offset in operands[1:] and pointer is None:pointer=operands[0];continue
+                    if following.mnemonic not in ('sw','sh','sb') and operands[0] in (offset,pointer):break
+                    if following.mnemonic=='sw' and pointer and operands[1]==f'({pointer})' and operands[0]!='$zero':found.append((following.address,operands[0]))
+    return found
+
+
 def main():
     root=Path(__file__).resolve().parents[1]
     disc_path=next((argument for argument in sys.argv[1:] if not argument.startswith('--')),root/'disc1.bin')
@@ -233,6 +257,12 @@ def main():
     run(cpu,0x801e6bdc,0x801e6c4c)
     assert struct.unpack('<3h',cpu.mem_read((sprites[0]&0x1fffffff)+0xa0,6))==HOME
     with XenogearsDisc(disc_path) as disc:checked+=check_openings(disc,executable,overlay,loader)
+    # Only 801e67a4 (801e6890) fills the table, called for the on-foot party slots (801e6b2c: slot byte +8, mounted,
+    # is zero) and the enemy sprites (801e6770). A Gear body has no entry, so neither the opening nor the end poses
+    # reach it; the battle overlay only clears entries.
+    writers=party_sprite_writers(overlay,loader)
+    assert writers==[(0x801e6890,'$a1')],writers
+    print(f'XENO_PARTY_POSE_GEAR_BODIES sprite_table_writers={[hex(address) for address,_ in writers]} gear_bodies_posed=0')
     print(f'XENO_PARTY_POSE_OPENING mode={poses["opening_entry_mode"]} animation={poses["opening"]:#x} other_modes=none down_included=1')
     print(f'XENO_PARTY_POSES_PASS cases={checked} victory={poses["victory"]:#x} escape={poses["escape"]:#x} escape_frames={poses["escape_frames"]:#x} opening={poses["opening"]:#x} down={poses["down"]:#x}')
 

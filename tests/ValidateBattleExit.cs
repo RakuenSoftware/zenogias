@@ -167,6 +167,11 @@ public partial class ValidateBattleExit : Node
                     if(fight%3000==0)GD.Print($"XENO_BATTLE_EXIT_FIGHT phase={state.Phase} party_hp={state[0].Hp}/{(state[1].Filled?state[1].Hp:-1)} enemy_hp={(state[3].Filled?state[3].Hp:-1)} inputs={inputs} music={loop.Audio.MusicKey}");
                 }
                 if(!await Step(buttons,tick))continue;
+                if(prefix!=null && DisplayServer.GetName()!="headless" && battleTicks is 12 or 24 or 36 or 48 or 90 && loop.FieldView?.Encounter!=null)
+                {
+                    await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);
+                    GetViewport().GetTexture().GetImage().SavePng($"{prefix}-opening-{battleTicks:000}.png");
+                }
                 if(defeatTicks>=0 && loop.Title==null)defeatTicks++;
                 if(outcome=="defeat" && loop.Title!=null && loop.Campaign==null){titleStarted=true;break;}
                 if(outcome!="defeat" && loop.NativeBattle==null && ReferenceEquals(loop.FieldView,retained) && !loop.Paused){returned=true;break;}

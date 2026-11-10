@@ -116,8 +116,9 @@ public partial class FieldView
     /// <summary>800b853c, after the event's closing run and before the result program: a victory (outcome 0; a victory
     /// whose event set 800d2d50 counts as 1) gives every party sprite whose animation is not the death animation 0x15
     /// the victory animation, an escape (2) gives them the escape animation under the fader it has just raised, and a
-    /// defeat poses nobody. tests/validate_battle_party_poses.py runs the routine. Gear bodies take the same call, but
-    /// their animations are not converted, so they keep their stance.</summary>
+    /// defeat poses nobody. tests/validate_battle_party_poses.py runs the routine. The routine walks the sprite table
+    /// 800ccb3c, which only the on-foot party and the enemy sprites fill (801e67a4, called from 801e6b6c when the slot's
+    /// mounted byte +8 is clear), so a Gear body keeps its stance.</summary>
     private void PosePartyAtEnd(BattleState state)
     {
         bool victory=state.Phase==BattlePhase.Victory && !state.Rewards.SilentResult;
