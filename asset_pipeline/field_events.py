@@ -498,14 +498,47 @@ class FieldEventCompiler:
                 length=4;following=self.node_name(pc+length,stack);destination=variable(self.word(pc+2))
                 self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=['party_actors',str(slot)],value=self.actor),effects=[dict(op='set',path=destination,value=slot)],to=following) for slot in range(3)]+[dict(automatic=True,effects=[dict(op='set',path=destination,value=0xff)],to=following)])
                 queue.append((pc+length,stack));continue
-            elif op == 0xfe and ex == 0xc3:
-                # 8009e014 sets bits 0x02000800 of the running entity's flags4:
-                # 0x800 is fe 09's mecha suppression; 0x02000000 is only read by
-                # 80076134, which skips the two-colour overlay pair drawn for
-                # entity kinds -0x22/-0x21 (no converted actor has those kinds).
-                length=2
-                effects.append(dict(op='math',path=['entities',str(self.actor),'flags4'],operator='bit_or',value=0x02000800,bits=32,signed=False))
-                command('actor.mecha_suppression',dict(actor=str(self.actor),suppressed=True))
+            elif op == 0xfe and ex in (0xc3,0xc4):
+                # 8009e014 (fe c3, running entity) and 8009df78 (fe c4, actor
+                # byte@2 through 8009cdb4) set bits 0x02000800 of flags4. 0x800
+                # is fe 09's mecha suppression. 0x02000000 is read only by the
+                # sprite pass 80075b44, which then skips every draw of that
+                # actor (80076134 for kinds -0x22/-0x21, 800761e4 otherwise);
+                # show opcodes 22/24 clear it again (8009de48/8009df10).
+                length=2 if ex==0xc3 else 3;operand=0xfb if ex==0xc3 else self.code[pc+2]
+                def hide(target):
+                    return ([dict(op='math',path=['entities',str(target),'flags4'],operator='bit_or',value=0x02000800,bits=32,signed=False)],
+                            [dict(type=kind,args=args,**{'await':False}) for kind,args in (('actor.mecha_suppression',dict(actor=str(target),suppressed=True)),('actor.visible',dict(actor=str(target),visible=False)))])
+                if operand in (0xfd,0xfe,0xff):
+                    # 8009cdb4: ff/fe/fd are the party slots' actors; an empty slot (0xff) is skipped.
+                    following=self.node_name(pc+length,stack);dispatch=[]
+                    for target in range(self.actors):
+                        flag,hidden=hide(target)
+                        dispatch.append(dict(automatic=True,when=dict(path=['party_actors',str(0xff-operand)],value=target),effects=flag,commands=hidden,to=following))
+                    self.nodes[key]=dict(transitions=dispatch+[dict(automatic=True,to=following)])
+                    queue.append((pc+length,stack));continue
+                target=self.actor if operand==0xfb else operand
+                if target>=self.actors:raise ValueError(f'Unresolved hidden actor {target} at {pc:#x}')
+                flag,hidden=hide(target);effects.extend(flag);commands.extend(hidden)
+            elif op == 0xfe and ex == 0xca:
+                # 800a0ee8 clears flags4 0x2000 (the Gear-model drawing path of
+                # 80075c64) on the running entity. Byte@2 = 0 also zeroes the
+                # model slot's visible byte (+34 of 801f8670[slot]), exactly
+                # fe 5c mode 0; 1 frees the slot (801e8030) and drops the loaded
+                # Gear count 800b2264. Either way the Gear model is no longer
+                # drawn; native rigs are owned by the scene, not freed by script.
+                length=3
+                if self.code[pc+2]>1:raise ValueError(f'Unexpected gear release phase at {pc:#x}')
+                effects.append(dict(op='math',path=['entities',str(self.actor),'flags4'],operator='bit_and',value=-0x2001,bits=32,signed=False))
+                command('actor.rig_visible',dict(actor=str(self.actor),visible=False))
+            elif op == 0xfe and ex == 0xdb:
+                # 80097200 refills one character record ([8005a39c]+26c+a4*n):
+                # HP +4c from +4e and EP +50 from +52, the per-character form of
+                # opcodes 79/7a. The operand is a raw record index.
+                length=4;character=immediate(2)
+                if character>10:raise ValueError(f'Invalid restored character {character} at {pc:#x}')
+                for resource in ('hp','ep'):
+                    effects.append(dict(op='copy',path=['character_stats',str(character),resource],value_path=['character_stats',str(character),'max_'+resource]))
             elif op == 0xfe and ex == 0x25:
                 # 8008d5c8 stores byte@2 at 800b21cd. 80072ad4 then sets the
                 # follow camera's height from the actor every tick when nonzero
@@ -679,20 +712,25 @@ class FieldEventCompiler:
                 enabled=immediate(2)!=0
                 effects.append(dict(op='math',path=['entities',str(self.actor),'flags4'],operator='bit_or' if enabled else 'bit_and',value=0x800 if enabled else -0x801,bits=32,signed=False))
                 command('actor.mecha_suppression',dict(actor=str(self.actor),suppressed=enabled))
-            elif op==0xfe and ex in (0x34,0x35,0x36,0x37):
-                length=7;actor=self.code[pc+4]
+            elif op==0xfe and ex in (0x30,0x31,0x32,0x33,0x34,0x35,0x36,0x37):
+                # 8008e3e8/8008e414/8008e440/8008e46c pass the running entity's
+                # flag halfword (+0/+2/+4/+6) to 8008e148: continue when it
+                # shares a bit with word@2, else jump to word@4. fe 34..37 are
+                # the same tests on the actor selected by byte@4 (jump at @5).
+                selected_actor=ex>=0x34;length=7 if selected_actor else 6;jump=self.word(pc+length-2)
+                actor=self.code[pc+4] if selected_actor else self.actor
                 actor=self.actor if actor==0xfb else self.player_actor if actor==0xff else actor
                 if actor>=self.actors:raise ValueError('Invalid field flag actor.')
                 mask=self.word(pc+2)<<(16 if ex&1 else 0)
-                bank='flags0' if ex<0x36 else 'flags4'
+                bank='flags0' if ex&3<2 else 'flags4'
                 if bank=='flags4' and mask&0x4000:
                     wait_key=key+'.surface';check=key+'.surface_flags';selected=['entities',str(actor),'surface_contact'];flags_path=['entities',str(actor),'flags4']
                     self.nodes[key]=dict(transitions=[dict(automatic=True,commands=[dict(type='actor.surface_probe',args=dict(actor=str(actor),target=str(self.player_actor)),**{'await':True})],to=wait_key)])
                     self.nodes[wait_key]=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',self.id]),effects=[dict(op='copy',path=selected,scope='facts',value_path=['intersects']),dict(op='math',path=flags_path,operator='bit_and',value=-0x4001,bits=32,signed=False)],to=check)])
                     self.nodes[check]=dict(transitions=[dict(automatic=True,when=dict(path=selected,value=True),effects=[dict(op='math',path=flags_path,operator='bit_or',value=0x4000,bits=32,signed=False)],to=check+'.branch'),dict(automatic=True,to=check+'.branch')])
-                    self.nodes[check+'.branch']=dict(transitions=[dict(automatic=True,when=dict(path=flags_path,op='mask',value=mask),to=self.node_name(pc+length,stack)),dict(automatic=True,to=self.node_name(self.word(pc+5),stack))])
-                    queue.extend([(pc+length,stack),(self.word(pc+5),stack)]);continue
-                branches=[(pc+length,dict(path=['entities',str(actor),bank],op='mask',value=mask)),(self.word(pc+5),{})]
+                    self.nodes[check+'.branch']=dict(transitions=[dict(automatic=True,when=dict(path=flags_path,op='mask',value=mask),to=self.node_name(pc+length,stack)),dict(automatic=True,to=self.node_name(jump,stack))])
+                    queue.extend([(pc+length,stack),(jump,stack)]);continue
+                branches=[(pc+length,dict(path=['entities',str(actor),bank],op='mask',value=mask)),(jump,{})]
             elif op==0xfe and ex==0x99:
                 length=3
                 set_value(['menu_mode'],self.code[pc+2]^1)
@@ -814,6 +852,21 @@ class FieldEventCompiler:
                 length=2;slot=self.code[pc+1]
                 if slot>=3:raise ValueError('Invalid party-facing slot.')
                 command('party.face',dict(actor=str(self.actor),slot=slot,away=True))
+            elif op==0xfe and ex==0x69 and not self.word(pc+4)&0x8000:
+                # 8008a6e0 with a variable selector: 8008cf3c maps fd/fe/ff to
+                # the party slots' characters and fc (or an empty slot's 0xff)
+                # to none, which stores 0; otherwise var[word@2] = record
+                # +77 + +78 (base weight + extra weight).
+                length=6;selected=variable(self.word(pc+4));destination=variable(self.word(pc+2));following=self.node_name(pc+length,stack)
+                def weigh(character):
+                    return [dict(op='copy',path=destination,value_path=['character_stats',str(character),'weight_base']),dict(op='math',path=destination,operator='add',value_path=['character_stats',str(character),'weight_extra'],bits=16,signed=False)]
+                dispatch=[dict(automatic=True,when=dict(path=selected,value=character),effects=weigh(character),to=following) for character in range(11)]
+                for slot in range(3):
+                    dispatch.extend(dict(automatic=True,when={'all':[dict(path=selected,value=0xfd+slot),dict(path=['party',str(slot)],value=character)]},effects=weigh(character),to=following) for character in range(11))
+                dispatch.extend(dict(automatic=True,when=dict(path=selected,value=none),effects=[dict(op='set',path=destination,value=0)],to=following) for none in (0xfc,0xfd,0xfe,0xff))
+                dispatch.append(dict(automatic=True,effects=[dict(op='require',path=selected,minimum=0,maximum=10,message='A weight query selects no character record.')],end='invalid_weight_character'))
+                self.nodes[key]=dict(transitions=dispatch)
+                queue.append((pc+length,stack));continue
             elif op==0xfe and ex in (0x69,0x6b):
                 length=6;character=immediate(4)
                 if character in (0xfd,0xfe,0xff):
@@ -1021,12 +1074,18 @@ class FieldEventCompiler:
             elif op == 0x1a:
                 length = 2
                 command('actor.walkmesh',dict(actor=str(self.actor),layer=self.code[pc+1]))
-            elif op==0xfe and ex==0x9a:
-                length=10;mode=self.code[pc+2];target=self.code[pc+3]
+            elif op==0xfe and ex in (0x5f,0x9a):
+                # 8008f1c8 (fe 5f, running entity) and 8008f0b4 (fe 9a, actor
+                # byte@3) store one r,g,b triple by byte@2: bit 0 into +fc..fe,
+                # the sprite colour 80076214 applies on every draw (0x80 is
+                # neutral), bit 1 into +ff..101, the colour of the second pass
+                # drawn only for +134 bit 0x40 or entity kinds -0x22/-0x21.
+                # sprite.style holds one colour, so only mode 3 is expressed.
+                first=4 if ex==0x9a else 3;length=first+6;mode=self.code[pc+2];target=self.code[pc+3] if ex==0x9a else self.actor
                 if mode!=3:raise ValueError('A partial actor colour bank requires its original alternate drawing mode.')
                 target=self.actor if target==0xfb else self.player_actor if target==0xff else target
                 args=dict(actor=str(target));bindings={}
-                for channel,offset in (('red',4),('green',6),('blue',8)):
+                for channel,offset in (('red',first),('green',first+2),('blue',first+4)):
                     operand=self.word(pc+offset)
                     if operand&0x8000:args[channel]=(operand&255)/128
                     else:
@@ -1192,8 +1251,17 @@ class FieldEventCompiler:
             elif op == 0xfe and ex==0x8c:
                 length = 8
                 # US8008f3d0 passes operand3's channel pair, operand1's
-                # volume and operand5's duration to 8003a450.
-                command('sound.volume',dict(channel=immediate(4),volume=immediate(2)/127,ticks=immediate(6)))
+                # volume and operand5's duration to 8003a450. Each is read by
+                # 800acdec: a 15-bit literal or a script variable.
+                args={};bindings={}
+                for name,offset in (('volume',2),('channel',4),('ticks',6)):
+                    operand=self.word(pc+offset)
+                    if operand&0x8000:args[name]=(operand&0x7fff)/(127 if name=='volume' else 1)
+                    elif name!='volume':bindings[name]=variable(operand)
+                    else:
+                        path=['entities',str(self.actor),'query_color','r']
+                        effects.append(dict(op='copy',path=path,value_path=variable(operand),scale=1/127));bindings[name]=path
+                command('sound.volume',args,bindings=bindings or None)
             elif op == 0xfe and ex==0x6a:
                 length=4
                 # Full PS1 ordering-table linkage has the same visibility as
