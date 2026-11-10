@@ -330,7 +330,7 @@ class RigAssetImporter(FieldAssetImporter):
             # Root X/Z rotation (radians) and its timed track; Y stays root_angle.
             root_tilt=[0.0,0.0];root_tilt_turn=None;root_group=None
             # Bone scales and their OP1D scale tracks (selector 2): bone -> [start, target, ticks, elapsed, group, repeat].
-            scale=np.full((len(r),3),4096,dtype=np.float64);scale_tracks={};scaled_bones=set()
+            scale=np.full((len(r),3),4096,dtype=np.float64);scale_tracks={};scaled_bones=set();node_tracks=[]
             def scale_step():
                 for bone,track in scale_tracks.items():
                     start,target,ticks,elapsed=track[0],track[1],track[2],track[3]+1
@@ -396,6 +396,21 @@ class RigAssetImporter(FieldAssetImporter):
                     start=struct.unpack_from('<3h',code,pc+4)
                     target=struct.unpack_from('<3h',code,pc+10)
                     ticks=struct.unpack_from('<H',code,pc+16)[0];pc+=18
+                    if mode==2 and arg!=0 and selector&7 in (0,1):
+                        # Kind 2 (as in the battle Gear OP1D, 800af678/800a0d2c): the start is a velocity per bone update
+                        # and the target an acceleration added each update for `ticks` updates; with repeat the bone keeps
+                        # its last velocity until the tracks are released (OP08, which every later program opens with).
+                        # The plan starts it as an engine node track when the program starts, so it must come before any
+                        # time passes in the program.
+                        if selector&~7 or repeat not in (0,1) or not ticks or not 1<=arg<=len(r) or clips or procedural is not None:
+                            raise ValueError(f'Unconverted field Gear accelerating track: resource={self.resource} animation={identifier} pc={pc-20:#x}.')
+                        if selector&7:factors,quantum=(1/64,-1/64,1/64),1/64
+                        else:factors,quantum=(-math.tau/4096,math.tau/4096,-math.tau/4096),math.tau/4096
+                        clock=getattr(self,'PRESENTATION_RATE',60)//self.ANIMATION_RATE
+                        node_tracks.append(dict(node=f'Bone{arg-1}',channel='position' if selector&7 else 'rotation',curve='accelerate',
+                            start=[value*factor for value,factor in zip(start,factors)],end=[value*factor for value,factor in zip(target,factors)],steps=ticks,period=clock,
+                            **{'continue':bool(repeat)},rotation_order='xyz',quantum=quantum))
+                        continue
                     if selector&7==2 and arg!=0:
                         # A scale track (selector 2, absolute start): linear from start to target over its ticks;
                         # repeat restarts it until the tracks are released.
@@ -526,6 +541,7 @@ class RigAssetImporter(FieldAssetImporter):
                 self.animation(name,[(r,p)],visibility)
                 clips.append(name)
             plans[str(identifier)] = dict(clips=clips,loop=loop)
+            if node_tracks:plans[str(identifier)]['node_tracks']=node_tracks
             if has_live_pose:
                 if procedural is not None:raise ValueError('An unawaited procedural Gear track needs an independent renderer clock.')
                 if len(pose_steps)!=len(clips):raise ValueError('Gear pose steps lost their source clip boundaries.')

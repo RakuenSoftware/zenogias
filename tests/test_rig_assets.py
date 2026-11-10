@@ -49,6 +49,23 @@ class RigAssetsTests(unittest.TestCase):
             rig.native['animations']=[]
             with tempfile.TemporaryDirectory() as folder,patch.object(rig,'load_textures'),patch.object(rig,'model',return_value=dict(blocks=[])),patch.object(rig,'parts',side_effect=lambda data,program=program:[b'poses',program] if data==b'animation' else [bytes(pose)]),self.assertRaisesRegex(ValueError,message):rig.export(Path(folder))
 
+    def test_accelerating_track_becomes_a_plan_node_track(self):
+        # Rig 11 animation 2 shape: a pose, then OP1D kind 2 on bone 2 with a velocity of -100 per update, no
+        # acceleration and repeat: a constant spin the plan starts as an engine node track.
+        pose=bytearray(36);struct.pack_into('<4H',pose,0,1,2,0,1);struct.pack_into('<2H',pose,12,1,1)
+        code=bytes.fromhex('0800 1000 1d02')+bytes((0,2,0,1))+struct.pack('<7h',0,-100,0,0,0,0,1)+bytes.fromhex('0000')
+        rig=RigAssetImporter.__new__(RigAssetImporter)
+        rig.data1=[b'',b'',struct.pack('<4h',-1,-1,-1,0)];rig.data2=[b'animation',b'']
+        rig.resource=11;rig.scale=1;rig.model_yaw=0;rig.poses_only=False;rig.animation_ids=(0,);rig.textures={};rig.binary=bytearray();rig.PRESENTATION_RATE=60
+        rig.native=dict(nodes=[],meshes=[],materials=[],textures=[],images=[],samplers=[],accessors=[],bufferViews=[])
+        with tempfile.TemporaryDirectory() as folder,patch.object(rig,'load_textures'),patch.object(rig,'model',return_value=dict(blocks=[])),patch.object(rig,'parts',side_effect=lambda data:[bytes(pose),code] if data==b'animation' else [bytes(pose)]):rig.export(Path(folder))
+        track=rig.native['extras']['animation_plans']['0']['node_tracks'][0]
+        self.assertEqual((track['node'],track['channel'],track['curve'],track['steps'],track['period'],track['continue']),('Bone1','rotation','accelerate',1,2,True))
+        np.testing.assert_allclose(track['start'],[0,-100*2*np.pi/4096,0]);np.testing.assert_allclose(track['end'],[0,0,0])
+        late=bytes.fromhex('0100 0100 1d02')+bytes((0,2,0,1))+struct.pack('<7h',0,-100,0,0,0,0,1)+bytes.fromhex('0000')
+        rig.native['animations']=[]
+        with tempfile.TemporaryDirectory() as folder,patch.object(rig,'load_textures'),patch.object(rig,'model',return_value=dict(blocks=[])),patch.object(rig,'parts',side_effect=lambda data:[bytes(pose),late] if data==b'animation' else [bytes(pose)]),self.assertRaisesRegex(ValueError,'accelerating track'):rig.export(Path(folder))
+
     def test_procedural_root_track_is_a_timed_root_turn(self):
         # OP1D on record 0 turns the model root, as OP41 does: from the live
         # root angle to the absolute target (selector 20) over its ticks.
