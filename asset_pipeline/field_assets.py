@@ -492,7 +492,11 @@ class FieldAssetImporter:
                 a, b, c, ab, bc, ca, material, flags = struct.unpack_from('<6h2B', data, triangles_offset + i * 14)
                 maximum = max(maximum, a, b, c)
                 material_flags = struct.unpack_from('<I', data, material_offset + material * 4)[0]
-                triangles.append(dict(vertices=[a, b, c], neighbours=[ab, bc, ca], material_index=material, material=material_flags, blocked_classes=(material_flags >> 5) & 7, jump_blocked_classes=(material_flags >> 3) & 3, jump_uphill=bool(material_flags & 0x400000), walkable=not bool(material_flags & 0x800000), flags=flags))
+                triangles.append(dict(vertices=[a, b, c], neighbours=[ab, bc, ca], material_index=material, material=material_flags, blocked_classes=(material_flags >> 5) & 7, jump_blocked_classes=(material_flags >> 3) & 3, jump_uphill=bool(material_flags & 0x400000), walkable=not bool(material_flags & 0x800000), flags=flags,
+                    # Retail 80082620 slides a grounded body down flag 0x400000 (steep) and 0x20000 (slip)
+                    # triangles at half its accumulated fall speed, capped at 0x18 or 0x0c: 12 or 6
+                    # source units per 30 Hz frame.
+                    **(dict(slide_speed=(12 if material_flags & 0x400000 else 6)*30/64) if material_flags & 0x420000 else {})))
             vertices = []
             for i in range(maximum + 1):
                 x, y, z = struct.unpack_from('<3h', data, vertices_offset + i * 8)
