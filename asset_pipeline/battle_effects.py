@@ -1600,6 +1600,7 @@ class BattleEffectCompiler:
         catalog=program['catalog']
         def predicates(condition):
             result=[]
+            if not isinstance(condition,dict):return result # A constant condition reads no state.
             if 'all' in condition or 'any' in condition:
                 for child in condition.get('all',condition.get('any',[])):result.extend(predicates(child))
             elif 'not' in condition:result.extend(predicates(condition['not']))

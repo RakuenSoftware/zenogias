@@ -422,10 +422,15 @@ public partial class ValidateTransport:Node
                                 if(stage==Stage.CavePower && chamberStage==1 && !terminalRead && path.Count==1 && aim.Length()<.35f)aim=field.Actors["6"].Position-player.Position; // Face the console instead of stepping across the waypoint.
                                 if(stage==Stage.CaveSensor && chamberStage==0 && path.Count==1){aim=field.Actors["6"].Position-player.Position;aim.Y=0;if(aim.Length()<1.1f)aim=Vector3.Zero;}
                                 if(stage==Stage.CaveHallSensor && chamberStage==0 && path.Count==1){aim=field.Actors["9"].Position-player.Position;aim.Y=0;if(aim.Length()<1.3f)aim=Vector3.Zero;}
-                                // A battle on the last steps returns the party facing elsewhere: turn to the lift console as a player would before pressing.
-                                if(stage==Stage.CaveLift && loop.FieldId==69 && path.Count==1 && aim.Length()<.35f){string console=layer==2?"9":"10";aim=field.Actors[console].Position+field.ActorInteractionOffsets.GetValueOrDefault(console)-player.Position;}
                             }
                         }
+                    }
+                    // Within reach of the lift console, turn to it as a player would before pressing: a battle on the
+                    // last steps returns the party at the waypoint facing along its final correction, not at the console.
+                    if(stage==Stage.CaveLift && loop.FieldId==69 && !field.PlayerJump.Active && activeLink==null)
+                    {
+                        string console=layer==2?"9":"10";var reach=field.Actors[console].Position+field.ActorInteractionOffsets.GetValueOrDefault(console)-player.Position;
+                        if(reach.Length()<(field.ActorBounds.GetValueOrDefault(console)?.Radius??.35f)+.85f){aim=reach;steer=true;if(ticks%600==0)GD.Print($"TRANSPORT_LIFT_CONSOLE actor={console} reach={reach} heading={field.ActorHeadings.GetValueOrDefault(field.PlayerId)} control={field.ControlEnabled}");}
                     }
                     aim.Y=0;
                     if(steer && !terminalRead && !aim.IsZeroApprox())
