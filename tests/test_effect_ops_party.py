@@ -1,0 +1,55 @@
+"""On-foot party attack effect ops: kernel 8c, ec 61 (retail citations in battle_effects)."""
+import struct
+import unittest
+
+from asset_pipeline.battle_effects import BattleEffectCompiler
+from tests.test_frame_set_ops import FakeSprite
+
+
+def compile_body(body,bank='character.0',root_scale=None,context=None):
+    compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
+    compiler.sources[bank]=struct.pack('<2H',0,2)+bytes(body)
+    compiler.sprites[bank]=FakeSprite(20);compiler.primary_sprites[0]=FakeSprite(30)
+    compiler.controller('t',bank,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),context or dict(context=dict(target='3',origin='0')),root_scale=root_scale)
+    return compiler
+
+
+def commands(compiler,flow='t'):
+    flow=next(item for item in compiler.catalog if item['id']==flow)
+    return [(edge.get('when'),command) for key in sorted(flow['nodes'],key=lambda name:float(name.split('.')[0])) for edge in flow['nodes'][key]['transitions'] for command in edge.get('commands',[])]
+
+
+class TargetFacingTests(unittest.TestCase):
+    def test_8c_turns_the_object_toward_its_target_only(self):
+        found=[command for _,command in commands(compile_body([0x8c,0x8e])) if command['type']=='actor.face_actor']
+        self.assertEqual(len(found),1)
+        self.assertEqual(found[0]['args']['target'],'3')
+        self.assertNotEqual(found[0]['args']['actor'],'3')
+
+    def test_8c_follows_a_live_target(self):
+        compiler=BattleEffectCompiler(None,{'3':{},'4':{}},clock_path=['presentation','actor_tick'])
+        compiler.sources['character.0']=struct.pack('<2H',0,2)+bytes([0x8c,0x8e]);compiler.sprites['character.0']=FakeSprite(4)
+        compiler.controller('t','character.0',0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target='3',origin='0'),target_path=['battle','target']))
+        found=[(when['value'],command['args']['target']) for when,command in commands(compiler) if command['type']=='actor.face_actor']
+        self.assertEqual(found,[('3','3'),('4','4')])
+
+
+class TargetSideGoalTests(unittest.TestCase):
+    def test_ec_61_is_c2_with_the_home_side_reference(self):
+        # ec 61 30: 48 source units at scale 2.0 (8192/4096) = 96 units = 1.5 scene units.
+        found=[command for _,command in commands(compile_body([0xec,0x61,0x30,0x8e])) if command['type'] in ('actor.motion','actor.ground','actor.offset')]
+        self.assertEqual([command['type'] for command in found],['actor.ground','actor.offset','actor.motion'])
+        motion=found[2]
+        self.assertEqual(motion['args']['destination_offset'],[-1.5,0,0])
+        self.assertTrue(motion['args']['mirror_destination_x'] and motion['args']['ballistic'])
+        self.assertEqual(motion['args']['destination_from_actor'],'3')
+        self.assertEqual(motion['args_from'],dict(destination_side_reference=['battle_slots','3','home']))
+        self.assertEqual(found[1]['args']['offset'],dict(x=0,y=1/64,z=0))
+
+    def test_ec_61_offset_truncates_toward_zero(self):
+        # -3 * 0x1555 = -16383: 800b409c adds 0xfff before the shift, so -3, not floor's -4; the authored offset is negated.
+        motion=[command for _,command in commands(compile_body([0xec,0x61,0xfd,0x8e],root_scale=0x1555/4096)) if command['type']=='actor.motion'][0]
+        self.assertEqual(motion['args']['destination_offset'][0],3/64)
+
+
+if __name__=='__main__':unittest.main()

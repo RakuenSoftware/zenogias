@@ -1283,6 +1283,37 @@ class BattleEffectCompiler:
                     if target_path:transition['when']=dict(path=list(target_path),value=candidate)
                     transitions.append(transition)
                 nodes[key]['transitions']=transitions
+            elif op==0xec and data[pc]==0x61:
+                # 800b4070 (three bytes): op C2 (800c1674) with the offset's side chosen by the target core (+74).
+                # Both set Y one unit above the floor (+04 = (+84-1)<<16), the goal +a0..a4 = (target X + side *
+                # trunc(n*scale(+2c)/4096), 0, target Z) and launch with 800ba768. C2 negates the offset unless the
+                # caster's mirror bit +ac&4 is set; ec 61 does that only while the target's integer X (+02) equals
+                # its formation home X (800c3eb0 + 28*slot + 0e, slot = +a8>>30 | (+ac&3)<<2, written from the
+                # formation layout at 800880f0): left of home the offset is negated, right of it kept.
+                value=struct.unpack_from('<b',data,pc+1)[0];pc+=2
+                target=context.get('context',{}).get('target')
+                if target is None:raise ValueError('Target-side placement needs the original target.')
+                offset=math.trunc(value*int(fixed_scale(state)*4096)/4096)/64
+                target_path=context.get('target_path');key=str(step);emit();transitions=[]
+                for candidate in self.geometry if target_path else (str(target),):
+                    parameters=dict(actor=actor,ballistic=True,position_quantum=1/64,ground_destination=True,initial_vertical_step=True,integration='explicit',destination_from_actor=candidate,destination_y=0,destination_offset=[-offset,0,0],mirror_destination_x=True)
+                    transition=dict(automatic=True,commands=[dict(type='actor.ground',args=dict(actor=actor)),dict(type='actor.offset',args=dict(actor=actor,offset=dict(x=0,y=1/64,z=0))),dict(type='actor.motion',args=parameters,args_from=dict(destination_side_reference=['battle_slots',candidate,'home']))],to=str(step))
+                    if target_path:transition['when']=dict(path=list(target_path),value=candidate)
+                    transitions.append(transition)
+                nodes[key]['transitions']=transitions;self.dynamic_controllers.add(identifier)
+            elif op==0x8c:
+                # Kernel 8c (8001fd50, one byte): the angle from the object to its target core (+74), 80023124 on
+                # both integer XZ positions, set as its heading (80021fe0, +32) and sprite direction (800223b0,
+                # +80 and the mirror bit +ac&4). This is the caster half of op 97's facing (800c1760..800c17a4,
+                # the same calls with the same operands), without 97's contact wait, stop or target turn.
+                target=context.get('context',{}).get('target')
+                if target is None:raise ValueError('Target facing needs the original target.')
+                target_path=context.get('target_path');key=str(step);emit();transitions=[]
+                for candidate in self.geometry if target_path else (str(target),):
+                    transition=dict(automatic=True,commands=[dict(type='actor.face_actor',args=dict(actor=actor,target=candidate))],to=str(step))
+                    if target_path:transition['when']=dict(path=list(target_path),value=candidate)
+                    transitions.append(transition)
+                nodes[key]['transitions']=transitions;self.dynamic_controllers.add(identifier)
             elif op==0x96:
                 self.cancellable_owners.add(owner)
                 emit(effects=[dict(op='add',path=generation,value=1)])

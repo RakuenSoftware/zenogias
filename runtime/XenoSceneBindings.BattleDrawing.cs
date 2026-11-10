@@ -103,6 +103,8 @@ public sealed partial class XenoSceneBindings
             // Event OP4B (801e7684) sets bit 0 of the participant's combat record word +0x36.
             Integer(prefix+"status36",world=>world.Battle![slot].Character.Status36&0xffff,(world,value)=>world.Battle![slot].Character.Status36=unchecked((int)value)&0xffff);
             ReadOnlyBoolean(prefix+"mounted",world=>world.Battle![slot].Mounted);
+            // Effect ec 61 (800b4070) compares its target's X with the formation home (800c3eb0 +0e).
+            Number(prefix+"home/x",world=>world.Battle![slot].Home.X,static (_,_)=>throw new InvalidOperationException("A battle home is owned by the formation."));
             ReadDependency(prefix+"mounted","_event_clock");
             int gearHeight=0;
             if(program.TryGetProperty("battle_heights",out var heights))foreach(var height in heights.EnumerateArray())if(height[0].GetInt32()==slot)gearHeight=height[1].GetInt32();
