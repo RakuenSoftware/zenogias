@@ -13,11 +13,13 @@ from .gear_events import GearEventCompiler
 
 
 class BattleCinematicCompiler:
-    def __init__(self,disc,field=2,battle=1,*,compact_identifiers=True,native_encounter=False,transition=0,actors=None,combat_events=False):
+    def __init__(self,disc,field=2,battle=1,*,compact_identifiers=True,native_encounter=False,transition=0,actors=None,combat_events=False,arena=None):
         self.disc=disc
         self._arguments=(field,battle,dict(compact_identifiers=compact_identifiers,native_encounter=native_encounter,transition=transition,actors=actors,combat_events=combat_events))
         self.compact_identifiers=compact_identifiers
-        self.arena=BattleAssetImporter(disc,field,battle)
+        # The installer passes itself so the linked rigs are those of its declared roster.
+        self.arena=arena if arena is not None else BattleAssetImporter(disc,field,battle)
+        if (self.arena.field,self.arena.battle)!=(field,battle):raise ValueError('The battle arena belongs to another formation.')
         self.rigs=self.arena.rig_importers()
         self.context=self.arena.event_context(self.rigs)
         if actors is not None:self.context['actors']=deepcopy(actors)
@@ -34,7 +36,10 @@ class BattleCinematicCompiler:
         bundles={command['args']['asset'] for flow in self.program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='battle.choreography_bind'}
         if len(bundles)>1:raise ValueError('Unconverted choreography bank replacement.')
         self.choreography_bundle=next(iter(bundles),0)
-        self.program['source']['gear_playback_rate']=self.rigs[self.arena.rig_namespace+'-weltall'].ANIMATION_RATE
+        # Every battle rig is sampled on one clock (rig_importers); the party need not include Weltall.
+        rates={rig.ANIMATION_RATE for rig in self.rigs.values()}
+        if len(rates)!=1:raise ValueError('Battle Gear rigs do not share one playback rate.')
+        self.program['source']['gear_playback_rate']=rates.pop()
         self.program['configuration']['batch_clock_completions']=True
         self.variants={}
         self.pending=[]

@@ -63,6 +63,12 @@ public sealed class BattleDrawings
         {if(clip.Target==target)return clip.Program;if(clip.Target<0)fallback=clip.Program;}
         return fallback;
     }
+    /// <summary>True when the install carries attack drawings for the body that currently stands in this slot.</summary>
+    public bool Covers(int actor)
+    {
+        foreach(var clip in Entries)if(clip.Kind==BattleDrawingKind.Attack && clip.Actor==actor && (clip.Gear==-2 || clip.Gear==(_state[actor].Mounted?_state[actor].Character.Gear.Id:-1)))return true;
+        return false;
+    }
     public bool DeathInAttack(int actor)=>_embeddedDeaths[actor];
     public void Remap(ReadOnlySpan<int> addresses)
     {

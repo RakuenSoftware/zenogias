@@ -35,7 +35,14 @@ public partial class FieldView
             _battleDrawings=new(program,Encounter.State);
             for (int slot=0;slot<11;slot++)
             {
-                var participant=Encounter.State[slot];if (!participant.Filled) continue;
+                var participant=Encounter.State[slot];
+                if (!participant.Filled)
+                {
+                    // The install holds a body for every party slot its roster can fill; the live party may be smaller.
+                    if(slot<3 && Field.Rigs.ContainsKey(participant.ActorId) && Field.SetRigVisibility(participant.ActorId,false)!=Error.Ok)throw new InvalidOperationException("Cannot hide an empty party slot's Gear.");
+                    continue;
+                }
+                if(slot<3 && !_battleDrawings.Covers(slot))throw new InvalidOperationException($"The installed battle has no drawings for the live party: slot={slot} character={participant.Character.Id} mounted={participant.Mounted} gear={participant.Character.Gear.Id}. Declare this party in asset_pipeline/battle_parties.py and reinstall.");
                 var body=Field.Actors[participant.ActorId];
                 participant.ReadPosition=()=>new(body.Position.X,body.Position.Y,body.Position.Z);
                 participant.WritePosition=value=>Field.SetActorPosition(participant.ActorId,new(value.X,value.Y,value.Z));

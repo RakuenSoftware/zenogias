@@ -96,7 +96,7 @@ class AudioAssetImporter:
                         from .battle_assets import BattleAssetImporter
                         from .rig_assets import RigAssetImporter
                         character,sound_id=divmod(identifier,256)
-                        if character not in (0,1,2):raise ValueError('Unverified character attack sound resource.')
+                        if not 0<=character<len(BattleAssetImporter.PARTY_SPRITE_FILES):raise ValueError('Unverified character attack sound resource.')
                         # Basic attack fragments use the character sprite's file
                         # number +17, in directory2D (battleSpriteLoader.cpp).
                         bundle=self.disc.file(self.disc.dirs[45]+BattleAssetImporter.PARTY_SPRITE_FILES[character]+15)
