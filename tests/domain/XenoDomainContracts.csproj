@@ -18,6 +18,7 @@
     <Compile Include="../../runtime/CharacterState.Disc.cs" />
     <Compile Include="../../runtime/XenoFieldBindings*.cs" />
     <Compile Include="../../runtime/XenoFieldState.cs" />
+    <Compile Include="../../runtime/FieldLaunchState.cs" />
     <Compile Include="../../runtime/worldmap/*.cs" />
     <Compile Include="../../runtime/FieldTransitionState.cs" />
     <Compile Include="../../runtime/FieldMovieState.cs" />
@@ -57,6 +58,7 @@
     <Compile Include="../../runtime/combat/BattleControls.cs" />
     <Compile Include="../../runtime/combat/BattleItems.cs" />
     <Compile Include="../../runtime/combat/BattleDamageDisplays.cs" />
+    <Compile Include="../../runtime/combat/GearPartyWindow.cs" />
     <Compile Include="../../runtime/combat/BattleEncounter*.cs" />
     <Compile Include="../../runtime/combat/AttackProfile.Import.cs" />
     <Compile Include="../../runtime/combat/BattleDecisions.cs" />
@@ -70,6 +72,7 @@
     <Compile Include="TurnSourceContracts.cs" />
     <Compile Include="TurnLifecycleContracts.cs" />
     <Compile Include="BattleContracts.cs" />
+    <Compile Include="ReactionContracts.cs" />
     <Compile Include="DamageContracts.cs" />
     <Compile Include="EntryContracts.cs" />
     <Compile Include="BattleClosingContracts.cs" />

@@ -101,6 +101,21 @@ internal static class FieldMenuContracts
             Check(field.SavedEntry==3 && world.Variables.Read(2,false)==3,"fe 56 did not store its entry.");
             bindings.Seal();bindings.WritePartyRevision(world,field.PartyRevision+1);Check(field.PartyRevision==1,"The party revision did not advance.");
         }
-        Console.WriteLine($"XENO_FIELD_MENU_PASS assertions={assertions} party_exchange=1 locked_and_empty_refused=1 canonical_records=1 name_default_kept=1 name_limits=1 save_roundtrip=1 menu_disabled=1");
+        // fe da (menu request 6, 801c57a4): "Save?" [No | Yes], then "Are you sure you don't need to save?" [Yes | No].
+        {
+            var question=new SavePromptQuestion(["Save?"],"No","Yes");var confirmation=new SavePromptQuestion(["Are you sure you","don't need to save?"],"Yes","No");
+            var plan=new SavePromptPlan(question,confirmation);
+            Check(SavePromptPlan.Answer(SavePromptStep.Question,false,false)==SavePromptStep.Save,"The question's right answer (Yes, the initial cursor) does not save.");
+            Check(SavePromptPlan.Answer(SavePromptStep.Question,true,false)==SavePromptStep.Confirmation && SavePromptPlan.Answer(SavePromptStep.Question,false,true)==SavePromptStep.Confirmation,"No or cancel at the question does not ask the confirmation (801c5828/801c5830).");
+            Check(SavePromptPlan.Answer(SavePromptStep.Confirmation,true,false)==SavePromptStep.Declined,"The confirmation's left answer (Yes) does not decline saving (801c5858).");
+            Check(SavePromptPlan.Answer(SavePromptStep.Confirmation,false,false)==SavePromptStep.Save && SavePromptPlan.Answer(SavePromptStep.Confirmation,false,true)==SavePromptStep.Save,"No or cancel at the confirmation does not open File in save mode.");
+            bool rejected=false;try{SavePromptPlan.Answer(SavePromptStep.Save,false,false);}catch(InvalidOperationException){rejected=true;}Check(rejected,"An answered save prompt accepted another answer.");
+            var menu=new FieldMenuState();var receipt=new PresentationReceipt(911,0,1);
+            rejected=false;try{menu.Request(0,receipt,plan);}catch(ArgumentException){rejected=true;}Check(rejected && !menu.Receipt.HasValue,"A save prompt was accepted in front of a menu other than the save point's.");
+            Check(menu.Request(1,receipt,plan) && menu.SavePrompt==plan && !menu.Request(1,new PresentationReceipt(911,0,2)),"The save prompt did not own exactly one save-point invocation.");
+            Check(menu.Finish(flow,receipt) && menu.SavePrompt==null && !menu.Receipt.HasValue,"Finishing the prompt kept its plan or receipt.");
+            Check(menu.Request(1,receipt) && menu.SavePrompt==null && menu.Cancel(receipt) && menu.SavePrompt==null,"The plain save-point menu inherited a prompt.");
+        }
+        Console.WriteLine($"XENO_FIELD_MENU_PASS assertions={assertions} party_exchange=1 locked_and_empty_refused=1 canonical_records=1 name_default_kept=1 name_limits=1 save_roundtrip=1 menu_disabled=1 save_prompt=1");
     }
 }

@@ -21,6 +21,7 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
         Boolean("battle_script/combat_active",world=>world.Battle!.Script!.CombatActive,(world,value)=>world.Battle!.Script!.CombatActive=value);
         Integer("battle_ai/turn_slot",static world=>world.Battle!.Decisions.TurnSlot,static(world,value)=>world.Battle!.Decisions.TurnSlot=checked((int)value));
         Integer("battle_ai/reaction_slot",static world=>world.Battle!.Decisions.ReactionSlot,static(world,value)=>world.Battle!.Decisions.ReactionSlot=checked((int)value));
+        Boolean("battle_ai/reaction_ends_turn",static world=>world.Battle!.Decisions.ReactionEndsTurn,static(world,value)=>world.Battle!.Decisions.ReactionEndsTurn=value);
         Integer("battle_ai/end_turn_slot",static world=>world.Battle!.Decisions.EndTurnSlot,static(world,value)=>world.Battle!.Decisions.EndTurnSlot=checked((int)value));
         Integer("battle_ai/ready_slot",static world=>world.Battle!.Decisions.ReadySlot,static(world,value)=>world.Battle!.Decisions.ReadySlot=checked((int)value));
         Integer("battle_ai/scratch/quotient",static world=>world.Battle!.Decisions.Quotient,static(world,value)=>world.Battle!.Decisions.Quotient=unchecked((uint)value));

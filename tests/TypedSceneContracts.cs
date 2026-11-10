@@ -1026,6 +1026,25 @@ public partial class TypedSceneContracts : Node, IFlowPresentation<XenoPresentat
         }
         if(boundRibbonBytes!=0)throw new Exception("Typed ribbon start/stop allocated: "+boundRibbonBytes);
         GD.Print("XENO_TYPED_RIG_RIBBON_PASS runtime_bytes="+boundRibbonBytes+" repeat=128 released_json=1 bound_anchor=1 surviving_strips=1");
+        {
+            // Gear timed record type 3 (retail 800a0368 samples RTPS screen points; 800a2fd8 draws them unchanged):
+            // a screen-space strip keeps each sample's screen position after the camera moves.
+            if(rigScene.BindAttachmentAnchor("0","Joint",out var joint)!=Error.Ok || joint==null || boundRibbon.GetViewport().GetCamera3D() is not { } screenCamera) throw new Exception("The screen ribbon fixture has no anchor or camera.");
+            boundRibbon.Clear();var saved=screenCamera.GlobalTransform;
+            if(boundRibbon.Start(joint,Vector3.Zero,Vector3.Up,Colors.Red,Colors.Black,1,8,1,-1,0,true)!=Error.Ok || !boundRibbon.ScreenSpace) throw new Exception("The screen ribbon did not start.");
+            boundRibbon.Advance(0);joint.GlobalPosition+=new Vector3(.5f,0,0);boundRibbon.Advance(1);
+            Vector2 sampled=screenCamera.UnprojectPosition(joint.ToGlobal(Vector3.Up));
+            MeshInstance3D? drawn=null;foreach(var child in boundRibbon.GetChildren())if(child is MeshInstance3D { Visible:true } mesh)drawn=mesh;
+            if(drawn==null) throw new Exception("The screen ribbon drew no segment.");
+            var corners=(Vector3[])drawn.Mesh.SurfaceGetArrays(0)[(int)Mesh.ArrayType.Vertex];
+            boundRibbon.Stop();screenCamera.GlobalTransform=saved.Translated(new Vector3(2,1,-1)).RotatedLocal(Vector3.Up,.3f);boundRibbon.Advance(2);
+            Vector2 later=screenCamera.UnprojectPosition(boundRibbon.GlobalTransform*corners[3]);
+            screenCamera.GlobalTransform=saved;
+            if(boundRibbon.Start(joint,Vector3.Zero,Vector3.Up,Colors.Red,Colors.Black,1,8,1)!=Error.Busy) throw new Exception("A fading screen strip accepted a world-space restart.");
+            boundRibbon.Clear();boundRibbon.Advance(3);
+            if(sampled.DistanceTo(later)>.01f) throw new Exception($"The screen ribbon moved on screen with the camera: {sampled} -> {later}.");
+            GD.Print($"XENO_TYPED_SCREEN_RIBBON_PASS sampled={sampled} after_camera_move={later} mode_switch_guard=1");
+        }
         var interruptionClip=new RigAnimation { Clips=["a"],BlendTicks=4 }; var stopClip=new RigAnimation { Stop=true };
         if (rigScene.PrepareRigAnimation("0",interruptionClip)!=Error.Ok) throw new Exception("The retained interruption clip did not bind.");
         var rigResults=new System.Collections.Generic.List<(long Sequence,RigAnimationEnd End)>(8);
@@ -1424,6 +1443,33 @@ public partial class TypedSceneContracts : Node, IFlowPresentation<XenoPresentat
         if (menuBytes!=0) throw new Exception("Native field menu lifetimes allocate during dispatch, completion or cancellation: "+menuBytes);
         GD.Print("XENO_TYPED_FIELD_MENU_PASS runtime_bytes=0 repeat=1024 source_mode=1 exact_owner=1 native_wait=1 completion_once=1 cancellation=1 stale_rejected=1 released_json=1");
         menuField.Events=null; _menu=null;
+        // fe da: the save-point menu behind the menu program's two questions (801c57a4).
+        using (var source=JsonDocument.Parse("""
+            {"source":{"variable_signed":{}},"world":{"vars":{},"entities":{},"menu_open":false},"catalog":[{"id":"save-prompt","entry":"start","nodes":{
+             "start":{"transitions":[{"automatic":true,"commands":[{"type":"game.menu","args":{"mode":1,"save_prompt":{"question":{"lines":["Save?"],"choices":["No","Yes"]},"confirmation":{"lines":["Are you sure you","don't need to save?"],"choices":["Yes","No"]}}},"await":true}],"end":"complete"}]}}}]}
+            """))
+        {
+            var bindings=new XenoSceneBindings(source.RootElement,field,_audio,static (_,_)=>null);
+            var program=FlowProgram<XenoWorld,XenoPresentation>.Compile(source.RootElement.GetProperty("catalog")[0],bindings);
+            bindings.Seal(); _events=new(world,new[] {program},this,bindings.ClockObservers); var promptField=bindings.Field; promptField.Events=_events; _menu=promptField.Menu;
+            _events.Start(0); _events.Drain(); var promptReceipt=_menu.Receipt!.Value;
+            if (_menu.Mode!=1 || _menu.SavePrompt is not { Question:{ Left:"No",Right:"Yes",Lines:["Save?"] },Confirmation:{ Left:"Yes",Right:"No",Lines:["Are you sure you","don't need to save?"] } })
+                throw new Exception("The fe da save prompt lost its retail rows or answers.");
+            if (!_menu.Finish(_events,promptReceipt) || _menu.SavePrompt!=null) throw new Exception("A finished save prompt kept its plan.");
+            _events.Drain(); if (_events.Status(0)!=FlowStatus.Complete) throw new Exception("A declined save prompt did not return to its script.");
+            promptField.Events=null; _menu=null;
+        }
+        foreach (string malformed in new[] {
+            """{"mode":0,"save_prompt":{"question":{"lines":["Save?"],"choices":["No","Yes"]},"confirmation":{"lines":["Sure?"],"choices":["Yes","No"]}}}""",
+            """{"mode":1,"save_prompt":{"question":{"lines":["Save?"],"choices":["No"]},"confirmation":{"lines":["Sure?"],"choices":["Yes","No"]}}}""",
+            """{"mode":1,"save_prompt":{"question":{"lines":["Save?"],"choices":["No","Yes"]}}}""" })
+        {
+            using var source=JsonDocument.Parse("{\"source\":{\"variable_signed\":{}},\"world\":{\"vars\":{},\"entities\":{}},\"catalog\":[{\"id\":\"bad\",\"entry\":\"start\",\"nodes\":{\"start\":{\"transitions\":[{\"automatic\":true,\"commands\":[{\"type\":\"game.menu\",\"args\":"+malformed+",\"await\":true}],\"end\":\"complete\"}]}}}]}");
+            var bindings=new XenoSceneBindings(source.RootElement,field,_audio,static (_,_)=>null); bool refused=false;
+            try { FlowProgram<XenoWorld,XenoPresentation>.Compile(source.RootElement.GetProperty("catalog")[0],bindings); } catch (Exception error) when (error is ArgumentException or KeyNotFoundException or InvalidOperationException) { refused=true; }
+            if (!refused) throw new Exception("A malformed save prompt was bound: "+malformed);
+        }
+        GD.Print("XENO_TYPED_SAVE_PROMPT_PASS retail_rows=1 answers=2 malformed_rejected=3 completion_once=1");
         XenoFieldState battleField;
         using (var source=JsonDocument.Parse("""
             {"source":{"field":2,"variable_signed":{"1024":true,"1026":true}},"world":{"vars":{"1024":3,"1026":0},"entities":{}},"catalog":[

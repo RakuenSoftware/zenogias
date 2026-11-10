@@ -25,6 +25,7 @@ public partial class FieldView
     private readonly string[] _damageKeys=["battle.damage.0","battle.damage.1","battle.damage.2","battle.damage.3","battle.damage.4","battle.damage.5","battle.damage.6","battle.damage.7","battle.damage.8","battle.damage.9","battle.damage.10"];
     private readonly string[] _summaryKeys=["battle.result.summary.0","battle.result.summary.1","battle.result.summary.2"];
     private long _battlePlaybackSeen,_battleDeadline;
+    private bool _battlePartyPosed;
     private int _battleLeaveTicks,_battleRouteIndex,_battleDeathCursor,_battleResultStage,_battleResultSlot,_battleNotice;
     private ushort _battleDeadShown,_battlePopupMask;
     private bool _battleTravelFinal,_battleClipWaiting,_battleDrawingStarted,_battleImpactDisplayed;
@@ -62,6 +63,7 @@ public partial class FieldView
             using (var source=JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[Definition.ResultInterface]))) _resultInterface=new(Field,source.RootElement,_assets.ResolvedAssets,_assets.InterfaceScaling);
             if (Field.PrepareScreenQuads("battle.menu",_battleInterface.MenuQuadCapacity)!=Error.Ok) throw new InvalidOperationException("Cannot prepare the command ring.");
             if(Field.PrepareScreenQuads("battle.items",_battleInterface.ItemQuadCapacity)!=Error.Ok)throw new InvalidOperationException("Cannot prepare the item selector.");
+            if(Field.PrepareScreenQuads("battle.party",_battleInterface.PartyQuadCapacity)!=Error.Ok)throw new InvalidOperationException("Cannot prepare the party window.");
             for (int slot=0;slot<11;slot++) if (Field.PrepareScreenQuads(_damageKeys[slot],_battleInterface.DamageQuadCapacity)!=Error.Ok) throw new InvalidOperationException("Cannot prepare native hit-number drawings.");
             for (int slot=1;slot<=8;slot++) if (Field.PrepareScreenQuads("battle.attack_name."+slot,1)!=Error.Ok) throw new InvalidOperationException("Cannot prepare the original attack label.");
             // Select immutable drawing definitions at the import boundary.
@@ -106,6 +108,24 @@ public partial class FieldView
         }
     }
 
+    /// <summary>800b853c, after the event's closing run and before the result program: a victory (outcome 0; a victory
+    /// whose event set 800d2d50 counts as 1) gives every party sprite whose animation is not the death animation 0x15
+    /// the victory animation, an escape (2) gives them the escape animation under the fader it has just raised, and a
+    /// defeat poses nobody. tests/validate_battle_party_poses.py runs the routine. Gear bodies take the same call, but
+    /// their animations are not converted, so they keep their stance. The battle camera call in front of it (800bc404)
+    /// is not converted either.</summary>
+    private void PosePartyAtEnd(BattleState state)
+    {
+        bool victory=state.Phase==BattlePhase.Victory && !state.Rewards.SilentResult;
+        if(!victory && state.Phase!=BattlePhase.Escaped)return;
+        if(_battleDrawings!.PartyPoses is not { } poses){GD.PushWarning("This installation predates the party's end-of-battle poses; reinstall the discs to see them.");return;}
+        for(int slot=0;slot<3;slot++)
+        {
+            var member=state[slot];if(!member.Filled || member.Hp<=0 || member.Mounted)continue;
+            int animation=victory?poses.Victory:poses.Escape;
+            if(Field.SetActorAnimation(member.ActorId,"animation."+animation.ToString(System.Globalization.CultureInfo.InvariantCulture))!=Error.Ok)throw new InvalidOperationException($"Missing original end pose {animation} for party slot {slot}.");
+        }
+    }
     /// <summary>Advance one source tick; commands and renderer jobs retain their own exact completion receipts.</summary>
     private void AdvanceBattle()
     {
@@ -120,6 +140,7 @@ public partial class FieldView
             Field.HideScreenQuads("battle.menu");Field.HideScreenQuads("battle.items");
             // The event's closing run (80071548) precedes the result program (80071690).
             if(!encounter.AdvanceClosing())return;
+            if(!_battlePartyPosed){_battlePartyPosed=true;PosePartyAtEnd(state);}
             if(state.Phase==BattlePhase.Victory && state.Rewards.Cancelled) {} // 801e2624: an event that ended the battle awards nothing.
             else if(state.Phase==BattlePhase.Victory && state.Rewards.SilentResult)
             {
@@ -304,8 +325,8 @@ public partial class FieldView
                     if (Field.AnimationStates.TryGetValue(actor.ActorId,out var animation) && !animation.Done) return;
                     break;
                 case BattleActionKind.ShowName:
-                    if (_battleInterface!.DrawAttackName(actor.Slot-2,action.Name)!=Error.Ok) throw new InvalidOperationException("Missing original attack label.");break;
-                case BattleActionKind.HideName:_battleInterface!.DrawAttackName(actor.Slot-2,0,false);break;
+                    if (_battleInterface!.DrawAttackName((action.Owner>0?action.Owner-1:actor.Slot)-2,action.Name)!=Error.Ok) throw new InvalidOperationException("Missing original attack label.");break;
+                case BattleActionKind.HideName:_battleInterface!.DrawAttackName((action.Owner>0?action.Owner-1:actor.Slot)-2,0,false);break;
                 case BattleActionKind.Relocate:break; // Calculation has already moved the source formation membership.
                 case BattleActionKind.Camera:
                     if(state.Script is {CameraMode:2})break;
@@ -342,6 +363,8 @@ public partial class FieldView
     private void PresentBattleHits()
     {
         var state=Encounter!.State;var displays=state.Displays;var playback=state.Queue.Playback;
+        // Retail 80076418 -> 800742a0 redraws the party window every frame of the encounter.
+        if(_battleInterface!.DrawPartyWindow("battle.party",state)!=Error.Ok)throw new InvalidOperationException("Cannot draw the original party window. Reinstall this battle for its party window columns.");
         if (displays.Requested!=displays.Completed)
         {
             if (!playback.AwaitingPlayback) throw new InvalidOperationException("A hit cue has no playing native action.");

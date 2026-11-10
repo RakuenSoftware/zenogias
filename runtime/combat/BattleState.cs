@@ -160,6 +160,14 @@ public sealed class BattleState
     public BattleRewards Rewards { get; set; } = new();
     public bool HealBaseStats;
     public int DamageResultMask,RecoveryMask;
+    /// <summary>
+    /// Retail 800d2ca4..a8: bytes 20h..23h of the last evaluated attack record (byte 22h takes the attacker's
+    /// element when its low six bits are clear) and the record index (800d2caa). Written once per attack
+    /// evaluation by 80099fb0 (on foot) or 8009c9c4 (Gear); item evaluation leaves it stale.
+    /// </summary>
+    public AttackInput LastAttack;
+    /// <summary>Retail 800c48e8: cleared when an evaluation starts (80085ccc, 80085c48), set by the commit 80085618.</summary>
+    public int DefeatedMask;
     public BattleParticipant this[int slot] => _participants[slot];
 
     /// <summary>Change a party participant's body without replacing its roster record or resources.</summary>
@@ -234,4 +242,5 @@ public readonly record struct CombatCommand(
     BattleParticipant[]? Targets = null,
     AttackProfile[]? Profiles = null,
     int[]? Categories = null,
-    BattleItem Item = default);
+    BattleItem Item = default,
+    Func<XenoWorld,CommandResult>?[]? Reactions = null);

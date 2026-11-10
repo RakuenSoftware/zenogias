@@ -61,7 +61,7 @@ public sealed partial class XenoSceneBindings
         {
             if (awaited) throw new ArgumentException("A ribbon emitter does not own a blocking receipt.");
             foreach (var property in args.EnumerateObject())
-                if (property.Name is not ("actor" or "slot" or "enabled" or "anchor" or "start" or "end" or "initial_color" or "end_color" or "interval" or "lifetime" or "period" or "fade_period" or "color_fraction_bits")) throw new ArgumentException("Unbound ribbon argument: " + property.Name);
+                if (property.Name is not ("actor" or "slot" or "enabled" or "anchor" or "start" or "end" or "initial_color" or "end_color" or "interval" or "lifetime" or "period" or "fade_period" or "color_fraction_bits" or "screen_space")) throw new ArgumentException("Unbound ribbon argument: " + property.Name);
             int slot = args.GetProperty("slot").GetInt32(); bool enabled = args.GetProperty("enabled").GetBoolean();
             int lifetime = enabled ? args.GetProperty("lifetime").GetInt32() : 1;
             int period = enabled ? args.GetProperty("period").GetInt32() : 1;
@@ -80,7 +80,9 @@ public sealed partial class XenoSceneBindings
                 var initialColor = Tint(args.GetProperty("initial_color")); var endColor = Tint(args.GetProperty("end_color"));
                 int interval = args.GetProperty("interval").GetInt32();
                 int colorFractionBits = args.TryGetProperty("color_fraction_bits", out var precision) ? precision.GetInt32() : -1;
-                apply = (XenoWorld _, in PresentationReceipt _) => ribbon.Start(anchor, start, end, initialColor, endColor, interval, lifetime, period, colorFractionBits, fadePeriod);
+                // Gear timed record type 3 (retail 800a0368): samples keep their projected screen positions.
+                bool screenSpace = args.TryGetProperty("screen_space", out var screen) && screen.GetBoolean();
+                apply = (XenoWorld _, in PresentationReceipt _) => ribbon.Start(anchor, start, end, initialColor, endColor, interval, lifetime, period, colorFractionBits, fadePeriod, screenSpace);
             }
         }
         else if(type=="rig.heading")

@@ -6,6 +6,9 @@ namespace Xeno.Combat;
 
 public enum BattleDrawingKind : byte { Attack,Movement,Death,Approach,Return,ItemPrepare,ItemCast,Item,Pose }
 public readonly record struct BattleDrawing(BattleDrawingKind Kind,int Actor,int Animation,int Damage,int Target,int Program,int Gear=-2);
+/// <summary>Party sprite animations the battle program sets outside an action (800b853c): on a victory and on an
+/// escape, with the frames an escape runs under its fader.</summary>
+public readonly record struct BattlePartyPoses(int Victory,int Escape,int EscapeFrames);
 
 /// <summary>Installed drawing definitions for the encounter's individual participants, independent of the turn executor.</summary>
 public sealed class BattleDrawings
@@ -15,6 +18,8 @@ public sealed class BattleDrawings
     public int[] Controllers { get; }
     public int[] Items { get; }
     public int[] Heights { get; }=new int[BattleState.SlotCount];
+    /// <summary>The installed party end poses; null for an installation that predates them.</summary>
+    public BattlePartyPoses? PartyPoses { get; }
     private readonly bool[] _embeddedDeaths=new bool[BattleState.SlotCount];
     public BattleDrawings(JsonElement source,BattleState state)
     {
@@ -38,6 +43,12 @@ public sealed class BattleDrawings
         if(source.TryGetProperty("battle_heights",out var heights))foreach(var entry in heights.EnumerateArray())
         {int actor=entry[0].GetInt32(),height=entry[1].GetInt32();if((uint)actor>=BattleState.SlotCount || (uint)height>65535)throw new ArgumentException("Invalid combatant drawing height.");Heights[actor]=height;}
 
+        if(source.TryGetProperty("party_poses",out var poses))
+        {
+            int victory=poses.GetProperty("victory").GetInt32(),escape=poses.GetProperty("escape").GetInt32(),frames=poses.GetProperty("escape_frames").GetInt32();
+            if(victory is <0 or >63 || escape is <0 or >63 || frames is <1 or >255)throw new ArgumentException("Invalid party end poses.");
+            PartyPoses=new(victory,escape,frames);
+        }
         if(source.TryGetProperty("embedded_deaths",out var embedded))foreach(var slot in embedded.EnumerateArray())
         {int actor=slot.GetInt32();if((uint)actor>=BattleState.SlotCount)throw new ArgumentException("Invalid embedded death owner.");_embeddedDeaths[actor]=true;}
         if(source.TryGetProperty("battle_controllers",out var controllers))

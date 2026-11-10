@@ -527,6 +527,12 @@ class FieldEventsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Unbound texture strip'):
             FieldEventCompiler(bundle(bytes.fromhex('fe40 0080 0080 e6ff 00')),field=49).compile()
 
+    def test_sprite_page_tables_are_recorded_for_the_installer(self):
+        # fe a7 in field 180 (US800889bc): pages 1 and 2 at (320,256) and (384,256); fe a6 page 1 only.
+        pages=[]
+        FieldEventCompiler(bundle(bytes.fromhex('fea7 1580 0080 1680 0080 fea6 0e80 0080 fea6 1580 2000 00')),field=49,sprite_pages=pages).compile()
+        self.assertEqual(pages,[dict(actor=0,pc=0,pages={'1':[320,256],'2':[384,256]}),dict(actor=0,pc=10,pages={'1':[896,0]}),dict(actor=0,pc=16,pages=None)])
+
     def test_fog_distances_bind_original_variable_words(self):
         code=bytes([0xe5])+struct.pack('<8H',*([0x805a]*3+[0x8082]*3+[1024,1026]))+bytes([0])
         edge=FieldEventCompiler(bundle(code),field=49).compile()['flow']['nodes']['pc.0000']['transitions'][0]
@@ -1731,6 +1737,37 @@ class FieldEventsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Invalid original name slot'):FieldEventCompiler(bundle(bytes.fromhex('fe581f80 00')),field=71).compile()
         with self.assertRaisesRegex(ValueError,'variable command operand'):FieldEventCompiler(bundle(bytes.fromhex('fe580404 00')),field=71).compile()
 
+    def test_save_prompt_awaits_the_save_point_menu_behind_its_two_questions(self):
+        # 80093790: 80059171 = 1, menu request 6 -> 801c57a4 (texts 0x7d and 0x80).
+        flow=FieldEventCompiler(bundle(bytes.fromhex('feda fe87 00')),field=71).compile()['flow']
+        edge=flow['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='game.menu',args=dict(mode=1,save_prompt=dict(question=0x7d,confirmation=0x80)),**{'await':True})])
+        self.assertIn(dict(op='set',path=['menu_open'],value=True),edge['effects'])
+        self.assertEqual(flow['nodes'][edge['to']]['transitions'][0]['effects'],[dict(op='set',path=['menu_open'],value=False)])
+
+    def test_save_prompt_text_takes_three_menu_rows(self):
+        from asset_pipeline.field_events import save_prompt_text
+        def block(rows):
+            encoded=[bytes(ord(c)-ord('A')+32 if c.isupper() else ord(c)-ord('a')+61 if c.islower() else 16 if c==' ' else 96 for c in row)+b'\0' for row in rows]
+            offset=4+2*len(rows);offsets=[]
+            for text in encoded:offsets.append(offset);offset+=len(text)
+            return struct.pack('<I',len(rows)-1)+struct.pack(f'<{len(rows)}H',*offsets)+b''.join(encoded)
+        from asset_pipeline.text import messages
+        text=block(['Save?','  ','    No       Yes'])
+        self.assertEqual([row['text'] for row in messages(text)],['Save?','  ','    No       Yes'])
+        self.assertEqual(save_prompt_text(text,0),dict(lines=['Save?'],choices=['No','Yes']))
+        with self.assertRaisesRegex(ValueError,'outside the menu text'):save_prompt_text(text,1)
+        with self.assertRaisesRegex(ValueError,'two answers'):save_prompt_text(block(['Save?',' ','Yes']),0)
+
+    def test_texture_movie_controls_and_gear_record_copies_stay_rejected_with_their_owner(self):
+        for code in ('fecb 00','fecc 00'):
+            with self.assertRaisesRegex(ValueError,'movie decoded into field textures'):FieldEventCompiler(bundle(bytes.fromhex(code)),field=71).compile()
+        with self.assertRaisesRegex(ValueError,'Gear record bank'):FieldEventCompiler(bundle(bytes.fromhex('fee1 1080 0b80 00')),field=71).compile()
+
+    def test_the_title_program_is_not_a_field_room(self):
+        from asset_pipeline.field_events import compile_disc_field
+        with self.assertRaisesRegex(ValueError,'compile_disc_title'):compile_disc_field(None,490)
+
     def test_name_slots_decode_the_menu_glyphs(self):
         from asset_pipeline.name_entry import NameEntryImporter
         raw=bytes.fromhex('2200440051001a002200440051000f000f000f00')
@@ -2045,10 +2082,14 @@ class FieldEventsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Untranslated field flag behavior flags0/0x1400'):
             self.edge(bytes.fromhex('f8 04 0014'))
 
-    def test_gear_boost_jump_stays_rejected(self):
-        # fe ae (80096af4): enable@2, animation@4, ticks@6; its Gear-body jump has no converted owner.
-        with self.assertRaisesRegex(ValueError,'Gear boost jump'):
-            self.edge(bytes.fromhex('feae 0180 0480 1080'))
+    def test_gear_launch_stores_its_registers_and_clears_the_counter(self):
+        # fe ae (80096af4): enable@2, animation@4, ticks@6 through 800acdec; the counter is cleared; length 8.
+        edge=self.edge(bytes.fromhex('feae 0180 0480 1080'))
+        self.assertEqual(edge['to'],'pc.0008')
+        self.assertEqual(edge['effects'],[dict(op='set',path=['input','boost',name],value=value) for name,value in (('enabled',1),('animation',4),('ticks',16),('counter',0))])
+        edge=self.edge(bytes.fromhex('feae 0000 0480 0204'))
+        self.assertEqual(edge['effects'][0],dict(op='copy',path=['input','boost','enabled'],value_path=['vars','0']))
+        self.assertEqual(edge['effects'][2],dict(op='copy',path=['input','boost','ticks'],value_path=['vars','1026']))
 
     def test_rig_bone_point_completes_with_source_coordinates(self):
         # fe af (8008800c): slot@2, bone@4, x/y/z@6/8/10, flags@12, outputs @13/15/17; length 19.

@@ -15,7 +15,7 @@ from asset_pipeline.battle_rules import BattleRulesCompiler
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
 from asset_pipeline.rig_assets import RigAssetImporter
 from tests.validate_physical_damage import battle_world,retail_physical
-from tests.validate_battle_rules import retail_drain,apply_reference
+from tests.validate_battle_rules import retail_result,apply_reference
 
 
 def main():
@@ -240,7 +240,7 @@ def main():
                 for target in (0,1):
                     if not mask&(1<<target):continue
                     if record_id==1:expected=retail_physical(overlay,record,expected,3,target,post=True)
-                    else:expected['random_seed'],expected['battle']['damage']=retail_drain(overlay,record,expected,3,target)
+                    else:expected['random_seed'],expected['battle']['damage']=retail_result(overlay,record,expected,3,target)
                     for slot,row in expected['battle']['damage'].items():
                         if row['type']!=-1:aggregate[slot]=copy.deepcopy(row)
                 expected['battle']['damage']=aggregate;expected=apply_reference(expected)

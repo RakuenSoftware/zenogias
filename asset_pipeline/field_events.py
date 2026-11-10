@@ -75,7 +75,7 @@ class FieldEventCompiler:
             dict(id='field.encounters.check',auto_start=True,repeatable=True,journal_transitions=False,when=dict(path=own+['requested'],op='gt',value_path=own+['completed']),entry='gate',enter=[dict(op='copy',path=own+['running'],value_path=own+['requested'])],on_end=[dict(op='copy',path=own+['completed'],value_path=own+['running'])],nodes=check),
         ],actions={'field.encounter_input':dict(effects=[dict(op='copy',path=own+[name],scope='facts',value_path=[name]) for name in ('buttons','controlled_actor','dialogues')])},world=dict(period=0,count=0,reset_requested=False,countdown=0,timers=[65535]*32,index=0,candidate=0,span=0,found=-1,roll=0,selected=-1,requested=0,running=0,completed=0,buttons=0,controlled_actor='',dialogues={}))
 
-    def __init__(self, script, field=490, actor=0, slot=0, dialogs=None, initial_progress=None, party=None, triggers=None, sprite_bank_count=None, gear_owners=None, player_actor=1, texture_animations=None, static_models=(), dialog_block=None):
+    def __init__(self, script, field=490, actor=0, slot=0, dialogs=None, initial_progress=None, party=None, triggers=None, sprite_bank_count=None, gear_owners=None, player_actor=1, texture_animations=None, static_models=(), dialog_block=None, sprite_pages=None):
         self.static_models=tuple(static_models)
         self.dialog_block=dialog_block
         self.source = script
@@ -94,6 +94,7 @@ class FieldEventCompiler:
         self.party = party
         self.player_actor=player_actor
         self.texture_animations=[] if texture_animations is None else texture_animations
+        self.sprite_pages=[] if sprite_pages is None else sprite_pages
         self.gear_owners=None if gear_owners is None else tuple(gear_owners)
         if sprite_bank_count is not None and (not isinstance(sprite_bank_count,int) or not 0<=sprite_bank_count<=256):raise ValueError("Invalid installed sprite bank count.")
         self.sprite_bank_count=sprite_bank_count
@@ -789,6 +790,24 @@ class FieldEventCompiler:
                 # 801d37cc) lies outside the field overlay; its frame pacing
                 # and a movie texture target are not converted.
                 raise ValueError(f'Field{self.field} {pc:#x}: a movie decoded into field textures is not converted')
+            elif op == 0xfe and ex in (0xcb,0xcc):
+                # Both belong to fe 67's texture movie (2 bytes each). fe cb
+                # (800a0eb0) adds 1 to 800adb84 and yields; the movie loop
+                # 800a7c58 clears it on entry and, in movie state 2, leaves
+                # when it is nonzero (800a7fb8, 800a8074): a stop request.
+                # fe cc (800a0e54) repeats (pc-1) while movie state 800adb74
+                # is nonzero and yields, then continues at pc+2: a wait for
+                # that movie's end. Disc 1 compiles them only in field 665,
+                # in the slots that drive its fe 67, which is not converted.
+                raise ValueError(f'Field{self.field} {pc:#x}: fe {ex:02x} stops or awaits a movie decoded into field textures (fe 67), which is not converted')
+            elif op == 0xfe and ex == 0xe1:
+                # 80087580: operands@2 (source) and @4 (destination) through
+                # 800acdec; copies the 0xa4-byte Gear record at
+                # [8005a39c]+0x978+0xa4*source over the destination's, then
+                # pc+6. Field 618 copies Gears 0x10, 4, 5, 6 over 0x0b..0x0e.
+                # The roster keeps one Gear per pilot (CharacterState.Gear);
+                # records of Gears no pilot holds have no typed owner.
+                raise ValueError(f'Field{self.field} {pc:#x}: a Gear record copy needs the Gear record bank, which has no typed owner')
             elif op == 0xfe and ex == 0xdf:
                 # 80086e1c, one 800acdec operand, 4 bytes. Mode 0 clears all of
                 # VRAM (ClearImage 0,0,1280,512) and rebuilds both draw and
@@ -2050,16 +2069,20 @@ class FieldEventCompiler:
                 for character in self.gear_owners:
                     for current,maximum in (('gear_hp','gear_max_hp'),('gear_fuel','gear_max_fuel')):
                         effects.append(dict(op='copy',path=['character_stats',str(character),current],value_path=['character_stats',str(character),maximum]))
-            elif op==0xfe and ex==0xa6:
-                # US800888a4 allocates an alternate eight-byte VRAM upload
-                # descriptor and stores original/new texture-page locations.
-                # Decoded immutable atlases have independent image storage.
-                length=6
-            elif op==0xfe and ex==0xa7:
-                # US800889bc replaces the two VRAM animation upload buffers.
-                # Immutable decoded character banks have independent image
-                # resources; they do not share console upload addresses.
-                length=10
+            elif op==0xfe and ex in (0xa6,0xa7):
+                # US800888a4 (a6) and US800889bc (a7) give the running actor's sprite a page table through
+                # 8002303c: entry 0 is the bank origin, entries 1 (and 2 for a7) come from operand pairs read
+                # by 800acdec, x=(first&15)*64 and y=(first>>4)*256+second. The prebacked frame builder
+                # (8001d8b8..8001d930) then takes each tile's texture page from this table instead of
+                # origin+page*64. Sprite sheets are converted at install time, so the placements are
+                # recorded for the installer; the remaining record fields they set (+12c/+130) only mirror them.
+                length=6 if ex==0xa6 else 10;pages={}
+                for page in range(1,2 if ex==0xa6 else 3):
+                    first,second=self.word(pc+2+(page-1)*4),self.word(pc+4+(page-1)*4)
+                    if not first&second&0x8000:pages=None;break
+                    first&=0x7fff;second&=0x7fff
+                    pages[str(page)]=[(first&15)*64,(first>>4)*256+second]
+                self.sprite_pages.append(dict(actor=self.actor,pc=pc,pages=pages))
             elif op==0xfe and ex==0x1b:
                 # US8008b5d4 adds signed byte-wrapped UV deltas to model
                 # triangles. Prepared full texture pages preserve those deltas.
@@ -2790,6 +2813,25 @@ class FieldEventCompiler:
                 effects.extend([dict(op='math',path=['entities',str(self.actor),'flags0'],operator='bit_and',value=-0x40001,bits=32,signed=False),dict(op='math',path=['entities',str(self.actor),'flags0'],operator='bit_or',value=0x400000,bits=32,signed=False)])
                 set_value(['entities',str(self.actor),'forced_elevation'],0)
                 effects.append(dict(op='copy',path=['entities',str(self.actor),'base_height'],value_path=['entities',str(self.actor),'position','y']))
+            elif op==0xfe and ex==0xda:
+                # 80093790 stores 1 in the menu argument byte 80059171, raises
+                # menu request 6 (800adb64) and yields. The menu dispatcher
+                # loads file 2603 (menu directory +11, a copy of 2597) and
+                # exe 8001c578 (jump table 800183bc[5]) runs 801c57a4: it sets
+                # 80059171 to 1 again and asks menu text 0x7d..0x7f ("Save?",
+                # "No / Yes", 801cacf8 -> 801d2f4c draws three rows). The
+                # chooser 801caa38 starts on the right entry (0x143) and
+                # returns 1 for the left one. Left (No) or cancel (801ea8fc)
+                # asks 0x80..0x82 ("Are you sure you / don't need to save?",
+                # "Yes / No"): left there skips saving, anything else opens
+                # File in save mode (801c531c with 801e96a4/a5 set). Field 612
+                # follows it with fe 87 and its field change. The prompt is
+                # the save-point menu (menu argument 1) behind the two
+                # questions; compile_disc_field installs their retail text.
+                length=2
+                set_value(['menu_open'],True)
+                command('game.menu',dict(mode=1,save_prompt=dict(question=0x7d,confirmation=0x80)),True)
+                completion_mutations.append(dict(op='set',path=['menu_open'],value=False))
             elif op==0xfe and ex==0x55:
                 length=2
                 set_value(['menu_open'],True)
@@ -3166,20 +3208,25 @@ class FieldEventCompiler:
             elif op==0xfe and ex==0xae:
                 # 80096af4 stores three 800acdec operands: enable@2 at
                 # 800b2344, animation@4 at 800b2346 (3 on field entry,
-                # 8007067c) and ticks@6 at 800b2340, and clears the counter
-                # 800b2342; length 8. Enabled, the pad controller (8009f848)
-                # starts a jump on each press of 0x80 once the counter is zero,
-                # without the airborne (flags0 0x1800) and steep-surface tests
-                # of the ordinary jump, sets entity+e8 to 0xff so the pose
-                # restarts, and reloads the counter with `ticks`; the mover
-                # (80083034) poses the jumping body with `animation` instead
-                # of 3 and skips the jump speed selection, and 800821f4 keeps
-                # flags0 0x800 only while that animation is set. Every field
-                # that issues it (496-500, 503: 1, 4, 16) is a Gear field
-                # (fe 1e, 5c bodies): 800821f4 maps animation 4 through
-                # 800adfb8 to rig animation 0 (801e8330). The rig's own jump
-                # motion is not converted, so the instruction stays rejected.
-                raise ValueError(f'Field{self.field} {pc:#x}: the Gear boost jump (fe ae) needs the rig body jump')
+                # 8007067c; 800708b0 clears the enable) and ticks@6 at
+                # 800b2340, and clears the counter 800b2342; length 8.
+                # Enabled, the pad controller (8009f848) starts a launch on
+                # each press of 0x80 once the counter is zero, without the
+                # airborne (flags0 0x1800) test of the ordinary jump: it sets
+                # flags0 0x800, entity+e8 = 0xff so the pose restarts, and
+                # reloads the counter with `ticks`; the counter drops by one
+                # every frame (8009f8f8). The mover (80083034) poses the body
+                # with `animation` instead of 3 and leaves the forward speed
+                # to that animation's a0/a5. Fields 496-500 and 503 issue
+                # (1, 4, 16) on sprite Gear bodies (5c), whose installed bank
+                # carries animation 4 as `locomotion.launches`. The runtime
+                # owner is the pad controller of `actor.update`.
+                length=8
+                for name,offset in (('enabled',2),('animation',4),('ticks',6)):
+                    operand=self.word(pc+offset)
+                    if operand&0x8000:set_value(['input','boost',name],operand&0x7fff)
+                    else:effects.append(dict(op='copy',path=['input','boost',name],value_path=variable(operand)))
+                set_value(['input','boost','counter'],0)
             elif op==0xfe and ex==0xaf:
                 # 8008800c: flag byte@12 marks literal operands (0x80 slot@2,
                 # 0x40 bone@4, 0x20/0x10/0x08 x@6/y@8/z@10). 801e72cc copies
@@ -3543,6 +3590,32 @@ def link_party_reinitialization(catalog,requests):
         initializer['cancel_wait_on_end']=True
 
 
+def save_prompt_text(menu_text, first):
+    """Retail 801d2f4c draws menu text rows first..first+2: two question rows
+    and a row holding both answers, left then right, split by spaces."""
+    from .text import messages
+    rows=messages(menu_text)
+    if first+2>=len(rows):raise ValueError(f'Save prompt text {first:#x} lies outside the menu text.')
+    lines=[rows[first+index]['text'].strip() for index in range(2)]
+    choices=rows[first+2]['text'].split()
+    if len(choices)!=2 or not lines[0]:raise ValueError(f'Save prompt text {first:#x} is not two rows and two answers.')
+    return dict(lines=[line for line in lines if line],choices=choices)
+
+def bind_save_prompts(catalog, disc):
+    """Replace the menu text indices of fe da save prompts with their retail rows."""
+    menu_text=None
+    for flow in catalog:
+        for node in flow['nodes'].values():
+            for edge in node['transitions']:
+                for command in edge.get('commands',[]):
+                    prompt=command['args'].get('save_prompt') if command['type']=='game.menu' else None
+                    if prompt is None or not isinstance(prompt.get('question'),int):continue
+                    if menu_text is None:
+                        from .rig_assets import RigAssetImporter
+                        # The menu program's text (menu directory -1, member 3).
+                        menu_text=unpack(RigAssetImporter.parts(disc.file(disc.dirs[16]-1))[3])
+                    command['args']['save_prompt']=dict(question=save_prompt_text(menu_text,prompt['question']),confirmation=save_prompt_text(menu_text,prompt['confirmation']))
+
 def compile_disc_title(disc):
     bundle = disc.field(490)
     offset = struct.unpack_from('<I', bundle, 0x144)[0]
@@ -3552,6 +3625,10 @@ def compile_disc_title(disc):
 
 def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progress=None, party=None, reachable_only=False):
     from .text import messages
+    # Field490 is the title program, not a room: the executable loads it at
+    # boot (8001b7e4) and its one actor's two entry points form one flow that
+    # compile_disc_title lowers. Its program has no per-slot field flows.
+    if field==490:raise ValueError('Field490 is the title program; compile it with compile_disc_title.')
     initial = disc.initial_campaign_state()
     if party is None:party = initial['party']
     bundle = disc.field(field)
@@ -3584,7 +3661,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     actor_count = struct.unpack_from('<I', script, 0x80)[0]
     object_count=struct.unpack_from('<H',bundle,0x18c)[0]
     static_models=tuple(index for index in range(actor_count,object_count) if not struct.unpack_from('<H',bundle,0x190+index*16)[0]&0x40)
-    texture_animations=[]
+    texture_animations=[];sprite_pages=[]
     sprite_banks=unpack(bundle[struct.unpack_from('<I',bundle,0x13c)[0]:])
     sprite_bank_count=struct.unpack_from('<I',sprite_banks)[0]
     # Link the source's first party-character initializer to its authored actor.
@@ -3616,7 +3693,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                 continue
             requests[f'{actor}.{slot}'] = dict(requested=0,running=0,completed=0,priority=7,order=0)
             try:
-                compiled = FieldEventCompiler(script, field, actor, slot, dialogs, initial_progress, party, triggers,sprite_bank_count,gear_owners=tuple(map(int,initial['assigned_gears'])),player_actor=player_actor,texture_animations=texture_animations,static_models=static_models,dialog_block=dialog_block).compile()
+                compiled = FieldEventCompiler(script, field, actor, slot, dialogs, initial_progress, party, triggers,sprite_bank_count,gear_owners=tuple(map(int,initial['assigned_gears'])),player_actor=player_actor,texture_animations=texture_animations,static_models=static_models,dialog_block=dialog_block,sprite_pages=sprite_pages).compile()
                 catalog.append(compiled['flow'])
                 variables.update(compiled['variables'])
                 if reachable_only:
@@ -3631,6 +3708,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                 errors.append(dict(actor=actor, slot=slot, error=str(error)))
     if errors and not tolerate_unsupported:
         raise ValueError(f'Field{field} translation incomplete: {errors[0]}')
+    bind_save_prompts(catalog,disc)
     if field==4:
         # User-directed input overlay: the five introductory paragraphs advance
         # on their native dialogue receipt, not the original fixed reading hold.
@@ -4023,4 +4101,4 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     return dict(schema=1,presentation_hz=30,catalog=catalog,actions=actions,audio_requests=sorted(audio_requests),interactions=interactions,field_rules=field_rules,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
                 world=dict(checkpoint=checkpoint,battle_transition=dict(pending=False),screen_transition=dict(requested=0,running=0,completed=0,ticks=1),initialized_count=0,first_tick=False,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=encounters,encounters_enabled=True,vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, inventory_slots=initial['inventory_slots'], gold=initial['gold'], ammunition_counters=initial['ammunition_counters'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0,accumulated=0),**shop_world),
-                source=dict(field=field, texture_animations=texture_animations, texture_patches=texture_patches, player_actor=player_actor, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest(), variable_signed={str(offset):not bool(script[offset//16]&(1<<((offset//2)%8))) for offset in sorted(set(map(int,variables))|{0x3e,0x40,0x42}|({0} if initial_progress is not None else set()))}), errors=errors)
+                source=dict(field=field, texture_animations=texture_animations, sprite_pages=sprite_pages, texture_patches=texture_patches, player_actor=player_actor, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest(), variable_signed={str(offset):not bool(script[offset//16]&(1<<((offset//2)%8))) for offset in sorted(set(map(int,variables))|{0x3e,0x40,0x42}|({0} if initial_progress is not None else set()))}), errors=errors)
