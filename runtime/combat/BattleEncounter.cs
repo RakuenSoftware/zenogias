@@ -141,6 +141,7 @@ public sealed partial class BattleEncounter
                 actor.Home=actor.Position=actor.Mounted?State.GearPositions[actor.Row,slot<3?0:1]:State.RowPositions[actor.Row][member+(slot<3?0:3)];
             }
             var bindings=new EnemyDecisionBindings(commands);
+            EnemyDecisionState.Bind(bindings);
             foreach (var decision in source.GetProperty("decisions").EnumerateArray())
             {
                 var origin=decision.GetProperty("source");int slot=origin.GetProperty("slot").GetInt32();int program=origin.GetProperty("program").GetInt32() switch { 0=>0,2=>1,3=>2,_=>throw new ArgumentException("Invalid enemy program phase.") };

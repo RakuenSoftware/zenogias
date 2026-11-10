@@ -418,6 +418,71 @@ def main():
                     if agility_write is not None:expected.append((['battle_slots','3','agility'],agility_write))
                     case(f'reload_all_{seed}_{filled}_{agility_write}_{mounted_party}',BattleEnemyCompiler(program+bytes.fromhex('fdffffff'),0,len(program)+4,enemy),state,expected)
             print('XENO_ENEMY_STATE_OPCODE_SOURCE_PASS opcodes=28.6,28.9,29.0,29.1,29.3,2b.self,47.protected,4f,63,69,74 readers=56,59,9b')
+            # Kislev decisions. Clauses dispatch from 8007f8c0 through 8006fe0c + (opcode-0x80)*4; each
+            # predicate returns its truth in v0. A held clause runs the commands behind it (byte 15 = 1),
+            # a failed one skips to the next clause (byte 15 = 2).
+            executable=disc.executable();load=struct.unpack_from('<I',executable,24)[0]
+            def kislev(code,enemy=0):
+                cpu=machine(code,enemy);cpu.mem_write(load&0x1fffffff,executable[2048:]);return cpu
+            clause=lambda opcode:struct.unpack_from('<I',overlay,0x8006fe0c-0x8006faf0+(opcode-0x80)*4)[0]
+            assert [clause(opcode) for opcode in (0x84,0x89,0x93,0x94)]==[0x8007f974,0x8007f9d8,0x8007faa0,0x8007fab4]
+            tail=bytes.fromhex('04 0f 01 00 fd ff ff ff 80 00 00 00 04 0f 02 00 fd ff ff ff');clauses=0
+            for opcode,handler,bank,literal in ((0x84,0x8007ea08,'words',True),(0x86,0x8007ea84,'words',True),(0x87,0x8007eac8,'bytes',False),(0x88,0x8007eb08,'words',False),(0x89,0x8007eb50,'bytes',False),(0x8a,0x8007eb90,'words',False),
+                    (0x8b,0x8007ebd8,'bytes',True),(0x8c,0x8007ec10,'words',True),(0x8d,0x8007ec54,'bytes',False),(0x8e,0x8007ec94,'words',False),(0x91,0x8007ed58,'bytes',False),(0x92,0x8007ed98,'words',False),(0x93,0x8007ede0,'fixed',False),(0x94,0x8007ee28,'fixed',False)):
+                limit=255 if bank=='bytes' else 65535
+                for left,right in ((0,0),(1,0),(0,1),(7,7),(6,3),(3,6),(limit,limit),(limit,limit-1),(limit-1,limit),(0x80 if bank=='bytes' else 0x8000,1),(0x100&limit,0x100&limit)):
+                    if bank=='fixed':
+                        # Cells are loaded by 06 (8007a968), which stores its literal shifted left four bits.
+                        code=bytes((opcode,1,2,0));prefix=bytes((6,1,left&255,left>>8,6,2,right&255,right>>8));cpu=kislev(code)
+                        cpu.mem_write(0xd3410+4,struct.pack('<I',left<<4));cpu.mem_write(0xd3410+8,struct.pack('<I',right<<4));state=world()
+                    else:
+                        code=bytes((opcode,1,right&255,right>>8)) if literal else bytes((opcode,1,2,0));prefix=b'';cpu=kislev(code);state=world()
+                        base,width,form=(0xd3430,1,'<B') if bank=='bytes' else (0xd3420,2,'<H')
+                        cpu.mem_write(base+width,struct.pack(form,left));state['battle_ai']['enemies']['3'][bank]['1']=left
+                        if not literal:cpu.mem_write(base+width*2,struct.pack(form,right));state['battle_ai']['enemies']['3'][bank]['2']=right
+                    finish(cpu,handler);held=cpu.reg_read(UC_MIPS_REG_V0)&255
+                    assert held in (0,1)
+                    code=prefix+code+tail;clauses+=1
+                    case(f'clause_{opcode:02x}_{left}_{right}',BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','enemies','3','bytes','15'],1 if held else 2)])
+            # Resource cell 2e (8007b6c0): selector 1 reads +104 (Gear HP) of the first masked combatant.
+            assert table(0x2e)==0x8007f348 and table(0x4b)==0x8007f588 and table(0x73)==0x8007f864
+            for mask,points in ((8,{3:480}),(0x18,{3:320,4:9999}),(0x10,{3:320,4:4800}),(0,{3:320}),(0x400,{10:77}),(1,{0:0})):
+                code=bytes((0x2e,3,1,1));cpu=kislev(code);cpu.mem_write(0xd3422,struct.pack('<H',mask));cpu.mem_write(0xd3410+12,struct.pack('<I',0xdeadbeef))
+                for slot,value in points.items():cpu.mem_write(0xccce8+slot*0x170+0x104,struct.pack('<I',value))
+                finish(cpu,0x8007b6c0);expected=struct.unpack('<I',cpu.mem_read(0xd3410+12,4))[0]
+                assert expected==points.get(next((slot for slot in range(11) if mask&(1<<slot)),11),0)
+                if any(slot not in (0,3) for slot in points):continue
+                # The converted case gives enemy 3 its Gear HP through 06 and 2f, then reads it (or party slot 0) back.
+                own=points.get(3,0);state=world();state['battle_ai']['enemies']['3']['words']['1']=mask
+                code=bytes((0x64,0,0,0,6,0,(own>>4)&255,own>>12,0x2f,0,1,0,6,3,0xff,0xff))+code+bytes.fromhex('fdffffff')
+                case(f'resource_cell_{mask}_{sorted(points.items())}',BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_ai','enemies','3','fixed','3'],expected),(['battle_slots','3','gear_hp'],own)])
+            for selector in (0,3,255):
+                cpu=kislev(bytes((0x2e,3,selector,1)));cpu.mem_write(0xd3410+12,struct.pack('<I',0x1234));cpu.mem_write(0xd3422,struct.pack('<H',8));finish(cpu,0x8007b6c0)
+                assert struct.unpack('<I',cpu.mem_read(0xd3410+12,4))[0]==0x1234
+                code=bytes((6,3,0x23,0x01,0x2e,3,selector,1,253,255,255,255))
+                case(f'resource_cell_selector_{selector}',BattleEnemyCompiler(code,0,len(code),3),world(),[(['battle_ai','enemies','3','fixed','3'],0x1230)])
+            # Mounted ally 4b (8007cb20): random mounted enemy passing 8007a628; 8001bd40 draws only between several.
+            choices=0
+            for seed in (0,1,2,77,0x12345678):
+                for mounted,hidden,statuses,protected in (((),(),{},()),((5,),(),{},()),((4,5),(),{},()),((3,4,5,8),(),{},()),((0,1,4),(),{},()),((4,5),(4,),{},()),((4,5,8),(),{5:0x4000},()),((4,5,8),(),{5:2,8:0x8000},()),((4,5,8),(),{},(4,)),((3,4,5,8),(),{},(3,8)),((4,9),(),{},())):
+                    for allow in (0,1):
+                        code=bytes((0x4b,2,allow,0));cpu=kislev(code);state=world(seed);cpu.mem_write(0x8005a1fc&0x1fffffff,struct.pack('<I',seed));cpu.mem_write(0xd3424,struct.pack('<H',0xbeef))
+                        for slot in range(11):
+                            filled=slot in (0,1,3,4,5,8)
+                            state['battle_slots'][str(slot)].update(filled=filled,hidden=slot in hidden,mounted=slot in mounted and filled,status7c=statuses.get(slot,0) if filled else 0,status84=32 if slot in protected and filled else 0)
+                            cpu.mem_write(0xd2dcc+slot,bytes([int(filled)]));cpu.mem_write(0xc3eb7+slot*0x1c,bytes([128 if slot in hidden else 0]));cpu.mem_write(0xccd64+slot*0x170,struct.pack('<H',statuses.get(slot,0)))
+                            cpu.mem_write(0xccd6c+slot*0x170,struct.pack('<H',32 if slot in protected else 0));cpu.mem_write(0xd32a1+slot*8,bytes([int(slot in mounted and filled)]))
+                        finish(cpu,0x8007cb20);selected=struct.unpack('<H',cpu.mem_read(0xd3424,2))[0];after=struct.unpack('<I',cpu.mem_read(0x8005a1fc&0x1fffffff,4))[0]
+                        state['battle_ai']['enemies']['3']['words']['2']=0xbeef;code+=bytes.fromhex('fdffffff');choices+=1
+                        case(f'mounted_ally_{seed}_{mounted}_{hidden}_{sorted(statuses.items())}_{protected}_{allow}',BattleEnemyCompiler(code,0,len(code),3),state,[(['random_seed'],after),(['battle_ai','enemies','3','words','2'],selected)])
+            # Forced turn 73 (8007e8e0): 800d2dc0 = first masked slot + 1; the selector's use of it is checked
+            # against 800723e0 by validate_battle_readiness.py.
+            for mask in (1,8,0x18,0x400,0x7ff,0):
+                code=bytes((0x73,1,0,0));cpu=kislev(code);cpu.mem_write(0xd3422,struct.pack('<H',mask));finish(cpu,0x8007e8e0);named=cpu.mem_read(0xd2dc0,1)[0]
+                assert named==next((slot for slot in range(11) if mask&(1<<slot)),11)+1
+                state=world();state['battle_ai']['enemies']['3']['words']['1']=mask;code+=bytes.fromhex('fdffffff')
+                case(f'forced_turn_{mask}',BattleEnemyCompiler(code,0,len(code),3),state,[(['battle_turns','forced_actor'],named)])
+            print(f'XENO_ENEMY_KISLEV_OPCODE_SOURCE_PASS clauses=84,86..8e,91..94 commands=2e,4b,73 clause_cases={clauses} mounted_ally_cases={choices}')
             source=disc.file(disc.dirs[13]+2)
             package=BattleAssetImporter(disc,15,5).enemy_decisions()
         # Independent behavioral expectations for both original turn routines.

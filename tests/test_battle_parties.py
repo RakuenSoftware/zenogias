@@ -47,6 +47,21 @@ class StoryRosterTests(unittest.TestCase):
         # The Ramsus and Miang parties are not established; nothing is declared for them.
         self.assertIsNone(story_roster(152,13));self.assertIsNone(story_roster(152,14));self.assertIsNone(story_roster(278,4))
 
+    def test_kislev_segments_declare_the_parties_their_field_scripts_form(self):
+        for field in (172,173,174,175):self.assertEqual(story_roster(field,15),BattleRoster((0,2),True))
+        for field,battle in ((180,0),(181,3),(193,14),(185,15),(224,14),(245,13),(245,12),(245,11),(245,8)):self.assertEqual(story_roster(field,battle),BattleRoster((0,),True))
+        for field,battle in ((190,13),(192,12)):self.assertEqual(story_roster(field,battle),BattleRoster((3,),True,gears={3:4}))
+        for battle in (3,4,5,6,7):self.assertEqual(story_roster(199,battle),BattleRoster((0,)))
+        self.assertEqual(story_roster(223,15),BattleRoster((0,)))
+        for field,battle in ((239,0),(240,15),(241,2)):self.assertEqual(story_roster(field,battle),BattleRoster((0,2,5)))
+        for field,battle in ((252,3),(256,0),(259,10)):self.assertEqual(story_roster(field,battle),BattleRoster((0,2)))
+        # Rico is unmasked for the Wandknights and Hecht only; Elly is masked in front of Hecht.
+        self.assertEqual(story_roster(245,10),BattleRoster((0,5),True));self.assertEqual(story_roster(247,15),BattleRoster((0,5),True))
+        self.assertEqual(story_roster(270,15),BattleRoster((0,1,5),True))
+        for field,battle in ((311,9),(311,10),(323,8)):self.assertEqual(story_roster(field,battle).members,(0,1,3))
+        # The factory floors are fought by a party no field script of the area forms.
+        for field,battle in ((260,0),(262,7),(268,14),(193,0),(185,0)):self.assertIsNone(story_roster(field,battle))
+
     def test_roster_rejects_bodies_it_cannot_link(self):
         for arguments,options in ((((),),{}),(((0,0),),{}),(((11,),),{}),(((0,1,2,3),True),{}),(((0,),True),dict(both_forms=(0,))),(((0,),),dict(both_forms=(2,))),(((0,),True),dict(gears={2:3})),(((0,),True),dict(gears={0:20})),(((0,),),dict(scene='duel'))):
             with self.assertRaises(ValueError):BattleRoster(*arguments,**options)
@@ -134,3 +149,47 @@ class PartyBodyTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
+def model_roster(*entries):
+    """An enemy model roster: count, first texture column, then (control, model, Gear byte, byte 11) entries."""
+    return bytes([len(entries),0,0,0])+struct.pack('<I',0)+b''.join(struct.pack('<2I4B',control,model,gear,0,0,last) for control,model,gear,last in entries)+bytes(0x400)
+
+
+class SharedGearModelTests(unittest.TestCase):
+    """Retail 801e6314: a Gear entry whose model word is below 8 stands in the model of the entry it names."""
+    def test_shared_entries_resolve_to_the_entry_their_model_word_names(self):
+        # Enemy set 14: four knights with their own models, then their R variants.
+        roster=model_roster((0x68,0x100,1,0),(0x80,0x140,1,0),(0x90,0x180,1,0),(0xa0,0x1c0,1,0),(0,0,1,0),(1,1,1,1),(2,2,1,2),(3,3,1,3))
+        self.assertEqual(BattleAssetImporter.gear_roster_models(roster),{0:0,1:1,2:2,3:3,4:0,5:1,6:2,7:3})
+
+    def test_on_foot_entries_own_no_gear_model(self):
+        # Enemy set 11: three Gears, one on-foot enemy, two shared Rankar entries.
+        roster=model_roster((0x50,0x100,1,0),(0x60,0x140,1,0),(0x70,0x180,1,0),(0x80,0x1c0,0,0),(0,0,1,0),(0,0,1,0))
+        self.assertEqual(BattleAssetImporter.gear_roster_models(roster),{0:0,1:1,2:2,4:0,5:0})
+
+    def test_roster_shapes_the_loader_would_not_load_are_refused(self):
+        with self.assertRaisesRegex(ValueError,'does not name a loaded model'):BattleAssetImporter.gear_roster_models(model_roster((0x20,0x100,1,0),(1,1,1,1)))
+        with self.assertRaisesRegex(ValueError,'does not name a loaded model'):BattleAssetImporter.gear_roster_models(model_roster((0x38,0x100,1,0),(0x40,0x140,0,0),(1,1,1,1)))
+        with self.assertRaisesRegex(ValueError,'never loaded'):BattleAssetImporter.gear_roster_models(model_roster((0x38,0x100,1,0),(0,0,1,0),(0x40,0x140,1,0)))
+        with self.assertRaisesRegex(ValueError,'Invalid Gear resource offsets'):BattleAssetImporter.gear_roster_models(model_roster((0x8,0x100,1,0)))
+        with self.assertRaisesRegex(ValueError,'Invalid battle model roster'):BattleAssetImporter.gear_roster_models(bytes(8))
+
+    def test_mounted_enemy_of_a_shared_type_uses_the_named_rig(self):
+        roster=model_roster((0x38,0x100,1,0),(0x40,0x140,1,0),(0x50,0x180,1,0),(1,1,1,1))
+        subject=importer(roster=BattleRoster((0,),True));subject.disc.dirs=[0]*14;subject.disc.file=lambda index:roster
+        self.assertEqual([subject.enemy_gear_model(index) for index in range(4)],[0,1,2,1])
+        with self.assertRaisesRegex(ValueError,'exceeds its original model roster'):subject.enemy_gear_model(4)
+
+
+class PartyCharacterTests(unittest.TestCase):
+    def test_result_unlock_tables_cover_the_seven_characters_of_the_common_path(self):
+        from asset_pipeline.battle_rules import BattleRulesCompiler
+        resource=bytes(range(256))*16
+        tables=BattleRulesCompiler.result_tables(resource,(0,5,6))
+        self.assertEqual(sorted(tables['unlock_profiles']),['0','5','6'])
+        base=5*0x110
+        self.assertEqual(tables['unlock_profiles']['5']['levels'],list(resource[base+0x100:base+0x10d]))
+        self.assertEqual(tables['unlock_profiles']['5']['primary'][1][0],struct.unpack_from('<H',resource,base+14)[0])
+        for character in (7,8,9,10,True):
+            with self.assertRaisesRegex(ValueError,'characters 7 to 10'):BattleRulesCompiler.result_tables(resource,(character,))

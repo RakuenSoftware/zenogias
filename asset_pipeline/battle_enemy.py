@@ -333,6 +333,77 @@ class BattleEnemyCompiler:
             elif op in (0x81,0x82,0x83,0x85,0x8f,0x90):
                 word=op in (0x82,0x90)
                 conditions=dict(path=self.variable('words' if word else 'bytes',a),op={0x81:'eq',0x82:'eq',0x83:'lte',0x85:'gte',0x8f:'ne',0x90:'ne'}[op],value=b+c*256 if word else b)
+            elif op in (0x84,0x86,0x87,0x88,0x89,0x8a,0x8b,0x8c,0x8d,0x8e,0x91,0x92,0x93,0x94):
+                # Opcodes 80..9b are clauses, not commands: the routine loop
+                # (800799c8) sends them to 8007f8c0, whose table 8006fe0c +
+                # (opcode-0x80)*4 names one predicate each. These compare a
+                # byte (800d3430 + enemy*64), a word (800d3420) or a 32-bit
+                # resource cell (800d3410, four entries) with a literal or
+                # with a second cell of the same bank, all unsigned:
+                #   84 8007ea08 word[a] <= b|c<<8     86 8007ea84 word[a] >= b|c<<8
+                #   87 8007eac8 byte[a] == byte[b]    88 8007eb08 word[a] == word[b]
+                #   89 8007eb50 byte[a] <= byte[b]    8a 8007eb90 word[a] <= word[b]
+                #   8b 8007ebd8 byte[a] & b           8c 8007ec10 word[a] & (b+(c<<8))
+                #   8d 8007ec54 byte[a] & byte[b]     8e 8007ec94 word[a] & word[b]
+                #   91 8007ed58 byte[a] != byte[b]    92 8007ed98 word[a] != word[b]
+                #   93 8007ede0 cell[a] == cell[b]    94 8007ee28 cell[a] <= cell[b]
+                bank,operator,literal={0x84:('words','lte',True),0x86:('words','gte',True),0x87:('bytes','eq',False),0x88:('words','eq',False),0x89:('bytes','lte',False),0x8a:('words','lte',False),0x8b:('bytes','mask',True),0x8c:('words','mask',True),
+                    0x8d:('bytes','mask',False),0x8e:('words','mask',False),0x91:('bytes','ne',False),0x92:('words','ne',False),0x93:('fixed','eq',False),0x94:('fixed','lte',False)}[op]
+                def cell(index):
+                    if bank!='fixed':return self.variable(bank,index)
+                    if index>=4:raise ValueError('Invalid enemy fixed-point variable.')
+                    return self.base+['fixed',str(index)]
+                conditions=dict(path=cell(a),op=operator,**(dict(value=b+c*256 if bank=='words' else b) if literal else dict(value_path=cell(b))))
+            elif op==0x2e:
+                # Retail 8007b6c0 loads resource cell a (800d3410 + enemy*64 +
+                # a*4). Selector b==1 reads the word at +104 of the first
+                # combatant in mask word[c] (80079e7c: lowest set slot, else
+                # the zeroed sentinel after the eleven): its current Gear HP,
+                # the cell 2f selector 1 writes back. Selector 2 copies the
+                # word at 8006ef58, whose writers are not established. Any
+                # other selector returns without a write.
+                if a>=4:raise ValueError('Invalid enemy fixed-point variable.')
+                if b==2:raise ValueError('Unverified enemy resource selector 2 (global 8006ef58).')
+                if b==1:
+                    mask=self.variable('words',c);output=self.base+['fixed',str(a)]
+                    self.nodes[name]=dict(transitions=[edge((target,cursor),[copy(output,['battle_slots',str(candidate),'gear_hp'])] if candidate<11 else [set_(output,0)],dict(path=mask,op='mask',value=1<<candidate) if candidate<11 else None) for candidate in range(12)]);continue
+            elif op==0x4b:
+                # Retail 8007cb20 clears word[a], collects the enemy slots 3..10
+                # that pass 8007a628 (filled 800d2dcc, visibility byte 800c3eb7
+                # zero, status +7c without c002 and, when b is zero, +84
+                # without the protected bit 20) and are mounted (800d32a1 +
+                # slot*8), then stores the mask (80089c08) of entry
+                # 8001bd40(0, count-1): entry 0 without a draw for one
+                # candidate, otherwise the low byte of one draw modulo the
+                # count. With no candidate the word stays zero.
+                output=self.variable('words',a);remaining=self.scratch+['quotient'];done=key(target,cursor)
+                def candidate(slot):
+                    actor=['battle_slots',str(slot)]
+                    return {'all':[dict(path=actor+['filled'],value=True),dict(path=actor+['hidden'],value=False),{'not':dict(path=actor+['entity_status7c'],op='mask',value=0xc002)}]+([dict(path=actor+['protected'],value=False)] if b==0 else [])+[dict(path=actor+['mounted'],value=True)]}
+                self.nodes[name]=dict(transitions=[dict(automatic=True,effects=[set_(output,0)],to=name+'.count.3')])
+                for slot in range(3,11):
+                    following=name+f'.count.{slot+1}' if slot<10 else name+'.draw'
+                    self.nodes[name+f'.count.{slot}']=dict(transitions=[dict(automatic=True,when=candidate(slot),effects=[math(output,'add',1,bits=16)],to=following),dict(automatic=True,to=following)])
+                # The count lives in the destination word until the index replaces it.
+                draws=[dict(automatic=True,when=dict(path=output,value=0),to=done),dict(automatic=True,when=dict(path=output,value=1),effects=[set_(remaining,0),set_(output,0)],to=name+'.pick.3')]
+                for count in range(2,9):
+                    draws.append(dict(automatic=True,when=dict(path=output,value=count),effects=[dict(op='random',path=remaining,maximum=32767,seed_path=['random_seed']),math(remaining,'bit_and',255),set_(output,0)],to=name+f'.index.{count}'))
+                    self.nodes[name+f'.index.{count}']=dict(transitions=[dict(automatic=True,effects=[copy(output,remaining),math(output,'div',count,bits=16),math(output,'mul',count,bits=16),math(remaining,'sub',value_path=output),set_(output,0)],to=name+'.pick.3')])
+                self.nodes[name+'.draw']=dict(transitions=draws)
+                for slot in range(3,11):
+                    following=name+f'.pick.{slot+1}' if slot<10 else done
+                    self.nodes[name+f'.pick.{slot}']=dict(transitions=[dict(automatic=True,when={'all':[candidate(slot),dict(path=remaining,value=0)]},effects=[set_(output,1<<slot)],to=done),dict(automatic=True,when=candidate(slot),effects=[math(remaining,'sub',1)],to=following),dict(automatic=True,to=following)])
+                pending.append((target,cursor));continue
+            elif op==0x73:
+                # Retail 8007e8e0 stores the slot of the first combatant in mask
+                # word[a] (80079e7c), plus one, in 800d2dc0. The turn selector
+                # 800723e0 consumes that byte before it walks the turn order:
+                # the named combatant becomes the current actor, its ready
+                # flag (800d2de4 + slot) is set and its readiness counter
+                # (800d2e06 + slot*2) cleared. An empty mask yields 12, a slot
+                # outside the eleven combatants, which the runtime refuses.
+                mask=self.variable('words',a);forced=['battle_turns','forced_actor']
+                self.nodes[name]=dict(transitions=[edge((target,cursor),[set_(forced,candidate+1)],dict(path=mask,op='mask',value=1<<candidate) if candidate<11 else None) for candidate in range(12)]);continue
             else:
                 raise ValueError(f'Unsupported enemy decision opcode {op:02x} at {pc:#x}.')
             transitions=[edge((target,next_cursor),effects,conditions)]

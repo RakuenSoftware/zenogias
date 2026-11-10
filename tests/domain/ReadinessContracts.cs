@@ -35,6 +35,7 @@ internal sealed class TimingInput
     public long InitializeRequest { get; set; }
     public long InitializeCompleted { get; set; }
     public int TurnCursor { get; set; }
+    public int ForcedActor { get; set; }
     public int ReloadSlot { get; set; } = -1;
     public int[] TurnOrder { get; set; } = new int[11];
 }
@@ -73,7 +74,7 @@ internal static class ReadinessContracts
             var timing = battle.Timing; timing.Enabled = initial.TimeEnabled; timing.Requested = initial.TimeRequest; timing.Completed = initial.TimeCompleted;
             timing.SelectRequested = initial.SelectRequest; timing.SelectCompleted = initial.SelectCompleted;
             timing.InitializeRequested = initial.InitializeRequest; timing.InitializeCompleted = initial.InitializeCompleted;
-            timing.Cursor = initial.TurnCursor; initial.TurnOrder.CopyTo(timing.Order, 0);
+            timing.Cursor = initial.TurnCursor; initial.TurnOrder.CopyTo(timing.Order, 0); timing.ForcedActor = initial.ForcedActor;
             string kind = test.GetProperty("catalog_id").GetString()!;
             var operation = kind switch { "readiness" => CombatOperation.TickReadiness, "reload" => CombatOperation.ReloadReadiness, "initialize" => CombatOperation.InitializeReadiness, "selection" => CombatOperation.SelectReady, _ => throw new Exception("Unknown timing fixture.") };
             var command = new CombatCommand(operation, Target: initial.ReloadSlot >= 0 ? battle[initial.ReloadSlot] : null);
@@ -85,7 +86,7 @@ internal static class ReadinessContracts
                 else if (section == "battle") actual = path[1].GetString() switch {
                     "time_completed" => timing.Completed, "select_completed" => timing.SelectCompleted,
                     "initialize_completed" => timing.InitializeCompleted, "turn_cursor" => timing.Cursor,
-                    "turn_order" => timing.Order[int.Parse(path[2].GetString()!)], "active_slot" => timing.ActiveSlot,
+                    "turn_order" => timing.Order[int.Parse(path[2].GetString()!)], "active_slot" => timing.ActiveSlot, "forced_actor" => timing.ForcedActor,
                     "reload_slot" => timing.ReloadTarget?.Slot ?? -1, "reload_value" => timing.ReloadValue,
                     "reload_completed_slot" => timing.ReloadCompletedSlot,
                     _ => throw new Exception("Unknown timing assertion.") };

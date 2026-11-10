@@ -158,7 +158,7 @@ class BattleEnemyTests(unittest.TestCase):
         self.assertEqual(flow['nodes']['pc.0000.context.0']['transitions'][0]['when'],dict(path=['battle_slots','3','reserve'],value=True))
 
     def test_unconverted_opcodes_stay_rejected(self):
-        for opcode in (0x02,0x2a,0x42,0x6b,0x73,0x75):
+        for opcode in (0x02,0x2a,0x42,0x6b,0x75):
             with self.subTest(opcode=opcode),self.assertRaisesRegex(ValueError,f'opcode {opcode:02x}'):self.compile(f'{opcode:02x} 01 01 00 fd ff ff ff')
 
     def test_bad_operands_and_incomplete_clauses_are_rejected(self):
@@ -225,3 +225,100 @@ class BattleEnemyTests(unittest.TestCase):
         for flow in package['catalog']:
             reset=flow['nodes']['start']['transitions'][0]['effects']
             self.assertTrue(all('enemies' not in effect['path'] for effect in reset))
+
+
+def run(flow,world):
+    """Execute a compiled decision on a nested dictionary world with the integer semantics the engine binds."""
+    def cell(path):
+        node=world
+        for part in path[:-1]:node=node.setdefault(part,{})
+        return node,path[-1]
+    def read(path):
+        node,name=cell(path);return node.get(name,0)
+    def holds(condition):
+        if condition is None:return True
+        if 'all' in condition:return all(holds(part) for part in condition['all'])
+        if 'not' in condition:return not holds(condition['not'])
+        left=read(condition['path']);right=read(condition['value_path']) if 'value_path' in condition else condition['value']
+        return {'eq':left==right,'ne':left!=right,'lte':left<=right,'gte':left>=right,'gt':left>right,'lt':left<right,'mask':bool(left&right) if not isinstance(left,bool) else False}[condition.get('op','eq')]
+    name=flow['entry']
+    for _ in range(4096):
+        edge=next(edge for edge in flow['nodes'][name]['transitions'] if holds(edge.get('when')))
+        for effect in edge.get('effects',[]):
+            if effect['op']=='combat':continue
+            node,key=cell(effect['path'])
+            if effect['op']=='set':node[key]=effect['value']
+            elif effect['op']=='copy':node[key]=read(effect['value_path'])
+            elif effect['op']=='random':
+                world['random_seed']=(world['random_seed']*1103515245+12345)&0xffffffff;node[key]=(world['random_seed']>>16)&effect['maximum']
+            else:
+                operand=read(effect['value_path']) if 'value_path' in effect else effect['value'];value=node.get(key,0)
+                value={'add':value+operand,'sub':value-operand,'div':value//operand if operand else 0,'mul':value*operand,'bit_and':value&operand,'bit_or':value|operand,'set_bit':value|1<<operand}[effect['operator']]
+                node[key]=value&((1<<effect['bits'])-1)
+        if 'end' in edge:return world
+        name=edge['to']
+    raise AssertionError('decision did not finish')
+
+
+def world(seed=0):
+    slots={str(slot):dict(filled=slot in (0,3,4,5),hidden=False,mounted=False,protected=False,status7c=0,gear_hp=0) for slot in range(11)}
+    return dict(random_seed=seed,battle_slots=slots,battle_ai=dict(enemies={'3':dict(bytes={},words={},fixed={})}),battle_turns=dict(forced_actor=0))
+
+
+class StoryDecisionOpcodeTests(unittest.TestCase):
+    def decide(self,hexadecimal,state):
+        source=bytes.fromhex(hexadecimal)+bytes.fromhex('04 0f 01 00 fd ff ff ff 80 00 00 00 04 0f 02 00 fd ff ff ff')
+        return run(BattleEnemyCompiler(source,0,len(source),3).compile(),state)['battle_ai']['enemies']['3']
+
+    def test_clauses_compare_cells_of_one_bank_unsigned(self):
+        # byte 15 becomes 1 when the clause holds and 2 when the routine falls to the next clause.
+        for clause,bank,values,expected in (
+                ('84 02 d0 07','words',{'2':2000},1),('84 02 d0 07','words',{'2':2001},2),('86 02 d0 07','words',{'2':2000},1),('86 02 d0 07','words',{'2':1999},2),
+                ('87 00 01 00','bytes',{'0':7,'1':7},1),('87 00 01 00','bytes',{'0':7,'1':8},2),('88 00 01 00','words',{'0':700,'1':700},1),('88 00 01 00','words',{'0':700,'1':1},2),
+                ('89 00 03 00','bytes',{'0':3,'3':3},1),('89 00 03 00','bytes',{'0':4,'3':3},2),('8a 00 03 00','words',{'0':3,'3':300},1),('8a 00 03 00','words',{'0':301,'3':300},2),
+                ('8b 00 06 00','bytes',{'0':4},1),('8b 00 06 00','bytes',{'0':9},2),('8c 00 00 01','words',{'0':0x100},1),('8c 00 00 01','words',{'0':0xff},2),
+                ('8d 00 01 00','bytes',{'0':6,'1':2},1),('8d 00 01 00','bytes',{'0':6,'1':1},2),('8e 00 01 00','words',{'0':0x300,'1':0x200},1),('8e 00 01 00','words',{'0':0x300,'1':0x400},2),
+                ('91 00 01 00','bytes',{'0':1,'1':2},1),('91 00 01 00','bytes',{'0':2,'1':2},2),('92 00 01 00','words',{'0':1,'1':2},1),('92 00 01 00','words',{'0':2,'1':2},2),
+                ('93 01 02 00','fixed',{'1':480,'2':480},1),('93 01 02 00','fixed',{'1':480,'2':481},2),('94 00 01 00','fixed',{'0':480,'1':480},1),('94 00 01 00','fixed',{'0':481,'1':480},2)):
+            state=world();state['battle_ai']['enemies']['3'][bank].update(values)
+            self.assertEqual(self.decide(clause,state)['bytes']['15'],expected,(clause,values))
+        with self.assertRaisesRegex(ValueError,'fixed-point variable'):self.decide('93 04 00 00',world())
+        for clause in ('95 00 00 00','99 00 00 00'):
+            with self.assertRaisesRegex(ValueError,'Unsupported enemy decision opcode'):self.decide(clause,world())
+
+    def test_resource_cell_reads_the_first_masked_gear(self):
+        for mask,expected in ((0x10,700),(0x18,500),(0x11,90),(0,0),(0x400,0)):
+            state=world();state['battle_ai']['enemies']['3']['words']['2']=mask;state['battle_ai']['enemies']['3']['fixed']['1']=77
+            state['battle_slots']['0']['gear_hp']=90;state['battle_slots']['3']['gear_hp']=500;state['battle_slots']['4']['gear_hp']=700
+            self.assertEqual(self.decide('2e 01 01 02 80 00 00 00',state)['fixed']['1'],expected)
+        state=world();state['battle_ai']['enemies']['3']['fixed']['1']=77
+        self.assertEqual(self.decide('2e 01 00 02 80 00 00 00',state)['fixed']['1'],77)  # selector 0 writes nothing
+        with self.assertRaisesRegex(ValueError,'selector 2'):self.decide('2e 01 02 00',world())
+        with self.assertRaisesRegex(ValueError,'fixed-point variable'):self.decide('2e 04 01 00',world())
+
+    def test_mounted_ally_choice_draws_only_between_several_candidates(self):
+        def choose(mounted,seed=2,allow=0,**changes):
+            state=world(seed)
+            for slot in (3,4,5,8):state['battle_slots'][str(slot)]['filled']=True
+            for slot in mounted:state['battle_slots'][str(slot)]['mounted']=True
+            for slot,values in changes.items():state['battle_slots'][slot[1:]].update(values)
+            state['battle_ai']['enemies']['3']['words']['2']=0xbeef
+            return self.decide(f'4b 02 {allow:02x} 00 80 00 00 00',state)['words']['2'],state['random_seed']
+        drawn=(2*1103515245+12345)&0xffffffff;low=(drawn>>16)&255
+        self.assertEqual(choose(()),(0,2))
+        self.assertEqual(choose((5,)),(1<<5,2))  # one candidate: 8001bd40(0,0) returns without a draw
+        self.assertEqual(choose((4,5)),(1<<(4,5)[low%2],drawn))
+        self.assertEqual(choose((3,4,5,8)),(1<<(3,4,5,8)[low%4],drawn))
+        self.assertEqual(choose((0,1,2,4)),(1<<4,2))  # party slots are never candidates
+        self.assertEqual(choose((4,5),s4=dict(hidden=True)),(1<<5,2))
+        self.assertEqual(choose((4,5),s5=dict(entity_status7c=0x4000)),(1<<4,2))
+        self.assertEqual(choose((4,5),s5=dict(entity_status7c=2)),(1<<4,2))
+        self.assertEqual(choose((4,5),s4=dict(protected=True)),(1<<5,2))
+        self.assertEqual(choose((4,5),allow=1,s4=dict(protected=True)),(1<<(4,5)[low%2],drawn))
+        self.assertEqual(choose((4,9)),(1<<4,2))  # slot 9 is empty
+
+    def test_forced_turn_names_the_first_masked_combatant(self):
+        for mask,expected in ((1,1),(0x18,4),(0x400,11),(0,12)):
+            state=world();state['battle_ai']['enemies']['3']['words']['2']=mask
+            self.decide('73 02 00 00 80 00 00 00',state)
+            self.assertEqual(state['battle_turns']['forced_actor'],expected)

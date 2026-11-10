@@ -60,6 +60,7 @@
     <Compile Include="../../runtime/combat/AttackProfile.Import.cs" />
     <Compile Include="../../runtime/combat/BattleDecisions.cs" />
     <Compile Include="../../runtime/combat/EnemyDecisionBindings.cs" />
+    <Compile Include="../../runtime/combat/EnemyDecisionState.cs" />
     <Compile Include="../../runtime/combat/BattleRewards*.cs" />
     <Compile Include="../../runtime/combat/XenogearsCombatRules*.cs" />
     <Compile Include="XenoDomainContracts.cs" />
