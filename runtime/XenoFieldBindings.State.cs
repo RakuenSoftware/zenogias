@@ -136,6 +136,8 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
                 Integer(prefix + "completed", _ => field.Requests[id].Completed, (_, value) => field.Requests[id].Completed = checked((int)value));
                 Integer(prefix + "priority", _ => field.Requests[id].Priority, (_, value) => field.Requests[id].Priority = checked((int)value));
                 Integer(prefix + "order", _ => field.Requests[id].Order, (_, value) => field.Requests[id].Order = checked((int)value));
+                // Opcode 29 followed by 00 on the flow's own actor: the slice runs on to release its slot.
+                if (request.Value.TryGetProperty("releasing", out _)) Boolean(prefix + "releasing", _ => field.Requests[id].Releasing, (_, value) => field.Requests[id].Releasing = value);
             }
     }
 }

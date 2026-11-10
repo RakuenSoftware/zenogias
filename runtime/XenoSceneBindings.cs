@@ -852,7 +852,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                     "actor.face" => property.Name is "angle" or "radians" or "relative_camera", "actor.position" => property.Name is "position" or "anchor" or "radius" or "epsilon" or "relative" or "axes",
                     "actor.animation" => property.Name is "name" or "animation" or "special", "actor.animation_release" => property.Name == "animation",
                     "actor.scale" or "actor.sprite_scale" => property.Name == "value" || type == "actor.scale" && property.Name == "axes",
-                    "actor.time_scale" => property.Name is "value" or "source_ticks", _ => false
+                    "actor.time_scale" => property.Name is "value" or "source_ticks", "actor.ground" => property.Name == "source_search", _ => false
                 };
                 if (!accepted) throw new ArgumentException("Unbound " + type + " argument: " + property.Name);
             }
@@ -923,7 +923,9 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                         };
                     }
                     break;
-                case "actor.ground": apply = (XenoWorld _, in PresentationReceipt _) => scene.GroundActor(actorId); break;
+                case "actor.ground":
+                    bool sourceSearch = args.TryGetProperty("source_search", out var search) && search.GetBoolean();
+                    apply = sourceSearch ? (XenoWorld _, in PresentationReceipt _) => GroundActorOnSource(scene, actorId) : (XenoWorld _, in PresentationReceipt _) => scene.GroundActor(actorId); break;
                 case "actor.animation":
                     string animation = args.TryGetProperty("name", out var name) ? name.GetString()! : (args.TryGetProperty("special", out var special) && special.GetBoolean() ? "special." : "") + "animation." + args.GetProperty("animation").GetInt32().ToString(CultureInfo.InvariantCulture);
                     apply = (XenoWorld _, in PresentationReceipt _) => scene.SetActorAnimation(actorId, animation); break;

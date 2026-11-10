@@ -1358,6 +1358,13 @@ class FieldEventCompiler:
                     queue.append((pc+length,stack));continue
                 actor = self.actor if actor == 0xfb else self.player_actor if actor == 0xff else actor
                 if actor >= self.actors:raise ValueError(f'Unresolved actor at {pc:#x}')
+                if op==0x29 and actor==self.actor and self.slot>0 and pc+2<len(self.code) and self.code[pc+2]==0x00:
+                    # 8009dac4 (29) only sets the entity's disabled bit (+0 |= 1, +4 |= 0x100000, actor +58 |= 0x20)
+                    # and advances pc: it sets neither yield flag (800b00c0, 800affec), so the interpreter loop
+                    # 800a1ec8 runs the following 00 (800a1b70) in the same slice and releases this request slot
+                    # (+90 |= 0x3c0000, +8f = ff) before the disabled entity is skipped. The flow's own-actor pause
+                    # must not stop it between the two instructions (see the lifecycle in compile_disc_field).
+                    set_value(['requests',f'{self.actor}.{self.slot}','releasing'],True)
                 set_value(['entities',str(actor),'enabled'],op == 0x28)
                 if op == 0x29:command('actor.visible',dict(actor=str(actor),visible=False))
                 command('actor.stop',dict(actor=str(actor)))
@@ -1683,8 +1690,10 @@ class FieldEventCompiler:
                 commands.append(dict(type='actor.position', args=dict(actor=str(self.actor)), args_from=dict(position=['entities', str(self.actor), 'position'])))
                 # setCurrentActor2DPosition also finds the active walkmesh
                 # triangle and resets Y to its height, even for NPCs whose
-                # subsequent movement ignores walkmesh boundaries.
-                command('actor.ground',dict(actor=str(self.actor)))
+                # subsequent movement ignores walkmesh boundaries. 8009e574 searches
+                # each layer with 8007b1c4 (first triangle by index, no material
+                # test; height 0 off the mesh): source_search.
+                command('actor.ground',dict(actor=str(self.actor),source_search=True))
             elif op in (0x22, 0x23):
                 length = 1
                 command('actor.visible', dict(actor=str(self.actor), visible=op == 0x22))
@@ -4153,8 +4162,15 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
         parts = flow['id'].split('.')
         actor,slot = int(parts[3]),int(parts[5])
         if slot==0:continue
-        paused = [dict(path=['entities',str(actor),'enabled'],value=False)]
         own = f'{actor}.{slot}'
+        paused = [dict(path=['entities',str(actor),'enabled'],value=False)]
+        if any(effect.get('path')==['requests',own,'releasing'] for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[])):
+            # A slice that disables its own actor (29) and then releases the slot (00) runs to the end; the
+            # disabled entity is skipped from the next slice on (800a1ec8 / 800a1b70, see opcode 29).
+            paused[0] = {'all':[paused[0],dict(path=['requests',own,'releasing'],value=False)]}
+            requests[own]['releasing'] = False
+            flow.setdefault('enter',[]).append(dict(op='set',path=['requests',own,'releasing'],value=False))
+            flow.setdefault('on_end',[]).append(dict(op='set',path=['requests',own,'releasing'],value=False))
         for other in requests:
             if not other.startswith(f'{actor}.') or int(other.split('.')[1])<2 or other==own:continue
             busy = dict(path=['requests',other,'requested'],op='gt',value_path=['requests',other,'completed'])

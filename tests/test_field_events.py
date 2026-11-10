@@ -416,6 +416,32 @@ class FieldEventsTests(unittest.TestCase):
                 self.assertEqual(len(parents),int(observer))
                 if observer:self.assertEqual(parents[0]['args'],dict(actor='0',target='1',node='Bone0'))
 
+    def test_self_disable_before_release_finishes_its_slice(self):
+        # 29 (8009dac4) sets the disabled bit without a yield flag; 800a1ec8 runs the following 00 (800a1b70) in the
+        # same slice, so the request slot is released even though the entity is now skipped.
+        from unittest.mock import patch
+        from asset_pipeline.field_events import compile_disc_field
+        def program(code):
+            header=bytearray(0x84+64);struct.pack_into('<I',header,0x80,1);struct.pack_into('<3H',header,0x84,0,0,1)
+            script=bytes(header)+bytes.fromhex(code)
+            raw=bytearray(0x200);struct.pack_into('<I',raw,0x144,len(raw));struct.pack_into('<I',raw,0x14c,len(raw)+len(script));struct.pack_into('<I',raw,0x150,len(raw)+len(script));raw.extend(script)
+            class Disc:
+                def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0,inventory={},inventory_slots={},ammunition_counters=[100]*96)
+                def field(self,number):return bytes(raw)
+            with patch('asset_pipeline.field_events.unpack',side_effect=lambda data:data),patch('asset_pipeline.text.messages',return_value=[]):
+                compiled=compile_disc_field(Disc(),62,party=[0],initial_progress=43,reachable_only=True)
+            return next(flow for flow in compiled['catalog'] if flow['id'].endswith('.actor.0.script.2')),compiled['world']['requests']['0.2']
+        flow,request=program('00 2900 00')
+        edge=flow['nodes']['pc.0001']['transitions'][0]
+        self.assertEqual(edge['effects'],[dict(op='set',path=['requests','0.2','releasing'],value=True),dict(op='set',path=['entities','0','enabled'],value=False)])
+        self.assertEqual(flow['pause_when']['any'][0],{'all':[dict(path=['entities','0','enabled'],value=False),dict(path=['requests','0.2','releasing'],value=False)]})
+        self.assertIn(dict(op='set',path=['requests','0.2','releasing'],value=False),flow['on_end'])
+        self.assertIs(request['releasing'],False)
+        # A slice that goes on after disabling itself keeps the plain own-actor pause.
+        flow,request=program('00 2900 59 00')
+        self.assertEqual(flow['pause_when']['any'][0],dict(path=['entities','0','enabled'],value=False))
+        self.assertNotIn('releasing',request)
+
     def test_dynamic_transport_camera_operands_bind_concrete_components(self):
         edge=FieldEventCompiler(bundle(bytes.fromhex('f2028002801e04058000')),field=56).compile()['flow']['nodes']['pc.0000']['transitions'][0]
         self.assertEqual(edge['commands'][0]['args'],dict(amplitude=[2/64,0,2/64],ticks=5))
@@ -1358,7 +1384,7 @@ class FieldEventsTests(unittest.TestCase):
         flow=FieldEventCompiler(bundle(bytes.fromhex('19 40 00 80 ff c0 00')),field=2).compile()['flow']
         commands=flow['nodes']['pc.0000']['transitions'][0]['commands']
         self.assertEqual([command['type'] for command in commands],['actor.position','actor.ground'])
-        self.assertEqual(commands[1]['args'],dict(actor='0'))
+        self.assertEqual(commands[1]['args'],dict(actor='0',source_search=True))
 
     def test_new_game_uses_the_resident_menu_handoff_before_title_resume(self):
         program = FieldEventCompiler(bundle(bytes.fromhex('fe 57 00'))).compile()

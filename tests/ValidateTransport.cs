@@ -52,7 +52,7 @@ public partial class ValidateTransport:Node
         var loop=GetNode<TitleLoop>("/root/TitleLoop");loop.SetPhysicsProcess(false);loop.Paused=true;
         try
         {
-            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");FieldChangeProbe? changeProbe=null;string? worldPath=null,capture=null,output=null;Stage stage=Stage.Flyover;int storyField=-1,storyEntry=0,storyProgress=-1,storyNext=-1;var storyRoute=new System.Collections.Generic.Dictionary<int,string[]>();bool skipMovies=false,fromShelter=false,repairReturn=false,trace=false,poseCheck=false,sensorRetreat=false,sensorsReturn=false;
+            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");FieldChangeProbe? changeProbe=null;string? worldPath=null,capture=null,output=null;Stage stage=Stage.Flyover;int storyField=-1,storyEntry=0,storyProgress=-1,storyNext=-1;var storyRoute=new System.Collections.Generic.Dictionary<int,string[]>();string[] traceActors=[];bool skipMovies=false,fromShelter=false,repairReturn=false,trace=false,poseCheck=false,sensorRetreat=false,sensorsReturn=false;
             foreach(string argument in OS.GetCmdlineUserArgs())
             {
                 if(argument=="--dream")stage=Stage.Dream;
@@ -103,6 +103,7 @@ public partial class ValidateTransport:Node
                 else if(argument=="--sensor-retreat"){stage=Stage.CaveSensor;sensorRetreat=true;}
                 else if(argument=="--skip-movies")skipMovies=true;
                 else if(argument=="--trace")trace=true;
+                else if(argument.StartsWith("--trace-actors=")){trace=true;traceActors=argument[15..].Split(',');}
                 else if(argument=="--cave-pose-check")poseCheck=true;
                 else if(argument.StartsWith("--assets-root=")){assets.RootPath=argument[14..].TrimEnd('/')+"/";assets.ReloadAssets();if(assets.Failure!="")throw new InvalidOperationException(assets.Failure);}
                 else if(argument.StartsWith("--world="))worldPath=argument[8..];
@@ -148,7 +149,7 @@ public partial class ValidateTransport:Node
             int initial=stage switch {Stage.Dream or Stage.Observer=>56,Stage.Cain=>515,Stage.Attack or Stage.SecondAttack=>287,Stage.Surface=>280,Stage.Desert=>278,Stage.Cell=>60,Stage.Deck=>58,Stage.Hold=>57,Stage.Escape=>59,Stage.Launch=>61,Stage.Duel=>62,Stage.CaveFall=>72,Stage.CaveLanding=>281,Stage.CaveEntrance or Stage.CaveHallSensor=>64,Stage.CavePassage or Stage.CaveRetrace=>67,Stage.CaveChamber or Stage.CaveSensor=>65,Stage.CaveShelter or Stage.CaveReturn or Stage.CaveGenerator or Stage.CaveLift=>66,Stage.CavePower=>69,Stage.CaveCalamity=>70,Stage.CaveExit=>73,Stage.Story=>storyField,_=>63};
             int destination=stage switch {Stage.Dream=>515,Stage.Cain=>56,Stage.Observer=>287,Stage.Attack=>280,Stage.Surface=>278,Stage.Desert=>287,Stage.SecondAttack=>60,Stage.Cell=>58,Stage.Deck=>57,Stage.Hold=>59,Stage.Escape=>61,Stage.Launch=>62,Stage.Duel=>72,Stage.CaveFall=>281,Stage.CaveLanding=>64,Stage.CaveEntrance or Stage.CaveHallSensor=>67,Stage.CavePassage=>65,Stage.CaveRetrace=>64,Stage.CaveChamber=>66,Stage.CaveSensor=>sensorRetreat?67:66,Stage.CaveShelter=>71,Stage.CaveReturn=>65,Stage.CaveGenerator=>69,Stage.CavePower=>66,Stage.CaveLift=>70,Stage.CaveCalamity=>73,Stage.CaveExit=>293,Stage.Story=>storyNext,_=>56};
             var path=new System.Collections.Generic.Queue<Vector3>();Xeno.Combat.BattleState? activeBattle=null;
-            bool storySeen=false,storyTalked=false,storyLeft=false;int storyRoom=-1,storyStep=0,storyQuiet=0;var storyLines=new System.Collections.Generic.HashSet<string>();
+            bool storySeen=false,storyTalked=false,storyPressed=false,storyLeft=false;int storyRoom=-1,storyStep=0,storyQuiet=0;var storyLines=new System.Collections.Generic.HashSet<string>();
             loop.ChangeField(initial|(stage is Stage.CaveEntrance or Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity?0x4000:0),stage==Stage.Story?storyEntry:repairReturn?2:stage==Stage.CaveLift?(fromShelter?3:2):stage==Stage.CaveCalamity?0:stage==Stage.Hold?1:stage is Stage.CaveReturn or Stage.CaveGenerator?3:stage==Stage.CaveSensor?2:stage==Stage.CavePower?0:stage is Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity?1:0);bool observer=false,preparedOverlay=false,completed=false,captured=false,boulderCaptured=false;int ticks=0,chamberStage=stage==Stage.CaveChamber && sensorsReturn?2:0,chamberChoices=0,chamberQuiet=0,boulderQuiet=0,combatInputs=0,commandedParty=0,playerCameraTicks=0,victories=0,escapes=0,navigationLayer=-1,stationary=0;Vector3 lastPosition=Vector3.Inf,companionOrigin=Vector3.Inf;RouteNavigator? navigator=null;RouteNavigator.Maneuver? pendingLink=null,activeLink=null;RouteNavigator.Route? route=null;ulong waitStarted=0;int savePrompts=0;int linkTicks=0,linkFailures=0,approachTicks=0,offRoute=0,maneuvers=0,jumps=0,unreachable=0,linkHops=0,slopeHops=0;bool linkJumped=false;bool poseSeen=false,followed=false,fighting=false,retreating=false,battleWon=false,battleEscaped=false,duelWon=false,bossWon=false,areaDirections=false,currentSituation=false;ulong speakers=0;
             for(int tick=0;tick<36000;tick++)
             {
@@ -160,7 +161,7 @@ public partial class ValidateTransport:Node
                 // A story stage may return to the field it started in (--expect=<start field>): it counts after leaving.
                 if(loop.FieldId==destination && (stage!=Stage.Story || destination!=initial || storyLeft))
                 {
-                    if(stage==Stage.Flyover && (observer || !preparedOverlay) || stage==Stage.Observer && !observer || ticks<120 || !ReferenceEquals(loop.Campaign,world) || !ReferenceEquals(world.Roster.Get(0),fei) || !ReferenceEquals(world.Roster.Get(2),citan))throw new InvalidOperationException("The transport flyover skipped its drawing, showed the later observer view or replaced the campaign roster.");
+                    if(stage==Stage.Flyover && (observer || !preparedOverlay) || stage==Stage.Observer && !observer || ticks<120 && stage!=Stage.Story || !ReferenceEquals(loop.Campaign,world) || !ReferenceEquals(world.Roster.Get(0),fei) || !ReferenceEquals(world.Roster.Get(2),citan))throw new InvalidOperationException("The transport flyover skipped its drawing, showed the later observer view or replaced the campaign roster.");
                     if(stage==Stage.Desert && (world.Roster.Active[0]!=world.Roster.Get(3) || !world.Roster.Get(3).Mounted || world.Roster.Active[1]!=citan))throw new InvalidOperationException("The native pirate scene did not hand control to mounted Bart beside on-foot Citan.");
                     if(stage==Stage.Cain && (speakers&((1UL<<17)|(1UL<<19)))!=((1UL<<17)|(1UL<<19)))throw new InvalidOperationException("The first Cain/Citan conversation was skipped.");
                     // Field 73 sets progress 54 (its actor 1 update script) before it changes to the Yggdrasil.
@@ -488,6 +489,17 @@ public partial class ValidateTransport:Node
                     }
                     field._PhysicsProcess(0);
                     stationary=player.Position.DistanceTo(lastPosition)<.005f?stationary+1:0;lastPosition=player.Position;
+                    // A story scene can hand control back while a request still holds the player's own update script
+                    // (the pad is read only by that script): a player waits for it as for a dialogue.
+                    if(stage==Stage.Story && view.ScriptEvents!=null)
+                    {
+                        string own=$".actor.{field.PlayerId}.script.";
+                        for(int slot=0;slot<view.ScriptEvents.ProgramCount;slot++)
+                        {
+                            string name=view.ScriptProgramNames[slot];int at=name.IndexOf(own,StringComparison.Ordinal);
+                            if(at>=0 && int.Parse(name[(at+own.Length)..])>=2 && view.ScriptEvents.Status(slot) is Wol.Engine.Flow.FlowStatus.Running or Wol.Engine.Flow.FlowStatus.Delayed or Wol.Engine.Flow.FlowStatus.AwaitingPresentation or Wol.Engine.Flow.FlowStatus.AwaitingSignal){stationary=0;break;}
+                        }
+                    }
                     if(stage==Stage.CaveLift && loop.FieldId==69 && (tick&15)==0 && !field.PlayerJump.Active){string lift=layer==2?"9":"10";if(player.Position.DistanceTo(field.Actors[lift].Position+field.ActorInteractionOffsets.GetValueOrDefault(lift))<(field.ActorBounds.GetValueOrDefault(lift)?.Radius??.35f)+.85f)field.RequestInteraction();}
                     if(stage==Stage.CavePower && (tick&15)==0 && !field.PlayerJump.Active && chamberStage==1 && !terminalRead && player.Position.DistanceTo(field.Actors["6"].Position)<1.4f)field.RequestInteraction();
                     if(stage==Stage.CaveHallSensor && !field.PlayerJump.Active && route is {Links:0} && level && chamberStage==0 && !terminalRead && player.Position.DistanceTo(field.Actors["9"].Position)<1.5f)field.RequestInteraction();
@@ -498,12 +510,13 @@ public partial class ValidateTransport:Node
                         GD.Print($"TRANSPORT_WALK_WAIT player={player.Position} target={(path.Count>0?path.Peek():Vector3.Inf)} layer={layer} triangle={field.PlayerTriangle} level={level} sliding={navigator.Sliding(layer,field.PlayerTriangle)} slide_speed={field.PlayerSlideSpeed} jumping={field.PlayerJump.Active} maneuver={(activeLink!=null?linkTicks:-99)} flags4={view.ScriptState!.Entities[int.Parse(field.PlayerId)].Flags4:x}");
                         foreach(var obstacle in field.ActorBounds)if(obstacle.Key!=field.PlayerId && (field.ActorPhysics.GetValueOrDefault(obstacle.Key)?.Collision??false) && field.Actors[obstacle.Key].Position.DistanceTo(player.Position)<3)GD.Print($"TRANSPORT_OBSTACLE actor={obstacle.Key} at={field.Actors[obstacle.Key].Position} radius={obstacle.Value.Radius} width={obstacle.Value.Width} height={obstacle.Value.Height}");
                     }
+                    if(stage==Stage.Story && trace && (stationary%60==30 || ticks%300==0))GD.Print($"STORY_WALK_TRACE tick={ticks} player={player.Position} actors={string.Join(";",traceActors.Where(field.Actors.ContainsKey).Select(id=>id+"@"+field.Actors[id].Position))} flows={(view.ScriptEvents==null?"":string.Join(",",System.Linq.Enumerable.Where(System.Linq.Enumerable.Range(0,view.ScriptEvents.ProgramCount),slot=>view.ScriptEvents.Status(slot) is Wol.Engine.Flow.FlowStatus.Running or Wol.Engine.Flow.FlowStatus.Delayed or Wol.Engine.Flow.FlowStatus.AwaitingPresentation or Wol.Engine.Flow.FlowStatus.AwaitingSignal).Select(slot=>view.ScriptProgramNames[slot].Replace("field.","")+"@"+view.ScriptEvents.Instruction(slot)+(view.ScriptEvents.IsSuspended(slot)?"s":"")+(view.ScriptEvents.Status(slot)==Wol.Engine.Flow.FlowStatus.Running?"":view.ScriptEvents.Status(slot).ToString()[..2]))))}");
                     if(stationary==120 && activeLink==null){path.Clear();pendingLink=null;}
                     if(stationary>240 && !terminalRead)throw new InvalidOperationException("The transport walk stopped before its original hatch.");
                     if(ticks%600==0)GD.Print($"TRANSPORT_HATCH_POSITION {player.Position} next={(path.Count>0?path.Peek():Vector3.Inf)} layer={layer} jump={field.PlayerJump.Active} maneuvers={maneuvers} jumps={jumps}");
                 }
-                if(stage==Stage.Story && loop.FieldId!=storyRoom){storyRoom=loop.FieldId;storyStep=0;storyTalked=false;storyQuiet=0;GD.Print($"STORY_ROOM field={loop.FieldId} entry={world.Variables.Read(2,false)} progress={world.Variables.Read(0,false)} player={field.PlayerId}@{field.Actors[field.PlayerId].Position} control={field.ControlEnabled} tick={ticks}");}
-                if(stage==Stage.Story && trace && ticks%15==0)GD.Print($"STORY_TRACE field={loop.FieldId} tick={ticks} player={field.Actors[field.PlayerId].Position} party={string.Join(";",view.PartyActors.Select(pair=>pair.Value+"@"+field.Actors[pair.Value].Position))} a13={(field.Actors.TryGetValue("13",out var door)?door.Position:Vector3.Zero)} control={field.ControlEnabled} flows={(view.ScriptEvents==null?"":string.Join(",",System.Linq.Enumerable.Where(System.Linq.Enumerable.Range(0,view.ScriptEvents.ProgramCount),slot=>view.ScriptEvents.Status(slot) is Wol.Engine.Flow.FlowStatus.Running or Wol.Engine.Flow.FlowStatus.Delayed or Wol.Engine.Flow.FlowStatus.AwaitingPresentation or Wol.Engine.Flow.FlowStatus.AwaitingSignal).Select(slot=>view.ScriptProgramNames[slot].Replace("field.","")+"@"+view.ScriptEvents.Instruction(slot))))}");
+                if(stage==Stage.Story && loop.FieldId!=storyRoom){storyRoom=loop.FieldId;storyStep=0;storyTalked=false;storyPressed=false;storyQuiet=0;GD.Print($"STORY_ROOM field={loop.FieldId} entry={world.Variables.Read(2,false)} progress={world.Variables.Read(0,false)} player={field.PlayerId}@{field.Actors[field.PlayerId].Position} control={field.ControlEnabled} tick={ticks}");}
+                if(stage==Stage.Story && trace && ticks%15==0)GD.Print($"STORY_TRACE field={loop.FieldId} tick={ticks} player={field.Actors[field.PlayerId].Position} party={string.Join(";",view.PartyActors.Select(pair=>pair.Value+"@"+field.Actors[pair.Value].Position))} a13={(field.Actors.TryGetValue("13",out var door)?door.Position:Vector3.Zero)} actors={string.Join(";",traceActors.Where(field.Actors.ContainsKey).Select(id=>id+"@"+field.Actors[id].Position))} control={field.ControlEnabled} flows={(view.ScriptEvents==null?"":string.Join(",",System.Linq.Enumerable.Where(System.Linq.Enumerable.Range(0,view.ScriptEvents.ProgramCount),slot=>view.ScriptEvents.Status(slot) is Wol.Engine.Flow.FlowStatus.Running or Wol.Engine.Flow.FlowStatus.Delayed or Wol.Engine.Flow.FlowStatus.AwaitingPresentation or Wol.Engine.Flow.FlowStatus.AwaitingSignal).Select(slot=>view.ScriptProgramNames[slot].Replace("field.","")+"@"+view.ScriptEvents.Instruction(slot)+(view.ScriptEvents.IsSuspended(slot)?"s":"")+(view.ScriptEvents.Status(slot)==Wol.Engine.Flow.FlowStatus.Running?"":view.ScriptEvents.Status(slot).ToString()[..2]))))}");
                 if(stage==Stage.Story && storyRoute.TryGetValue(loop.FieldId,out var storyLegs) && storyStep<storyLegs.Length && field.ControlEnabled)
                 {
                     string goal=storyLegs[storyStep];var player=field.Actors[field.PlayerId];
@@ -511,15 +524,16 @@ public partial class ValidateTransport:Node
                     {
                         // Talk like a player: within reach, turn to the person and press the action button.
                         string person=goal[..^1];var reach=field.Actors[person].Position+field.ActorInteractionOffsets.GetValueOrDefault(person)-player.Position;reach.Y=0;
-                        storyTalked|=field.Dialogues.Count>0;
-                        if(storyTalked){storyQuiet=field.Dialogues.Count==0?storyQuiet+1:0;if(storyQuiet>=30){storyStep++;storyTalked=false;storyQuiet=0;path.Clear();GD.Print($"STORY_TALKED field={loop.FieldId} actor={person}");}}
+                        // Only a conversation opened after the action button counts; ambient scene lines do not.
+                        storyTalked|=storyPressed && field.Dialogues.Count>0;
+                        if(storyTalked){storyQuiet=field.Dialogues.Count==0?storyQuiet+1:0;if(storyQuiet>=30){storyStep++;storyTalked=false;storyPressed=false;storyQuiet=0;path.Clear();GD.Print($"STORY_TALKED field={loop.FieldId} actor={person}");}}
                         else if(reach.Length()<1.6f && field.Dialogues.Count==0)
                         {
                             path.Clear();var direction=reach.Normalized();Vector2 selected=default;float best=float.NegativeInfinity;
                             for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){if(x==0 && y==0)continue;var travel=field.Camera.Basis.X*x+field.Camera.Basis.Z*y;travel.Y=0;float score=travel.Normalized().Dot(direction);if(score>best){best=score;selected=new(x,y);}}
                             foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right"})Input.ActionRelease(action);
                             if(selected.X!=0)Input.ActionPress(selected.X>0?"ui_right":"ui_left");if(selected.Y!=0)Input.ActionPress(selected.Y>0?"ui_down":"ui_up");
-                            if((tick&15)==0){field._PhysicsProcess(0);field.RequestInteraction();}
+                            if((tick&15)==0){field._PhysicsProcess(0);field.RequestInteraction();storyPressed=true;}
                         }
                     }
                     else if(goal.Contains('/'))
