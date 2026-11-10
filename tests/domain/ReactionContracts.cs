@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Text.Json;
 using Wol.Engine.Combat;
 using Xeno.Combat;
 
@@ -121,5 +123,91 @@ internal static class ReactionContracts
             if(published.Words[7]!=1 || published.Bytes[9]!=0x10 || published.Bytes[11]!=0x03 || published.Bytes[14]!=1)throw new Exception("A technique did not publish committed inputs with the defeated current target.");
         }
         Console.WriteLine("XENO_REACTION_CONTRACTS_PASS order=evaluate,publish,react,commit miss_before_commit=1 ends_turn=1 stale_return_cleared=1 queued_after_attack=1 owner=enemy dead_gate=1 technique_publish_after_commit=1 descriptor_element=1");
+    }
+
+    /// <summary>
+    /// The installed 199:5 package (Vargas, enemy set 3 type 5) played through the native turn cycle with player
+    /// commands and exact playback receipts. Retail reaction (program 2): byte9 0x10 -> byte3 0x80, 0x40 -> byte3 0xff,
+    /// otherwise byte4 + 1; the end-turn program (3) then counter-attacks byte4 times and clears bytes 3 and 4.
+    /// Fei's basic records publish byte9 0x80, so each of three one-AP inputs adds one counter-attack.
+    /// </summary>
+    public static void RunEncounter(string file)
+    {
+        using var source=JsonDocument.Parse(File.ReadAllText(file));
+        var world=new XenoWorld();var fei=new CharacterState(0){Hp=9999,MaxHp=9999,Attack=21,Hit=85,Agility=12,ApPerTurn=3};
+        world.Roster.AddInactive(fei);world.Roster.SetActive(new[]{0});foreach(var fielded in world.Roster.Active)fielded.Available=true;
+        var executor=new CommandExecutor<XenoWorld,CombatCommand>(new XenogearsCombatRules());
+        var encounter=new BattleEncounter(world,source.RootElement,executor);var state=encounter.State;
+        if(state[3].EnemyType!=5 || state.Cycle.EndTurn.Length!=1)throw new Exception("The 199:5 package lost Vargas or his end-turn program.");
+        state[3].Character.Hp=state[3].Character.MaxHp=30000;
+        int inputs=0,counters=0,reactions=0;long seen=0;bool done=false;var memory=state.Decisions.Enemies[0];
+        for(int tick=0;tick<200000 && !done;tick++)
+        {
+            var result=encounter.AdvanceTick();if(!result.Succeeded)throw new Exception(result.Error);
+            var playback=state.Queue.Playback;
+            if(playback.AwaitingPlayback)
+            {
+                if(seen!=playback.Requested)
+                {
+                    seen=playback.Requested;ref readonly var action=ref playback.Current;
+                    if(Environment.GetEnvironmentVariable("XENO_REACTION_TRACE")=="1")Console.WriteLine($"TRACE {state.Queue.Program} actor={state.Queue.Actor!.Slot} {action.Kind} rec={action.DamageRecord} ap={state.RemainingAp} b4={memory.Bytes[4]} b3={memory.Bytes[3]} stage={state.Cycle.Stage}");
+                    if(action.Kind==BattleActionKind.Attack && state.Queue.Program==BattleProgram.EndTurn && state.Queue.Actor!.Slot==3)counters++;
+                    if(action.Kind==BattleActionKind.Attack && state.Queue.Program==BattleProgram.PlayerAttack)
+                    {
+                        reactions++;
+                        if(memory.Words[7]!=1 || memory.Bytes[9]!=0x80 || memory.Bytes[4]!=reactions || memory.Bytes[3]!=0)throw new Exception($"Vargas's reaction did not count the input: word7={memory.Words[7]} byte9={memory.Bytes[9]} byte4={memory.Bytes[4]} inputs={reactions}.");
+                    }
+                }
+                if(!encounter.CompletePlayback(playback.Requested))throw new Exception("A playback receipt was rejected.");
+                continue;
+            }
+            if(encounter.PlayerCanAct)
+            {
+                // Fei's next turn: the first turn's three inputs and Vargas's end-turn program have played out.
+                if(inputs==3){done=true;break;}
+                if(!encounter.Attack(1,3))throw new Exception("Fei's one-AP input was rejected.");
+                inputs++;
+            }
+            if(state.Phase==BattlePhase.Defeat || state.Phase==BattlePhase.Victory)throw new Exception("The encounter ended before the counter-attacks.");
+        }
+        if(inputs!=3 || reactions!=3 || counters!=3 || memory.Bytes[4]!=0 || memory.Bytes[3]!=0)throw new Exception($"Vargas did not counter once per input: inputs={inputs} reactions={reactions} counters={counters} byte3={memory.Bytes[3]} byte4={memory.Bytes[4]}.");
+        Console.WriteLine($"XENO_REACTION_ENCOUNTER_PASS field={encounter.Field} formation={encounter.Formation} inputs={inputs} reactions={reactions} end_turn_counters={counters} exact_receipts=1");
+        world.EndBattle();
+    }
+
+    /// <summary>The 199:5 package with a reaction executing opcode 62: the first input ends Fei's turn and returns her home.</summary>
+    public static void RunEndingEncounter(string file)
+    {
+        using var source=JsonDocument.Parse(File.ReadAllText(file));
+        var world=new XenoWorld();var fei=new CharacterState(0){Hp=9999,MaxHp=9999,Attack=21,Hit=85,Agility=12,ApPerTurn=3};
+        world.Roster.AddInactive(fei);world.Roster.SetActive(new[]{0});foreach(var fielded in world.Roster.Active)fielded.Available=true;
+        var encounter=new BattleEncounter(world,source.RootElement,new CommandExecutor<XenoWorld,CombatCommand>(new XenogearsCombatRules()));var state=encounter.State;
+        state[3].Character.Hp=state[3].Character.MaxHp=30000;
+        int inputs=0,returns=0,remaining=-1;long seen=0,firstTurn=-1,laterTurn=-1;bool done=false;
+        for(int tick=0;tick<200000 && !done;tick++)
+        {
+            var result=encounter.AdvanceTick();if(!result.Succeeded)throw new Exception(result.Error);
+            var playback=state.Queue.Playback;
+            if(playback.AwaitingPlayback)
+            {
+                if(seen!=playback.Requested)
+                {
+                    seen=playback.Requested;
+                    if(playback.Current.Kind==BattleActionKind.Return && state.Queue.Program==BattleProgram.PlayerAttack){returns++;remaining=state.RemainingAp;}
+                }
+                if(!encounter.CompletePlayback(playback.Requested))throw new Exception("A playback receipt was rejected.");
+                continue;
+            }
+            if(encounter.PlayerCanAct)
+            {
+                // Fei acts again: with AP 2 left this would still be the first turn had the reaction not closed it.
+                if(inputs==1){laterTurn=state.Cycle.Requested;done=true;break;}
+                if(!encounter.Attack(1,3))throw new Exception("Fei's one-AP input was rejected.");
+                inputs++;firstTurn=state.Cycle.Requested;
+            }
+        }
+        if(inputs!=1 || returns!=1 || remaining!=2 || laterTurn<=firstTurn)throw new Exception($"Opcode 62 did not end the on-foot turn: inputs={inputs} returns={returns} remaining_ap={remaining}.");
+        Console.WriteLine($"XENO_REACTION_ENDS_TURN_PASS field={encounter.Field} formation={encounter.Formation} inputs={inputs} returned_with_ap={remaining} turn_closed=1");
+        world.EndBattle();
     }
 }

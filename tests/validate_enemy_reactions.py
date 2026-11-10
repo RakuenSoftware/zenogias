@@ -292,15 +292,30 @@ def main():
         gate_oracle(Machine(overlay,executable),vargas,entry)
         attack_oracle(Machine(overlay,executable),vargas,entry)
         reaction_oracle(Machine(overlay,executable),disc,cases)
+        # The installed Vargas battle (field 199, formation 5) for the native turn-cycle contract.
+        from asset_pipeline.battle_assets import BattleAssetImporter
+        vargas_package=BattleAssetImporter(disc,199,5).native_combat()
+        assert [(decision['source']['slot'],decision['source']['program']) for decision in vargas_package['decisions']]==[(3,0),(3,2),(3,3)]
+        # The same encounter with a reaction that executes opcode 62 (sets 18 and 45 reach it; their battles do
+        # not install): 80079ab0 returns 1 and the on-foot caller 80081fac closes the attacker's turn.
+        import copy
+        ending=copy.deepcopy(vargas_package);code=bytes.fromhex('80000000 62000000 fdffffff')
+        compiler=BattleEnemyCompiler(code,0,len(code),3);compiler.program=2;flow=compiler.compile()
+        original=next(decision for decision in ending['decisions'] if decision['source']['program']==2)
+        flow.update({key:original[key] for key in ('repeatable','when','on_end')})
+        ending['decisions']=[flow if decision is original else decision for decision in ending['decisions']]
     export=next((argument[9:] for argument in sys.argv if argument.startswith('--export=')),None)
     if export:
         Path(export).write_text(json.dumps(cases));print(f'XENO_REACTION_CASES_EXPORTED cases={len(cases)}');return
     if '--no-native' in sys.argv:return
     with tempfile.TemporaryDirectory(prefix='xeno-enemy-reactions-') as temporary:
         fixture=Path(temporary)/'reaction-cases.json';fixture.write_text(json.dumps(cases))
-        result=subprocess.run(['dotnet','run','--project','tests/domain/XenoDomainContracts.csproj','--','--enemy-cases='+str(fixture)],cwd=root,capture_output=True,text=True,timeout=600)
-        assert result.returncode==0 and 'XENO_NATIVE_ENEMY_DECISIONS_PASS' in result.stdout,result.stdout+result.stderr
-        print(result.stdout,end='')
+        encounter=Path(temporary)/'vargas.json';encounter.write_text(json.dumps(vargas_package))
+        ends=Path(temporary)/'vargas-ends.json';ends.write_text(json.dumps(ending))
+        result=subprocess.run(['dotnet','run','--project','tests/domain/XenoDomainContracts.csproj','--','--enemy-cases='+str(fixture),'--reaction-encounter='+str(encounter),'--reaction-ends-encounter='+str(ends)],cwd=root,capture_output=True,text=True,timeout=600)
+        assert result.returncode==0 and 'XENO_NATIVE_ENEMY_DECISIONS_PASS' in result.stdout and 'XENO_REACTION_ENCOUNTER_PASS' in result.stdout and 'XENO_REACTION_ENDS_TURN_PASS' in result.stdout,result.stdout+result.stderr
+        for line in result.stdout.splitlines():
+            if line.startswith(('XENO_NATIVE_ENEMY_DECISIONS_PASS','XENO_REACTION_')):print(line)
 
 
 if __name__=='__main__':main()
