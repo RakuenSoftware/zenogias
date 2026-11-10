@@ -1,4 +1,5 @@
 """Independent, synthetic expectations for disc-to-native conversion."""
+import math
 import struct
 import json
 import unittest
@@ -242,6 +243,17 @@ class FieldAssetTests(unittest.TestCase):
         struct.pack_into('<I',data,100,0x400038)
         triangle=importer.walkmesh()[0]['triangles'][0]
         self.assertEqual((triangle['blocked_classes'],triangle['jump_blocked_classes'],triangle['jump_uphill']),(1,3,True))
+        self.assertNotIn('surface_push',triangle)
+        # Retail 800826cc: 0x8000 pushes a grounded body, bits 9..10 pick 4/8/16/32 units per frame
+        # (800adfc4) and bits 11..13 one of eight directions starting at 0xc00 (800adfa8).
+        struct.pack_into('<I',data,100,0xda00)
+        push=importer.walkmesh()[0]['triangles'][0]['surface_push']
+        self.assertEqual((push['speed'],push['grounded'],push['airborne']),(8*30/64,True,True))
+        self.assertAlmostEqual(push['heading'],0x200*math.tau/4096+math.pi/2)
+        struct.pack_into('<I',data,100,0x8600)
+        push=importer.walkmesh()[0]['triangles'][0]['surface_push']
+        self.assertEqual((push['speed'],push['grounded'],push['airborne']),(32*30/64,True,False))
+        self.assertAlmostEqual(push['heading'],0xc00*math.tau/4096+math.pi/2)
 
     def test_dialogue_header_is_last_index_and_preserves_timing(self):
         # Two messages, whose offsets include both offset and metric tables.

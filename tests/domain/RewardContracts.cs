@@ -172,6 +172,8 @@ internal static class RewardContracts
                 if (typeof(BattleRewards).GetField(name) is { } target && target.FieldType.IsPrimitive)
                     target.SetValue(results, target.FieldType == typeof(bool) ? (object)field.Value.GetBoolean() : target.FieldType == typeof(uint) ? (object)field.Value.GetUInt32() : field.Value.GetInt32());
             }
+            // Bit 0x4000 of [8005a39c]+22b6 is campaign state (field fe d1), not an installed battle rule.
+            if (input.TryGetProperty("advanced_deathblows", out var advancedDeathblows)) world.AdvancedDeathblows = advancedDeathblows.GetBoolean();
             if (kind == "drops" && source.TryGetProperty("battle_slots", out var scratchSlots))
                 foreach (var entry in scratchSlots.EnumerateObject())
                     if (int.Parse(entry.Name) < 3 && entry.Value.TryGetProperty("filled", out var filled) && !filled.GetBoolean() && (entry.Value.GetProperty("status32").GetInt32() & 0x800) != 0)

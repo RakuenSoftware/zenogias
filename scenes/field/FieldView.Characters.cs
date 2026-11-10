@@ -21,7 +21,7 @@ public partial class FieldView
         if (!Field.Actors.ContainsKey(actor) || asset < 0) throw new ArgumentException("Invalid installed character actor or bank.");
         if (type == "actor.character")
         {
-            if ((uint)asset>=11) throw new ArgumentException("Unbound party character bank: " + asset);
+            if ((uint)asset>=(uint)Definition.CharacterAssets.Length) throw new ArgumentException("Unbound party character bank: " + asset);
             identifier=Definition.CharacterAssets[asset];
         }
         else if (type == "actor.sprite")
@@ -43,23 +43,24 @@ public partial class FieldView
         var gears=new System.Collections.Generic.Dictionary<int,CharacterAsset>();
         if(type=="actor.character")foreach(var gear in Definition.GearAssets)gears.Add(gear.Key,LoadCharacterBank(actor,gear.Value,""));
         var field = Field; var partyActors = PartyActors; bool party = type == "actor.character";
-        if (party) partyActors.EnsureCapacity(11);
+        if (party) partyActors.EnsureCapacity(12);
         return new((XenoWorld world, in PresentationReceipt _) =>
         {
-            bool controlled=party && world.Roster.Active.Count>0 && world.Roster.Active[0].Id==asset;
-            var record=party?world.Roster.Get(asset):null;
-            var bank=party && ScriptState!.GearGraphics && record!.Mounted?gears[record.Gear.Id]:compiled;
+            // The field guest (identity 11) holds a party slot without a roster record or a Gear.
+            bool controlled=party && world.PartyIdentity(0)==asset;
+            var record=party && asset!=XenoWorld.FieldGuest?world.Roster.Get(asset):null;
+            var bank=record!=null && ScriptState!.GearGraphics && record.Mounted?gears[record.Gear.Id]:compiled;
             var assigned = field.SetCharacter(actor, bank); if (assigned != Error.Ok) return assigned;
             if (party)
             {
                 partyActors[asset]=actor;
                 if (field.ActorPhysics.TryGetValue(actor,out var body) && body is ScriptEntityState entity)
                 {
-                    entity.Character=world.Roster.Get(asset);
+                    entity.Character=record;entity.PartyIdentity=asset;
                     // OP16 preserves authored flags, assigns the on-foot movement
                     // class and enables collision for the party leader.
                     entity.Flags0=(entity.Flags0&~0x300u)|0x20400u;
-                    if(ScriptState!.GearGraphics && record!.Mounted)entity.Flags0=(entity.Flags0&~0x500u)|0x200u;
+                    if(ScriptState!.GearGraphics && record is { Mounted: true })entity.Flags0=(entity.Flags0&~0x500u)|0x200u;
                     if(controlled)entity.Flags0=(entity.Flags0&~0x80u)|0x4000u;
                     entity.Flags4=(entity.Flags4&~0x800u)|0x400u;
                 }
@@ -165,8 +166,7 @@ public partial class FieldView
         int slot=args.GetProperty("slot").GetInt32();if((uint)slot>=3)throw new ArgumentException("Invalid prepared Gear party slot.");
         if(type=="actor.disembark")return new((XenoWorld world,in PresentationReceipt _) =>
         {
-            if(slot>=world.Roster.Active.Count)return Error.Ok;
-            var character=world.Roster.Active[slot];if(!character.Mounted)return Error.Ok;
+            if(world.PartyRecord(slot) is not { Mounted: true } character)return Error.Ok;
             if(!pilots.TryGetValue(character.Id,out var pilot) || !gears.TryGetValue(character.Id,out var parked))return Error.DoesNotExist;
             var result=field.ExchangeCharacterBanks(pilot,parked);if(result!=Error.Ok)return result;
             var body=(ScriptEntityState)field.ActorPhysics[pilot];var gearBody=(ScriptEntityState)field.ActorPhysics[parked];
@@ -181,7 +181,7 @@ public partial class FieldView
         });
         if(type=="actor.gear_signal")return new((XenoWorld world,in PresentationReceipt _) =>
         {
-            var entity=(ScriptEntityState)field.ActorPhysics[actor];string? target=slot<world.Roster.Active.Count && pilots.TryGetValue(world.Roster.Active[slot].Id,out var partyActor)?partyActor:null;
+            var entity=(ScriptEntityState)field.ActorPhysics[actor];string? target=pilots.TryGetValue(world.PartyIdentity(slot),out var partyActor)?partyActor:null;
             entity.QueryValue=0;entity.QueryTargetCoordinate=0;
             if(target==null)return Error.Ok;
             entity.QueryTargetCoordinate=int.Parse(target,CultureInfo.InvariantCulture);
@@ -197,13 +197,15 @@ public partial class FieldView
         {
             GearSlotActors[slot]=actor;int selected=slot;
             var entity=(ScriptEntityState)field.ActorPhysics[actor];
-            if(selected>=world.Roster.Active.Count || world.Roster.Active[selected].Gear.Id is <0 or 255){entity.Enabled=false;field.Actors[actor].Visible=false;return Error.Ok;}
-            var character=world.Roster.Active[selected];if(!banks.TryGetValue(character.Gear.Id,out var bank))return Error.DoesNotExist;
+            // A Gear actor for the guest's slot would index a twelfth character record the kernel does not hold.
+            if(world.PartyIdentity(selected)==XenoWorld.FieldGuest)return Error.Unavailable;
+            if(world.PartyRecord(selected) is not { } character || character.Gear.Id is <0 or 255){entity.Enabled=false;field.Actors[actor].Visible=false;return Error.Ok;}
+            if(!banks.TryGetValue(character.Gear.Id,out var bank))return Error.DoesNotExist;
             // Native OP16 exchanges the loaded Gear with this standby body
             // when the pilot enters mounted. Keep the complementary drawing
             // here so later FE20/boarding exchanges preserve both forms.
             var result=field.SetCharacter(actor,character.Mounted?footBanks[character.Id]:bank);if(result!=Error.Ok)return result;
-            gears[character.Id]=actor;entity.Character=character;entity.Flags0=(entity.Flags0&~0x300u)|0x20400u;entity.Flags4|=0xc00u;
+            gears[character.Id]=actor;entity.Character=character;entity.PartyIdentity=character.Id;entity.Flags0=(entity.Flags0&~0x300u)|0x20400u;entity.Flags4|=0xc00u;
             int packed=world.Variables.Read(0x2a+selected*6,false),layer=(packed>>14)&3;bool same=(packed&0x3fff)==(_loop.FieldId&0xfff);
             if(!same || layer>=field.WalkmeshLayers.Length)layer=0;
             var point=same?new Vector3(world.Variables.Read(0x2c+selected*6,true)/64f,0,world.Variables.Read(0x2e+selected*6,true)/64f):Vector3.Zero;

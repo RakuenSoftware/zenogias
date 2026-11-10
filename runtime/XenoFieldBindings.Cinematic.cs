@@ -17,8 +17,15 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
         Integer("battle_script/camera_mode",_=>scene.CameraMode,(_,value)=>scene.CameraMode=value is 1 or 2?(int)value:throw new InvalidOperationException("Unknown original battle camera mode."));
         if(source.TryGetProperty("battle_script",out var script))
         {
-            scene.CombatActive=script.GetProperty("combat_active").GetBoolean();scene.CameraMode=script.GetProperty("camera_mode").GetInt32();
+            foreach(var property in script.EnumerateObject())if(property.Name is not ("combat_active" or "camera_mode" or "halted" or "scripted_defeat" or "end_requested"))throw new ArgumentException("Unknown battle script state: "+property.Name);
+            scene.EventInstalled=true;scene.CombatActive=script.GetProperty("combat_active").GetBoolean();scene.CameraMode=script.GetProperty("camera_mode").GetInt32();
             ReadDependency("battle_script/combat_active","_event_clock");
+            // OP20, OP25 and OP21 only ever set their bytes (801e746c, 801e775c, 801e74b8).
+            if(!script.TryGetProperty("halted",out var halted) || !script.TryGetProperty("scripted_defeat",out var defeat) || !script.TryGetProperty("end_requested",out var ended))throw new ArgumentException("Rebuild the installed battle event program for its halt, defeat and end state.");
+            if(halted.GetBoolean() || defeat.GetBoolean() || ended.GetBoolean())throw new ArgumentException("A battle event starts without its halt, defeat or end flags.");
+            Boolean("battle_script/halted",_=>scene.Halted,(_,value)=>{if(!value)throw new InvalidOperationException("Only battle end clears an event halt.");scene.Halt();});
+            Boolean("battle_script/scripted_defeat",_=>scene.ScriptedDefeat,(_,value)=>{if(!value)throw new InvalidOperationException("Nothing clears a scripted defeat.");scene.ScriptedDefeat=true;});
+            Boolean("battle_script/end_requested",_=>scene.EndRequested,(_,value)=>{if(!value)throw new InvalidOperationException("Nothing clears an event's battle end.");scene.RequestEnd();});
         }
         if(source.TryGetProperty("battle_event_variables",out var variables))foreach(var variable in variables.EnumerateObject())
         {
