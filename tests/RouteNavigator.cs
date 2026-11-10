@@ -171,7 +171,7 @@ internal sealed class RouteNavigator
             if (checkCollisions) foreach (var collider in field.ActorBounds)
             {
                 string other = collider.Key;
-                if (other == id || !field.Actors.TryGetValue(other, out var otherActor) || !(field.ActorPhysics.GetValueOrDefault(other)?.Collision ?? (otherActor.Visible && field.CharacterDefinitions.ContainsKey(other)))) continue;
+                if (other == id || field.ActorCollisionSurfaces.Contains(other) || !field.Actors.TryGetValue(other, out var otherActor) || !(field.ActorPhysics.GetValueOrDefault(other)?.Collision ?? (otherActor.Visible && field.CharacterDefinitions.ContainsKey(other)))) continue;
                 var volume = collider.Value; var offset = otherActor.Position - new Vector3(position.X, airborne ? airborneY : position.Y, position.Z);
                 bool overlaps = volume.Shape == ActorBoundsShape.Box ? Math.Abs(offset.X) < volume.Width && Math.Abs(offset.Z) < volume.Depth : new Vector2(offset.X, offset.Z).Length() < (volume.Radius ?? .25f) + ownRadius;
                 if (overlaps && offset.Y < ownHeight && offset.Y > -volume.Height) { blocked = true; break; }
