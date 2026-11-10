@@ -4,8 +4,10 @@ The enemy decision format is distinct from field and battle-event bytecode.
 This compiler emits load-time authoring. WOL compiles synchronous enemy decisions
 to native code; no source instruction decoder or decision node table runs in game.
 Operations follow Noah's MIT enemyScript.cpp and verified retail handlers
-8007b578 (word property), 8007bb70/8007bbd8 (drops). Unknown reachable
-instructions fail conversion. Unreachable sibling routines are not imported.
+8007b578 (word property), 8007bb70/8007bbd8 (drops). Commands 01..74 dispatch
+from retail 8007ef6c through the table at 8006fc3c + (opcode-1)*4; every
+instruction is four bytes (opcode, a, b, c). Unknown reachable instructions
+fail conversion. Unreachable sibling routines are not imported.
 """
 import hashlib
 import struct
@@ -105,6 +107,10 @@ class BattleEnemyCompiler:
                     effects.append(dict(op='combat',path=['battle_ai'],command='xenogears.ai.append_action',arguments=dict(cursor=cursor,kind=kind)))
             elif op == 4:
                 effects.append(set_(self.variable('bytes',a),b))
+            elif op==5:
+                # Retail 8007a92c stores the unsigned 16-bit literal b|c<<8
+                # in word[a] (800d3420 + enemy*64 + a*2).
+                effects.append(set_(self.variable('words',a),b|(c<<8)))
             elif op==6:
                 # Retail 8007a968 stores an unsigned 16-bit literal in the
                 # separate four-entry 28.4 resource bank.
@@ -128,16 +134,22 @@ class BattleEnemyCompiler:
                 # zero reopens access between these two on-foot rows.
                 if a>=4 or b>=4:raise ValueError('Unverified enemy formation route.')
                 effects.append(set_(['battle_layout','accessible',str(a),str(b)],c==0))
-            elif op in (0x59,0x65,0x66):
-                output=self.variable('bytes' if op==0x59 else 'words',a)
+            elif op in (0x58,0x59,0x65,0x66):
+                # Retail 8007d5b0 (58) counts into byte[a] the party slots
+                # 0..2 whose status word +7c has neither c000 bit. Unlike its
+                # enemy twin 8007d610 (59) it tests neither the filled table
+                # 800d2dcc nor the hidden byte, so an empty party slot (status
+                # zero) is counted; b and c are not read.
+                output=self.variable('bytes' if op in (0x58,0x59) else 'words',a)
                 candidates=range(3,11) if op in (0x59,0x66) else range(3)
                 begin=name+'.select';self.nodes[name]=dict(transitions=[dict(automatic=True,effects=[set_(output,0)],to=begin)])
                 for candidate in candidates:
                     node=begin if candidate==candidates.start else name+f'.select.{candidate}'
                     following=name+f'.select.{candidate+1}' if candidate+1<candidates.stop else key(target,cursor)
                     conditions=[dict(path=['battle_slots',str(candidate),'filled'],value=True),dict(path=['battle_slots',str(candidate),'hidden'],value=False),{'not':dict(path=['battle_slots',str(candidate),'status7c'],op='mask',value=0xc000)}]
+                    if op==0x58:conditions=conditions[2:]
                     if op in (0x65,0x66) and b in (1,2):conditions.append(dict(path=['battle_slots',str(candidate),'mounted'],value=b==1))
-                    self.nodes[node]=dict(transitions=[dict(automatic=True,when={'all':conditions},effects=[math(output,'add',1) if op==0x59 else math(output,'set_bit',candidate,bits=16)],to=following),dict(automatic=True,to=following)])
+                    self.nodes[node]=dict(transitions=[dict(automatic=True,when={'all':conditions},effects=[math(output,'add',1) if op in (0x58,0x59) else math(output,'set_bit',candidate,bits=16)],to=following),dict(automatic=True,to=following)])
                 pending.append((target,cursor));continue
             elif op == 8:
                 # Retail 8007a9d0 adds in an integer and saturates before storing.
@@ -154,11 +166,14 @@ class BattleEnemyCompiler:
             elif op == 0x2c:
                 # Retail 8007b578 reads the first masked entity through
                 # 80079e7c. Property1 is current normal HP (+4c), not Gear HP.
-                if b!=1:raise ValueError('Unverified enemy word-property selector.')
+                # Property2 (word-property table 8006fbdc, entry 8007a2f0) is
+                # the status word +7c. An empty mask selects the zeroed
+                # sentinel entity after the eleven combatants.
+                if b not in (1,2):raise ValueError('Unverified enemy word-property selector.')
                 mask=self.variable('words',c);output=self.variable('words',a)
                 choices=[]
                 for candidate in range(12):
-                    read=[copy(output,['battle_slots',str(candidate),'hp']),math(output,'bit_and',65535,bits=16)]
+                    read=[set_(output,0)] if b==2 and candidate==11 else [copy(output,['battle_slots',str(candidate),'hp' if b==1 else 'status7c']),math(output,'bit_and',65535,bits=16)]
                     choices.append(edge((target,cursor),read,dict(path=mask,op='mask',value=1<<candidate) if candidate<11 else None))
                 self.nodes[name]=dict(transitions=choices);continue
             elif op in (0x39,0x3a):
@@ -195,6 +210,22 @@ class BattleEnemyCompiler:
                 # Selection resolves synchronously, including every repeated
                 # retail RNG draw. The installed format names the target policy.
                 effects.append(dict(op='combat',path=self.base,command='xenogears.ai.choose_target',arguments=dict(slot=self.slot,word=a,mounted=op==0x4a,row_mode='same' if op==0x41 else 'other' if op==0x43 else 'any',allow_protected=b!=0)))
+            elif op==0x47:
+                # Retail 8007c678: word[a] becomes the mask (80089c08) of the
+                # party slot 0..2 with the lowest current HP (+4c, unsigned
+                # halfword; a later slot wins ties) among those passing
+                # 8007a628: filled, not hidden, status +7c without c002.
+                # b==0 additionally rejects protected slots (+84 bit 20),
+                # which enemy decisions cannot read. With no candidate the
+                # initial index zero still publishes slot 0's mask.
+                if b==0:raise ValueError('Unconverted protected-target filter for the weakest party member.')
+                output=self.variable('words',a);lowest=self.scratch+['quotient']
+                self.nodes[name]=dict(transitions=[dict(automatic=True,effects=[set_(lowest,65535),set_(output,1)],to=name+'.lowest.0')])
+                for candidate in range(3):
+                    actor=['battle_slots',str(candidate)];following=name+f'.lowest.{candidate+1}' if candidate<2 else key(target,cursor)
+                    conditions=[dict(path=actor+['filled'],value=True),dict(path=actor+['hidden'],value=False),{'not':dict(path=actor+['status7c'],op='mask',value=0xc002)},dict(path=actor+['hp'],op='lte',value_path=lowest)]
+                    self.nodes[name+f'.lowest.{candidate}']=dict(transitions=[dict(automatic=True,when={'all':conditions},effects=[copy(lowest,actor+['hp']),set_(output,1<<candidate)],to=following),dict(automatic=True,to=following)])
+                pending.append((target,cursor));continue
             elif op == 0x54:
                 self.variable('words',a)
                 effects.append(dict(op='combat',path=self.base,command='xenogears.ai.choose_loadout',arguments=dict(slot=self.slot,word=a,loadout=b)))
@@ -207,6 +238,11 @@ class BattleEnemyCompiler:
             elif op==0x9b:
                 conditions=dict(path=['battle_slots',str(self.slot),'hidden'],value=True)
             elif op in (0x80,0x9a):
+                pass
+            elif op==0x62:
+                # Retail table entry 8006fc3c+61*4 is the dispatcher's common
+                # exit 8007f89c itself: no handler runs, no operand is read
+                # and only the program counter advances.
                 pass
             elif op in (0x81,0x82,0x83,0x85,0x8f,0x90):
                 word=op in (0x82,0x90)

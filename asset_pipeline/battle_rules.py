@@ -1358,7 +1358,12 @@ class BattleRulesCompiler:
         if len(attack)!=40:
             raise ValueError('Invalid original attack record length.')
         flags=struct.unpack_from('<H',attack,10)[0]
-        if flags&0x100 and attack[0x16]!=0:raise ValueError('Unconverted ether result kind.')
+        # Retail dispatcher 80094310 consumes the ether flag 0x100 before the
+        # result-kind call only for a command-loadout-1 attacker (cast roll
+        # 80096824), and the party-target step 800968c0 returns at once for it.
+        # Healing 80095690 itself reads only the record's power byte +11, so an
+        # ether healing record is the ordinary kind-1 result.
+        if flags&0x100 and attack[0x16] not in (0,1):raise ValueError('Unconverted ether result kind.')
         if attack[0x16]==0:
             if flags&0x100 and (attack[0x1a]!=1 or attack[0x1b]!=1):raise ValueError('Unconverted ether power or defence selector.')
             if not flags&0x100 and (attack[0x1a]==1 or attack[0x1b] or attack[0x22]):raise ValueError('Unverified physical stat or element selector.')

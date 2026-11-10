@@ -76,3 +76,13 @@ class BattleRulesTests(unittest.TestCase):
         with self.assertRaises(ValueError):BattleRulesCompiler.post_attack(bytes(record),11,0,9)
         record[11]=1
         with self.assertRaises(ValueError):BattleRulesCompiler.post_attack(bytes(record),3,0,9)
+
+    def test_ether_healing_record_is_the_ordinary_healing_result(self):
+        import struct
+        # Shape of common-bank record 5: flags a100, kind 1, power 20.
+        record=bytearray(40);struct.pack_into('<H',record,10,0xa100);record[0x11]=0x14;record[0x16]=1;record[0x1a]=record[0x1b]=1;record[0x20]=0x12
+        self.assertEqual(BattleRulesCompiler.attack_record(bytes(record)),dict(operation='healing',power=20))
+        for kind in (2,3,4,5,6,7):
+            record[0x16]=kind
+            with self.subTest(kind=kind),self.assertRaisesRegex(ValueError,'ether result kind'):BattleRulesCompiler.attack_record(bytes(record))
+

@@ -216,6 +216,55 @@ def main():
                 cpu.reg_write(UC_MIPS_REG_A0,0x80100000);cpu.reg_write(UC_MIPS_REG_A1,0);cpu.reg_write(UC_MIPS_REG_RA,0x801ff000)
                 cpu.emu_start(0x8007b310,0x801ff000,count=100)
                 assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000 and struct.unpack('<H',bytes(cpu.mem_read(0xd3424,2)))[0]==left|right
+            def machine(code,enemy=0):
+                cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x6faf0,overlay)
+                cpu.mem_write(0x100000,struct.pack('<I',0x80100100));cpu.mem_write(0x100100,code)
+                for register,value in ((UC_MIPS_REG_A0,0x80100000),(UC_MIPS_REG_A1,enemy),(UC_MIPS_REG_RA,0x801ff000),(UC_MIPS_REG_SP,0x801fe000)):cpu.reg_write(register,value)
+                return cpu
+            def finish(cpu,handler):
+                cpu.emu_start(handler,0x801ff000,count=10000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+            # Command dispatcher 8007ef6c: table 8006fc3c + (opcode-1)*4.
+            table=lambda opcode:struct.unpack_from('<I',overlay,0x8006fc3c-0x8006faf0+(opcode-1)*4)[0]
+            assert [table(opcode) for opcode in (0x05,0x2c,0x47,0x58,0x62)]==[0x8007f010,0x8007f31c,0x8007f538,0x8007f690,0x8007f89c]
+            # Word literal 05 (8007a92c).
+            for index,value in ((0,0),(1,0x10),(7,0xffff),(2,0x1234)):
+                code=bytes((5,index,value&255,value>>8));cpu=machine(code);finish(cpu,0x8007a92c)
+                assert struct.unpack('<H',cpu.mem_read(0xd3420+index*2,2))[0]==value
+                case(f'word_literal_{index}_{value}',BattleEnemyCompiler(code+bytes.fromhex('fdffffff'),0,8,3),world(),[(['battle_ai','enemies','3','words',str(index)],value)])
+            # No-operation 62: the table entry is the dispatcher's common exit.
+            code=bytes.fromhex('04 00 07 00 62 09 09 09 04 01 08 00 fd ff ff ff')
+            case('dispatcher_exit_62',BattleEnemyCompiler(code,0,len(code),3),world(5),[(['random_seed'],5),(['battle_ai','enemies','3','bytes','0'],7),(['battle_ai','enemies','3','bytes','1'],8)])
+            # Party survivor count 58 (8007d5b0): status only, no filled or hidden test.
+            for statuses,filled,hidden in (((0,0,0),(0,),()),((0x8000,0,0),(0,1,2),()),((2,0x4000,0x3fff),(0,1,2),(2,)),((0xc000,0x8000,0x4000),(0,1,2),()),((0,0,0),(),(0,1,2))):
+                code=bytes((0x58,2,0,0));cpu=machine(code);state=world()
+                for slot in range(3):
+                    cpu.mem_write(0xccd64+slot*0x170,struct.pack('<H',statuses[slot]));cpu.mem_write(0xd2dcc+slot,bytes([int(slot in filled)]));cpu.mem_write(0xc3eb7+slot*0x1c,bytes([128 if slot in hidden else 0]))
+                    state['battle_slots'][str(slot)].update(filled=slot in filled,hidden=slot in hidden,status7c=statuses[slot] if slot in filled else 0)
+                if any(statuses[slot] and slot not in filled for slot in range(3)):continue
+                cpu.mem_write(0xd3432,bytes([99]));finish(cpu,0x8007d5b0);expected=cpu.mem_read(0xd3432,1)[0]
+                assert expected==sum(not status&0xc000 for status in statuses)
+                state['battle_ai']['enemies']['3']['bytes']['2']=99
+                case(f'party_survivors_{statuses}_{filled}_{hidden}',BattleEnemyCompiler(code+bytes.fromhex('fdffffff'),0,8,3),state,[(['battle_ai','enemies','3','bytes','2'],expected)])
+            # Weakest party member 47 (8007c678) with the protected filter disabled.
+            for points,filled,hidden,statuses,protected in (((50,40,60),(0,1,2),(),(0,0,0),()),((50,50,50),(0,1,2),(),(0,0,0),()),((10,20,30),(0,1,2),(0,),(0,0,0),()),((10,20,5),(0,1),(),(0,0,0),()),
+                    ((10,20,30),(0,1,2),(),(2,0x8000,0),()),((10,20,30),(0,1,2),(),(0x4000,0x8000,2),()),((30,20,10),(0,1,2),(),(0,0,0),(1,2)),((0,65535,1),(0,1,2),(),(0,0,0),()),((65535,65535,65535),(1,2),(),(0,0,0),()),((9,9,9),(),(),(0,0,0),())):
+                code=bytes((0x47,1,1,0));cpu=machine(code);state=world()
+                for slot in range(3):
+                    cpu.mem_write(0xccd34+slot*0x170,struct.pack('<H',points[slot]));cpu.mem_write(0xccd64+slot*0x170,struct.pack('<H',statuses[slot]));cpu.mem_write(0xccd6c+slot*0x170,struct.pack('<H',32 if slot in protected else 0))
+                    cpu.mem_write(0xd2dcc+slot,bytes([int(slot in filled)]));cpu.mem_write(0xc3eb7+slot*0x1c,bytes([128 if slot in hidden else 0]))
+                    state['battle_slots'][str(slot)].update(filled=slot in filled,hidden=slot in hidden,status7c=statuses[slot] if slot in filled else 0,status84=32 if slot in protected else 0,hp=points[slot] if slot in filled else 0)
+                cpu.mem_write(0xd3422,struct.pack('<H',0xbeef));finish(cpu,0x8007c678);expected=struct.unpack('<H',cpu.mem_read(0xd3422,2))[0]
+                state['battle_ai']['enemies']['3']['words']['1']=0xbeef
+                case(f'weakest_party_{points}_{filled}_{hidden}_{statuses}_{protected}',BattleEnemyCompiler(code+bytes.fromhex('fdffffff'),0,8,3),state,[(['battle_ai','enemies','3','words','1'],expected)])
+            # Word property 2 of 2c (8007b578 -> 8007a280 entry 8007a2f0): status +7c.
+            for mask,statuses in ((0x10,{4:0x8000}),(0x10,{4:0}),(0x11,{0:0x2001,4:0x8000}),(0x408,{3:0xffff,10:1}),(0x400,{10:0x4002}),(0,{0:0x8000})):
+                code=bytes((0x2c,3,2,1));cpu=machine(code);state=world();cpu.mem_write(0xd3422,struct.pack('<H',mask));cpu.mem_write(0xd3426,struct.pack('<H',0xbeef))
+                for slot in range(11):
+                    state['battle_slots'][str(slot)].update(filled=True,status7c=statuses.get(slot,0));cpu.mem_write(0xccd64+slot*0x170,struct.pack('<H',statuses.get(slot,0)))
+                finish(cpu,0x8007b578);expected=struct.unpack('<H',cpu.mem_read(0xd3426,2))[0]
+                state['battle_ai']['enemies']['3']['words'].update({'1':mask,'3':0xbeef})
+                case(f'first_masked_status_{mask}_{sorted(statuses.items())}',BattleEnemyCompiler(code+bytes.fromhex('fdffffff'),0,8,3),state,[(['battle_ai','enemies','3','words','3'],expected)])
+            print('XENO_ENEMY_STORY_OPCODE_SOURCE_PASS opcodes=05,2c.2,47,58,62')
             source=disc.file(disc.dirs[13]+2)
             package=BattleAssetImporter(disc,15,5).enemy_decisions()
         # Independent behavioral expectations for both original turn routines.

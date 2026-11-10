@@ -36,6 +36,62 @@ class BattleEnemyTests(unittest.TestCase):
         # Bytes after a reachable return need not belong to this routine.
         self.compile('fd ff ff ff 7e 00 00 00')
 
+    def edges(self,flow):
+        return [(name,edge) for name,node in flow['nodes'].items() for edge in node['transitions']]
+
+    def test_word_literal_and_dispatcher_exit(self):
+        # 05 (8007a92c) writes b|c<<8; 62 has no handler and reads nothing.
+        flow=self.compile('05 01 10 00 62 07 08 09 05 07 ff ff fd ff ff ff')
+        effects=[effect for _,edge in self.edges(flow) for effect in edge.get('effects',[]) if effect['op']=='set']
+        self.assertEqual([(effect['path'][-2:],effect['value']) for effect in effects],[(['words','1'],0x10),(['words','7'],0xffff)])
+        self.assertEqual(sum(len(edge.get('effects',[])) for _,edge in self.edges(flow)),3)
+        with self.assertRaises(ValueError):self.compile('05 08 00 00 fd ff ff ff')
+
+    def test_party_survivor_count_tests_status_only(self):
+        # 58 (8007d5b0) has no filled or hidden test, unlike 59.
+        flow=self.compile('58 02 00 00 fd ff ff ff')
+        counted=[edge for name,edge in self.edges(flow) if '.select' in name and edge.get('when')]
+        self.assertEqual([edge['when'] for edge in counted],[{'all':[{'not':dict(path=['battle_slots',str(slot),'status7c'],op='mask',value=0xc000)}]} for slot in range(3)])
+        self.assertTrue(all(edge['effects']==[dict(op='math',path=['battle_ai','enemies','3','bytes','2'],operator='add',bits=32,signed=False,value=1)] for edge in counted))
+        enemies=self.compile('59 02 00 00 fd ff ff ff')
+        self.assertEqual(len([edge for name,edge in self.edges(enemies) if '.select' in name and edge.get('when') and len(edge['when']['all'])==3]),8)
+        with self.assertRaises(ValueError):self.compile('58 10 00 00 fd ff ff ff')
+
+    def test_weakest_party_member_orders_by_hp_and_defaults_to_slot_zero(self):
+        flow=self.compile('47 01 01 00 fd ff ff ff')
+        lowest=['battle_ai','scratch','quotient'];output=['battle_ai','enemies','3','words','1']
+        start=flow['nodes']['pc.0000.context.0']['transitions']
+        self.assertEqual(start,[dict(automatic=True,effects=[dict(op='set',path=lowest,value=65535),dict(op='set',path=output,value=1)],to='pc.0000.context.0.lowest.0')])
+        for slot in range(3):
+            chosen,skipped=flow['nodes'][f'pc.0000.context.0.lowest.{slot}']['transitions']
+            actor=['battle_slots',str(slot)]
+            self.assertEqual(chosen['when'],{'all':[dict(path=actor+['filled'],value=True),dict(path=actor+['hidden'],value=False),{'not':dict(path=actor+['status7c'],op='mask',value=0xc002)},dict(path=actor+['hp'],op='lte',value_path=lowest)]})
+            self.assertEqual(chosen['effects'],[dict(op='copy',path=lowest,value_path=actor+['hp']),dict(op='set',path=output,value=1<<slot)])
+            self.assertEqual(chosen['to'],skipped['to']);self.assertNotIn('when',skipped)
+        # The protected-slot filter (+84 bit 20) is not readable by decisions.
+        with self.assertRaisesRegex(ValueError,'protected'):self.compile('47 01 00 00 fd ff ff ff')
+        with self.assertRaises(ValueError):self.compile('47 08 01 00 fd ff ff ff')
+
+    def test_word_property_selects_hp_or_status_only(self):
+        flow=self.compile('2c 03 02 01 fd ff ff ff')
+        choices=flow['nodes']['pc.0000.context.0']['transitions']
+        output=['battle_ai','enemies','3','words','3']
+        self.assertEqual(len(choices),12)
+        for slot,edge in enumerate(choices[:11]):
+            self.assertEqual(edge['when'],dict(path=['battle_ai','enemies','3','words','1'],op='mask',value=1<<slot))
+            self.assertEqual(edge['effects'][0],dict(op='copy',path=output,value_path=['battle_slots',str(slot),'status7c']))
+        self.assertNotIn('when',choices[11]);self.assertEqual(choices[11]['effects'],[dict(op='set',path=output,value=0)])
+        hp=self.compile('2c 03 01 01 fd ff ff ff')['nodes']['pc.0000.context.0']['transitions']
+        self.assertEqual(hp[11]['effects'][0]['value_path'],['battle_slots','11','hp'])
+        for selector in (0,3,23):
+            with self.subTest(selector=selector),self.assertRaisesRegex(ValueError,'word-property'):self.compile(f'2c 03 {selector:02x} 01 fd ff ff ff')
+
+    def test_story_opcodes_needing_unbound_runtime_state_stay_rejected(self):
+        # 74 readiness reset, 4f party row count, 69 damage packet, 28/29/2b
+        # stat writes and 63 formation removal have no decision binding.
+        for opcode in (0x74,0x4f,0x69,0x28,0x29,0x2b,0x63):
+            with self.subTest(opcode=opcode),self.assertRaisesRegex(ValueError,f'opcode {opcode:02x}'):self.compile(f'{opcode:02x} 01 01 00 fd ff ff ff')
+
     def test_bad_operands_and_incomplete_clauses_are_rejected(self):
         for code in ('0c 00 00 00 fd ff ff ff','04 10 00 00 fd ff ff ff','52 07 00 00 fd ff ff ff','3d 07 00 00 fd ff ff ff','01 00','81 00 01 00 fd ff ff ff'):
             with self.subTest(code=code),self.assertRaises(ValueError):self.compile(code)
