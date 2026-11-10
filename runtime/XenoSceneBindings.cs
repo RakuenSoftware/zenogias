@@ -739,6 +739,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                 "actor.scale" or "actor.sprite_scale" or "actor.time_scale" => args.TryGetProperty("value", out var scalar) ? NumberLiteral(scalar) : static _ => 1,
                 _ => static _ => 0
             };
+            var boundAxes = new Func<XenoWorld,double>?[3];
             Func<XenoWorld,double>? sourceTicks = type=="actor.time_scale" && args.TryGetProperty("source_ticks",out var sourceDuration)?NumberLiteral(sourceDuration):null;
             bool angleUnits = type == "actor.face" && !args.TryGetProperty("radians", out _);
             Func<XenoWorld, double> x = static _ => 0, y = static _ => 0, z = static _ => 0;
@@ -759,6 +760,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                         case "angle" when type == "actor.face": value = NumberPath(property.Value); angleUnits = true; break;
                         case "source_ticks" when type=="actor.time_scale": sourceTicks=NumberPath(property.Value); break;
                         case "value" when type is "actor.scale" or "actor.sprite_scale" or "actor.time_scale": value = NumberPath(property.Value); break;
+                        case "scale_x" or "scale_y" or "scale_z" when type == "actor.scale" && args.TryGetProperty("axes", out _): boundAxes[property.Name[^1] - 'x'] = NumberPath(property.Value); break;
                         case "position" when type == "actor.position": x = NumberPath(property.Value, component: "x"); y = NumberPath(property.Value, component: "y"); z = NumberPath(property.Value, component: "z"); positionBound = true; break;
                         case "anchor" when type == "actor.position": x = NumberPath(property.Value, component: "x"); y = NumberPath(property.Value, component: "y"); z = NumberPath(property.Value, component: "z"); anchored = true; break;
                         case "radius" when type == "actor.position": radius = NumberPath(property.Value); break;
@@ -786,7 +788,14 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                 case "actor.scale" when args.TryGetProperty("axes", out var axes):
                     if (axes.GetArrayLength() != 3) throw new ArgumentException("A per-axis actor scale needs three components.");
                     var axisScale = new Vector3(axes[0].GetSingle(), axes[1].GetSingle(), axes[2].GetSingle());
-                    apply = (XenoWorld _, in PresentationReceipt _) => scene.SetActorScale(actorId, axisScale); break;
+                    if (boundAxes[0] == null && boundAxes[1] == null && boundAxes[2] == null) apply = (XenoWorld _, in PresentationReceipt _) => scene.SetActorScale(actorId, axisScale);
+                    else
+                    {
+                        // Bound axes replace their literal component when the instruction runs.
+                        var axisX = boundAxes[0]; var axisY = boundAxes[1]; var axisZ = boundAxes[2];
+                        apply = (XenoWorld world, in PresentationReceipt _) => scene.SetActorScale(actorId, new Vector3(axisX == null ? axisScale.X : (float)axisX(world), axisY == null ? axisScale.Y : (float)axisY(world), axisZ == null ? axisScale.Z : (float)axisZ(world)));
+                    }
+                    break;
                 case "actor.scale": apply = (XenoWorld world, in PresentationReceipt _) => scene.SetActorScale(actorId, (float)value(world)); break;
                 default: apply = (XenoWorld world, in PresentationReceipt _) => scene.SetActorTimeScale(actorId, (float)(sourceTicks==null?value(world):256/Math.Max(1,sourceTicks(world)))); break;
             }

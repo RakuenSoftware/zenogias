@@ -1338,6 +1338,17 @@ class FieldEventsTests(unittest.TestCase):
         flow=FieldEventCompiler(bundle(bytes.fromhex('12 0e 80 03 80 10 04 12 04')),field=14).compile()['flow']
         self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args_from'],dict(mode=['vars','1040'],ticks=['vars','1042']))
 
+    def test_axis_scale_binds_variable_axes_and_keeps_literal_ones(self):
+        # fe 08 (8008d180): x literal 0x800, y from var 0x40e, z literal 0x1000.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('fe08 0088 0e04 0090 00')),field=14).compile()['flow']
+        edge=flow['nodes']['pc.0000']['transitions'][0];command=edge['commands'][0]
+        self.assertEqual(command['type'],'actor.scale')
+        self.assertEqual(command['args']['axes'],[0.5,1.0,1.0])
+        self.assertEqual(list(command['args_from']),['scale_y'])
+        copy=next(effect for effect in edge['effects'] if effect.get('path')==command['args_from']['scale_y'])
+        self.assertEqual((copy['value_path'],copy['scale']),(['vars','1038'],1/4096))
+        self.assertEqual(edge['to'],'pc.0008')
+
     def test_story_progress_copies_into_a_variable(self):
         # 88: var[0x40e] = var[0].
         flow=FieldEventCompiler(bundle(bytes.fromhex('88 0e 04 00')),field=14).compile()['flow']

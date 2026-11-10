@@ -1280,8 +1280,14 @@ class FieldEventCompiler:
             elif op == 0xfe and ex == 0x08:
                 # 8008d180: the same matrix rebuild with independent x/y/z 4.12
                 # scales at @2/@4/@6 (literal operands carry bit 15).
-                length = 8
-                command('actor.scale',dict(actor=str(self.actor),axes=[immediate(offset)/4096 for offset in (2,4,6)]))
+                length = 8;axes=[];bound={}
+                for name,offset,component in (('x',2,'r'),('y',4,'g'),('z',6,'b')):
+                    operand=self.word(pc+offset)
+                    if operand&0x8000:axes.append((operand&0x7fff)/4096)
+                    else:
+                        path=['entities',str(self.actor),'query_color',component];axes.append(1.0)
+                        effects.append(dict(op='copy',path=path,value_path=variable(operand),scale=1/4096));bound['scale_'+name]=path
+                command('actor.scale',dict(actor=str(self.actor),axes=axes),bindings=bound or None)
             elif op == 0xfe and ex == 0x53:
                 length = 2
                 set_value(['encounters_enabled'],True)
