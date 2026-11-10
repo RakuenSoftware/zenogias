@@ -30,7 +30,7 @@ import numpy as np
 from PIL import Image
 
 from .battling_assets import (
-    GEAR_COUNT, MOTION_SLOTS, TERRAIN_TRIANGLES, battling_gears, battling_program, common_textures, decode_events,
+    PROGRAM_BASE, GEAR_COUNT, MOTION_SLOTS, TERRAIN_TRIANGLES, battling_gears, battling_program, common_textures, decode_events,
     decode_parameters, expand_motion, gear_container, gear_environment_map, gear_images, gear_model_file, gear_portrait,
     glyph_table, joint_offset, model_block_vertices, nameplate_clut, program_tables, sky_colours, terrain_cell_texels,
     terrain_corner_table)
@@ -50,6 +50,76 @@ UI_TIMS = (16, 23, 24, 27, 28, 29, 30, 31, 32, 33, 34, 35)
 EFFECT_TIMS = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 25)
 TILE_SIZE = 16
 TILE_GUTTER = 8
+# Kernel ratan2 8004b32c: its octant table, the arctangent of n / 1024 in 4096ths of a turn.
+ARCTANGENT_OCTANT = 0x80057030
+ARCTANGENT_ENTRIES = 1025
+# Arena colour records read every frame by 80082a70 (from the draw 800840cc at 800844c8).
+ARENA_PALETTES = 0x8009178c
+ARENA_PALETTE_SIZE = 17
+ARENA_PALETTE_COUNT = 3
+
+
+def arctangent_octant(executable):
+    """The 1025 s16 entries of the kernel ratan2 octant table 80057030.
+
+    `executable` is the disc's PS-X EXE: its load address is the word at +24
+    and its image starts at +2048. The table has no closed form in the
+    program; it is guarded by its ends (0 and 0x200, an eighth of a turn), by
+    being non-decreasing and by staying within one unit of the arctangent.
+    """
+    if len(executable) < 2048:
+        raise ValueError('Truncated executable.')
+    offset = 2048 + ARCTANGENT_OCTANT - struct.unpack_from('<I', executable, 24)[0]
+    if not 2048 <= offset <= len(executable) - ARCTANGENT_ENTRIES * 2:
+        raise ValueError('The ratan2 octant table lies outside the executable.')
+    table = list(struct.unpack_from(f'<{ARCTANGENT_ENTRIES}h', executable, offset))
+    if table[0] != 0 or table[-1] != 0x200 or any(low > high for low, high in zip(table, table[1:])) \
+            or any(abs(value - math.atan(index / 1024) * 4096 / math.tau) > 1 for index, value in enumerate(table)):
+        raise ValueError('Unexpected ratan2 octant table.')
+    return table
+
+
+def arena_palettes(program):
+    """The arena colour records and the rule that selects one.
+
+    80082a70 runs every frame from the draw (800844c8). It indexes table
+    8009178c with byte 800928b4 times 17 (80082a98..80082aa8) and writes, from
+    the record: bytes 0..2 to the colours of the two top vertices of both sky
+    quads (80082b20..80082b78); bytes 8..10 to their two bottom vertices
+    (80082b80..80082bb8), to the clear colour of both draw environments
+    (80082bc0..80082be8) and to the GTE far colour (8004a10c at 80082b0c);
+    bytes 12..14 to the kernel colour word 80059598 (8002c6e0 at 80082afc),
+    which the terrain renderer loads as the colour of every terrain triangle
+    (800877c4..800877e8; 0x80 is the unscaled texel); bytes 4..6 to the words
+    8009291c / 80092910 / 80092908, which the draw shifts into the GTE back
+    colour (800842d8..800842f4). Byte 16 is kept as stored.
+
+    The index is 0 from program start (80085664). A bout launched with rule
+    byte 0 sets it to the value of $s0 (8008570c) when the opponent Gear is
+    the one compared at 80085760 (80085770); the program's own menu cycles it
+    by the bout count (80079c7c..80079cf0), which the field launches do not
+    reach.
+    """
+    words = struct.unpack('<4I', bytes(program[0x80082a98 - PROGRAM_BASE:0x80082a98 - PROGRAM_BASE + 16]))
+    table = ARENA_PALETTES
+    if words != (0x00031100, 0x00431021, 0x3c030000 | (table + 0x8000) >> 16, 0x24630000 | table & 0xffff):
+        raise ValueError('Unexpected Battling arena colour lookup.')
+    size = ARENA_PALETTE_SIZE * ARENA_PALETTE_COUNT
+    offset = table - PROGRAM_BASE
+    if offset + size > len(program):
+        raise ValueError('Battling table lies outside the program.')
+    raw = bytes(program[offset:offset + size])
+    palettes = []
+    for index in range(ARENA_PALETTE_COUNT):
+        record = raw[index * ARENA_PALETTE_SIZE:(index + 1) * ARENA_PALETTE_SIZE]
+        if record[3] or record[7] or record[11] or record[15]:
+            raise ValueError('Unexpected Battling arena colour record.')
+        palettes.append(dict(sky_top=list(record[0:3]), back=list(record[4:7]), sky_bottom=list(record[8:11]), terrain=list(record[12:15]), flag=record[16]))
+    compare, branch, store = (struct.unpack_from('<I', program, address - PROGRAM_BASE)[0] for address in (0x80085760, 0x80085764, 0x80085770))
+    selected = struct.unpack_from('<I', program, 0x8008570c - PROGRAM_BASE)[0]
+    if compare >> 16 != 0x3402 or branch >> 16 != 0x1462 or store != 0xa03028b4 or selected >> 16 != 0x3410 or selected & 0xffff >= ARENA_PALETTE_COUNT:
+        raise ValueError('Unexpected Battling arena colour selection.')
+    return dict(palettes=palettes, palette_by_opponent=dict(rule=0, gear=compare & 0xffff, palette=selected & 0xffff))
 
 
 def colours(words):
@@ -441,7 +511,9 @@ class BattlingAssetExporter:
         document = dict(schema=SCHEMA, cells=terrain['cells'], cell_size=terrain['cell_size'], heights=terrain['heights'], classes=terrain['classes'],
                         orientations=terrain['orientations'], pages=terrain['pages'], tiles=[list(tile) for tile in terrain['tiles']],
                         centre=list(ARENA_CENTRE), fighter_radius=FIGHTER_RADIUS,
-                        mesh='terrain.gltf', mesh_buffer='terrain.bin', atlas='tiles.png', backdrop='backdrop.png', sky=sky_colours(program))
+                        mesh='terrain.gltf', mesh_buffer='terrain.bin', atlas='tiles.png', backdrop='backdrop.png', sky=sky_colours(program),
+                        atlas_tiles=[dict(page=page, tile=[u, v], position=list(positions[(page, u, v)])) for page, u, v in sorted(positions)],
+                        tile_size=TILE_SIZE, **arena_palettes(program))
         (destination / 'terrain.json').write_text(json.dumps(document, separators=(',', ':')) + '\n')
 
     @staticmethod
@@ -493,7 +565,8 @@ class BattlingAssetExporter:
         self.interface(root, program, tims)
         catalog = dict(schema=SCHEMA, frame_rate=FRAME_RATE, source=dict(program_sha256=hashlib.sha256(program).hexdigest()),
                        motion_channels=['rotation_x', 'rotation_y', 'rotation_z', 'translation_x', 'translation_y', 'translation_z'],
-                       arena='arena/terrain.json', font='ui/font.json', ui='ui/index.json', effects='effects/index.json', gears=gears, **tables)
+                       arena='arena/terrain.json', font='ui/font.json', ui='ui/index.json', effects='effects/index.json', gears=gears,
+                       arctangent_octant=arctangent_octant(self.disc.executable()), **tables)
         (root / 'catalog.json').write_text(json.dumps(catalog, separators=(',', ':')) + '\n')
         assets = {}
         for path in sorted(root.rglob('*')):

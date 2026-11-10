@@ -13,7 +13,9 @@ from asset_pipeline import battling_assets
 from asset_pipeline.battling_assets import (
     decode_event_record, decode_events, decode_parameters, decode_tim, expand_motion, gear_container, gear_images,
     glyph_table, joint_offset, nameplate_clut, program_tables, sky_colours, terrain_cell_texels, terrain_corner_table)
-from asset_pipeline.battling_export import BattlingRig, distinct_motions, indexed_image, quaternions, terrain_mesh, tile_atlas
+from asset_pipeline.battling_export import (
+    ARCTANGENT_OCTANT, ARENA_PALETTES, BattlingRig, arctangent_octant, arena_palettes, distinct_motions, indexed_image, quaternions, terrain_mesh,
+    tile_atlas)
 
 BASE = battling_assets.PROGRAM_BASE
 
@@ -184,6 +186,49 @@ class BattlingExportTests(unittest.TestCase):
             sky_colours(program)
         with self.assertRaisesRegex(ValueError, 'outside the program'):
             program_tables(bytes(16))
+
+    def test_arctangent_octant_is_read_from_the_executable_by_address(self):
+        load = 0x80010000
+        table = [round(math.atan(index / 1024) * 4096 / math.tau) for index in range(1025)]
+        executable = bytearray(2048 + ARCTANGENT_OCTANT - load + 1025 * 2 + 64)
+        struct.pack_into('<I', executable, 24, load)
+        struct.pack_into('<1025h', executable, 2048 + ARCTANGENT_OCTANT - load, *table)
+        self.assertEqual(arctangent_octant(bytes(executable)), table)
+        self.assertEqual((table[0], table[512], table[1024]), (0, 302, 512))
+        struct.pack_into('<h', executable, 2048 + ARCTANGENT_OCTANT - load + 2 * 700, table[700] + 2)
+        with self.assertRaisesRegex(ValueError, 'Unexpected ratan2 octant table'):
+            arctangent_octant(bytes(executable))
+        with self.assertRaisesRegex(ValueError, 'outside the executable'):
+            arctangent_octant(bytes(executable[:4096]))
+        with self.assertRaisesRegex(ValueError, 'Truncated executable'):
+            arctangent_octant(bytes(16))
+
+    def test_arena_palettes_follow_the_colour_lookup(self):
+        program = program_image()
+
+        def put(address, *words):
+            struct.pack_into(f'<{len(words)}I', program, address - BASE, *words)
+
+        with self.assertRaisesRegex(ValueError, 'arena colour lookup'):
+            arena_palettes(program)
+        put(0x80082a98, 0x00031100, 0x00431021, 0x3c038009, 0x2463178c)
+        put(0x8008570c, 0x34100001)
+        put(0x80085760, 0x34020005, 0x14620018)
+        put(0x80085770, 0xa03028b4)
+        records = [bytes((1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0, 0x80, 0x80, 0x80, 0, 1)), bytes((11, 12, 13, 0, 14, 15, 16, 0, 17, 18, 19, 0, 0x90, 0x91, 0x92, 0, 1)),
+                   bytes((21, 22, 23, 0, 24, 25, 26, 0, 27, 28, 29, 0, 0x30, 0x31, 0x38, 0, 0))]
+        program[ARENA_PALETTES - BASE:ARENA_PALETTES - BASE + 51] = b''.join(records)
+        arena = arena_palettes(program)
+        self.assertEqual(arena['palettes'][1], dict(sky_top=[11, 12, 13], back=[14, 15, 16], sky_bottom=[17, 18, 19], terrain=[0x90, 0x91, 0x92], flag=1))
+        self.assertEqual(len(arena['palettes']), 3)
+        self.assertEqual(arena['palette_by_opponent'], dict(rule=0, gear=5, palette=1))
+        program[ARENA_PALETTES - BASE + 3] = 1
+        with self.assertRaisesRegex(ValueError, 'arena colour record'):
+            arena_palettes(program)
+        program[ARENA_PALETTES - BASE + 3] = 0
+        put(0x8008570c, 0x34100003)
+        with self.assertRaisesRegex(ValueError, 'arena colour selection'):
+            arena_palettes(program)
 
     def test_glyph_table_follows_the_character_lookup(self):
         program = program_image()
