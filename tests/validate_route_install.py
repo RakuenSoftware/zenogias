@@ -11,7 +11,7 @@ import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.field_assets import FieldAssetImporter
-from asset_pipeline.battle_assets import BattleAssetImporter
+from asset_pipeline.battle_assets import BattleAssetImporter,CAVE_FIELDS
 from asset_pipeline.xenogears_disc import XenogearsDisc
 
 
@@ -35,16 +35,16 @@ def main():
         assert active==tuple(range(8)),('Original mountain formation table changed',active)
         audio_cache={}
         if args.audio_cache_manifest:
-            cache_manifest=args.audio_cache_manifest.resolve();cached=json.loads(cache_manifest.read_text());cached=cached.get('assets',cached)
+            cache_manifest=args.audio_cache_manifest.resolve();cached=json.loads(cache_manifest.read_text());cache_root=cache_manifest.parent/cached.get('content_dir','');cached=cached.get('assets',cached)
             original_executable=hashlib.sha256(disc.executable()).hexdigest()
             requests={(key.split('/')[0],int(key.split('/')[1]),key) for key in cached if key.startswith(('music/','sound/')) and key.split('/')[1].isdigit()}
-            programs={cache_manifest.parent/metadata['file'] for key,metadata in cached.items() if key.endswith('.cinematic') or key.startswith('field.') and '.events' in key}
+            programs={cache_root/metadata['file'] for key,metadata in cached.items() if key.endswith('.cinematic') or key.startswith('field.') and '.events' in key}
             for file in programs:
                 for request in json.loads(file.read_text()).get('audio_requests',[]):
                     kind,number=request[:2];requests.add((kind,number,request[2] if len(request)==3 else f'{kind}/{number}'))
             for kind,number,alias in requests:
                 if alias not in cached:continue
-                metadata=cached[alias];file=cache_manifest.parent/metadata['file'];key=(disc,kind,number)
+                metadata=cached[alias];file=cache_root/metadata['file'];key=(disc,kind,number)
                 if file.suffix!='.ogg' or key in audio_cache:continue
                 payload=file.read_bytes()
                 assert hashlib.sha256(payload).hexdigest()==metadata['sha256'],file
@@ -55,8 +55,8 @@ def main():
         else:
             assets=FieldAssetImporter.install_intro(disc,converted,audio_cache=audio_cache)
             (converted/'assets.json').write_text(json.dumps(assets))
-        aveh_fields=(29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,72,281,64,67,65,66,69,71)
-        cave_formations={field:tuple(index for index,weight in enumerate(BattleAssetImporter(disc,field,0).encounter_weights) if index and weight) for field in (64,67,65,66,69)}
+        aveh_fields=(29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,72,281,*CAVE_FIELDS,71)
+        cave_formations={field:tuple(index for index,weight in enumerate(BattleAssetImporter(disc,field,0).encounter_weights) if index and weight) for field in CAVE_FIELDS}
         required={f'field.{field}' for field in (1,5,6,7,8,9,10,11,12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,1024)+aveh_fields}
         required.update(f'field.{field}.events' for field in (1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,23,24,25,26,27,28,1024))
         required.update(f'field.{field}.events' for field in aveh_fields)
@@ -124,7 +124,7 @@ def main():
             assert dict(op='set',path=['encounters','period'],value=period) in effects
             assert dict(op='set',path=['encounters','count'],value=count) in effects,('The original gondola must suppress encounters until both pilots return to their Gears',actor)
         assert not any(command['args'].get('actor') in ('253','254','255') for flow in generator['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.visible'),('Unresolved original party visibility selector')
-        for field in (64,65,66,67,69):
+        for field in CAVE_FIELDS:
             live=BattleAssetImporter(disc,field,3);source=live.native_combat(live.party_characters,mounted_party=live.party_characters)
             drawing=json.loads((converted/assets[f'battle.{field}.3.cinematic']['file']).read_text())
             mounted={enemy['slot'] for enemy in source['enemies'] if enemy['mounted']}

@@ -342,6 +342,11 @@ class GearEventCompiler:
                 commands.append(dict(type='rig.animation',args=dict(actor=self.actor,clips=[name],loop=True,blend_ticks=wait_ticks,pose_transition=True,rotation_order='xyz')))
                 effects.append(dict(op='set',path=['rig_resources',self.actor,'wait_mode'],value='blend'))
                 if geometry:commands.append(dict(type='compiler.gear_timeline_stop',args=dict(actor=self.actor)))
+            elif op==0x19:
+                # Battle 800abbf8 -> 800aeeec stores -1 in the Gear's timed
+                # event frame (+0x98); 800ae2b8 then stops reading its stream.
+                if not geometry:raise ValueError('A Gear timed-event stop requires its battle geometry.')
+                commands.append(dict(type='compiler.gear_timeline_stop',args=dict(actor=self.actor)))
             elif op==0x21:
                 if arg not in (0,3,0xfe):raise ValueError(f'Untranslated Gear animation wait group at {pc:#x}')
                 if wait_looping and arg==0:raise ValueError('Untranslated completion wait on a looping Gear pose.')
