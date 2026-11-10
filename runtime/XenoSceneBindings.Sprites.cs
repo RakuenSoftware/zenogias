@@ -51,6 +51,7 @@ public sealed partial class XenoSceneBindings
         Func<XenoWorld,double>? green=null;
         Func<XenoWorld,double>? opacity=null;
         Func<XenoWorld,double>? red=null;
+        Func<XenoWorld,double>? secondRed=null,secondGreen=null,secondBlue=null;
         Func<XenoWorld,double>? scale=null;
         Func<XenoWorld,double>? stripSpeed=null;
         Func<XenoWorld,double>? scaleXDelta=null;
@@ -78,6 +79,9 @@ public sealed partial class XenoSceneBindings
                 case "red": red=NumberPath(property.Value); break;
                 case "green": green=NumberPath(property.Value); break;
                 case "blue": blue=NumberPath(property.Value); break;
+                case "second_red": secondRed=NumberPath(property.Value); break;
+                case "second_green": secondGreen=NumberPath(property.Value); break;
+                case "second_blue": secondBlue=NumberPath(property.Value); break;
                 case "opacity": opacity=NumberPath(property.Value); break;
                 case "scale": scale=NumberPath(property.Value); break;
                 case "strip_speed":stripSpeed=NumberPath(property.Value);break;
@@ -106,6 +110,9 @@ public sealed partial class XenoSceneBindings
             if (red!=null) style.Red=red(world);
             if (green!=null) style.Green=green(world);
             if (blue!=null) style.Blue=blue(world);
+            if (secondRed!=null) style.SecondRed=secondRed(world);
+            if (secondGreen!=null) style.SecondGreen=secondGreen(world);
+            if (secondBlue!=null) style.SecondBlue=secondBlue(world);
             if (opacity!=null) style.Opacity=opacity(world);
             if (scale!=null) style.Scale=(float)scale(world);
             if (scaleXDelta!=null) style.ScaleXDelta=(float)scaleXDelta(world);

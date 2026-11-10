@@ -1712,44 +1712,41 @@ class FieldEventCompiler:
                 command('actor.walkmesh',dict(actor=str(self.actor),layer=self.code[pc+1]))
             elif op==0xfe and ex in (0x5f,0x9a):
                 # 8008f1c8 (fe 5f, running entity) and 8008f0b4 (fe 9a, actor
-                # byte@3) store one r,g,b triple by byte@2: bit 0 into +fc..fe,
-                # the sprite colour 80076214 applies on every draw (0x80 is
-                # neutral), bit 1 into +ff..101, the colour of a second layer.
-                # The sprite pass (80076118) draws two layers while the
-                # current animation +e8 is special animation 0x20 or 0x21
-                # (fe 4c/4d store it complemented, 8008a93c): the sprite's
-                # part mask +3d (8001e4bc, table 8004faf8) first selects the
-                # pieces of subgroup 4 alone, drawn in colour 1 sixteen
-                # ordering-table entries nearer, then those of subgroup 3
-                # alone, drawn in colour 2 at the depth of a point 300 units
-                # below the actor - the wading body under a water surface
-                # (special resource 0x5a keeps the hair in subgroup 4 and the
-                # body in subgroup 3). +134 bits 0x20/0x40 instead split one
-                # sprite at height +ee (8001e2f8 upper part in colour 1,
-                # 8001e368 lower part in colour 2). Installed frames compose
-                # every subgroup into one picture and sprite.style holds one
-                # colour, so only mode 3, which sets both, is expressed.
+                # byte@3) read one r,g,b triple (three 800acdec operands) and
+                # store it by byte@2: bit 0 into +fc..fe, the sprite colour
+                # 80076214 applies on every ordinary draw (0x80 is neutral),
+                # bit 1 into +ff..101, the second colour (both start at 0x80,
+                # 80080bb8..80080bcc). The second colour draws the lower part of
+                # a clipped sprite (+134 bit 0x40, 800762d8 -> 8001e368; the
+                # sprite.clip side 2) and subgroup 3 of the two-layer drawing of
+                # special animations 0x20/0x21 (80076118, installed as layered
+                # animations, character_assets.SPECIAL_ANIMATION_LAYERS); the
+                # first colour also draws the upper clip part and subgroup 4.
+                # sprite.style red/green/blue is the first colour, second_* the
+                # second; mode 0 stores nothing.
                 first=4 if ex==0x9a else 3;length=first+6;mode=self.code[pc+2];target=self.code[pc+3] if ex==0x9a else self.actor
-                if mode!=3:raise ValueError('A partial actor colour bank requires its original alternate drawing mode.')
+                if mode&~3:raise ValueError('Unknown actor colour bank selector.')
                 # 8009cdb4(2): ff, fe and fd name the actors of party slots 0-2 ([8005a444..a44c]),
                 # fb the running entity; an empty slot (ff) leaves the colours unchanged (8008f0cc).
                 slot=['party_actors',str(0xff-target)] if target in (0xfd,0xfe) else None
                 target=self.actor if target==0xfb else self.player_actor if target==0xff else target
                 args=dict(actor=str(target));bindings={}
                 for channel,offset in (('red',first),('green',first+2),('blue',first+4)):
-                    operand=self.word(pc+offset)
-                    if operand&0x8000:args[channel]=(operand&255)/128
-                    else:
+                    operand=self.word(pc+offset);names=[name for name,bit in ((channel,1),('second_'+channel,2)) if mode&bit]
+                    if operand&0x8000:
+                        for name in names:args[name]=(operand&255)/128
+                    elif names:
                         path=['entities',str(self.actor),'query_color',channel[0]]
                         effects.append(dict(op='copy',path=['entities',str(self.actor),'query_coordinate'],value_path=variable(operand),bits=8,signed=False))
                         effects.append(dict(op='copy',path=path,value_path=['entities',str(self.actor),'query_coordinate'],scale=1/128))
-                        bindings[channel]=path
-                if slot is not None:
+                        for name in names:bindings[name]=path
+                if mode==0:pass
+                elif slot is not None:
                     following=self.node_name(pc+length,stack)
                     styled=lambda actor:dict(type='sprite.style',args=dict(args,actor=str(actor)),**({'args_from':bindings} if bindings else {}),**{'await':False})
                     self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=slot,value=actor),effects=list(effects),commands=[styled(actor)],to=following) for actor in range(self.actors)]+[dict(automatic=True,effects=list(effects),to=following)])
                     queue.append((pc+length,stack));continue
-                command('sprite.style',args,bindings=bindings or None)
+                else:command('sprite.style',args,bindings=bindings or None)
             elif op == 0xfe and ex == 0x03:
                 # 8008d0f4 stores one 4.12 value as all three model-matrix scale
                 # axes (+f4/f6/f8) and rebuilds the matrix (80072254).

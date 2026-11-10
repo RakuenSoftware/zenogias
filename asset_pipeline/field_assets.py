@@ -50,7 +50,7 @@ class FieldAssetImporter:
         (one-based files) for every identity a party slot can hold: the eleven
         character records and identity 11, the field guest Margie.
         """
-        from .character_assets import CharacterAssetImporter
+        from .character_assets import CharacterAssetImporter,SPECIAL_ANIMATION_LAYERS
         assets={}
         for character in identities:
             if character not in range(12):raise ValueError('Invalid party identity.')
@@ -66,7 +66,7 @@ class FieldAssetImporter:
         village fields. Unsupported source commands remain installation errors.
         """
         import tempfile
-        from .character_assets import CharacterAssetImporter
+        from .character_assets import CharacterAssetImporter,SPECIAL_ANIMATION_LAYERS
         from .field_events import compile_disc_field
         from .text import DialogueFontImporter, DialoguePortraitImporter
         from .rig_assets import RigAssetImporter
@@ -101,7 +101,7 @@ class FieldAssetImporter:
             programs.append(compile_disc_field(disc,62,initial_progress=43,party=[0,2],reachable_only=True))
             special_resources={command['args']['asset'] for program in programs for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.special_animation'}
             for resource in sorted(special_resources):
-                assets.update(CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+resource-2)).install(destination,f'special-{resource}'))
+                assets.update(CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+resource-2),drawing_layers=SPECIAL_ANIMATION_LAYERS).install(destination,f'special-{resource}'))
             field_rigs={}
             for program in programs:
                 bindings={};animations=[]
@@ -196,7 +196,7 @@ class FieldAssetImporter:
         program (reachable slots), script-selected special animations and rigs, music, sounds and movies.
         """
         import tempfile
-        from .character_assets import CharacterAssetImporter
+        from .character_assets import CharacterAssetImporter,SPECIAL_ANIMATION_LAYERS
         from .field_events import compile_disc_field
         from .rig_assets import RigAssetImporter
         from .audio_assets import AudioAssetImporter
@@ -208,7 +208,7 @@ class FieldAssetImporter:
             if program['errors']:raise ValueError(f"Unconverted installed field events: {program['source']['field']}: {program['errors']}")
         commands=[(edge,command) for program in programs for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
         for resource in sorted({command['args']['asset'] for _,command in commands if command['type']=='actor.special_animation'}):
-            assets.update(CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+resource-2)).install(destination,f'special-{resource}'))
+            assets.update(CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+resource-2),drawing_layers=SPECIAL_ANIMATION_LAYERS).install(destination,f'special-{resource}'))
         field_rigs={}
         for program in programs:
             bindings={};animations=[]
@@ -249,7 +249,7 @@ class FieldAssetImporter:
     def install_fields(cls, disc, destination, fields):
         """Convert selected fields and their complete original sprite banks."""
         import tempfile
-        from .character_assets import CharacterAssetImporter
+        from .character_assets import CharacterAssetImporter,SPECIAL_ANIMATION_LAYERS
         destination = Path(destination)
         destination.mkdir(parents=True, exist_ok=True)
         assets = {}

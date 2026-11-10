@@ -66,12 +66,26 @@ class FieldEventsTests(unittest.TestCase):
         edge=FieldEventCompiler(bundle(bytes.fromhex('fe5f 03 2880 1480 0404 00')),field=25).compile()['flow']['nodes']['pc.0000']['transitions'][0]
         self.assertEqual(edge['to'],'pc.0009')
         self.assertEqual(edge['commands'][0]['type'],'sprite.style')
-        self.assertEqual(edge['commands'][0]['args'],dict(actor='0',red=40/128,green=20/128))
-        self.assertEqual(edge['commands'][0]['args_from'],dict(blue=['entities','0','query_color','b']))
+        self.assertEqual(edge['commands'][0]['args'],dict(actor='0',red=40/128,green=20/128,second_red=40/128,second_green=20/128))
+        self.assertEqual(edge['commands'][0]['args_from'],dict(blue=['entities','0','query_color','b'],second_blue=['entities','0','query_color','b']))
         self.assertEqual(edge['effects'][0],dict(op='copy',path=['entities','0','query_coordinate'],value_path=['vars','1028'],bits=8,signed=False))
-        for mode in (1,2):
-            with self.assertRaisesRegex(ValueError,'partial actor colour bank'):
-                FieldEventCompiler(bundle(bytes((0xfe,0x5f,mode))+bytes.fromhex('4080 4080 4080 00')),field=25).compile()
+        # Mode 3 also stores the same triple as the second colour (+ff..101), bound to the same operands.
+
+    def test_colour_bank_modes_select_the_first_and_second_colour(self):
+        # 8008f1c8: byte@2 bit 0 stores +fc..fe (ordinary drawing, upper clip part, layer of subgroup 4), bit 1
+        # +ff..101 (lower clip part, layer of subgroup 3); field 130 actor 4 slot 4: fe 5f 02 4080 4080 4080.
+        commands=lambda code:FieldEventCompiler(bundle(code),field=25).compile()['flow']['nodes']['pc.0000']['transitions'][0].get('commands',[])
+        self.assertEqual(commands(bytes.fromhex('fe5f 02 4080 4080 4080 00'))[0]['args'],dict(actor='0',second_red=.5,second_green=.5,second_blue=.5))
+        self.assertEqual(commands(bytes.fromhex('fe5f 01 4080 2080 1080 00'))[0]['args'],dict(actor='0',red=.5,green=.25,blue=.125))
+        self.assertEqual(commands(bytes.fromhex('fe5f 03 4080 4080 4080 00'))[0]['args'],dict(actor='0',red=.5,green=.5,blue=.5,second_red=.5,second_green=.5,second_blue=.5))
+        self.assertEqual(commands(bytes.fromhex('fe5f 00 4080 4080 4080 00')),[])
+        # Field 125 actor 36: fe 5f 02 7c04 7e04 8004, the second colour from variables 0x47c/0x47e/0x480.
+        edge=FieldEventCompiler(bundle(bytes.fromhex('fe5f 02 7c04 7e04 8004 00')),field=25).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'][0]['args'],dict(actor='0'))
+        self.assertEqual(edge['commands'][0]['args_from'],{'second_'+channel:['entities','0','query_color',channel[0]] for channel in ('red','green','blue')})
+        self.assertEqual(edge['effects'][0],dict(op='copy',path=['entities','0','query_coordinate'],value_path=['vars','1148'],bits=8,signed=False))
+        with self.assertRaisesRegex(ValueError,'Unknown actor colour bank selector'):
+            FieldEventCompiler(bundle(bytes.fromhex('fe5f 04 4080 4080 4080 00')),field=25).compile()
 
     def test_flag_02000800_hides_the_sprite_and_suppresses_the_gear(self):
         hidden=lambda actor:[dict(type='actor.mecha_suppression',args=dict(actor=actor,suppressed=True),**{'await':False}),dict(type='actor.visible',args=dict(actor=actor,visible=False),**{'await':False})]
@@ -658,14 +672,14 @@ class FieldEventsTests(unittest.TestCase):
         edge=FieldEventCompiler(bundle(bytes.fromhex('fe9a 03 00 0404 2880 2880 00')),field=25).compile()['flow']['nodes']['pc.0000']['transitions'][0]
         self.assertEqual(edge['effects'][0],dict(op='copy',path=['entities','0','query_coordinate'],value_path=['vars','1028'],bits=8,signed=False))
         self.assertEqual(edge['effects'][1],dict(op='copy',path=['entities','0','query_color','r'],value_path=['entities','0','query_coordinate'],scale=1/128))
-        self.assertEqual(edge['commands'][0]['args'],dict(actor='0',green=40/128,blue=40/128))
+        self.assertEqual(edge['commands'][0]['args'],dict(actor='0',green=40/128,blue=40/128,second_green=40/128,second_blue=40/128))
 
     def test_actor_colour_for_a_party_slot_resolves_the_slot_actor(self):
         for selector,slot in ((0xfe,'1'),(0xfd,'2')):
             nodes=FieldEventCompiler(bundle(bytes.fromhex('fe9a03')+bytes((selector,))+bytes.fromhex('5080 5080 5080 00')),field=25).compile()['flow']['nodes']
             edges=nodes['pc.0000']['transitions']
             self.assertEqual(edges[0]['when'],dict(path=['party_actors',slot],value=0))
-            self.assertEqual(edges[0]['commands'][0]['args'],dict(actor='0',red=80/128,green=80/128,blue=80/128))
+            self.assertEqual(edges[0]['commands'][0]['args'],dict(actor='0',red=80/128,green=80/128,blue=80/128,second_red=80/128,second_green=80/128,second_blue=80/128))
             self.assertNotIn('commands',edges[-1]);self.assertEqual(edges[-1]['to'],edges[0]['to'])
 
     def test_the_authored_leader_actor_can_follow_three_scene_controllers(self):
