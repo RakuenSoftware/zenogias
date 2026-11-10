@@ -368,8 +368,8 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         {
             foreach (var property in args.EnumerateObject()) if (property.Name!="patch") throw new ArgumentException("Unbound texture patch argument: "+property.Name);
             if (command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext()) throw new ArgumentException("Texture resource patches must bind at import.");
-            string patch=args.GetProperty("patch").GetString()!; var scene=_scene;
-            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>scene.ApplyTexturePatch(patch)); return _=>prepared;
+            string patch=args.GetProperty("patch").GetString()!; var scene=_scene; var palettes=PaletteFades;
+            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{var applied=scene.ApplyTexturePatch(patch);if(applied==Error.Ok)palettes?.Uploaded(patch);return applied;}); return _=>prepared;
         }
         if(type is "textures.strips.start" or "textures.strips.velocity")
         {
@@ -411,6 +411,8 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{scene.SetPartyFollowMode(immediate);return Error.Ok;});return _=>prepared;
         }
         if (type is "screen.fade" or "screen.background" or "screen.color_effect" or "screen.prompt" or "screen.overlay" or "screen.clip") return BindScreen(command);
+        if (type is "screen.sprites" or "screen.sprite" or "screen.sprite.color") return BindScreenSprites(command);
+        if (type is "textures.palette.capture" or "textures.palette.fade" or "textures.palette.release") return BindPaletteFade(command);
         if (type == "actor.rig" || type == "rig.animation" && !args.TryGetProperty("clips",out _))
         {
             if (_bindRig == null) throw new ArgumentException("No installed rig resource importer is bound.");

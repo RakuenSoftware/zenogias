@@ -527,6 +527,33 @@ check validates signed accumulation, wrapping, independent strips, imported
 mipmaps and untouched pixels on an isolated display. Native fog spans below 100
 source units retain their preceding range while their color still updates.
 
+Three further field instructions change pictures the scripts do not own as
+actors. `fe d4` (US80086fd0) draws 33 screen sprites from the shared field page:
+the installer crops the 16x16 pointer and the 8x8 marker into a hidden
+`field.sprites` screen drawing, and `screen.sprites`, `screen.sprite` and
+`screen.sprite.color` drive `XenoScreenSprites`. A sprite is shown only for the
+source tick whose script drew it, as the original links it into one frame's
+ordering table. `fe 77` (US8008a2e8) uploads a directory-4 TIM (file `0x7fb+N`)
+over VRAM; the installer applies each upload to the decoded VRAM, saves every
+field texture that changes, and the instruction becomes an ordinary
+`textures.patch`. Uploads to `(704,256)` are the full-screen picture of
+`fe 9c`/`fe 9d`, which has no converted overlay yet and stays rejected. `fe dd`
+(US800871b0) captures palette rows and rewrites them scaled by `factor/32` per
+5-bit channel (US80026f44; a non-zero colour never becomes transparent zero).
+Each installed texture reads one palette row, so `palette_rows` in the field
+document names the textures of each faded row and `XenoPaletteFades` applies
+the same per-colour function to their decoded pixels, including textures a
+palette upload replaced. A capture's rows that the script never scales upload
+uninitialised heap in retail; they are left unchanged. A faded texture that
+also carries animated strips is still an installation error.
+
+`tests/validate_texture_effects.py <owned disc> --output=<private dir>` installs
+fields 305, 273 and 655, checks the sprite cells and each uploaded replacement
+against the disc's VRAM, and runs the bound commands on an isolated display:
+drawn sprites must reach the screen for exactly their tick, and every scaled
+picture must equal the texture decoded from the scaled palette row byte for
+byte, also after a second capture and after an upload.
+
 Installed Gear libraries have distinct field/formation resource identities.
 This prevents Rankar's model and animation definitions from replacing the
 opening battle's resources. The production installation check verifies each

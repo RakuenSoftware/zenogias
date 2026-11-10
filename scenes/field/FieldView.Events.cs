@@ -27,7 +27,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         _loop = GetNode<TitleLoop>("/root/TitleLoop"); _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
         _sceneManager=GetNode<Wol.Engine.SceneManager>("/root/SceneManager"); _interactionPrograms.Clear();
         PrepareRigAssets(program);
-        var bindings = new XenoSceneBindings(program, Field, _loop.Audio, _assets.AudioAsset, _assets.PortraitAsset, BindCharacter, BindRig,checkpoint,PartyActors,campaign,GearSlotActors);
+        var bindings = new XenoSceneBindings(program, Field, _loop.Audio, _assets.AudioAsset, _assets.PortraitAsset, BindCharacter, BindRig,checkpoint,PartyActors,campaign,GearSlotActors) { PaletteFades=PaletteFades };
         if(Encounter==null)bindings.Field.GearGraphics=_loop.FieldGearGraphics;
         var catalog = program.GetProperty("catalog"); var programs = new FlowProgram<XenoWorld, XenoPresentation>[programSlots.IsEmpty?catalog.GetArrayLength():programSlots.Length]; int slot = 0;
         _scriptProgramNames=new string[programs.Length];
@@ -111,7 +111,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         if (Encounter!=null) AdvanceBattle();
         // Retail 80078acc runs the clock (800a31e8) ahead of the frame's scripts.
         _advanceClock!(events.World);
-        events.AdvanceTick(); Field.AdvancePresentation();
+        events.AdvanceTick(); ScriptState!.ScreenSprites?.EndTick(); Field.AdvancePresentation();
         if (Encounter!=null) PresentBattleHits();
         _clearInputEdges!(events.World);
     }

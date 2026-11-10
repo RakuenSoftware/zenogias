@@ -645,6 +645,86 @@ class FieldEventCompiler:
                     effects.append(dict(op='set',path=scratch,value=start['value']) if 'value' in start else dict(op='copy',path=scratch,value_path=start['value_path']))
                     effects.extend(dict(op='math',path=scratch,operator=operator,bits=32,signed=True,**right) for operator,right in (('shift_left',dict(value=16)),('div',divide),('mul',operand(factor)),('shift_right',dict(value=16))))
                 effects.extend([dict(op='copy',path=variable(self.word(pc+14)),value_path=own+['query_value']),dict(op='copy',path=variable(self.word(pc+16)),value_path=own+['query_coordinate'])])
+            elif op == 0xfe and ex == 0xd4:
+                # 80086fd0: 33 screen SPRTs on the shared field page (960,256)
+                # with CLUT (256,247). Mode 0 (800aac08) allocates them: entry 0
+                # is the 16x16 cell at UV (224,112), entries 1..32 the 8x8 cell
+                # at (224,96), all grey 0x80. Mode 1 (800aae4c) sets sprite A's
+                # position to (B,C) minus (4,12) for D=0, (4,4) for D=1 and
+                # nothing otherwise, and links it into this frame's ordering
+                # table only. Mode 3 (800aadc8) stores sprite A's RGB bytes.
+                # Mode 2 (800aabd8) frees the block. A..D are 800acdec operands.
+                mode=self.code[pc+2]
+                def sprite_operands(names):
+                    args,bound={},{}
+                    for offset,name in names:
+                        value=self.word(pc+offset)
+                        if value&0x8000:args[name]=value&0x7fff
+                        else:bound[name]=variable(value)
+                    if args.get('sprite',0)>32:raise ValueError(f'Field{self.field} {pc:#x}: screen sprite outside the 33-entry block')
+                    return args,bound
+                if mode in (0,2):
+                    length=3
+                    command('screen.sprites',dict(active=mode==0))
+                elif mode==1:
+                    length=11;args,bound=sprite_operands(((3,'sprite'),(5,'x'),(7,'y')))
+                    args['offset']={0:[-4,-12],1:[-4,-4]}.get(immediate(9),[0,0])
+                    command('screen.sprite',args,bindings=bound or None)
+                elif mode==3:
+                    length=11;args,bound=sprite_operands(((3,'sprite'),(5,'red'),(7,'green'),(9,'blue')))
+                    command('screen.sprite.color',args,bindings=bound or None)
+                else:raise ValueError(f'Field{self.field} {pc:#x}: unknown screen sprite mode')
+            elif op == 0xfe and ex == 0x77:
+                # 8008a2e8: phase 0 starts loading directory-4 file 0x7fb+N,
+                # N being the s16 file operand of the phase-1 instruction that
+                # follows it (flag 0x80 of that instruction's byte@11 = literal).
+                # Phase 1 waits for the read, then 80070340 uploads the TIM's
+                # pixels to VRAM (X,Y) and its CLUT, when it has one, to
+                # (0,0xe8+C), or to the TIM's own rectangle for C=0xff. Flags
+                # 0x40/0x20/0x10 mark X/Y/C literal. Phase 2 frees the file.
+                # Every phase ends the script's frame (0x800b00c0).
+                phase=self.code[pc+2]
+                if phase==0:
+                    length=3
+                    if self.code[pc+3:pc+6]!=bytes((0xfe,0x77,1)) or not self.code[pc+14]&0x80:raise ValueError(f'Field{self.field} {pc:#x}: unpaired texture file load')
+                elif phase==1:
+                    length=12
+                    if self.code[pc+11]&0xf0!=0xf0:raise ValueError(f'Field{self.field} {pc:#x}: unimplemented variable command operand')
+                    file,x,y,clut=struct.unpack_from('<4h',self.code,pc+3)
+                    if file<0 or x<0 or y<0 or not (0<=clut<24 or clut==0xff):raise ValueError(f'Field{self.field} {pc:#x}: invalid texture upload')
+                    # At X>=0x2c0, Y>=0x100 retail first saves the particle page
+                    # (800a915c): that area is the full-screen picture shown by
+                    # FE9C/FE9D/FE9E, not a field texture.
+                    if x>=0x2c0 and y>=0x100:raise ValueError(f'Field{self.field} {pc:#x}: a screen picture upload needs its FE9C/FE9D picture overlay')
+                    command('textures.patch',dict(patch=f'tim.{file}.{x}.{y}.{clut}'))
+                elif phase==2:length=3
+                else:raise ValueError(f'Field{self.field} {pc:#x}: unknown texture upload phase')
+                command('wait',dict(ticks=1),True)
+            elif op == 0xfe and ex == 0xdd:
+                # 800871b0: mode 0 stores VRAM (0,A,256,B) - B palette rows -
+                # into a capture buffer; mode 1 writes row A of that capture,
+                # each 5-bit channel scaled by min(B,32)/32 (80026f44, GTE GPF;
+                # a non-zero colour never becomes transparent zero), to a
+                # second buffer that the frame loop (800757f8) uploads over the
+                # captured rectangle. Mode 2 frees both buffers. Modes 0, 2 and
+                # the bare mode 3 end the script's frame (0x800b00c0). Rows of
+                # a capture that are never written upload uninitialised heap
+                # in retail; they are left unchanged here.
+                mode=self.code[pc+2]
+                if mode==0:
+                    length=7;row,rows=immediate(3),immediate(5)
+                    if not rows or row+rows>512:raise ValueError(f'Field{self.field} {pc:#x}: palette capture outside VRAM')
+                    command('textures.palette.capture',dict(row=row,rows=rows))
+                elif mode==1:
+                    length=7;args,factor=dict(row=immediate(3)),self.word(pc+5)
+                    if factor&0x8000:args['factor']=factor&0x7fff
+                    command('textures.palette.fade',args,bindings=None if factor&0x8000 else dict(factor=variable(factor)))
+                elif mode==2:
+                    length=3
+                    command('textures.palette.release')
+                elif mode==3:length=3
+                else:raise ValueError(f'Field{self.field} {pc:#x}: unknown palette fade mode')
+                if mode!=1:command('wait',dict(ticks=1),True)
             elif op == 0xfe and ex == 0x8b:
                 # 80089b54: var[word@2] = the first party slot (8005a444[0..2])
                 # holding the running entity, or 0xff when it is not a member.

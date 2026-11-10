@@ -160,6 +160,8 @@ public sealed class FieldEncounterState
 /// <summary>One scene owns its actual script requests and flags. Campaign stats and source words stay on XenoWorld.</summary>
 public sealed class XenoFieldState
 {
+    /// <summary>The fe d4 screen sprite block, once a script of this field uses it.</summary>
+    public XenoScreenSprites? ScreenSprites;
     public bool GearGraphics;
     /// <summary>Character staged by fe 18/fe c6 for the fe 1a that binds it (800adbc8); 0xff while none is staged (800adbc4).</summary>
     public int StagedPartyCharacter = 0xff;
