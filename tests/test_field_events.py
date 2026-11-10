@@ -2056,10 +2056,14 @@ class FieldEventsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Untranslated field flag behavior flags0/0x1400'):
             self.edge(bytes.fromhex('f8 04 0014'))
 
-    def test_gear_boost_jump_stays_rejected(self):
-        # fe ae (80096af4): enable@2, animation@4, ticks@6; its Gear-body jump has no converted owner.
-        with self.assertRaisesRegex(ValueError,'Gear boost jump'):
-            self.edge(bytes.fromhex('feae 0180 0480 1080'))
+    def test_gear_launch_stores_its_registers_and_clears_the_counter(self):
+        # fe ae (80096af4): enable@2, animation@4, ticks@6 through 800acdec; the counter is cleared; length 8.
+        edge=self.edge(bytes.fromhex('feae 0180 0480 1080'))
+        self.assertEqual(edge['to'],'pc.0008')
+        self.assertEqual(edge['effects'],[dict(op='set',path=['input','boost',name],value=value) for name,value in (('enabled',1),('animation',4),('ticks',16),('counter',0))])
+        edge=self.edge(bytes.fromhex('feae 0000 0480 0204'))
+        self.assertEqual(edge['effects'][0],dict(op='copy',path=['input','boost','enabled'],value_path=['vars','0']))
+        self.assertEqual(edge['effects'][2],dict(op='copy',path=['input','boost','ticks'],value_path=['vars','1026']))
 
     def test_rig_bone_point_completes_with_source_coordinates(self):
         # fe af (8008800c): slot@2, bone@4, x/y/z@6/8/10, flags@12, outputs @13/15/17; length 19.

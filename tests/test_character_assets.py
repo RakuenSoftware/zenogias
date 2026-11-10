@@ -43,6 +43,27 @@ class CharacterAssetsTests(unittest.TestCase):
         importer.frame_aliases=()
         return importer
 
+    def test_launch_animation_exports_takeoff_velocity_gravity_and_speed(self):
+        # Gear bank animation 4 in miniature: a0 70, a5 10 (speed 128), a3 02 (gravity 2), a 6-tick frame, a1 c8
+        # (-56), a5 f6 after each 6-tick frame, 87 until landed. Animation 1 walks at a0 18 (24).
+        importer=CharacterAssetImporter.__new__(CharacterAssetImporter)
+        data=bytearray(20)+bytes.fromhex('a018 05 82')+bytes.fromhex('a070 a510 a302 05 a1c8 a5f6 05 a5f6 05 87 80')
+        struct.pack_into('<4H',data,0,3,8,8,14)
+        struct.pack_into('<3H',data,8,0x40,10,0)
+        struct.pack_into('<3H',data,14,0x40,8,0)
+        importer.data,importer.anim,importer.images,importer.frame_count,importer.frame_aliases=bytes(data),0,{},10,()
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            document=importer.export(folder,[1,2])
+        launch=document['locomotion']['launches']['animation.2']
+        self.assertEqual((launch['hz'],launch['takeoff_ticks'],launch['velocity_per_tick'],launch['gravity_per_tick']),(30,3,.21875,.0078125))
+        self.assertEqual(launch['speed'],[128,128,128,118,118,118,108])
+        self.assertEqual(launch['speed_scale'],[value/24 for value in launch['speed']])
+        self.assertEqual(document['physics']['animation.2']['gravity_per_tick'],.0078125)
+        self.assertNotIn('jump',document['locomotion'])
+        # Without the walk animation there is no reference speed and no launch.
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            self.assertNotIn('launches',importer.export(folder,[2])['locomotion'])
+
     def test_native_back_edge_retains_the_intro_before_its_repeated_drawing(self):
         importer=self.importer(bytes.fromhex('be010030be020030e1fcff'))
         with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
