@@ -15,11 +15,13 @@ public sealed class MainMenuCatalog
     public const int Characters=11;
     public string[] Names { get; }
     public string[] Labels { get; }
+    public FieldItem[] Items { get; }
     public MainMenuCatalog(JsonElement source)
     {
         if(source.GetProperty("Schema").GetInt32()!=1)throw new ArgumentException("Unsupported main-menu catalogue.");
         Names=source.GetProperty("Names").Deserialize<string[]>()!;
         if(Names.Length!=Characters)throw new ArgumentException("The main menu names the eleven original characters.");
+        Items=FieldItemRules.Load(source.GetProperty("Items"));
         var entries=source.GetProperty("Entries");
         if(entries.GetArrayLength()!=MainMenuState.Entries)throw new ArgumentException("The original main menu has seven entries.");
         Labels=new string[MainMenuState.Entries];int index=0;
