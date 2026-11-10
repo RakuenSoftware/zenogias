@@ -202,8 +202,9 @@ class AudioAssetImporter:
                     # Vierge is selector 0 operand 3 (`04 03 00 00`, bank 4) and Stier
                     # operand 7 (`04 07 00 00`, bank 8); the second Gigafoot model of
                     # enemy set 2 is selector 3 (base 99) operand 9, bank 108, which
-                    # like 198 holds the sequence alone.
-                    if auxiliary not in (2,4,5,6,8,108,166,167,173,194,198,220):raise ValueError('Unverified Gear sound resource.')
+                    # like 198 holds the sequence alone. The guest Gear 0x11 of formation flag
+                    # 0x10 is selector 0 operand 0x12 (`04 12 00 00`), bank 19, also the sequence alone.
+                    if auxiliary not in (2,4,5,6,8,19,108,166,167,173,194,198,220):raise ValueError('Unverified Gear sound resource.')
                     resource=RigAssetImporter.parts(self.disc.file(self.disc.dirs[42]+auxiliary-2))
                     if len(resource)!=2:raise ValueError('Gear sound resource is not a model and sound pair.')
                     members=RigAssetImporter.parts(resource[1])

@@ -672,8 +672,12 @@ class BattleEffectCompiler:
                     emit([dict(type='presentation.pause',args=dict(domain='actors',ticks=(delay&127)+1))],ticks=1)
                 else:emit(ticks=delay+2)
             elif op==0xb8:
-                count=data[pc];pc+=1
+                # Retail 80021494 reads the operand signed (lb) and subtracts it
+                # from the local stack byte (+8c): a negative count releases
+                # locals that an earlier B8 reserved.
+                count=struct.unpack_from('<b',data,pc)[0];pc+=1
                 if count>stack_pointer:raise ValueError('Battle sprite local stack overflow.')
+                if stack_pointer-count>16:raise ValueError('Battle sprite local stack underflow.')
                 stack_pointer-=count
             elif op==0xe5:
                 selector=data[pc];address=stack_pointer+selector
@@ -684,7 +688,7 @@ class BattleEffectCompiler:
                 stack_maximum[address]=max(0,data[pc+1]-1)
                 emit(effects=[dict(op='random',path=path,seed_path=['random_seed'],maximum=32767),dict(op='math',path=path,operator='bit_and',value=255,bits=32),dict(op='copy',path=path,value_path=path,scale=data[pc+1]/256,rounding='floor')])
                 pc+=2
-            elif op in (0xa0,0xa5,0xae,0xc5,0xc8):
+            elif op in (0xa0,0xa5,0xae,0xb6,0xb7,0xc5,0xc8):
                 indexed=op==0xc8;operation=data[pc] if indexed else op
                 if indexed:
                     selector=data[pc+1]
@@ -834,11 +838,21 @@ class BattleEffectCompiler:
                         effects+=[dict(op='copy',path=own+['offset_vector',name],value_path=own+['move_operand'],scale=-1/64 if operation==0xaa else 1/64) if name==axis else dict(op='set',path=own+['offset_vector',name],value=0) for name in ('x','y','z')]
                         emit([dict(type='actor.offset',args=dict(actor=actor,**(dict(mirror_x=True) if operation==0xa9 else {})),args_from=dict(offset=own+['offset_vector']))],effects)
                         continue
-                    if operation not in (0xa0,0xa5,0xae,0xc5):raise ValueError(f'Untranslated indexed battle effect operation {operation:#x} at {start:#x}: owner={identifier}.')
+                    if operation not in (0xa0,0xa5,0xae,0xb6,0xb7,0xc5):raise ValueError(f'Untranslated indexed battle effect operation {operation:#x} at {start:#x}: owner={identifier}.')
                 else:
                     effects=[dict(op='set',path=own+['move_operand'],value=data[pc])];pc+=1
                 if operation==0xc5:
                     emit([dict(type='actor.motion_step',args=dict(actor=actor),args_from=dict(ticks=own+['move_operand']))],effects)
+                    continue
+                if operation in (0xb6,0xb7):
+                    # Kernel 80021518 (B6) and 80021544 (B7): signed byte <<4
+                    # added to the transform's X or Y angle (+20 halfwords 0 and
+                    # 2) without consulting the mirror bit, unlike AE. Reflecting
+                    # source Y negates the native X angle and keeps Y, as CD/CE.
+                    if mode==9:continue # Rectangle tasks have no transform block.
+                    axis='x' if operation==0xb6 else 'y'
+                    effects += [dict(op='math',path=own+['move_operand'],operator='bit_and',value=255,bits=8,signed=True),dict(op='copy',path=own+['rotation',axis],value_path=own+['move_operand'],scale=(-1 if axis=='x' else 1)*math.tau/256)]
+                    emit([dict(type='sprite.style',args=dict(actor=actor),args_from={'angle_'+axis+'_delta':own+['rotation',axis]})],effects)
                     continue
                 if operation==0xae:
                     # Kernel 800214d4: signed byte <<4, mirrored Z rotation.

@@ -1,4 +1,5 @@
 """Synthetic nested-effect conversion contracts; no retail scripts or images."""
+import math
 import struct
 from copy import deepcopy
 from types import SimpleNamespace
@@ -652,6 +653,34 @@ class BattleEffectsTests(unittest.TestCase):
         self.assertAlmostEqual(scaled['scale'],-8192*60/(65536*64))
         self.assertEqual(edge['effects'][-2],dict(op='math',path=['battle_effects','effect','move_operand'],operator='bit_and',value=255,bits=8,signed=True))
         self.assertEqual(compiler.world['effect']['vertical_speed'],0.0)
+
+    def test_local_stack_operand_is_signed(self):
+        # Retail 80021494 subtracts the signed B8 operand: b8 fe releases the two locals b8 02 reserved.
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('b802 b8fe 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        for code,message in (('b8ff','local stack underflow'),('b811','local stack overflow')):
+            compiler=BattleEffectCompiler(None)
+            compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex(code+' 8e')
+            compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+            with self.assertRaisesRegex(ValueError,message):
+                compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+
+    def test_x_and_y_angle_steps_read_signed_sixteenths_without_the_mirror_bit(self):
+        # Kernel 80021518 (B6) and 80021544 (B7) add the signed byte <<4 to the X or Y angle; literal and indexed.
+        for code,axis,sign in (('b6f0','x',-1),('b710','y',1),('b801 e5000a c8b600','x',-1),('b801 e5000a c8b700','y',1)):
+            compiler=BattleEffectCompiler(None)
+            compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex(code+' 8e')
+            compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+            result=compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+            edges=[edge for node in result['flow']['nodes'].values() for edge in node['transitions']]
+            edge=next(edge for edge in edges if any('angle_'+axis+'_delta' in command.get('args_from',{}) for command in edge.get('commands',[])))
+            command=next(command for command in edge['commands'] if command['type']=='sprite.style')
+            self.assertNotIn('mirror_angle',command['args'])
+            self.assertEqual(command['args_from'],{'angle_'+axis+'_delta':['battle_effects','effect','rotation',axis]})
+            self.assertAlmostEqual(edge['effects'][-1]['scale'],sign*math.tau/256)
+            self.assertEqual(edge['effects'][-2],dict(op='math',path=['battle_effects','effect','move_operand'],operator='bit_and',value=255,bits=8,signed=True))
 
     def test_indexed_speed_requires_an_allocated_supported_local(self):
         for code in ('c8a000', 'b801 c8a001', 'b801 c8a300'):

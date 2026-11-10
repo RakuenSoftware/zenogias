@@ -17,15 +17,30 @@ public partial class ValidateGearEncounter:Node
         {
             var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");
             // --battle=<field>.<formation> and --pilot=<character> qualify another installed Gear roster's slot 0.
-            string battle="2.2";int pilot=0;
+            // --world=<earned save> fights with the party at story strength; --progress=<min>..<max> states the story
+            // window (variable 0) that save must be in. Without --world the scene keeps the New Game campaign.
+            string battle="2.2";int pilot=0;string? worldPath=null;int minimumProgress=-1,maximumProgress=-1;
             foreach(string argument in OS.GetCmdlineUserArgs())
             {
                 if(argument.StartsWith("--assets-root=")) {assets.RootPath=argument[14..].TrimEnd('/')+"/";assets.ReloadAssets();if(assets.Failure!="")throw new InvalidOperationException(assets.Failure);}
                 else if(argument.StartsWith("--battle="))battle=argument[9..];
                 else if(argument.StartsWith("--pilot="))pilot=int.Parse(argument[8..],System.Globalization.CultureInfo.InvariantCulture);
                 // --world=<earned save>: the roster (Gear parts, learned Deathblows, resources) a route save earned by play.
-                else if(argument.StartsWith("--world=")){using var saved=JsonDocument.Parse(System.IO.File.ReadAllText(argument[8..]));loop.Campaign=XenoWorld.ReadSave(saved.RootElement);}
+                else if(argument.StartsWith("--world="))worldPath=argument[8..];
+                else if(argument.StartsWith("--progress="))
+                {
+                    var range=argument[11..].Split("..");if(range.Length!=2)throw new ArgumentException("--progress takes <min>..<max>.");
+                    minimumProgress=int.Parse(range[0],System.Globalization.CultureInfo.InvariantCulture);maximumProgress=int.Parse(range[1],System.Globalization.CultureInfo.InvariantCulture);
+                }
             }
+            if(worldPath!=null)
+            {
+                using(var save=JsonDocument.Parse(System.IO.File.ReadAllText(worldPath)))loop.Campaign=XenoWorld.ReadSave(save.RootElement);
+                long progress=loop.Campaign.Variables.Read(0,false);
+                if(minimumProgress>=0 && (progress<minimumProgress || progress>maximumProgress))throw new InvalidOperationException($"The earned save is at story progress {progress}, outside {minimumProgress}..{maximumProgress} for battle {battle}.");
+                GD.Print($"XENO_GEAR_ENCOUNTER_WORLD progress={progress} party={string.Join(',',System.Linq.Enumerable.Select(loop.Campaign.Roster.Active,static member=>member.Id))}");
+            }
+            else if(minimumProgress>=0)throw new ArgumentException("--progress needs the earned save (--world).");
             foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--assets="))
             {
                 string file=argument[9..],folder=System.IO.Path.GetDirectoryName(file)!;
@@ -150,10 +165,20 @@ public partial class ValidateGearEncounter:Node
                             int target=final.Cycle.Slot==0 && encounter.IsPlayerTarget(3)?3:4;
                             if(encounter.IsPlayerTarget(target))final.SelectedTarget=target;
                         }
-                        buttons=final.Controls.AttackPage?(mixed?(final.Cycle.Slot==0?0x20:0x80):0x80):0x20;
+                        // The Gear policy a player would use (ValidateTransport.GearCommand): build an attack level, spend it
+                        // on the strongest learned Deathblow and Charge when fuel runs short.
+                        buttons=mixed?(final.Controls.AttackPage?(final.Cycle.Slot==0?0x20:0x80):0x20):final[final.Cycle.Slot].Mounted?ValidateTransport.GearCommand(encounter):final.Controls.AttackPage?0x80:0x20;
                     }
                     else if(final.Phase==BattlePhase.Victory && tick%10==0)buttons=0x20;
                     view.SetSourceInput(buttons);
+                    if(final.Phase==BattlePhase.Defeat)
+                    {
+                        var party=new System.Text.StringBuilder();
+                        for(int slot=0;slot<3;slot++)if(final[slot].Filled)party.Append($" slot{slot}=character{final[slot].Character.Id}{(final[slot].Guest?"(guest)":"")}:{final[slot].Hp}/{final[slot].MaxHp}");
+                        var enemies=new System.Text.StringBuilder();
+                        for(int slot=3;slot<BattleState.SlotCount;slot++)if(final[slot].Filled)enemies.Append($" slot{slot}:{final[slot].Hp}/{final[slot].MaxHp}");
+                        throw new InvalidOperationException($"The party was defeated in battle {battle} after {attacks} attacks:{party} enemies:{enemies}.");
+                    }
                     var playback=final.Queue.Playback;if(playback.Requested!=receipt && playback.AwaitingPlayback)
                     {
                         receipt=playback.Requested;lastPlaybackTick=tick;if(playback.Current.Kind==BattleActionKind.Attack) {attacks++;
@@ -177,6 +202,7 @@ public partial class ValidateGearEncounter:Node
                         
                     }
                 }
+                else if(sawBattle && final is { Phase:BattlePhase.Defeat })throw new InvalidOperationException($"The party was defeated in battle {battle} after {attacks} attacks (the encounter closed on its defeat).");
                 else if(sawBattle && ReferenceEquals(view,source))
                 {
                     if(final is not { Phase:BattlePhase.Victory } || !final.Rewards.Finalized || attacks==0 || fei!.Gear.Fuel>=initialFuel)throw new InvalidOperationException("Gear victory bypassed attacks, fuel or original results.");

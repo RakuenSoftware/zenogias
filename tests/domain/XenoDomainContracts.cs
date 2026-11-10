@@ -225,6 +225,7 @@ internal static class XenoDomainContracts
         BattleContracts.Run();
         ReactionContracts.Run();
         BattleClosingContracts.Run();
+        EscortContracts.Run();
         EnemyDecisionContracts.RunState();
         var world = new XenoWorld(); var fei = new CharacterState(0) { Hp = 100, MaxHp = 100 };
         world.Roster.AddInactive(fei); world.Roster.AddInactive(new(2)); world.Roster.SetActive(new[] { 0 });foreach(var fielded in world.Roster.Active)fielded.Available=true;
