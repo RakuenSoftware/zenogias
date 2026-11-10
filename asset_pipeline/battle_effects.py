@@ -737,7 +737,8 @@ class BattleEffectCompiler:
                 pc+=2
                 emit(effects=[dict(op='math',path=paths[0],operator='add',value_path=paths[1],bits=8,signed=False)])
                 self.dynamic_controllers.add(identifier)
-            elif op in (0xdf,0xd6,0xfa):
+            elif op in (0xdf,0xd6,0xfa,0xe6):
+                # e6 (kernel 80020dcc) is df's byte store (80020db4) that also clears the following byte.
                 selector=data[pc];identity=None
                 if selector&128:
                     address=state.get('data_window',-len(data)-128)+(selector&127)
@@ -751,10 +752,10 @@ class BattleEffectCompiler:
                     if not 0<=address<16:raise ValueError('Invalid sprite stack byte.')
                     path=own+(['scratch'] if address==15 else ['locals',str(address)])
                     if address!=15:self.world[identifier].setdefault('locals',{}).setdefault(str(address),0)
-                    if op!=0xdf and stack_values[address] is None:raise ValueError('Uninitialized mutable sprite byte.')
+                    if op not in (0xdf,0xe6) and stack_values[address] is None:raise ValueError('Uninitialized mutable sprite byte.')
                     stack_values[address]=dict(value_path=path)
                     stack_maximum[address]=255
-                if op in (0xdf,0xd6):
+                if op in (0xdf,0xd6,0xe6):
                     value=data[pc+1];pc+=2
                     if op==0xd6:
                         if identity in self.constant_locals or identity in self.pause_locals:raise ValueError('Mutable indexed byte requires a live operand.')
@@ -766,6 +767,11 @@ class BattleEffectCompiler:
                     if identity in self.pause_locals and value>=128:raise ValueError('A mutable shared global-pause operand needs live conversion.')
                     if identity is not None:state['external_values'][address]=value
                     emit(effects=[dict(op='set',path=path,value=value)])
+                    if op==0xe6:
+                        if identity is not None or not 0<=address+1<15:raise ValueError('Untranslated wide sprite byte store.')
+                        following=own+['locals',str(address+1)];self.world[identifier].setdefault('locals',{}).setdefault(str(address+1),0)
+                        stack_values[address+1]=dict(value=0);stack_maximum[address+1]=0
+                        emit(effects=[dict(op='set',path=following,value=0)])
                 else:
                     destination=start+struct.unpack_from('<h',data,pc+1)[0];pc+=3
                     # The original polling loop yields one actor tick, then
