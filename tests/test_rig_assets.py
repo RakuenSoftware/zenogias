@@ -25,6 +25,19 @@ class RigAssetsTests(unittest.TestCase):
         quaternion=np.frombuffer(rig.binary,dtype='<f4',count=4,offset=view['byteOffset'])
         np.testing.assert_allclose(quaternion,[0,0,2**-.5,2**-.5],atol=1e-6)
 
+    def test_default_animations_the_rig_lacks_are_left_out_but_requests_stay_strict(self):
+        # Rigs 51 and 68 carry animations 0..2 only; the default set (0,2,3) must not ask for 3.
+        pose=bytearray(36);struct.pack_into('<4H',pose,0,1,1,0,1);struct.pack_into('<2H',pose,12,1,1)
+        def export(optional):
+            rig=RigAssetImporter.__new__(RigAssetImporter)
+            rig.data1=[b'',b'',struct.pack('<2h',-1,-1)];rig.data2=[b'animation',b'']
+            rig.resource=51;rig.scale=1;rig.model_yaw=0;rig.poses_only=False;rig.animation_ids=(0,2,3);rig.optional_animation_ids=optional;rig.textures={};rig.binary=bytearray();rig.PRESENTATION_RATE=30
+            rig.native=dict(nodes=[],meshes=[],materials=[],textures=[],images=[],samplers=[],accessors=[],bufferViews=[])
+            with tempfile.TemporaryDirectory() as folder,patch.object(rig,'load_textures'),patch.object(rig,'model',return_value=dict(blocks=[])),patch.object(rig,'parts',side_effect=lambda data:[b'poses',b'\0\0',b'\0\0',b'\0\0'] if data==b'animation' else [bytes(pose)]):rig.export(Path(folder))
+            return rig.native['extras']['animation_plans']
+        self.assertEqual(sorted(export(frozenset({2,3}))),['0','2'])
+        with self.assertRaisesRegex(ValueError,'Missing field Gear animation 3'):export(frozenset())
+
     def test_bone_scale_writes_and_tracks_grow_then_loop(self):
         # Rig 57 animation 7 shape: OP1E 1, OP62 mode 2 collapses bone 1, then a scale track grows it over
         # 4 ticks (group 3), a wait on that group, and a repeating 2-tick track loops at the program end.

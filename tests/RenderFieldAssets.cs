@@ -70,6 +70,15 @@ public partial class RenderFieldAssets : FieldView
                 if (field.SetActorAnimation(parts[1], parts[2]) != Error.Ok) throw new InvalidOperationException("Animation " + parts[2] + " is not available on " + parts[0] + ".");
             }
             field.PrepareEnvironment(); if (field.SetAmbientLight(Colors.White, false) != Error.Ok) throw new InvalidOperationException("Cannot light the field.");
+            foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--rig=", StringComparison.Ordinal))
+            {
+                // --rig=ID:ACTOR:PLAN binds converted rig.ID to an actor and plays one of its plans.
+                var parts = arg[6..].Split(':'); var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
+                foreach (var pair in _files) assets.ResolvedAssets[pair.Key] = pair.Value;
+                var rig = assets.RigContent(parts[0]) ?? throw new InvalidOperationException("Converted rig " + parts[0] + " did not load.");
+                if (field.PrepareRigBank(parts[1], parts[0], rig.Scene, rig.Plans) != Error.Ok || field.ActivateRig(field.RigBanks[(parts[1], parts[0])]) != Error.Ok) throw new InvalidOperationException("Cannot bind rig " + parts[0] + ".");
+                if (field.PlayRigAnimation(parts[1], rig.Plans[parts[2]]) != Error.Ok) throw new InvalidOperationException("Rig plan " + parts[2] + " did not play.");
+            }
             foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--position=", StringComparison.Ordinal))
             {
                 // --position=ACTOR:x,y,z moves an actor to a chosen point (actors placed by events start at their header spot).

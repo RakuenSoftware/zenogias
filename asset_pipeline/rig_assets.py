@@ -76,6 +76,9 @@ class RigAssetImporter(FieldAssetImporter):
         self.data2 = self.parts(disc.file(disc.dirs[4]+0x6ba+resource*2-2) if animation_data is None else animation_data)
         self.poses_only = poses_only
         self.animation_ids = tuple(animation_ids) if animation_ids is not None else ((0,2) if resource==29 else (0,2,3))
+        # The default set is a convenience, not a source request: rigs 51 and 68 carry only animations 0..2,
+        # so a default the rig lacks is left out. Requested animations stay strict.
+        self.optional_animation_ids = frozenset() if animation_ids is not None else frozenset(self.animation_ids)-{0}
         if any(not isinstance(identifier,int) or identifier<0 for identifier in self.animation_ids):raise ValueError('Invalid requested field Gear animation.')
         if poses_only and animation_ids is not None:raise ValueError('Field animation selection cannot be applied to pose-only battle rigs.')
         self.auxiliary_data = auxiliary_data or {}
@@ -321,7 +324,9 @@ class RigAssetImporter(FieldAssetImporter):
         # Import the programs requested by translated field events. The default
         # preserves the opening's roster; later scenes supply their own set.
         for identifier in ([] if self.poses_only else self.animation_ids):
-            if identifier+1>=len(animation) or not animation[identifier+1]:raise ValueError(f'Missing field Gear animation {identifier}.')
+            if identifier+1>=len(animation) or not animation[identifier+1]:
+                if identifier in getattr(self,'optional_animation_ids',()):continue
+                raise ValueError(f'Missing field Gear animation {identifier}.')
             code = animation[identifier+1]
             pc,visibility,r,p = 0,{},np.asarray(base_r),np.asarray(base_p)
             clips,loop = [],False
