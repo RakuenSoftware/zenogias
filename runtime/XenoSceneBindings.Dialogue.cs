@@ -81,8 +81,8 @@ public sealed partial class XenoSceneBindings
                         if (character is >=253 and <=255)
                         {
                             int slot=(int)character-253;
-                            if (slot>=world.Roster.Active.Count) { scene.SetDialoguePortrait(actorId,default); return Error.Ok; }
-                            character=world.Roster.Active[slot].Id;
+                            if (slot>=world.PartyCount) { scene.SetDialoguePortrait(actorId,default); return Error.Ok; }
+                            character=world.PartyIdentity(slot);
                         }
                         if ((ulong)character>=(ulong)portraits.Length || portraits[character] is not { } selected) return Error.FileMissingDependencies;
                         scene.SetDialoguePortrait(actorId,selected); return Error.Ok;

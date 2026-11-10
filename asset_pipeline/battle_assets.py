@@ -67,6 +67,10 @@ class BattleAssetImporter(RigAssetImporter):
         from .xenogears_disc import unpack
         return halt_only_event(unpack(self.parts(self.disc.file(self.disc.dirs[32]))[self.configuration[3]*2]))
 
+    # Halted events that are still installed without their program, and why.
+    EVENTLESS={(2,2):'the closing OP24 (801e7700) chains into the scripted formation 2:0, which has no installed cinematic, and the opening needs OP42/OP43',
+               (70,15):'the closing scene plays Gear action 70 on an auxiliary resource that an earlier scripted action binds'}
+
     def rig_importers(self):
         # The Lahan nightmare formations keep the sound and auxiliary bank bindings their
         # scripted scenes were linked with; every other Gear roster is read from its own data.
@@ -268,7 +272,7 @@ class BattleAssetImporter(RigAssetImporter):
             routes=[[layout['routes'][str(origin)][str(target)] for target in range(4)] for origin in range(4)],
             accessible=[[layout['accessible'][str(origin)][str(target)] for target in range(4)] for origin in range(4)],
             decisions=decisions['catalog'],enemy_attacks=enemy_attacks,**(dict(enemy_gear_attacks=enemy_gear_attacks) if enemy_gear_attacks else {}),party_attacks=party_attacks,attack_chain=BattleRulesCompiler.basic_chain(self.disc),
-            controls=controls,items=[list(unpack(banks[2])[index*16:(index+1)*16]) for index in range(48)],results=results,source=dict(decisions['source'],**event_source))
+            controls=controls,items=[list(unpack(banks[2])[index*16:(index+1)*16]) for index in range(48)],results=results,source=dict(decisions['source'],event_enabled=bool(self.configuration[1]&0x20),**event_source))
 
     def battle_state(self,party,*,mounted_party=()):
         """Decode source combatants and their on-foot or Gear placement.
@@ -862,10 +866,13 @@ class BattleAssetImporter(RigAssetImporter):
             interactive=bool(roster.both_forms)
             bodies=self.gear_slots();party_slots=tuple(slot for slot,_,_ in bodies)
             destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
-            document=self.export(destination);combat=self.native_combat(roster.members,mounted_party=roster.members if roster.mounted else (),both_forms=roster.both_forms,combat_events=interactive)
+            # A formation with an event (flag 0x20) keeps it: the opening runs to its OP22 before
+            # combat and battle end runs it once more (800712e4, 80071548).
+            scripted=interactive or bool(self.configuration[1]&0x20) and (self.field,self.battle) not in self.EVENTLESS
+            document=self.export(destination);combat=self.native_combat(roster.members,mounted_party=roster.members if roster.mounted else (),both_forms=roster.both_forms,combat_events=scripted)
             context=self.event_context(self.rig_importers())
             document['combatants']=[dict(id=int(actor),rig=record['rig'],position=list(record['position'].values())) for actor,record in context['actors'].items() if record.get('rig')]
-            cinematic=BattleCinematicCompiler(self.disc,self.field,self.battle,compact_identifiers=False,native_encounter=not interactive,combat_events=interactive,arena=self)
+            cinematic=BattleCinematicCompiler(self.disc,self.field,self.battle,compact_identifiers=False,native_encounter=not scripted,combat_events=scripted,arena=self,party=roster.members)
             cinematic.context['cinematic_without_damage_display']=False
             if interactive:
                 for slot in party_slots:cinematic.context['actors'][str(slot)]['mixed']=True

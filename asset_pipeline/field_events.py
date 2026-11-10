@@ -192,7 +192,9 @@ class FieldEventCompiler:
                 # game state +0x1d30 (the one BA/BB set and clear): set continues
                 # at pc+4, clear jumps to the u16 at pc+2.
                 length=4;character=self.code[pc+1]&31
-                if character>=11:raise ValueError('An availability bit has no installed character record.')
+                # Bit 11 is the field guest's recruited bit, which FE18 0B sets;
+                # bits 12..15 belong to no identity.
+                if character>11:raise ValueError('An availability bit has no installed character record.')
                 branches=[(pc+length,dict(path=['available_party'],op='contains',value=character)),(self.word(pc+2),{})]
             elif op==0xfe and ex in (0x0a,0x0b):
                 length=4
@@ -965,11 +967,12 @@ class FieldEventCompiler:
                 # party slot, 0x8008a7dc loads her drawing from directory 4 file
                 # 11+5 like any member, and 0x800a31e8 stores her identity in the
                 # kernel party bytes. The kernel holds eleven 0xa4-byte character
-                # records (0x26c..0x977); an index of 11 would address Gear record
-                # 0. She therefore needs a field-only guest membership in the
-                # roster before her actors and joins can be converted.
-                if character==11:raise ValueError(f'Unresolved party character selector at {pc:#x}: identity 11 is the field guest Margie, who has no roster record.')
-                if character is not None and not never_present and character not in (*range(11),255):raise ValueError(f'Unresolved party character selector at {pc:#x}')
+                # records (0x26c..0x977), so she has none: battle setup
+                # (0x801e5384) and the party menus (0x801c6b54, 0x801c55f0) mask
+                # the recruited and frame words with 0x7ff before admitting a
+                # slot. The party owner holds her slot as guest membership; this
+                # handler only searches the slots and binds the drawing.
+                if character is not None and not never_present and character not in (*range(12),255):raise ValueError(f'Unresolved party character selector at {pc:#x}')
                 # Absent party members terminate their actor's initialization.
                 # Variable selectors are read when this native flow executes.
                 source = dict(field=self.field, actor=self.actor, pc=pc, callers=list(stack), bytes=self.code[pc:pc + length].hex())
@@ -986,7 +989,7 @@ class FieldEventCompiler:
                     selection=key+'.character'
                     self.nodes[key]['transitions'][0].pop('commands')
                     self.nodes[key]['transitions'][0]['to']=selection
-                    self.nodes[selection]=dict(transitions=[dict(automatic=True,when=dict(path=selected,value=identity),commands=[dict(type='actor.character',args=dict(actor=str(self.actor),asset=identity))],to=self.node_name(pc+length,stack),source=source) for identity in range(11)])
+                    self.nodes[selection]=dict(transitions=[dict(automatic=True,when=dict(path=selected,value=identity),commands=[dict(type='actor.character',args=dict(actor=str(self.actor),asset=identity))],to=self.node_name(pc+length,stack),source=source) for identity in range(12)])
                 if never_present or (self.field in (490,4,2,14,13,1,5,6,7,8,9,10,11,12) and character is not None and self.party is not None and character not in self.party):
                     self.nodes[key]['transitions'] = [self.nodes[key]['transitions'][1]]
                 else:queue.append((pc + length, stack))
@@ -1879,7 +1882,11 @@ class FieldEventCompiler:
                 length=4;selected=immediate(2)
                 if selected in (0xfd,0xfe,0xff):
                     slot=selected-0xfd;selected=self.party[slot] if self.party is not None and slot<len(self.party) else 255
-                if selected not in (*range(11),255):raise ValueError('Invalid party-frame character selector.')
+                # Retail 0x8008ced0/0x8008ce64 set or clear bit `identity` of the
+                # 16-bit frame word (+0x1d32) for any identity but 0xff. Margie's
+                # actors clear bit 11; its readers (0x801e5384, 0x801c6b54,
+                # 0x801c55f0) keep only bits 0..10, so the bit has no consumer.
+                if selected not in (*range(12),255):raise ValueError('Invalid party-frame character selector.')
                 if selected!=255:effects.append(dict(op='math',path=['party_frame_mask'],operator='set_bit' if ex==0x3a else 'clear_bit',value=selected,bits=16,signed=False))
             elif op==0xfe and ex==0x9f:
                 length=5;selected=immediate(3)
@@ -1941,12 +1948,16 @@ class FieldEventCompiler:
                     # load: select the staged character when this executes.
                     # With no staged load the script parks here, as in retail.
                     source=dict(field=self.field,actor=self.actor,pc=pc,callers=list(stack),bytes=self.code[pc:pc+length].hex())
-                    self.nodes[key]=dict(transitions=[edge for character in range(11) for edge in self.party_load_edges(key,character,self.node_name(pc+length,stack),source,dict(path=staged,value=character))])
+                    self.nodes[key]=dict(transitions=[edge for character in range(12) for edge in self.party_load_edges(key,character,self.node_name(pc+length,stack),source,dict(path=staged,value=character))])
                     queue.append((pc+length,stack));continue
             elif op==0xfe and ex==0x18:
+                # Retail 0x8008bdd8 takes any identity byte: a free slot
+                # (0x8008a790) receives it and its mounted byte (+0x22b1) is
+                # cleared, otherwise bit `character` of the recruited word
+                # (+0x1d30) is set. Identities 0..10 are character records and
+                # 11 is the field guest; no drawing exists for a higher one.
                 length=3;character=self.code[pc+2]
-                if character==11:raise ValueError('Invalid staged party character: identity 11 is the field guest Margie, who has no roster record.')
-                if character>10:raise ValueError('Invalid staged party character.')
+                if character>11:raise ValueError('Invalid staged party character.')
                 present=self.node_name(pc+5,stack);added=self.node_name(pc+3,stack)
                 # A placed character continues at pc+3, the FE1A that binds it.
                 # After initialization that FE1A reinitializes the character's
@@ -1988,15 +1999,15 @@ class FieldEventCompiler:
                 if operand&0x8000:
                     character=operand&0x7fff
                     if character==0xff:transitions=[dict(automatic=True,to=skipped,source=source)]
-                    elif character==11:raise ValueError('Invalid staged party character: identity 11 is the field guest Margie, who has no roster record.')
-                    elif character>10:raise ValueError('Invalid staged party character.')
+                    elif character>11:raise ValueError('Invalid staged party character.')
                     else:transitions=roster_edges(character,None)
                 else:
-                    # Only the installed records 0..10 can join; any other
-                    # variable value leaves the script waiting here.
+                    # Only the installed records 0..10 and the field guest (11)
+                    # can join; any other variable value leaves the script
+                    # waiting here.
                     chosen=variable(operand)
                     transitions=[dict(automatic=True,when=dict(path=chosen,value=0xff),to=skipped,source=source)]
-                    for character in range(11):transitions.extend(roster_edges(character,dict(path=chosen,value=character)))
+                    for character in range(12):transitions.extend(roster_edges(character,dict(path=chosen,value=character)))
                 self.nodes[key]=dict(transitions=transitions)
                 queue.extend([(pc+6,stack)] if loads else [(pc+4,stack),(pc+6,stack)]);continue
             elif op == 0xfe and ex==0x19:
@@ -2010,7 +2021,8 @@ class FieldEventCompiler:
             elif op in (0xba,0xbb):
                 length = 2
                 character=self.code[pc+1]&31
-                if character>=11:raise ValueError('An availability bit has no installed character record.')
+                # Bit 11 is the field guest's recruited bit, which FE18 0B sets.
+                if character>11:raise ValueError('An availability bit has no installed character record.')
                 effects.append(dict(op='array_add',path=['available_party'],value=character,unique=True) if op==0xba else dict(op='array_remove',path=['available_party'],value=character))
             elif op == 0xee:
                 length = 3
@@ -2543,7 +2555,7 @@ class FieldEventCompiler:
                         portrait_args=dict(actor=str(self.actor))
                         if self.sprite_bank_count is not None:
                             from .text import DialoguePortraitImporter
-                            portrait_args['characters']=list(range(11 if operand in (0x3e,0x40,0x42) else len(DialoguePortraitImporter.mapping)))
+                            portrait_args['characters']=list(range(12 if operand in (0x3e,0x40,0x42) else len(DialoguePortraitImporter.mapping)))
                         command('dialogue.portrait',portrait_args,bindings=dict(character=variable(operand)))
                         portrait = None
                     else:portrait = operand&0x7fff

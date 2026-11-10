@@ -12,7 +12,8 @@ public readonly record struct FieldSpawn(Vector3 Position,int Layer);
 public sealed class FieldDefinition
 {
     public FieldSpawn[] Entries { get; }
-    public string[] CharacterAssets { get; }=new string[11];
+    /// <summary>Party drawing banks by identity: the eleven roster characters and the field guest (11).</summary>
+    public string[] CharacterAssets { get; }=new string[12];
     public System.Collections.Generic.Dictionary<int,string> GearAssets { get; }=new();
     public string[] EffectActors { get; }
     public string[] EffectSpriteActors { get; }
@@ -31,12 +32,12 @@ public sealed class FieldDefinition
             var position=new Vector3(point[0].AsSingle(),point[1].AsSingle(),point[2].AsSingle());int layer=entry["layer"].AsInt32();
             if (!position.IsFinite() || layer<0) throw new ArgumentException("Invalid original field spawn.");Entries[index]=new(position,layer);
         }
-        for (int id=0;id<11;id++) CharacterAssets[id]=id switch { 0=>"fei",2=>"citan",_=>"party-"+id.ToString(CultureInfo.InvariantCulture) };
+        for (int id=0;id<CharacterAssets.Length;id++) CharacterAssets[id]=id switch { 0=>"fei",2=>"citan",_=>"party-"+id.ToString(CultureInfo.InvariantCulture) };
         using var library=source.GetValueOrDefault("character_assets",new GDictionary()).AsGodotDictionary();
         foreach (var entry in library)
         {
             int id=int.Parse(entry.Key.AsString(),CultureInfo.InvariantCulture);string asset=entry.Value.AsString();
-            if ((uint)id>=11 || asset.Length==0) throw new ArgumentException("Invalid original party drawing bank.");CharacterAssets[id]=asset;
+            if ((uint)id>=(uint)CharacterAssets.Length || asset.Length==0) throw new ArgumentException("Invalid original party drawing bank.");CharacterAssets[id]=asset;
         }
         using var gears=source.GetValueOrDefault("gear_assets",new GDictionary()).AsGodotDictionary();
         foreach(var entry in gears)

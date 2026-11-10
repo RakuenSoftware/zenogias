@@ -17,14 +17,14 @@ public partial class BattleEntryContracts : Node
             using var document=JsonDocument.Parse(System.IO.File.ReadAllText(path)); var root=document.RootElement;
             int pieces=Pieces(root.GetProperty("standard"),new(BattleEntryMode.Encounter,root.GetProperty("seed").GetUInt32()))
                 +Pieces(root.GetProperty("standard"),new(BattleEntryMode.Scripted,root.GetProperty("seed").GetUInt32()))
-                +Pieces(root.GetProperty("tiles"),new(BattleEntryMode.Tiles,0))+Pieces(root.GetProperty("still_tiles"),new(BattleEntryMode.StillTiles,0));
-            int corners=Wave(root.GetProperty("spin"),new(BattleEntryMode.Spin,0))+Wave(root.GetProperty("tumble"),new(BattleEntryMode.Tumble,0));
+                +Pieces(root.GetProperty("tiles"),new(BattleEntryMode.Zoom,0))+Pieces(root.GetProperty("still_tiles"),new(BattleEntryMode.Fade,0));
+            int corners=Wave(root.GetProperty("spin"),new(BattleEntryMode.Bulge,0))+Wave(root.GetProperty("tumble"),new(BattleEntryMode.Ripple,0));
             // 800b7878 / 801e8590 / 801e91f0 count 56 and 52 frames; 800b7990 clears white, 801e86a8 and 801e9308 black.
             foreach (BattleEntryMode mode in Enum.GetValues<BattleEntryMode>())
             {
                 var transition=new BattleEntryTransition(mode,1); bool standard=mode is BattleEntryMode.Encounter or BattleEntryMode.Scripted;
-                if (transition.Frames!=(standard?86:82) || transition.TriangleCount!=(mode is BattleEntryMode.Tiles or BattleEntryMode.StillTiles?140:560)) throw new Exception($"Entry {mode} has the wrong extent.");
-                if (transition.Blend!=(standard?BattleEntryBlend.Opaque:mode is BattleEntryMode.Tiles or BattleEntryMode.StillTiles?BattleEntryBlend.Add:BattleEntryBlend.Average)) throw new Exception($"Entry {mode} has the wrong blend.");
+                if (transition.Frames!=(standard?86:82) || transition.TriangleCount!=(mode is BattleEntryMode.Zoom or BattleEntryMode.Fade?140:560)) throw new Exception($"Entry {mode} has the wrong extent.");
+                if (transition.Blend!=(standard?BattleEntryBlend.Opaque:mode is BattleEntryMode.Zoom or BattleEntryMode.Fade?BattleEntryBlend.Add:BattleEntryBlend.Average)) throw new Exception($"Entry {mode} has the wrong blend.");
                 for (int frame=1;frame<=transition.Frames;frame++)
                 {
                     transition.Advance();

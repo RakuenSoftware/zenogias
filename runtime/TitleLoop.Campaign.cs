@@ -9,6 +9,9 @@ public partial class TitleLoop
 {
     public XenoWorld? Campaign { get; internal set; }
     public BattleHandoff? NativeBattle { get; private set; }
+    /// <summary>The return mode of the battle that last handed the campaign back to a field (event OP49, 8005942c).
+    /// A retained field also receives it on its BattleHandoffState; a destination field reads it here.</summary>
+    public BattleReturnMode BattleReturnMode { get; private set; }
     private (FieldView View,int Field,int Entry,int Hz,double Accumulator)? _nativeSuspendedField;
     private FieldView? _nativeMovieOwner;
     private PresentationReceipt? _nativeMovieReceipt;
@@ -30,7 +33,10 @@ public partial class TitleLoop
         if (view.BattleReturned)
         {
             if (view.BattleReturnToTitle) { _startupAction="title.return";ReturnToTitle();return; }
+            BattleReturnMode=state.Cinematic?.FieldReturn??BattleReturnMode.Reveal;
             var battle=NativeBattle??throw new InvalidOperationException("A native combat return has no campaign handoff.");
+            // 800a3148: the field publishes the battle result byte 800594d0 as script variable 0x46.
+            (Campaign??throw new InvalidOperationException("A battle return has no campaign.")).Variables.Write(Combat.BattleEncounter.FieldResultVariable,(int)view.BattleExit);
             if (battle.Resume) { Paused=true;_=ResumeCampaignField();return; }
             var destination=battle.Return??throw new InvalidOperationException("The battle has no terminal destination.");
             view.RetireTypedEvents();
@@ -40,6 +46,9 @@ public partial class TitleLoop
         {
             if (state.Cinematic.ReturnToTitle) { _startupAction="title.return"; ReturnToTitle(); return; }
             if (NativeBattle is not { } battle) throw new InvalidOperationException("A native battle return has no owning field invocation.");
+            BattleReturnMode=state.Cinematic.FieldReturn;
+            // A scripted battle leaves through OP21 (801e74b8: end byte 1), which battle end reports as result 0 (8007148c).
+            (Campaign??throw new InvalidOperationException("A battle return has no campaign.")).Variables.Write(Combat.BattleEncounter.FieldResultVariable,(int)Combat.BattleExit.Victory);
             var explicitDestination=state.Cinematic.ReturnDestination;
             if (!explicitDestination.HasValue && battle.Resume) { Paused=true; _=ResumeCampaignField(); return; }
             var destination=explicitDestination??battle.Return??throw new InvalidOperationException("The battle has no terminal destination.");
@@ -95,18 +104,12 @@ public partial class TitleLoop
         }
     }
     private BattleEntryOverlay? _battleEntry;
-    private (AudioStream Stream,string Key,float Volume)? _fieldMusic;
-    private int _fieldMusicStopTicks;
-    private bool _battleStoppedMusic;
-    /// <summary>The field's last music command, so a battle that stopped it can start it again on return.</summary>
-    public void FieldMusicChanged(AudioStream? stream,string key,float volume) { if (NativeBattle==null) _fieldMusic=stream==null?null:(stream,key,volume); }
     /// <summary>Runs the battle program's entry routine (800b8098) over the scene change. The routine draws the screen
     /// the field last showed, so that frame is read back first; a headless run has no frame and changes scene at once.</summary>
     private async System.Threading.Tasks.Task EnterBattle(BattleHandoff request)
     {
         try
         {
-            _battleStoppedMusic=false; _fieldMusicStopTicks=0;
             if (DisplayServer.GetName()!="headless")
             {
                 await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);
@@ -120,9 +123,8 @@ public partial class TitleLoop
         catch (Exception error) { FieldFailed("Native battle entry failed: "+error); }
     }
     /// <summary>The battle starts once its entry routine has returned. 800711a0 leaves the screen under an additive
-    /// white fader and, unless the battle's flag 20 hands the screen to its event script (800c3d48), releases it over
-    /// 14 frames. The field's music is stopped when the entry phase ends, 10 frames later (801e6d34, 800712a4),
-    /// except after entry mode 4.</summary>
+    /// white fader and, unless battle flag 20 hands the screen to the battle's event script (800c3d48), releases it
+    /// over 14 frames.</summary>
     private void BattleEntryCompleted()
     {
         _battleEntry=null;
@@ -134,18 +136,12 @@ public partial class TitleLoop
             field.ScreenEffect.Color=new(1,1,1,1);
             if (field.SetScreenColorEffect(new(0,0,0,1),0x14*SceneTickHz/BattleEntryTransition.SourceHz,CanvasItemMaterial.BlendModeEnum.Add,releaseWhenZero:true)!=Error.Ok) throw new InvalidOperationException("Cannot release the battle's opening fader.");
         }
-        if (!battle.KeepsFieldMusic) _fieldMusicStopTicks=0x10*SceneTickHz/BattleEntryTransition.SourceHz;
         Paused=false; ApplyCampaignHandoff();
-    }
-    private void AdvanceBattleEntryPhase()
-    {
-        if (_fieldMusicStopTicks==0 || NativeBattle==null || --_fieldMusicStopTicks!=0) return;
-        Audio.StopMusic(); _battleStoppedMusic=true;
     }
     private void DropBattleEntry()
     {
         if (_battleEntry is { } entry && IsInstanceValid(entry)) { entry.Completed-=BattleEntryCompleted; entry.QueueFree(); }
-        _battleEntry=null; _fieldMusicStopTicks=0; _battleStoppedMusic=false;
+        _battleEntry=null;
     }
     private async System.Threading.Tasks.Task ResumeCampaignField()
     {
@@ -157,13 +153,9 @@ public partial class TitleLoop
             battle.RetireTypedEvents();
             FieldView=saved.View; FieldId=saved.Field; FieldEntry=saved.Entry; SceneTickHz=saved.Hz; SceneTickAccumulator=saved.Accumulator;
             NativeBattle=null; _nativeSuspendedField=null; Audio.PresentationHz=SceneTickHz;
-            // The field's music was stopped with its sound bank (800712a4); the returning field starts it again.
-            _fieldMusicStopTicks=0;
-            if (_battleStoppedMusic && _fieldMusic is { } music && Audio.PlayMusic(music.Stream,music.Key,music.Volume)!=Error.Ok) throw new InvalidOperationException("The retained field lost its music.");
-            _battleStoppedMusic=false;
             var events=saved.View.ScriptEvents??throw new InvalidOperationException("The retained field lost its native program.");
             var handoff=saved.View.ScriptState!.BattleHandoff;
-            if (!handoff.Finish(events,handoff.Receipt)) throw new InvalidOperationException("The retained field rejected its battle return.");
+            if (!handoff.Finish(events,handoff.Receipt,BattleReturnMode)) throw new InvalidOperationException("The retained field rejected its battle return.");
             await _scenes.ChangeScene("",0,mode:SceneManager.SceneChangeMode.Resume);
             _scenes.RestorePresentationPoses(); events.Drain();
             if (Failure=="") { Paused=false; ApplyCampaignHandoff(); }

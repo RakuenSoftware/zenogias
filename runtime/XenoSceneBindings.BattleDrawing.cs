@@ -100,6 +100,8 @@ public sealed partial class XenoSceneBindings
             if (!scene.Actors.ContainsKey(actorId)) throw new ArgumentException("The battle drawing has no installed actor.");
             Integer(prefix+"source_scale",world=>world.Battle![slot].SourceScale,(world,value)=>world.Battle![slot].SourceScale=checked((int)value));
             ReadOnlyInteger(prefix+"character_id",world=>world.Battle![slot].Filled?world.Battle[slot].Character.Id:255);
+            // Event OP4B (801e7684) sets bit 0 of the participant's combat record word +0x36.
+            Integer(prefix+"status36",world=>world.Battle![slot].Character.Status36&0xffff,(world,value)=>world.Battle![slot].Character.Status36=unchecked((int)value)&0xffff);
             ReadOnlyBoolean(prefix+"mounted",world=>world.Battle![slot].Mounted);
             ReadDependency(prefix+"mounted","_event_clock");
             int gearHeight=0;

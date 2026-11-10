@@ -36,7 +36,7 @@ public sealed class ScriptEntityState : ActorPhysicsState
     }
     public override bool FollowPlayer
     {
-        get => Character!=null && (Flags0&0x01000001)==0x01000000;
+        get => PartyIdentity!=XenoWorld.EmptyPartySlot && (Flags0&0x01000001)==0x01000000;
         set => Flags0=value?Flags0|0x01000000u:Flags0&~0x01000000u;
     }
     private float _fixedFacing;
@@ -68,6 +68,9 @@ public sealed class ScriptEntityState : ActorPhysicsState
     public uint Flags4;
     public double ForcedElevation, BaseHeight;
     public CharacterState? Character;
+    /// <summary>The party identity opcode 16 bound to this actor (entity +0xe4); 255 while it is no party actor.
+    /// The field guest (11) has an identity and no <see cref="Character"/> record.</summary>
+    public int PartyIdentity=XenoWorld.EmptyPartySlot;
     public Vector3 Destination;
     public int DestinationTicks;
     public FieldDialogueStyle Dialogue;
@@ -76,7 +79,7 @@ public sealed class ScriptEntityState : ActorPhysicsState
     /// flow effects so that their observers are notified; installed physics configuration is not script state.</summary>
     public void ResetScriptRegisters()
     {
-        Jump=default; FollowSpacing=10; _fixedFacing=0; SurfaceContact=false; QueryVisible=false; Character=null;
+        Jump=default; FollowSpacing=10; _fixedFacing=0; SurfaceContact=false; QueryVisible=false; Character=null; PartyIdentity=XenoWorld.EmptyPartySlot;
         Destination=default; DestinationTicks=0; ForcedElevation=0; BaseHeight=0;
         InventorySlot=InventoryFree=ItemQuery=ItemCount=GoldOperand=PartySlotIndex=0;
         QueryColor=default; QueryMaterial=QueryCoordinate=QueryTargetCoordinate=QueryValue=0; TurnAngle=TurnDirection=TurnClamp=0;
