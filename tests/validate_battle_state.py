@@ -58,8 +58,10 @@ def main():
         overlay=unpack(disc.file(disc.dirs[1]+14));route_cases=0
         assert hashlib.sha256(overlay).hexdigest()=='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291'
         # Retail initJumpData800877e0 reads row-pair routes and emits native
-        # waypoint records. Verify mountain and desert rows, including the central jump waypoint.
-        for field,encounter in ((15,5),(53,0)):
+        # waypoint records. Verify mountain and desert rows, including the central jump waypoint,
+        # and the tournament (arena 8), castle hall (31) and Lahan (18) copies of the shared
+        # route template whose selectors 85 address slots past the four formation rows.
+        for field,encounter in ((15,5),(53,0),(131,0),(133,11),(152,14)):
             importer=BattleAssetImporter(disc,field,encounter);state=importer.battle_state([0,2])
             for origin in range(4):
                 for target in range(4):

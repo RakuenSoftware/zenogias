@@ -41,6 +41,18 @@ class BattleStateTests(unittest.TestCase):
         self.assertEqual(slots['5']['home'],dict(x=104,y=0,z=-4))
         self.assertEqual(state['battle_layout']['routes']['0']['0'],[dict(position=dict(x=107,y=0,z=-7),animation=2),dict(position=dict(x=7,y=0,z=-7),animation=3)])
 
+    def test_route_waypoints_reach_every_slot_the_retail_selector_addresses(self):
+        # Selector & 7 indexes 32-byte steps from the arena record: 0 is the
+        # central waypoint, 5..7 lie past the four formation rows (the shared
+        # `01 83 84 85` template of the tournament, Lahan and castle arenas).
+        struct.pack_into('<2h',self.importer.config,0,-640,320)
+        for step,point in ((5,(900,-128)),(6,(64,64)),(7,(-64,1280))):struct.pack_into('<2h',self.importer.config,step*32,*point)
+        self.importer.config[0x140+2*8:0x140+3*8]=bytes([0,0x01,0x83,0x84,0x85,0x06,0xff,0xff])
+        self.importer.config[0x140+8:0x140+16]=bytes([0,0x80,0x7f,0xff,0xff,0xff,0xff,0xff])
+        routes=self.importer.battle_state([0,2])['battle_layout']['routes']['0']
+        self.assertEqual(routes['2'],[dict(position=dict(x=7,y=0,z=-7),animation=2),dict(position=dict(x=207,y=0,z=-7),animation=3),dict(position=dict(x=307,y=0,z=-7),animation=3),dict(position=dict(x=900/64,y=0,z=-2),animation=3),dict(position=dict(x=1,y=0,z=1),animation=2)])
+        self.assertEqual(routes['1'],[dict(position=dict(x=-10,y=0,z=5),animation=3),dict(position=dict(x=-1,y=0,z=20),animation=2)])
+
     def test_mounted_enemy_uses_gear_resources_and_separate_formation_side(self):
         self.importer.configuration[8]=129;self.importer.configuration[24]=7
         base=0x32+0x170+0xa4

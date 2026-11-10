@@ -113,9 +113,41 @@ class GearEventsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'timed Gear pose effects'):
             self.compiler(bytes.fromhex('11 00 00 00 02 00'),1).compile()
 
-    def test_looping_pose_completion_cannot_be_approximated_by_a_timer(self):
+    def test_looping_pose_completion_waits_for_the_next_wrap_of_its_cycle(self):
+        # The fixture pose lasts 12 samples; a looping track wraps on that update.
+        nodes=self.compiler(bytes.fromhex('11 00 00 01 21 00 02 00')).compile()['catalog'][0]['nodes']
+        self.assertEqual(nodes['pc.0004']['transitions'][0]['commands'],[dict(type='wait',args=dict(ticks=24),**{'await':True})])
+        self.assertEqual(nodes['pc.0004.waiting']['transitions'][0]['to'],'pc.0006')
+        nodes=self.compiler(bytes.fromhex('11 00 00 01 01 00 05 00 21 00 02 00')).compile()['catalog'][0]['nodes']
+        self.assertEqual(nodes['pc.0008']['transitions'][0]['commands'][0]['args'],dict(ticks=14))
         with self.assertRaisesRegex(ValueError,'looping Gear pose'):
-            self.compiler(bytes.fromhex('11 00 00 01 21 00 02 00')).compile()
+            # A frame wait of exactly one cycle ends on the wrap itself.
+            self.compiler(bytes.fromhex('11 00 00 01 01 00 0c 00 21 00 02 00')).compile()
+
+    def test_looping_pose_completion_needs_a_measured_phase(self):
+        for code in ('11 00 00 01 21 fe 21 00 02 00','11 00 00 01 0a 00 21 00 02 00','11 00 00 01 36 01 04 00 06 00 21 00 02 00'):
+            with self.assertRaisesRegex(ValueError,'looping Gear pose'):
+                self.compiler(bytes.fromhex(code)).compile()
+
+    def test_camera_wait_lasts_as_long_as_the_tracks_carrying_its_tag(self):
+        code='68 00 67 01 01 00 00 08 00 00 00 00 67 01 00 03 00 0c 00 00 00 00 69 00 69 01 69 02 02 00'
+        nodes=self.compiler(bytes.fromhex(code)).compile()['catalog'][0]['nodes']
+        self.assertEqual([nodes[key]['transitions'][0]['commands'] for key in ('pc.0016','pc.0018','pc.001a')],[[dict(type='wait',args=dict(ticks=ticks),**{'await':True})] for ticks in (12,2,2)])
+        self.assertEqual(nodes['pc.001a.waiting']['transitions'][0]['to'],'pc.001c')
+        # A later track on the same channel replaces the earlier one and its tag.
+        nodes=self.compiler(bytes.fromhex('68 00 67 01 01 00 00 08 00 00 00 00 67 01 00 00 00 05 00 00 00 00 69 01 69 00 02 00')).compile()['catalog'][0]['nodes']
+        self.assertEqual([nodes[key]['transitions'][0]['commands'][0]['args']['ticks'] for key in ('pc.0016','pc.0018')],[2,3])
+
+    def test_camera_wait_needs_every_track_since_the_frame_began(self):
+        for code in ('69 00 02 00','67 01 00 03 00 0c 00 00 00 00 69 00 02 00','68 00 67 01 00 03 00 0c 00 00 00 00 21 fe 69 00 02 00','68 00 67 01 00 03 00 0c 00 00 00 00 0f 00 69 00 02 00'):
+            with self.assertRaisesRegex(ValueError,'camera wait'):
+                self.compiler(bytes.fromhex(code)).compile()
+
+    def test_bone_transform_track_is_decoded_but_not_dropped(self):
+        with self.assertRaisesRegex(ValueError,'bone transform track \\(opcode 1d\\) has no native rig owner at 0x0000'):
+            self.compiler(bytes.fromhex('1d 2a 00 02 00 01 00 00 00 00 00 00 40 00 00 00 00 00 10 00 02 00')).compile()
+        with self.assertRaisesRegex(ValueError,'Truncated Gear bone transform track'):
+            self.compiler(bytes.fromhex('1d 2a 00 02 00 01 00 00')).compile()
 
     def test_unknown_action_instructions_do_not_silently_complete(self):
         with self.assertRaisesRegex(ValueError,'unsupported opcode 7f'):

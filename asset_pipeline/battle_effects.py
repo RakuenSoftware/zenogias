@@ -389,6 +389,19 @@ class BattleEffectCompiler:
                 flow['enter'].append(dict(op='set',path=own+['approach_watch'],value=1))
                 break
             if op==0x82 and context.get('one_cycle'):break
+            if op==0xd4:
+                # Retail 800c1d4c adds its signed word to the program pointer
+                # exactly as E1 does (800c1f08), then calls the drawing's cycle
+                # callback (+0x68): the one 82 (800c1e5c) calls before it
+                # restarts the animation. Item preparation (animation 17)
+                # closes with 82 for most party sprites; Bart's (3) and party
+                # sprite 10's close with `d4 fd ff`, which repeats their last
+                # call instead of the whole animation. A one-cycle program
+                # ends at that callback either way.
+                if pc+2>len(data):raise ValueError('Truncated battle sprite cycle branch.')
+                destination=start+struct.unpack_from('<h',data,pc)[0]
+                if not context.get('one_cycle') or calls or approach is not None or destination>=start or destination not in pc_nodes:raise ValueError(f'Untranslated battle sprite cycle branch at {start:#x}: owner={identifier}.')
+                break
             if op in (0x8e,0x8f,0x80,0x81):
                 if approach is not None and 'entry' not in approach:
                     nodes[str(step)]=dict(transitions=[dict(automatic=True,end='complete')]);step+=1
