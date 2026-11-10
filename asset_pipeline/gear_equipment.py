@@ -1,5 +1,6 @@
 """Install typed Gear parts and their original kernel equipment assignments."""
 import struct
+from .name_entry import NameEntryImporter
 from .rig_assets import RigAssetImporter
 from .xenogears_disc import unpack
 from .text import messages
@@ -30,8 +31,18 @@ class GearEquipmentImporter:
                 rows.append(row)
             self.catalog[name]=rows
         kernel=disc.file(disc.dirs[16]+1)
-        self.catalog['PilotNames']=[messages(struct.pack('<IH',0,6)+bytes(kernel[i*20:i*20+20:2]).split(b'\x0f',1)[0]+b'\0')[0]['text'] for i in range(11)]
+        self.catalog['PilotNames']=self.pilot_names(kernel)
         self.catalog['Defaults']=[dict(Frame=kernel[at+2],Engine=kernel[at+3],PrimaryWeapon=kernel[at+4],SecondaryWeapon=kernel[at+5],TertiaryWeapon=kernel[at+7],Armour=kernel[at+8],Accessories=list(kernel[at+9:at+12]),Weapon=kernel[at+12],WeightCapacity=kernel[at+0x75]) for at in range(0x978,0x978+20*0xa4,0xa4)]
+
+    @staticmethod
+    def pilot_names(kernel):
+        """The eleven character names of the kernel's twenty-byte name slots.
+
+        They are menu glyphs, one per halfword (digits 10..19, hyphen 1a), not the one-byte dialogue set
+        (digits 16..1f, hyphen 13) the part-name banks use: slot 7 is 22 44 51 1a 22 44 51 = Chu-Chu, which
+        the dialogue set reads as Chu4Chu.
+        """
+        return [NameEntryImporter.decode(kernel[slot*20:slot*20+20]) for slot in range(11)]
 
     def export_catalog(self):return self.catalog
 

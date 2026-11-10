@@ -14,7 +14,18 @@ public partial class ValidateArchitecture : Node
         {
             var loop=GetNode<TitleLoop>("/root/TitleLoop");loop.Paused=true;loop.SetPhysicsProcess(false);
             var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");string output="";
-            foreach(string arg in OS.GetCmdlineUserArgs()) if(arg.StartsWith("--output=")) output=arg[9..];
+            bool chosen=false;
+            foreach(string arg in OS.GetCmdlineUserArgs())
+                if(arg.StartsWith("--output=")) output=arg[9..];
+                else if(arg.StartsWith("--assets-root=")){chosen=true;assets.RootPath=arg[14..].TrimEnd('/')+"/";assets.ReloadAssets();if(assets.Failure!="")throw new InvalidOperationException($"The installation at {assets.RootPath} did not load: {assets.Failure}");}
+            // The check needs an installed field 1 (Lahan). A named installation without it is an error; a checkout
+            // with no installation at all (an agent worktree) has nothing to check and says so.
+            if(!assets.ResolvedAssets.ContainsKey("field.1"))
+            {
+                if(chosen)throw new InvalidOperationException($"The installation at {assets.RootPath} has no field 1.");
+                GD.Print($"XENO_ARCHITECTURE_SKIP no installation with field 1 at {assets.RootPath} ({(assets.Failure==""?"no field.1 asset":assets.Failure)}); pass -- --assets-root=<installation>");
+                GetTree().Quit();return;
+            }
             string path=assets.ResolvedAssets["field.1"];byte[] original=SHA256.HashData(FileAccess.GetFileAsBytes(path));
             if(assets.ResolvedAssets.TryGetValue("field.1.events.7",out var program))assets.ResolvedAssets["field.1.events"]=program;
             loop.ChangeField(1,7);

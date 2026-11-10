@@ -231,7 +231,9 @@ Actor bounds, interaction, facing, collision-layer policy, rotations and camera
 constraints use typed renderer calls; their displaced command parsers are removed.
 
 `tests/field_runtime_ops_contracts.tscn` runs the same way and covers smaller field
-state owners. The game clock (94/95/96) is campaign state on `XenoWorld`: a mode
+state owners. Run plain `--headless` it still checks every state owner but skips the
+screen-clip pixel samples (the headless display server never emits a drawn frame) and
+reports `rendered=0`. The game clock (94/95/96) is campaign state on `XenoWorld`: a mode
 word, a field-frame counter and script variable 10 (minutes in the high byte,
 seconds in the low byte). `FieldView.AdvanceSourceTick` steps it once per field
 source tick before the frame's scripts, through the observed variable binding, so
@@ -1013,9 +1015,10 @@ fe 6a (8008a604) stores the ordering-table boundary N at 800b21d4: the frame lin
 N..0 and hangs the panorama on slot N, and the model renderer sorts by view depth / 16 (AVSZ
 with ZSF3 0x155, shifted by the field's [80050100] = 2), so N is a far cull at (N + 1) / 4
 world units. It lowers to `camera.depth_limit`, which sets the scene camera's far plane; the
-clip-space panorama is unaffected and 4095 restores the camera's own far plane. Retail starts
-every field at N = 0x720 (80070990); the runtime applies a boundary only once a script
-issues one. fe b8 (80087de0) writes the battle-entry mode for random encounters (800b2355)
+clip-space panorama is unaffected and 4095 restores the camera's own far plane. Retail's
+field entry (800705dc) stores N = 0x720 (80070984..80070990) before any script runs, so the
+bindings start every converted disc field at slot 0x720 (456.25 world units); battles, the
+world map and programs without a source field keep the camera's own far plane. fe b8 (80087de0) writes the battle-entry mode for random encounters (800b2355)
 or scripted battles (800b2356); each launch copies its register to `battle_entry/selected`
 and `BattleHandoff.Entry` carries it to the battle scene. The modes are documented on
 `BattleEntryMode`, and "Battle entry and exit" below describes how they are presented. fe 0f (8008c938) lowers to `music.transpose`, a semitone ramp
@@ -1289,7 +1292,9 @@ discarding the actor. Explicit global cues keep their original mix.
 interior loads, source preservation and actual near/far windmill events;
 `-- --output=/tmp/xeno-lahan-details` captures comparisons.
 `validate_architecture.tscn` checks source bytes/buffers, materials, caching,
-collision and doorway positions. On an isolated display, pass
+collision and doorway positions. It reads field 1 from `-- --assets-root=<installation>`
+(an error if that installation lacks it) or the default installation, and prints
+`XENO_ARCHITECTURE_SKIP` when the checkout has none. On an isolated display, pass
 `-- --output=/tmp/xeno-architecture` for original/rounded comparison views.
 
 The resolution dropdown contains only modes reported by the selected monitor.

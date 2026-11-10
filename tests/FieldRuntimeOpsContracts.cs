@@ -230,8 +230,13 @@ public partial class FieldRuntimeOpsContracts : Node, IFlowPresentation<XenoPres
         if (mask.Visible || state.ClipWidth != 320 || state.ClipHeight != 224) throw new Exception("A new field did not start with the whole frame.");
         field.Camera.Current = true; _events.Start(0); _events.Drain();
         if (!field.FieldEnvironment!.Environment.BackgroundColor.IsEqualApprox(new(1, 0, 0))) throw new Exception("Bound colour bytes did not reach the clear colour.");
+        // The headless display server never draws, so FramePostDraw is never emitted and awaiting it would hang:
+        // without a renderer only the mask and field state are checked and the pass line says rendered=0.
+        bool rendered = DisplayServer.GetName() != "headless";
+        if (!rendered) GD.Print("XENO_FIELD_SCREEN_CLIP_NOTE headless display server: pixel checks skipped; run under a rendering display (gamescope --backend headless) to check the drawn frame.");
         async System.Threading.Tasks.Task<(Color Inside, Color Outside, Color Margin)> Sample()
         {
+            if (!rendered) return default;
             for (int frame = 0; frame < 3; frame++) await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
             using var image = GetViewport().GetTexture().GetImage(); var visible = GetViewport().GetVisibleRect().Size;
             var pixels = new Vector2(image.GetWidth(), image.GetHeight()) / visible; var scale = field.DialogueLayer.Scale; var origin = field.DialogueLayer.Position;
@@ -240,18 +245,19 @@ public partial class FieldRuntimeOpsContracts : Node, IFlowPresentation<XenoPres
         }
         static bool Red(Color color) => color.R > .9f && color.G < .1f && color.B < .1f;
         static bool Black(Color color) => color.R < .05f && color.G < .05f && color.B < .05f;
-        var open = await Sample(); if (!Red(open.Inside) || !Red(open.Outside) || !Red(open.Margin)) throw new Exception("The unclipped frame is not the bound clear colour: " + open);
+        var open = await Sample(); if (rendered && (!Red(open.Inside) || !Red(open.Outside) || !Red(open.Margin))) throw new Exception("The unclipped frame is not the bound clear colour: " + open);
         _events.Start(1); _events.Drain();
         if (!mask.Visible || mask.Source != new Rect2(80, 56, 160, 112) || state.ClipX != 80 || state.ClipWidth != 160) throw new Exception("The clip rectangle lost a literal or bound operand: " + mask.Source);
-        var clipped = await Sample(); if (!Red(clipped.Inside) || !Black(clipped.Outside) || !Black(clipped.Margin)) throw new Exception("The clip rectangle did not black out its outside: " + clipped);
+        var clipped = await Sample(); if (rendered && (!Red(clipped.Inside) || !Black(clipped.Outside) || !Black(clipped.Margin))) throw new Exception("The clip rectangle did not black out its outside: " + clipped);
         _events.Start(2); _events.Drain(); var closed = await Sample();
-        if (!Black(closed.Inside) || !Black(closed.Outside)) throw new Exception("An empty clip rectangle still showed the frame: " + closed);
+        if (!mask.Visible || mask.Source.HasArea()) throw new Exception("An empty clip rectangle did not reach the mask: " + mask.Source);
+        if (rendered && (!Black(closed.Inside) || !Black(closed.Outside))) throw new Exception("An empty clip rectangle still showed the frame: " + closed);
         _events.Start(3); _events.Drain(); var restored = await Sample();
-        if (mask.Visible || !Red(restored.Inside) || !Red(restored.Outside) || !Red(restored.Margin)) throw new Exception("Restoring the whole frame kept the mask: " + restored);
+        if (mask.Visible || rendered && (!Red(restored.Inside) || !Red(restored.Outside) || !Red(restored.Margin))) throw new Exception("Restoring the whole frame kept the mask: " + restored);
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (int repeat = 0; repeat < 1024; repeat++) { _events.Start(1); _events.Drain(); _events.Start(3); _events.Drain(); _events.Start(0); _events.Drain(); }
         long bytes = GC.GetAllocatedBytesForCurrentThread() - before; if (bytes != 0) throw new Exception("Clip or background changes allocate: " + bytes);
         state.Events = null; field.Free();
-        GD.Print("XENO_FIELD_SCREEN_CLIP_PASS runtime_bytes=", bytes, " repeat=1024 rendered_inside=1 rendered_outside_black=1 empty_rectangle=1 restored=1 bound_operands=1 bound_background_bytes=1");
+        GD.Print("XENO_FIELD_SCREEN_CLIP_PASS runtime_bytes=", bytes, " repeat=1024 rendered=", rendered ? 1 : 0, " rendered_inside=", rendered ? 1 : 0, " rendered_outside_black=", rendered ? 1 : 0, " empty_rectangle=1 restored=1 bound_operands=1 bound_background_bytes=1");
     }
 }

@@ -39,7 +39,9 @@ def record(raw,gear):
 
 def main():
  with XenogearsDisc(sys.argv[1]) as disc:
-  merchant=GearMerchantImporter(disc,2).export_catalog();catalog=GearEquipmentImporter(disc).export_catalog();exe=disc.executable();overlay=disc.file(disc.dirs[16]+8);kernel=disc.file(disc.dirs[16]+1)
+  merchant=GearMerchantImporter(disc,2).export_catalog();catalog=GearEquipmentImporter(disc).export_catalog()
+  if catalog['PilotNames']!=['Fei','Elly','Citan','Bart','Billy','Rico','Emeralda','Chu-Chu','Maria','Citan','Emeralda']:raise SystemExit('Pilot names were not decoded from the menu glyph slots: '+repr(catalog['PilotNames']))
+  exe=disc.executable();overlay=disc.file(disc.dirs[16]+8);kernel=disc.file(disc.dirs[16]+1)
   parts=RigAssetImporter.parts(disc.file(disc.dirs[16]));tables={member:unpack(parts[member]) for member in (16,17,18,19,42)}
  cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
  load,size=struct.unpack_from('<II',exe,24);cpu.mem_write(load&0x1fffffff,exe[2048:2048+size]);cpu.mem_write(0x1c5000,overlay)

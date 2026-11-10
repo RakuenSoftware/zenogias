@@ -9,6 +9,18 @@ public sealed partial class XenoSceneBindings
 {
     private float? _unlimitedFar;
 
+    /// <summary>Retail field entry (800705dc) stores ordering-table boundary 0x720 at 800b21d4 (80070984..80070990)
+    /// before any script runs; fe 6a (8008a604) is its only other writer.</summary>
+    public const int FieldEntryDepthLimit=0x720;
+
+    /// <summary>Slot = view depth / 16 at 64 depth units per world unit, so slot N culls beyond (N + 1) / 4 world
+    /// units; the full table (4095) spans every depth and keeps the scene camera's own far plane.</summary>
+    private void ApplyDepthLimit(int boundary)
+    {
+        float unlimited=_unlimitedFar??=_scene.Camera.Far; Field.DepthLimit=boundary;
+        _scene.Camera.Far=boundary==4095?unlimited:Math.Max(_scene.Camera.Near*2,(boundary+1)/4f);
+    }
+
     /// <summary>fe 6a ordering-table boundary, fe 0f music transposition and fe d0 character record overwrite.</summary>
     private Func<XenoWorld,XenoPresentation> BindAuthoredCommand(JsonElement command)
     {
@@ -22,13 +34,10 @@ public sealed partial class XenoSceneBindings
                 if (property.Name=="slot") slot=IntegerPath(property.Value); else throw new ArgumentException("Unbound depth limit operand: "+property.Name);
             if (slot==null || args.TryGetProperty("slot",out literal) && literal.GetInt32() is <0 or >4095) throw new ArgumentException("A depth limit needs an ordering-table slot.");
             // The panorama is a clip-space backdrop with an unbounded cull box, so the far plane never removes it.
-            var scene=_scene; var field=Field; float unlimited=_unlimitedFar??=scene.Camera.Far;
             var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt _)=>
             {
                 long boundary=slot(world); if (boundary is <0 or >4095) return Error.InvalidParameter;
-                field.DepthLimit=(int)boundary;
-                // Slot = view depth / 16 at 64 depth units per world unit; the full table spans every depth.
-                scene.Camera.Far=boundary==4095?unlimited:Math.Max(scene.Camera.Near*2,(boundary+1)/4f); return Error.Ok;
+                ApplyDepthLimit((int)boundary); return Error.Ok;
             });
             return _=>prepared;
         }

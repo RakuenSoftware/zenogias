@@ -190,8 +190,10 @@ public sealed class XenoFieldState
     public int? SoundRadius;
     /// <summary>Battle-entry mode registers written by fe b8 and copied at each battle launch.</summary>
     public readonly BattleEntryRegisters BattleEntry = new();
-    /// <summary>Ordering-table boundary (800b21d4) once a script issues fe 6a: slots above it are not drawn, a far
-    /// cull at (slot + 1) / 4 world units; 4095 is the whole table. Until then the scene camera's own far plane applies.</summary>
+    /// <summary>Ordering-table boundary (800b21d4): slots above it are not drawn, a far cull at (slot + 1) / 4 world
+    /// units; 4095 is the whole table. A disc field starts at retail's field-entry value 0x720 (80070984) and fe 6a
+    /// replaces it; a battle, the world map or a program without a source field has none and keeps the scene
+    /// camera's own far plane.</summary>
     public int? DepthLimit;
     public int GearShadowScale;
     public int AudioBank=-1;

@@ -95,6 +95,26 @@ class FieldAssetTests(unittest.TestCase):
         vertices=model['blocks'][0]['groups'][0]['vertices']
         self.assertEqual(vertices,[[0,0,0],[1,0,0],[0,0,1]])
 
+    def test_shared_palette_uploads_use_the_retail_transfer_size(self):
+        # 800adc44: image 4's palette is stored 16x16 but transferred 16x1 to (256,244). The letter palette
+        # image 2 put on row 245 before it, and the rows below, must survive.
+        from unittest.mock import Mock
+        def tim(rows,first):
+            palette=struct.pack(f'<I4H{16*rows}H',12+32*rows,0,0,16,rows,*[first+index for index in range(16*rows)])
+            return struct.pack('<2I',16,8)+palette+struct.pack('<I4HH',14,0,0,1,1,0x7777)
+        images=[tim(1,0x100*(index+1)) for index in range(8)];images[4]=tim(16,0x4000)
+        offsets=[36];[offsets.append(offsets[-1]+len(image)) for image in images[:-1]]
+        common=struct.pack('<9I',8,*offsets)+b''.join(images)
+        importer=FieldAssetImporter.__new__(FieldAssetImporter);importer.field=19;importer.vram=[0]*(1024*512)
+        importer.disc=Mock();importer.disc.dirs=[0]*5;importer.disc.file.side_effect=[common,bytes(28)]
+        importer.load_textures()
+        words=importer.texture_words
+        self.assertEqual(words[244,256:272].tolist(),[0x4000+index for index in range(16)])
+        self.assertEqual(words[245,256:272].tolist(),[0x300+index for index in range(16)])
+        self.assertEqual((words[242,256],words[243,256],words[246,256],words[247,256],words[251,0]),(0x400,0x200,0x800,0x600,0x100))
+        self.assertFalse(words[248:260,256:272].any())
+        self.assertEqual([int(words[y,x]) for x,y in ((672,448),(640,480),(668,448),(640,448),(640,496),(960,320),(664,448),(648,448))],[0x7777]*8)
+
     def test_narrow_texture_strip_uses_chunk_height_instead_of_nominal_sector_rows(self):
         from unittest.mock import Mock
         common=bytearray(58);struct.pack_into('<I8I',common,0,8,*([36]*8))

@@ -1677,6 +1677,10 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(NameEntryImporter.decode(raw),'Chu-Chu')
         self.assertEqual(NameEntryImporter.decode(bytes.fromhex('36004100480050003d00480048001a0012000f00')),'Weltall-2')
         with self.assertRaisesRegex(ValueError,'Unverified name glyph'):NameEntryImporter.decode(bytes.fromhex('5700')+bytes.fromhex('0f00')*9)
+        # The Gear catalogue's pilot names are the same slots, not dialogue text (which reads 1a as the digit 4).
+        from asset_pipeline.gear_equipment import GearEquipmentImporter
+        kernel=bytearray(bytes.fromhex('0f00')*10*11);kernel[7*20:8*20]=raw;kernel[0:6]=bytes.fromhex('250041004500')
+        self.assertEqual(GearEquipmentImporter.pilot_names(bytes(kernel)),['Fei']+['']*6+['Chu-Chu']+['']*3)
         importer=NameEntryImporter.__new__(NameEntryImporter)
         importer.names=['Fei','Elly','Citan','Bart','Billy','Rico','Emeralda','Chu-Chu','Maria','Citan','Emeralda']+['Gear%d'%index for index in range(20)]
         importer.table=bytes(0x20)+bytes([slot for index in range(31) for slot in ((2,2,9) if index==2 else (7,18,18) if index==7 else (index,index,index))])
@@ -2100,8 +2104,11 @@ class FieldEventsTests(unittest.TestCase):
     def test_particle_range_selector_outside_its_modes_changes_nothing(self):
         # fe bd (80088b68) ORs 0x80 for 1, 0x40 for 2 and zero otherwise.
         self.assertEqual(self.edge(bytes.fromhex('febd 0180 0080 0080'))['commands'][0]['args'],dict(actor='0',range_mode='circle'))
-        edge=self.edge(bytes.fromhex('febd 0a80 0080 0080'))
-        self.assertEqual((edge['commands'],edge['effects'],edge['to']),([],[],'pc.0008'))
+        self.assertEqual(self.edge(bytes.fromhex('febd 0280 0080 0080'))['commands'][0]['args'],dict(actor='0',range_mode='line'))
+        for selector in ('0080','0a80'):
+            # Zero is not "random": it leaves a circle or line flag set earlier in place.
+            edge=self.edge(bytes.fromhex('febd '+selector+' 0080 0080'))
+            self.assertEqual((edge['commands'],edge['effects'],edge['to']),([],[],'pc.0008'))
 
     def test_point_distance_measures_variables_or_signed_immediates(self):
         # fe 73 (8009861c): destination@2, points (a@4,b@6) and (c@8,d@10), immediate flags@12.
