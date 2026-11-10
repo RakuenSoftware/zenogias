@@ -24,6 +24,26 @@ class FieldEventsTests(unittest.TestCase):
             flow=FieldEventCompiler(bundle(bytes((opcode,0xfb,0))),field=69).compile()['flow']
             self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args'],dict(actor='0',visible=visible))
 
+    def test_direction_facing_resolves_party_slot_operands(self):
+        # 67 (8009abfc -> 8009a958): actor operand through 8009cdb4.
+        header=bytearray(0x84+3*64);struct.pack_into('<I',header,0x80,3)
+        flow=FieldEventCompiler(bytes(header)+bytes.fromhex('67fd0280 00'),field=69,actor=1).compile()['flow']
+        edges=flow['nodes']['pc.0000']['transitions']
+        self.assertEqual([edge.get('when') for edge in edges],[dict(path=['party_actors','2'],value=target) for target in range(3)]+[None])
+        self.assertEqual(edges[1]['commands'],[dict(type='actor.face',args=dict(actor='1',angle=2,relative_camera=False),**{'await':False})])
+
+    def test_facing_resolves_party_slot_operands(self):
+        # fe 17 (8009aa00): both operands through 8009cdb4; an empty slot skips.
+        header=bytearray(0x84+3*64);struct.pack_into('<I',header,0x80,3)
+        flow=FieldEventCompiler(bytes(header)+bytes((0xfe,0x17,0xfe,0x02,0)),field=69,actor=1).compile()['flow']
+        edges=flow['nodes']['pc.0000']['transitions']
+        self.assertEqual([edge.get('when') for edge in edges],[dict(path=['party_actors','1'],value=target) for target in range(3)]+[None])
+        self.assertEqual(edges[2]['commands'],[dict(type='actor.face_actor',args=dict(actor='2',target='2'),**{'await':False})])
+        self.assertTrue(all(edge['to']=='pc.0004' for edge in edges))
+        flow=FieldEventCompiler(bytes(header)+bytes((0xfe,0x17,0xfb,0xfd,0)),field=69,actor=1).compile()['flow']
+        edges=flow['nodes']['pc.0000']['transitions']
+        self.assertEqual(edges[0],dict(automatic=True,when=dict(path=['party_actors','2'],value=0),commands=[dict(type='actor.face_actor',args=dict(actor='1',target='0'),**{'await':False})],to='pc.0004'))
+
     def test_own_flag_tests_share_the_selected_actor_branches(self):
         # fe 30..33 (8008e3e8..8008e46c -> 8008e148): mask@2, jump@4, length 6.
         for ex,bank,shift in ((0x30,'flags0',0),(0x31,'flags0',16),(0x33,'flags4',16)):

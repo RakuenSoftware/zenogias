@@ -40,6 +40,32 @@ class AudioInstallationReuse(unittest.TestCase):
         self.assertEqual(records[1]['source']['sample_banks'],[4,0,42])
         self.assertEqual(records[1]['source']['additional_bank_sha256'],records[2]['source']['additional_bank_sha256'])
 
+    def test_field_music_selects_the_resident_common_bank1(self):
+        def bank(identifier):
+            result=bytearray(48);result[:4]=b'wds ';struct.pack_into('<H',result,32,identifier);return bytes(result)
+        reads=[]
+        class Disc:
+            path=Path('/owned/disc.bin');dirs={28:1000}
+            def file(self,index):
+                reads.append(index)
+                if index==24:return bank(0)
+                if index==26:return bank(1)
+                if index==1066:
+                    sequence=bytearray(32);sequence[:4]=b'seds';struct.pack_into('<H',sequence,22,5);return bytes(sequence)
+                if index==1017:return bank(5)
+                raise AssertionError(index)
+        def render(arguments,**_):
+            job=json.loads(Path(arguments[-1].removeprefix('--audio-job=')).read_text());records=[]
+            for request in job['requests']:
+                banks=[struct.unpack_from('<H',Path(p).read_bytes(),32)[0] for p in request['additional_banks']]
+                records.append(dict(source=dict(sample_banks=[5]+banks)) if 1 in banks else dict(required_sample_bank=1))
+            Path(job['result']).write_text(json.dumps(records))
+            return type('Result',(),dict(returncode=0,stdout='',stderr=''))()
+        with tempfile.TemporaryDirectory() as temporary,patch.dict('os.environ',{'GODOT_BIN':'owned-godot'}),patch('asset_pipeline.audio_assets.subprocess.run',side_effect=render):
+            records=AudioAssetImporter(Disc()).render([('music',24,Path(temporary)/'24.wav')])
+        self.assertEqual(records[0]['source']['sample_banks'],[5,0,1])
+        self.assertNotIn(1019,reads)
+
     def test_gear_sound_banks_share_the_overlay_resource_route_and_sequence_layout(self):
         def bank(identifier):
             result=bytearray(48);result[:4]=b'wds ';struct.pack_into('<H',result,32,identifier);return bytes(result)

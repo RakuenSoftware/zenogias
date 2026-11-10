@@ -13,7 +13,7 @@ from .text import messages
 
 
 # Fields whose complete event scripts have been checked on the chronological route.
-VERIFIED_FIELDS=frozenset((490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 278, 280, 281, 287, 293, 515))
+VERIFIED_FIELDS=frozenset((490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 278, 280, 281, 282, 287, 288, 289, 290, 291, 292, 293, 295, 299, 301, 302, 304, 515))
 
 # Campaign cells at [8005a39c] (0x8006d634) that field scripts share with the world-map program
 # (private FAT file 37). The map readers and writers are cited in runtime/WorldMapTravelState.cs.
@@ -1172,10 +1172,17 @@ class FieldEventCompiler:
                 target=self.actor if target==0xfb else target
                 if target>=self.actors:raise ValueError(f'Unresolved camera-relative facing actor {target:#x} at {pc:#x}')
                 commands.append(face(target))
+            elif op==0x67 and self.code[pc+1] in (0xfd,0xfe):
+                # 8009abfc -> 8009a958 resolves operand@1 with 8009cdb4 (fe/fd =
+                # second/third party actors) and skips an empty slot (0xff).
+                length=4;slot=str(0xff-self.code[pc+1]);angle=immediate(2)%8;following=self.node_name(pc+length,stack)
+                self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=['party_actors',slot],value=actor),commands=[dict(type='actor.face',args=dict(actor=str(actor),angle=angle,relative_camera=False),**{'await':False})],to=following) for actor in range(self.actors)]+[dict(automatic=True,to=following)])
+                queue.append((pc+length,stack));continue
             elif op in (0x67,0xaa):
                 length = 4 if op==0x67 else 2
                 target = self.code[pc+1] if op==0x67 else self.actor
                 target = self.actor if target==0xfb else self.player_actor if target==0xff else target
+                if target>=self.actors:raise ValueError(f'Unresolved facing actor {target:#x} at {pc:#x}')
                 value = immediate(2) if op==0x67 else self.code[pc+1]
                 command('actor.face',dict(actor=str(target),angle=(value+(4 if op==0xaa else 0))%8,relative_camera=op==0xaa))
             elif op==0xf8:
@@ -1319,6 +1326,23 @@ class FieldEventCompiler:
                 set_value(['entities',str(actor),'enabled'],op == 0x28)
                 if op == 0x29:command('actor.visible',dict(actor=str(actor),visible=False))
                 command('actor.stop',dict(actor=str(actor)))
+            elif op==0xfe and ex==0x17 and (self.code[pc+2] in (0xfd,0xfe) or self.code[pc+3] in (0xfd,0xfe)):
+                # 8009aa00 resolves both operands with 8009cdb4 (fe/fd = the
+                # second/third party actors), skips the instruction when either
+                # slot is empty (0xff) and turns the first toward the second.
+                length=4;following=self.node_name(pc+length,stack)
+                def candidates(operand):
+                    if operand in (0xfd,0xfe):return [(dict(path=['party_actors',str(0xff-operand)],value=target),target) for target in range(self.actors)]
+                    resolved=self.actor if operand==0xfb else self.player_actor if operand==0xff else operand
+                    if resolved>=self.actors:raise ValueError(f'Unresolved facing actor at {pc:#x}')
+                    return [(None,resolved)]
+                transitions=[]
+                for first_when,first in candidates(self.code[pc+2]):
+                    for second_when,second in candidates(self.code[pc+3]):
+                        conditions=[when for when in (first_when,second_when) if when]
+                        transitions.append(dict(automatic=True,when=conditions[0] if len(conditions)==1 else {'all':conditions},commands=[dict(type='actor.face_actor',args=dict(actor=str(first),target=str(second)),**{'await':False})],to=following))
+                self.nodes[key]=dict(transitions=transitions+[dict(automatic=True,to=following)])
+                queue.append((pc+length,stack));continue
             elif op == 0x6f or (op==0xfe and ex==0x17):
                 length = 2 if op==0x6f else 4
                 actor = self.actor
