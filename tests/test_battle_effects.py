@@ -654,6 +654,15 @@ class BattleEffectsTests(unittest.TestCase):
         self.assertEqual(edge['effects'][-2],dict(op='math',path=['battle_effects','effect','move_operand'],operator='bit_and',value=255,bits=8,signed=True))
         self.assertEqual(compiler.world['effect']['vertical_speed'],0.0)
 
+    def test_a_local_read_before_the_task_writes_it_is_rejected_as_heap_residue(self):
+        # Battle 79:0 guest Gear death drawing (resident bank 0x77d): b8 02 c8 a0 00 e5 00 64. A0 takes the
+        # reserved local before e5 writes it; task objects are malloc'd (800233a4) and never cleared there.
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('b802 c8a000 e50064 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        with self.assertRaisesRegex(ValueError,r'0xa0 at 0x8 reads task local 14 before the task writes it'):
+            compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+
     def test_local_stack_operand_is_signed(self):
         # Retail 80021494 subtracts the signed B8 operand: b8 fe releases the two locals b8 02 reserved.
         compiler=BattleEffectCompiler(None)
