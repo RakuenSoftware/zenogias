@@ -42,6 +42,9 @@ public sealed class ScriptEntityState : ActorPhysicsState
     /// <summary>Retail 80081234 runs the surface push (80082620) for a body whose flags0 has neither 0x1 (disabled)
     /// nor 0x10000 and whose flags4 & 0x600 is not 0x200.</summary>
     public override bool SurfacePushed => (Flags0&0x10001)==0 && (Flags4&0x600)!=0x200;
+    /// <summary>Retail 80084158 skips only a disabled entity (flags0 bit 0) and tests the model surface (flags4 0x80, 800842ac)
+    /// before the body-collision bit 0x80 (80084480): a surface does not need its body to collide.</summary>
+    public override bool SurfaceEnabled => (Flags0&1)==0;
     private float _fixedFacing;
     public override float? FixedFacing
     {
