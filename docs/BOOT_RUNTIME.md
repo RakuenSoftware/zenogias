@@ -218,6 +218,25 @@ The converter no longer emits a second roster-rebuild operation. Party-slot view
 read active membership directly and return the original empty-slot sentinel.
 The qualifier also checks full-party admission, unchanged membership and direct
 availability changes without allocating during repeated joins/removals.
+A party member can also join after its field has loaded (`fe 18`/`fe c6` followed
+by `fe 1a`). Retail 0x8008b978 then resets the entity record of the first actor
+whose initializer starts `16 <character>`, copies the leader's placement, runs
+that initializer synchronously and gathers the following party actors on the
+leader; in Gear graphics mode it does the same for the Gear actor registered for
+the joined party slot. The converter lowers this to ordinary flow effects on the
+joining actor (default flags, a new script generation, the cleared
+`initialized` word and count that restart its own script-0 flow) and waits for
+that initializer before the calling script continues. `actor.reinitialize` and
+`party.regroup` own the scene side. There is no runtime opcode path.
+`tests/validate_party_reinitialization.py disc1.bin --installation=<owned install>`
+converts field 625 unmodified, requests its original party-change script
+(actor 1, script 4) headlessly and checks the two joining actors against the
+canonical roster. It selects the field's initializers, that script and the
+joining actors' update scripts; pass `--whole-field` to run every controller.
+The Gear-mode branch and a parked initializer's restart have conversion tests
+only. Party identity 11 is Margie as a field guest (directory 4 file 16); the
+kernel has no twelfth character record, so her joins and `16 0b` actors stay
+explicit conversion errors until the roster has a field-only guest membership.
 The owned-field qualifier also accepts `--field-program=<converted-program>`.
 Its ready-state idle fixture validates original source waits independently of
 the unconverted render initializers; it is not a village-completion claim.
