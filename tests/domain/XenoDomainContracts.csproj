@@ -40,6 +40,7 @@
     <Compile Include="../../runtime/FieldMenuStates.cs" />
     <Compile Include="../../runtime/MainMenuState.cs" />
     <Compile Include="../../runtime/MainMenuItems.cs" />
+    <Compile Include="../../runtime/MainMenuDebugItems.cs" />
     <Compile Include="../../runtime/CharacterEquipment.cs" />
     <Compile Include="../../runtime/MainMenuStatus.cs" />
     <Compile Include="../../runtime/MainMenuEquip.cs" />
@@ -53,6 +54,7 @@
     <Compile Include="MainMenuPanelContracts.cs" />
     <Compile Include="../../runtime/MainMenuFile.cs" />
     <Compile Include="MainMenuFileContracts.cs" />
+    <Compile Include="DebugItemContracts.cs" />
     <Compile Include="CharacterEquipmentContracts.cs" />
     <Compile Include="MainMenuContracts.cs" />
     <Compile Include="FieldItemContracts.cs" />

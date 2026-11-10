@@ -326,9 +326,18 @@ public partial class ValidateMainMenu : Node
             await Action("ui_cancel");
             if(menu.GearScreen!=null || state.Entry!=MainMenuEntry.Gear)throw new Exception("Cancel did not return from the Gear entry.");
             await Action("ui_up",3);
+            // Debug Skill (item 34, 801e5178): fixed ability records for everyone, every character recruited.
+            bank[0]=new() {Item=34,Quantity=1};
+            await Action("ui_down");await Action("ui_accept");
+            items=menu.Items??throw new Exception("The Items entry did not open.");
+            if(!items.Usable(0))throw new Exception("Debug Skill is not usable from the field menu.");
+            await Action("ui_accept",3);
+            if(members[1].Abilities1!=0xfff0 || members[1].GearCommandFlags!=0xc000 || !members[8].Available || bank[0].Item!=0 || menu.Status!="Used Debug Skill.")throw new Exception("Debug Skill did not rewrite the ability records.");
+            await Capture(capture,"items-debug-skill");
+            await Action("ui_cancel");await Action("ui_up");
             await Action("ui_down",5);await Action("ui_accept");
             if(menu.IsOpen || closed!=4 || state.RememberedCursor!=(int)MainMenuEntry.Items)throw new Exception("Exit did not leave the menu.");
-            GD.Print($"XENO_MAIN_MENU_PASS entries={catalog.Labels.Length} remembered_cursor=1 gear_refused=1 items_list=1 mark_use_swap=1 target_step=1 consume_clear=1 battle_only_inert=1 location_gate=1 drive=1 party_item=1 paging=1 status_recalculation=1 status_members=1 agility_quirk=1 equip_rows=1 equip_candidates=1 equip_preview=1 equip_exchange=1 equip_cancel=1 equip_full_stack_quirk=1 equip_exclusive_group=1 equip_member=1 equip_from_status=1 equip_ammunition=1 abilities_list=1 ability_use=1 ability_refusal=1 ability_ep_short=1 abilities_from_status=1 skills_list=1 deathblow_buttons=1 file_options=1 file_save=1 file_copy=1 file_delete=1 play_time=1 experience_to_next=1 gear_page=1 gear_mirror=1 gear_equip=1 gear_option=1 gear_abilities=1 gear_boarding=1 closed={closed}");
+            GD.Print($"XENO_MAIN_MENU_PASS entries={catalog.Labels.Length} remembered_cursor=1 gear_refused=1 items_list=1 mark_use_swap=1 target_step=1 consume_clear=1 battle_only_inert=1 location_gate=1 drive=1 party_item=1 paging=1 status_recalculation=1 status_members=1 agility_quirk=1 equip_rows=1 equip_candidates=1 equip_preview=1 equip_exchange=1 equip_cancel=1 equip_full_stack_quirk=1 equip_exclusive_group=1 equip_member=1 equip_from_status=1 equip_ammunition=1 abilities_list=1 ability_use=1 ability_refusal=1 ability_ep_short=1 abilities_from_status=1 skills_list=1 deathblow_buttons=1 file_options=1 file_save=1 file_copy=1 file_delete=1 play_time=1 experience_to_next=1 gear_page=1 gear_mirror=1 gear_equip=1 gear_option=1 gear_abilities=1 gear_boarding=1 debug_skill=1 closed={closed}");
             GetTree().Quit();
         }
         catch(Exception error){GD.PushError(error.ToString());GetTree().Quit(1);}
