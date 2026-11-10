@@ -309,6 +309,59 @@ class FieldAssetImporter:
         result[(words!=0)&(result==0)]=1
         return result|(words&0x8000)
 
+    @staticmethod
+    def atomic_texture_runs(program):
+        """Group e1 copies that execute in one script step.
+
+        Returns {patch: run} where run is the ordered tuple of fixed-operand
+        texture patches reached through single unconditional edges that carry
+        only one textures.patch command each.
+        """
+        edges={}
+        for flow in program['catalog']:
+            for name,node in flow['nodes'].items():
+                for edge in node['transitions']:
+                    commands=edge.get('commands',[])
+                    if len(commands)==1 and commands[0]['type']=='textures.patch' and 'patch' in commands[0]['args'] and not commands[0].get('args_from'):
+                        edges[(flow['id'],name)]=(commands[0]['args']['patch'],edge.get('to'),len(node['transitions'])==1 and not edge.get('when'))
+        runs={};starts=set(edges)-{(key[0],target) for key,(_,target,_) in edges.items()}
+        for start in starts:
+            run=[];key=start
+            while key in edges:
+                patch,target,single=edges[key];run.append(patch)
+                if not single:break
+                key=(key[0],target)
+            for patch in run:
+                if patch in runs and runs[patch]!=tuple(run):raise ValueError('A texture copy belongs to two different script steps.')
+                runs[patch]=tuple(run)
+        return runs
+
+    def compose_texture_runs(self,texture,groups,runs,operations,clean_words,originals):
+        """Whole pictures for runs that rewrite every rectangle this picture reads, or None."""
+        targets=set(groups);patches={patch for members in groups.values() for patch in members}
+        if not all(patch in runs for patch in patches):return None
+        for patch in patches:
+            if not targets<={target for target,members in groups.items() for member in members if member in runs[patch]}:return None
+        composed={};saved_words,saved_textures=self.texture_words,self.textures
+        try:
+            for run in {runs[patch] for patch in patches}:
+                self.texture_words=clean_words.copy()
+                for patch in run:
+                    operation=operations[patch]
+                    if not isinstance(operation,bytes) or operation[0]!=0xe1:raise ValueError('A composed texture run holds an upload.')
+                    sx,sy,width,height,dx,dy=struct.unpack_from('<6H',operation,1)
+                    if sx+width>1024 or dx+width>1024 or sy+height>512 or dy+height>512:raise ValueError('Texture animation exceeds its atlas.')
+                    self.texture_words[dy:dy+height,dx:dx+width]=self.texture_words[sy:sy+height,sx:sx+width].copy()
+                self.textures={}
+                _,status,clut,*region=texture.split('-')
+                if region and region[0]=='atlas':self.texture(int(status,16),int(clut,16),layout=self.texture_layouts[texture])
+                else:self.texture(int(status,16),int(clut,16),tuple(map(int,region)) if region else None)
+                image=self.textures[texture]
+                for patch in run:
+                    if patch in patches:composed[patch]=image
+        finally:self.texture_words,self.textures=saved_words,saved_textures
+        return composed
+
     def texture(self, status, clut, rect=None, *, layout=None):
         if layout is not None:
             width,height,regions=layout
@@ -874,6 +927,7 @@ class FieldAssetImporter:
                 document['texture_patches'][patch] = {}
             self.texture_words = words
             self.textures = originals
+            atomic_runs = self.atomic_texture_runs(program)
             writers = {}
             for patch,changed in decoded.items():
                 for texture in changed:writers.setdefault(texture,{}).setdefault(targets[patch],[]).append(patch)
@@ -884,6 +938,19 @@ class FieldAssetImporter:
                         name = f'patch-{patch}-{texture}'
                         decoded[patch][texture].save(destination/(name+'.png'))
                         document['texture_patches'][patch][texture] = name
+                    continue
+                # e1 (80091bbc) copies with MoveImage (80091adc) and advances
+                # pc by 0xe (80091dd4) without yielding, so consecutive copies
+                # land in one script step before the next frame is drawn. When
+                # every write to this picture belongs to such a run and each
+                # run rewrites every rectangle the picture reads, the picture
+                # after a run is independent of earlier writes: each patch of
+                # the run installs the whole composed picture.
+                composed=self.compose_texture_runs(texture,groups,atomic_runs,operations,clean_words,originals)
+                if composed is not None:
+                    for patch,image in composed.items():
+                        name=f'patch-{patch}-{texture}';image.save(destination/(name+'.png'))
+                        document['texture_patches'][patch][texture]=name
                     continue
                 # Several rectangles of one picture change independently, so
                 # the picture holds the last copy to each: a patch is then the

@@ -353,3 +353,21 @@ class FieldAssetTests(unittest.TestCase):
             self.assertEqual(message['auto_close_ticks'],1)
         with self.assertRaisesRegex(ValueError,'Nonterminal confirmable'):
             messages(struct.pack('<IH2B',0,8,24,4)+bytes((32,15,13,128,33,0)))
+
+
+class AtomicTextureRunTests(unittest.TestCase):
+    @staticmethod
+    def program(nodes):
+        return dict(catalog=[dict(id='flow',nodes=nodes)])
+
+    def test_consecutive_copies_form_one_script_step(self):
+        patch=lambda name,to:dict(transitions=[dict(to=to,commands=[dict(type='textures.patch',args=dict(patch=name))])])
+        nodes={'a':patch('05c7','b'),'b':patch('05d5','c'),'c':dict(transitions=[dict(to='d',commands=[dict(type='wait',args=dict(ticks=31))])]),'d':patch('0612','e'),'e':patch('0620','f')}
+        runs=FieldAssetImporter.atomic_texture_runs(self.program(nodes))
+        self.assertEqual(runs,{'05c7':('05c7','05d5'),'05d5':('05c7','05d5'),'0612':('0612','0620'),'0620':('0612','0620')})
+
+    def test_a_branch_ends_the_step(self):
+        nodes={'a':dict(transitions=[dict(to='b',commands=[dict(type='textures.patch',args=dict(patch='1'))]),dict(to='c',when={'path':['x'],'value':1},commands=[])]),
+               'b':dict(transitions=[dict(to='c',commands=[dict(type='textures.patch',args=dict(patch='2'))])])}
+        runs=FieldAssetImporter.atomic_texture_runs(self.program(nodes))
+        self.assertEqual(runs['1'],('1',))
