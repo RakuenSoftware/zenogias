@@ -116,6 +116,9 @@ public sealed class BattleState
 {
     public const int SlotCount = 11;
     public int DrawingRecipient=-1;
+    /// <summary>Retail battle message byte 800d2caf (calculation block 800c34b0 + 5fc7h): the condition notice that the
+    /// status handlers (80097964, 8009b684) leave for the message window (drawn by 80071964). Zero when none.</summary>
+    public int ConditionMessage;
     public int CurrentDrawingRecipient=>DrawingRecipient<0?Queue.Playback.Current.Target:DrawingRecipient;
     public int NextDrawingRecipient
     {

@@ -1415,8 +1415,10 @@ class BattleRulesCompiler:
             if chance_mode not in (0,1) or mode not in (0,1,2,3,5):
                 raise ValueError('Unverified drain accuracy/stat selector.')
             return dict(operation='drain',power=attack[0x11],accuracy=attack[0x1c],accuracy_mode=chance_mode,stat_selector=mode)
-        if attack[0x16]==2 and attack[0x1d]==0 and struct.unpack_from('<H',attack,0x1e)[0]==0x400 and not flags:
-            return dict(operation='status',power=attack[0x11],accuracy=attack[0x1c],group=0,mask=0x400)
+        if attack[0x16]==2 and not flags&~0x4000:
+            # Retail 80095a78: 80097964(accuracy +1c, group +1d, mask +1e) on the target, then 800995a0 stores
+            # duration 5 (flag 4000h) or the power byte; without the flag a selector that fails is a miss (type 6).
+            return dict(operation='status',power=attack[0x11],accuracy=attack[0x1c],group=attack[0x1d],mask=struct.unpack_from('<H',attack,0x1e)[0],**(dict(attack_flags=flags) if flags else {}))
         if attack[0x16]==1:
             return dict(operation='healing',power=attack[0x11])
         if attack[0x16]==6 and not flags:
