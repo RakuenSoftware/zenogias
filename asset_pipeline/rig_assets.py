@@ -76,6 +76,9 @@ class RigAssetImporter(FieldAssetImporter):
         self.data2 = self.parts(disc.file(disc.dirs[4]+0x6ba+resource*2-2) if animation_data is None else animation_data)
         self.poses_only = poses_only
         self.animation_ids = tuple(animation_ids) if animation_ids is not None else ((0,2) if resource==29 else (0,2,3))
+        # The default set is a convenience, not a source request: rigs 51 and 68 carry only animations 0..2,
+        # so a default the rig lacks is left out. Requested animations stay strict.
+        self.optional_animation_ids = frozenset() if animation_ids is not None else frozenset(self.animation_ids)-{0}
         if any(not isinstance(identifier,int) or identifier<0 for identifier in self.animation_ids):raise ValueError('Invalid requested field Gear animation.')
         if poses_only and animation_ids is not None:raise ValueError('Field animation selection cannot be applied to pose-only battle rigs.')
         self.auxiliary_data = auxiliary_data or {}
@@ -264,6 +267,30 @@ class RigAssetImporter(FieldAssetImporter):
         self.native.setdefault('animations',[]).append(animation)
         return duration
 
+    def spin_loop(self, code, bones):
+        """Node tracks for a program that only turns bones at a constant rate, or None.
+
+        Rig 10 animations 1..3 (fields 232 269 271 279 311): after 0a/0c/08, one relative bone track per bone
+        (1d, selector 60h, one tick, each in its own group), a wait on one of those groups (21), and a jump back
+        to the first track (32, 801e4db8: pc = instruction + s16). A track issued in a frame makes the wait
+        yield in that frame (801e45cc sets the issued flag that 801e46d4 tests); the next frame's track update
+        completes every one-tick track, the wait passes and the jump reissues them. Each bone therefore turns by
+        its offset once per update, for ever: a constant-velocity node track that continues.
+        """
+        pc=0
+        while pc+2<=len(code) and code[pc] in (0x0a,0x0c,0x08) and code[pc+1]==0:pc+=2
+        start=pc;offsets={};groups=set()
+        while pc+20<=len(code) and code[pc]==0x1d:
+            bone=code[pc+1];selector,mode,group,repeat=code[pc+2:pc+6]
+            first=struct.unpack_from('<3h',code,pc+6);target=struct.unpack_from('<3h',code,pc+12);ticks=struct.unpack_from('<H',code,pc+18)[0]
+            if selector!=0x60 or mode or repeat or any(first) or ticks!=1 or not 1<=bone<=bones or bone in offsets or group in groups:return None
+            offsets[bone]=target;groups.add(group);pc+=20
+        if not offsets or pc+8>len(code) or code[pc]!=0x21 or code[pc+1] not in groups or code[pc+2:pc+4]!=bytes((0x32,0)):return None
+        if pc+2+struct.unpack_from('<h',code,pc+4)[0]!=start:return None
+        clock=getattr(self,'PRESENTATION_RATE',60)//self.ANIMATION_RATE;factors=(-math.tau/4096,math.tau/4096,-math.tau/4096)
+        return [dict(node=f'Bone{bone-1}',channel='rotation',curve='accelerate',start=[value*factor for value,factor in zip(target,factors)],end=[0.0,0.0,0.0],
+                     steps=1,period=clock,**{'continue':True},rotation_order='xyz',quantum=math.tau/4096) for bone,target in offsets.items()]
+
     def export(self,destination):
         destination = Path(destination)
         destination.mkdir(parents=True,exist_ok=True)
@@ -321,8 +348,14 @@ class RigAssetImporter(FieldAssetImporter):
         # Import the programs requested by translated field events. The default
         # preserves the opening's roster; later scenes supply their own set.
         for identifier in ([] if self.poses_only else self.animation_ids):
-            if identifier+1>=len(animation) or not animation[identifier+1]:raise ValueError(f'Missing field Gear animation {identifier}.')
+            if identifier+1>=len(animation) or not animation[identifier+1]:
+                if identifier in getattr(self,'optional_animation_ids',()):continue
+                raise ValueError(f'Missing field Gear animation {identifier}.')
             code = animation[identifier+1]
+            spin=self.spin_loop(code,len(base_r))
+            if spin is not None:
+                name=f'{identifier}_0';self.animation(name,[(np.asarray(base_r),np.asarray(base_p))],{})
+                plans[str(identifier)]=dict(clips=[name],loop=False,node_tracks=spin);continue
             pc,visibility,r,p = 0,{},np.asarray(base_r),np.asarray(base_p)
             clips,loop = [],False
             pending=None;pending_loop=False;dirty=True;procedural=None;pose_goal=None;pose_steps=[];pose_targets=[];has_live_pose=False
@@ -383,7 +416,19 @@ class RigAssetImporter(FieldAssetImporter):
                     r,p=np.asarray(r),np.asarray(p);pending=[(r,p)];pending_loop=False;dirty=True;pose_goal=None
                 elif op==0x13:
                     frame,options,repeat,ticks = struct.unpack_from('<4B',code,pc);pc+=4
-                    if arg!=0 or options!=0 or repeat!=0:raise ValueError('Unconverted Gear transition mode.')
+                    if arg==0 and options==0 and repeat==1 and code[pc]==0x21 and code[pc+2:pc+4]==b'\0\0' and not (root_height or root_turn or root_tilt_turn or root_velocity.any() or root_acceleration.any() or scale_tracks or procedural or node_tracks or pose_goal):
+                        # 801e3fd4 passes the repeat byte to 801df0b4, which stores it in each bone track (+1);
+                        # a repeating track restarts at elapsed 1 when it passes its ticks, so after the first pass
+                        # the pose cycles start+delta*1/ticks .. target, and the wait on it (21) never ends.
+                        # Rig 35 animation 7 (field 505): `13 00 04 00 01 02 21 00 00 00`.
+                        target_r,target_p,_ = self.pose(poses[frame],r,p);ticks=max(1,ticks)
+                        delta_r=(np.asarray(target_r)-r+2048)%4096-2048;delta_p=np.asarray(target_p)-p
+                        step=lambda t:(r+delta_r*t/ticks,p+delta_p*t/ticks)
+                        for samples in ([step(t) for t in range(ticks+1)],[step(t) for t in range(1,ticks+1)]+[step(1)]):
+                            name=f'{identifier}_{len(clips)}'
+                            self.animation(name,samples,visibility,root_samples=[(root_y,root_angle,*root_tilt)]*len(samples) if root_authored else None);clips.append(name)
+                        pose_steps.extend([{},{}]);pose_targets.extend([None,None]);loop=True;break
+                    if arg!=0 or options!=0 or repeat!=0:raise ValueError(f'Unconverted Gear transition mode: resource={self.resource} animation={identifier} pc={pc-6:#x} arg={arg} options={options} repeat={repeat}.')
                     target_r,target_p,_ = self.pose(poses[frame],r,p)
                     delta_r = (np.asarray(target_r)-r+2048)%4096-2048
                     pending = [(r+delta_r*t/max(1,ticks),p+(np.asarray(target_p)-p)*t/max(1,ticks)) for t in range(max(1,ticks)+1)]

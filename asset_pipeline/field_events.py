@@ -75,7 +75,7 @@ class FieldEventCompiler:
             dict(id='field.encounters.check',auto_start=True,repeatable=True,journal_transitions=False,when=dict(path=own+['requested'],op='gt',value_path=own+['completed']),entry='gate',enter=[dict(op='copy',path=own+['running'],value_path=own+['requested'])],on_end=[dict(op='copy',path=own+['completed'],value_path=own+['running'])],nodes=check),
         ],actions={'field.encounter_input':dict(effects=[dict(op='copy',path=own+[name],scope='facts',value_path=[name]) for name in ('buttons','controlled_actor','dialogues')])},world=dict(period=0,count=0,reset_requested=False,countdown=0,timers=[65535]*32,index=0,candidate=0,span=0,found=-1,roll=0,selected=-1,requested=0,running=0,completed=0,buttons=0,controlled_actor='',dialogues={}))
 
-    def __init__(self, script, field=490, actor=0, slot=0, dialogs=None, initial_progress=None, party=None, triggers=None, sprite_bank_count=None, gear_owners=None, player_actor=1, texture_animations=None, static_models=(), dialog_block=None):
+    def __init__(self, script, field=490, actor=0, slot=0, dialogs=None, initial_progress=None, party=None, triggers=None, sprite_bank_count=None, gear_owners=None, player_actor=1, texture_animations=None, static_models=(), dialog_block=None, sprite_pages=None):
         self.static_models=tuple(static_models)
         self.dialog_block=dialog_block
         self.source = script
@@ -94,6 +94,7 @@ class FieldEventCompiler:
         self.party = party
         self.player_actor=player_actor
         self.texture_animations=[] if texture_animations is None else texture_animations
+        self.sprite_pages=[] if sprite_pages is None else sprite_pages
         self.gear_owners=None if gear_owners is None else tuple(gear_owners)
         if sprite_bank_count is not None and (not isinstance(sprite_bank_count,int) or not 0<=sprite_bank_count<=256):raise ValueError("Invalid installed sprite bank count.")
         self.sprite_bank_count=sprite_bank_count
@@ -2044,16 +2045,20 @@ class FieldEventCompiler:
                 for character in self.gear_owners:
                     for current,maximum in (('gear_hp','gear_max_hp'),('gear_fuel','gear_max_fuel')):
                         effects.append(dict(op='copy',path=['character_stats',str(character),current],value_path=['character_stats',str(character),maximum]))
-            elif op==0xfe and ex==0xa6:
-                # US800888a4 allocates an alternate eight-byte VRAM upload
-                # descriptor and stores original/new texture-page locations.
-                # Decoded immutable atlases have independent image storage.
-                length=6
-            elif op==0xfe and ex==0xa7:
-                # US800889bc replaces the two VRAM animation upload buffers.
-                # Immutable decoded character banks have independent image
-                # resources; they do not share console upload addresses.
-                length=10
+            elif op==0xfe and ex in (0xa6,0xa7):
+                # US800888a4 (a6) and US800889bc (a7) give the running actor's sprite a page table through
+                # 8002303c: entry 0 is the bank origin, entries 1 (and 2 for a7) come from operand pairs read
+                # by 800acdec, x=(first&15)*64 and y=(first>>4)*256+second. The prebacked frame builder
+                # (8001d8b8..8001d930) then takes each tile's texture page from this table instead of
+                # origin+page*64. Sprite sheets are converted at install time, so the placements are
+                # recorded for the installer; the remaining record fields they set (+12c/+130) only mirror them.
+                length=6 if ex==0xa6 else 10;pages={}
+                for page in range(1,2 if ex==0xa6 else 3):
+                    first,second=self.word(pc+2+(page-1)*4),self.word(pc+4+(page-1)*4)
+                    if not first&second&0x8000:pages=None;break
+                    first&=0x7fff;second&=0x7fff
+                    pages[str(page)]=[(first&15)*64,(first>>4)*256+second]
+                self.sprite_pages.append(dict(actor=self.actor,pc=pc,pages=pages))
             elif op==0xfe and ex==0x1b:
                 # US8008b5d4 adds signed byte-wrapped UV deltas to model
                 # triangles. Prepared full texture pages preserve those deltas.
@@ -3632,7 +3637,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     actor_count = struct.unpack_from('<I', script, 0x80)[0]
     object_count=struct.unpack_from('<H',bundle,0x18c)[0]
     static_models=tuple(index for index in range(actor_count,object_count) if not struct.unpack_from('<H',bundle,0x190+index*16)[0]&0x40)
-    texture_animations=[]
+    texture_animations=[];sprite_pages=[]
     sprite_banks=unpack(bundle[struct.unpack_from('<I',bundle,0x13c)[0]:])
     sprite_bank_count=struct.unpack_from('<I',sprite_banks)[0]
     # Link the source's first party-character initializer to its authored actor.
@@ -3664,7 +3669,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                 continue
             requests[f'{actor}.{slot}'] = dict(requested=0,running=0,completed=0,priority=7,order=0)
             try:
-                compiled = FieldEventCompiler(script, field, actor, slot, dialogs, initial_progress, party, triggers,sprite_bank_count,gear_owners=tuple(map(int,initial['assigned_gears'])),player_actor=player_actor,texture_animations=texture_animations,static_models=static_models,dialog_block=dialog_block).compile()
+                compiled = FieldEventCompiler(script, field, actor, slot, dialogs, initial_progress, party, triggers,sprite_bank_count,gear_owners=tuple(map(int,initial['assigned_gears'])),player_actor=player_actor,texture_animations=texture_animations,static_models=static_models,dialog_block=dialog_block,sprite_pages=sprite_pages).compile()
                 catalog.append(compiled['flow'])
                 variables.update(compiled['variables'])
                 if reachable_only:
@@ -4072,4 +4077,4 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     return dict(schema=1,presentation_hz=30,catalog=catalog,actions=actions,audio_requests=sorted(audio_requests),interactions=interactions,field_rules=field_rules,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
                 world=dict(checkpoint=checkpoint,battle_transition=dict(pending=False),screen_transition=dict(requested=0,running=0,completed=0,ticks=1),initialized_count=0,first_tick=False,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=encounters,encounters_enabled=True,vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, inventory_slots=initial['inventory_slots'], gold=initial['gold'], ammunition_counters=initial['ammunition_counters'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0,accumulated=0),**shop_world),
-                source=dict(field=field, texture_animations=texture_animations, texture_patches=texture_patches, player_actor=player_actor, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest(), variable_signed={str(offset):not bool(script[offset//16]&(1<<((offset//2)%8))) for offset in sorted(set(map(int,variables))|{0x3e,0x40,0x42}|({0} if initial_progress is not None else set()))}), errors=errors)
+                source=dict(field=field, texture_animations=texture_animations, sprite_pages=sprite_pages, texture_patches=texture_patches, player_actor=player_actor, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest(), variable_signed={str(offset):not bool(script[offset//16]&(1<<((offset//2)%8))) for offset in sorted(set(map(int,variables))|{0x3e,0x40,0x42}|({0} if initial_progress is not None else set()))}), errors=errors)

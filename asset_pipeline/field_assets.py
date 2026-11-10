@@ -178,7 +178,7 @@ class FieldAssetImporter:
                 offsets = list(struct.unpack_from(f"<{count}I",banks,4))+[len(banks)]
                 for bank in range(count):
                     origin = struct.unpack_from("<2h",importer.bundle,bank*8)
-                    character = CharacterAssetImporter(banks[offsets[bank]:offsets[bank+1]],np.asarray(importer.vram,dtype=np.uint16).reshape(512,1024),origin,model_context=importer)
+                    character = CharacterAssetImporter(banks[offsets[bank]:offsets[bank+1]],np.asarray(importer.vram,dtype=np.uint16).reshape(512,1024),origin,model_context=importer,page_origins=importer.sprite_page_tables.get(bank))
                     assets.update(character.install(destination,f"field-{field}-{bank}"))
                     palette_count,variants=struct.unpack_from('<2H',character.data,character.palette)
                     if variants>15 or character.palette+4+palette_count*(variants+1)*32>len(character.data):raise ValueError('Invalid field sprite palette variants.')
@@ -318,6 +318,63 @@ class FieldAssetImporter:
         for shift in (0,5,10):result|=((((words>>shift)&31).astype(np.uint32)*scale)>>5).astype(np.uint16)<<shift
         result[(words!=0)&(result==0)]=1
         return result|(words&0x8000)
+
+    @staticmethod
+    def page_tables(program):
+        """Sprite sheet page tables per bank, from the fe a6/a7 placements of the actors that select the bank.
+
+        The table belongs to the actor's sprite object; a bank is converted once, so every actor that selects
+        it and sets a table must agree, and a placement read from a variable cannot be converted.
+        """
+        banks={}
+        for flow in program['catalog']:
+            for node in flow['nodes'].values():
+                for edge in node['transitions']:
+                    for command in edge.get('commands',[]):
+                        if command['type']=='actor.sprite' and isinstance(command['args'].get('asset'),int):banks.setdefault(int(command['args']['actor']),set()).add(command['args']['asset'])
+        tables={}
+        for entry in program.get('source',{}).get('sprite_pages',[]):
+            for bank in banks.get(entry['actor'],()):
+                if entry['pages'] is None:raise ValueError(f'Sprite bank {bank} page table is read from script variables.')
+                if tables.setdefault(bank,entry['pages'])!=entry['pages']:raise ValueError(f'Actors of sprite bank {bank} place its sheet pages differently.')
+        return tables
+
+    def strip_picture(self, status, clut, sx, sy, width, height):
+        """Decode the VRAM word rectangle a strip animation (da) scrolls, with the drawing texture's depth and palette.
+
+        The source is a plain MoveImage rectangle and may run on across 64-word texture pages (187, 283, 285 read
+        128 words from x=704); each page is decoded alone and the columns are joined in VRAM order. The decode is
+        fresh, so it reflects the current texture words.
+        """
+        packing=4>>((status>>7)&3);pieces=[];x=sx
+        while x<sx+width:
+            words=min(64-x%64,sx+width-x);source_status=(status&~31)|(x//64)|((sy//256)<<4)
+            rectangle=((x%64)*packing,sy%256,words*packing,height)
+            cached=f'texture-{source_status:04x}-{clut:04x}'+''.join(f'-{value}' for value in rectangle);kept=self.textures.pop(cached,None)
+            pieces.append(self.textures.pop(self.texture(source_status,clut,rectangle)))
+            if kept is not None:self.textures[cached]=kept
+            x+=words
+        if len(pieces)==1:return pieces[0]
+        joined=Image.new('RGBA',(width*packing,height));offset=0
+        for piece in pieces:joined.paste(piece.convert('RGBA'),(offset,0));offset+=piece.width
+        return joined
+
+    def footprint(self, texture, rectangle):
+        """The pixels of an installed texture that sample VRAM words inside `rectangle` (x, y, width, height)."""
+        x,y,width,height=rectangle
+        _,status,_,*tail=texture.split('-');status=int(status,16)
+        tx,ty,depth=(status&15)*64,((status>>4)&1)*256,(status>>7)&3
+        packing=4>>depth
+        def tile(u,v,w,h):
+            columns=tx+(u+np.arange(w))//packing;rows=ty+v+np.arange(h)
+            return ((rows>=y)&(rows<y+height))[:,None]&((columns>=x)&(columns<x+width))[None,:]
+        if tail and tail[0]=='atlas':
+            atlas_width,atlas_height,regions=self.texture_layouts[texture]
+            mask=np.zeros((atlas_height,atlas_width),dtype=bool)
+            for u,v,w,h,left,top in regions:
+                mask[top:top+h+16,left:left+w+16]=np.pad(tile(u,v,w,h),8,mode='edge')
+            return mask
+        return tile(*(map(int,tail) if tail else (0,0,256,256)))
 
     def texture(self, status, clut, rect=None, *, layout=None):
         if layout is not None:
@@ -702,6 +759,7 @@ class FieldAssetImporter:
         self.load_textures()
         from .field_events import compile_disc_field
         program=compile_disc_field(self.disc,self.field,party=[0],reachable_only=True,tolerate_unsupported=True)
+        self.sprite_page_tables=self.page_tables(program)
         uv_actors={int(command['args']['actor']) for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='model.uv_shift'}
         uv_models={struct.unpack_from('<H',self.bundle,0x190+actor*16+14)[0] for actor in uv_actors}
         raw = self.component(0x138)
@@ -900,10 +958,28 @@ class FieldAssetImporter:
                 # pixels its rectangle can change, drawn into the live picture.
                 if any(patch in palette_uploads for patches in groups.values() for patch in patches):raise ValueError('Interacting texture uploads need combined conversion.')
                 base=np.asarray(originals[texture].convert('RGBA'));masks=[]
+                changes={}
                 for target,patches in groups.items():
                     mask=np.zeros(base.shape[:2],dtype=bool)
                     for patch in patches:mask|=(np.asarray(decoded[patch][texture].convert('RGBA'))!=base).any(axis=2)
-                    if any((mask&other).any() for other in masks):raise ValueError('Interacting texture animation regions need combined conversion.')
+                    changes[target]=mask
+                overlapping=any((changes[a]&changes[b]).any() for index,a in enumerate(groups) for b in list(groups)[index+1:])
+                if overlapping:
+                    # Overlapping copies (525: 12 and 24 words wide at one origin; 321: x 548..560 and 560..572)
+                    # leave each VRAM word holding the last copy that wrote it. Drawing every pixel a rectangle
+                    # feeds, in command order, reproduces that, provided no copy reads a rectangle another copy
+                    # of this picture writes and none of them writes the picture's palette.
+                    for target,patches in groups.items():
+                        for patch in patches:
+                            operation=operations[patch]
+                            sx,sy,width,height=(struct.unpack_from('<4H',operation,1) if isinstance(operation,bytes) else operation[:4])
+                            if any(x<sx+width and sx<x+w and y<sy+height and sy<y+h for x,y,w,h in groups):raise ValueError('Overlapping texture copies read each other and need ordered conversion.')
+                    status,clut=(int(value,16) for value in texture.split('-')[1:3]);depth=(status>>7)&3
+                    if depth<2 and any(y<=clut>>6<y+h and x<(clut&63)*16+(16 if depth==0 else 256) and (clut&63)*16<x+w for x,y,w,h in groups):raise ValueError('A texture copy writes the palette of the picture it changes.')
+                    changes={target:self.footprint(texture,target) for target in groups}
+                for target,patches in groups.items():
+                    mask=changes[target]
+                    if not overlapping and any((mask&other).any() for other in masks):raise ValueError('Interacting texture animation regions need combined conversion.')
                     masks.append(mask)
                     rows,columns=np.nonzero(mask);left,top,right,bottom=int(columns.min()),int(rows.min()),int(columns.max())+1,int(rows.max())+1
                     cover=np.zeros((bottom-top,right-left,4),dtype=np.uint8);cover[mask[top:bottom,left:right]]=255
@@ -969,11 +1045,10 @@ class FieldAssetImporter:
                 # drawing and a palette fade scales what it composed; a
                 # replaced or copied picture would need those pixels as well.
                 if any(texture in replacements for replacements in document['texture_patches'].values()) or any(region['texture']==texture for regions in document.get('texture_regions',{}).values() for region in regions):raise ValueError('Interacting texture strips and replacements require one composed drawing.')
-                if sx%64+width>64 or sy%256+height>256:raise ValueError('Texture strips cross their decoded source page.')
-                source_status=(status&~31)|(sx//64)|((sy//256)<<4)
-                key=self.texture(source_status,clut,((sx%64)*packing,sy%256,width*packing,height))
+                if sy%256+height>256:raise ValueError('Texture strips cross their decoded source page.')
+                def strip_source():return self.strip_picture(status,clut,sx,sy,width,height)
                 source=f'strip-{number}-{status:04x}-{clut:04x}'
-                self.textures[source]=self.textures[key];self.textures[source].save(destination/(source+'.png'))
+                self.textures[source]=strip_source();self.textures[source].save(destination/(source+'.png'))
                 drawings.append(dict(texture=texture,source=source,spans=spans))
                 # A copy (e1) over the scrolled picture changes what the
                 # animation draws from then on; a patch that covers it wholly
@@ -982,9 +1057,9 @@ class FieldAssetImporter:
                     rectangles=target if isinstance(target[0],tuple) else (target,)
                     if not any(x<sx+width and x+w>sx and y<sy+height and y+h>sy for x,y,w,h in rectangles):continue
                     if isinstance(target[0],tuple) or not (target[0]<=sx and target[1]<=sy and target[0]+target[2]>=sx+width and target[1]+target[3]>=sy+height):raise ValueError('A texture write into part of an animated strip source needs composed conversion.')
-                    write(patch);kept=self.textures.pop(key)
-                    replaced=source+'-patch-'+patch;self.textures[replaced]=self.textures[self.texture(source_status,clut,((sx%64)*packing,sy%256,width*packing,height))]
-                    self.textures[key]=kept;self.texture_words=clean_words
+                    write(patch)
+                    replaced=source+'-patch-'+patch;self.textures[replaced]=strip_source()
+                    self.texture_words=clean_words
                     self.textures[replaced].save(destination/(replaced+'.png'))
                     document.setdefault('texture_strip_sources',{}).setdefault(patch,[]).append(dict(animation=str(number),texture=texture,source=replaced))
             document['texture_strips'][str(number)]=dict(width_words=width,strips=count,shift=4,velocity=(velocity+128)%256-128,drawings=drawings)

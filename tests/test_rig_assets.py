@@ -25,6 +25,47 @@ class RigAssetsTests(unittest.TestCase):
         quaternion=np.frombuffer(rig.binary,dtype='<f4',count=4,offset=view['byteOffset'])
         np.testing.assert_allclose(quaternion,[0,0,2**-.5,2**-.5],atol=1e-6)
 
+    def test_default_animations_the_rig_lacks_are_left_out_but_requests_stay_strict(self):
+        # Rigs 51 and 68 carry animations 0..2 only; the default set (0,2,3) must not ask for 3.
+        pose=bytearray(36);struct.pack_into('<4H',pose,0,1,1,0,1);struct.pack_into('<2H',pose,12,1,1)
+        def export(optional):
+            rig=RigAssetImporter.__new__(RigAssetImporter)
+            rig.data1=[b'',b'',struct.pack('<2h',-1,-1)];rig.data2=[b'animation',b'']
+            rig.resource=51;rig.scale=1;rig.model_yaw=0;rig.poses_only=False;rig.animation_ids=(0,2,3);rig.optional_animation_ids=optional;rig.textures={};rig.binary=bytearray();rig.PRESENTATION_RATE=30
+            rig.native=dict(nodes=[],meshes=[],materials=[],textures=[],images=[],samplers=[],accessors=[],bufferViews=[])
+            with tempfile.TemporaryDirectory() as folder,patch.object(rig,'load_textures'),patch.object(rig,'model',return_value=dict(blocks=[])),patch.object(rig,'parts',side_effect=lambda data:[b'poses',b'\0\0',b'\0\0',b'\0\0'] if data==b'animation' else [bytes(pose)]):rig.export(Path(folder))
+            return rig.native['extras']['animation_plans']
+        self.assertEqual(sorted(export(frozenset({2,3}))),['0','2'])
+        with self.assertRaisesRegex(ValueError,'Missing field Gear animation 3'):export(frozenset())
+
+    def test_relative_one_tick_tracks_in_a_jump_loop_become_constant_spins(self):
+        # Rig 10 animation 1 shape: 0a 0c 08, one relative one-tick track per bone (own group), wait, jump back.
+        track=lambda bone,group,target:bytes((0x1d,bone,0x60,0,group,0))+struct.pack('<7h',0,0,0,*target,1)
+        body=track(2,0,(0,-300,0))+track(3,1,(0,0,300))
+        code=bytes.fromhex('0a00 0c00 0800')+body+bytes.fromhex('2100 3200')+struct.pack('<h',-(len(body)+2))+bytes.fromhex('7777')
+        rig=RigAssetImporter.__new__(RigAssetImporter);rig.ANIMATION_RATE=30;rig.PRESENTATION_RATE=30
+        tracks=rig.spin_loop(code,4)
+        self.assertEqual([track['node'] for track in tracks],['Bone1','Bone2'])
+        self.assertTrue(all(track['continue'] and track['steps']==1 and track['end']==[0.0,0.0,0.0] for track in tracks))
+        np.testing.assert_allclose(tracks[0]['start'],[0,-300*2*np.pi/4096,0])
+        np.testing.assert_allclose(tracks[1]['start'],[0,0,-300*2*np.pi/4096])
+        self.assertIsNone(rig.spin_loop(code.replace(bytes.fromhex('2100'),bytes.fromhex('2105')),4))
+        self.assertIsNone(rig.spin_loop(bytes.fromhex('0a00')+track(2,0,(0,-300,0))[:-2]+struct.pack('<H',2)+bytes.fromhex('2100 3200')+struct.pack('<h',-22),4))
+
+    def test_repeating_transition_plays_once_then_cycles_from_its_first_step(self):
+        # Rig 35 animation 7 (field 505): 13 with repeat 1 over 2 ticks, then a wait that never ends.
+        pose=bytearray(36);struct.pack_into('<4H',pose,0,1,1,0,1);struct.pack_into('<2H',pose,12,1,1)
+        def plans(code):
+            rig=RigAssetImporter.__new__(RigAssetImporter)
+            rig.data1=[b'',b'',struct.pack('<2h',-1,-1)];rig.data2=[b'animation',b'']
+            rig.resource=35;rig.scale=1;rig.model_yaw=0;rig.poses_only=False;rig.animation_ids=(0,);rig.textures={};rig.binary=bytearray();rig.PRESENTATION_RATE=30
+            rig.native=dict(nodes=[],meshes=[],materials=[],textures=[],images=[],samplers=[],accessors=[],bufferViews=[])
+            with tempfile.TemporaryDirectory() as folder,patch.object(rig,'load_textures'),patch.object(rig,'model',return_value=dict(blocks=[])),patch.object(rig,'parts',side_effect=lambda data:[b'poses',code] if data==b'animation' else [bytes(pose)]):rig.export(Path(folder))
+            return rig.native['extras']['animation_plans']['0'],{item['name']:item for item in rig.native['animations']}
+        plan,animations=plans(bytes.fromhex('4800 1300 0000 0102 2100 0000'))
+        self.assertEqual(plan,dict(clips=['0_0','0_1'],loop=True))
+        with self.assertRaisesRegex(ValueError,'transition mode'):plans(bytes.fromhex('1300 0000 0102 0100 0500 0000'))
+
     def test_bone_scale_writes_and_tracks_grow_then_loop(self):
         # Rig 57 animation 7 shape: OP1E 1, OP62 mode 2 collapses bone 1, then a scale track grows it over
         # 4 ticks (group 3), a wait on that group, and a repeating 2-tick track loops at the program end.

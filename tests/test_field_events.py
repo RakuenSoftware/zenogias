@@ -507,6 +507,12 @@ class FieldEventsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Unbound texture strip'):
             FieldEventCompiler(bundle(bytes.fromhex('fe40 0080 0080 e6ff 00')),field=49).compile()
 
+    def test_sprite_page_tables_are_recorded_for_the_installer(self):
+        # fe a7 in field 180 (US800889bc): pages 1 and 2 at (320,256) and (384,256); fe a6 page 1 only.
+        pages=[]
+        FieldEventCompiler(bundle(bytes.fromhex('fea7 1580 0080 1680 0080 fea6 0e80 0080 fea6 1580 2000 00')),field=49,sprite_pages=pages).compile()
+        self.assertEqual(pages,[dict(actor=0,pc=0,pages={'1':[320,256],'2':[384,256]}),dict(actor=0,pc=10,pages={'1':[896,0]}),dict(actor=0,pc=16,pages=None)])
+
     def test_fog_distances_bind_original_variable_words(self):
         code=bytes([0xe5])+struct.pack('<8H',*([0x805a]*3+[0x8082]*3+[1024,1026]))+bytes([0])
         edge=FieldEventCompiler(bundle(code),field=49).compile()['flow']['nodes']['pc.0000']['transitions'][0]

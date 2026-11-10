@@ -58,6 +58,42 @@ class FieldAssetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             with self.assertRaisesRegex(ValueError,'Invalid shared compass TIM'):importer.export_compass(Path(folder))
 
+    def test_sprite_page_tables_follow_the_actors_that_select_a_bank(self):
+        def program(*entries):
+            edges=[dict(commands=[dict(type='actor.sprite',args=dict(actor='4',asset=2)),dict(type='actor.sprite',args=dict(actor='5',asset=0))])]
+            return dict(catalog=[dict(nodes={'a':dict(transitions=edges)})],source=dict(sprite_pages=list(entries)))
+        table={'1':[320,256]}
+        self.assertEqual(FieldAssetImporter.page_tables(program(dict(actor=4,pages=table),dict(actor=4,pages=table))),{2:table})
+        with self.assertRaisesRegex(ValueError,'differently'):FieldAssetImporter.page_tables(program(dict(actor=4,pages=table),dict(actor=4,pages={'1':[384,256]})))
+        with self.assertRaisesRegex(ValueError,'variables'):FieldAssetImporter.page_tables(program(dict(actor=5,pages=None)))
+
+    def test_strip_source_runs_on_across_texture_pages(self):
+        # da in fields 187/283/285 scrolls 128 words from x=704: words 704..767 then 768..831, one picture.
+        importer=FieldAssetImporter.__new__(FieldAssetImporter);importer.textures={}
+        importer.texture_words=np.zeros((512,1024),dtype=np.uint16)
+        importer.texture_words[0,767]=0x1000;importer.texture_words[0,768]=0x0002   # 4-bit index 1 then index 2
+        importer.texture_words[480,0:16]=[0,31,31<<5]+[0]*13                          # palette row 480: red, green
+        picture=importer.strip_picture(9|(0<<7),480<<6,704,0,128,2).convert('RGBA')
+        self.assertEqual(picture.size,(512,2))
+        self.assertEqual(picture.getpixel((63*4+3,0)),(255,0,0,255))
+        self.assertEqual(picture.getpixel((64*4,0)),(0,255,0,255))
+        self.assertEqual(importer.textures,{})
+
+    def test_copy_footprint_names_every_pixel_its_vram_words_feed(self):
+        # Overlapping e1 copies (fields 525, 573) are drawn as the whole footprint of each rectangle, in order.
+        importer=FieldAssetImporter.__new__(FieldAssetImporter)
+        # 4-bit page at x=576 (status 9): word 576+n feeds pixels 4n..4n+3.
+        mask=importer.footprint('texture-0009-7b80-0-0-64-32',(577,10,2,3))
+        self.assertEqual(mask.shape,(32,64))
+        self.assertEqual(sorted({int(column) for column in np.nonzero(mask)[1]}),list(range(4,12)))
+        self.assertEqual(sorted({int(row) for row in np.nonzero(mask)[0]}),[10,11,12])
+        # 8-bit atlas tile from u=4: word 578 feeds u 4..5, the tile edge, so it also feeds the 8-pixel padding.
+        importer.texture_layouts={'texture-0089-7b80-atlas-x':(40,40,[(4,0,8,4,0,0)])}
+        mask=importer.footprint('texture-0089-7b80-atlas-x',(578,0,1,1))
+        rows,columns=np.nonzero(mask)
+        self.assertEqual((int(rows.min()),int(rows.max())),(0,8))
+        self.assertEqual((int(columns.min()),int(columns.max())),(0,9))
+
     def test_padded_regions_keep_large_models_batched_below_surface_limit(self):
         count=300;raw=bytearray(0xa0+count*16)
         struct.pack_into('<I',raw,0,1)

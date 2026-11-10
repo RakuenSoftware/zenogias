@@ -114,6 +114,44 @@ class CharacterAssetsTests(unittest.TestCase):
         self.assertEqual(document['view_axis'],'x');self.assertTrue(document['mirror_positive'])
         with self.assertRaisesRegex(ValueError,'view axis'):CharacterAssetImporter(b'',view_axis='y')
 
+    def test_prebacked_pages_use_the_actor_page_table(self):
+        # Bank origin (960,0): page 1 would wrap to x=0 (8001d934..8001d97c); fe a7 places it at (320,256).
+        data=bytearray(96)
+        struct.pack_into('<4I',data,0,3,16,24,48)        # anim 16 (no animations), frames 24, palette 48
+        struct.pack_into('<2H',data,24,0x8001,4)          # prebacked, one frame at frames+4
+        data[28]=1;struct.pack_into('<H',data,32,16)     # one piece; its tile at frames+16
+        data[34:37]=bytes([0,0,0])                        # piece: flags 0, x 0, y 0
+        data[40:45]=bytes([2,0,0,1,1])                    # tile: page 1, 4-bit, u0 v0, 1x1
+        struct.pack_into('<4H',data,48,1,0,0,31)          # one palette: colour 1 red
+        vram=np.zeros((512,1024),dtype=np.uint16);vram[256,320]=1
+        importer=CharacterAssetImporter(bytes(data),vram,(960,0),page_origins={'1':(320,256)})
+        self.assertEqual(importer.frame(1)[0].getpixel((0,0)),(255,0,0,255))
+        with self.assertRaisesRegex(ValueError,'past VRAM x=1024'):CharacterAssetImporter(bytes(data),vram,(960,0)).frame(1)
+
+    def test_sprite_colour_shows_while_modulation_is_on(self):
+        # Field 243 bank 3: f1 a0 96 3c stores the colour (80020f4c), 91 turns modulation on (80020de8).
+        importer=self.importer(bytes.fromhex('f1 a0963c 91 01 92 01 81'))
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            document=importer.export(folder,[0])
+        self.assertEqual([(event['tick'],event['command']['args']) for event in document['events']['idle.0']],
+            [(0,dict(red=1.25,green=150/128,blue=60/128)),(2,dict(red=1.0,green=1.0,blue=1.0))])
+        for code,message in (('91 01 81','before its colour'),('f1 808080 01 81','modulation state is unknown')):
+            importer=self.importer(bytes.fromhex(code))
+            with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'),self.assertRaisesRegex(ValueError,message):importer.export(folder,[0])
+
+    def test_counter_past_the_frame_count_keeps_the_previous_drawing(self):
+        # Retail 8001db54..8001db68: the builder leaves the drawing unchanged when the counter is past the
+        # bank's frames, and the counter is not reset (special 107 steps 1..5 over four frames, then back).
+        importer=self.importer(bytes.fromhex('00 01 02 20 20 81'))
+        importer.frame_count=2
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            document=importer.export(folder,[0])
+        self.assertEqual([(sample['frame'],sample['ticks']) for sample in document['animations']['idle.0']],[(1,1),(2,2),(2,3),(2,1),(1,1)])
+        importer=self.importer(bytes.fromhex('be 05 00 81'))
+        importer.frame_count=2
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'),self.assertRaisesRegex(ValueError,'before any drawing'):
+            importer.export(folder,[0])
+
     def test_packed_frame_wait_and_both_flips_survive_native_conversion(self):
         importer=self.importer(bytes.fromhex('be 03 4e 30 8e'))
         with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
