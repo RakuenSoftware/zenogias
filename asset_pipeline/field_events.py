@@ -1703,6 +1703,9 @@ class FieldEventCompiler:
                 # colour, so only mode 3, which sets both, is expressed.
                 first=4 if ex==0x9a else 3;length=first+6;mode=self.code[pc+2];target=self.code[pc+3] if ex==0x9a else self.actor
                 if mode!=3:raise ValueError('A partial actor colour bank requires its original alternate drawing mode.')
+                # 8009cdb4(2): ff, fe and fd name the actors of party slots 0-2 ([8005a444..a44c]),
+                # fb the running entity; an empty slot (ff) leaves the colours unchanged (8008f0cc).
+                slot=['party_actors',str(0xff-target)] if target in (0xfd,0xfe) else None
                 target=self.actor if target==0xfb else self.player_actor if target==0xff else target
                 args=dict(actor=str(target));bindings={}
                 for channel,offset in (('red',first),('green',first+2),('blue',first+4)):
@@ -1713,6 +1716,11 @@ class FieldEventCompiler:
                         effects.append(dict(op='copy',path=['entities',str(self.actor),'query_coordinate'],value_path=variable(operand),bits=8,signed=False))
                         effects.append(dict(op='copy',path=path,value_path=['entities',str(self.actor),'query_coordinate'],scale=1/128))
                         bindings[channel]=path
+                if slot is not None:
+                    following=self.node_name(pc+length,stack)
+                    styled=lambda actor:dict(type='sprite.style',args=dict(args,actor=str(actor)),**({'args_from':bindings} if bindings else {}),**{'await':False})
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=slot,value=actor),effects=list(effects),commands=[styled(actor)],to=following) for actor in range(self.actors)]+[dict(automatic=True,effects=list(effects),to=following)])
+                    queue.append((pc+length,stack));continue
                 command('sprite.style',args,bindings=bindings or None)
             elif op == 0xfe and ex == 0x03:
                 # 8008d0f4 stores one 4.12 value as all three model-matrix scale
@@ -2783,6 +2791,13 @@ class FieldEventCompiler:
                 command('dialogue.open', args)
                 commands[-1]['args_from'] = dict(style=['entities',str(self.actor),'dialogue_style'])
                 if 'variants' in args['message']:commands[-1]['args_from']['message']=['unsigned_vars','28']
+                registers=sorted({token['register'] for token in message.get('tokens',()) if token['type']=='number'})
+                if registers:
+                    # 8009c5a8 -> 8007f8dc copies script variables 16, 18, 1a and 1c (800a3018, signed or
+                    # unsigned by the variable's flag) into window words +70..+7c as the window opens; the
+                    # number controls format those words, so later variable writes do not reach the text.
+                    # Each name variant (0F04, word +80) keeps the same number controls.
+                    for register in registers:commands[-1]['args_from'][f'number{register}']=variable(0x16+2*register)
             elif op == 0x9c:
                 length = 1
                 command('dialogue.wait', dict(actor=str(self.actor)), True)

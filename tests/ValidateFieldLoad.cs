@@ -43,7 +43,13 @@ public partial class ValidateFieldLoad:Node
                 }
                 if(loop.Failure!="" || !initialized)
                 {
-                    string reason=loop.Failure!=""?loop.Failure:"its actor scripts did not initialize";GD.Print($"XENO_FIELD_LOAD_FAILED field={field} entry={entry} reason={reason}");
+                    string reason=loop.Failure;
+                    if(reason=="")
+                    {
+                        var waiting=new System.Collections.Generic.List<int>();var entities=loop.FieldView?.ScriptState?.Entities;
+                        if(entities!=null)for(int index=0;index<entities.Length;index++)if(!entities[index].Initialized)waiting.Add(index);
+                        reason="its actor scripts did not initialize (actors "+string.Join(' ',waiting)+")";
+                    }GD.Print($"XENO_FIELD_LOAD_FAILED field={field} entry={entry} reason={reason}");
                     failed.Add(field.ToString());loop.Failure="";loop.Paused=true;continue;
                 }
                 if(prefix!="")
