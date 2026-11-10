@@ -774,23 +774,9 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             var caster = arguments.Attacker; var recipient = arguments.Target;
             if (caster == null || recipient == null || !ReferenceEquals(battle[caster.Slot], caster) || !ReferenceEquals(battle[recipient.Slot], recipient) || !caster.Filled || !recipient.Filled)
                 return new(false, "Invalid status participant.");
-            int index = (arguments.Group, arguments.Mask) switch { (0,0x2000) => 0, (0,0x1000) => 1, (2,0x1000) => 2, (2,0x800) => 3, (5,0x8000) => 4, (5,0x4000) => 5, (7,0x8000) => 9, (7,0x4000) => 10, (7,0x1000) => 11, (9,0x1000 or 0x2000 or 0x4000 or 0x8000) => 12, (9,0x100 or 0x200 or 0x400 or 0x800) => 13, _ => -1 };
-            if (index >= 0)
-            {
-                int duration = arguments.Duration;
-                if ((caster.Character.Status8a & 0x2000) != 0) duration = duration * 2 & 255;
-                if (arguments.Group is 5 or 7 or 9)
-                {
-                    var modifier = arguments.ModifierTarget;
-                    if (modifier == null || !ReferenceEquals(battle[modifier.Slot], modifier) || !modifier.Filled) return new(false, "Invalid status modifier participant.");
-                    int tiers = modifier.Character.Status88 | modifier.Character.Status8a;
-                    if ((tiers & 5) != 0) duration = duration * 2 & 255;
-                    if ((tiers & 10) != 0) duration /= 2;
-                    if ((recipient.Character.Status32 & 0x40) != 0) duration = duration * 2 & 255;
-                }
-                if (index == 0) recipient.Character.StopTicks = duration;
-                else recipient.Character.StatusTimers[index - 1] = duration;
-            }
+            var modifier = arguments.ModifierTarget;
+            if (arguments.Group is 5 or 7 or 9 && StatusTimerIndex(arguments.Group, arguments.Mask) >= 0 && (modifier == null || !ReferenceEquals(battle[modifier.Slot], modifier) || !modifier.Filled)) return new(false, "Invalid status modifier participant.");
+            SetStatusDuration(caster, recipient, modifier, arguments.Group, arguments.Mask, arguments.Duration);
             if (arguments.Completion != null) arguments.Completion.Completed = arguments.Completion.Requested;
             return CommandResult.Success;
         }
@@ -1142,6 +1128,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
     static bool ApplyStatusSelector(XenoWorld world,BattleState battle,BattleParticipant target,int accuracy,int group,int mask)
     {
         if(target.Mounted)return false;
+        // 800979a4: an entity flagged 80h (+15a) refuses every status before the draw.
+        if((target.Character.EntityFlags&0x80)!=0)return false;
         uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;
         if((accuracy&255)<(int)((seed>>16)&32767)%100)return false;
         var t=target.Character;group&=255;mask&=0xffff;
@@ -1233,4 +1221,23 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         (9,0x8000)=>0x1b,(9,0x4000)=>0x1c,(9,0x2000)=>0x1d,(9,0x1000)=>0x1e,(9,0x400)=>0x1f,(9,0x800)=>0x20,(9,0x100)=>0x21,(9,0x200)=>0x22,
         _=>0
     };
+
+    /// <summary>Source timer slot of 800995a0 (0 = stop ticks, n = status_timers[n-1]), or -1 when the status keeps none.</summary>
+    static int StatusTimerIndex(int group,int mask) => (group, mask) switch { (0,0x2000) => 0, (0,0x1000) => 1, (2,0x1000) => 2, (2,0x800) => 3, (5,0x8000) => 4, (5,0x4000) => 5, (7,0x8000) => 9, (7,0x4000) => 10, (7,0x1000) => 11, (9,0x1000 or 0x2000 or 0x4000 or 0x8000) => 12, (9,0x100 or 0x200 or 0x400 or 0x800) => 13, _ => -1 };
+
+    /// <summary>Retail 800995a0, including low-byte truncation between modifiers.</summary>
+    static void SetStatusDuration(BattleParticipant caster,BattleParticipant recipient,BattleParticipant? modifier,int group,int mask,int duration)
+    {
+        int index=StatusTimerIndex(group,mask);if(index<0)return;
+        if ((caster.Character.Status8a & 0x2000) != 0) duration = duration * 2 & 255;
+        if (group is 5 or 7 or 9)
+        {
+            int tiers = modifier!.Character.Status88 | modifier.Character.Status8a;
+            if ((tiers & 5) != 0) duration = duration * 2 & 255;
+            if ((tiers & 10) != 0) duration /= 2;
+            if ((recipient.Character.Status32 & 0x40) != 0) duration = duration * 2 & 255;
+        }
+        if (index == 0) recipient.Character.StopTicks = duration;
+        else recipient.Character.StatusTimers[index - 1] = duration;
+    }
 }

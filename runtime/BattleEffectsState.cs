@@ -24,7 +24,10 @@ public class BattleEffectMotion
     public long[] ColorBytes=[];
     public double[] DisplayColor=[];
     /// <summary>CameraClimb: the goal of a camera controller's vertical velocity (kernel A1) over one wait.</summary>
-    public Vector3 Position,Rotation,CameraClimb;
+    public Vector3 Position,Rotation,CameraClimb,OffsetVector;
+    /// <summary>A scale drawn from a random local at run time (indexed E7): the 4096-based word +2c and its display factor.</summary>
+    public long ScaleWord;
+    public double DisplayScale;
     public double Heading,Pitch,Radius,MotionSpeed,AttachmentY;
     public long Random,Scratch,MoveSpeed,MoveOperand,AttachmentExtent,AttachmentHeight,CameraRatio;
 }

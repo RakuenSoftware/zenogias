@@ -70,6 +70,22 @@ class BattleRulesTests(unittest.TestCase):
         self.assertFalse(any(edge.get('commands') for node in flow['nodes'].values() for edge in node['transitions']))
         self.assertEqual(flow['on_end'][-1],dict(op='add',path=['battle','damage_request'],value=1))
 
+    def test_on_foot_status_and_uncounterable_physical_records(self):
+        # 80095a78: group +1d / mask +1e with power +11 as the 800995a0 timer; flag 2000h only stops a counter (8009693c).
+        import struct
+        status=bytearray(40);status[0x16]=2;status[0x1c]=100;status[0x1d]=5;status[0x11]=3;struct.pack_into('<H',status,0x1e,0x8000)
+        self.assertEqual(BattleRulesCompiler.attack_record(bytes(status)),dict(operation='status',power=3,accuracy=100,group=5,mask=0x8000))
+        # Every group/mask converts (80097964's tables are ported); flag 4000h fixes the duration at 5.
+        for group,mask in ((5,0x2000),(7,0x8000)):
+            record=bytearray(status);record[0x1d]=group;struct.pack_into('<H',record,0x1e,mask)
+            self.assertEqual(BattleRulesCompiler.attack_record(bytes(record))['group'],group)
+        fixed=bytearray(status);struct.pack_into('<H',fixed,10,0x4000)
+        self.assertEqual(BattleRulesCompiler.attack_record(bytes(fixed)).get('attack_flags'),0x4000)
+        physical=bytearray(40);physical[0x11]=5;struct.pack_into('<H',physical,10,0xa800);physical[0x20]=2
+        self.assertEqual(BattleRulesCompiler.attack_record(bytes(physical))['attack_flags'],0xa800)
+        struct.pack_into('<H',physical,10,0x4000)
+        with self.assertRaisesRegex(ValueError,'another weapon'):BattleRulesCompiler.attack_record(bytes(physical))
+
     def test_mounted_records_decode_through_the_gear_result_table(self):
         # Retail 800c34dc: kind1 is the Gear status handler; kind0 keeps its record element and resist mask.
         import struct
