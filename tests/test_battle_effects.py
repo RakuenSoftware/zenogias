@@ -75,6 +75,18 @@ class BattleEffectsTests(unittest.TestCase):
         rotation=next(command for command in commands if 'angle_delta' in command.get('args_from',{}))
         self.assertEqual(rotation['type'],'model.style');self.assertTrue(rotation['args']['mirror_angle'])
 
+    def test_finite_model_scale_spin_loop_uses_native_motion(self):
+        compiler=BattleEffectCompiler(None)
+        # One pre-existing local, then three iterations of scale/spin/wait.
+        compiler.sources[None]=struct.pack('<2H',0x4700,2)+bytes.fromhex('b8 01 e5 00 0a b4 02 e7 feff c8ae 01 31 e4 f9ff 8e')
+        result=compiler.controller('modeled',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='0',target='4')))
+        commands=[command for node in result['flow']['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
+        motion=[command for command in commands if command['type']=='model.motion']
+        self.assertEqual(len(motion),1)
+        self.assertEqual(motion[0]['args'],dict(actor=motion[0]['args']['actor'],steps=3,period=2,scale_delta=-4/4096,mirror_angle=True))
+        self.assertIn('angle_delta',motion[0]['args_from'])
+        self.assertFalse(any(command['type']=='model.style' and 'scale' in command['args'] for command in commands))
+
     def test_native_drawing_dependencies_keep_children_and_companion_observers(self):
         compiler=BattleEffectCompiler(None)
         names=('root','root.pool_release','root.approach','child','inactive')

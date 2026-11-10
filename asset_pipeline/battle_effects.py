@@ -495,6 +495,20 @@ class BattleEffectCompiler:
             elif op==0xb3:
                 table_index=data[pc]&63;pc+=1
             elif op==0xb4:
+                body=pc+1
+                if mode==15 and stack_pointer>0 and body+10<=len(data) and data[body]==0xe7 and data[body+3:body+5]==bytes((0xc8,0xae)) and 0x30<=data[body+6]<0x40 and data[body+7]==0xe4 and body+7+struct.unpack_from('<h',data,body+8)[0]==body:
+                    # A counted model body of E7 scale, C8/AE indexed spin and
+                    # one wait. Lower the finite loop to one native motion and
+                    # one source-clock wait instead of per-iteration commands.
+                    selector=data[body+5];address=stack_pointer-1+selector
+                    delta=struct.unpack_from('<h',data,body+1)[0]*2;count=data[pc]+1;period=(data[body+6]&15)+1
+                    initial=int(round(state['scale']*4096));final=initial+delta*count
+                    if not selector&128 and stack_pointer<=address<16 and stack_values[address] is not None and -32768<=min(initial,final) and max(initial,final)<32768:
+                        operand=stack_values[address]
+                        effects=[dict(op='copy' if 'value_path' in operand else 'set',path=own+['move_operand'],**operand),dict(op='math',path=own+['move_operand'],operator='bit_and',value=255,bits=8,signed=True),dict(op='copy',path=own+['rotation','z'],value_path=own+['move_operand'],scale=-math.tau/256)]
+                        emit([dict(type='model.motion',args=dict(actor=actor,steps=count,period=period,scale_delta=delta/4096,mirror_angle=True),args_from=dict(angle_delta=own+['rotation','z']))],effects,ticks=count*period)
+                        stack_values[stack_pointer-1]=dict(value=0);stack_maximum[stack_pointer-1]=0
+                        state['scale']=final/4096;state['axes_scale']=[state['scale']]*3;pc=body+10;continue
                 if stack_pointer==0:raise ValueError('Battle sprite loop stack overflow.')
                 stack_pointer-=1;stack_values[stack_pointer]=dict(value=data[pc])
                 stack_maximum[stack_pointer]=data[pc]

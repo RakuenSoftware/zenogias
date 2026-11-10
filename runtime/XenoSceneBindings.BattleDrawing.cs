@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Text.Json;
 using Godot;
+using Wol.Engine.Combat;
 using Wol.Engine.Flow;
 
 namespace Xeno;
@@ -72,7 +73,8 @@ public sealed partial class XenoSceneBindings
             },(_,_)=>throw new InvalidOperationException("An effect target center is a read-only drawing address."));ReadDependency(address,"_event_clock");
         }
         Integer("battle/display/requested",static world=>world.Battle!.Displays.Requested,static (world,value)=>world.Battle!.Displays.Requested=value);
-        ReadOnlyInteger("battle/action_defeated_mask",static world=>world.Battle!.Queue.Playback.Current.DefeatedMask);
+        // Gear defeat conditions can observe this between actions; no action means no defeats.
+        ReadOnlyInteger("battle/action_defeated_mask",static world=>world.Battle!.Queue.Playback.Phase==SequencePhase.Playing ? world.Battle.Queue.Playback.Current.DefeatedMask : 0);
         ReadOnlyInteger("battle/action_camera_mask",static world=>world.Battle!.Queue.Playback.AwaitingPlayback?world.Battle.Queue.Playback.Current.TargetMask:world.Battle.Controls.CameraMask);
         ReadOnlyInteger("battle/living_camera_mask",static world=>
         {

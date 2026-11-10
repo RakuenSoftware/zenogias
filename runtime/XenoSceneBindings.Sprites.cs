@@ -34,8 +34,20 @@ public sealed partial class XenoSceneBindings
     private Func<XenoWorld,XenoPresentation> BindSpriteStyle(JsonElement command)
     {
         var args=command.GetProperty("args"); string actor=args.GetProperty("actor").GetString()!; var scene=_scene;
-        var style=SpriteStyle.Load(args);
-        bool modeled=command.GetProperty("type").GetString()=="model.style";
+        string kind=command.GetProperty("type").GetString()!;
+        bool motion=kind=="model.motion",modeled=motion || kind=="model.style";
+        int steps=0,period=1;
+        SpriteStyle style;
+        if(motion)
+        {
+            // A finite source scale/spin loop runs as one native model motion.
+            foreach(var property in args.EnumerateObject())if(property.Name is not ("actor" or "steps" or "period" or "scale_delta" or "mirror_angle"))throw new ArgumentException("Unbound model motion argument: "+property.Name);
+            steps=args.GetProperty("steps").GetInt32();period=args.GetProperty("period").GetInt32();
+            if(steps<1 || period<1)throw new ArgumentException("Invalid model motion length.");
+            float delta=args.GetProperty("scale_delta").GetSingle();
+            style=new SpriteStyle { ScaleXDelta=delta,ScaleYDelta=delta,ScaleZDelta=delta,MirrorAngle=args.GetProperty("mirror_angle").GetBoolean() };
+        }
+        else style=SpriteStyle.Load(args);
         ModelInstance? model=null;
         if(modeled)
         {if(scene.PrepareModelStyle(actor,out model)!=Error.Ok)throw new ArgumentException("No installed model style actor: "+actor);}
@@ -117,6 +129,7 @@ public sealed partial class XenoSceneBindings
             if (angleXDelta!=null) style.AngleXDelta=(float)angleXDelta(world);
             if (angleY!=null) style.AngleY=(float)angleY(world);
             if (angleYDelta!=null) style.AngleYDelta=(float)angleYDelta(world);
+            if(motion)return model!.StartMotion(style,steps,period,scene.ActorPresentationTick);
             return modeled ? scene.ApplyModelStyle(model!,style) : scene.ApplySpriteStyle(actor,style);
         });
         return _=>prepared;

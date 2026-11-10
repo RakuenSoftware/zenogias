@@ -529,6 +529,22 @@ JSON, executes each original attack and waits for its exact completion and effec
 retirement. The medium attack must visibly activate its original mode-15 model;
 unused model effects start hidden. Motion controllers retain their actual fixed
 sixteen local registers, including after an invocation is lowered to motion data.
+A finite mode-15 loop whose body is one E7 scale step, one C8/AE indexed spin and
+one wait lowers to a single `model.motion` command and one source-clock wait. The
+shared engine's `ModelInstance` applies the step on the actor clock, holds it
+during actor-clock pauses and stops it on retirement, instead of the event runtime
+dispatching scale and rotation commands every iteration.
+
+All encounters staged in arena 18 (field 2, battles 1–3) take place in burning
+Lahan and receive the same native smoke reconstruction and filled panorama.
+
+`validate_gear_fuel_costs.py disc1.bin` checks the original Gear cost-table
+preparation, basic affordability branch and fuel subtraction under emulation.
+Six source/synthetic tables and 162 spending/affordability cases establish that
+costs are unsigned 16-bit values at attack-record offset `0x24`, the offset the
+battle importer reads; Weltall's first seven costs are 10, 20, 30, 40, 50, 10 and
+70. The input gate rejects insufficient fuel before spending. This does not
+establish attack-level progression, special modes or full controls.
 
 This focused check supplies a successful-hit presentation context and suppresses
 combat damage-display dispatch. It does not qualify player controls, fuel use,

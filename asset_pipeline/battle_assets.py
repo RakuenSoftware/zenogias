@@ -967,7 +967,9 @@ class BattleAssetImporter(RigAssetImporter):
         smoke_emitters=[]
         smoke_shapes={}
         opening=(self.field,self.battle)==(2,1)
-        if opening:
+        # Every encounter staged in this arena takes place in burning Lahan.
+        burning=self.arena==18
+        if burning:
             # Native smoke reconstruction uses puffs from the original cloud atlas.
             # Rising, expanding, fading particles replace the rigid column cards;
             # this is an audiovisual enhancement, not recovered PS1 effect code.
@@ -996,7 +998,7 @@ class BattleAssetImporter(RigAssetImporter):
                     group['vertices'] = [[coordinate*scale for coordinate in vertex] for vertex in group['vertices']]
                 models.append(dict(blocks=[block]))
             identifier=100+offset//4
-            smoke=opening and model in (0,1,2) and mode==1
+            smoke=burning and model in (0,1,2) and mode==1
             objects.append(dict(id=identifier,model=-1 if smoke else variants[variant],position=[x/64,-y/64,z/64],rotation_radians=[0,0,0],sprite=smoke,depth_mode=mode))
             if smoke:
                 height=max(v[1] for b in models[variants[variant]]['blocks'] for g in b['groups'] for v in g['vertices'])
@@ -1074,14 +1076,14 @@ class BattleAssetImporter(RigAssetImporter):
                 texture=self.texture(((x+left//2)//64)|((y//256)<<4)|(depth<<7),cy*64+cx//16)
                 panorama.paste(self.textures[texture].convert('RGBA').crop((0,0,min(256,width-left),height)),(left,0))
             self.textures[name]=panorama
-            layer=dict(texture=name,pixel_size=[width,height],reference_size=[320,224],height=-anchor[1]/64,distance=anchor[2]/64,turns=turns,fill_background=opening)
+            layer=dict(texture=name,pixel_size=[width,height],reference_size=[320,224],height=-anchor[1]/64,distance=anchor[2]/64,turns=turns,fill_background=burning)
             if kind==2:
                 lower,step,offset=struct.unpack_from('<3h',self.config,base+34)
                 if step<=0:raise ValueError('Unconverted battle panorama distance divisor.')
                 layer['distance_scale']=dict(offset=offset/64,step=step/64,levels=256,quantum=1/64)
                 colors=[[channel/255 for channel in self.config[0x458+band*4:0x45b+band*4]] for band in range(3)]
                 document['background_layers'].append(dict(mode='gradient',colors=colors,reference_size=[320,224],height=-anchor[1]/64,distance=anchor[2]/64,lower_anchor_scale=lower/256,priority=-128))
-            if not opening:layer['priority']=-126
+            if not burning:layer['priority']=-126
             document['background_layers'].append(layer)
         for name,picture in self.textures.items():
             picture.save(destination/(name+'.png'))
