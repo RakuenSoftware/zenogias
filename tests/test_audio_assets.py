@@ -19,6 +19,7 @@ class AudioInstallationReuse(unittest.TestCase):
             def file(self,index):
                 reads.append(index)
                 if index==24:return bank(0)
+                if index in (26,27):return bank(index-25)
                 if index in (1018,1020,1022):
                     sequence=bytearray(32);sequence[:4]=b'smds';struct.pack_into('<H',sequence,22,4);return bytes(sequence)
                 if index==1017:return bank(4)
