@@ -6,12 +6,11 @@ namespace Xeno;
 /// Encounter and Scripted both run the standard entry (800b7870, 86 frames over a clear that fades from white): the
 /// captured field screen breaks into 560 triangles that fly at the viewer. Only Encounter (0) also starts party
 /// action 0x17 (801e6be0). The other four replace the standard entry with 82-frame routines over a black clear:
-/// Tiles (801e8588) draws the captured screen as additive 32-pixel tiles that approach and fade, StillTiles
-/// (801e893c) is the same routine with the approach disabled (801e963c) and is the one mode that leaves the field's
-/// music playing (80071290), Spin (801e91e8) bends the captured screen with a growing depth wave while it rushes at
-/// the viewer, and Tumble (801e9594) is that routine's slow travelling-ripple variant (801e9680). BattleEntryTransition
-/// holds the routines; the member names predate their rendering.</summary>
-public enum BattleEntryMode : byte { Encounter=0, Tiles=1, Spin=2, Tumble=3, StillTiles=4, Scripted=5 }
+/// Zoom (801e8588) draws the captured screen as additive 32-pixel tiles that approach and fade, Fade (801e893c) is
+/// the same routine with the approach disabled (801e963c), Bulge (801e91e8) bends the captured screen with a growing
+/// depth wave while it rushes at the viewer, and Ripple (801e9594) is that routine's slow travelling-ripple variant
+/// (801e9680). BattleEntryTransition holds the routines.</summary>
+public enum BattleEntryMode : byte { Encounter=0, Zoom=1, Bulge=2, Ripple=3, Fade=4, Scripted=5 }
 
 /// <summary>Field fe b8 registers: 800b2355 for random encounters, 800b2356 for scripted battles, and the value a
 /// launch copied to 8005954c. A field starts with 0 and 5 (800708d0, 80070670).</summary>
@@ -23,8 +22,10 @@ public sealed class BattleEntryRegisters
 
 public readonly record struct BattleHandoff(int Field, int Formation, bool Resume, FieldDestination? Return, BattleEntryMode Entry=BattleEntryMode.Encounter)
 {
-    /// <summary>Every entry but StillTiles stops the field's music once the battle has loaded (80071290).</summary>
-    public bool KeepsFieldMusic=>Entry==BattleEntryMode.StillTiles;
+    /// <summary>Once the entry phase ends the battle program frees the sound-effect set it was handed (800595d0, a
+    /// "seds" set: 8003852c checks that magic) and, in every mode but Fade, first silences the voices playing from it
+    /// (80071290, 8003a094). The music is a separate handle (80062528) that this code does not touch.</summary>
+    public bool KeepsFieldSounds=>Entry==BattleEntryMode.Fade;
     /// <summary>Only the random-encounter default starts party action 0x17 on entry (801e6be0).</summary>
     public bool RunsPartyEntry=>Entry==BattleEntryMode.Encounter;
 }

@@ -246,7 +246,7 @@ class BattleAssetImporter(RigAssetImporter):
             routes=[[layout['routes'][str(origin)][str(target)] for target in range(4)] for origin in range(4)],
             accessible=[[layout['accessible'][str(origin)][str(target)] for target in range(4)] for origin in range(4)],
             decisions=decisions['catalog'],enemy_attacks=enemy_attacks,**(dict(enemy_gear_attacks=enemy_gear_attacks) if enemy_gear_attacks else {}),party_attacks=party_attacks,attack_chain=BattleRulesCompiler.basic_chain(self.disc),
-            controls=controls,items=[list(unpack(banks[2])[index*16:(index+1)*16]) for index in range(48)],results=results,source=dict(decisions['source'],**event_source))
+            controls=controls,items=[list(unpack(banks[2])[index*16:(index+1)*16]) for index in range(48)],results=results,source=dict(decisions['source'],event_enabled=bool(self.configuration[1]&0x20),**event_source))
 
     def battle_state(self,party,*,mounted_party=()):
         """Decode source combatants and their on-foot or Gear placement.

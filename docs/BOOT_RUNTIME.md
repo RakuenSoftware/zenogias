@@ -1089,12 +1089,24 @@ fraction instead of rounding to console pixels. A headless run has no frame to c
 changes scene at once.
 
 After the routine, 800711a0 puts the screen under an additive white fader and releases it over
-0x14 frames unless battle flag 0x20 (800c3d48, `initial_event_halted` in the installed package)
-leaves the screen to the battle's event script; the runtime presents the release for battles
-without that flag. The field's music is stopped when the battle's entry phase ends, 0x10 frames
-later (801e6d34, 800712a4), except after mode 4, and a resumed field starts its last music
-command again. Battle music itself (800711d4, started when the field set 800594f8) is not
-presented.
+0x14 frames unless battle flag 0x20 (configuration byte 1, copied to 800c3d48 at 801e5058)
+leaves the screen to the battle's event script. The combat package publishes that flag as
+`source.event_enabled`, and the runtime presents the release for battles without it. In a
+flagged battle the event overlay (disc file 3087, load base 801e5000) owns the screen: its
+opcodes 0x1e (801e7388) and 0x1f (801e73d4) raise and release the same additive white fader
+over the operand's frames, and the six-byte opcode at 801e786c sets any fader mode and colour.
+
+When the entry phase ends, 0x10 frames after the routine (801e6d34, flag 800ccc58), the battle
+program frees the sound-effect set it was handed (800595d0; 8003852c checks its "seds" magic)
+and, in every mode but 4, first silences the voices playing from it (80071290, 8003a094). That
+is the only audio difference of mode 4; the music handle (80062528, copied to 800c3e54) is not
+touched there, so the runtime leaves the music playing in every mode. The battle program
+itself starts music only at 800711d4, when 800594f8 is set: every field launch clears it
+(800794e8, 800934cc, 80093628) and the battle exit sets it when no scripted formation is
+pending (8001b828), so that path serves launches that do not come from a field. A flagged
+battle's event script starts music with 801e7cd0 (file index + 4 of the current directory,
+loaded to 80062648). Which code starts the battle theme of an ordinary field encounter is not
+established, and no battle theme is presented.
 
 Mode 0 also starts action 0x17 on each party actor after saving its position (801e6be0); the
 action scripts branch on the mode with opcode 0x33 (800ac818), which the Gear compiler resolves
@@ -1121,7 +1133,8 @@ second replays those cases against `BattleEntryTransition` and requires equal pi
 angles and shades, equal wave depths and shades, and the matching projection. The third enters
 an installed field from an earned save, writes the mode to the fe b8 encounter register, lets
 the field's own encounter check launch the battle, captures the routine, and checks its frame
-count, that the battle did not advance beneath it, and the field music afterwards.
+count, that the battle did not advance beneath it, the opening fader and that the music is
+left playing.
 
 ## Display and graphics
 

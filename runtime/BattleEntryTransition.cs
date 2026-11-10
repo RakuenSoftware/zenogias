@@ -14,13 +14,13 @@ public enum BattleEntryBlend : byte { Opaque, Add, Average }
 /// triangles (800b7424). A piece waits distance / 1024 frames, then flies at the viewer from depth 4000 with its
 /// own spin, drag of 1/16 per frame and gravity (800b6f0c). Pieces start at shade ff (twice the texture) and lose
 /// 6 each time their buffer's primitive is updated; the clear colour starts white and loses 12 per buffer use.</item>
-/// <item>Tiles and StillTiles (801e8588, 801e893c, 82 frames, black clear): 10 by 7 cells of 32 pixels at depth 2000,
-/// additive, shade 80 losing 3 per buffer use (801e7f4c). Tiles approaches by 40 per frame; StillTiles sets
+/// <item>Zoom and Fade (801e8588, 801e893c, 82 frames, black clear): 10 by 7 cells of 32 pixels at depth 2000,
+/// additive, shade 80 losing 3 per buffer use (801e7f4c). Zoom approaches by 40 per frame; Fade sets
 /// 801e963c, which holds the depth.</item>
-/// <item>Spin and Tumble (801e91e8, 801e9594, 82 frames, black clear): the 20 by 14 mesh at depth 2000, averaged with
+/// <item>Bulge and Ripple (801e91e8, 801e9594, 82 frames, black clear): the 20 by 14 mesh at depth 2000, averaged with
 /// the cleared buffer, every vertex displaced in depth by a wave of its distance from the centre (801e8a64) and
-/// shaded 80 plus that displacement / 32. Spin (801e8964, flag 801e9680 clear) uses cos(3 d / 5) with an amplitude
-/// growing 600 per frame, approaches by 40 + 10 n and darkens by 14 per frame from frame 25. Tumble uses
+/// shaded 80 plus that displacement / 32. Bulge (801e8964, flag 801e9680 clear) uses cos(3 d / 5) with an amplitude
+/// growing 600 per frame, approaches by 40 + 10 n and darkens by 14 per frame from frame 25. Ripple uses
 /// sin(phase + 2 d), phase 700 + a0 n, amplitude 400 + 80 n until frame 67 and then darkens by 18 per frame, and
 /// approaches by 3c per frame.</item>
 /// </list>
@@ -67,8 +67,8 @@ public sealed class BattleEntryTransition
     public BattleEntryTransition(BattleEntryMode mode, uint seed)
     {
         Mode=mode; _random=seed;
-        bool standard=mode is BattleEntryMode.Encounter or BattleEntryMode.Scripted, tiles=mode is BattleEntryMode.Tiles or BattleEntryMode.StillTiles;
-        if (!standard && !tiles && mode is not (BattleEntryMode.Spin or BattleEntryMode.Tumble)) throw new ArgumentOutOfRangeException(nameof(mode));
+        bool standard=mode is BattleEntryMode.Encounter or BattleEntryMode.Scripted, tiles=mode is BattleEntryMode.Zoom or BattleEntryMode.Fade;
+        if (!standard && !tiles && mode is not (BattleEntryMode.Bulge or BattleEntryMode.Ripple)) throw new ArgumentOutOfRangeException(nameof(mode));
         int columns=tiles?10:20, rows=tiles?7:14, cell=tiles?32:16;
         Frames=standard?0x56:0x52; Blend=standard?BattleEntryBlend.Opaque:tiles?BattleEntryBlend.Add:BattleEntryBlend.Average;
         TriangleCount=columns*rows*2; int corners=TriangleCount*3;
@@ -125,7 +125,7 @@ public sealed class BattleEntryTransition
         else
         {
             // 801e8df0: each corner's wave argument is its distance from the centre, doubled or scaled by 3/5.
-            _distance=new int[corners]; bool slow=mode==BattleEntryMode.Tumble;
+            _distance=new int[corners]; bool slow=mode==BattleEntryMode.Ripple;
             for (index=0;index<corners;index++)
             {
                 int x=_px[index/3]+_localX[index], y=_py[index/3]+_localY[index], root=(int)Math.Sqrt((double)x*x+(double)y*y);
@@ -162,15 +162,15 @@ public sealed class BattleEntryTransition
                     _vy[index]=Drag(_vy[index]); _vx[index]=Drag(_vx[index]); _vz[index]=Drag(_vz[index]); _vy[index]+=_gravity[index];
                 }
                 break;
-            case BattleEntryMode.Tiles or BattleEntryMode.StillTiles:
+            case BattleEntryMode.Zoom or BattleEntryMode.Fade:
                 var tiles=_buffer==0?_shade0:_shade1;
                 for (int index=0;index<TriangleCount;index++)
                 {
                     tiles[index]=Saturate(tiles[index]-3);
-                    if (Mode==BattleEntryMode.Tiles) _pz[index]-=0x40;
+                    if (Mode==BattleEntryMode.Zoom) _pz[index]-=0x40;
                 }
                 break;
-            case BattleEntryMode.Tumble:
+            case BattleEntryMode.Ripple:
                 _step++; _phase+=0xa0; _depth-=0x3c;
                 if (Frame>=0x43) _brightness-=0x18; else _amplitude+=0x80;
                 break;
@@ -193,7 +193,7 @@ public sealed class BattleEntryTransition
                 int corner=index*3, depth=0; bool drawn=true;
                 for (int vertex=corner;vertex<corner+3;vertex++)
                 {
-                    int product=(Mode==BattleEntryMode.Tumble?Sin(_phase+_distance[vertex]):Cos(_distance[vertex]))*_amplitude;
+                    int product=(Mode==BattleEntryMode.Ripple?Sin(_phase+_distance[vertex]):Cos(_distance[vertex]))*_amplitude;
                     if (product<0) product+=0xfff;
                     int z=_depth+(short)(product>>14);
                     Shade[vertex]=Saturate(_brightness+(product>>19));
