@@ -564,8 +564,10 @@ class FieldEventCompiler:
             elif op == 0xfe and ex == 0xbd:
                 length = 8
                 # 80088b68 ORs 0x80 (1) or 0x40 (2) into the bank flags +0x2f6;
-                # any other selector ORs zero and changes nothing.
-                if immediate(2)<3:command('particles.range_mode', dict(actor=str(self.actor), range_mode={0:'random',1:'circle',2:'line'}[immediate(2)]))
+                # any other selector, 0 included, ORs zero and changes nothing:
+                # it does not clear a circle or line flag an earlier fe 93 or
+                # fe bd set, so only 1 and 2 are range changes.
+                if immediate(2) in (1,2):command('particles.range_mode', dict(actor=str(self.actor), range_mode={1:'circle',2:'line'}[immediate(2)]))
             elif op in (0x84, 0x85, 0x86):
                 length = 5
                 comparator = {0x84: 'lt', 0x85: 'gt', 0x86: 'eq'}[op]
