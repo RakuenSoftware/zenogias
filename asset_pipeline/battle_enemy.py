@@ -48,8 +48,13 @@ class BattleEnemyCompiler:
         return compiler
 
     # Entity-record fields reached through 80079ed8 (bytes) and 8007a280 (words).
-    BYTE_PROPERTIES={6:'agility',9:'ether'}
-    WORD_PROPERTIES={0:'max_hp',1:'hp',3:'status7e'}
+    # Byte table 8006fb7c (24 cases at 80079f00..8007a23c): 2 Gear +3c (engine output, entity +e0), 4 +58,
+    # 5 +59, 6 +5a, 7 +2d, 9 +5b, 10 +5c, 11 +5e, 12 +5f, 13 +60. The others (+4, +56, +e3, +5d, +61, +64..+67,
+    # +13c, +b6, +140..+142) are not converted.
+    BYTE_PROPERTIES={2:'gear_engine_output',4:'attack',5:'defence',6:'agility',7:'armour',9:'ether',10:'ether_defence',11:'hit',12:'evade',13:'special_accuracy'}
+    # Word table 8006fbdc (24 cases at 8007a2a8..8007a5e4, 0x24 bytes apart): 0 +4e, 1 +4c, 2..11 the status words
+    # +7c..+8e, 12..20 +110..+12a, 21..23 the status words +34..+38.
+    WORD_PROPERTIES={0:'max_hp',1:'hp',**{2+index:f'status{0x7c+2*index:x}' for index in range(10)},21:'status34',22:'status36',23:'status38'}
 
     def instruction(self, pc):
         if pc < self.entry or pc + 4 > self.limit or (pc-self.entry) % 4:
@@ -178,7 +183,8 @@ class BattleEnemyCompiler:
                 # word-property table 8006fbdc. Selector 0 is maximum HP +4e,
                 # 1 is current HP +4c and 3 is the status-immunity word +7e.
                 # The store is a raw halfword: no status bit changes with it.
-                if a not in self.WORD_PROPERTIES:raise ValueError(f'Unverified enemy word-property selector {a} at {pc:#x}.')
+                # Selector 2 (+7c) is not converted as a raw store: the slot's status7c is its Gear's when mounted.
+                if a not in self.WORD_PROPERTIES or a==2:raise ValueError(f'Unverified enemy word-property selector {a} at {pc:#x}.')
                 effects.append(set_(['battle_slots',str(self.slot),self.WORD_PROPERTIES[a]],b|(c<<8)))
             elif op==0x2b:
                 # Retail 8007b4b8: the target is the first masked entity of
@@ -253,11 +259,13 @@ class BattleEnemyCompiler:
                 # Property2 (word-property table 8006fbdc, entry 8007a2f0) is
                 # the status word +7c. An empty mask selects the zeroed
                 # sentinel entity after the eleven combatants.
-                if b not in (1,2):raise ValueError('Unverified enemy word-property selector.')
+                # The same table reads the other words: 0 maximum HP +4e, 2..11 the status words +7c..+8e and
+                # 21..23 +34..+38 (selectors 12..20, +110..+12a, are not converted).
+                if b not in self.WORD_PROPERTIES:raise ValueError(f'Unverified enemy word-property selector {b} at {pc:#x}.')
                 mask=self.variable('words',c);output=self.variable('words',a)
                 choices=[]
                 for candidate in range(12):
-                    read=[set_(output,0)] if b==2 and candidate==11 else [copy(output,['battle_slots',str(candidate),'hp' if b==1 else 'status7c']),math(output,'bit_and',65535,bits=16)]
+                    read=[set_(output,0)] if b!=1 and candidate==11 else [copy(output,['battle_slots',str(candidate),self.WORD_PROPERTIES[b]]),math(output,'bit_and',65535,bits=16)]
                     choices.append(edge((target,cursor),read,dict(path=mask,op='mask',value=1<<candidate) if candidate<11 else None))
                 self.nodes[name]=dict(transitions=choices);continue
             elif op in (0x39,0x3a):
@@ -308,6 +316,20 @@ class BattleEnemyCompiler:
                     actor=['battle_slots',str(candidate)];following=name+f'.lowest.{candidate+1}' if candidate<2 else key(target,cursor)
                     conditions=[dict(path=actor+['filled'],value=True),dict(path=actor+['hidden'],value=False),{'not':dict(path=actor+['status7c'],op='mask',value=0xc002)}]
                     if b==0:conditions.append({'not':dict(path=actor+['status84'],op='mask',value=0x20)})
+                    conditions.append(dict(path=actor+['hp'],op='lte',value_path=lowest))
+                    self.nodes[name+f'.lowest.{candidate}']=dict(transitions=[dict(automatic=True,when={'all':conditions},effects=[copy(lowest,actor+['hp']),set_(output,1<<candidate)],to=following),dict(automatic=True,to=following)])
+                pending.append((target,cursor));continue
+            elif op==0x48:
+                # Retail 8007c75c is 47 over the enemy slots 3..10: word[a] becomes the mask of the enemy with
+                # the lowest current HP (+4c, unsigned; a later slot wins ties) among those passing 8007a628
+                # (filled, visible, entity +7c without c002, and without the protected bit 20 when b is zero).
+                # With no candidate the initial index zero publishes slot 0's mask.
+                output=self.variable('words',a);lowest=self.scratch+['quotient']
+                self.nodes[name]=dict(transitions=[dict(automatic=True,effects=[set_(lowest,65535),set_(output,1)],to=name+'.lowest.3')])
+                for candidate in range(3,11):
+                    actor=['battle_slots',str(candidate)];following=name+f'.lowest.{candidate+1}' if candidate<10 else key(target,cursor)
+                    conditions=[dict(path=actor+['filled'],value=True),dict(path=actor+['hidden'],value=False),{'not':dict(path=actor+['entity_status7c'],op='mask',value=0xc002)}]
+                    if b==0:conditions.append(dict(path=actor+['protected'],value=False))
                     conditions.append(dict(path=actor+['hp'],op='lte',value_path=lowest))
                     self.nodes[name+f'.lowest.{candidate}']=dict(transitions=[dict(automatic=True,when={'all':conditions},effects=[copy(lowest,actor+['hp']),set_(output,1<<candidate)],to=following),dict(automatic=True,to=following)])
                 pending.append((target,cursor));continue
@@ -374,7 +396,10 @@ class BattleEnemyCompiler:
                 if b==1:
                     mask=self.variable('words',c);output=self.base+['fixed',str(a)]
                     self.nodes[name]=dict(transitions=[edge((target,cursor),[copy(output,['battle_slots',str(candidate),'gear_hp'])] if candidate<11 else [set_(output,0)],dict(path=mask,op='mask',value=1<<candidate) if candidate<11 else None) for candidate in range(12)]);continue
-            elif op==0x4b:
+            elif op in (0x4b,0x44):
+                # Retail 8007c33c (44) is the same loop with two other filters: the candidate's row byte
+                # (800c3eb4 + slot*0x1c) differs from the acting enemy's own, and it is not mounted
+                # (800d32a1 + slot*8 zero). The acting enemy always fails the row test.
                 # Retail 8007cb20 clears word[a], collects the enemy slots 3..10
                 # that pass 8007a628 (filled 800d2dcc, visibility byte 800c3eb7
                 # zero, status +7c without c002 and, when b is zero, +84
@@ -386,7 +411,8 @@ class BattleEnemyCompiler:
                 output=self.variable('words',a);remaining=self.scratch+['quotient'];done=key(target,cursor)
                 def candidate(slot):
                     actor=['battle_slots',str(slot)]
-                    return {'all':[dict(path=actor+['filled'],value=True),dict(path=actor+['hidden'],value=False),{'not':dict(path=actor+['entity_status7c'],op='mask',value=0xc002)}]+([dict(path=actor+['protected'],value=False)] if b==0 else [])+[dict(path=actor+['mounted'],value=True)]}
+                    placement=[dict(path=actor+['mounted'],value=True)] if op==0x4b else [dict(path=actor+['row'],op='ne',value_path=['battle_slots',str(self.slot),'row']),dict(path=actor+['mounted'],value=False)]
+                    return {'all':[dict(path=actor+['filled'],value=True),dict(path=actor+['hidden'],value=False),{'not':dict(path=actor+['entity_status7c'],op='mask',value=0xc002)}]+([dict(path=actor+['protected'],value=False)] if b==0 else [])+placement}
                 self.nodes[name]=dict(transitions=[dict(automatic=True,effects=[set_(output,0)],to=name+'.count.3')])
                 for slot in range(3,11):
                     following=name+f'.count.{slot+1}' if slot<10 else name+'.draw'

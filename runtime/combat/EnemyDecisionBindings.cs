@@ -48,7 +48,17 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
             ReadOnlyInteger("battle_slots/"+selected+"/status7c",world=>world.Battle![selected].Filled?world.Battle[selected].Status7c:0);
             // Bit 0x80 of the placement byte (condition 9B, 8007ef60) and entity +84 (8007a628's protected bit 0x20).
             ReadOnlyBoolean("battle_slots/"+selected+"/reserve",world=>world.Battle![selected].Reserve);
-            ReadOnlyInteger("battle_slots/"+selected+"/status84",world=>world.Battle![selected].Filled?world.Battle[selected].Character.Status84:0);
+            // Command 29 (8007a280 write) stores +84 of the acting enemy's own record as a raw halfword.
+            if (slot<3) ReadOnlyInteger("battle_slots/"+selected+"/status84",world=>world.Battle![selected].Filled?world.Battle[selected].Character.Status84:0);
+            else Integer("battle_slots/"+selected+"/status84",world=>world.Battle![selected].Filled?world.Battle[selected].Character.Status84:0,(world,value)=>world.Battle![selected].Character.Status84=unchecked((ushort)value));
+            // Enemy command 2c (8007b578 -> 8007a280, table 8006fbdc) reads the first masked entity's own record:
+            // +4e and the status words +7e..+8e and +34..+38. Command 29 writes the same words of the acting enemy.
+            foreach (var (name,read,write) in EntityWords)
+            {
+                if (slot<3) { if (name!="max_hp") ReadOnlyInteger("battle_slots/"+selected+"/"+name,world=>world.Battle![selected].Filled?read(world.Battle[selected].Character):0); }
+                else if (name is not ("max_hp" or "status7e")) Integer("battle_slots/"+selected+"/"+name,world=>world.Battle![selected].Filled?read(world.Battle[selected].Character):0,(world,value)=>write(world.Battle![selected].Character,unchecked((ushort)value)));
+            }
+            if (slot<3) { ReadOnlyInteger("battle_slots/"+selected+"/max_hp",world=>world.Battle![selected].Filled?world.Battle[selected].Character.MaxHp:0); }
             if (slot<3) continue;
             int index=slot-3;string prefix="battle_ai/enemies/"+slot+"/";
             for (int variable=0;variable<16;variable++)
@@ -68,6 +78,15 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
             // byte +5a agility, byte +5b ether, halfword +4e maximum HP and halfword +7e status immunity.
             Integer(actor+"agility",world=>world.Battle![selected].Character.Agility,(world,value)=>world.Battle![selected].Character.Agility=unchecked((byte)value));
             Integer(actor+"ether",world=>world.Battle![selected].Character.Ether,(world,value)=>world.Battle![selected].Character.Ether=unchecked((byte)value));
+            // The other bytes of table 8006fb7c that converted programs write: +58 +59 +2d +5c +5e +5f +60 and Gear +3c (entity +e0).
+            Integer(actor+"attack",world=>world.Battle![selected].Character.Attack,(world,value)=>world.Battle![selected].Character.Attack=unchecked((byte)value));
+            Integer(actor+"defence",world=>world.Battle![selected].Character.Defence,(world,value)=>world.Battle![selected].Character.Defence=unchecked((byte)value));
+            Integer(actor+"armour",world=>world.Battle![selected].Character.Armour,(world,value)=>world.Battle![selected].Character.Armour=unchecked((byte)value));
+            Integer(actor+"ether_defence",world=>world.Battle![selected].Character.EtherDefence,(world,value)=>world.Battle![selected].Character.EtherDefence=unchecked((byte)value));
+            Integer(actor+"hit",world=>world.Battle![selected].Character.Hit,(world,value)=>world.Battle![selected].Character.Hit=unchecked((byte)value));
+            Integer(actor+"evade",world=>world.Battle![selected].Character.Evade,(world,value)=>world.Battle![selected].Character.Evade=unchecked((byte)value));
+            Integer(actor+"special_accuracy",world=>world.Battle![selected].Character.SpecialAccuracy,(world,value)=>world.Battle![selected].Character.SpecialAccuracy=unchecked((byte)value));
+            Integer(actor+"gear_engine_output",world=>world.Battle![selected].Character.Gear.EngineOutput,(world,value)=>world.Battle![selected].Character.Gear.EngineOutput=unchecked((byte)value));
             Integer(actor+"max_hp",world=>world.Battle![selected].Character.MaxHp,(world,value)=>world.Battle![selected].Character.MaxHp=unchecked((ushort)value));
             Integer(actor+"status7e",world=>world.Battle![selected].Character.Status7e,(world,value)=>world.Battle![selected].Character.Status7e=unchecked((ushort)value));
             // Enemy command 69 (8007e674) rewrites the acting enemy's pending damage packet (800d2c54, 800d2c88).
@@ -87,6 +106,13 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
         // Retail mask lookup has one empty sentinel after its eleven actual combatants.
         ReadOnlyInteger("battle_slots/11/hp",static _=>0);
     }
+    static readonly (string Name,Func<CharacterState,long> Read,Action<CharacterState,int> Write)[] EntityWords=
+    [
+        ("status7e",c=>c.Status7e,(c,v)=>c.Status7e=v),("status80",c=>c.Status80,(c,v)=>c.Status80=v),("status82",c=>c.Status82,(c,v)=>c.Status82=v),
+        ("status86",c=>c.Status86,(c,v)=>c.Status86=v),("status88",c=>c.Status88,(c,v)=>c.Status88=v),("status8a",c=>c.Status8a,(c,v)=>c.Status8a=v),
+        ("status8c",c=>c.Status8c,(c,v)=>c.Status8c=v),("status8e",c=>c.Status8e,(c,v)=>c.Status8e=v),
+        ("status34",c=>c.Status34,(c,v)=>c.Status34=v),("status36",c=>c.Status36,(c,v)=>c.Status36=v),("status38",c=>c.Status38,(c,v)=>c.Status38=v),
+    ];
     public override Action<XenoWorld> BindEffect(JsonElement effect)
     {
         if (effect.GetProperty("op").GetString()!="combat") return base.BindEffect(effect);

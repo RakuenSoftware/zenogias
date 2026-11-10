@@ -2,6 +2,26 @@
 import struct
 
 
+# Dialogue number controls 0F 09/0A/0C (jump table 80018a7c) -> 80033cf0(value, mode, signed).
+# 80033cf0 writes ten digits as glyph indices mode*16+digit, drops leading zeros (keeping the last
+# digit) and, when signed, prefixes index mode*16+0B (non-negative) or mode*16+0A (negative, magnitude
+# printed); unsigned formatting divides the word as unsigned. 80033abc maps each index through the
+# two-byte table system member 27 ([80059360]+6c); mode 1 is the ordinary digits 16-1F, '-' 13 and '+' 11,
+# mode 0 the symbol glyphs 61-6A, 7E and 7D. tests/validate_dialogue_numbers.py runs both routines.
+NUMBER_CONTROLS={9:(0,False),10:(1,False),12:(1,True)}
+def _glyph(code):
+    return {16:' ',17:'+',18:',',19:'-',20:'.',21:'/'}.get(code) or (chr(code-22+48) if 22<=code<=31 else chr(0xe000+code))
+NUMBER_GLYPHS={0:(''.join(_glyph(0x61+d) for d in range(10)),_glyph(0x7e),_glyph(0x7d)),1:(''.join(_glyph(0x16+d) for d in range(10)),_glyph(0x13),_glyph(0x11))}
+
+def format_number(token, value):
+    """80033cf0 for one installed number token and the register word."""
+    value &= 0xffffffff
+    if 'minus' in token:
+        negative = value >= 0x80000000
+        magnitude = (-value) & 0xffffffff if negative else value
+        return (token['minus'] if negative else token['plus'])+''.join(token['digits'][int(c)] for c in str(magnitude))
+    return ''.join(token['digits'][int(c)] for c in str(value))
+
 def messages(bundle, overflow=None):
     if len(bundle)>=4 and struct.unpack_from('<I',bundle)[0]==0xffff:
         if overflow is not None:raise ValueError(f'Dialogue {overflow} reads an empty message block.')
@@ -58,6 +78,12 @@ def messages(bundle, overflow=None):
                     tokens.append(dict(type='confirm_window',offset=len(text),ticks=(operand+2)//2,confirmed_ticks=(bundle[cursor+2]+2)//2+1,timeout_choice=255))
                 elif sub == 1:tokens.append(dict(type='rate', offset=len(text), value=operand))
                 elif sub == 14:tokens.append(dict(type='character_delay', offset=len(text), value=operand))
+                elif sub in NUMBER_CONTROLS:
+                    # 80034360/80034370/8003439c: format window word +70+4n, which 8007f8dc
+                    # filled from script variable 16+2n when the window opened (registers 0-3).
+                    if operand > 3:raise ValueError(f'Dialogue number register {operand} is outside the source variables.')
+                    mode,signed = NUMBER_CONTROLS[sub]
+                    tokens.append(dict(type='number', offset=len(text), register=operand, digits=NUMBER_GLYPHS[mode][0], **(dict(minus=NUMBER_GLYPHS[mode][1],plus=NUMBER_GLYPHS[mode][2]) if signed else {})))
                 elif sub == 5:
                     names = ['Fei','Citan','Elly','Bart','Billy','Rico','Emeralda','Chu-Chu','Maria']
                     text += names[operand] if operand < len(names) else '{character:' + str(operand) + '}'

@@ -93,3 +93,17 @@ class BattleSpriteTests(unittest.TestCase):
         struct.pack_into('<I',data,8+2*12+4,7)
         with tempfile.TemporaryDirectory() as folder,self.assertRaisesRegex(ValueError,'alias'):
             importer.install_enemy_sprites(folder,(0,1))
+
+
+class EnemyModelTextureTests(unittest.TestCase):
+    def test_enemy_model_textures_stay_inside_the_uploaded_atlas(self):
+        import numpy as np
+        from asset_pipeline.battle_assets import EnemyModelTextures
+        words=np.zeros((512,1024),dtype=np.uint16);loaded=np.zeros((512,1024),dtype=bool)
+        loaded[256:512,320:384]=True;words[256:260,320:336]=0x7fff
+        context=EnemyModelTextures(words,loaded)
+        page=(320//64)|(1<<4)
+        clut=(256<<6)|(320//16)
+        self.assertTrue(context.texture(page,clut,(0,0,64,16)).startswith('texture-'))
+        with self.assertRaisesRegex(ValueError,'outside its uploaded sprite atlas'):context.texture(page|(2<<7),clut,(0,0,128,16))
+        with self.assertRaisesRegex(ValueError,'outside its uploaded sprite atlas'):context.texture(page,(10<<6)|20,(0,0,16,16))

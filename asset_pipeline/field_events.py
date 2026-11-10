@@ -14,11 +14,14 @@ from .text import messages
 
 # Fields whose complete event scripts have been checked on the chronological route.
 VERIFIED_FIELDS=frozenset((490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 278, 280, 281, 282, 287, 288, 289, 290, 291, 292, 293, 295, 299, 301, 302, 304, 515,
-    # S03 Bledavik and the tournament. Not yet: 125/130 (two-colour sprite layers, fe 5f/9a modes 1-2), 102 (sounds
-    # 215/359 need sample bank 2 under an unproven field bank), 101 (d8 model swivel on a rig actor), 103/104/118/123/
-    # 127/128 (dialogue number control 0f 0a, 80034370), 129 (party drawing 11), 109/110/122 (scripts do not
-    # initialize from the progress-52 save; unproven either way).
-    105, 106, 107, 108, 111, 112, 113, 114, 115, 116, 117, 119, 120, 121, 124, 126, 131, 148, 149, 305, 306, 307))
+    # S03 Bledavik and the tournament. Not yet: 125/130 (two-colour sprite layers, fe 5f/9a modes 1-2), 102/129 (sound
+    # 359 needs sample bank 2 under an unproven field bank 6), 101 (d8 model swivel on a rig actor), 109/110/122 (init
+    # flows stall in the runtime: 109/110 actor 13 at its op 59 steer + one-frame wait, 122 actor 16 at its awaited op 10
+    # walk, with the actors after them in the init chain never starting; those inits read no story value the
+    # progress-52 save leaves unset, so the save is not the cause).
+    103, 104, 105, 106, 107, 108, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 123, 124, 126, 127, 128, 131, 148, 149, 305, 306, 307))
+# Disc 1 after the Thames (S10-S17): every script slot compiles; installed by FieldAssetImporter.install_late_disc1.
+VERIFIED_FIELDS|=frozenset((326,327,328,329,330,331,332,333,334,335,336,337,338,339,340,341,342,343,344,345,346,347,348,349,350,351,352,353,354,355,356,357,358,359,360,361,362,363,364,365,366,367,368,369,370,371,372,373,374,375,376,377,378,379,380,381,382,383,384,385,386,387,388,405,406,407,408,409,410,412,413,414,415,416,417,418,419,420,421,422,423,424,425,426,427,428,429,430,431,432,433,434,435,436,437,438,439,440,441,442,443,444,445,446,447,448,449,450,451,452,453,454,455,456,459,460,461,462,463,464,465,466,470,471,472,473,474,475,476,477,478,479,480,481,482,484,485,486,487,492,151,163,303,483,494,495,501,502,504,506,507,508,509,510,511,512,513,516,518,519,520,521,522,523,524,526,527,528,529,530,531,532,533,534,535,536,537,538,539,540,541,542,543,544,545,546,547,548,549,550,551,552,553,554,555,556,557,558,559,560,561,562,563,564,565,566,567,568,569,570,571,572,574,575,576,577,578,580,581,582,583,584,585,586,587,588,589,590,591,592,593,594,595,596,597,598,599,600,601,602,603,604,605,606,607,608,609,610,611,457,458,467,468,469,283,411,491,505,525,573,579))
 
 # Campaign cells at [8005a39c] (0x8006d634) that field scripts share with the world-map program
 # (private FAT file 37). The map readers and writers are cited in runtime/WorldMapTravelState.cs.
@@ -783,28 +786,53 @@ class FieldEventCompiler:
                 else:raise ValueError(f'Field{self.field} {pc:#x}: unknown texture upload phase')
                 command('wait',dict(ticks=1),True)
             elif op == 0xfe and ex == 0x67:
-                # 8008ee14 (20 bytes, nine 800acdec operands): movie file@2,
-                # sector offset@4, first frame@6, last frame@8, mode@10 (low
-                # nibble kept, bit 0x40 to 800adb80, 0xfe sets 800c3a3a),
-                # VRAM x@12, y@14, width@16, height@18. It sets movie state
-                # 800adb74 to 2 and the request 800adb70 without ending the
-                # frame: the stream is decoded into that VRAM rectangle while
-                # the field runs (fields 243 and 665 use (320,256) and (320,0),
-                # 320x224), fe cc (800a0e54) waits for state 0 and fe cb
-                # (800a0eb0) counts in 800adb84. The decoder (801d3538 /
-                # 801d37cc) lies outside the field overlay; its frame pacing
-                # and a movie texture target are not converted.
-                raise ValueError(f'Field{self.field} {pc:#x}: a movie decoded into field textures is not converted')
+                # 8008ee14 (20 bytes, nine 800acdec operands): movie file@2
+                # (800c3a20; 800a72f0 passes file+2 to the decoder 801d37cc),
+                # sector offset@4 (3a2a), first frame@6 (3a2c), last frame@8
+                # (3a2e), mode@10 (3a30: 0xfe sets the loop flag 800c3a3a,
+                # bit 0x40 goes to 800adb80, the low nibble is kept), VRAM
+                # x@12 / y@14 (3a22/3a26, 3a24/3a28: both decode buffers),
+                # width@16, height@18. It sets movie state 800adb74 to 2 and the
+                # request 800adb70, and does not end the frame. The movie loop
+                # 800a7c58 then keeps running the field (800a7f5c: 80077dac,
+                # 8007554c) while the decoder (801d3538 with 800c3a36=0: 16-bit
+                # MDEC output, DecDCTin mode 0 at 801d46a0, no STP bit) writes
+                # each frame into the rectangle; the sector filter 801d6040
+                # drops sectors until the first frame. 800a8060..800a80ac leave
+                # on the stop request 800adb84 (fe cb), on the last frame (unless
+                # looping) and, in state 2, on a pad press of bit 0x80
+                # (800a7fa0); state 2 does not restore VRAM (800a8198), so the
+                # last frame stays in the texture pages.
+                length = 20
+                words = [self.word(pc + offset) for offset in range(2, 20, 2)]
+                if any(not value & 0x8000 for value in words):
+                    # Field 665 reads the sector offset from var 0x400 (11100 /
+                    # 12600, set just before by opcode 35): those sectors of
+                    # disc 1 file 8 hold frames 808 and 958, while disc 2's
+                    # file 8 holds frames 1111 and 1261 there. Its stream is
+                    # disc 2's.
+                    raise ValueError(f'Field{self.field} {pc:#x}: a texture movie operand read from a variable (disc 2 stream)')
+                resource, offset, first, final, mode, x, y, width, height = [value & 0x7fff for value in words]
+                if mode & 0x40:
+                    # 800a7218 passes 3 (realtime XA audio, CdlSetfilter at
+                    # 801d3928) instead of 1 when 800adb80 is set; the loop
+                    # mode 0xfe carries that bit as well.
+                    raise ValueError(f'Field{self.field} {pc:#x}: a texture movie with its XA audio track is not converted')
+                if first < 1 or final < first or (width, height) != (320, 224) or x % 64 or y % 256 or x + width > 1024 or y + height > 512:
+                    raise ValueError(f'Field{self.field} {pc:#x}: unsupported texture movie parameters')
+                command('textures.movie', dict(movie=f'{resource+2}.{offset}.{first}-{final}', file_number=resource + 2, sector_offset=offset, first_frame=first, frames=final, rectangle=[x, y, width, height]))
             elif op == 0xfe and ex in (0xcb,0xcc):
-                # Both belong to fe 67's texture movie (2 bytes each). fe cb
-                # (800a0eb0) adds 1 to 800adb84 and yields; the movie loop
-                # 800a7c58 clears it on entry and, in movie state 2, leaves
-                # when it is nonzero (800a7fb8, 800a8074): a stop request.
-                # fe cc (800a0e54) repeats (pc-1) while movie state 800adb74
-                # is nonzero and yields, then continues at pc+2: a wait for
-                # that movie's end. Disc 1 compiles them only in field 665,
-                # in the slots that drive its fe 67, which is not converted.
-                raise ValueError(f'Field{self.field} {pc:#x}: fe {ex:02x} stops or awaits a movie decoded into field textures (fe 67), which is not converted')
+                length = 2
+                if ex == 0xcb:
+                    # 800a0eb0 adds 1 to the stop request 800adb84 and yields;
+                    # the movie loop clears it on entry (800a7c70) and, in
+                    # movie state 2, leaves when it is set (800a8074).
+                    command('textures.movie_stop', {})
+                    command('wait', dict(ticks=1), True)
+                else:
+                    # 800a0e54 repeats (pc-1, yield) while the movie state
+                    # 800adb74 is nonzero, then continues and yields.
+                    command('textures.movie_wait', dict(until='stopped'), True)
             elif op == 0xfe and ex == 0xe1:
                 # 80087580: operands@2 (source) and @4 (destination) through
                 # 800acdec; copies the 0xa4-byte Gear record at
@@ -1703,6 +1731,9 @@ class FieldEventCompiler:
                 # colour, so only mode 3, which sets both, is expressed.
                 first=4 if ex==0x9a else 3;length=first+6;mode=self.code[pc+2];target=self.code[pc+3] if ex==0x9a else self.actor
                 if mode!=3:raise ValueError('A partial actor colour bank requires its original alternate drawing mode.')
+                # 8009cdb4(2): ff, fe and fd name the actors of party slots 0-2 ([8005a444..a44c]),
+                # fb the running entity; an empty slot (ff) leaves the colours unchanged (8008f0cc).
+                slot=['party_actors',str(0xff-target)] if target in (0xfd,0xfe) else None
                 target=self.actor if target==0xfb else self.player_actor if target==0xff else target
                 args=dict(actor=str(target));bindings={}
                 for channel,offset in (('red',first),('green',first+2),('blue',first+4)):
@@ -1713,6 +1744,11 @@ class FieldEventCompiler:
                         effects.append(dict(op='copy',path=['entities',str(self.actor),'query_coordinate'],value_path=variable(operand),bits=8,signed=False))
                         effects.append(dict(op='copy',path=path,value_path=['entities',str(self.actor),'query_coordinate'],scale=1/128))
                         bindings[channel]=path
+                if slot is not None:
+                    following=self.node_name(pc+length,stack)
+                    styled=lambda actor:dict(type='sprite.style',args=dict(args,actor=str(actor)),**({'args_from':bindings} if bindings else {}),**{'await':False})
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=slot,value=actor),effects=list(effects),commands=[styled(actor)],to=following) for actor in range(self.actors)]+[dict(automatic=True,effects=list(effects),to=following)])
+                    queue.append((pc+length,stack));continue
                 command('sprite.style',args,bindings=bindings or None)
             elif op == 0xfe and ex == 0x03:
                 # 8008d0f4 stores one 4.12 value as all three model-matrix scale
@@ -2783,6 +2819,13 @@ class FieldEventCompiler:
                 command('dialogue.open', args)
                 commands[-1]['args_from'] = dict(style=['entities',str(self.actor),'dialogue_style'])
                 if 'variants' in args['message']:commands[-1]['args_from']['message']=['unsigned_vars','28']
+                registers=sorted({token['register'] for token in message.get('tokens',()) if token['type']=='number'})
+                if registers:
+                    # 8009c5a8 -> 8007f8dc copies script variables 16, 18, 1a and 1c (800a3018, signed or
+                    # unsigned by the variable's flag) into window words +70..+7c as the window opens; the
+                    # number controls format those words, so later variable writes do not reach the text.
+                    # Each name variant (0F04, word +80) keeps the same number controls.
+                    for register in registers:commands[-1]['args_from'][f'number{register}']=variable(0x16+2*register)
             elif op == 0x9c:
                 length = 1
                 command('dialogue.wait', dict(actor=str(self.actor)), True)
@@ -3094,7 +3137,14 @@ class FieldEventCompiler:
                 command('menu.open', dict(timeout_ticks=601, timeout_facts=dict(menu_result=1)), True)
             elif op == 0xfe and ex in (0x61, 0x87):
                 length = 2
-                # The preceding movie/menu command owns its completion barrier.
+                if ex == 0x61 and pc >= 20 and self.code[pc-20:pc-18] == b'\xfe\x67':
+                    # 8008e9f8 yields (pc-1) until 800adb7c is set, which the
+                    # movie loop does once the stream runs (800a7e54), then
+                    # clears it and yields once more. After fe 60 the awaited
+                    # movie has ended with the flag set; after fe 67 the
+                    # field runs on, so this waits for the texture movie.
+                    command('textures.movie_wait', dict(until='started'), True)
+                # Otherwise the preceding movie/menu command owns its completion barrier.
             elif op == 0xfe and ex == 0xa0:
                 length=13;flags=self.code[pc+12]
                 if flags&0xf8!=0xf8:raise ValueError(f'Dynamic movie parameters at {pc:#x}')
@@ -3488,13 +3538,70 @@ def bind_variable_sounds(catalog, actions):
             if operand['op']=='set' and isinstance(operand.get('value'),int) and not isinstance(operand['value'],bool) and 0<=operand['value']<=0x7fff:values[tuple(path)].add(operand['value'])
             elif operand['op']=='random' and isinstance(operand.get('maximum'),int) and 0<=operand['maximum']<=0x7fff:values[tuple(path)].update(range(operand['maximum']+1))
             else:raise ValueError(f"Variable sound {'/'.join(path)} has an unbounded write: {operand['op']}")
+    reached=narrow_variable_sounds(catalog,actions,values)
     tables={}
     for path,commands in pending.items():
-        table={str(value):value for value in sorted(values[path]) if value}
-        if not table:raise ValueError(f"Variable sound {'/'.join(path)} is never assigned a sound.")
-        for command in commands:command['args']['assets']=dict(table)
-        tables[path]=table
+        for command in commands:
+            selected=reached.get(id(command),values[path])
+            table={str(value):value for value in sorted(selected) if value}
+            if not table:raise ValueError(f"Variable sound {'/'.join(path)} is never assigned a sound.")
+            command['args']['assets']=table
+            tables[path]=dict(tables.get(path,{}),**table)
     return tables
+
+
+def narrow_variable_sounds(catalog, actions, values):
+    """Values each variable sound.play can actually read, following its own flow's guards.
+
+    Field 290's sound test draws var 1076 and loops back to draw again while it equals 0, 300,
+    335..350, 408 or 409 (pc 11d0..1290: `02 34 04 <value> 40` then `01 a411`), so those numbers
+    never reach its sound.play. A flow is narrowed only when it holds every write to the variable
+    (no other actor can change it between the guard and the play); transitions are tried in order
+    (FlowAuthoring: each condition falls through to the next), effects run before commands.
+    Returns {id(command): values}.
+    """
+    writers={}
+    operands=[(None,actions)]+[(flow.get('id'),flow) for flow in catalog]
+    while operands:
+        owner,operand=operands.pop()
+        if isinstance(operand,list):operands.extend((owner,item) for item in operand)
+        elif isinstance(operand,dict):
+            operands.extend((owner,item) for item in operand.values())
+            path=operand.get('path')
+            if isinstance(path,list) and tuple(path) in values and operand.get('op') in ('set','random'):writers.setdefault(tuple(path),set()).add(owner)
+    reached={}
+    for flow in catalog:
+        plays=[(command,tuple(command['args_from']['asset'])) for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='sound.play' and 'asset' in command.get('args_from',{})]
+        for path in {path for _,path in plays}:
+            if writers.get(path,set())-{flow.get('id')}:continue
+            def written(edge):
+                result=None
+                for effect in edge.get('effects',[]):
+                    if effect.get('path')!=list(path):continue
+                    if effect.get('op')=='set':result={effect['value']}
+                    elif effect.get('op')=='random':result=set(range(effect['maximum']+1))
+                    else:return None
+                return result
+            identities={id(play) for play,play_path in plays if play_path==path}
+            incoming={flow['entry']:set(values[path])};pending=[flow['entry']];seen={}
+            while pending:
+                name=pending.pop();remaining=set(incoming[name])
+                for edge in flow['nodes'][name]['transitions']:
+                    when=edge.get('when',{});carried=set(remaining)
+                    if when.get('path')==list(path) and set(when)<={'path','op','value'} and isinstance(when.get('value'),int):
+                        literal=when['value']
+                        if when.get('op','eq')=='eq':carried&={literal};remaining-={literal}
+                        elif when.get('op')=='ne':carried-={literal};remaining&={literal}
+                    after=written(edge)
+                    if after is not None:carried=after
+                    for command in edge.get('commands',[]):
+                        if id(command) in identities:seen[id(command)]=seen.get(id(command),set())|carried
+                    target=edge.get('to')
+                    if target is not None and not carried<=incoming.get(target,set()):incoming[target]=incoming.get(target,set())|carried;pending.append(target)
+                    if not when:break
+            for command,play_path in plays:
+                if play_path==path and id(command) in seen:reached[id(command)]=seen[id(command)]
+    return reached
 
 
 MOVIE_CUE_VOLUME=0x6000/0x7f00
@@ -3675,6 +3782,35 @@ def link_party_reinitialization(catalog,requests):
         initializer['cancel_wait_on_end']=True
 
 
+def bind_contact_shadows(catalog, sprite_actors):
+    """Give sprite actors the field contact shadow when their body initializer runs.
+
+    800764bc draws one shadow quad per actor record whose +0x58 has 0x40 set and 0x20 clear (the field object
+    table halfword, 800713a0; 80071540 sets 0x20 on load) while flags4 & 0x102a00, flags0 & 0x10000 and
+    +0x14 & 0x200002 are clear. The body initializers 0b (800a1624), 16 and fe 21 (800a08b8, 800a06e8) and fe 15
+    (800a14f0) clear both 0x20 and flags4 0x800; 93 does too but sets flags4 0x2000 (the Gear model path), which
+    hides the shadow. Hiding (23/25 set 0x20) is the actor's own visibility, which the engine shadow follows as a
+    child of the actor; fe 09 and fe c3/c4 (flags4 0x800) already switch it through actor.mecha_suppression.
+    The quad is 0.75 of the entity scale (the field document's shadow size, scaled with the actor). In a
+    Gear-graphics field (fe 1e sets 800b2268, 8009fbf0) 800768ec draws a quarter of that under a flags0 0x400
+    body, which the field document's single shadow size cannot express: such fields get no shadows here.
+    """
+    commands=[command for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
+    if any(command['type']=='party.graphics' and command['args'].get('gears') for command in commands):return
+    for flow in catalog:
+        for node in flow['nodes'].values():
+            for edge in node['transitions']:
+                commands=edge.get('commands')
+                if not commands:continue
+                extended=[]
+                for command in commands:
+                    extended.append(command)
+                    actor=command.get('args',{}).get('actor')
+                    if command['type'] in ('actor.sprite','actor.character','actor.rig') and actor is not None and int(actor) in sprite_actors:
+                        extended.append(dict(type='actor.shadow',args=dict(actor=actor,visible=command['type']!='actor.rig'),**{'await':False}))
+                edge['commands']=extended
+
+
 def save_prompt_text(menu_text, first):
     """Retail 801d2f4c draws menu text rows first..first+2: two question rows
     and a row holding both answers, left then right, split by spaces."""
@@ -3794,6 +3930,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     if errors and not tolerate_unsupported:
         raise ValueError(f'Field{field} translation incomplete: {errors[0]}')
     bind_save_prompts(catalog,disc)
+    bind_contact_shadows(catalog,{actor for actor in range(min(actor_count,object_count)) if struct.unpack_from('<H',bundle,0x190+actor*16)[0]&0x40})
     if field==4:
         # User-directed input overlay: the five introductory paragraphs advance
         # on their native dialogue receipt, not the original fixed reading hold.

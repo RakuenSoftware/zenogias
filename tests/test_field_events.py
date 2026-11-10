@@ -660,6 +660,14 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(edge['effects'][1],dict(op='copy',path=['entities','0','query_color','r'],value_path=['entities','0','query_coordinate'],scale=1/128))
         self.assertEqual(edge['commands'][0]['args'],dict(actor='0',green=40/128,blue=40/128))
 
+    def test_actor_colour_for_a_party_slot_resolves_the_slot_actor(self):
+        for selector,slot in ((0xfe,'1'),(0xfd,'2')):
+            nodes=FieldEventCompiler(bundle(bytes.fromhex('fe9a03')+bytes((selector,))+bytes.fromhex('5080 5080 5080 00')),field=25).compile()['flow']['nodes']
+            edges=nodes['pc.0000']['transitions']
+            self.assertEqual(edges[0]['when'],dict(path=['party_actors',slot],value=0))
+            self.assertEqual(edges[0]['commands'][0]['args'],dict(actor='0',red=80/128,green=80/128,blue=80/128))
+            self.assertNotIn('commands',edges[-1]);self.assertEqual(edges[-1]['to'],edges[0]['to'])
+
     def test_the_authored_leader_actor_can_follow_three_scene_controllers(self):
         from unittest.mock import patch
         from asset_pipeline.field_events import compile_disc_field
@@ -1428,6 +1436,16 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(waiting['commands'][0]['type'], 'dialogue.wait')
         self.assertTrue(waiting['commands'][0]['await'])
 
+    def test_dialogue_number_controls_bind_the_window_registers_read_at_open(self):
+        from asset_pipeline.text import messages
+        message=messages(struct.pack('<IHBB',0,8,24,4)+bytes((15,10,1,32,15,12,0,0)))[0]
+        flow = FieldEventCompiler(bundle(bytes.fromhex('d2 00 00 01 00')), field=4, dialogs=[message]).compile()
+        opened = flow['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(opened['args_from']['number0'],['vars','22'])
+        self.assertEqual(opened['args_from']['number1'],['vars','24'])
+        self.assertNotIn('number2',opened['args_from'])
+        self.assertIn('22',flow['variables']);self.assertIn('24',flow['variables'])
+
     def test_polling_cycle_yields_without_delaying_an_acyclic_jump(self):
         loop = FieldEventCompiler(bundle(bytes.fromhex('01 00 00')), field=4).compile()['flow']
         edge = loop['nodes']['pc.0000']['transitions'][0]
@@ -1817,9 +1835,15 @@ class FieldEventsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'outside the menu text'):save_prompt_text(text,1)
         with self.assertRaisesRegex(ValueError,'two answers'):save_prompt_text(block(['Save?',' ','Yes']),0)
 
-    def test_texture_movie_controls_and_gear_record_copies_stay_rejected_with_their_owner(self):
-        for code in ('fecb 00','fecc 00'):
-            with self.assertRaisesRegex(ValueError,'movie decoded into field textures'):FieldEventCompiler(bundle(bytes.fromhex(code)),field=71).compile()
+    def test_texture_movie_stop_and_wait(self):
+        # fe cb (800a0eb0) raises the stop request 800adb84 and yields; fe cc
+        # (800a0e54) yields while movie state 800adb74 is nonzero.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('fecb fecc 00')),field=71).compile()['flow']
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'],[dict(type='textures.movie_stop',args={},**{'await':False}),dict(type='wait',args=dict(ticks=1),**{'await':True})])
+        waiting=[edge for node in flow['nodes'].values() for edge in node['transitions'] if edge.get('commands') and edge['commands'][0]['type']=='textures.movie_wait']
+        self.assertEqual([edge['commands'] for edge in waiting],[[dict(type='textures.movie_wait',args=dict(until='stopped'),**{'await':True})]])
+
+    def test_gear_record_copies_stay_rejected_with_their_owner(self):
         with self.assertRaisesRegex(ValueError,'Gear record bank'):FieldEventCompiler(bundle(bytes.fromhex('fee1 1080 0b80 00')),field=71).compile()
 
     def test_the_title_program_is_not_a_field_room(self):
@@ -1944,6 +1968,15 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(flow['nodes']['pc.0007']['transitions'][0]['commands'],[dict(type='camera.geometry',args=dict(pitch=30,focal=512),args_from=dict(sector=['vars','8']),**{'await':False})])
         self.assertEqual(flow['nodes']['pc.000e']['transitions'][0]['commands'][0]['args'],dict(azimuth=5*math.pi/4,pitch=30,vertical_fov=math.degrees(2*math.atan(112/512)),distance=16.0,sprite_near=4.0))
 
+    def test_variable_sound_omits_values_its_flow_draws_again(self):
+        from asset_pipeline.field_events import bind_variable_sounds
+        # Field 290's sound test: a8 draws var[0x434]; 02 .. 40 jumps past the redraw unless it equals 3
+        # (as 300, 335..350, 408, 409 there); 01 redraws; 74 plays. The play never reads 0 or 3.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('a8 34 04 05 80 02 34 04 03 00 40 10 00 01 00 00 74 34 04 00')),field=14).compile()['flow']
+        flow['id']='field.14.actor.0.script.0'
+        tables=bind_variable_sounds([flow],{})
+        self.assertEqual(tables,{('vars','1076'):{str(value):value for value in (1,2,4,5)}})
+
     def test_variable_sound_selects_from_the_values_its_variable_can_hold(self):
         from asset_pipeline.field_events import bind_variable_sounds
         # a8: var[0x434] = random 0..5; 35: var[0x434] = 9; 74: play var[0x434].
@@ -1953,9 +1986,15 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(play['to'],'pc.000e')
         self.assertEqual(flow['nodes']['pc.000e']['transitions'][0]['commands'],[dict(type='sound.play',args=dict(asset=7,volume=1.0,pan=0.0,channel=3),**{'await':False})])
         tables=bind_variable_sounds([flow],{})
-        # Zero is the voiceless sound; the runtime releases the channel for it.
-        self.assertEqual(tables,{('vars','1076'):{str(value):value for value in (1,2,3,4,5,9)}})
+        # The flow owns every write, so the play reads the 9 stored just before it.
+        self.assertEqual(tables,{('vars','1076'):{'9':9}})
         self.assertEqual(play['commands'][0]['args']['assets'],tables[('vars','1076')])
+        # Another flow's write can land between them: the table keeps every value the variable can hold.
+        # Zero is the voiceless sound; the runtime releases the channel for it.
+        other=FieldEventCompiler(bundle(bytes.fromhex('35 34 04 0b 00 40 00')),field=14).compile()['flow']
+        flow['id'],other['id']='field.14.actor.0.script.0','field.14.actor.1.script.0'
+        tables=bind_variable_sounds([flow,other],{})
+        self.assertEqual(tables,{('vars','1076'):{str(value):value for value in (1,2,3,4,5,9,11)}})
         # A write that is neither a literal nor a bounded draw defeats the proof.
         flow=FieldEventCompiler(bundle(bytes.fromhex('35 34 04 36 04 00 74 34 04 00')),field=14).compile()['flow']
         with self.assertRaisesRegex(ValueError,'unbounded write: copy'):bind_variable_sounds([flow],{})
@@ -2021,10 +2060,19 @@ class FieldEventsTests(unittest.TestCase):
         for source in ('fe 3e 0400 0008 0008 0008 f0','fe 3d 0400 0008 0008 0008 f0'):
             with self.assertRaisesRegex(ValueError,'Invalid light matrix row'):self.edge(bytes.fromhex(source))
 
-    def test_movie_texture_and_wide_display_stay_rejected_by_name(self):
-        # fe 67 (8008ee14) decodes a movie into VRAM while the field runs;
+    def test_movie_texture_requests_the_stream_and_fe61_waits_for_it(self):
+        # fe 67 (8008ee14), field 243: file 0x0f (decoder file 17), frames 1..0x87,
+        # mode 0, into (320,256,320,224); fe 61 (8008e9f8) then waits for 800adb7c.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('fe 67 0f80 0080 0180 8780 0080 4081 0081 4081 e080 fe61 00')),field=71).compile()['flow']
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'],[dict(type='textures.movie',args=dict(movie='17.0.1-135',file_number=17,sector_offset=0,first_frame=1,frames=135,rectangle=[320,256,320,224]),**{'await':False})])
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['to'],'pc.0014')
+        self.assertEqual(flow['nodes']['pc.0014']['transitions'][0]['commands'],[dict(type='textures.movie_wait',args=dict(until='started'),**{'await':True})])
+        # Field 665's sector offset is var 0x400 (a disc 2 stream); the XA
+        # audio bit 0x40 (loop mode 0xfe carries it) is not converted.
+        with self.assertRaisesRegex(ValueError,'read from a variable'):self.edge(bytes.fromhex('fe 67 0680 0004 5784 df84 fe80 4081 0080 4081 e080'))
+        with self.assertRaisesRegex(ValueError,'XA audio'):self.edge(bytes.fromhex('fe 67 0680 0080 5784 df84 fe80 4081 0080 4081 e080'))
+        with self.assertRaisesRegex(ValueError,'unsupported texture movie'):self.edge(bytes.fromhex('fe 67 0f80 0080 0180 8780 0080 4081 0081 4081 f080'))
         # fe df (80086e1c) switches to the 640-wide picture display.
-        with self.assertRaisesRegex(ValueError,'movie decoded into field textures'):self.edge(bytes.fromhex('fe 67 0f80 0080 0180 8780 0080 4081 0081 4081 e080'))
         with self.assertRaisesRegex(ValueError,'640-wide picture display mode'):self.edge(bytes.fromhex('fe df 0080'))
 
     def test_game_clock_instructions_set_typed_clock_state(self):

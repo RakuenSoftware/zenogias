@@ -198,6 +198,11 @@ def main():
                     record=bytes.fromhex('00000000000000000000001000000000001400000000000000000000000000000200000000000000')
                     state=battle_world();state['random_seed']=seed;state['battle_slots']['0'].update(mounted=mounted,status7c=status)
                     add(f'cave_forced_miss_{mounted}_{seed}_{status}',record,state,retail_physical(overlay,record,state,3,0,post=True),post=True)
+                # Flags a800h (Id, Gebler guards): the physical handler ignores 2000h.
+                record=bytes.fromhex('0000000000000000000000a800000000001400000000000000000000000000000200000000000000')
+                for status in (0,0x2000):
+                    state=battle_world();state['random_seed']=seed;state['battle_slots']['0'].update(mounted=False,status7c=status)
+                    add(f'uncounterable_physical_{mounted}_{seed}_{status}',record,state,retail_physical(overlay,record,state,3,0,post=True),post=True)
                 for divisor in (1,2,3,255):
                     record=bytearray(40);record[0x16]=4;record[0x11]=divisor;record=bytes(record)
                     decoded=BattleRulesCompiler.attack_record(record);state=battle_world();state['random_seed']=seed

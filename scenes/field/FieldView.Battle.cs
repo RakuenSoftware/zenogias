@@ -25,13 +25,17 @@ public partial class FieldView
     private readonly string[] _damageKeys=["battle.damage.0","battle.damage.1","battle.damage.2","battle.damage.3","battle.damage.4","battle.damage.5","battle.damage.6","battle.damage.7","battle.damage.8","battle.damage.9","battle.damage.10"];
     private readonly string[] _summaryKeys=["battle.result.summary.0","battle.result.summary.1","battle.result.summary.2"];
     private long _battlePlaybackSeen,_battleDeadline;
-    private bool _battlePartyPosed;
+    private bool _battlePartyPosed,_battleFinalized;
+    /// <summary>Battle frames a lost battle runs after its music fade starts (801e211c).</summary>
+    public const int DefeatFrames=2;
+    /// <summary>Battle frames since the party's opening animations started (2615 801e6bdc), or -1 once the battle runs.</summary>
+    private int _battleOpeningTicks=-1;
     private int _battleLeaveTicks,_battleRouteIndex,_battleDeathCursor,_battleResultStage,_battleResultSlot,_battleNotice;
     private ushort _battleDeadShown,_battlePopupMask;
     private bool _battleTravelFinal,_battleClipWaiting,_battleDrawingStarted,_battleImpactDisplayed;
 
     /// <summary>Bind native combat and original audiovisual programs to this scene and the existing campaign.</summary>
-    public void LoadBattle(JsonElement program,JsonElement combat,XenoWorld campaign)
+    public void LoadBattle(JsonElement program,JsonElement combat,XenoWorld campaign,bool partyEntry=false)
     {
         if (Encounter!=null || ScriptEvents!=null) throw new InvalidOperationException("This scene already owns an encounter.");
         Encounter=new(campaign,combat,new(new XenogearsCombatRules()));
@@ -91,6 +95,7 @@ public partial class FieldView
             var slots=new int[write];var addresses=new int[count];Array.Fill(addresses,-1);int bound=0;
             for(int source=0;source<count;source++)if(selected[source]) {slots[bound]=source;addresses[source]=bound++;}
             _battleDrawings.Remap(addresses);
+            if(partyEntry)_battleOpeningTicks=0;
             LoadTypedEvents(program,campaign,programSlots:slots);
             Array.Clear(Encounter.State.Items.Presentable);
             foreach(int item in _battleDrawings.Items)Encounter.State.Items.Presentable[item]=true;
@@ -112,13 +117,20 @@ public partial class FieldView
     /// <summary>800b853c, after the event's closing run and before the result program: a victory (outcome 0; a victory
     /// whose event set 800d2d50 counts as 1) gives every party sprite whose animation is not the death animation 0x15
     /// the victory animation, an escape (2) gives them the escape animation under the fader it has just raised, and a
-    /// defeat poses nobody. tests/validate_battle_party_poses.py runs the routine. Gear bodies take the same call, but
-    /// their animations are not converted, so they keep their stance. The battle camera call in front of it (800bc404)
-    /// is not converted either.</summary>
+    /// defeat poses nobody. tests/validate_battle_party_poses.py runs the routine. The routine walks the sprite table
+    /// 800ccb3c, which only the on-foot party and the enemy sprites fill (801e67a4, called from 801e6b6c when the slot's
+    /// mounted byte +8 is clear), so a Gear body keeps its stance.</summary>
     private void PosePartyAtEnd(BattleState state)
     {
         bool victory=state.Phase==BattlePhase.Victory && !state.Rewards.SilentResult;
         if(!victory && state.Phase!=BattlePhase.Escaped)return;
+        // 800bc404 first: a victory frames every combatant (mask -1), an escape none (mask 0). 800bc460 takes each
+        // masked slot whose record byte +7 (the hidden state) is clear and whose sprite exists; with none it leaves
+        // the camera where its fit was heading.
+        var controls=state.Controls;int mask=0;
+        if(victory)for(int slot=0;slot<BattleState.SlotCount;slot++)if(state[slot].Filled && !state[slot].Hidden && Field.Actors.ContainsKey(state[slot].ActorId))mask|=1<<slot;
+        controls.CameraActor=-1;controls.CameraTarget=-1;controls.TargetMask=mask;
+        if(_battleCameraCommand is not { } camera || camera.Execute(Encounter!.World,default)!=Error.Ok)throw new InvalidOperationException("Cannot frame the battle's end.");
         if(_battleDrawings!.PartyPoses is not { } poses){GD.PushWarning("This installation predates the party's end-of-battle poses; reinstall the discs to see them.");return;}
         for(int slot=0;slot<3;slot++)
         {
@@ -128,10 +140,46 @@ public partial class FieldView
         }
     }
     /// <summary>Advance one source tick; commands and renderer jobs retain their own exact completion receipts.</summary>
+    /// <summary>Entry mode 0 (2615 801e6bdc..801e6c48): every party sprite is grounded, records its own position as its
+    /// destination and takes the opening animation 0x17, whose script leaps it back down onto that position. The
+    /// battle's main loop (80071248) then waits for 800ccc58, which the task 801e6d34 installs sets once 0x10 of its
+    /// steps have passed (801e6c80) and every on-foot party sprite stands on its ground height (+06 == +84). The
+    /// animation's remaining frames play on while the battle runs.</summary>
+    private bool AdvanceOpening(BattleState state)
+    {
+        var openings=_battleDrawings!.OpeningPrograms;
+        if(_battleOpeningTicks==0)
+        {
+            for(int slot=0;slot<3;slot++)
+            {
+                var member=state[slot];if(!member.Filled || member.Mounted)continue;
+                int starter=_battleDrawings.Find(BattleDrawingKind.Opening,slot,BattleDrawings.OpeningAnimation,damage:-1);
+                if(starter<0 || openings[slot]<0)throw new InvalidOperationException("This installation predates the party's opening animation; reinstall the battle.");
+                ScriptEvents!.Start(starter);
+            }
+            ScriptEvents!.Drain();
+        }
+        if(_battleOpeningTicks++<0x10*2)return false;
+        for(int slot=0;slot<3;slot++)
+        {
+            var member=state[slot];if(!member.Filled || member.Mounted)continue;
+            if(Math.Abs(Field.Actors[member.ActorId].Position.Y-member.Home.Y)>1f/64)return false;
+        }
+        _battleOpeningTicks=-1;return true;
+    }
+    /// <summary>A sprite takes one animation at a time (800245d8): an action or an end pose replaces what is left of
+    /// the opening animation.</summary>
+    private void EndOpening(int slot)
+    {
+        int program=_battleDrawings!.OpeningPrograms[slot];
+        if(program>=0 && ScriptEvents!.Status(program) is Wol.Engine.Flow.FlowStatus.Running or Wol.Engine.Flow.FlowStatus.Delayed or Wol.Engine.Flow.FlowStatus.AwaitingSignal or Wol.Engine.Flow.FlowStatus.AwaitingPresentation)
+        {ScriptEvents.Cancel(program);ScriptEvents.Drain();}
+    }
     private void AdvanceBattle()
     {
         var encounter=Encounter!;var state=encounter.State;var playback=state.Queue.Playback;
         if (BattleReturned) return;
+        if (_battleOpeningTicks>=0 && !AdvanceOpening(state)) return;
         if (state.Queue.NameNext && state.Queue.Actor is { Slot:>=3 } named)
         {
             _battleInterface!.DrawAttackName(named.Slot-2,0,false);state.Queue.NameNext=false;
@@ -141,7 +189,7 @@ public partial class FieldView
             Field.HideScreenQuads("battle.menu");Field.HideScreenQuads("battle.items");
             // The event's closing run (80071548) precedes the result program (80071690).
             if(!encounter.AdvanceClosing())return;
-            if(!_battlePartyPosed){_battlePartyPosed=true;PosePartyAtEnd(state);}
+            if(!_battlePartyPosed){_battlePartyPosed=true;for(int slot=0;slot<3;slot++)EndOpening(slot);PosePartyAtEnd(state);}
             if(state.Phase==BattlePhase.Victory && state.Rewards.Cancelled) {} // 801e2624: an event that ended the battle awards nothing.
             else if(state.Phase==BattlePhase.Victory && state.Rewards.SilentResult)
             {
@@ -204,11 +252,18 @@ public partial class FieldView
                 if(_battleLeaveTicks==0 && Field.SetScreenColorEffect(new(1,1,1,1),0x28*2,CanvasItemMaterial.BlendModeEnum.Sub)!=Error.Ok)throw new InvalidOperationException("Cannot present the escape fader.");
                 if(_battleLeaveTicks++<0x28*2)return;
             }
-            var finalized=encounter.FinalizeResults();if (!finalized.Succeeded) throw new InvalidOperationException(finalized.Error);
-            BattleExit=encounter.Exit;BattleReturnToTitle=BattleExit==BattleExit.GameOver;
-            // 80070edc: end byte 0x81 fades the music to silence over 0xf0 (8003a89c) before the result program selects
-            // the next mode. A battle with an event (800c3d48) first asks 801e563c, which is not converted.
-            if(BattleReturnToTitle && !BattleOwnsOpeningScreen && _loop.Audio.FadeMusic(0,0xf0)!=Error.Ok)throw new InvalidOperationException("Cannot fade the music of a lost battle.");
+            if(!_battleFinalized)
+            {
+                var finalized=encounter.FinalizeResults();if (!finalized.Succeeded) throw new InvalidOperationException(finalized.Error);
+                BattleExit=encounter.Exit;BattleReturnToTitle=BattleExit==BattleExit.GameOver;_battleFinalized=true;_battleLeaveTicks=0;
+                // 80070edc: end byte 0x81 fades the music to silence over 0xf0 (8003a89c) before the result program selects
+                // the next mode. A battle with an event (800c3d48) first asks 801e563c, which is not converted.
+                if(BattleReturnToTitle && !BattleOwnsOpeningScreen && _loop.Audio.FadeMusic(0,0xf0)!=Error.Ok)throw new InvalidOperationException("Cannot fade the music of a lost battle.");
+            }
+            // The result program (801e252c) then steps two battle frames (801e211c: 800716d8 twice) before it frees the
+            // battle and returns; the title field's start (8007908c) replaces the fading piece with music 14. Its file
+            // loads and 800b8774's conditional frame (800b87a4, gated on 800ccb34) are not counted.
+            if(BattleReturnToTitle && _battleLeaveTicks++<DefeatFrames*2)return;
             BattleReturned=true;return;
         }
         var progressed=encounter.AdvanceTick();if (!progressed.Succeeded) throw new InvalidOperationException(progressed.Error);
@@ -220,6 +275,8 @@ public partial class FieldView
             {
                 _battlePlaybackSeen=playback.Requested;_battleRouteIndex=0;_battleTravelFinal=false;_battleClipWaiting=false;_battleDrawingStarted=false;_battleImpactDisplayed=false;_battleDeathCursor=0;_battleItemStage=0;
                 _battleDeadline=Field.ActorPresentationTick+action.Delay;
+                if(actor.Slot<3)EndOpening(actor.Slot);
+                for(int slot=0;slot<3;slot++)if(action.Target==slot || (action.TargetMask&(1<<slot))!=0)EndOpening(slot);
                 if (action.Kind is BattleActionKind.Attack or BattleActionKind.Approach or BattleActionKind.Relocate)
                 {
                     var target=state[action.Target];
@@ -344,7 +401,7 @@ public partial class FieldView
         {
             var items=state.Items;var selection=state.Selection;
             Field.HideScreenQuads("battle.menu");
-            if((selection.Kind==BattleSelectionKind.Techniques?_battleInterface!.DrawTechniques("battle.items",encounter):_battleInterface!.DrawItems("battle.items",items.Order,encounter.World.Inventory,selection.Cursor,selection.Scroll,selection.Pointer,items.Presentable))!=Error.Ok)throw new InvalidOperationException("Cannot draw the original item selector.");
+            if((selection.Kind switch{BattleSelectionKind.Techniques=>_battleInterface!.DrawTechniques("battle.items",encounter),BattleSelectionKind.SpecialOptions=>_battleInterface!.DrawSpecialOptions("battle.items",encounter),_=>_battleInterface!.DrawItems("battle.items",items.Order,encounter.World.Inventory,selection.Cursor,selection.Scroll,selection.Pointer,items.Presentable)})!=Error.Ok)throw new InvalidOperationException("Cannot draw the original item selector.");
         }
         else
         {
@@ -367,7 +424,10 @@ public partial class FieldView
         // Retail 80076418 -> 800742a0 redraws the party window every frame of the encounter.
         if(_battleInterface!.DrawPartyWindow("battle.party",state)!=Error.Ok)throw new InvalidOperationException("Cannot draw the original party window. Reinstall this battle for its party window columns.");
         // 8007ff14 builds the fuel line when a mounted player's turn opens; 80074ab8 draws it until 800800e8 closes the command phase.
-        if(_battleInterface!.DrawFuelLine("battle.fuel",state,Encounter!.PlayerCanAct)!=Error.Ok)throw new InvalidOperationException("Cannot draw the original Gear fuel line.");
+        // +c7 lasts until the command phase closes (800800e8); +ad until the first action commit (80085c88).
+        bool cockpit=state.Phase==BattlePhase.Player && state.Cycle.Stage==TurnStage.Active && state.Cycle.Slot is >=0 and <3 && state.Cycle.Requested!=state.Cycle.Completed;
+        bool decorated=cockpit && Encounter!.PlayerCanAct && state.GearStep==0 && state.PlayerPlan.Count==0 && state.Selection.Stage!=BattleSelectionStage.Committed;
+        if(_battleInterface!.DrawFuelLine("battle.fuel",state,cockpit,decorated,Encounter!.World.AdvancedDeathblows)!=Error.Ok)throw new InvalidOperationException("Cannot draw the original Gear cockpit panel.");
         if (displays.Requested!=displays.Completed)
         {
             if (!playback.AwaitingPlayback) throw new InvalidOperationException("A hit cue has no playing native action.");

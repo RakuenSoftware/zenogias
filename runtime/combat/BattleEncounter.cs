@@ -20,7 +20,10 @@ public sealed partial class BattleEncounter
     private readonly BattleItem[] _items=new BattleItem[48];
     private readonly BattlePlayerAttack[,,,] _playerAttacks=new BattlePlayerAttack[3,2,8,3];
     private readonly BattleGearAttack[]?[] _gearAttacks=new BattleGearAttack[]?[3];
+    private readonly BattleFootDeathblow[]?[] _footDeathblows=new BattleFootDeathblow[]?[3];
+    private readonly FootDeathblowPatterns? _footPatterns;
     private readonly BattleTechnique?[][][] _techniques=[[new BattleTechnique?[16],new BattleTechnique?[16]],[new BattleTechnique?[16],new BattleTechnique?[16]],[new BattleTechnique?[16],new BattleTechnique?[16]]];
+    private readonly GearSpecialOption?[]?[] _specialOptions=new GearSpecialOption?[]?[3];
     private readonly CombatCommand[] _calculate=new CombatCommand[BattleState.SlotCount];
     /// <summary>Compiled reaction programs (program 2) by enemy slot; party attack inputs run them before the commit.</summary>
     private readonly Func<XenoWorld,CommandResult>?[] _reactions=new Func<XenoWorld,CommandResult>?[BattleState.SlotCount];
@@ -56,6 +59,7 @@ public sealed partial class BattleEncounter
                 _menuRoutes[page,direction]=new(destination,mask,alternate,alternateMask);
             }
         }
+        if(source.TryGetProperty("deathblow_patterns",out var footPatterns))_footPatterns=FootDeathblowPatterns.Import(footPatterns);
         var items=source.GetProperty("items");if (items.GetArrayLength()!=48) throw new ArgumentException("Invalid original consumable table.");
         for (int index=0;index<48;index++)
         {
@@ -105,6 +109,14 @@ public sealed partial class BattleEncounter
                     }
                 }
             }
+            bool escort=source.TryGetProperty("escort",out var escortSource);
+            if (escort)
+            {
+                var slots=escortSource.GetProperty("slots");int character=escortSource.GetProperty("character").GetInt32(),gear=escortSource.GetProperty("gear").GetInt32();
+                if (slots.GetArrayLength()!=2 || slots[0].GetInt32()!=1 || slots[1].GetInt32()!=2 || (uint)character>=11 || (uint)gear>=20) throw new ArgumentException("Invalid original guest Gear slots.");
+                var live=world.Roster.Get(character);var record=escortSource.GetProperty("gear_record");
+                State.FieldEscort(world,CharacterState.EscortGuest(live,gear,record),CharacterState.EscortGuest(live,gear,record));
+            }
             var partyRows=source.GetProperty("party_rows");if (partyRows.GetArrayLength()!=3) throw new ArgumentException("Invalid party row count.");
             for (int slot=0;slot<3 && State[slot].Filled;slot++)
             {
@@ -116,6 +128,18 @@ public sealed partial class BattleEncounter
                 // holding any learned Gear Deathblow (bits 1c00h, 380h, 70h of the character's third ability word).
                 int learned=State[slot].Character.Abilities2;
                 State[slot].AttackLevel=0;State[slot].MaxAttackLevel=(learned&0x70)!=0?3:(learned&0x380)!=0?2:(learned&0x1c00)!=0?1:0;
+            }
+            if (escort)
+            {
+                // 8009b098 runs after the entity setup (801e4ac8) and overwrites both guest entities.
+                var record=escortSource.GetProperty("record");
+                for (int slot=1;slot<3;slot++)
+                {
+                    var guest=State[slot];if (!guest.Guest) throw new InvalidOperationException("A guest Gear slot lost its guest.");var actor=guest.Character;
+                    actor.Hp=record.GetProperty("hp").GetInt64();actor.MaxHp=record.GetProperty("max_hp").GetInt64();
+                    actor.Hit=record.GetProperty("hit").GetInt32();actor.Evade=record.GetProperty("evade").GetInt32();
+                    actor.CommandsEnabled=record.GetProperty("commands_enabled").GetInt32();guest.MaxAttackLevel=record.GetProperty("max_attack_level").GetInt32();
+                }
             }
             foreach (var enemy in source.GetProperty("enemies").EnumerateArray())
             {
@@ -196,6 +220,19 @@ public sealed partial class BattleEncounter
                                     table[entryIndex]=new(entryRecord,entryAnimation,entryFuel,!entry.TryGetProperty("installed",out var installed) || installed.GetBoolean());
                                 }
                                 _gearAttacks[slot]=table;
+                            }
+                            if(gear>=0 && profile.TryGetProperty("special_options",out var specialOptions))LoadSpecialOptions(slot,actor,profile.GetProperty("records"),specialOptions);
+                            if(gear<0 && profile.TryGetProperty("foot_deathblows",out var footDeathblows))
+                            {
+                                if(footDeathblows.GetArrayLength()!=7 || _footPatterns==null)throw new ArgumentException("Invalid original on-foot Deathblow table.");
+                                var table=new BattleFootDeathblow[7];
+                                for(int row=0;row<7;row++)
+                                {
+                                    var entry=footDeathblows[row];int entryRecord=entry.GetProperty("record").GetInt32(),entryAnimation=entry.GetProperty("animation").GetInt32();bool installed=entry.GetProperty("installed").GetBoolean();
+                                    if(entryRecord!=7+row || entryAnimation!=7+row || installed && (entryRecord>=profile.GetProperty("records").GetArrayLength() || profile.GetProperty("records")[entryRecord].ValueKind==JsonValueKind.Null))throw new ArgumentException("Invalid original on-foot Deathblow definition.");
+                                    table[row]=new(entryRecord,entryAnimation,installed);
+                                }
+                                _footDeathblows[slot]=table;
                             }
                             var inputs=profile.GetProperty("inputs");if(inputs.GetArrayLength()!=8)throw new ArgumentException("Missing original attack input choices.");
                             for(int step=0;step<8;step++)

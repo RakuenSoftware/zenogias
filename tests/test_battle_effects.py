@@ -1,4 +1,5 @@
 """Synthetic nested-effect conversion contracts; no retail scripts or images."""
+import math
 import struct
 from copy import deepcopy
 from types import SimpleNamespace
@@ -136,6 +137,45 @@ class BattleEffectsTests(unittest.TestCase):
             self.assertIn('destination_offset_y' if moving else 'offset_y',command['args_from'])
             reads=[effect['value_path'] for edge in edges for effect in edge.get('effects',[]) if effect['op']=='copy' and effect['path'][-1]=='attachment_extent']
             self.assertEqual(reads,[['battle_frames','4','frame_height']])
+
+    def test_own_position_destination_captures_the_sprite_and_leaves_it_in_place(self):
+        # 800202f4: kind&0x3f=0x18 reads the sprite's own position (80020428); 0x40 stores it as the
+        # destination (80020a74) for the jump that op 89 (800ba768) aims at it.
+        compiler=BattleEffectCompiler(None,{})
+        compiler.sources[None]=struct.pack('<2H',0,2)+bytes.fromhex('bcd8 a908 a1c0 a308 89 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None,frame_count=1)
+        result=compiler.controller('opening',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='0',target='0')))
+        commands=[command for node in result['flow']['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type'] in ('actor.motion','actor.offset')]
+        self.assertEqual(commands[0]['args'],dict(actor=result['actor'],destination_from_actor=result['actor'],capture_destination=True,position_quantum=1/64))
+        self.assertEqual(commands[1]['args']['offset'],dict(x=16/64,y=0,z=0))
+        self.assertTrue(commands[-1]['args']['ballistic'])
+        compiler.sources[None]=struct.pack('<2H',0,2)+bytes.fromhex('bc98 8e')
+        with self.assertRaises(ValueError):compiler.controller('placed',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='0',target='0')))
+
+    def test_wide_byte_store_into_the_last_local_clears_the_scratch_byte(self):
+        # Kernel 80020dcc stores the byte and clears the next one; after local 14 (two loop counters below the 16-byte
+        # stack top) comes the scratch byte (+9d).
+        compiler=BattleEffectCompiler(None,{})
+        compiler.sources[None]=struct.pack('<2H',0,2)+bytes.fromhex('b401 b401 e60007 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None,frame_count=1)
+        result=compiler.controller('wide',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='0',target='0')))
+        effects=[effect for node in result['flow']['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[]) if effect['op']=='set' and effect['path'][:2]==['battle_effects','wide'] and effect['path'][2] in ('locals','scratch')]
+        self.assertEqual([(effect['path'][2:],effect['value']) for effect in effects],[(['locals','14'],7),(['scratch'],0)])
+        compiler.sources[None]=struct.pack('<2H',0,2)+bytes.fromhex('b401 b401 e60107 8e')
+        with self.assertRaises(ValueError):compiler.controller('wider',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='0',target='0')))
+
+    def test_party_openings_run_together_in_their_own_pools(self):
+        compiler=BattleEffectCompiler(None,{},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        compiler.sources['party.base.0']=struct.pack('<H',24)+b'\0'*46+struct.pack('<H',50)+struct.pack('<2H',0,2)+bytes.fromhex('bcd8 01 80')
+        compiler.sprites['party.base.0']=SimpleNamespace(frame=lambda number:None,frame_count=1)
+        roots=[compiler.party_opening(0,slot,23) for slot in range(3)]
+        self.assertEqual([root['flow']['id'] for root in roots],[f'battle.opening.{slot}.{slot}.23.-1.character.0' for slot in range(3)])
+        self.assertEqual(len({root['actor'] for root in roots}),3)
+        for slot,root in enumerate(roots):
+            self.assertIn(dict(op='add',path=['battle_effects','_pool','opening.'+str(slot),'active'],value=1),root['flow']['enter'])
+            self.assertNotIn(dict(op='set',path=['battle_effects','_voices','seen'],value=0),root['flow']['enter'])
+        with self.assertRaises(ValueError):compiler.on_foot_action('party.base.0',0,0,23,-1)
+        with self.assertRaises(ValueError):compiler.party_opening(0,3,23)
 
     def test_camera_space_debris_uses_the_view_frame_and_its_own_sound_stop(self):
         # c3 15 sets object flag 0x01000000 (800b4a00); f9 2d stores the literal
@@ -653,6 +693,43 @@ class BattleEffectsTests(unittest.TestCase):
         self.assertEqual(edge['effects'][-2],dict(op='math',path=['battle_effects','effect','move_operand'],operator='bit_and',value=255,bits=8,signed=True))
         self.assertEqual(compiler.world['effect']['vertical_speed'],0.0)
 
+    def test_a_local_read_before_the_task_writes_it_is_rejected_as_heap_residue(self):
+        # Battle 79:0 guest Gear death drawing (resident bank 0x77d): b8 02 c8 a0 00 e5 00 64. A0 takes the
+        # reserved local before e5 writes it; task objects are malloc'd (800233a4) and never cleared there.
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('b802 c8a000 e50064 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        with self.assertRaisesRegex(ValueError,r'0xa0 at 0x8 reads task local 14 before the task writes it'):
+            compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+
+    def test_local_stack_operand_is_signed(self):
+        # Retail 80021494 subtracts the signed B8 operand: b8 fe releases the two locals b8 02 reserved.
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('b802 b8fe 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        for code,message in (('b8ff','local stack underflow'),('b811','local stack overflow')):
+            compiler=BattleEffectCompiler(None)
+            compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex(code+' 8e')
+            compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+            with self.assertRaisesRegex(ValueError,message):
+                compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+
+    def test_x_and_y_angle_steps_read_signed_sixteenths_without_the_mirror_bit(self):
+        # Kernel 80021518 (B6) and 80021544 (B7) add the signed byte <<4 to the X or Y angle; literal and indexed.
+        for code,axis,sign in (('b6f0','x',-1),('b710','y',1),('b801 e5000a c8b600','x',-1),('b801 e5000a c8b700','y',1)):
+            compiler=BattleEffectCompiler(None)
+            compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex(code+' 8e')
+            compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+            result=compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+            edges=[edge for node in result['flow']['nodes'].values() for edge in node['transitions']]
+            edge=next(edge for edge in edges if any('angle_'+axis+'_delta' in command.get('args_from',{}) for command in edge.get('commands',[])))
+            command=next(command for command in edge['commands'] if command['type']=='sprite.style')
+            self.assertNotIn('mirror_angle',command['args'])
+            self.assertEqual(command['args_from'],{'angle_'+axis+'_delta':['battle_effects','effect','rotation',axis]})
+            self.assertAlmostEqual(edge['effects'][-1]['scale'],sign*math.tau/256)
+            self.assertEqual(edge['effects'][-2],dict(op='math',path=['battle_effects','effect','move_operand'],operator='bit_and',value=255,bits=8,signed=True))
+
     def test_indexed_speed_requires_an_allocated_supported_local(self):
         for code in ('c8a000', 'b801 c8a001', 'b801 c8a300'):
             compiler=BattleEffectCompiler(None)
@@ -777,3 +854,66 @@ class CameraClimbTests(unittest.TestCase):
         self.assertEqual(climbs,[dict(component='target',velocity=-96,ticks=30),dict(component='target',velocity=112,ticks=20)])
         self.assertEqual(commands[-2],dict(type='wait',args=dict(ticks=16),**{'await':True}))
         with self.assertRaises(ValueError):BattleChoreographyCompiler(None,animation=program).controller(0)
+
+
+class CameraActorGoalTests(unittest.TestCase):
+    def test_linked_camera_goal_from_the_action_target_moves_without_a_frame_limit(self):
+        from asset_pipeline.battle_choreography import BattleChoreographyCompiler
+        # enemy.47.0 header 16c: A0 60, BC C0 (goal = target core), C3 1C, FB +8 r0, 30 E1 back, 8A.
+        program=struct.pack('<2H',0x4300,0)+bytes.fromhex('a060 bcc0 c31c fb080000 30 e1ffff 8a a100 a77e 8e')
+        mode,commands=BattleChoreographyCompiler(None,animation=program).controller(0,linked_effects=True)
+        motion=next(command for command in commands if command['type']=='camera.motion')
+        self.assertEqual(motion['args'],dict(component='target',destination_actor_role='target',speed=96*60/512,stop_distance=0,max_ticks=2**31-1))
+        # A loop that does not return to its own wait is still rejected.
+        with self.assertRaises(ValueError):BattleChoreographyCompiler(None,animation=struct.pack('<2H',0x4300,0)+bytes.fromhex('a060 bcc0 c31c fb080000 30 e1feff 8a 8e')).controller(0,linked_effects=True)
+
+    def test_controller_resolves_the_goal_actor_from_its_action(self):
+        compiler=BattleEffectCompiler(None)
+        program=struct.pack('<2H',0x4300,0)+bytes.fromhex('a060 bcc0 c31c fb080000 30 e1ffff 8a a100 8e')
+        compiler.sources[None]=program
+        compiler.controller('camera',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target=4,origin=3)))
+        motions=[command for node in compiler.catalog[0]['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='camera.motion']
+        self.assertEqual(motions[0]['args']['destination_actor'],'4')
+        compiler=BattleEffectCompiler(None);compiler.sources[None]=program
+        compiler.controller('camera',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target=4,origin=3),target_path=['battle','attack_target_actor']))
+        motions=[command for node in compiler.catalog[0]['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='camera.motion']
+        self.assertEqual(motions[0]['args_from'],dict(destination_actor=['battle','attack_target_actor']))
+
+
+class SpriteBallisticSpeedTests(unittest.TestCase):
+    def test_op_88_launches_at_the_move_speed_toward_the_goal(self):
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('a004 88 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        launch=next(command for node in compiler.catalog[0]['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['args'].get('ballistic'))
+        self.assertEqual(launch['args'],dict(actor=launch['args']['actor'],ballistic=True,ground_destination=True,integration='explicit'))
+        self.assertEqual(launch['args_from'],dict(ballistic_speed=['battle_effects','effect','motion_speed']))
+
+
+class SharedPollingLoopTests(unittest.TestCase):
+    def compile(self,code):
+        compiler=BattleEffectCompiler(None)
+        # cc 2000 places the data window so selector 0x81 reads a shared byte of the bundle.
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex(code).ljust(40,b'\x00')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        return compiler.catalog[0]['nodes']
+
+    def test_body_between_the_test_and_its_back_jump_repeats_until_the_byte_is_set(self):
+        # cc2000; FA 81 -> +9; body: 31 (two-frame wait); E1 back to FA; 8E.
+        nodes=self.compile('cc2000 fa810800 31 e1fbff 8e')
+        tests=[(key,node) for key,node in nodes.items() if any(edge.get('when',{}).get('op')=='ne' for edge in node['transitions'])]
+        self.assertEqual(len(tests),1)
+        key,test=tests[0]
+        self.assertEqual(test['transitions'][0]['when'],dict(path=['battle_effects','_shared','bytes','0'],op='ne',value=0))
+        back=[k for k,node in nodes.items() if node['transitions'][0].get('to')==key and k!=key and not k.endswith('.waiting')]
+        self.assertTrue(back)
+
+    def test_test_inside_the_loop_returns_to_the_loop_head(self):
+        # head: 31; FA -> past the E1; body 31; E1 back to the head.
+        nodes=self.compile('cc2000 31 fa810800 31 e1faff 8e')
+        self.assertEqual(sum(any(edge.get('when',{}).get('op')=='ne' for edge in node['transitions']) for node in nodes.values()),1)
+
+    def test_a_loop_that_never_yields_is_rejected(self):
+        with self.assertRaisesRegex(ValueError,'never yields'):self.compile('cc2000 fa810900 a100 e1faff 8e')

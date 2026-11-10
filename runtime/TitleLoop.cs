@@ -96,7 +96,7 @@ public partial class TitleLoop : Node
             {
                 var request=NativeBattle??throw new InvalidOperationException("Native combat has no campaign handoff.");
                 using var combat=System.Text.Json.JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[$"battle.{request.Field}.{request.Formation}.combat"]));
-                view.LoadBattle(source,combat.RootElement,Campaign??throw new InvalidOperationException("Native combat has no campaign."));
+                view.LoadBattle(source,combat.RootElement,Campaign??throw new InvalidOperationException("Native combat has no campaign."),request.RunsPartyEntry);
             }
             else view.LoadTypedEvents(source,Campaign,_loadedCheckpoint);
             _loadedCheckpoint=null; Campaign=view.ScriptEvents!.World;
@@ -115,7 +115,16 @@ public partial class TitleLoop : Node
                 _worldMapArrival=null;
             }
             // 800a5c40 starts the new field's fade-in (and, in modes 2 to 5, draws the old frame over its first frames).
-            if (NativeBattle==null && _fieldChange is { Phase:FieldChangeOverlay.Stage.Loading } change) change.Enter(view.Field,SceneTickHz);
+            if (NativeBattle==null && _fieldChange is { Phase:FieldChangeOverlay.Stage.Loading } change)
+            {
+                // Mode 5 (800a62a4) moves the old frame into the new field's VRAM at (320,255) before its first frames.
+                if (change.Mode==5 && change.Picture is { } old && view.Vram is { } vram)
+                {
+                    using var frame=old.GetImage(); var written=vram.WriteOldFrame(frame);
+                    if (written!=Error.Ok) throw new InvalidOperationException("The mode-5 field change could not move the old frame: "+written);
+                }
+                change.Enter(view.Field,SceneTickHz);
+            }
             // A battle stays halted under its entry routine, which resumes it (800b8098 returns before the battle runs).
             if (NativeBattle==null) { Paused=false; ApplyCampaignHandoff(); }
         }

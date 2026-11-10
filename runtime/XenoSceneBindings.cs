@@ -385,7 +385,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         }
         if (type=="textures.patch")
         {
-            var scene=_scene; var palettes=PaletteFades; var regions=TextureRegions;
+            var scene=_scene; var palettes=PaletteFades; var regions=TextureRegions; var vram=Vram;
             if (args.TryGetProperty("patches",out var table))
             {
                 // e1 with variable operands: the installer proved the values each operand can hold and installed one
@@ -408,14 +408,15 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                 {
                     long key=0; foreach (var reader in readers) { long value=reader(world); if (value is <0 or >=1024) return Error.InvalidParameter; key=key*1024+value; }
                     if (!installed.TryGetValue(key,out var name)) return Error.InvalidParameter;
-                    var applied=scene.ApplyTexturePatch(name);if(applied!=Error.Ok)return applied;palettes?.Uploaded(name);return regions?.Apply(name)??Error.Ok;
+                    var applied=scene.ApplyTexturePatch(name);if(applied!=Error.Ok)return applied;palettes?.Uploaded(name);applied=regions?.Apply(name)??Error.Ok;return applied!=Error.Ok || vram==null || !vram.HasCopy(name)?applied:vram.Copy(name);
                 }); return _=>selected;
             }
             foreach (var property in args.EnumerateObject()) if (property.Name!="patch") throw new ArgumentException("Unbound texture patch argument: "+property.Name);
             if (command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext()) throw new ArgumentException("Texture resource patches must bind at import.");
             string patch=args.GetProperty("patch").GetString()!;
-            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{var applied=scene.ApplyTexturePatch(patch);if(applied!=Error.Ok)return applied;palettes?.Uploaded(patch);return regions?.Apply(patch)??Error.Ok;}); return _=>prepared;
+            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{var applied=scene.ApplyTexturePatch(patch);if(applied!=Error.Ok)return applied;palettes?.Uploaded(patch);applied=regions?.Apply(patch)??Error.Ok;return applied!=Error.Ok || vram==null || !vram.HasCopy(patch)?applied:vram.Copy(patch);}); return _=>prepared;
         }
+        if (type is "textures.movie" or "textures.movie_stop" or "textures.movie_wait") return BindTextureMovie(command);
         if(type is "textures.strips.start" or "textures.strips.velocity")
         {
             foreach(var property in args.EnumerateObject())if(property.Name!="animation" && (type!="textures.strips.velocity" || property.Name is not ("strip" or "velocity")))throw new ArgumentException("Unbound texture strip argument.");

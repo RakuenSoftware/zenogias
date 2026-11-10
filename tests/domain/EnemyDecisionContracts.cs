@@ -181,6 +181,16 @@ internal static class EnemyDecisionContracts
                 case "hidden_state":actor.HiddenState=property.Value.GetByte();break;
                 case "member":actor.Member=property.Value.GetInt32();break;
                 case "agility":if(actor.Filled)actor.Character.Agility=property.Value.GetInt32();break;
+                case "status80":if(actor.Filled)actor.Character.Status80=property.Value.GetInt32();break;
+                case "status82":if(actor.Filled)actor.Character.Status82=property.Value.GetInt32();break;
+                case "status86":if(actor.Filled)actor.Character.Status86=property.Value.GetInt32();break;
+                case "status88":if(actor.Filled)actor.Character.Status88=property.Value.GetInt32();break;
+                case "status8a":if(actor.Filled)actor.Character.Status8a=property.Value.GetInt32();break;
+                case "status8c":if(actor.Filled)actor.Character.Status8c=property.Value.GetInt32();break;
+                case "status8e":if(actor.Filled)actor.Character.Status8e=property.Value.GetInt32();break;
+                case "status34":if(actor.Filled)actor.Character.Status34=property.Value.GetInt32();break;
+                case "status36":if(actor.Filled)actor.Character.Status36=property.Value.GetInt32();break;
+                case "status38":if(actor.Filled)actor.Character.Status38=property.Value.GetInt32();break;
                 case "gear_agility":if(actor.Filled)actor.Character.Gear.Agility=property.Value.GetInt32();break;
                 case "action_modifier":actor.ActionModifier=property.Value.GetInt32();break;
                 case "ether":if(actor.Filled)actor.Character.Ether=property.Value.GetInt32();break;
@@ -242,6 +252,8 @@ internal static class EnemyDecisionContracts
                 "secondary_drop_class"=>actor.SecondaryDrop.Class,"secondary_drop_item"=>actor.SecondaryDrop.Item,"secondary_drop_chance"=>actor.SecondaryDrop.Chance,
                 "gear_hp"=>actor.Character.Gear.Hp,"gear_max_hp"=>actor.Character.Gear.MaxHp,
                 "hidden_state"=>actor.HiddenState,"agility"=>actor.Character.Agility,"ether"=>actor.Character.Ether,"hp"=>actor.Character.Hp,"max_hp"=>actor.Character.MaxHp,"status7e"=>actor.Character.Status7e,
+                "attack"=>actor.Character.Attack,"defence"=>actor.Character.Defence,"armour"=>actor.Character.Armour,"ether_defence"=>actor.Character.EtherDefence,"hit"=>actor.Character.Hit,"evade"=>actor.Character.Evade,"special_accuracy"=>actor.Character.SpecialAccuracy,"gear_engine_output"=>actor.Character.Gear.EngineOutput,
+                "status80"=>actor.Character.Status80,"status84"=>actor.Character.Status84,"status82"=>actor.Character.Status82,"status86"=>actor.Character.Status86,"status88"=>actor.Character.Status88,"status8a"=>actor.Character.Status8a,"status8c"=>actor.Character.Status8c,"status8e"=>actor.Character.Status8e,"status34"=>actor.Character.Status34,"status36"=>actor.Character.Status36,"status38"=>actor.Character.Status38,
                 "readiness"=>actor.Readiness,"readiness_saved"=>actor.ReadinessSaved,"readiness_ready"=>actor.ReadinessReady,"readiness_half"=>actor.ReadinessHalf,
                 "damage_type"=>battle.Damage[actor.Slot].Type,"damage_amount"=>battle.Damage[actor.Slot].Amount,
                 _=>throw new Exception("Unverified enemy reward assertion.")

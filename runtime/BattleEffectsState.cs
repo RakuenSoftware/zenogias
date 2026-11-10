@@ -28,7 +28,7 @@ public class BattleEffectMotion
     /// <summary>A scale drawn from a random local at run time (indexed E7): the 4096-based word +2c and its display factor.</summary>
     public long ScaleWord;
     public double DisplayScale;
-    public double Heading,Pitch,Radius,MotionSpeed,AttachmentY;
+    public double Heading,Pitch,Radius,MotionSpeed,VelocityScale,AttachmentY;
     public long Random,Scratch,MoveSpeed,MoveOperand,AttachmentExtent,AttachmentHeight,CameraRatio;
 }
 public sealed class BattleEffectInvocation : BattleEffectMotion

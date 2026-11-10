@@ -14,6 +14,28 @@ class BattleRulesTests(unittest.TestCase):
             struct.pack_into('<H',record,10,flags)
             with self.subTest(flags=flags),self.assertRaises(ValueError):BattleRulesCompiler.item_effect(record,0,1)
 
+    def test_physical_record_keeps_the_uncounterable_flag(self):
+        # Id, Gebler guards, Gimmick: flags a800h; 2000h only stops the counterattack step 800968c0.
+        record=bytes.fromhex('0000000000000000000000a800000000001400000000000000000000000000000200000000000000')
+        self.assertEqual(BattleRulesCompiler.attack_record(record),dict(operation='physical',power=0x14,hit_modifier=0,attack_flags=0xa800))
+        with self.assertRaisesRegex(ValueError,'Physical record'):BattleRulesCompiler.attack_record(record[:10]+bytes((0,0x42))+record[12:])
+
+    def test_special_options_decode_records_37_to_40(self):
+        """Weltall's option records: Fix Frame HP (Gear kind 3), System Id (kind 5, Id mode: not converted) and two ether attacks."""
+        rows={37:'00 40 47 00 00 00 00 00 00 00 00 81 00 00 00 00 00 00 00 00 00 00 03 00 00 00 01 01 00 00 00 00 10 00 00 00 00 00 00 00',
+              38:'00 40 48 00 00 00 00 00 00 00 00 81 00 00 00 00 00 00 00 00 00 00 05 00 00 00 01 01 00 00 00 00 10 00 00 00 e8 03 00 00',
+              39:'00 10 49 00 00 00 00 00 00 00 00 81 00 00 00 00 00 32 00 00 00 00 00 00 00 00 01 01 00 00 00 00 10 00 00 00 58 02 00 00',
+              40:'01 10 4a 00 00 00 00 00 00 00 00 81 00 00 00 00 00 96 00 00 00 00 00 00 00 00 01 01 00 00 00 00 10 00 00 00 b8 0b 00 00'}
+        records=bytearray(41*40)
+        for index,row in rows.items():records[index*40:(index+1)*40]=bytes.fromhex(row)
+        decoded=[None]*22;options=BattleRulesCompiler.special_options(bytes(records),decoded)
+        self.assertEqual(len(decoded),41);self.assertEqual(decoded[37],dict(operation='gear_frame_repair'));self.assertIsNone(decoded[38])
+        self.assertEqual((decoded[39]['operation'],decoded[39]['power'],decoded[40]['power']),('physical',0x32,0x96))
+        self.assertEqual([(entry['record'],entry['animation'],entry['descriptor'],entry['cost'],entry['disable']) for entry in options],[(37,0x47,0x4000,0,4),(38,0x48,0x4000,1000,2),(39,0x49,0x1000,600,1),(40,0x4a,0x1001,3000,0x1000)])
+        self.assertEqual((options[1]['installed'],options[1]['reason']),(False,'Unconverted Gear attack result kind 5.'))
+        empty=bytearray(records);empty[38*40:41*40]=bytes(120);self.assertEqual(BattleRulesCompiler.special_options(bytes(empty),[None]*22)[1:],[None,None,None])
+        self.assertEqual(BattleRulesCompiler.special_options(bytes(records[:40*40]),[None]*22),[])
+
     def test_ability_targeting_rejects_unconverted_modes(self):
         for descriptor,actor in ((2,0),(0x2002,0),(0x10,0),(-1,0),(65536,0),(0,-1),(0,3)):
             with self.subTest(descriptor=descriptor,actor=actor),self.assertRaises(ValueError):BattleRulesCompiler.ability_targeting(descriptor,actor)

@@ -18,7 +18,7 @@ namespace Xeno;
 /// and fades in from black while the frame, added on top, keeps growing (to 0x22c0) and dims from 0x80 to 0 (800a5600).</item>
 /// <item>3 (800a61d0) and 5 (800a62a4): the opaque frame is drawn once, the new field is loaded and runs four frames
 /// under it, then appears at once. Mode 5 also moves the picture to VRAM (320,255) (8004495c), into texture pages the
-/// destination field draws; that copy is not reproduced here.</item>
+/// destination field draws (TitleLoop hands the picture to the field's XenoVramPictures).</item>
 /// <item>6 (800a5da4): the screen is cleared and the fader drawn over black for N frames; the new field fades in over N.
 /// With N = 0 the fader is left black (80071e58 divides by zero into a step of +1 with no frames left) until a script
 /// fades the screen in.</item>
