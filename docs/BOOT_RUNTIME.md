@@ -348,20 +348,29 @@ eight directions. The walkmesh converter emits this as `surface_push` on the
 triangle and the shared scene applies it to the body it moves. fe 39 is the
 signed 12-bit speed scale of that push (800b218c) and 7f a 12-bit angle added to
 its direction (800b2178), `presentation/surface_push/scale` and `/heading`;
-neither scales pad walking. Bodies that are not moved through the controlled
-body's movement step are not pushed, and a body standing on another actor is
-not exempted as in retail. `input/reversed` (fe d9, 800b2354) turns every pad
+neither scales pad walking. The scene pushes every body retail does (80081234:
+flags0 without 0x1 and 0x10000, flags4 & 0x600 not 0x200), also while the pad
+is locked; a body standing on another actor's collision surface is exempt
+(80082858). A travelling body and a trail follower keep their authored motion. `input/reversed` (fe d9, 800b2354) turns every pad
 heading by half a turn. `actor.control` (fe b6) hands the pad and the follow
 camera to another actor and moves flags0 0x4000; party selectors still resolve
 to the party slots' actors. flags0 bits 0x100/0x200/0x400 are the movement
 classes the walkmesh tests, so f8 on 0x200/0x400 binds the body's class to the
-live flag (`entities/<n>/movement_class`); the quarter-scale drawing of 0x400
-bodies in Gear-graphics fields (800768ec) is not reproduced.
+live flag (`entities/<n>/movement_class`). The other reader of 0x400 is the
+contact-shadow pass (800764bc), which draws an on-foot body's shadow quad at a
+quarter size in Gear-graphics fields (800768ec); converted fields do not show
+actor shadows yet, so there is nothing to scale.
 `presentation/camera/follow/track_height` is fe 25's byte (800b21cd, zero on
 field entry): while the camera layer stops the follow target and the byte is
 zero, the target keeps the ground height the followed body had when it was
 first stopped; a nonzero byte follows the lifted body height. Every field now
-starts in the retail holding mode. `advanced_deathblows` is bit 0x4000 of
+starts in the retail holding mode. The latch (800adba8) is touched only by
+80072a38, which runs in the follow camera modes 0 and 2 (80073230) and is reset
+on field entry. `tests/validate_follow_height.tscn --assets-root=<install>
+--field=<n> --entry=<n> [--world=<save>] [--capture=<png>]` measures the mode
+on an installed field: it places the body on every walk triangle, finds where
+the camera layer stops the target and compares the held and the tracked target
+over every pair of stopped neighbours. `advanced_deathblows` is bit 0x4000 of
 [8005a39c]+22b6, set by fe d1: it is saved campaign state on `XenoWorld`, read
 by the Result rules for the seventh AP point and the later deathblow unlocks,
 and no longer baked into the installed battle rules. fe ae (the Gear boost
