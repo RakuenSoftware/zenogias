@@ -12,7 +12,7 @@ internal static class MixedEncounterContracts
         var world=new XenoWorld();var characters=fixture.GetProperty("mixed_characters");
         var fei=CharacterState.ReadDisc(0,characters.GetProperty("0"));fei.Mounted=true;fei.Gear.Id=0;
         var citan=CharacterState.ReadDisc(2,characters.GetProperty("2"));citan.Gear.Id=3;
-        world.Roster.AddInactive(fei);world.Roster.AddInactive(citan);world.Roster.SetActive(new[]{0,2});
+        world.Roster.AddInactive(fei);world.Roster.AddInactive(citan);world.Roster.SetActive(new[]{0,2});foreach(var fielded in world.Roster.Active)fielded.Available=true;
         var encounter=new BattleEncounter(world,source,new(new XenogearsCombatRules()));var state=encounter.State;
         if(!ReferenceEquals(state[0].Character,fei) || !ReferenceEquals(state[1].Character,citan) || !state[0].Mounted || state[1].Mounted || state[3].Mounted || !state[4].Mounted || state[4].Row!=7)throw new Exception("Mixed entry lost individual forms, high Gear row or canonical records.");
         if(state[4].CurrentTarget!=1)throw new Exception("A high-row Gear excluded a valid on-foot target from common priority.");
@@ -70,9 +70,9 @@ internal static class MixedEncounterContracts
         using var definitions=JsonDocument.Parse("""{"catalog":[{},{},{}],"battle_clips":[{"actor":0,"character":0,"gear":0,"kind":"attack","animation":32,"damage":0,"target":3,"starter":0},{"actor":1,"character":2,"kind":"attack","animation":2,"damage":0,"starter":1},{"actor":0,"character":0,"kind":"attack","animation":2,"damage":0,"starter":2}]}""");
         var drawings=new BattleDrawings(definitions.RootElement,state);
         if(drawings.Entries.Length!=3 || drawings.Find(BattleDrawingKind.Attack,0,32,0,3)!=0 || drawings.Find(BattleDrawingKind.Attack,1,2,0,4)!=1 || drawings.Find(BattleDrawingKind.Attack,0,2,0,3)>=0)throw new Exception("Mixed drawing selection used an encounter-wide form.");
-        fei.Mounted=false;
+        fei.Mounted=false;state[0].SetBody(false);
         if(drawings.Find(BattleDrawingKind.Attack,0,32,0,3)>=0 || drawings.Find(BattleDrawingKind.Attack,0,2,0,3)!=2 || !ReferenceEquals(state[0].Character,fei))throw new Exception("A live form change did not select the same participant's on-foot drawings.");
-        fei.Mounted=true;
+        fei.Mounted=true;state[0].SetBody(true);
         if(drawings.Find(BattleDrawingKind.Attack,0,32,0,3)!=0)throw new Exception("A restored Gear form lost its retained native drawing.");
         // Exercise admission after changing the canonical body's form inside
         // this same encounter. Source light inputs cost one AP on foot, the

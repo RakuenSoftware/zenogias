@@ -48,7 +48,7 @@ public partial class TypedSceneContracts : Node, IFlowPresentation<XenoPresentat
         using var textures = new Godot.Collections.Dictionary(); if (field.LoadField(document, textures) != Error.Ok) throw new Exception("Typed scene fixture failed to load.");
         _audio = new AudioDirector(); host.AddChild(_audio); _audio.PresentationHz = 30;
         using var stream = new AudioStreamWav { Format = AudioStreamWav.FormatEnum.Format16Bits, MixRate = 6000, Data = new byte[400] };
-        var world = new XenoWorld(); var actor = new CharacterState(0) { Hp = 10000, MaxHp = 10000 }; world.Roster.AddInactive(actor); world.Roster.SetActive(new[] { 0 });
+        var world = new XenoWorld(); var actor = new CharacterState(0) { Hp = 10000, MaxHp = 10000 }; world.Roster.AddInactive(actor); world.Roster.SetActive(new[] { 0 });foreach(var fielded in world.Roster.Active)fielded.Available=true;
         var programs = new FlowProgram<XenoWorld, XenoPresentation>[2]; XenoFieldState state;
         using (var source = JsonDocument.Parse("""
             {"source":{"variable_signed":{"1024":true,"1026":true,"1028":true}},"world":{"vars":{"1024":3,"1026":0,"1028":0},"character_stats":{"0":{"hp":10000}},
@@ -292,7 +292,7 @@ public partial class TypedSceneContracts : Node, IFlowPresentation<XenoPresentat
         }
         if (travelBytes != 0 || _events.Status(0) != FlowStatus.Complete) throw new Exception("Typed travel dispatch, source ticks or completion allocate: " + travelBytes);
         GD.Print("XENO_TYPED_TRAVEL_PASS runtime_bytes=", travelBytes, " repeat=1024 native_ticks=4096 shared_batch=1 jump_height=1 source_duration=1 retained_travel=1 exact_cancel=1 released_json=1");
-        var citan=new CharacterState(2); world.Roster.AddInactive(citan); world.Roster.SetActive(new[]{0,2});
+        var citan=new CharacterState(2); world.Roster.AddInactive(citan); world.Roster.SetActive(new[]{0,2});foreach(var fielded in world.Roster.Active)fielded.Available=true;
         var partyActors=new System.Collections.Generic.Dictionary<int,string> { [0]="0",[2]="1" };
         using (var source=JsonDocument.Parse("""
             {"source":{"field":21,"variable_signed":{"1024":true}},"world":{"vars":{"1024":0},"entities":{}},"catalog":[{"id":"party-formation","entry":"move","nodes":{
@@ -330,7 +330,7 @@ public partial class TypedSceneContracts : Node, IFlowPresentation<XenoPresentat
         field.SetActorPosition("0",Vector3.Zero); field.SetActorPosition("1",new(2,0,0));
         _events.Start(0); _events.Drain(); var firstPartyReceipt=field.ActorJobs["0"].Receipt!.Value; _events.Cancel(0);
         if (field.ActorJobs.Count!=0 || field.CancelActorTravel(firstPartyReceipt) || partyBytes!=0 || !ReferenceEquals(citan,world.Roster.Active[1])) throw new Exception("Party travel allocated, copied character state or retained a cancelled child: "+partyBytes);
-        world.Roster.SetActive(new[]{0});
+        world.Roster.SetActive(new[]{0});foreach(var fielded in world.Roster.Active)fielded.Available=true;
         GD.Print("XENO_TYPED_PARTY_TRAVEL_PASS runtime_bytes=",partyBytes," repeat=1024 native_batch=1 absent_slot=1 independent_completion=1 source_end_angles=1 exact_cancel=1 same_roster=1 released_json=1");
         using (var cameraSource = JsonDocument.Parse("""
             {"source":{"variable_signed":{}},"world":{"vars":{},"entities":{}},"catalog":[{"id":"camera-capture","entry":"start","nodes":{

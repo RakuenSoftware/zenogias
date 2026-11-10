@@ -87,6 +87,8 @@ public sealed partial class XenoSceneBindings
         {if(value is <0 or >=Combat.BattleState.SlotCount)throw new ArgumentOutOfRangeException(nameof(value));world.Battle!.DrawingRecipient=(int)value;});
         ReadOnlyInteger("battle/attack_camera_actors",static world=>1<<world.Battle!.CurrentDrawingRecipient);
         ReadOnlyInteger("battle/attack_group_camera_mask",static world=>(1<<world.Battle!.Queue.Actor!.Slot)|world.Battle.Queue.Playback.Current.TargetMask);
+        // Effect c3 65 (800b4e38) frames the queued action's recipients alone (800d3634), without the caster.
+        ReadOnlyInteger("battle/attack_target_camera_mask",static world=>world.Battle!.Queue.Playback.Current.TargetMask);
         ReadOnlyInteger("battle/attack_pair_camera_actors",static world=>(1<<world.Battle!.Queue.Actor!.Slot)|(1<<world.Battle.CurrentDrawingRecipient));
         ReadOnlyInteger("battle/attack_origin_camera_actors",static world=>1<<world.Battle!.Queue.Actor!.Slot);
         ReadOnlyText("battle/attack_origin_actor",static world=>world.Battle!.Queue.Actor!.ActorId);

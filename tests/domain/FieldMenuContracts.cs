@@ -23,7 +23,7 @@ internal static class FieldMenuContracts
     {
         var world=new XenoWorld();members=new CharacterState[11];
         for(int id=0;id<11;id++){members[id]=new CharacterState(id) {Available=id is 0 or 1 or 2 or 3 or 7,Hp=100+id,MaxHp=200};world.Roster.AddInactive(members[id]);}
-        world.Roster.SetActive(new[]{0,2,3});members[0].PartyLocked=true;return world;
+        world.Roster.SetActive(new[]{0,2,3});foreach(var fielded in world.Roster.Active)fielded.Available=true;members[0].PartyLocked=true;return world;
     }
     private static void Require(bool condition,string message) { if(!condition)throw new Exception(message); }
     public static void Run()

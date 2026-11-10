@@ -8,7 +8,7 @@ internal static class BattleClosingContracts
 {
     private static BattleState Begin(BattlePhase phase,bool script=true)
     {
-        var world=new XenoWorld();world.Roster.AddInactive(new CharacterState(0));world.Roster.AddInactive(new CharacterState(1));world.Roster.SetActive([0,1]);
+        var world=new XenoWorld();world.Roster.AddInactive(new CharacterState(0));world.Roster.AddInactive(new CharacterState(1));world.Roster.SetActive([0,1]);foreach(var fielded in world.Roster.Active)fielded.Available=true;
         var battle=world.BeginBattle();if(script)battle.Script=new() { EventInstalled=true,CombatActive=false };
         battle.Phase=phase;battle.Cycle.Stage=TurnStage.Finished;if(phase==BattlePhase.Defeat)battle.Rewards.ResultCode=0x81;if(phase==BattlePhase.Escaped)battle.Rewards.ResultCode=0x40;
         return battle;

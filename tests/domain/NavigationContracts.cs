@@ -21,7 +21,7 @@ internal static class NavigationContracts
             if(physical)
             {
                 var fei=new CharacterState(0) { Hp=40,MaxHp=100,ApPerTurn=3 };
-                world.Roster.AddInactive(fei);world.Roster.SetActive(new[]{0});
+                world.Roster.AddInactive(fei);world.Roster.SetActive(new[]{0});foreach(var fielded in world.Roster.Active)fielded.Available=true;
                 encounter=new(world,fixture.RootElement.GetProperty("encounter"),executor);state=encounter.State;
                 state.Phase=BattlePhase.Player;state.Cycle.Stage=TurnStage.Active;state.Cycle.Slot=0;state.Cycle.Requested=1;
                 state.Controls.Menu=5;state.Controls.Ready=true;state.RemainingAp=3;state.SelectedTarget=source.GetProperty("battle").GetProperty("selected_target").GetInt32();

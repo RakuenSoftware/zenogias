@@ -78,7 +78,7 @@ internal static class EnemyDecisionContracts
     /// <summary>State that enemy commands 28, 63 and 74 write has one owner that the turn cycle, targeting and item rules read.</summary>
     public static void RunState()
     {
-        var world=new XenoWorld();world.Roster.AddInactive(new CharacterState(0) { Hp=50,MaxHp=50,Agility=5 });world.Roster.SetActive(new[] { 0 });
+        var world=new XenoWorld();world.Roster.AddInactive(new CharacterState(0) { Available=true,Hp=50,MaxHp=50,Agility=5 });world.Roster.SetActive(new[] { 0 });
         var battle=world.BeginBattle();var executor=new CommandExecutor<XenoWorld,CombatCommand>(new XenogearsCombatRules());
         for(int slot=3;slot<6;slot++){battle[slot].SetEnemy(new CharacterState(20+slot) { Hp=40,MaxHp=40,Agility=4 });battle[slot].Row=1;battle[slot].Member=slot-3;}
         battle.Formations[9]=new() { Count=3,MemberMask=7 };var memory=battle.Decisions.Enemies[1];
@@ -158,7 +158,7 @@ internal static class EnemyDecisionContracts
             int slot=int.Parse(entry.Name);var data=entry.Value;if (slot>=3 || !data.GetProperty("filled").GetBoolean()) continue;
             world.Roster.AddInactive(new CharacterState(slot));active[count++]=slot;
         }
-        world.Roster.SetActive(active[..count]);var battle=world.BeginBattle();
+        world.Roster.SetActive(active[..count]);foreach(var fielded in world.Roster.Active)fielded.Available=true;var battle=world.BeginBattle();
         if(input.TryGetProperty("battle_event_variables",out var scriptVariables))
         {
             battle.Script=new();foreach(var cell in scriptVariables.EnumerateObject())battle.Script.Variables[int.Parse(cell.Name)]=cell.Value.GetInt16();
@@ -171,7 +171,7 @@ internal static class EnemyDecisionContracts
             actor.Row=data.GetProperty("row").GetInt32();actor.Hidden=data.GetProperty("hidden").GetBoolean();
             if (actor.Filled)
             {
-                actor.Character.Hp=data.GetProperty("hp").GetInt64();actor.Character.Mounted=data.GetProperty("mounted").GetBoolean();
+                actor.Character.Hp=data.GetProperty("hp").GetInt64();actor.Character.Mounted=data.GetProperty("mounted").GetBoolean();actor.SetBody(actor.Character.Mounted);
                 actor.Character.Status7c=data.GetProperty("status7c").GetInt32();actor.Character.Status84=data.GetProperty("status84").GetInt32();
             }
             foreach (var property in data.EnumerateObject()) switch(property.Name)

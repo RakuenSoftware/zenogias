@@ -25,7 +25,7 @@ internal static class PartyGuestContracts
     {
         var world=new XenoWorld();members=new CharacterState[11];
         for(int id=0;id<11;id++){members[id]=new CharacterState(id) {Available=id is 0 or 2 or 3,Hp=100+id,MaxHp=200};world.Roster.AddInactive(members[id]);}
-        world.Roster.SetActive(new[]{0,3});return world;
+        world.Roster.SetActive(new[]{0,3});foreach(var fielded in world.Roster.Active)fielded.Available=true;return world;
     }
     private static bool Slots(XenoWorld world,int first,int second,int third) => world.PartyIdentity(0)==first && world.PartyIdentity(1)==second && world.PartyIdentity(2)==third;
 

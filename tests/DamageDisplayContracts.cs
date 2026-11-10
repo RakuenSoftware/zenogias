@@ -35,7 +35,7 @@ internal static class DamageDisplayContracts
         {
             var world=new XenoWorld();var packets=test.GetProperty("packets");int count=0;
             for (int slot=0;slot<3;slot++) if (packets[slot].GetProperty("filled").GetBoolean()) { world.Roster.AddInactive(new(slot));party[count++]=slot; }
-            world.Roster.SetActive(party[..count]);var battle=world.BeginBattle();
+            world.Roster.SetActive(party[..count]);foreach(var fielded in world.Roster.Active)fielded.Available=true;var battle=world.BeginBattle();
             for (int slot=0;slot<11;slot++)
             {
                 var packet=packets[slot];if (slot>=3 && packet.GetProperty("filled").GetBoolean()) battle[slot].SetEnemy(new(20+slot));

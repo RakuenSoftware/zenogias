@@ -5,6 +5,7 @@ import unittest
 
 from asset_pipeline.battle_assets import BattleAssetImporter,CAVE_FIELDS
 from asset_pipeline.battle_effects import BattleEffectCompiler
+from asset_pipeline.character_assets import CharacterAssetImporter
 from asset_pipeline.battle_parties import BattleRoster,CASTLE_FIELDS,ESCORT_FLAG,halt_only_event,story_roster
 
 
@@ -101,13 +102,35 @@ class PartyBodyTests(unittest.TestCase):
         compiler=BattleEffectCompiler(SimpleNamespace(dirs={45:1000},file=file),clock_path=['presentation','actor_tick'],serial_actor_pool=True)
         for character in (0,1,2,3):
             with self.assertRaises(LookupError):compiler.on_foot_action(character,0,3,0,0,profile=character)
-        # Battle sprite file numbers 1, 4 and 3 (Fei, Citan, Bart), each +15. Elly still borrows Citan's
-        # bundle: her own (1017) needs effect render mode 14.
-        self.assertEqual(requested,[1016,1019,1019,1018])
+        # Battle sprite file numbers 1, 2, 4 and 3 (Fei, Elly, Citan, Bart), each +15.
+        self.assertEqual(requested,[1016,1017,1019,1018])
         with self.assertRaisesRegex(ValueError,'Unverified on-foot sprite program'):compiler.on_foot_action(11,0,3,0,0,profile=11)
         with self.assertRaisesRegex(ValueError,'Unverified on-foot sprite program'):compiler.on_foot_action(True,0,3,0,0,profile=1)
         # A sprite bank that was never installed is refused instead of borrowing another member's bundle.
         with self.assertRaisesRegex(ValueError,'not installed: party.base.3'):compiler.on_foot_action('party.base.3',0,3,17,0,profile=3)
+
+    def test_on_foot_technique_resource_follows_the_retail_tables(self):
+        # 800b9978..800b99f4 with the bases 800c3630 and thresholds 800c3648 of Fei, Elly, Citan and Bart.
+        drawing=BattleAssetImporter.technique_drawing
+        self.assertEqual(drawing(30,0,6),dict(effect=14,prepare=17))    # Fei, Guided Shot
+        self.assertEqual(drawing(16,0,6),dict(effect=0,prepare=28))     # Fei's first deathblow resource
+        self.assertEqual(drawing(20,22,26),dict(effect=26,prepare=17))  # Elly, first Ether
+        self.assertEqual(drawing(24,47,55),dict(effect=55,prepare=17))  # Citan, Renki
+        self.assertEqual(drawing(20,74,78),dict(effect=78,prepare=17))  # Bart, first Ether
+        with self.assertRaisesRegex(ValueError,'ability resource'):drawing(6,0,6)
+
+    def test_render_mode_14_is_an_ordinary_sprite_task(self):
+        # 80023468 / 80024730 / 80025224: sprite layout, no mode setup and mode 0's draw callback. Only the
+        # scratch texture strip of 8001dc74 differs, which a decoded frame image does not need.
+        def link(flags):
+            compiler=BattleEffectCompiler(None)
+            compiler.sources['bank']=struct.pack('<2H',flags,2)+bytes.fromhex('30 8e')
+            compiler.sprites['bank']=CharacterAssetImporter.__new__(CharacterAssetImporter)
+            root=compiler.controller('drawing','bank',0,None,dict(color=[128,128,128],scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='0',target='4')))
+            return root['flow'],root['enter_commands'],compiler.actors
+        self.assertEqual(link(0x4600),link(0x0000))
+        self.assertTrue(link(0x4600)[2][0]['sprite'])
+        with self.assertRaisesRegex(ValueError,'render mode 6'):link(0x0600)
 
 
 if __name__=='__main__':unittest.main()

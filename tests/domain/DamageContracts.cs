@@ -19,13 +19,13 @@ internal static class DamageContracts
             var world=new XenoWorld { RandomSeed=input.GetProperty("random_seed").GetUInt32() };
             // Party slots address canonical roster members; empty enemy slots have no character record.
             for(int slot=0;slot<3;slot++)world.Roster.AddInactive(new CharacterState(slot));
-            world.Roster.SetActive(new[]{0,1,2});var battle=world.BeginBattle();
+            world.Roster.SetActive(new[]{0,1,2});foreach(var fielded in world.Roster.Active)fielded.Available=true;var battle=world.BeginBattle();
             foreach(var entry in input.GetProperty("battle_slots").EnumerateObject())
             {
                 int slot=int.Parse(entry.Name);var row=entry.Value;var participant=battle[slot];
                 if(!row.GetProperty("filled").GetBoolean())continue;
                 if(slot>=3)participant.SetEnemy(new CharacterState(slot));var actor=participant.Character;
-                actor.Mounted=row.GetProperty("mounted").GetBoolean();actor.Hp=row.GetProperty("hp").GetInt64();actor.MaxHp=row.GetProperty("max_hp").GetInt64();actor.Ep=row.GetProperty("ep").GetInt64();actor.MaxEp=row.GetProperty("max_ep").GetInt64();
+                actor.Mounted=row.GetProperty("mounted").GetBoolean();participant.SetBody(actor.Mounted);actor.Hp=row.GetProperty("hp").GetInt64();actor.MaxHp=row.GetProperty("max_hp").GetInt64();actor.Ep=row.GetProperty("ep").GetInt64();actor.MaxEp=row.GetProperty("max_ep").GetInt64();
                 actor.Status7e=row.TryGetProperty("status7e",out var immunity)?immunity.GetInt32():0;
                 actor.Status80=row.TryGetProperty("status80",out var status80)?status80.GetInt32():0;actor.Status84=row.TryGetProperty("status84",out var status84)?status84.GetInt32():0;
                 actor.Status8c=row.TryGetProperty("status8c",out var status8c)?status8c.GetInt32():0;actor.CommandsEnabled=row.TryGetProperty("commands_enabled",out var enabled)?enabled.GetInt32():0;

@@ -19,7 +19,7 @@ internal static class StatusContracts
             string name=test.GetProperty("name").GetString()!;bool turn=name.StartsWith("turn.",StringComparison.Ordinal);
             // Import once into actual roster records. Enemy records belong only to this encounter.
             for(int slot=0;slot<3;slot++)world.Roster.AddInactive(new CharacterState(slot));
-            world.Roster.SetActive(turn?new[]{0}:new[]{0,1,2});var battle=world.BeginBattle();
+            world.Roster.SetActive(turn?new[]{0}:new[]{0,1,2});foreach(var fielded in world.Roster.Active)fielded.Available=true;var battle=world.BeginBattle();
             int target=turn?0:source.GetProperty("battle").GetProperty(name.StartsWith("duration.",StringComparison.Ordinal)?"status_duration":"status_expiration").GetProperty("target").GetInt32();
             for(int slot=0;slot<11;slot++)
             {

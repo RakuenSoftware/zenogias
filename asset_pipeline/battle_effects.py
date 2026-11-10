@@ -164,10 +164,8 @@ class BattleEffectCompiler:
             if isinstance(character,str):raise ValueError('Battle sprite bank is not installed: '+character)
             # Each party member's basic attack programs are its own bundle: the battle sprite's file
             # number +15 in directory 2D (battleSpriteLoader.cpp), with its one sequence and sample bank.
-            # Elly's own bundle (file 17) draws with effect render mode 14, which is not converted. The
-            # forest was qualified with Citan's programs under her sprite, and keeps them until it is.
             from .battle_assets import BattleAssetImporter
-            raw=self.disc.file(self.disc.dirs[45]+(19 if character==1 else BattleAssetImporter.PARTY_SPRITE_FILES[character]+15));resources=Rig.parts(raw)
+            raw=self.disc.file(self.disc.dirs[45]+BattleAssetImporter.PARTY_SPRITE_FILES[character]+15);resources=Rig.parts(raw)
             if len(resources)!=5 or resources[3][:4]!=b'seds' or resources[4][:4]!=b'wds ' or struct.unpack_from('<H',resources[0])[0]&63<7:raise ValueError('Unverified party attack program bundle.')
             self.sources[bank]=resources[0];self.sprites[bank]=CharacterAssetImporter(raw,motion_hz=60,view_axis='x')
         data=self.sources[bank];header=struct.unpack_from('<H',data,2+attack*2)[0]
@@ -232,7 +230,14 @@ class BattleEffectCompiler:
             from .battle_choreography import BattleChoreographyCompiler
             _,camera_commands=BattleChoreographyCompiler(None,animation=data).controller(header,linked_effects=True)
             self.dynamic_controllers.add(identifier)
-        if mode not in (0,4,5,9,10,11,15):raise ValueError(f'Untranslated battle effect render mode {mode}.')
+        # Mode 14 is an ordinary sprite task: 80023468 (table 80018664) gives it the sprite task layout of
+        # mode 0 on the creator's own bank, 80024730 (table 800186a4) runs no mode setup and 80025224
+        # (table 8004fd40) installs mode 0's draw callback 80025258. Its one difference is in the frame
+        # setter: 8001dc74 replaces the bank's texture origin with a strip from the rotating scratch
+        # area at (0x300+cursor, 0x140+0x40*n) that 8001f530 allocates by the frame's byte 4, so the
+        # child's frame pixels do not overwrite its creator's. Frames are decoded from the bundle's own
+        # tile data here, so that upload address has no presentation consumer.
+        if mode not in (0,4,5,9,10,11,14,15):raise ValueError(f'Untranslated battle effect render mode {mode}.')
         sprite_bank='solid' if mode==9 else None if mode==5 else context.get('drawing_bank',bank)
         if mode!=15:self.source(sprite_bank)
         prior_ordinals=self.pool_ordinals
@@ -807,7 +812,7 @@ class BattleEffectCompiler:
                     # The source reads the parent's subgroup translation, or
                     # zero when its optional transform table is absent. CF and
                     # other subgroup writers remain strict conversion errors.
-                    if inherited.get('render_mode') in (0,5):
+                    if inherited.get('render_mode') in (0,5,14):
                         emit([dict(type='actor.attach',args=dict(actor=actor,target=parent,offset=[0,0,0],follow=False))])
                     continue
                 if kind==0x82:

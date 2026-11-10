@@ -13,9 +13,19 @@ internal static class SaveContracts
         var original=new XenoWorld { Gold=12345,RandomSeed=0xfedcba98,PartyFrameMask=0xfffd,GeometryRegisters=new(-1,2,-3,4,-5,6) };
         var masked=new XenoWorld { PartyFrameMask=1 };
         var member0=new CharacterState(0);var member2=new CharacterState(2);
-        masked.Roster.AddInactive(member0);masked.Roster.AddInactive(member2);masked.Roster.SetActive(new[]{0,2});
+        masked.Roster.AddInactive(member0);masked.Roster.AddInactive(member2);masked.Roster.SetActive(new[]{0,2});foreach(var fielded in masked.Roster.Active)fielded.Available=true;
         var maskedBattle=masked.BeginBattle();
         if(!ReferenceEquals(maskedBattle[0].Character,member0) || maskedBattle[1].Filled || masked.Roster.Active.Count!=2 || member2.InEncounter)throw new Exception("Battle frame mask detached or entered the excluded roster member.");
+        masked.EndBattle();
+        // 801e53dc: the available word masks a party slot like the frame word, and survivors pack in slot order.
+        member0.Available=false;masked.PartyFrameMask=65535;member0.Mounted=true;member2.Mounted=false;
+        var packed=masked.BeginBattle();
+        if(!ReferenceEquals(packed[0].Character,member2) || packed[1].Filled || member0.InEncounter)throw new Exception("An unavailable party member entered the encounter or kept its battle slot.");
+        // 801e40e0: battle slot n takes the mount byte of party slot n, here the unavailable member's; the fighter's own byte is untouched.
+        if(!packed[0].Mounted || member2.Mounted)throw new Exception("Battle slot 0 did not take party slot 0's mount byte.");
+        masked.EndBattle();member0.Available=true;member0.Mounted=false;
+        var unmasked=masked.BeginBattle();
+        if(!ReferenceEquals(unmasked[0].Character,member0) || !ReferenceEquals(unmasked[1].Character,member2) || unmasked[0].Mounted || unmasked[1].Mounted)throw new Exception("An unmasked party did not enter in slot order with its own bodies.");
         masked.EndBattle();
         for (int address=0;address<0x400;address+=2) original.Variables.Write(address,address*73+0x8000);
         int[] capacities=[150,100,200,100,150]; original.Inventory.Categories=new ItemStack[5][];
@@ -47,7 +57,7 @@ internal static class SaveContracts
             foreach(var property in typeof(GearState).GetProperties(BindingFlags.Public|BindingFlags.Instance))if(property.PropertyType==typeof(int) && property.SetMethod?.IsPublic==true)property.SetValue(character.Gear,value++);
             character.Gear.Hp=10; character.Gear.Fuel=20; original.Roster.AddInactive(character);
         }
-        original.Roster.SetActive(new[] {2,0,10});
+        original.Roster.SetActive(new[] {2,0,10});foreach(var fielded in original.Roster.Active)fielded.Available=true;
         for (int register=0;register<original.ScriptRegisters.Length;register++) original.ScriptRegisters[register]=(ushort)(0x8001+register*0x1111);
         for (int counter=0;counter<original.AmmunitionCounters.Length;counter++) original.AmmunitionCounters[counter]=counter*2;
         using var bytes=new MemoryStream(); using (var writer=new Utf8JsonWriter(bytes)) original.WriteSave(writer);

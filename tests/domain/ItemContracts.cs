@@ -49,7 +49,7 @@ internal static class ItemContracts
                 {
                     var actor=new CharacterState(slot) { Mounted=test.GetProperty("mounted").GetBoolean() };int mask=test.GetProperty("mask").GetInt32();
                     if (actor.Mounted) actor.Gear.Status7c=mask;else actor.Status7c=mask;
-                    if (slot<3) { world.Roster.AddInactive(actor);world.Roster.SetActive(new[]{slot});battle[slot].BindParty(slot); } else battle[slot].SetEnemy(actor);
+                    if (slot<3) { world.Roster.AddInactive(actor);world.Roster.SetActive(new[]{slot});foreach(var fielded in world.Roster.Active)fielded.Available=true;battle[slot].BindParty(slot); } else battle[slot].SetEnemy(actor);
                 }
                 battle[slot].Hidden=test.GetProperty("hidden").GetBoolean();
                 long before=GC.GetAllocatedBytesForCurrentThread();bool accepted=battle.AbilityTargets.Candidate(battle[slot],test.GetProperty("revival").GetBoolean());bytes+=GC.GetAllocatedBytesForCurrentThread()-before;
@@ -64,7 +64,7 @@ internal static class ItemContracts
                     var input=slots[slot];battle[slot].Hidden=input.GetProperty("hidden").GetBoolean();
                     if (!input.GetProperty("filled").GetBoolean()) continue;
                     var actor=new CharacterState(slot) { Mounted=input.GetProperty("mounted").GetBoolean(),Status7c=input.GetProperty("status7c").GetInt32() };actor.Gear.Status7c=input.GetProperty("gear_status7c").GetInt32();
-                    if (slot<3) { world.Roster.AddInactive(actor);world.Roster.Activate(slot);battle[slot].BindParty(slot); } else battle[slot].SetEnemy(actor);
+                    if (slot<3) { world.Roster.AddInactive(actor);world.Roster.Activate(slot);foreach(var fielded in world.Roster.Active)fielded.Available=true;battle[slot].BindParty(slot); } else battle[slot].SetEnemy(actor);
                 }
                 var command=new CombatCommand(CombatOperation.SelectAbilityTargets,battle[test.GetProperty("caster").GetInt32()],Mask:test.GetProperty("descriptor").GetInt32());
                 long before=GC.GetAllocatedBytesForCurrentThread();var selected=executor.ExecuteImmediate(world,command);bytes+=GC.GetAllocatedBytesForCurrentThread()-before;
@@ -91,7 +91,7 @@ internal static class ItemContracts
             {
                 int slot=int.Parse(entry.Name);if (slot>=3) continue;world.Roster.AddInactive(new(slot));
             }
-            if (kind is "effect" or "transaction") world.Roster.SetActive(new[]{0,1,2});
+            if (kind is "effect" or "transaction") world.Roster.SetActive(new[]{0,1,2});foreach(var fielded in world.Roster.Active)fielded.Available=true;
             var state=world.BeginBattle();
             if (kind is "effect" or "transaction") foreach (var entry in source.GetProperty("battle_slots").EnumerateObject())
             {
@@ -109,6 +109,8 @@ internal static class ItemContracts
                     else throw new Exception("Unbound native item fixture field: "+property.Name);
                 }
             }
+            // The fixture's mounted flag is the encounter body (retail entity byte), written above on the record.
+            for(int body=0;body<BattleState.SlotCount;body++)if(state[body].Filled)state[body].SetBody(state[body].Character.Mounted);
             var itemInput=source.GetProperty("battle").GetProperty("items");state.Items.Item=itemInput.GetProperty("item").GetInt32();state.Items.ResultMask=itemInput.GetProperty("result_mask").GetInt32();
             if (source.TryGetProperty("battle_formations",out var formations)) foreach (var entry in formations.EnumerateObject()) state.Formations[int.Parse(entry.Name)]=new() { Count=entry.Value.GetProperty("count").GetInt32(),MemberMask=entry.Value.GetProperty("member_mask").GetInt32() };
             CommandResult result;

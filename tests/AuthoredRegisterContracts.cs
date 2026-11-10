@@ -36,7 +36,7 @@ public partial class AuthoredRegisterContracts : Node, IFlowPresentation<XenoPre
             using var stream=new AudioStreamWav { Format=AudioStreamWav.FormatEnum.Format16Bits,MixRate=6000,Data=new byte[24000] };
             var world=new XenoWorld();
             for (int id=0;id<11;id++) world.Roster.AddInactive(Filled(id));
-            world.Roster.SetActive(new[] {0,2});
+            world.Roster.SetActive(new[] {0,2});foreach(var fielded in world.Roster.Active)fielded.Available=true;
             int[] capacities=[150,100,200,100,150]; world.Inventory.Categories=new ItemStack[5][];
             for (int category=0;category<5;category++) world.Inventory.Categories[category]=new ItemStack[capacities[category]];
             var near=Box(field,new(-6,0,-30),6,new Color(0,1,0)); var far=Box(field,new(60,0,-300),60,new Color(0,0,1));

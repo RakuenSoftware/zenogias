@@ -89,7 +89,7 @@ internal static class GearCombatContracts
             var world=new XenoWorld();
             fei=CharacterState.ReadDisc(0,characters.GetProperty("0"));fei.Mounted=true;fei.Gear.Id=0;fei.Abilities2=feiLearned;
             bart=CharacterState.ReadDisc(3,characters.GetProperty("3"));bart.Mounted=true;bart.Gear.Id=4;bart.Abilities2=bartLearned;
-            world.Roster.AddInactive(fei);world.Roster.AddInactive(bart);world.Roster.SetActive(new[]{0,3});return world;
+            world.Roster.AddInactive(fei);world.Roster.AddInactive(bart);world.Roster.SetActive(new[]{0,3});foreach(var fielded in world.Roster.Active)fielded.Available=true;return world;
         }
         foreach(var test in root.GetProperty("entries").EnumerateArray())
         {

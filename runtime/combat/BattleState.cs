@@ -22,7 +22,13 @@ public sealed class BattleParticipant
     public bool Hidden { get=>HiddenState!=0; set=>HiddenState=value?(byte)0x80:(byte)0; }
     public bool Reserve=>(HiddenState&0x80)!=0;
     public bool SourceMirror;
-    public bool Mounted => Filled && Character.Mounted;
+    private bool _mounted;
+    /// <summary>The body this fighter stands in for the encounter (retail entity byte 800c3eb8 + slot*0x1c). The loader
+    /// copies it once: battle slot n takes the mount byte of party slot n (801e40e0), which is another member's byte
+    /// when a masked or unavailable member stands in an earlier slot. Enemies take their formation's Gear bit.</summary>
+    public bool Mounted => Filled && _mounted;
+    /// <summary>Change the encounter body alone. Boarding during a battle goes through <see cref="BattleState.SetMounted"/>.</summary>
+    public void SetBody(bool mounted) { if (!Filled) throw new InvalidOperationException("An empty encounter slot has no body."); _mounted=mounted; }
     public long Hp => Mounted ? Character.Gear.Hp : Character.Hp;
     public long MaxHp => Mounted ? Character.Gear.MaxHp : Character.MaxHp;
     public int Status7c => Mounted ? Character.Gear.Status7c : Character.Status7c;
@@ -49,10 +55,10 @@ public sealed class BattleParticipant
     public uint ExpReward, GoldReward, PhysicalExpWeight, EtherExpWeight;
     public EnemyDrop PrimaryDrop, SecondaryDrop;
 
-    internal BattleParticipant(Roster<int, CharacterState> roster, int slot,CharacterState? character)
+    internal BattleParticipant(Roster<int, CharacterState> roster, int slot,CharacterState? character,bool mounted)
     {
         _roster = roster; _slot = slot;ActorId=slot.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _character=character;if(character!=null)character.BeginEncounter();
+        _character=character;_mounted=mounted;if(character!=null)character.BeginEncounter();
     }
     internal BattleParticipant(int slot) { _slot = slot;ActorId=slot.ToString(System.Globalization.CultureInfo.InvariantCulture); }
     public void BindParty(int character)
@@ -61,14 +67,14 @@ public sealed class BattleParticipant
         var record = _roster.Get(character);
         var active = _roster.Active;
         for (int index = 0; index < active.Count; index++)
-            if (ReferenceEquals(active[index], record)) { _character = record; record.BeginEncounter(); return; }
+            if (ReferenceEquals(active[index], record)) { _character = record; _mounted = record.Mounted; record.BeginEncounter(); return; }
         throw new InvalidOperationException("An encounter cannot use an inactive party member.");
     }
     public void SetEnemy(CharacterState enemy)
     {
         ArgumentNullException.ThrowIfNull(enemy);
         if (_roster != null || _character != null) throw new InvalidOperationException("This slot already has an owner.");
-        _character = enemy; enemy.BeginEncounter();
+        _character = enemy; _mounted = enemy.Mounted; enemy.BeginEncounter();
     }
     public int ScaleFrameBound(int sourceHeader)
     {
@@ -178,14 +184,15 @@ public sealed class BattleState
         var home=mounted?GearPositions[row,0]:RowPositions[row][member];
         previous.Count--;previous.MemberMask&=~(1<<actor.Member);
         ref var destination=ref Formations[row+(mounted?16:0)];destination.Count++;destination.MemberMask|=1<<member;
-        actor.Character.Mounted=mounted;actor.Row=row;actor.Member=member;actor.Home=home;actor.Position=home;return CommandResult.Success;
+        // 80082788..80082808 sets the entity byte and writes the field byte of the party slot holding this character.
+        actor.SetBody(mounted);actor.Character.Mounted=mounted;actor.Row=row;actor.Member=member;actor.Home=home;actor.Position=home;return CommandResult.Success;
     }
 
     internal BattleState(XenoWorld world)
     {
         for (int slot = 0; slot < SlotCount; slot++)
         {
-            _participants[slot] = slot < 3 ? new(world.Roster,slot,world.BattlePartyMember(slot)) : new(slot);
+            _participants[slot] = slot < 3 ? new(world.Roster,slot,world.BattlePartyMember(slot),world.PartyRecord(slot) is { Mounted: true }) : new(slot);
             Damage[slot].Type = -1;
         }
     }

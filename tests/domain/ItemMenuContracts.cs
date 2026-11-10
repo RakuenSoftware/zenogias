@@ -13,11 +13,11 @@ internal static class ItemMenuContracts
         using var fixture=JsonDocument.Parse(File.ReadAllText(file));
         var world=new XenoWorld();var emptyWorld=new XenoWorld();
         for(int character=0;character<3;character++)world.Roster.AddInactive(new CharacterState(character));
-        world.Roster.SetActive(new[]{0,2});world.Inventory.Categories=[new ItemStack[150]];emptyWorld.Inventory.Categories=[new ItemStack[150]];
+        world.Roster.SetActive(new[]{0,2});foreach(var fielded in world.Roster.Active)fielded.Available=true;world.Inventory.Categories=[new ItemStack[150]];emptyWorld.Inventory.Categories=[new ItemStack[150]];
         var encounter=new BattleEncounter(world,fixture.RootElement.GetProperty("encounter"),new(new XenogearsCombatRules()));
         // Selector admission must cover all three source party addresses independently
         // of the two currently converted attack kits. These cases never calculate an attack.
-        world.Roster.SetActive(new[]{0,1,2});encounter.State[1].BindParty(1);encounter.State[2].BindParty(2);
+        world.Roster.SetActive(new[]{0,1,2});foreach(var fielded in world.Roster.Active)fielded.Available=true;encounter.State[1].BindParty(1);encounter.State[2].BindParty(2);
         var emptyEncounter=new BattleEncounter(emptyWorld,fixture.RootElement.GetProperty("empty_encounter"),new(new XenogearsCombatRules()));
         for(int slot=3;slot<11;slot++)if(!encounter.State[slot].Filled)encounter.State[slot].SetEnemy(new CharacterState(slot));
         int cases=0,assertions=0;long bytes=0;
@@ -41,7 +41,7 @@ internal static class ItemMenuContracts
             foreach(var row in input.GetProperty("battle_slots").EnumerateObject())
             {
                 int slot=int.Parse(row.Name);if(slot>=11 || !state[slot].Filled)continue;var actor=state[slot].Character;
-                actor.Hp=row.Value.GetProperty("hp").GetInt64();actor.MaxHp=row.Value.GetProperty("max_hp").GetInt64();actor.Status7c=row.Value.GetProperty("status7c").GetInt32();actor.Mounted=row.Value.GetProperty("mounted").GetBoolean();actor.Gear.Status7c=row.Value.GetProperty("gear_status7c").GetInt32();actor.CommandsEnabled=row.Value.GetProperty("commands_enabled").GetInt32();
+                actor.Hp=row.Value.GetProperty("hp").GetInt64();actor.MaxHp=row.Value.GetProperty("max_hp").GetInt64();actor.Status7c=row.Value.GetProperty("status7c").GetInt32();actor.Mounted=row.Value.GetProperty("mounted").GetBoolean();state[slot].SetBody(actor.Mounted);actor.Gear.Status7c=row.Value.GetProperty("gear_status7c").GetInt32();actor.CommandsEnabled=row.Value.GetProperty("commands_enabled").GetInt32();
                 state[slot].Hidden=row.Value.GetProperty("hidden").GetBoolean();state[slot].CurrentTarget=row.Value.TryGetProperty("current_target",out var remembered)?remembered.GetInt32():-1;
             }
             if(input.TryGetProperty("battle_positions",out var positions))foreach(var point in positions.EnumerateObject())state[int.Parse(point.Name)].Position=new((float)point.Value.GetProperty("x").GetDouble(),0,(float)point.Value.GetProperty("z").GetDouble());
