@@ -7,7 +7,7 @@ using Wol.Engine.World;
 
 namespace Xeno;
 
-public struct ScriptRequestState { public int Requested, Running, Completed, Priority, Order, Generation; }
+public struct ScriptRequestState { public int Requested, Running, Completed, Priority, Order, Generation; public bool Releasing; }
 public record struct FieldDialogueStyle
 {
     public double X, Y, Width, Height; public uint Flags;
@@ -327,7 +327,7 @@ public sealed class XenoFieldState
         if (world.TryGetProperty("requests", out var requests))
             foreach (var request in requests.EnumerateObject())
             {
-                var source = request.Value; Requests[RequestAddress(request.Name)] = new() { Requested = source.GetProperty("requested").GetInt32(), Running = source.GetProperty("running").GetInt32(), Completed = source.GetProperty("completed").GetInt32(), Priority = source.GetProperty("priority").GetInt32(), Order = source.GetProperty("order").GetInt32() };
+                var source = request.Value; Requests[RequestAddress(request.Name)] = new() { Requested = source.GetProperty("requested").GetInt32(), Running = source.GetProperty("running").GetInt32(), Completed = source.GetProperty("completed").GetInt32(), Priority = source.GetProperty("priority").GetInt32(), Order = source.GetProperty("order").GetInt32(), Releasing = source.TryGetProperty("releasing", out var releasing) && releasing.GetBoolean() };
             }
         if (world.TryGetProperty("initialized_count", out var initialized)) InitializedCount = initialized.GetInt32();
         if (world.TryGetProperty("first_tick", out var firstTick)) FirstTick = firstTick.GetBoolean();

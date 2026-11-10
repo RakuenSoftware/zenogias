@@ -52,7 +52,7 @@ public partial class ValidateTransport:Node
         var loop=GetNode<TitleLoop>("/root/TitleLoop");loop.SetPhysicsProcess(false);loop.Paused=true;
         try
         {
-            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");FieldChangeProbe? changeProbe=null;string? worldPath=null,capture=null,output=null;Stage stage=Stage.Flyover;int storyField=-1,storyEntry=0,storyProgress=-1,storyNext=-1;var storyRoute=new System.Collections.Generic.Dictionary<int,string[]>();bool skipMovies=false,fromShelter=false,repairReturn=false,trace=false,poseCheck=false,sensorRetreat=false,sensorsReturn=false;
+            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");FieldChangeProbe? changeProbe=null;string? worldPath=null,capture=null,output=null;Stage stage=Stage.Flyover;int storyField=-1,storyEntry=0,storyProgress=-1,storyNext=-1;var storyRoute=new System.Collections.Generic.Dictionary<int,string[]>();string[] traceActors=[];bool skipMovies=false,fromShelter=false,repairReturn=false,trace=false,poseCheck=false,sensorRetreat=false,sensorsReturn=false;
             foreach(string argument in OS.GetCmdlineUserArgs())
             {
                 if(argument=="--dream")stage=Stage.Dream;
@@ -103,6 +103,7 @@ public partial class ValidateTransport:Node
                 else if(argument=="--sensor-retreat"){stage=Stage.CaveSensor;sensorRetreat=true;}
                 else if(argument=="--skip-movies")skipMovies=true;
                 else if(argument=="--trace")trace=true;
+                else if(argument.StartsWith("--trace-actors=")){trace=true;traceActors=argument[15..].Split(',');}
                 else if(argument=="--cave-pose-check")poseCheck=true;
                 else if(argument.StartsWith("--assets-root=")){assets.RootPath=argument[14..].TrimEnd('/')+"/";assets.ReloadAssets();if(assets.Failure!="")throw new InvalidOperationException(assets.Failure);}
                 else if(argument.StartsWith("--world="))worldPath=argument[8..];
@@ -503,7 +504,7 @@ public partial class ValidateTransport:Node
                     if(ticks%600==0)GD.Print($"TRANSPORT_HATCH_POSITION {player.Position} next={(path.Count>0?path.Peek():Vector3.Inf)} layer={layer} jump={field.PlayerJump.Active} maneuvers={maneuvers} jumps={jumps}");
                 }
                 if(stage==Stage.Story && loop.FieldId!=storyRoom){storyRoom=loop.FieldId;storyStep=0;storyTalked=false;storyQuiet=0;GD.Print($"STORY_ROOM field={loop.FieldId} entry={world.Variables.Read(2,false)} progress={world.Variables.Read(0,false)} player={field.PlayerId}@{field.Actors[field.PlayerId].Position} control={field.ControlEnabled} tick={ticks}");}
-                if(stage==Stage.Story && trace && ticks%15==0)GD.Print($"STORY_TRACE field={loop.FieldId} tick={ticks} player={field.Actors[field.PlayerId].Position} party={string.Join(";",view.PartyActors.Select(pair=>pair.Value+"@"+field.Actors[pair.Value].Position))} a13={(field.Actors.TryGetValue("13",out var door)?door.Position:Vector3.Zero)} control={field.ControlEnabled} flows={(view.ScriptEvents==null?"":string.Join(",",System.Linq.Enumerable.Where(System.Linq.Enumerable.Range(0,view.ScriptEvents.ProgramCount),slot=>view.ScriptEvents.Status(slot) is Wol.Engine.Flow.FlowStatus.Running or Wol.Engine.Flow.FlowStatus.Delayed or Wol.Engine.Flow.FlowStatus.AwaitingPresentation or Wol.Engine.Flow.FlowStatus.AwaitingSignal).Select(slot=>view.ScriptProgramNames[slot].Replace("field.","")+"@"+view.ScriptEvents.Instruction(slot))))}");
+                if(stage==Stage.Story && trace && ticks%15==0)GD.Print($"STORY_TRACE field={loop.FieldId} tick={ticks} player={field.Actors[field.PlayerId].Position} party={string.Join(";",view.PartyActors.Select(pair=>pair.Value+"@"+field.Actors[pair.Value].Position))} a13={(field.Actors.TryGetValue("13",out var door)?door.Position:Vector3.Zero)} actors={string.Join(";",traceActors.Where(field.Actors.ContainsKey).Select(id=>id+"@"+field.Actors[id].Position))} control={field.ControlEnabled} flows={(view.ScriptEvents==null?"":string.Join(",",System.Linq.Enumerable.Where(System.Linq.Enumerable.Range(0,view.ScriptEvents.ProgramCount),slot=>view.ScriptEvents.Status(slot) is Wol.Engine.Flow.FlowStatus.Running or Wol.Engine.Flow.FlowStatus.Delayed or Wol.Engine.Flow.FlowStatus.AwaitingPresentation or Wol.Engine.Flow.FlowStatus.AwaitingSignal).Select(slot=>view.ScriptProgramNames[slot].Replace("field.","")+"@"+view.ScriptEvents.Instruction(slot))))}");
                 if(stage==Stage.Story && storyRoute.TryGetValue(loop.FieldId,out var storyLegs) && storyStep<storyLegs.Length && field.ControlEnabled)
                 {
                     string goal=storyLegs[storyStep];var player=field.Actors[field.PlayerId];
