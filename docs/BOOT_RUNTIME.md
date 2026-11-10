@@ -839,6 +839,15 @@ The original event disables encounters during the on-foot trip and restores
 them after boarding. Run `--cave-power --capture=...` on an isolated display
 to inspect the powered console. The remaining cave and Calamity are unfinished.
 
+`validate_transport.tscn --cave-calamity` continues from the earned lift save in
+field70. The original script after battle15 only restores the field music, hides
+the Calamity, sets bit192.11, returns the camera to the leader and re-enables
+control and encounters; it opens no exit and moves nobody. The pit floor (0.17)
+is ringed by sliding faces below the exit platform (3.55), so the check leaves as
+the walkmesh allows a Gear to: a jump onto the 1.30 step east of the platform
+(rise 1.13) and a second jump from it onto the platform (rise 2.27 against a
+2.59 apex), then the original exit to field73.
+
 Beyond main power, the cave continues 69 → 70 → 73 (the exit overlooking
 Bledavik) → 293, with field 68 joining 64 and 65. The converter now lowers the
 original positional-sound listener (fe 8a: Fei, camera eye or camera target) and
