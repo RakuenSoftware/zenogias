@@ -958,9 +958,10 @@ fe 6a (8008a604) stores the ordering-table boundary N at 800b21d4: the frame lin
 N..0 and hangs the panorama on slot N, and the model renderer sorts by view depth / 16 (AVSZ
 with ZSF3 0x155, shifted by the field's [80050100] = 2), so N is a far cull at (N + 1) / 4
 world units. It lowers to `camera.depth_limit`, which sets the scene camera's far plane; the
-clip-space panorama is unaffected and 4095 restores the camera's own far plane. Retail starts
-every field at N = 0x720 (80070990); the runtime applies a boundary only once a script
-issues one. fe b8 (80087de0) writes the battle-entry mode for random encounters (800b2355)
+clip-space panorama is unaffected and 4095 restores the camera's own far plane. Retail's
+field entry (800705dc) stores N = 0x720 (80070984..80070990) before any script runs, so the
+bindings start every converted disc field at slot 0x720 (456.25 world units); battles, the
+world map and programs without a source field keep the camera's own far plane. fe b8 (80087de0) writes the battle-entry mode for random encounters (800b2355)
 or scripted battles (800b2356); each launch copies its register to `battle_entry/selected`
 and `BattleHandoff.Entry` carries it to the battle scene. The modes are documented on
 `BattleEntryMode`, and "Battle entry and exit" below describes how they are presented. fe 0f (8008c938) lowers to `music.transpose`, a semitone ramp

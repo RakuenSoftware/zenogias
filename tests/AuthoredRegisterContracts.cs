@@ -42,6 +42,7 @@ public partial class AuthoredRegisterContracts : Node, IFlowPresentation<XenoPre
             var near=Box(field,new(-6,0,-30),6,new Color(0,1,0)); var far=Box(field,new(60,0,-300),60,new Color(0,0,1));
             field.SetCameraScriptMode(true);
             if (field.SnapCamera(CameraPart.Eye,Vector3.Zero)!=Error.Ok || field.SnapCamera(CameraPart.Target,new(0,0,-10))!=Error.Ok) throw new Exception("The contract camera rejected its pose.");
+            float unlimited=field.Camera.Far;
             XenoFieldState state; var programs=new FlowProgram<XenoWorld,XenoPresentation>[9];
             using (var source=JsonDocument.Parse("""
                 {"source":{"field":2,"variable_signed":{"1024":true,"1026":true,"1028":true}},"world":{"vars":{"1024":3000,"1026":0,"1028":0},"entities":{}},"catalog":[
@@ -65,12 +66,12 @@ public partial class AuthoredRegisterContracts : Node, IFlowPresentation<XenoPre
             }
 
             // fe 6a: the ordering-table boundary is the camera's far plane; the panorama stays.
-            float unlimited=field.Camera.Far; if (state.DepthLimit.HasValue || unlimited<1024) throw new Exception("A field without fe 6a must keep the scene camera's own far plane.");
+            if (unlimited<1024 || state.DepthLimit!=0x720 || !Mathf.IsEqualApprox(field.Camera.Far,456.25f)) throw new Exception("A disc field must start at retail's field-entry boundary 0x720 (456.25 world units): "+field.Camera.Far);
             for (int tick=0;tick<3;tick++) field.AdvancePresentation();
             var first=await Frame();
             Vector2 scale=new Vector2(first.GetWidth(),first.GetHeight())/GetViewport().GetVisibleRect().Size; // The captured picture may be smaller than the logical viewport.
             Vector2 nearPixel=field.Camera.UnprojectPosition(near.GlobalPosition)*scale,farPixel=field.Camera.UnprojectPosition(far.GlobalPosition)*scale,skyPixel=new(first.GetWidth()/2f,first.GetHeight()*.1f);
-            if (!Green(first,nearPixel) || !Blue(first,farPixel) || !Magenta(first,skyPixel)) throw new Exception($"The unlimited scene lost a box or its panorama: near={Sample(first,nearPixel)} far={Sample(first,farPixel)} sky={Sample(first,skyPixel)}");
+            if (!Green(first,nearPixel) || !Blue(first,farPixel) || !Magenta(first,skyPixel)) throw new Exception($"The field-entry boundary lost a box or its panorama: near={Sample(first,nearPixel)} far={Sample(first,farPixel)} sky={Sample(first,skyPixel)}");
             Run(0); if (state.DepthLimit!=640 || !Mathf.IsEqualApprox(field.Camera.Far,160.25f)) throw new Exception("Slot 0x280 must cull beyond 160.25 world units: "+field.Camera.Far);
             var limited=await Frame(); if (capture!="") limited.SavePng(capture);
             if (!Green(limited,nearPixel) || !Magenta(limited,farPixel) || !Magenta(limited,skyPixel)) throw new Exception($"The authored boundary must remove only geometry beyond it and keep the panorama: near={Sample(limited,nearPixel)} far={Sample(limited,farPixel)} sky={Sample(limited,skyPixel)}");
@@ -81,7 +82,7 @@ public partial class AuthoredRegisterContracts : Node, IFlowPresentation<XenoPre
             world.Variables.Write(0,0); state.Variables.Write(1024,5000); _events.Start(1); _events.Drain();
             if (_lastCommand!=Error.InvalidParameter || state.DepthLimit!=4095 || field.Camera.Far!=unlimited) throw new Exception("A boundary outside the 4096 slots must be rejected before it changes the camera.");
             state.Variables.Write(1024,3000);
-            GD.Print("XENO_AUTHORED_DEPTH_LIMIT_PASS slot_640_far=160.25 bound_slot_3000_far=750.25 full_table_restores=1 far_geometry_culled=1 near_geometry_kept=1 panorama_kept=1 out_of_range_rejected=1");
+            GD.Print("XENO_AUTHORED_DEPTH_LIMIT_PASS field_entry_slot_1824_far=456.25 slot_640_far=160.25 bound_slot_3000_far=750.25 full_table_restores=1 far_geometry_culled=1 near_geometry_kept=1 panorama_kept=1 out_of_range_rejected=1");
 
             // fe b8: the launch copies its own register; a field starts with 0 and 5.
             var handoff=state.BattleHandoff;

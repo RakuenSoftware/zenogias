@@ -48,6 +48,9 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         foreach(string axis in new[]{"x","y","z"})ReadDependency("player/position/"+axis,"_event_clock");
         var field = Field;
         _battlePresentation=field.Cinematic!=null || program.GetProperty("source").TryGetProperty("battle",out _);
+        // The boundary belongs to the field overlay: a converted disc field starts at it, while battles, the world
+        // map and programs without a source field keep the scene camera's own far plane.
+        if (!_battlePresentation && program.GetProperty("source").TryGetProperty("field",out var sourceField) && sourceField.ValueKind==JsonValueKind.Number && !program.GetProperty("source").TryGetProperty("worldmap",out _)) ApplyDepthLimit(FieldEntryDepthLimit);
         if (_battlePresentation) _dialogueStyles.Add(new() { X=32767,Y=32767,Width=16,Height=8,Flags=496 }); else _dialogueStyles.Add(default);
         if (program.GetProperty("world").TryGetProperty("entities",out var styledActors))
             foreach (var actor in styledActors.EnumerateObject()) _dialogueStyles.Add(FieldDialogueStyle.Load(actor.Value.GetProperty("dialogue_style")));
