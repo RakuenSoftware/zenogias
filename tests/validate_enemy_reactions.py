@@ -142,7 +142,7 @@ def publish_oracle(machine,cases):
 
 def reaction_oracle(machine,disc,cases):
     """Run 80079ab0 on every disc reaction program; record native cases."""
-    programs=0;runs=0;rejected=[];queued=0;ends=0;misses=0
+    programs=0;runs=0;rejected=[];queued=0;ends=0
     for number,enemy_type,source,entry in reaction_programs(disc):
         slot=3+(enemy_type%8 if enemy_type<8 else 0)
         slot=min(slot,10)
@@ -186,7 +186,7 @@ def reaction_oracle(machine,disc,cases):
             expected+=[(['battle_layout','accessible',str(origin),str(target)],int(machine.u8(ROUTES+0x140+origin*64+target*8)==0)) for origin in range(4) for target in range(4)]
             # 80079ab0 zeroes all 0x100 context bytes before it runs.
             assert all(value==0 for value in contexts[(leading+1)*8:]) or leading==32
-            queued+=bool(leading);ends+=result;misses+=machine.u8(0x800d2c88+slot)==4 and index%3!=4
+            queued+=bool(leading);ends+=result
             state['battle_ai']['reaction_slot']=slot
             cases.append(dict(name=f'reaction_{number}_{enemy_type}_{index}',catalog=[catalog],world=state,configuration=dict(transition_budget=1024),expected=[dict(path=path,value=value) for path,value in expected]))
             runs+=1
