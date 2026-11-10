@@ -664,7 +664,12 @@ class BattleRulesCompiler:
         ap={str(character):[resource[character*0x110+offset] for offset in (0xcc,0xcd,0xce)]+[50] for character in range(11)}
         unlocks={}
         for character in character_library:
-            if character not in (0,1,2,3):raise ValueError('This Result linker requires an installed campaign character.')
+            # Result 801e3a18 (disc file 2596 at 801de000) runs the same four unlock routines for characters
+            # 0 to 6: 801e3be0 (primary), 801e3d54 (secondary), 801e3e14 and 801e3f28 (derived), each indexed by
+            # the character's own 0x110 record. Chu-Chu (7) and Maria (8) skip the primary routine and take
+            # 801e3fb0 / 801e3ea4 instead, 9 skips 801e3f28 and 10 runs the primary routine alone
+            # (801e3a78..801e3ba8); those four paths are not converted.
+            if isinstance(character,bool) or not isinstance(character,int) or not 0<=character<7:raise ValueError('The Result unlock path of characters 7 to 10 is not converted.')
             base=character*0x110
             unlocks[str(character)]=dict(primary=[[struct.unpack_from('<H',resource,base+candidate*14+i*2)[0] for i in range(7)] for candidate in range(13)],
                 levels=list(resource[base+0x100:base+0x10d]),secondary=list(resource[base+0xf0:base+0xfc]),derived_physical=list(resource[base+0xd0:base+0xd9]),derived_ether=list(resource[base+0xe0:base+0xed]))

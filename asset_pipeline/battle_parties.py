@@ -102,6 +102,49 @@ STORY_ROSTERS=(
     # one of them is installed and the live roster decides. The parties of formations 13 to 15 (Ramsus and
     # Miang, Id) are set up in field script that is not converted, so nothing is declared for them.
     (CASTLE_FIELDS,(5,6,7,8,9,11,12),BattleRoster((0,2,3))),
+    # Desert sortie against the Gebler squad. 172 removes Elly (fe 19 01) and 175 removes Bart (fe 19 03),
+    # every one of these fields mounts all three slots (fe 41), and 174 masks Elly (fe 3b 01) after adding
+    # her for the scene, so Fei and Citan fight in Weltall and Heimdal, Vierge included (174:15). That Fei
+    # holds slot 0 comes from the party the route arrives with, not from an instruction here.
+    ((172,173,174,175),None,BattleRoster((0,2),True)),
+    # Border fleet decks: 180 and 181 empty the party, add Fei and mount slot 0. The bridge guns (193:14)
+    # and Vanderkaum's Dora (185:15) follow with no party instruction in 182 to 185 or 193.
+    ((180,181),None,BattleRoster((0,),True)),
+    ((193,),(14,),BattleRoster((0,),True)),
+    ((185,),(15,),BattleRoster((0,),True)),
+    # Yggdrasil against the fleet: 190 empties the party, adds Bart, assigns Gear 4 (fe a1) and mounts
+    # slot 0; 192 changes nothing.
+    ((190,),(13,),BattleRoster((3,),True,gears={3:4})),
+    ((192,),(12,),BattleRoster((3,),True,gears={3:4})),
+    # Battling initiation: 199 masks Rico (fe 3b 05) and nothing mounts after the arrival fields 197, 198
+    # and 200 dismount all three slots (fe 42), so Fei fights the five rounds alone on foot.
+    ((199,),(3,4,5,6,7),BattleRoster((0,))),
+    # Wiseman: 223 masks Citan (fe 3b 02); Fei alone on foot.
+    ((223,),(15,),BattleRoster((0,))),
+    # Rankar R: 224 masks Citan and Rico (fe 3b 02, fe 3b 05), so Fei fights alone. His body is inferred,
+    # not read from an instruction: 223 gives him Weltall back (fe a1 00 00) and no field from 196 to 224
+    # writes a mount byte, but the formation is a Gear arena (flag 0x40, set on every on-foot formation of
+    # the route, is clear) against a Gear.
+    ((224,),(14,),BattleRoster((0,),True)),
+    # Sewers: Fei and Citan with Rico, who is added in 221/223/224 and leaves in 239 at progress 114.
+    ((239,240,241),(0,1,2,3,4,5,6,7,8,9,10,15),BattleRoster((0,2,5))),
+    # Gear dock: 251 dismounts all three slots and 250 to 259 hold no party instruction; Rico has left.
+    ((252,256,257,258,259),None,BattleRoster((0,2))),
+    # Gebler reactor ship. 245 empties the party and adds Fei, then Rico from entry 3 and Elly from entry
+    # 6, and mounts all three slots. Its scene script launches formation 13 at entry 0, 12 at entry 1 and
+    # 11 at entry 2 (Fei alone), unmasks Rico (fe 3a 05) for formation 10 at entry 3 and masks him again
+    # (fe 3b 05) for Vierge, formation 8, at entry 4. 247 entry 1 builds Fei, Rico and Elly, masks Elly
+    # (fe 3b 01) and unmasks Rico before Hecht, so the packed fighters are Fei and Rico.
+    ((245,),(8,11,12,13),BattleRoster((0,),True)),
+    ((245,),(10,),BattleRoster((0,5),True)),
+    ((247,),(15,),BattleRoster((0,5),True)),
+    # Goliath: 270 empties the party, adds Fei, Elly and Rico and mounts all three slots. The factory
+    # floors below it (260 to 268) are fought mounted by a party no field script of the area forms, so
+    # their slot order is not known and nothing is declared for them.
+    ((270,),(15,),BattleRoster((0,1,5),True)),
+    # Thames deck: 311 entry 3 and 323 empty the party, add Fei, Elly and Bart and mount all three slots.
+    ((311,),(9,10),BattleRoster((0,1,3),True,gears={3:4})),
+    ((323,),(8,),BattleRoster((0,1,3),True,gears={3:4})),
 )
 
 

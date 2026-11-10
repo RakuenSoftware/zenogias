@@ -18,6 +18,45 @@ class BattleAssetImporter(RigAssetImporter):
     PARTY_SPRITE_FILES=(1,2,4,3,5,6,7,8,9,10,11)
     BATTLE_VOICE_FILES=tuple({9:2,10:6,8:15}.get(character,character)+0x52 for character in range(17))
 
+    @staticmethod
+    def gear_roster_models(roster):
+        """The model each Gear entry of an enemy roster stands in, as the retail loader 801e6314 resolves it.
+
+        The roster holds a count byte, the first texture column and twelve-byte entries from offset 8: control
+        offset, model offset, a Gear byte (+8) and a byte (+11) the on-foot path alone stores. For a Gear entry
+        the loader tests only the model word (801e6434): a word of 8 or more is a model, loaded for every
+        combatant of that type. While loading entry n it also walks the later entries (801e64a8) and, for each
+        Gear entry whose model word equals n, rewrites its local copy of every such combatant's type to n and
+        counts it as a further instance of the same model (801e64ec). A Gear entry with a model word below 8
+        therefore owns no resources: its combatants are drawn and animated with entry n's model and control
+        data, while their type byte (800c3eb6 + slot * 0x1c) and with it their statistics, name and decisions
+        stay their own. Reaching such an entry in its own turn ends the walk (801e66c8 advances the index but
+        not the entry pointers), so nothing after it is loaded.
+
+        Returns {entry index: index of the entry whose model and control it uses}.
+        """
+        if len(roster)<8 or not 1<=roster[0]<=8 or 8+roster[0]*12>len(roster):raise ValueError('Invalid battle model roster.')
+        models={};ended=False
+        for index in range(roster[0]):
+            control,model,gear=struct.unpack_from('<2IB',roster,8+index*12)
+            if not gear:
+                if ended and model>=8:raise ValueError('Enemy roster entry follows a shared Gear entry and is never loaded.')
+                continue
+            if model>=8:
+                if ended:raise ValueError('Enemy roster entry follows a shared Gear entry and is never loaded.')
+                if not 8+roster[0]*12<=control<model<len(roster):raise ValueError('Invalid Gear resource offsets.')
+                models[index]=index
+            else:
+                if model not in models or models[model]!=model:raise ValueError('Shared Gear roster entry does not name a loaded model.')
+                models[index]=model;ended=True
+        return models
+
+    def enemy_gear_model(self,enemy_type):
+        """The roster entry whose rig a mounted enemy type uses (see gear_roster_models)."""
+        models=self.gear_roster_models(self.disc.file(self.disc.dirs[13]+self.configuration[0]*2+1))
+        if enemy_type not in models:raise ValueError('Mounted enemy exceeds its original model roster.')
+        return models[enemy_type]
+
     @property
     def party_characters(self):
         """The declared roster's members: the ordered party when mounted, the character library on foot."""
@@ -61,9 +100,8 @@ class BattleAssetImporter(RigAssetImporter):
             if not start:raise ValueError('The assigned party Gear has no original model bank.')
             identifier='battle-weltall' if gear==0 else f'battle-gear{gear}'
             definitions.append((identifier,self.disc.file(self.disc.dirs[41]+start-1),self.disc.file(self.disc.dirs[41]+start),(2,) if gear==0 else ()))
-        count=enemy[0]
-        for index in sorted({value&127 for value in self.configuration[8:16] if value&127!=127 and value&128}):
-            if index>=count:raise ValueError('Mounted enemy exceeds its original model roster.')
+        # Combatants of a shared roster entry stand in the model of the entry it names (801e64a8).
+        for index in sorted({self.enemy_gear_model(value&127) for value in self.configuration[8:16] if value&127!=127 and value&128}):
             auxiliary=() if campaign else ((221,) if self.battle==3 else ()) if index==0 else (220,226)
             control,model=struct.unpack_from('<2I',enemy,8+index*12)
             definitions.append((f'battle-enemy{index}',enemy[model:],enemy[control:],auxiliary))
@@ -114,7 +152,7 @@ class BattleAssetImporter(RigAssetImporter):
             px,pz,ex,ez=struct.unpack_from('<4h',self.config,0x100+layout*8)
             x,z=(px,pz) if slot<3 else (ex,ez)
             gear=party[slot] if slot<3 else -1
-            rig=self.rig_namespace+(('-weltall' if gear==0 else f'-gear{gear}') if slot<3 else f'-enemy{self.configuration[slot+5]&127}')
+            rig=self.rig_namespace+(('-weltall' if gear==0 else f'-gear{gear}') if slot<3 else f'-enemy{self.enemy_gear_model(self.configuration[slot+5]&127) if self.configuration[slot+5]&128 else self.configuration[slot+5]&127}')
             if rig not in rigs:
                 actors[str(slot)]=dict(rig=None,position=dict(x=x/64,y=0,z=z/64),layout=layout,center=dict(x=(px+ex)/128,y=0,z=(pz+ez)/128),radius=0,height=0)
                 continue
@@ -165,8 +203,11 @@ class BattleAssetImporter(RigAssetImporter):
         """
         from .battle_rules import BattleRulesCompiler
         from .xenogears_disc import unpack
-        if not character_library or len(set(character_library))!=len(character_library) or any(character not in (0,1,2,3) for character in character_library):
-            raise ValueError('Attack records are outside the installed campaign roster.')
+        # The loader copies every fighter the same way (801e54e0..801e55f8): the 0xa4 character record, then
+        # bundle member 4 + character (0x5f0 bytes, 38 attack records) and member 16 + Gear (0x690 bytes, 42
+        # records), with no test of which character it is. Any of the eleven characters is therefore valid.
+        if not character_library or len(set(character_library))!=len(character_library) or any(isinstance(character,bool) or not isinstance(character,int) or not 0<=character<11 for character in character_library):
+            raise ValueError('Attack records are outside the original character roster.')
         event_source={}
         if self.configuration[1]&0x20 and not combat_events:
             from .battle_events import BattleEventCompiler
@@ -371,6 +412,9 @@ class BattleAssetImporter(RigAssetImporter):
         for index in range(count):
             control,atlas,gear=struct.unpack_from('<2IB',data,8+index*12)
             if gear:
+                # A Gear model takes the next 64-pixel texture column (801e644c); a shared entry
+                # (model word below 8) loads nothing.
+                if atlas>7:x+=64
                 entries.append(None)
                 continue
             if not 8+count*12<=control<len(data):raise ValueError('Invalid enemy sprite control offset.')
@@ -1137,7 +1181,7 @@ class BattleAssetImporter(RigAssetImporter):
                     if value&128:
                         if layout>=8:raise ValueError('Invalid Gear formation row.')
                         x,z=struct.unpack_from('<2h',self.config,0x100+layout*8+(0 if side=='party' else 4))
-                        document.setdefault('combatants',[]).append(dict(id=index if side=='party' else 3+index,rig=self.rig_namespace+('-weltall' if side=='party' else f'-enemy{value&127}'),position=[x/64,0,z/64]))
+                        document.setdefault('combatants',[]).append(dict(id=index if side=='party' else 3+index,rig=self.rig_namespace+('-weltall' if side=='party' else f'-enemy{self.enemy_gear_model(value&127)}'),position=[x/64,0,z/64]))
                         continue
                     member=counts.get(layout,0);counts[layout]=member+1
                     if layout>=4 or member>=(3 if side=='party' else 5):raise ValueError('Unsupported on-foot formation.')
