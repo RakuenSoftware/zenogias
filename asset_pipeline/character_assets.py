@@ -411,7 +411,19 @@ class CharacterAssetImporter:
                         mirror=bool(entry&0x200)
                     elif op < 0x30:
                         frame-=1
-                    if frame>self.frame_count:frame=0
+                    # The frame number is the entity's u16 at +34: the step
+                    # handlers (80024944 / 800249a4) store it through 8001d2b0
+                    # without a bound, so it counts past the bank and back.
+                    # The composer 8001dae8 builds nothing when the number is
+                    # not below count+1 (8001db50..8001db68 -> 8001e114), so
+                    # the picture last composed stays on screen.
+                    frame&=0xffff
+                    if frame>self.frame_count:
+                        if 0x10<=op<0x20 or not sequence:raise ValueError('Sprite frame step outside its bank without a composed frame.')
+                        sequence.append(dict(sequence[-1],ticks=(op&15)+1))
+                        if drawing_scale is not None:sequence[-1]['scale']=drawing_scale
+                        advance_motion((op&15)+1)
+                        continue
                     sequence.append(dict(frame=frame,ticks=(op&15)+1,flip_x=mirror,flip_y=flip_y))
                     if drawing_scale is not None:sequence[-1]['scale']=drawing_scale
                     advance_motion((op&15)+1)

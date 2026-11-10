@@ -128,6 +128,17 @@ class CharacterAssetsTests(unittest.TestCase):
                 document=importer.export(folder,[0])
             self.assertEqual(document['animations']['idle.0'][0]['frame'],7)
 
+    def test_frame_steps_past_the_bank_hold_the_last_composed_picture(self):
+        # Special sprite 107 (four frames) steps 1..5 and back down: the counter is
+        # not wrapped (80024944/800249a4) and 8001dae8 composes nothing past the bank.
+        importer=self.importer(bytes.fromhex('be 01 00 00 00 20 20 8e'));importer.frame_count=2
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            document=importer.export(folder,[0])
+        self.assertEqual([sample['frame'] for sample in document['animations']['idle.0']],[1,2,2,2,1])
+        importer=self.importer(bytes.fromhex('20 8e'))
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            with self.assertRaisesRegex(ValueError,'without a composed frame'):importer.export(folder,[0])
+
     def test_external_packed_frame_lookup_cannot_be_silently_ignored(self):
         importer=self.importer(bytes.fromhex('be 01 80 8e'))
         with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):

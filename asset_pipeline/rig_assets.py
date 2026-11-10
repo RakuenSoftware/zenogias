@@ -152,6 +152,26 @@ class RigAssetImporter(FieldAssetImporter):
             if not flags&2 and bone<nt:positions[bone] = struct.unpack_from('<3h',data,cursor);cursor+=6
         return rotations,positions,cursor
 
+    @staticmethod
+    def relative_spin(code):
+        """The bones and per-update offsets of a program that only spins bones, else None.
+
+        Field mecha (disc file 2604, handler table 801dc040): 0a, 0c and 08 open the program; OP1D (801e45a8)
+        starts a relative rotation track (selector 60, kind 0, zero start, one tick) per bone; OP21 (801e46d4)
+        waits for one of their groups; OP32 (801e4db8 -> 801e5858) is an unconditional jump by the signed word
+        after it, relative to its own address, here back to the first track (rig 10 animations 1-3).
+        """
+        pc=0
+        while pc+2<=len(code) and code[pc] in (0x0a,0x0c,0x08) and not code[pc+1]:pc+=2
+        body=pc;bones=[];groups=set()
+        while pc+20<=len(code) and code[pc]==0x1d:
+            selector,mode,group,repeat=code[pc+2:pc+6];start=struct.unpack_from('<3h',code,pc+6);target=struct.unpack_from('<3h',code,pc+12);ticks=struct.unpack_from('<H',code,pc+18)[0]
+            if selector!=0x60 or mode or repeat or any(start) or ticks!=1 or not code[pc+1] or code[pc+1] in (bone for bone,_ in bones):return None
+            bones.append((code[pc+1],target));groups.add(group);pc+=20
+        if not bones or pc+6>len(code) or code[pc]!=0x21 or code[pc+1] not in groups or code[pc+2]!=0x32 or code[pc+3]:return None
+        if pc+2+struct.unpack_from('<h',code,pc+4)[0]!=body:return None
+        return bones
+
     def keyframes(self,data,rotations,positions,loop):
         duration,flags,encoding = struct.unpack_from('<3H',data,2)
         rotations,positions,payload = self.pose(data,rotations,positions)
@@ -331,6 +351,16 @@ class RigAssetImporter(FieldAssetImporter):
             root_tilt=[0.0,0.0];root_tilt_turn=None;root_group=None
             # Bone scales and their OP1D scale tracks (selector 2): bone -> [start, target, ticks, elapsed, group, repeat].
             scale=np.full((len(r),3),4096,dtype=np.float64);scale_tracks={};scaled_bones=set();node_tracks=[]
+            spin=self.relative_spin(code)
+            if spin is not None:
+                # Each pass of the loop offsets its bones once per mecha update, forever: the constant per-update
+                # velocity of a continuing accelerating track (the form rig 11 animation 2 authors directly).
+                clock=getattr(self,'PRESENTATION_RATE',60)//self.ANIMATION_RATE
+                for bone,offset in spin:
+                    if not 1<=bone<=len(r):raise ValueError(f'Field Gear spin outside the rig: {bone}.')
+                    node_tracks.append(dict(node=f'Bone{bone-1}',channel='rotation',curve='accelerate',start=[value*factor for value,factor in zip(offset,(-math.tau/4096,math.tau/4096,-math.tau/4096))],
+                        end=[0.0,0.0,0.0],steps=1,period=clock,**{'continue':True},rotation_order='xyz',quantum=math.tau/4096))
+                pc=len(code)
             def scale_step():
                 for bone,track in scale_tracks.items():
                     start,target,ticks,elapsed=track[0],track[1],track[2],track[3]+1
@@ -357,6 +387,9 @@ class RigAssetImporter(FieldAssetImporter):
                 elif op==0x08:
                     # Releasing tracks freezes their current sampled pose.
                     pending=None;pending_loop=False;pose_goal=None
+                elif op==0x09:
+                    # Field mecha table entry 9 is the common continuation 801e5974 itself: no operand, no effect.
+                    continue
                 elif op in (0x0a,0x0c,0x19):
                     # Track-mask/render flags and the separate timed-event
                     # cursor do not alter the baked bone coordinates.
@@ -432,10 +465,10 @@ class RigAssetImporter(FieldAssetImporter):
                         continue
                     if selector not in (0x20,0x60) or mode or repeat or any(start) or not ticks or not 1<=arg<=len(r) or pending is not None:raise ValueError(f'Unconverted procedural Gear bone track: resource={self.resource} animation={identifier} pc={pc-20:#x} selector={selector:#x} mode={mode} repeat={repeat} start={start} ticks={ticks} bone={arg} pending={pending is not None} clips={len(clips)}.')
                     if selector==0x60 and (sum(value!=0 for value in target)>1 or any(abs(value)>2048 for value in target)):raise ValueError('Relative Gear tracks need preserved multi-axis source offsets.')
-                    if procedural is None:procedural=dict(ticks=ticks,bones=set(),group=group,relative=selector==0x60)
+                    if procedural is None:procedural=dict(ticks=ticks,bones=set(),groups=set(),relative=selector==0x60)
                     if procedural['relative']!=(selector==0x60):raise ValueError('Mixed absolute and relative Gear tracks need per-bone ownership.')
                     if procedural['ticks']!=ticks:raise ValueError('Procedural Gear tracks need their independent clocks.')
-                    procedural['bones'].add(arg-1);procedural['group']=group;has_live_pose=True
+                    procedural['bones'].add(arg-1);procedural['groups'].add(group);has_live_pose=True
                     r[arg-1]=np.asarray(target,dtype=np.int32);dirty=True
                 elif op==0x21 and any(track[4]==arg for track in scale_tracks.values()):
                     if procedural is not None or any(track[4]==arg and track[5] for track in scale_tracks.values()):raise ValueError('A wait on a repeating Gear scale track never ends.')
@@ -443,7 +476,10 @@ class RigAssetImporter(FieldAssetImporter):
                     if pending is not None:advance=max(advance,len(pending)-1)
                 elif op==0x21:
                     if procedural is not None:
-                        if arg!=procedural['group']:raise ValueError('Unconverted procedural Gear wait group.')
+                        # Every track of one procedural set starts on the same update with the same tick count (checked
+                        # above), so a wait on any of their groups ends when all of them do (rig 10 animations 1-3 put
+                        # thirteen bones on groups 0-12 and wait on group 0).
+                        if arg not in procedural['groups']:raise ValueError('Unconverted procedural Gear wait group.')
                         advance=1
                     else:
                         advance=max(0,len(pending)-1) if pending is not None else 0
@@ -498,6 +534,7 @@ class RigAssetImporter(FieldAssetImporter):
                         else:
                             scale[record]=(scale[record]+vector if relative else vector);scaled_bones.add(record);scale_tracks.pop(record,None)
                     dirty=True
+                else:raise ValueError(f'Unconverted Gear animation command {op:#x}.')
                 if advance is not None:
                     if advance or dirty or not clips:
                         if pending is None:samples=[(r,p)]*(advance+1)
