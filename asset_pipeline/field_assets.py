@@ -519,19 +519,20 @@ class FieldAssetImporter:
         pixels[...,3]=np.where(colour==0,0,255);return pixels
 
     def old_frame_pictures(self):
-        """Pictures that read the mode-5 field change rectangle and nothing but unwritten words there.
+        """Pictures that read the mode-5 field change rectangle and no installed word at all.
 
         800a62a4 moves the old frame to (320,255) after the new field has been
-        loaded; a picture that reads installed words there would show them
-        overwritten only in a field change into this field, which no installed
-        word can predict, so only pictures waiting on that copy are composed.
+        loaded (fields 131-154 change into 155 so). A picture with installed
+        words would show them overwritten only after a change into this field
+        in that mode, which the installed field cannot know; a picture whose
+        every word is unwritten exists only for such a copy, so it is composed.
         """
         x,y,width,height=self.OLD_FRAME;found=[]
         for texture in self.textures:
             if not texture.startswith('texture-'):continue
             columns,rows,palette=self.picture_footprint(texture)
             inside=(columns>=x)&(columns<x+width)&(rows>=y)&(rows<y+height)
-            if inside.any() and not self.texture_words[rows[inside],columns[inside]].any():found.append(texture)
+            if inside.any() and not self.texture_words[rows,columns].any():found.append(texture)
         return found
 
     def vram_active(self, program, operations):

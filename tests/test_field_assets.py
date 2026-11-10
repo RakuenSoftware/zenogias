@@ -301,8 +301,10 @@ class FieldAssetTests(unittest.TestCase):
             pixels=FieldAssetImporter.compose_picture(importer.texture_words,source,(status>>7)&3,((clut&63)*16,clut>>6))
             self.assertTrue(np.array_equal(pixels,np.asarray(importer.textures[key].convert('RGBA'))),key)
         # The mode-5 rectangle (320,255,320,255): only a picture reading unwritten words there waits on the old frame.
-        importer.texture_words[255:510,320:640]=0
-        found=importer.old_frame_pictures();self.assertIn(keys[2],found);self.assertNotIn(keys[0],found);self.assertNotIn(keys[1],found)
+        importer.texture_words[255:512,320:704]=0
+        # A picture with any installed word keeps its words: only a blank picture waits on the old frame.
+        partly=importer.texture(0x115,0,(0,250,8,6));importer.texture_words[511,327]=1
+        found=importer.old_frame_pictures();self.assertIn(keys[2],found);self.assertNotIn(partly,found);self.assertNotIn(keys[0],found);self.assertNotIn(keys[1],found)
         self.assertTrue(importer.reads(keys[1],[(600,0,1,1),(0,491,8,1)]))
         self.assertFalse(importer.reads(keys[1],[(0,490,256,1)]))
 
