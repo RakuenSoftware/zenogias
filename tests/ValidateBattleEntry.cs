@@ -99,11 +99,14 @@ public partial class ValidateBattleEntry : Node
                 {
                     int offset=after.Dequeue();var view=loop.FieldView!;
                     await Capture(prefix+$"-mode{mode}-battle{offset:00}.png");
+                    // 800711a0: the battle opens under an additive white fader, released over 0x14 frames unless flag 20 is set.
+                    var effect=view.Field.ScreenEffect?.Color??default;
+                    if(!view.BattleOwnsOpeningScreen && view.Encounter!=null && (offset==1 && (effect.R<.5f || !view.Field.HasColorEffect) || offset==90 && (effect.R>.001f || view.Field.HasColorEffect)))throw new InvalidOperationException($"The opening fader is {effect} {offset} frames into the battle.");
                     GD.Print($"XENO_BATTLE_ENTRY_BATTLE mode={mode} offset={offset} effect={view.Field.ScreenEffect?.Color} has_effect={view.Field.HasColorEffect} owns_screen={view.BattleOwnsOpeningScreen} playing={Playing(loop)} before={playingBefore} paused={loop.Paused}");
                     if(after.Count==0)
                     {
-                        bool silent=Playing(loop)==0;
-                        if(playingBefore>0 && silent==(selected==BattleEntryMode.StillTiles))throw new InvalidOperationException($"Entry {selected} left the field music {(silent?"stopped":"playing")}.");
+                        // The battle program leaves the music handle alone (it only releases the field's sound-effect set).
+                        if(Playing(loop)!=playingBefore)throw new InvalidOperationException($"Entry {selected} changed the music.");
                         GD.Print($"XENO_BATTLE_ENTRY_PASS mode={mode} frames={lastFrame} music_before={playingBefore} music_after={Playing(loop)}");
                         GetTree().Quit(0);return;
                     }

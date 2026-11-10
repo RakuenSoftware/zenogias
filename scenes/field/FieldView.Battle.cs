@@ -32,7 +32,9 @@ public partial class FieldView
     {
         if (Encounter!=null || ScriptEvents!=null) throw new InvalidOperationException("This scene already owns an encounter.");
         Encounter=new(campaign,combat,new(new XenogearsCombatRules()));
-        BattleOwnsOpeningScreen=program.GetProperty("source").TryGetProperty("initial_event_halted",out var halted) && halted.GetBoolean();
+        // The combat package records the flag itself; packages older than that field record it only as the halted prelude.
+        var combatSource=combat.GetProperty("source");
+        BattleOwnsOpeningScreen=combatSource.TryGetProperty("event_enabled",out var enabled)?enabled.GetBoolean():combatSource.TryGetProperty("initial_event_halted",out var halted) && halted.GetBoolean();
         try
         {
             _battleDrawings=new(program,Encounter.State);

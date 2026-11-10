@@ -52,7 +52,7 @@ public partial class TitleLoop : Node
         CloseSaveSlots(); _loadedCheckpoint = null; RetireTitle();
         if (IsInstanceValid(FieldView)) FieldView!.RetireTypedEvents();
         if (_nativeSuspendedField is { } suspended && IsInstanceValid(suspended.View)) suspended.View.RetireTypedEvents();
-        _nativeSuspendedField=null; Campaign=null; NativeBattle=null; _nativeMovieOwner=null; _nativeMovieReceipt=null; DropBattleEntry(); _fieldMusic=null;
+        _nativeSuspendedField=null; Campaign=null; NativeBattle=null; _nativeMovieOwner=null; _nativeMovieReceipt=null; DropBattleEntry();
 
         for (int channel = 0; channel < 8; channel++) Audio.StopSound(channel);
         Audio.StopMusic();
@@ -161,7 +161,7 @@ public partial class TitleLoop : Node
             while (SceneTickAccumulator>=1-.000001 && !Paused && !GetTree().Paused && IsInstanceValid(FieldView) && FieldView!.ScriptEvents!=null)
             {
                 SceneTickAccumulator-=1;
-                FieldView.SetSourceInput(SourceButtons()); Audio.AdvancePresentation(); AdvanceBattleEntryPhase(); FieldView.AdvanceSourceTick();
+                FieldView.SetSourceInput(SourceButtons()); Audio.AdvancePresentation(); FieldView.AdvanceSourceTick();
                 ApplyCampaignHandoff();
             }
         }
