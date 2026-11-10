@@ -53,13 +53,13 @@ public partial class FieldSurfaceCarryContracts : Node, IFlowPresentation<XenoPr
         var world = new XenoWorld(); world.Roster.AddInactive(new CharacterState(0)); world.Roster.SetActive(new[] { 0 });
         XenoSceneBindings bindings;
         using (var source = JsonDocument.Parse("""
-            {"source":{"field":449,"variable_signed":{"1024":false}},"world":{"vars":{"1024":0},"entities":{"0":ENTITY,"1":ENTITY}},"catalog":[
+            {"source":{"field":449,"variable_signed":{"1024":false}},"world":{"vars":{"1024":0},"entities":{"0":ENTITY,"1":SURFACE}},"catalog":[
              {"id":"turntable","entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"actor.collision_surface","args":{"actor":"1","enabled":true,"carry":true}}],"end":"complete"}]}}},
              {"id":"turn","entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"actor.rotation","args":{"actor":"1","axis":"y","radians_scale":0.0015339807878856412},"args_from":{"radians":["vars","1024"]}}],"end":"complete"}]}}},
              {"id":"plain","entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"actor.collision_surface","args":{"actor":"1","carry":false}}],"end":"complete"}]}}},
              {"id":"carry","entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"actor.collision_surface","args":{"actor":"1","carry":true}}],"end":"complete"}]}}},
              {"id":"off","entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"actor.collision_surface","args":{"actor":"1","enabled":false,"carry":false}}],"end":"complete"}]}}}]}
-            """.Replace("ENTITY", Entity)))
+            """.Replace("ENTITY", Entity).Replace("SURFACE", Entity.Replace("\"flags0\":0", "\"flags0\":176"))))
         {
             bindings = new XenoSceneBindings(source.RootElement, field, _audio, static (_, _) => null);
             var catalog = source.RootElement.GetProperty("catalog"); var compiled = new FlowProgram<XenoWorld, XenoPresentation>[catalog.GetArrayLength()];
@@ -67,6 +67,9 @@ public partial class FieldSurfaceCarryContracts : Node, IFlowPresentation<XenoPr
             bindings.Seal(); _events = new(world, compiled, this, bindings.ClockObservers); bindings.Field.Events = _events;
         }
         var state = bindings.Field;
+        // Every installed surface actor is a model entity with source flags0 0xb0: 0x80 switches off its body cylinder only.
+        // Retail 0x80084158 probes a flags4 0x80 model for every entity whose flags0 bit 0 is clear and never reads 0x80 there.
+        if (state.Entities[1].Flags0 != 0xb0 || field.ActorPhysics["1"].Collision != false) throw new Exception("The surface fixture lost the installed model flags.");
         if (field.AttachPlayer("0", field.WalkmeshLayers[0], 0) != Error.Ok) throw new Exception("The controller could not attach its body.");
         field.ControlEnabled = true; field.CameraScriptMode = true;
         var body = field.Actors["0"]; var plate = field.Actors["1"]; var centre = new Vector3(40, 0, -40);
@@ -86,6 +89,11 @@ public partial class FieldSurfaceCarryContracts : Node, IFlowPresentation<XenoPr
         if (!field.ActorCollisionSurfaces.Contains("1") || !field.ActorCarrySurfaces.Contains("1")) throw new Exception("The surface flags did not reach the renderer.");
         Lift(1); Place(37); Walk(Vector3.Right, 60);
         if (body.Position.X >= 38 || body.Position.X < 37.9f || body.Position.Y != 0 || field.PlayerSupport != "") throw new Exception("A raised surface did not stop the body at its edge: " + body.Position);
+        // A hidden model is no surface (a disabled entity is hidden by its own instructions).
+        plate.Visible = false; Walk(Vector3.Right, 60);
+        if (body.Position.X < 42 || body.Position.Y != 0 || field.PlayerSupport != "") throw new Exception("A hidden surface stopped the body: " + body.Position);
+        plate.Visible = true; Place(37); Walk(Vector3.Right, 60);
+        if (body.Position.X >= 38 || body.Position.Y != 0) throw new Exception("A shown surface did not stop the body again: " + body.Position);
         Lift(4.5f); Walk(Vector3.Right, 60);
         if (body.Position.X < 42 || body.Position.Y != 0 || field.PlayerSupport != "") throw new Exception("The body did not pass under a surface above its head: " + body.Position);
 
@@ -160,7 +168,7 @@ public partial class FieldSurfaceCarryContracts : Node, IFlowPresentation<XenoPr
         Flow(4); field.MoveActor(Vector3.Zero, Tick);
         if (field.ActorCollisionSurfaces.Contains("1") || field.ActorCarrySurfaces.Contains("1") || field.PlayerSupport != "" || body.Position.Y != 0) throw new Exception("A cleared surface kept the body: " + body.Position);
         state.Events = null; field.Free();
-        GD.Print("XENO_FIELD_SURFACE_CARRY_CONTRACT_OK runtime_bytes=", bytes, " scenery=1 blocked=1 pass_under=1 step_on=1 quarter_turn=1 full_turn_radius=1 facing_kept=1 walk_on_turn=1 travel=1 plain_surface=1 flush=1 step_off=1 jump_landing=1 cleared=1");
+        GD.Print("XENO_FIELD_SURFACE_CARRY_CONTRACT_OK runtime_bytes=", bytes, " scenery=1 installed_flags=1 blocked=1 hidden=1 pass_under=1 step_on=1 quarter_turn=1 full_turn_radius=1 facing_kept=1 walk_on_turn=1 travel=1 plain_surface=1 flush=1 step_off=1 jump_landing=1 cleared=1");
     }
     private static Node FindMesh(Node node)
     {

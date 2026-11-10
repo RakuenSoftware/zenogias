@@ -240,6 +240,12 @@ checks stepping on, the edge stop, passing under, jump landing, turning with the
 model, surface travel, the flush case and zero managed allocation. The engine's
 own `FIELD_SURFACE_CARRY_CONTRACT_OK` contract mirrors it but cannot run from the
 pinned copy.
+Every installed surface actor (fields 15, 23, 35 and 69) is a model entity whose
+flags0 is 0xb0. Retail 0x80084158 skips an entity only for flags0 bit 0 and takes
+the flags4 0x80 branch before the flags0 0x80 test that switches off the body
+cylinder, so the scene fixture carries those flags: a surface stays a surface while
+`ActorPhysicsState.Collision` is false, and a hidden actor (a disabled entity is
+hidden by its own instructions) has none.
 Collision policies are prepared once and shared as immutable configuration.
 Whole-style and whole-position assignments bind concrete structs on their owners.
 The shared record-binding contract verifies released JSON, component notifications,
