@@ -27,6 +27,8 @@ public sealed partial class BattlingMode : Node3D
     public Func<int,(ushort First,ushort Second)>? ScriptedPads;
     /// <summary>A test steps the frames itself; the physics clock leaves them alone.</summary>
     public bool Driven;
+    /// <summary>The program left (state 3 ran).</summary>
+    public bool Finished=>_finished;
     double _accumulator;
     ushort _previousFirst, _previousSecond;
     bool _finished;
@@ -139,7 +141,7 @@ public sealed partial class BattlingMode : Node3D
     void Finish()
     {
         _finished=true;
-        _loop?.FinishBattling(this,Match.Result);
+        if (_loop?.ActiveBattling!=null) _loop.FinishBattling(this,Match.Result);
     }
 
     public override void _PhysicsProcess(double delta)
