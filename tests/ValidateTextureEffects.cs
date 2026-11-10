@@ -64,7 +64,7 @@ public partial class ValidateTextureEffects : Node, IFlowPresentation<XenoPresen
         var bindings = new XenoSceneBindings(source.RootElement, field, _audio, static (_, _) => null) { PaletteFades = fades, ScreenPicture = _picture = XenoScreenPicture.Load(field, document, textures), TextureRegions = _regions = XenoTextureRegions.Load(field, document, textures) };
         var programs = new FlowProgram<XenoWorld, XenoPresentation>[catalog.GetArrayLength()];
         for (int slot = 0; slot < programs.Length; slot++) programs[slot] = FlowProgram<XenoWorld, XenoPresentation>.Compile(catalog[slot], bindings, waitSignal: slot, observerSlot: slot);
-        bindings.Seal(); var world = new XenoWorld(); var actor = new CharacterState(0) { Hp = 1, MaxHp = 1 }; world.Roster.AddInactive(actor); world.Roster.SetActive(new[] { 0 });
+        bindings.Seal(); _sprites = bindings.ScreenSprites; var world = new XenoWorld(); var actor = new CharacterState(0) { Hp = 1, MaxHp = 1 }; world.Roster.AddInactive(actor); world.Roster.SetActive(new[] { 0 });
         _events = new(world, programs, this, bindings.ClockObservers); bindings.Field.Events = _events;
         return (field, bindings.Field, fades, named);
     }
@@ -73,7 +73,8 @@ public partial class ValidateTextureEffects : Node, IFlowPresentation<XenoPresen
         for (int frame = 0; frame < 3; frame++) await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
         var image = GetViewport().GetTexture().GetImage(); if (_capture != "") image.SavePng(_capture + "/capture-" + name + ".png"); return image;
     }
-    private void Tick(XenoFieldState state) { _events.AdvanceTick(); state.ScreenSprites?.EndTick(); }
+    private void Tick(XenoFieldState state) { _events.AdvanceTick(); _sprites?.EndTick(); }
+    private XenoScreenSprites? _sprites;
     private async System.Threading.Tasks.Task<int> Sprites(XenogearsAssets assets, int id)
     {
         const string world = """{"source":{"variable_signed":{"1030":true,"1032":true,"1044":true,"1048":true}},"world":{"vars":{"1030":0,"1032":0,"1044":0,"1048":0}},"catalog":[""";
@@ -83,7 +84,7 @@ public partial class ValidateTextureEffects : Node, IFlowPresentation<XenoPresen
             + Flow("draw", """{"type":"screen.sprite","args":{"sprite":0,"offset":[-4,-12]},"args_from":{"x":["vars","1030"],"y":["vars","1032"]},"await":false},{"type":"screen.sprite.color","args":{"red":255,"blue":0},"args_from":{"sprite":["vars","1044"],"green":["vars","1048"]},"await":false},{"type":"screen.sprite","args":{"x":100,"y":50,"offset":[-4,-4]},"args_from":{"sprite":["vars","1044"]},"await":false}""") + ","
             + Flow("pointer", """{"type":"screen.sprite","args":{"sprite":0,"x":300,"y":200,"offset":[0,0]},"await":false}""") + ","
             + Flow("close", """{"type":"screen.sprites","args":{"active":false},"await":false}""") + "]}";
-        var (field, state, _, _) = Open(assets, id, program); var block = state.ScreenSprites ?? throw new Exception("The screen sprite block was not bound.");
+        var (field, state, _, _) = Open(assets, id, program); var block = _sprites ?? throw new Exception("The screen sprite block was not bound.");
         var display = field.ScreenQuads[XenoScreenSprites.Key];
         if (display.Control.Visible || block.Active) throw new Exception("Screen sprites were live before their allocation.");
         var before = await Frame("sprites-before");

@@ -61,7 +61,7 @@ class AudioAssetImporter:
             folder = Path(temporary)
             jobs,provenance = [],[]
             for request_index,(kind,identifier,destination) in enumerate(requests):
-                if kind not in ('music','sound','field_sound','gear_sound','gear_base_sound','party_gear_sound','battle_sound','character_sound','sprite_sound','ability_sound'):raise ValueError('Unknown audio asset family.')
+                if kind not in ('music','sound','field_sound','gear_sound','gear_base_sound','party_gear_sound','battle_sound','battle_voice','character_sound','sprite_sound','ability_sound'):raise ValueError('Unknown audio asset family.')
                 sound_id=identifier;additional_banks=[]
                 if kind in ('sound','field_sound'):
                     bank = self.disc.file(24)
@@ -91,12 +91,29 @@ class AudioAssetImporter:
                     if sequence[:4]!=b'seds' or struct.unpack_from('<H',sequence,22)[0]!=0 or bank[:4]!=b'wds ' or struct.unpack_from('<H',bank,32)[0]!=0:
                         raise ValueError('Battle sound sequence does not match the resident sample bank.')
                     sound_id|=struct.unpack_from('<H',sequence,20)[0]<<16
-                elif kind in ('character_sound','sprite_sound','ability_sound'):
-                    if kind=='character_sound':
+                elif kind in ('battle_voice','character_sound','sprite_sound','ability_sound'):
+                    if kind=='battle_voice':
+                        # Battle event OP48 (801e8750 -> 800b838c). The table at
+                        # 800c35dc holds {first file, first sound} per voice set,
+                        # in directory 0x2d (80028470(0x2c,1)): file `first` is
+                        # the set's sequence and each following file one clip's
+                        # sample bank. Set 8 always loads its single bank.
+                        from .xenogears_disc import unpack
+                        voice_set,clip=divmod(identifier,256)
+                        overlay=unpack(self.disc.file(38))
+                        if hashlib.sha256(overlay).hexdigest()!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':raise ValueError('Unverified battle voice table.')
+                        if not 0<=voice_set<=10:raise ValueError('Invalid battle voice set.')
+                        rows=struct.unpack_from('<24H',overlay,0x800c35dc-0x8006faf0)
+                        first,first_sound=rows[voice_set*2:voice_set*2+2]
+                        clips=(rows[voice_set*2+2]-first-1) if voice_set<10 else 1
+                        if rows[22:24]!=(0,0) or not 0<=clip<clips or voice_set==8 and clip:raise ValueError('Invalid battle voice clip.')
+                        sequence=self.disc.file(self.disc.dirs[45]+first-2);embedded=self.disc.file(self.disc.dirs[45]+first-1+clip)
+                        sound_id=first_sound+clip
+                    elif kind=='character_sound':
                         from .battle_assets import BattleAssetImporter
                         from .rig_assets import RigAssetImporter
                         character,sound_id=divmod(identifier,256)
-                        if character not in (0,1,2):raise ValueError('Unverified character attack sound resource.')
+                        if not 0<=character<len(BattleAssetImporter.PARTY_SPRITE_FILES):raise ValueError('Unverified character attack sound resource.')
                         # Basic attack fragments use the character sprite's file
                         # number +17, in directory2D (battleSpriteLoader.cpp).
                         bundle=self.disc.file(self.disc.dirs[45]+BattleAssetImporter.PARTY_SPRITE_FILES[character]+15)
@@ -157,9 +174,24 @@ class AudioAssetImporter:
                 elif kind=='gear_sound':
                     from .rig_assets import RigAssetImporter
                     auxiliary,sound_id=divmod(identifier,256)
-                    if auxiliary not in (2,6,166,167,220):raise ValueError('Unverified Gear sound resource.')
+                    # Every listed bank is reached the same way: the Gear's
+                    # action-26 setup runs OP04, whose selector indexes the
+                    # table at Battle overlay 800c3530 and adds its operand.
+                    # Party Gears use selector 0 (base 1): Weltall 2, Heimdal 5
+                    # (`04 04 00 00`), Brigandier 6. Mounted enemies use
+                    # selector 2 (base 164): 166/167 in the cave, Schpariel
+                    # 173, Sword Seraph 194, Clawknight 198. Each resource is
+                    # directory 2A file bank-2 with two members, the second a
+                    # six-entry container whose entry 1 is sequence 256 on
+                    # resident bank 0 (checked below). 198 carries only that
+                    # sequence; its own samples are absent, not misplaced.
+                    if auxiliary not in (2,5,6,166,167,173,194,198,220):raise ValueError('Unverified Gear sound resource.')
                     resource=RigAssetImporter.parts(self.disc.file(self.disc.dirs[42]+auxiliary-2))
-                    sequence=RigAssetImporter.parts(resource[1])[1]
+                    if len(resource)!=2:raise ValueError('Gear sound resource is not a model and sound pair.')
+                    members=RigAssetImporter.parts(resource[1])
+                    if len(members)!=6:raise ValueError('Gear sound resource has no six-entry sound container.')
+                    sequence=members[1]
+                    if len(sequence)<24:raise ValueError('Gear sound resource has no sequence.')
                     bank=self.disc.file(24)
                     if sequence[:4]!=b'seds' or struct.unpack_from('<H',sequence,22)[0]!=0 or bank[:4]!=b'wds ' or struct.unpack_from('<H',bank,32)[0]!=0:
                         raise ValueError('Gear sound sequence does not match the verified sample bank.')
@@ -182,7 +214,7 @@ class AudioAssetImporter:
                     resident=self.disc.file(24)
                     if resident[:4]!=b'wds ' or struct.unpack_from('<H',resident,32)[0]!=0:raise ValueError('Missing resident music sample bank.')
                     if bank_id!=0:additional_banks=[resident]
-                if kind in ('gear_sound','gear_base_sound','party_gear_sound','battle_sound','sprite_sound','character_sound','ability_sound'):
+                if kind in ('gear_sound','gear_base_sound','party_gear_sound','battle_sound','battle_voice','sprite_sound','character_sound','ability_sound'):
                     # Sequences can select another bank with FC/7C while playing;
                     # the header's initial bank0 does not describe all instruments.
                     # Directory2C files5/6 supply the battle banks2/1. Leaving them

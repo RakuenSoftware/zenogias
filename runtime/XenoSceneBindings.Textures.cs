@@ -9,6 +9,8 @@ public sealed partial class XenoSceneBindings
 {
     /// <summary>Installed palette rows of the loaded field; bound before its programs compile.</summary>
     public XenoPaletteFades? PaletteFades { get; init; }
+    /// <summary>The fe d4 screen sprite block, once a script of this field binds it. Presentation, so it stays off the typed field state.</summary>
+    public XenoScreenSprites? ScreenSprites { get; private set; }
 
     private Func<XenoWorld, long> SpriteOperand(JsonElement command, string name)
     {
@@ -32,7 +34,7 @@ public sealed partial class XenoSceneBindings
         }
         if (bound) foreach (var property in operands.EnumerateObject())
             if (type == "screen.sprites" || !(property.Name == "sprite" || (type == "screen.sprite" ? property.Name is "x" or "y" : property.Name is "red" or "green" or "blue"))) throw new ArgumentException("Unbound " + type + " operand: " + property.Name);
-        var sprites = Field.ScreenSprites ??= new XenoScreenSprites(_scene); XenoPresentationAction apply;
+        var sprites = ScreenSprites ??= new XenoScreenSprites(_scene); XenoPresentationAction apply;
         if (type == "screen.sprites")
         {
             bool active = args.GetProperty("active").GetBoolean();

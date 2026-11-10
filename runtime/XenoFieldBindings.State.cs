@@ -12,7 +12,6 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
         Integer("audio_keep_mask",_=>field.AudioKeepMask,(_,value)=>field.AudioKeepMask=unchecked((ushort)value));
         Integer("presentation/sound_radius",_=>field.SoundRadius??0x3ff,(_,value)=>field.SoundRadius=value is >0 and <=short.MaxValue?(int)value:throw new ArgumentOutOfRangeException(nameof(value),"Invalid positional sound radius."));
         Integer("party_move_instant",_=>field.PartyMoveInstant,(_,value)=>field.PartyMoveInstant=unchecked((ushort)value));
-        Integer("presentation/player_speed_scale",_=>field.PlayerSpeedScale,(_,value)=>field.PlayerSpeedScale=unchecked((short)value));
         Integer("clock/mode",static world=>world.ClockMode,static (world,value)=>world.ClockMode=unchecked((int)value));
         Integer("clock/ticks",static world=>world.ClockTicks,static (world,value)=>world.ClockTicks=unchecked((int)value));
         Integer("presentation/menu_override",_=>field.MenuOverride,(_,value)=>field.MenuOverride=unchecked((short)value));
@@ -21,7 +20,7 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
         for(int register=0;register<5;register++)IntegerElement("script_registers/"+register.ToString(CultureInfo.InvariantCulture),"script_registers",register);
         Integer("audio_bank",_=>field.AudioBank,(_,value)=>field.AudioBank=checked((int)value));
         ReadOnlyInteger("_event_clock", _ => field.Events?.Tick ?? 0, advancesWithEventClock: true);
-        Integer("party_load/character",_=>field.StagedPartyCharacter,(_,value)=>field.StagedPartyCharacter=value is >=0 and <11 or 0xff?(int)value:throw new ArgumentOutOfRangeException(nameof(value),"Invalid staged party character."));
+        Integer("party_load/character",_=>field.StagedPartyCharacter,(_,value)=>field.StagedPartyCharacter=value is >=0 and <=XenoWorld.FieldGuest or 0xff?(int)value:throw new ArgumentOutOfRangeException(nameof(value),"Invalid staged party character."));
         ReadOnlyBoolean("gear_graphics",_=>field.GearGraphics);
         ReadDependency("gear_graphics","_event_clock");
         Integer("initialized_count", _ => field.InitializedCount, (_, value) => field.InitializedCount = checked((int)value));

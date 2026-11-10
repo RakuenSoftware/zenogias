@@ -42,6 +42,13 @@ class XenogearsDisc:
         'physical_exp_remaining':(0x44,'i'),'ether_exp_remaining':(0x48,'i'),
         'ether_level':(0x63,'B'),'level':(0x62,'B'),'kill_tracker':(0x3a,'H'),'commands_enabled':(0x7a,'H'),
         'weight_base':(0x77,'B'),'weight_extra':(0x78,'B'),
+        # Equipment-derived bytes the menu's recalculation (801e36d4) rebuilds, the weapon words it copies,
+        # Billy's four ammunition rows and the weight's tenths digit (801d78b8).
+        'attack_bonus':(0x28,'B'),'defence_bonus':(0x29,'B'),'agility_bonus':(0x2a,'B'),'ether_bonus':(0x2b,'B'),'ether_defence_bonus':(0x2c,'B'),
+        'hit_bonus':(0x2e,'B'),'evade_bonus':(0x2f,'B'),'bonus30':(0x30,'B'),'bonus31':(0x31,'B'),
+        'weapon_trait0':(0x0,'H'),'weapon_trait2':(0x2,'B'),'weapon_trait3':(0x3,'B'),
+        'second_weapon_trait0':(0x18,'H'),'second_weapon_trait2':(0x1a,'B'),'second_weapon_trait3':(0x1b,'B'),
+        **{f'ammunition_{slot}':(0x6f+slot,'B') for slot in range(4)},'weight_tenths':(0x79,'B'),
         **{f'status{offset:x}':(offset,'H') for offset in (0x32,0x34,0x36,0x38,0x7c,0x7e,0x80,0x82,0x84,0x86,0x88,0x8a,0x8c,0x8e)},
     }
     # Original Gear records begin at kernel offset 0x978. The retail
@@ -89,6 +96,7 @@ class XenogearsDisc:
         'gear_ether_defence':(0x72,'H'),
         'gear_weight_capacity':(0x75,'B'),
         'gear_status7e':(0x7e,'H'),
+        'gear_frame_attribute9c':(0x9c,'B'),
         'gear_frame_attribute9d':(0x9d,'B'),
         'gear_frame_attribute9e':(0x9e,'B'),
         'gear_frame_attribute9f':(0x9f,'B'),

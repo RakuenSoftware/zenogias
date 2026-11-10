@@ -45,6 +45,11 @@ public sealed partial class XenoWorld
         Battle = new(this); return Battle;
     }
 
+    /// <summary>The fighter in a battle slot. The battle loader (801e53dc) tests each party slot against the
+    /// party frame word (8006f366) and packs the survivors in slot order, so a masked member keeps its party
+    /// slot but does not fight. Retail also ANDs the available word (8006f364); every party instruction that
+    /// adds a member marks it available, so only field opcode bb on a current member could differ, and
+    /// <see cref="CharacterState.Available"/> is not consulted here.</summary>
     public CharacterState? BattlePartyMember(int slot)
     {
         if((uint)slot>=3)throw new ArgumentOutOfRangeException(nameof(slot));
@@ -79,6 +84,14 @@ public sealed partial class CharacterState(int id)
     public long Hp, MaxHp, Ep, MaxEp;
     public int Attack, Defence, Armour, Hit, Evade, SpecialAccuracy, Agility, Ether, EtherDefence;
     public int WeaponId, WeightBase, WeightExtra;
+    /// <summary>Record bytes +0x28..0x2c, +0x2e..0x31: what the equipped accessories add; rebuilt by the menu's recalculation (801e36d4).</summary>
+    public int AttackBonus, DefenceBonus, AgilityBonus, EtherBonus, EtherDefenceBonus, HitBonus, EvadeBonus, Bonus30, Bonus31;
+    /// <summary>Record +0 (u16), +2, +3 copied from the equipped weapon, and +0x18, +0x1a, +0x1b from the second one (command loadout 4).</summary>
+    public int WeaponTrait0, WeaponTrait2, WeaponTrait3, SecondWeaponTrait0, SecondWeaponTrait2, SecondWeaponTrait3;
+    /// <summary>Record +0x79: the tenths digit of the body weight (801d78b8).</summary>
+    public int WeightTenths;
+    /// <summary>Record +0x6f..0x72: the ammunition rows of a gun user.</summary>
+    public int[] Ammunition { get; } = new int[4];
     public int PowerTrait0,PowerTrait1,PowerTrait2,PowerTrait3;
     public bool Mounted, Available, PartyLocked;
     public int[] Accessories { get; } = new int[3];
@@ -174,6 +187,8 @@ public sealed partial class GearState
     private StatusValue _status7c,_status7e,_status80,_status82,_status84,_status86;
     internal bool InEncounter;
     public int Status7e { get=>_status7e.Current(InEncounter);set=>_status7e.Set(value,InEncounter); }
+    /// <summary>Gear byte 9ch: the tenths removed from a grazing Gear hit (retail 8009d21c), before part bonuses.</summary>
+    public int FrameAttribute9c;
     public int FrameAttribute9d;
     public int FrameAttribute9e;
     public int FrameAttribute9f;

@@ -74,7 +74,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             {
                 if (!world.Roster.TryGet(character, out var actor)) continue;
                 int current = actor.ApPerTurn;
-                if (current < 3 || current > 6 || current == 6 && !results.AdvancedDeathblows) continue;
+                if (current < 3 || current > 6 || current == 6 && !world.AdvancedDeathblows) continue;
                 if ((uint)character >= results.ApThresholds.Length || results.ApThresholds[character].Length <= current - 3) return new(false, "Missing AP progression threshold.");
                 if (actor.Level >= results.ApThresholds[character][current - 3]) actor.ApPerTurn = current + 1;
             }
@@ -91,7 +91,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 ref var notice = ref results.Unlocks[slot]; int level = actor.Level, physical = actor.Abilities0, ether = actor.Abilities1;
                 for (int candidate = 0; candidate < 13; candidate++)
                 {
-                    if (candidate == 7 && !results.AdvancedDeathblows) break;
+                    if (candidate == 7 && !world.AdvancedDeathblows) break;
                     int mask = 0x8000 >> candidate; if ((physical & mask) != 0) continue;
                     if (level < profile.Levels[candidate]) break;
                     var required = profile.Primary[candidate]; bool learned = true;
@@ -325,8 +325,18 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 foreach (var target in arguments.Targets)
                 {
                     if ((action.TargetMask & (1 << target.Slot)) == 0) continue;
-                    if ((uint)target.Slot >= recipients.Length || recipients[target.Slot] is not { } steps) return new(false, "Missing combat target command profile.");
+                    var targetRecipients = recipients;
+                    if (participant.Mounted && !target.Mounted && action.DamageRecord is < 3 or >= 12 and < 15)
+                    {
+                        // Retail 8009ca90: against a recipient on foot a Gear's basic records 0..2 use
+                        // records 15..17, and its mode-4 records 12..14 use the same three.
+                        int footRecord = action.DamageRecord < 3 ? action.DamageRecord + 15 : action.DamageRecord + 3;
+                        if ((uint)footRecord >= profile.Records.Length || profile.Records[footRecord] is not { } foot) return new(false, "Unsupported Gear record against a recipient on foot.");
+                        targetRecipients = foot;
+                    }
+                    if ((uint)target.Slot >= targetRecipients.Length || targetRecipients[target.Slot] is not { } steps) return new(false, "Missing combat target command profile.");
                     var result = executor.ExecuteSteps(world, steps); if (!result.Succeeded) return result;
+                    if (participant.Mounted) AdvanceAttackLevel(battle, participant, action.DamageRecord);
                     for (int slot = 0; slot < BattleState.SlotCount; slot++) if (battle.Damage[slot].Type != -1) aggregate[slot] = battle.Damage[slot];
                 }
                 aggregate.CopyTo(battle.Damage);
@@ -397,7 +407,18 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     if (battle.StatusExpiration.Completed != battle.StatusExpiration.Requested) return CommandResult.Success;
                     battle.Phase = slot < 3 ? BattlePhase.Player : BattlePhase.Enemy; cycle.Requested = checked(cycle.Requested + 1);
                     var actor = participant.Character; actor.EntityFlags &= 254;
-                    if (slot < 3) { battle.RemainingAp = actor.ApPerTurn; battle.Chain = 0; battle.PlayerHitMask = 0; battle.FormationCommitted = false; }
+                    if (slot < 3)
+                    {
+                        battle.RemainingAp = actor.ApPerTurn; battle.Chain = 0; battle.PlayerHitMask = 0; battle.FormationCommitted = false;
+                        // Retail 80085e78/8008024c clear the Gear input state; 8009a2d4 latches the attack level.
+                        battle.GearStep = 0; battle.GearTier = -1; battle.GearTurnLevel = participant.AttackLevel;
+                        if (participant.Mounted && participant.AttackLevel == 3 && world.AdvancedDeathblows)
+                        {
+                            // 8009a6cc..8009a728 rolls for mode 4 here. Its chance needs pilot level 50 (8009a4dc).
+                            if (actor.Level >= 50) return new(false, "Unconverted Gear mode-4 entry.");
+                            Roll(world);
+                        }
+                    }
                     else
                     {
                         battle.Decisions.ReadySlot = -1; battle.Decisions.TurnSlot = slot;
@@ -711,6 +732,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             var participant = arguments.Target;
             if (participant == null || !ReferenceEquals(battle[participant.Slot], participant) || !participant.Filled) return new(false, "Invalid status participant.");
             var actor = participant.Character; int expired = 0;
+            // Retail 800998d0: a mounted participant runs only the Gear routine and reports no notice.
+            if (participant.Mounted) { ExpireGearStatus(actor); battle.StatusExpiration.ExpiredMask = 0; battle.StatusExpiration.Completed = battle.StatusExpiration.Requested; return CommandResult.Success; }
             for (int index = 1; index <= 13; index++)
             {
                 int active = index == 1 ? actor.Status7c : index <= 3 ? actor.Status80 : index <= 8 ? actor.Status84 : index <= 11 ? actor.Status88 : actor.Status8c;
@@ -797,6 +820,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             }
             return CommandResult.Success;
         }
+        if (arguments.Operation == CombatOperation.GearStatus) return ExecuteGearStatus(world, battle, arguments);
+        if (arguments.Operation == CombatOperation.GearFuel) return ExecuteGearFuel(battle, arguments);
         if (arguments.Operation == CombatOperation.Physical)
         {
             var attacker = arguments.Attacker; var target = arguments.Target;
@@ -806,6 +831,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             var a = attacker.Character; var t = target.Character;
             ref var packet = ref battle.Damage[targetSlot];
             foreach (ref var result in battle.Damage.AsSpan()) { result.Type = -1; result.Amount = 0; }
+            if (attacker.Mounted) return ExecuteGearPhysical(world, battle, arguments, attacker, target);
             bool ether=(arguments.AttackFlags&0x100)!=0;
             if ((t.Status34 & (ether?0x4000:0x8000)) != 0) { packet.Type = 0; return CommandResult.Success; }
             int aAccuracy = a.Status84 | a.Status86, tAccuracy = t.Status84 | t.Status86;
@@ -837,51 +863,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     }
                 }
             }
-            int factor = 4 + ((aAccuracy & 0x2000) != 0 ? 1 : 0) - ((aStatus & 0x200) != 0 ? 1 : 0);
-            if (!ether && !attacker.Mounted && (aAccuracy & 0x400) != 0)
-            {
-                int divisor = unchecked((int)a.MaxHp) / 10;
-                if (divisor == 0) return new(false, "Integer division by zero.");
-                factor += 10 - unchecked((int)a.Hp) / divisor;
-            }
-            // Retail 80096fbc: mounted power comes from the same pilot-owned Gear,
-            // without applying the on-foot attack/desperation multiplier.
-            var gear = a.Gear;
-            int offence = attacker.Mounted
-                ? gear.EngineOutput * (gear.PowerScale + (((gear.Status80 | gear.Status82) & 0x1000) != 0 ? 2 : 0))
-                : a.Attack * (factor & 255) / 4;
-            int components = arguments.PowerComponents, componentPower = 0;
-            if (components != 0)
-            {
-                if ((components & (attacker.Mounted?0x18:0x08))!=0)return new(false,"Unsupported physical power component selector.");
-                if ((components & 0x80) != 0) componentPower += attacker.Mounted?gear.PowerTrait0:a.PowerTrait0;
-                if ((components & 0x40) != 0) componentPower += attacker.Mounted?gear.PowerTrait1:a.PowerTrait1;
-                if ((components & 0x20) != 0) componentPower += attacker.Mounted?gear.PowerTrait2:a.PowerTrait2;
-                if ((components & 0x10) != 0) componentPower += a.PowerTrait3;
-                if ((aElement & 1) != 0) componentPower += componentPower / 2;
-            }
-            if(arguments.PowerMode==1)
-            {
-                int etherFactor=4+((aPower&0x8000)!=0?1:0)-((a.Status80&0x400)!=0?1:0);
-                offence=a.Ether;
-                if(ether)offence=offence*(etherFactor&255)/4*((aPower&0x2000)!=0?2:1);
-                componentPower=0;
-            }
-            offence = unchecked((ushort)(arguments.PowerMode == 2 ? (offence + componentPower) * arguments.Power / 20 : offence + componentPower));
-            if (arguments.Party && a.CommandLoadout == 10) offence = unchecked((ushort)(offence + offence / 5));
-            int defence = target.Mounted ? t.Gear.Armour : t.Defence + t.Armour;
-            if (!target.Mounted && (tAccuracy & 0x100) != 0) defence = t.Defence * 3 / 2 + t.Armour;
-            if(arguments.DefenceMode==1)defence=t.EtherDefence*(ether && (tPower&0x4000)!=0?3:2)/2;
-            defence = unchecked((ushort)defence);
-            int dead = 0;
-            for (int slot = 0; slot < 3; slot++) if (battle[slot].Filled && (battle[slot].Character.Status7c & 0x8000) != 0) dead++;
-            int traits = t.Status32;
-            if (!target.Mounted && dead > 0)
-            {
-                if (!ether && (traits & 4) != 0) defence = unchecked((ushort)(defence * (4 - dead) / 4));
-                if (!ether && (traits & 2) != 0) defence = unchecked((ushort)(defence * (dead + 2) / 2));
-                if ((traits & 1) != 0) defence = unchecked((ushort)(defence * (dead + 2) / 2));
-            }
+            if (!Offence(arguments, attacker, target, out int offence, out var offenceError)) return new(false, offenceError!);
+            int defence = Defence(battle, arguments, target);
             if ((aPower & 8) != 0) offence = unchecked((ushort)(offence + offence / 5));
             if ((aPower & 2) != 0) offence = unchecked((ushort)(offence + offence / 10));
             if ((aPower & 4) != 0) offence = unchecked((ushort)(offence - offence / 5));
@@ -893,21 +876,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             int tStatus80 = t.Status80, aStatus80 = a.Status80;
             if ((tStatus80 & 0x40) != 0) { defence = unchecked((ushort)(defence - defence / 4)); t.Status80 = tStatus80 & 0xffbf; }
             if ((aStatus80 & 0x80) != 0) { offence = unchecked((ushort)(offence - offence / 4)); a.Status80 = aStatus80 & 0xff7f; }
-            int attackElements = attacker.Mounted ? a.Gear.Status84 | a.Gear.Status86 : aElement;
-            int targetElements = target.Mounted ? t.Gear.Status84 | t.Gear.Status86 : tElement;
-            int weaponElement=attackElements>>12;
-            int element = arguments.Element!=0?arguments.Element:weaponElement, resistance = (targetElements >> 8) & 15;
-            int weak = t.Status38 & element & 63; int elementFactor = weak != 0 ? ((t.Status38 & 0x40) != 0 ? 18 : 15)+((element&weaponElement)!=0?2:0) : 10;
-            if((resistance&element)!=0)
-            {
-                int reduction=(targetElements&4)!=0?6:3;
-                if(ether){elementFactor-=reduction;if((targetElements&8)!=0)hit=4;}
-                if((targetElements&2)!=0){elementFactor-=reduction;if((targetElements&8)!=0)hit=4;}
-            }
-            if (element == 2 && (resistance & 1) != 0 || element == 1 && (resistance & 2) != 0 || element == 4 && (resistance & 8) != 0 || element == 8 && (resistance & 4) != 0) elementFactor += 3;
-            offence = unchecked((ushort)(offence * Math.Max(1, elementFactor) / 10));
-            if ((a.Status32 & 16) != 0) offence = unchecked((ushort)(offence + offence / 5));
-            if ((traits & 16) != 0) defence = unchecked((ushort)(defence + defence / 5));
+            ElementModifier(arguments, attacker, target, ref offence, ref defence, ref hit);
             int amount = unchecked((offence * (ether?5:4) - defence * (ether?4:3)) * (arguments.PowerMode == 2 || (arguments.AttackFlags & 0x400) != 0 ? 20 : arguments.Power)) / 20;
             if (amount < 1) amount = 0;
             else
@@ -932,6 +901,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             var a = attacker.Character; var t = target.Character;
             ref var packet = ref battle.Damage[targetSlot];
             ref var self = ref battle.Damage[actorSlot];
+            if (arguments.Operation == CombatOperation.PostAttack && attacker.Mounted) return GearPostAttack(world, battle, attacker, target);
             uint seed = world.RandomSeed;
             if (arguments.Operation == CombatOperation.Drain)
             {

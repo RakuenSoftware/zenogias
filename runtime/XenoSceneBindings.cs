@@ -35,7 +35,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         for(int slot=0;slot<3;slot++)
         {
             int selected=slot;string address="party_actors/"+slot;
-            ReadOnlyInteger(address,world=>selected<world.Roster.Active.Count && partyActors!=null && partyActors.TryGetValue(world.Roster.Active[selected].Id,out string? actor)?int.Parse(actor,CultureInfo.InvariantCulture):255);
+            ReadOnlyInteger(address,world=>partyActors!=null && partyActors.TryGetValue(world.PartyIdentity(selected),out string? actor)?int.Parse(actor,CultureInfo.InvariantCulture):255);
             ReadDependency(address,"party");ReadDependency(address,"_event_clock");
         }
 
@@ -108,7 +108,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         ReadDependency("presentation/actor_tick","_event_clock");
         ReadOnlyText("encounters/controlled_actor",_=>scene.ControlEnabled?scene.PlayerId:"");
         ReadDependency("encounters/controlled_actor","_event_clock");
-        RegisterCameraState(program);RegisterBattleDrawingState(program,campaign);
+        RegisterCameraState(program);RegisterBattleDrawingState(program,campaign);RegisterPlayerControlState();
         if (field.Cinematic!=null)
             foreach (string resource in new[]{"gear_positions","gear_home"})
             {
@@ -166,6 +166,9 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             // fe 05 compares the body's current walkmesh layer (entity +0x10), which the renderer owns.
             ReadOnlyInteger("entities/"+actorId+"/walkmesh_layer",_=>scene.ActorWalkmeshes.GetValueOrDefault(actorId));
             ReadDependency("entities/"+actorId+"/walkmesh_layer","_event_clock");
+            // Movement classes are flags0 bits 0x100/0x200/0x400 (8007c298: (flags0>>8)&7 against the material's blocked classes).
+            ReadOnlyInteger("entities/"+actorId+"/movement_class",_=>(body.Flags0>>8)&7);
+            ReadDependency("entities/"+actorId+"/movement_class","entities/"+actorId+"/flags0");
             ReadOnlyBoolean("encounters/dialogues/"+actorId,_=>scene.Dialogues.ContainsKey(actorId));
             ReadDependency("encounters/dialogues/"+actorId,"_event_clock");
             // Source script coordinates address the actual actor root. No script-position bank is copied each tick.
@@ -273,6 +276,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         if (type == "game.menu") return BindFieldMenu(command);
         if (type == "movie.play") return BindMovie(command);
         if (type == "battle.play") return BindBattleHandoff(command);
+        if (type == "battling.play") return BindBattlingHandoff(command);
         if(type=="battle.return_destination")
         {
             var cinematic=Field.Cinematic??throw new ArgumentException("A battle destination needs its cinematic owner.");
@@ -281,6 +285,13 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             if((uint)field>65535 || (uint)entry>65535 || (uint)mode>65535 || (uint)yaw>65535)throw new ArgumentException("Invalid original battle destination.");
             var destination=new FieldDestination(field,entry,mode,WorldMap:(field&0x4000)!=0?new WorldMapArrival(yaw,mode):null);
             var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{cinematic.ReturnDestination=destination;return Error.Ok;});return _=>prepared;
+        }
+        if(type=="battle.field_return_mode")
+        {
+            var cinematic=Field.Cinematic??throw new ArgumentException("A field return mode needs its battle event owner.");
+            foreach(var property in args.EnumerateObject())if(property.Name!="mode")throw new ArgumentException("Unbound field return argument: "+property.Name);
+            var mode=args.GetProperty("mode").GetInt32() switch {0=>BattleReturnMode.Reveal,1=>BattleReturnMode.BrightnessRamp,_=>throw new ArgumentException("Unknown field return mode.")};
+            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{cinematic.FieldReturn=mode;return Error.Ok;});return _=>prepared;
         }
         if(type=="light.point")
         {
@@ -340,11 +351,14 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         }
         if (type == "actor.collision_surface")
         {
-            foreach (var property in args.EnumerateObject()) if (property.Name is not ("actor" or "enabled")) throw new ArgumentException("Unbound collision surface argument: " + property.Name);
+            foreach (var property in args.EnumerateObject()) if (property.Name is not ("actor" or "enabled" or "carry")) throw new ArgumentException("Unbound collision surface argument: " + property.Name);
             if (command.TryGetProperty("args_from", out var operands) && operands.EnumerateObject().MoveNext()) throw new ArgumentException("Collision surfaces need a prepared policy.");
-            string actor = args.GetProperty("actor").GetString()!; bool enabled = !args.TryGetProperty("enabled", out var value) || value.GetBoolean(); var scene = _scene;
+            string actor = args.GetProperty("actor").GetString()!; var scene = _scene;
+            // Source flags4 0x40 makes the surface turn the body standing on it; a write of either bit leaves the other.
+            bool? carry = args.TryGetProperty("carry", out var turning) ? turning.GetBoolean() : null;
+            bool? enabled = args.TryGetProperty("enabled", out var value) ? value.GetBoolean() : carry.HasValue ? null : true;
             if (scene.PrepareSurfaceProbe(actor) != Error.Ok) throw new ArgumentException("No installed collision surface actor: " + actor);
-            var prepared = new XenoPresentation((XenoWorld _, in PresentationReceipt _) => scene.SetActorCollisionSurface(actor, enabled)); return _ => prepared;
+            var prepared = new XenoPresentation((XenoWorld _, in PresentationReceipt _) => scene.SetActorCollisionSurface(actor, enabled, carry)); return _ => prepared;
         }
         if (type is "lighting.directional" or "lighting.distance" or "environment.ambient" or "environment.fog" or "camera.shake" or "presentation.pause") return BindEnvironment(command);
         if (type is "camera.orbit_control" or "camera.orbit_stops") return BindCameraOrbitControl(command);
@@ -526,6 +540,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         }
         if (type is "camera.point" or "camera.capture" or "camera.script" or "camera.frustum_offset" or "camera.view_rotation" or "camera.hold" or "camera.follow" or "camera.geometry") return BindCamera(command);
         if (type is "actor.motion" or "actor.motion_reset" or "actor.motion_step" or "actor.motion_steer") return BindActorMotion(command);
+        if (type == "actor.control") return BindControlTransfer(command);
         if (type is "actor.move" or "actor.jump" or "actor.follow" or "actor.walk_heading" or "actor.stop") return BindActorTravel(command);
         if (type is "party.move" or "party.face") return BindPartyTravel(command);
         if (type is "actor.reinitialize" or "party.regroup") return BindPartyReinitialization(command);

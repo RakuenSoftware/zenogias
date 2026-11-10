@@ -15,6 +15,22 @@ from .xenogears_disc import unpack
 
 class FieldAssetImporter:
     @classmethod
+    def install_party_drawings(cls,disc,destination,identities=range(12)):
+        """Install the on-foot drawing bank of each party identity.
+
+        Retail 0x8001ad4c/0x8008a7dc address directory 4 at identity+5
+        (one-based files) for every identity a party slot can hold: the eleven
+        character records and identity 11, the field guest Margie.
+        """
+        from .character_assets import CharacterAssetImporter
+        assets={}
+        for character in identities:
+            if character not in range(12):raise ValueError('Invalid party identity.')
+            identifier='fei' if character==0 else 'citan' if character==2 else f'party-{character}'
+            assets.update(CharacterAssetImporter(unpack(disc.file(disc.dirs[4]+character+3))).install(destination,identifier))
+        return assets
+
+    @classmethod
     def install_intro(cls, disc, destination, *, audio_cache=None):
         """Install the opening through Blackmoon Forest and Dazil privately.
 
@@ -35,15 +51,14 @@ class FieldAssetImporter:
         font = DialogueFontImporter.export(disc,destination)
         assets.update(DialoguePortraitImporter.install(disc,destination))
         assets.update(ShopAssetImporter(disc).install(destination))
+        from .main_menu import MainMenuImporter
+        assets.update(MainMenuImporter(disc).install(destination))
         for key,filename in [('font.dialogue','dialogue-font.json'),('graphics/dialogue.font','dialogue-font.png')]:
             assets[key] = dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
         with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:
             temporary = Path(temporary)
             assets.update(cls.install_fields(disc,destination,(4,2,3,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26,29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,62,72,281,*CAVE_FIELDS,71)))
-            # Retail playable-character batches address directory 4 at character+5 (one-based files).
-            for character in range(11):
-                identifier='fei' if character==0 else 'citan' if character==2 else f'party-{character}'
-                assets.update(CharacterAssetImporter(unpack(disc.file(disc.dirs[4]+character+3))).install(destination,identifier))
+            assets.update(cls.install_party_drawings(disc,destination))
             assets.update(BattleAssetImporter(disc,2,1).install(destination))
             from .worldmap_assets import WorldMapAssetImporter
             assets.update(WorldMapAssetImporter(disc).install(destination))
@@ -550,7 +565,12 @@ class FieldAssetImporter:
                     # Retail 80082620 slides a grounded body down flag 0x400000 (steep) and 0x20000 (slip)
                     # triangles at half its accumulated fall speed, capped at 0x18 or 0x0c: 12 or 6
                     # source units per 30 Hz frame.
-                    **(dict(slide_speed=(12 if material_flags & 0x400000 else 6)*30/64) if material_flags & 0x420000 else {})))
+                    **(dict(slide_speed=(12 if material_flags & 0x400000 else 6)*30/64) if material_flags & 0x420000 else {}),
+                    # The same routine carries a body over a pushing triangle (800826cc -> 8007b614): bits 9..10
+                    # index the speeds 4/8/16/32 source units per 30 Hz frame (800adfc4), bits 11..13 the eight
+                    # 12-bit directions 0xc00, 0xe00, 0, 0x200 .. 0xa00 (800adfa8) whose step is (cos, -sin).
+                    # Bit 0x8000 pushes a grounded body, bit 0x4000 a jumping one (flags0 & 0x41800).
+                    **(dict(surface_push=dict(speed=(4<<((material_flags>>9)&3))*30/64,heading=(((material_flags>>11)&7)*0x200+0xc00&0xfff)*math.tau/4096+math.pi/2,grounded=bool(material_flags&0x8000),airborne=bool(material_flags&0x4000))) if material_flags & 0xc000 else {})))
             vertices = []
             for i in range(maximum + 1):
                 x, y, z = struct.unpack_from('<3h', data, vertices_offset + i * 8)

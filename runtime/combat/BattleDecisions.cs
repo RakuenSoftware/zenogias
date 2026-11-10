@@ -25,6 +25,8 @@ public readonly record struct BattleWaypoint(Vector3 Position,int Animation);
 
 /// <summary>One installed button choice for one participant. Costs and drawings do not select another battle loop.</summary>
 public readonly record struct BattlePlayerAttack(int DamageRecord,int Animation,int ActionPoints,int Fuel,int NextChain,bool Relocate);
+/// <summary>One of a party Gear's fifteen attack records: three basic attacks, nine tier Deathblows and three mode-4 records.</summary>
+public readonly record struct BattleGearAttack(int DamageRecord,int Animation,int Fuel,bool Installed);
 
 public sealed partial class AttackProfile
 {
