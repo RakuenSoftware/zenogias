@@ -194,12 +194,6 @@ text = "Display and graphics"
 layout_mode = 2
 OriginalFrameRate = 30
 
-[node name="EnhancedSprites" type="CheckButton" parent="Settings/Scroll/Options"]
-layout_mode = 2
-text = "Enhanced sprites"
-tooltip_text = "Smooths pixel-art edges while keeping sprites at their original size. Higher-resolution content-pack sprites are used as supplied."
-button_pressed = true
-
 [node name="DisplayHint" type="Label" parent="Settings/Scroll/Options"]
 layout_mode = 2
 text = "Fullscreen uses the display’s native resolution.
