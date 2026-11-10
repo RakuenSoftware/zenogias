@@ -42,7 +42,7 @@ public partial class AuthoredRegisterContracts : Node, IFlowPresentation<XenoPre
             var near=Box(field,new(-6,0,-30),6,new Color(0,1,0)); var far=Box(field,new(60,0,-300),60,new Color(0,0,1));
             field.SetCameraScriptMode(true);
             if (field.SnapCamera(CameraPart.Eye,Vector3.Zero)!=Error.Ok || field.SnapCamera(CameraPart.Target,new(0,0,-10))!=Error.Ok) throw new Exception("The contract camera rejected its pose.");
-            XenoFieldState state; var programs=new FlowProgram<XenoWorld,XenoPresentation>[9];
+            XenoFieldState state; var programs=new FlowProgram<XenoWorld,XenoPresentation>[11];
             using (var source=JsonDocument.Parse("""
                 {"source":{"field":2,"variable_signed":{"1024":true,"1026":true,"1028":true}},"world":{"vars":{"1024":3000,"1026":0,"1028":0},"entities":{}},"catalog":[
                  {"id":"authored-limit","repeatable":true,"entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"camera.depth_limit","args":{"slot":640},"await":false}],"end":"complete"}]}}},
@@ -56,7 +56,9 @@ public partial class AuthoredRegisterContracts : Node, IFlowPresentation<XenoPre
                    "effects":[{"op":"set","path":["marker_registers","2"],"value":4660},{"op":"copy","path":["marker_registers","4"],"value_path":["vars","1024"],"bits":16,"signed":false},{"op":"set","path":["marker_registers","3"],"value":0},{"op":"set","path":["marker_registers","5"],"value":0},{"op":"set","path":["marker_registers","6"],"value":1},
                     {"op":"copy","path":["vars","1028"],"value_path":["marker_registers","2"]}],
                    "commands":[{"type":"roster.overwrite","args":{"source":2,"destination":9},"await":false}],"end":"complete"}]}}},
-                 {"id":"music-restore","repeatable":true,"entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"music.transpose","args":{"semitones":0,"ticks":0},"await":false},{"type":"music.tempo","args":{"scale":1,"ticks":1},"await":false}],"end":"complete"}]}}}]}
+                 {"id":"music-restore","repeatable":true,"entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"music.transpose","args":{"semitones":0,"ticks":0},"await":false},{"type":"music.tempo","args":{"scale":1,"ticks":1},"await":false}],"end":"complete"}]}}},
+                 {"id":"battling-bout","repeatable":true,"entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"battling.play","args":{"launch":0,"rule":0,"opponent_gear":5,"rounds":3},"args_from":{"player_gear":["vars","1024"],"level":["vars","1026"]},"await":true}],"end":"complete"}]}}},
+                 {"id":"battling-result","repeatable":true,"entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"effects":[{"op":"copy","path":["vars","1028"],"value_path":["battling","result"],"bits":16,"signed":true,"rounding":"floor"}],"end":"complete"}]}}}]}
                 """))
             {
                 var bindings=new XenoSceneBindings(source.RootElement,field,_audio,static (_,_)=>null);
@@ -99,6 +101,23 @@ public partial class AuthoredRegisterContracts : Node, IFlowPresentation<XenoPre
             if (_events.Status(5)!=FlowStatus.Complete) _events.Cancel(5);
             state.Variables.Write(1026,2);
             GD.Print("XENO_AUTHORED_BATTLE_ENTRY_PASS field_defaults=0,5 scripted_register=1 encounter_register=1 bound_mode=1 still_tiles_keep_music=1 unknown_mode_rejected=1");
+
+            // fe bf / fe c0: the Battling launch carries six byte operands and owns its completion; the result is read-only.
+            var battling=state.Battling;
+            _lastCommand=Error.Ok; _events.Start(9); _events.Drain();
+            // Variable operands store their low byte (800acdec then sb): 3000 & 0xff = 184.
+            if (_lastCommand!=Error.Ok || battling.Active!=new BattlingRequest(BattlingLaunch.Bout,BattlingRule.Bout,184,5,3,2) || _events.Status(9)==FlowStatus.Complete) throw new Exception("The Battling launch lost an operand or completed by itself: "+battling.Active);
+            var held=battling.Receipt; _events.Start(9); _events.Drain();
+            if (battling.Receipt!=held) throw new Exception("A second Battling launch replaced the active one.");
+            Run(10); if (state.Variables.Read(1028,false)!=0) throw new Exception("An undecided bout must read result 0.");
+            if (!battling.Finish(_events,battling.Receipt,0x86) || battling.Active.HasValue) throw new Exception("The Battling launch lost its owner."); _events.Drain();
+            if (_events.Status(9)!=FlowStatus.Complete) throw new Exception("The lobby script did not resume behind its Battling launch.");
+            Run(10); if (state.Variables.Read(1028,false)!=0x86) throw new Exception("fe c0 must copy the Battling result byte.");
+            state.Variables.Write(1024,3000);
+            _events.Start(9); _events.Drain(); var first9=battling.Receipt;
+            if (!battling.Cancel(first9) || battling.Active.HasValue || battling.Result!=0x86) throw new Exception("Cancelling a Battling launch must release it and keep the last result.");
+            _events.Cancel(9);
+            GD.Print("XENO_AUTHORED_BATTLING_PASS literal_operands=4 bound_low_bytes=2 owns_completion=1 result_register=0x86 resumes_script=1 cancel_releases=1");
 
             // fe 0f: transposition is independent of tempo.
             if (_audio.PlayMusic(stream,"contract")!=Error.Ok) throw new Exception("The contract music did not start.");
