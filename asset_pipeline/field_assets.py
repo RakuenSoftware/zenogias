@@ -121,6 +121,8 @@ class FieldAssetImporter:
                 encounters=BattleAssetImporter(disc,field,0)
                 for formation,weight in enumerate(encounters.encounter_weights):
                     if formation and weight:assets.update(BattleAssetImporter(disc,field,formation).install(destination,audio_cache=audio_cache))
+            # Field 70's script plays the Calamity (battle 15) after main power.
+            assets.update(BattleAssetImporter(disc,70,15).install(destination,audio_cache=audio_cache))
             cinematic=json.loads((destination/assets['battle.2.1.cinematic']['file']).read_text())
             requests.update(tuple(request) for request in cinematic['audio_requests'])
             assets.update(AudioAssetImporter.install(disc,destination,requests,cache=audio_cache))

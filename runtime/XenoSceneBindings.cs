@@ -402,8 +402,8 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             if (_bindRig == null) throw new ArgumentException("No installed rig resource importer is bound.");
             var prepared = _bindRig(command); return _ => prepared;
         }
-        if (type is "rig.animation" or "rig.stop" or "rig.wait" or "rig.root_stop" or "rig.terrain_follow" or "rig.heading" or "rig.ribbon" or "actor.rig_visible" or "rig.part_visible") return BindRigPresentation(command);
-        if (type is "actor.attach" or "actor.detach" or "actor.remove" or "actor.parent") return BindActorAttachment(command);
+        if (type is "rig.animation" or "rig.stop" or "rig.wait" or "rig.root_stop" or "rig.terrain_follow" or "rig.heading" or "rig.ribbon" or "actor.rig_visible" or "rig.part_visible" or "rig.copy_pose") return BindRigPresentation(command);
+        if (type is "actor.attach" or "actor.detach" or "actor.remove" or "actor.parent" or "actor.camera_space") return BindActorAttachment(command);
         if (type is "actor.offset" or "actor.owner" or "actor.protect" or "actor.clear_owned" or "actor.retire" or "actor.transform_track") return BindActorCue(command);
         if (type == "actor.deformation")
         {
@@ -623,7 +623,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                 bool accepted = type switch
                 {
                     "sound.play" => property.Name is "asset" or "channel" or "channels" or "volume" or "pan" or "loop" or "actor",
-                    "sound.stop" => property.Name == "channel", "sound.pan" => property.Name is "channel" or "pan",
+                    "sound.stop" => property.Name is "channel" or "asset", "sound.pan" => property.Name is "channel" or "pan",
                     "sound.volume" => property.Name is "asset" or "channel" or "volume" or "ticks", "sound.wait" => property.Name == "channels",
                     "music.play" => property.Name is "asset" or "key" or "volume", "music.stop" => false,
                     "music.fade" => property.Name is "volume" or "ticks", "music.tempo" => property.Name is "scale" or "ticks", _ => false
@@ -655,6 +655,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                 case "sound.play":
                 case "music.play":
                 case "sound.volume" when args.TryGetProperty("asset",out _):
+                case "sound.stop" when args.TryGetProperty("asset",out _):
                     var identifier = args.GetProperty("asset"); string id = identifier.ValueKind == JsonValueKind.String ? identifier.GetString()! : identifier.GetInt32().ToString(CultureInfo.InvariantCulture);
                     string family = type == "music.play" ? "music" : "sound";
                     if (!_streams.TryGetValue((family, id), out var stream))
@@ -664,6 +665,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                         _streams.Add((family, id), stream);
                     }
                     if (type == "music.play") { string key = args.TryGetProperty("key", out var explicitKey) ? explicitKey.GetString()! : id; apply = (XenoWorld world, in PresentationReceipt _) => audio.PlayMusic(stream, key, checked((float)volume(world))); }
+                    else if(type=="sound.stop"){if(args.TryGetProperty("channel",out _))throw new ArgumentException("A sound stop selects a channel or an asset.");apply=(XenoWorld _,in PresentationReceipt _)=>audio.StopSound(stream);}
                     else if(type=="sound.volume")apply=(XenoWorld world,in PresentationReceipt _)=>audio.FadeSound(stream,(float)volume(world),checked((int)ticks(world)));
                     else
                     {

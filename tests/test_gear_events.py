@@ -183,6 +183,32 @@ class GearEventsTests(unittest.TestCase):
             commands=compiler.compile()['catalog'][-1]['nodes']['pc.0000']['transitions'][0]['commands']
             self.assertEqual(commands,[dict(type='rig.part_visible',args=dict(actor='4',part='Part'+str(part),visible=visible)) for part in (0,2,4)])
 
+    def test_detached_part_copies_the_live_pose_and_returns_its_bones(self):
+        # 800ab898 detaches bone 1's subtree into a copy running action 40;
+        # 800abb48 returns the copy's bones and runs the source's action 39.
+        links=struct.pack('<10h',0,-1,-1,0,1,1,2,-1,3,0)
+        declared=[]
+        compiler=self.compiler(bytes.fromhex('15 28 01 00 00 00'));compiler.rig.data1[2]=links;compiler.target='0'
+        compiler.context=dict(actors={'4':dict(rig='r',position=dict(x=0,y=0,z=0))},declare_clone=lambda actor,bone:declared.append((actor,bone)) or '501')
+        commands=compiler.compile()['catalog'][-1]['nodes']['pc.0000']['transitions'][0]['commands']
+        self.assertEqual(declared,[('4',1)])
+        self.assertEqual(commands[0],dict(type='rig.copy_pose',args=dict(actor='501',source='4')))
+        shown={command['args']['part']:command['args']['visible'] for command in commands if command['type']=='rig.part_visible' and command['args']['actor']=='501'}
+        self.assertEqual(shown,dict(Part0=True,Part2=True,Part3=False,Part4=True))
+        self.assertIn(dict(type='actor.rig_visible',args=dict(actor='501',visible=True)),commands)
+        self.assertEqual([command['args']['part'] for command in commands if command['type']=='rig.part_visible' and command['args']['actor']=='4'],['Part0','Part2','Part4'])
+        self.assertEqual(commands[-1],dict(type='compiler.gear_request',args=dict(actor='501',origin='4',target='0',attack_target='0',action=40)))
+        clone=self.compiler(bytes.fromhex('5f 00 01 00 16 27'));clone.rig.data1[2]=links;clone.actor='501';clone.target='0'
+        clone.context=dict(actors={'4':dict(rig='r',position=dict(x=0,y=0,z=0)),'501':dict(rig='r',position=dict(x=0,y=0,z=0),clone_of=('4',1))})
+        nodes=clone.compile()['catalog'][-1]['nodes']
+        commands=nodes['pc.0004']['transitions'][0]['commands']
+        self.assertEqual([command['args']['part'] for command in commands if command['type']=='rig.part_visible'],['Part0','Part2','Part4'])
+        self.assertTrue(all(command['args']['actor']=='4' and command['args']['visible'] for command in commands if command['type']=='rig.part_visible'))
+        self.assertIn(dict(type='actor.rig_visible',args=dict(actor='501',visible=False)),commands)
+        self.assertEqual(commands[-1]['args'],dict(actor='4',origin='501',target='0',attack_target='0',action=39,tail=True))
+        with self.assertRaisesRegex(ValueError,'rule flags'):
+            stray=self.compiler(bytes.fromhex('5f 00 01 00 00 00'));stray.context=dict(actors={'4':dict(rig='r',position=dict(x=0,y=0,z=0))});stray.compile()
+
     def test_timed_records_reject_unknown_truncated_and_reordered_input(self):
         for data,count in [(bytes.fromhex('0000 0a00'),1),(bytes.fromhex('0000 0100'),1),(bytes.fromhex('0200 0700 0101 0100 0700 0100'),2)]:
             with self.assertRaises(ValueError):GearEventCompiler.timed_events(data,0,count)

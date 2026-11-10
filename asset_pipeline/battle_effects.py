@@ -275,6 +275,8 @@ class BattleEffectCompiler:
         state['velocity']=list(inherited['velocity'])
         state['opacity']=1.0
         state.pop('data_window',None)
+        # Object flag 0x01000000 belongs to one source object, not its children.
+        state.pop('camera_space',None);state.pop('camera_point',None)
         state['external_values']={}
         state.pop('depth_order_requested',None)
         state['render_mode']=mode
@@ -792,6 +794,18 @@ class BattleEffectCompiler:
                         del command['args'][argument];command['args_from']={argument:list(context['target_path'])}
                     emit([command])
                     continue
+                if kind==0x97:
+                    # Retail800203e8 reads the GTE screen offset and places the
+                    # object at ((160-ofx)*2,(112-ofy)*2) with its own Z, without
+                    # the view transform. Battle runs at offset (160,164)
+                    # (800b8298); only drawing temporarily selects 112 for flag
+                    # bit31 (80025974), and the effect subs 31/32 that change it
+                    # are unconverted. The engine camera keeps that 52-line
+                    # offset for camera-space actors too.
+                    if not state.get('camera_space') or state.get('camera_point') is None:raise ValueError('Unverified screen-centred battle effect placement.')
+                    point=state['camera_point']=(0,(112-164)*2,state['camera_point'][2])
+                    emit([dict(type='actor.position',args=dict(actor=actor,position=dict(x=0,y=-point[1]/64,z=-point[2]/64)))])
+                    continue
                 # Retail 800202f4 dispatches kind&0x3f through 800185a8 for the
                 # offset, then 80020a74 moves (0x40) instead of placing.
                 offset_kind,moving=kind&0xbf,bool(kind&0x40)
@@ -1082,6 +1096,30 @@ class BattleEffectCompiler:
                     if kind==0x41:
                         origin=str(context['context']['origin']);args['actors'][origin]=int(origin)
                     emit([dict(type='camera.fit',args=args)])
+            elif op==0xc3 and data[pc]==0x15:
+                # Retail800b4a00 sets object flag 0x01000000. Drawing (80025308)
+                # then skips the world-to-view matrix, and attachments that keep
+                # their offset transform field points by it (80020a20). The
+                # object therefore lives in the camera's frame. The engine's
+                # camera frame is the view with Y and Z negated (world: Y only).
+                pc+=1;state['camera_space']=True;state.pop('camera_point',None)
+                if not any(command['type']=='actor.camera_space' for command in flow['end_commands']):
+                    flow['end_commands'].insert(0,dict(type='actor.camera_space',args=dict(actor=actor,enabled=False)))
+                emit([dict(type='actor.camera_space',args=dict(actor=actor,enabled=True))])
+            elif op==0xf9 and data[pc]==0x2d:
+                # Retail800b48c4 -> 800b6930 stores the int16 triple at the
+                # relative operand as the object's 16.16 position.
+                if not state.get('camera_space'):raise ValueError('Unverified absolute world battle effect position.')
+                offset=pc+1+struct.unpack_from('<h',data,pc+1)[0];pc+=3
+                if not 0<=offset<=len(data)-6:raise ValueError('Battle effect position exceeds its bundle.')
+                point=struct.unpack_from('<3h',data,offset);state['camera_point']=point
+                emit([dict(type='actor.position',args=dict(actor=actor,position=dict(x=point[0]/64,y=-point[1]/64,z=-point[2]/64)))])
+            elif op==0xec and data[pc]==0x4e:
+                # Retail800b42f8 stops the sound that kernel B0 (8001fcfc)
+                # started from the same sprite bank and number (8003a14c).
+                sound=data[pc+1];pc+=2;asset=f'battle.sprite.{sound}'
+                self.audio_requests.add(('sprite_sound',sound,'sound/'+asset))
+                emit([dict(type='sound.stop',args=dict(asset=asset))])
             elif op==0xc3 and data[pc]==0x48:
                 # 800b433c changes the object matrix from S*R to R*S.
                 pc+=1

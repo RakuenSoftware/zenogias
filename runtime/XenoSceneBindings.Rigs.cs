@@ -18,7 +18,15 @@ public sealed partial class XenoSceneBindings
         bool awaited = command.TryGetProperty("await",out var wait) && wait.GetBoolean();
         RigCompletion? completed = awaited ? (in PresentationReceipt receipt,RigAnimationEnd _) => field.Events?.Complete(receipt) : null;
         XenoPresentationAction apply;
-        if (type is "actor.rig_visible" or "rig.part_visible")
+        if (type == "rig.copy_pose")
+        {
+            foreach (var property in args.EnumerateObject()) if (property.Name is not ("actor" or "source")) throw new ArgumentException("Unbound rig pose copy argument: " + property.Name);
+            if (awaited) throw new ArgumentException("A rig pose copy owns no blocking receipt.");
+            string source = args.GetProperty("source").GetString()!;
+            if (scene.PrepareActorPresentation(source) != Error.Ok) throw new ArgumentException("Missing installed rig pose source: " + source);
+            apply = (XenoWorld _, in PresentationReceipt _) => scene.CopyRigPose(actor, source);
+        }
+        else if (type is "actor.rig_visible" or "rig.part_visible")
         {
             foreach (var property in args.EnumerateObject()) if (!(property.Name is "actor" or "visible" || type == "rig.part_visible" && property.Name == "part")) throw new ArgumentException("Unbound rig visibility argument: " + property.Name);
             bool visible = args.GetProperty("visible").GetBoolean();

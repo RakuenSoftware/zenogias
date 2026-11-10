@@ -62,7 +62,7 @@ def main():
         required.update(f'field.{field}.events' for field in aveh_fields)
         required.update(('field.62','field.62.events.43'))
         required.update(f'battle.{field}.{formation}{suffix}' for field,formations in cave_formations.items() for formation in formations for suffix in ('','.cinematic','.combat'))
-        required.update(f'battle.{field}.{battle}{suffix}' for field,battle in ((54,0),(55,1),(62,2)) for suffix in ('','.cinematic','.combat'))
+        required.update(f'battle.{field}.{battle}{suffix}' for field,battle in ((54,0),(55,1),(62,2),(70,15)) for suffix in ('','.cinematic','.combat'))
         desert=BattleAssetImporter(disc,53,0);desert_encounters=tuple(index for index,weight in enumerate(desert.encounter_weights) if weight)
         assert desert_encounters==(0,1,2,3)
         required.update(f'battle.53.{encounter}{suffix}' for encounter in desert_encounters for suffix in ('','.cinematic','.combat'))
@@ -94,7 +94,7 @@ def main():
             identities=[(decision['source']['slot'],decision['source']['program']) for decision in combat['decisions']]
             assert len(identities)==len(set(identities)),('Duplicate original enemy decision owner',encounter)
         gear_resources=set()
-        for field,encounter in ((2,1),(2,2),(2,3),(24,15),(54,0),(55,1),(62,2))+tuple((field,formation) for field,formations in cave_formations.items() for formation in formations):
+        for field,encounter in ((2,1),(2,2),(2,3),(24,15),(54,0),(55,1),(62,2),(70,15))+tuple((field,formation) for field,formations in cave_formations.items() for formation in formations):
             document=json.loads((converted/assets[f'battle.{field}.{encounter}']['file']).read_text())
             drawing=json.loads((converted/assets[f'battle.{field}.{encounter}.cinematic']['file']).read_text())
             owners={str(actor['id']):actor['rig'] for actor in document['combatants']}

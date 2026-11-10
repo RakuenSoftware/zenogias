@@ -41,6 +41,7 @@ class BattleCinematicCompiler:
         world=self.program['world']
         world.update(rig_resources={},gear_instances={},gear_timelines={},callback_instances={},gear_positions={},gear_home={},random_seed=0,gear_ticket=0)
         world['presentation']['effects_active']=0
+        self.context['declare_clone']=self.declare_clone
         for actor,geometry in self.context['actors'].items():
             world['gear_positions'][actor]=deepcopy(geometry['position'])
             world['gear_home'][actor]=deepcopy(geometry['position'])
@@ -115,6 +116,19 @@ class BattleCinematicCompiler:
             # OP14's caller has already transferred its owner. Ending that old
             # graph must not publish a second completion for the new action.
             remaining['tail_transfer']=True
+
+    def declare_clone(self,parent,bone):
+        """Install one hidden actor for a Gear body part that a source action detaches."""
+        for actor,body in self.context['actors'].items():
+            if body.get('clone_of')==(parent,bone):return actor
+        if not 0<bone<50 or not 0<=int(parent)<11:raise ValueError('Unverified detached Gear part.')
+        actor=str(300+int(parent)*50+bone);source=self.context['actors'][parent]
+        if not source.get('rig') or source.get('mixed') or actor in self.context['actors']:raise ValueError('A detached Gear part needs its own installed model.')
+        self.context['actors'][actor]=dict(deepcopy(source),clone_of=(parent,bone))
+        world=self.program['world']
+        for resource in ('gear_positions','gear_home'):world[resource][actor]=deepcopy(world['gear_home'][parent])
+        world['gear_timelines'][actor]=dict(key='',serial=0,active=False,hit_type=0,volume=1.0)
+        return actor
 
     def compile(self, ambient_emitters=(), *, effects=None):
         self.program['presentation_hz']=60

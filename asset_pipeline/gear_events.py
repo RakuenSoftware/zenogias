@@ -203,6 +203,24 @@ class GearEventCompiler:
         self.id = identity or f'gear.{actor}.action.{action}'
         self.initial_bank = bank
 
+    def subtree(self,bone):
+        """Bones whose parent chain reaches `bone`, including it (retail 800af180)."""
+        links=self.rig.data1[2]
+        if bone*4>len(links):raise ValueError('A Gear part references an absent bone.')
+        pending,selected=[bone],[]
+        while pending:
+            current=pending.pop()
+            if current in selected:raise ValueError('Cyclic Gear part hierarchy.')
+            selected.append(current)
+            for child in range(len(links)//4,0,-1):
+                if struct.unpack_from('<h',links,(child-1)*4+2)[0]+1==current:pending.append(child)
+        return selected
+
+    def parts(self,bones=None):
+        """Installed geometry parts for bones that own a mesh."""
+        links=self.rig.data1[2]
+        return [f'Part{bone-1}' for bone in (range(1,len(links)//4+1) if bones is None else bones) if bone and struct.unpack_from('<h',links,(bone-1)*4)[0]>=0]
+
     def compile(self):
         sample_ticks=60//getattr(self.rig,'ANIMATION_RATE',30)
         nodes,contexts,spans,pending = {},{},{},[(0,self.initial_bank,False,self.actor,getattr(self,'context',{}).get('ability_resource'))]
@@ -496,6 +514,39 @@ class GearEventCompiler:
                 # same basis while actor headings face their native target.
                 value=[vector[0]*factor,-vector[1]*factor,vector[2]*factor]
                 commands.append(dict(type='actor.motion',args=dict(actor=self.actor,local=True,heading_offset=getattr(self.rig,"model_yaw",math.pi),**{'velocity' if op==0x4b else 'velocity_delta' if op==0x4c else 'acceleration_delta' if op==0x4e else 'acceleration':value})))
+            elif op==0x15:
+                # Retail800ab898 copies this Gear into a free object slot
+                # (0x13..0x1e) with all bones hidden, then 800af180 moves the
+                # operand bone's subtree to the copy, and 800aa934 starts the
+                # copy's action `arg` against the same target. The copy keeps
+                # the source's live pose and root until its own program moves it.
+                length=4
+                bone=struct.unpack_from('<H',self.code,pc+2)[0]
+                declare=context.get('declare_clone')
+                if declare is None or not geometry:raise ValueError('A detached Gear part needs its battle geometry.')
+                clone=declare(self.actor,bone)
+                detached=set(self.subtree(bone))
+                commands.append(dict(type='rig.copy_pose',args=dict(actor=clone,source=self.actor)))
+                commands.extend(dict(type='rig.part_visible',args=dict(actor=clone,part=part,visible=part in self.parts(detached))) for part in self.parts())
+                commands.append(dict(type='actor.rig_visible',args=dict(actor=clone,visible=True)))
+                commands.extend(dict(type='rig.part_visible',args=dict(actor=self.actor,part=part,visible=False)) for part in self.parts(detached))
+                if arg!=0xff:commands.append(dict(type='compiler.gear_request',args=dict(actor=clone,origin=origin,target=self.target,attack_target=self.target,action=arg)))
+            elif op==0x16:
+                # Retail800abb48: 800af270 returns the copy's visible bones to
+                # the source, 800a9ff0 frees the copy, and the source runs `arg`.
+                source=geometry.get(self.actor,{}).get('clone_of')
+                if source is None:raise ValueError('A Gear part reattachment outside a detached part.')
+                parent,bone=source
+                commands.extend(dict(type='rig.part_visible',args=dict(actor=parent,part=part,visible=True)) for part in self.parts(self.subtree(bone)))
+                commands.append(dict(type='actor.rig_visible',args=dict(actor=self.actor,visible=False)))
+                if arg!=0xff:commands.append(dict(type='compiler.gear_request',args=dict(actor=parent,origin=origin,target=self.target,attack_target=self.target,action=arg,tail=True)))
+                terminal=True
+            elif op==0x5f:
+                # Retail800ad5e8 replaces the Gear's flag word (+4a). Bit0 only
+                # suppresses the ground-shadow quad (8009fb88), which converted
+                # battles do not draw; other bits change combat rules.
+                length=4
+                if struct.unpack_from('<H',self.code,pc+2)[0]!=1 or 'clone_of' not in geometry.get(self.actor,{}):raise ValueError('Unconverted Gear rule flags.')
             elif op==0x14:
                 length=4
                 packed=struct.unpack_from('<H',self.code,pc+2)[0]

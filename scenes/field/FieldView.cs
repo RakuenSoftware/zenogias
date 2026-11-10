@@ -80,6 +80,8 @@ public partial class FieldView : Node3D, IScenePresentation
                 var idle = new RigAnimation { Clips = rig.Plans["0"].Clips, Loop = true };
                 if (Field.PrepareRigAnimation(actor,idle) != Error.Ok || Field.PlayRigAnimation(actor,idle) != Error.Ok) { _loop.FieldFailed("Invalid opening battle stance: " + rigId); return; }
                 Field.AimActor(actor, new(ActorAimKind.Actor, Target: combatant["target"].AsInt32().ToString()));
+                // A detached Gear part stays hidden until its source copies its pose into it.
+                if (combatant.TryGetValue("hidden", out var hidden) && hidden.AsBool() && Field.SetRigVisibility(actor,false) != Error.Ok) throw new InvalidOperationException("Cannot hide detached Gear part.");
             }
             foreach (var value in Document.GetValueOrDefault("characters", new GArray()).AsGodotArray())
             {

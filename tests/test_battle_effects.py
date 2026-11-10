@@ -116,6 +116,27 @@ class BattleEffectsTests(unittest.TestCase):
             reads=[effect['value_path'] for edge in edges for effect in edge.get('effects',[]) if effect['op']=='copy' and effect['path'][-1]=='attachment_extent']
             self.assertEqual(reads,[['battle_frames','4','frame_height']])
 
+    def test_camera_space_debris_uses_the_view_frame_and_its_own_sound_stop(self):
+        # c3 15 sets object flag 0x01000000 (800b4a00); f9 2d stores the literal
+        # point (800b6930); bc 97 recentres at the battle offset (160,164).
+        program=bytes.fromhex('c3 15 f9 2d 0a 00 bc 97 b0 72 ec 4e 72 8e')+struct.pack('<3h',-6,8,512)
+        compiler=BattleEffectCompiler(None,{})
+        compiler.sources[None]=struct.pack('<2H',0,2)+program
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None,frame_count=1)
+        result=compiler.controller('debris',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='3',target='0'),sound=dict(kind='sprite_sound')))
+        commands=[command for node in result['flow']['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
+        actor=result['actor']
+        self.assertEqual([command for command in commands if command['type']=='actor.camera_space'],[dict(type='actor.camera_space',args=dict(actor=actor,enabled=True))])
+        positions=[command['args']['position'] for command in commands if command['type']=='actor.position']
+        self.assertEqual(positions,[dict(x=-6/64,y=-8/64,z=-8.0),dict(x=0,y=104/64,z=-8.0)])
+        self.assertIn(dict(type='sound.stop',args=dict(asset='battle.sprite.114')),commands)
+        self.assertEqual(result['flow']['end_commands'][0],dict(type='actor.camera_space',args=dict(actor=actor,enabled=False)))
+        compiler=BattleEffectCompiler(None,{})
+        compiler.sources[None]=struct.pack('<2H',0,2)+bytes.fromhex('f9 2d 03 00 8e')+struct.pack('<3h',0,0,512)
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None,frame_count=1)
+        with self.assertRaisesRegex(ValueError,'absolute world'):
+            compiler.controller('world',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='3',target='0')))
+
     def test_serial_attack_binds_live_target_without_recompiling_sprite_program(self):
         source=bytearray(68)
         struct.pack_into('<H',source,0,30)

@@ -23,7 +23,7 @@ class BattleAssetImporter(RigAssetImporter):
     BATTLE_VOICE_FILES=tuple({9:2,10:6,8:15}.get(character,character)+0x52 for character in range(17))
 
     def rig_importers(self):
-        campaign=(self.field,self.battle) in ((24,15),(54,0),(55,1),(62,2)) or self.field in CAVE_FIELDS and 1<=self.battle<=5
+        campaign=(self.field,self.battle) in ((24,15),(54,0),(55,1),(62,2),(70,15)) or self.field in CAVE_FIELDS and 1<=self.battle<=5
         if not campaign and (self.field!=2 or self.battle not in (1,2,3)):raise ValueError('This Gear roster is outside the verified campaign route.')
         enemy=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2+1)
         from .xenogears_disc import unpack
@@ -754,7 +754,7 @@ class BattleAssetImporter(RigAssetImporter):
                 filename='battle-2-3'+suffix+'.json';raw=(json.dumps(value,separators=(',',':'))+'\n').encode();(destination/filename).write_bytes(raw)
                 assets['battle.2.3'+suffix]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest())
             return assets
-        if (self.field,self.battle) in ((2,2),(24,15),(54,0),(55,1),(62,2)) or self.field in CAVE_FIELDS and 1<=self.battle<=5:
+        if (self.field,self.battle) in ((2,2),(24,15),(54,0),(55,1),(62,2),(70,15)) or self.field in CAVE_FIELDS and 1<=self.battle<=5:
             from copy import deepcopy
             from .battle_cinematic import BattleCinematicCompiler
             from .battle_rules import BattleRulesCompiler
@@ -851,10 +851,16 @@ class BattleAssetImporter(RigAssetImporter):
                     for animation in animations:
                         for damage in (0,2,4,5) if actor<3 else (-1,0,2,4,5,6):drawing(actor,target,animation,damage,'attack',ability=ability)
             cinematic.program.update(battle_clips=clips,battle_reactions=reactions)
+            if effects is None and (self.field,self.battle)==(70,15):
+                # Each Calamity attack variant nests its falling-debris drawings six
+                # levels deep; one serial pool keeps ~700 actors instead of ~27k.
+                effects=BattleEffectCompiler(self.disc,cinematic.context['actors'],asset_namespace=f'{self.field}.{self.battle}',clock_path=['presentation','actor_tick'],serial_actor_pool=True)
             program=cinematic.compile(effects=effects);clips=program['battle_clips'];reactions=program['battle_reactions'];indexes={flow['id']:index for index,flow in enumerate(program['catalog'])}
             for clip in clips:clip['starter']=indexes[clip['starter']]
             for reaction in reactions:reaction['program']=indexes[reaction.get('program',reaction['request'][1])]
-            program.update(battle_clips=clips,battle_controllers=list(range(len(program['catalog']))),battle_reactions=reactions,interactions={},embedded_deaths=[int(actor) for actor,record in cinematic.context['actors'].items() if record.get('rig') and int(actor)>=3],battle_heights=[[int(actor),int(record['height']*64)] for actor,record in cinematic.context['actors'].items()])
+            program.update(battle_clips=clips,battle_controllers=list(range(len(program['catalog']))),battle_reactions=reactions,interactions={},embedded_deaths=[int(actor) for actor,record in cinematic.context['actors'].items() if record.get('rig') and 3<=int(actor)<11],battle_heights=[[int(actor),int(record['height']*64)] for actor,record in cinematic.context['actors'].items() if int(actor)<11])
+            # Detached Gear parts are hidden copies of their source's model, not combatants.
+            document['combatants'].extend(dict(id=int(actor),rig=record['rig'],position=list(record['position'].values()),hidden=True) for actor,record in cinematic.context['actors'].items() if 'clone_of' in record)
             program['battle_camera']=deepcopy(BattleRulesCompiler.CAMERA_FIT_COMMAND)
             program['battle_camera']['args_from']=dict(actors=['battle','action_camera_mask']);program['battle_camera']['args']['allow_empty']=True
             for name,filename in document['textures'].items():

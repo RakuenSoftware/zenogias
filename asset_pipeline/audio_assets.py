@@ -157,7 +157,7 @@ class AudioAssetImporter:
                 elif kind=='gear_sound':
                     from .rig_assets import RigAssetImporter
                     auxiliary,sound_id=divmod(identifier,256)
-                    if auxiliary not in (2,6,166,220):raise ValueError('Unverified Gear sound resource.')
+                    if auxiliary not in (2,6,166,167,220):raise ValueError('Unverified Gear sound resource.')
                     resource=RigAssetImporter.parts(self.disc.file(self.disc.dirs[42]+auxiliary-2))
                     sequence=RigAssetImporter.parts(resource[1])[1]
                     bank=self.disc.file(24)
