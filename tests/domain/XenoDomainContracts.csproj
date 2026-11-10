@@ -51,6 +51,8 @@
     <Compile Include="GearMenuContracts.cs" />
     <Compile Include="../../runtime/MainMenuPanel.cs" />
     <Compile Include="MainMenuPanelContracts.cs" />
+    <Compile Include="../../runtime/MainMenuFile.cs" />
+    <Compile Include="MainMenuFileContracts.cs" />
     <Compile Include="CharacterEquipmentContracts.cs" />
     <Compile Include="MainMenuContracts.cs" />
     <Compile Include="FieldItemContracts.cs" />

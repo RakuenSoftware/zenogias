@@ -42,7 +42,7 @@ public partial class MainMenu : CanvasLayer
     /// <summary>Drops the screen without its completion, when its field retires underneath it.</summary>
     public void Abandon()
     {
-        if(!IsOpen)return;_gearEquip?.Abandon();_gearEquip=null;_gearAbilities?.Abandon();_gearAbilities=null;_gearScreen?.Abandon();_gearScreen=null;_equip?.Abandon();_equip=null;_abilities?.Abandon();_abilities=null;_skills?.Abandon();_skills=null;_items?.Abandon();_items=null;_statusScreen?.Abandon();_statusScreen=null;State.Close();Clear();_closed=null;
+        if(!IsOpen)return;_file=null;FileOperation=null;_gearEquip?.Abandon();_gearEquip=null;_gearAbilities?.Abandon();_gearAbilities=null;_gearScreen?.Abandon();_gearScreen=null;_equip?.Abandon();_equip=null;_abilities?.Abandon();_abilities=null;_skills?.Abandon();_skills=null;_items?.Abandon();_items=null;_statusScreen?.Abandon();_statusScreen=null;State.Close();Clear();_closed=null;
     }
     private void Clear()
     {
@@ -93,6 +93,7 @@ public partial class MainMenu : CanvasLayer
     public MainMenuResult Press(string input)
     {
         if(!IsOpen)return MainMenuResult.None;
+        if(_file!=null)return PressFile(input);
         if(_gearEquip!=null)return PressGearEquip(input);
         if(_gearAbilities!=null)return PressGearAbilities(input);
         if(_gearScreen!=null)return PressGear(input);
@@ -120,6 +121,8 @@ public partial class MainMenu : CanvasLayer
             if(OpenAbilities(State.Member))return result;
             Refresh(NoAbilityTables);return result;
         }
+        // 801c53b8: File (801d9f98) works on the native save slots.
+        if(result==MainMenuResult.Entered && State.Entry==MainMenuEntry.File && SaveSlots!=null && OpenFile())return result;
         // 801c53d0: the Gear entry.
         if(result==MainMenuResult.Entered && State.Entry==MainMenuEntry.Gear)
         {

@@ -120,7 +120,7 @@ public partial class TitleLoop : Node
 
     public override void _Ready()
     {
-        _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); _scenes = GetNode<SceneManager>("/root/SceneManager"); Audio = new AudioDirector(); AddChild(Audio); Shop = new ShopMenu(); AddChild(Shop); GearShop = new GearShopMenu(); AddChild(GearShop); PartyOrganization = new PartyOrganizationMenu(); AddChild(PartyOrganization); NameEntry = new NameEntryMenu(); AddChild(NameEntry); MainMenu = new MainMenu(); AddChild(MainMenu);
+        _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); _scenes = GetNode<SceneManager>("/root/SceneManager"); Audio = new AudioDirector(); AddChild(Audio); Shop = new ShopMenu(); AddChild(Shop); GearShop = new GearShopMenu(); AddChild(GearShop); PartyOrganization = new PartyOrganizationMenu(); AddChild(PartyOrganization); NameEntry = new NameEntryMenu(); AddChild(NameEntry); MainMenu = new MainMenu { SaveSlots=this }; AddChild(MainMenu);
         using var config = new ConfigFile(); if (config.Load(Preferences) == Error.Ok)
         {
             SoundMode = Math.Clamp(config.GetValue("audio", "mode", 0).AsInt32(), 0, 2); Volume = Mathf.Clamp(config.GetValue("audio", "volume", 1f).AsSingle(), 0, 1);

@@ -68,6 +68,12 @@ public partial class TitleLoop
     {
         if (slot is <0 or >=15) return "Invalid save slot.";
         if (_saveReceipt is not { } receipt || _saveOwner!=FieldView || FieldView?.ScriptState?.Menu.Receipt!=receipt || NativeBattle!=null || Campaign==null || Campaign.Battle!=null) return "Save at a save point.";
+        return WriteCampaignSave(slot);
+    }
+    /// <summary>Writes the campaign and the controlled body's place in the current field to a slot.</summary>
+    private string WriteCampaignSave(int slot)
+    {
+        if (FieldView==null || Campaign==null || NativeBattle!=null || Campaign.Battle!=null) return "The party cannot save here.";
         var field=FieldView.Field;
         if (field.PlayerId=="" || !field.Actors.TryGetValue(field.PlayerId,out var actor) || field.PlayerJump.Active) return "The party cannot save here yet.";
         try

@@ -57,6 +57,15 @@ public partial class ValidateMainMenu : Node
             // 800594cc starts at zero: the first opening rests on Exit.
             if(state.Cursor!=0 || state.Members!=3 || state.GearMembers!=0 || menu.Present(world,0,0,()=>{})==Error.Ok)throw new Exception("The first opening is not the original one.");
             await Capture(capture,"main-menu-open");
+            // File without the fe 99 word: Delete and Copy only, Copy preselected (801da020); no Load.
+            var slots=new MemorySlots();menu.SaveSlots=slots;
+            await Action("ui_up");await Action("ui_accept");
+            var file=menu.FileScreen??throw new Exception("File did not open its options.");
+            if(file.Count!=2 || file.Option!=FileOption.Copy)throw new Exception("File without the fe 99 word is not Delete and Copy with Copy preselected.");
+            await Capture(capture,"file-options");
+            await Action("ui_cancel");
+            if(menu.FileScreen!=null || state.Entry!=MainMenuEntry.File)throw new Exception("Cancel did not leave File.");
+            await Action("ui_down");
             await Action("ui_up",2);
             if(state.Entry!=MainMenuEntry.Gear)throw new Exception("Up did not step toward Status.");
             await Action("ui_accept");
@@ -227,6 +236,21 @@ public partial class ValidateMainMenu : Node
             if(menu.IsOpen || closed!=1 || state.RememberedCursor!=(int)MainMenuEntry.Items)throw new Exception("Cancel did not leave the menu and remember its cursor.");
             // The fe 99 word preselects File and keeps the remembered cursor.
             if(menu.Present(world,1,1,()=>closed++)!=Error.Ok || state.Entry!=MainMenuEntry.File || !state.GearVariant)throw new Exception("The fe 99 word did not preselect File.");
+            // With it File lists Save, preselected; one operation returns to the main menu.
+            await Action("ui_accept");file=menu.FileScreen??throw new Exception("File did not open its options.");
+            if(file.Count!=3 || file.Option!=FileOption.Save)throw new Exception("The fe 99 word did not offer Save.");
+            await Action("ui_accept");await Action("ui_down");
+            if(menu.FileOperation!=FileOption.Save || menu.SlotCursor!=1)throw new Exception("Save did not ask for a slot.");
+            await Capture(capture,"file-save-slots");
+            await Action("ui_accept");
+            if(menu.FileScreen!=null || slots.Saved!=1 || !slots.Occupied(1) || menu.Status!="Saved.")throw new Exception("Save did not write the chosen slot and return.");
+            await Action("ui_accept");await Action("ui_down");await Action("ui_accept");
+            if(menu.FileOperation!=FileOption.Copy)throw new Exception("Down from Save did not reach Copy.");
+            await Action("ui_accept");if(menu.CopySource!=-1)throw new Exception("An empty slot became a copy source.");
+            await Action("ui_down");await Action("ui_accept");await Action("ui_down",3);await Action("ui_accept");
+            if(!slots.Occupied(4) || menu.Status!="Copied.")throw new Exception("Copy did not copy slot 2 to slot 5.");
+            await Action("ui_accept");await Action("ui_down",2);await Action("ui_accept");await Action("ui_down",4);await Action("ui_accept");
+            if(slots.Occupied(4) || !slots.Occupied(1) || menu.Status!="Deleted.")throw new Exception("Delete did not empty slot 5.");
             // Billy's second page: a new gun unloads the first ammunition row and opens its list by itself.
             members[4].Available=true;members[4].CommandLoadout=4;members[4].WeaponId=31;members[4].ExtraGuns[0]=35;members[4].ExtraGuns[1]=35;members[4].ExtraGuns[2]=37;
             members[4].Ammunition[0]=50;members[4].Ammunition[1]=67;members[4].Ammunition[2]=69;members[4].Ammunition[3]=57;
@@ -302,9 +326,19 @@ public partial class ValidateMainMenu : Node
             await Action("ui_up",3);
             await Action("ui_down",5);await Action("ui_accept");
             if(menu.IsOpen || closed!=4 || state.RememberedCursor!=(int)MainMenuEntry.Items)throw new Exception("Exit did not leave the menu.");
-            GD.Print($"XENO_MAIN_MENU_PASS entries={catalog.Labels.Length} remembered_cursor=1 gear_refused=1 items_list=1 mark_use_swap=1 target_step=1 consume_clear=1 battle_only_inert=1 location_gate=1 drive=1 party_item=1 paging=1 status_recalculation=1 status_members=1 agility_quirk=1 equip_rows=1 equip_candidates=1 equip_preview=1 equip_exchange=1 equip_cancel=1 equip_full_stack_quirk=1 equip_exclusive_group=1 equip_member=1 equip_from_status=1 equip_ammunition=1 abilities_list=1 ability_use=1 ability_refusal=1 ability_ep_short=1 abilities_from_status=1 skills_list=1 play_time=1 experience_to_next=1 gear_page=1 gear_mirror=1 gear_equip=1 gear_option=1 gear_abilities=1 gear_boarding=1 closed={closed}");
+            GD.Print($"XENO_MAIN_MENU_PASS entries={catalog.Labels.Length} remembered_cursor=1 gear_refused=1 items_list=1 mark_use_swap=1 target_step=1 consume_clear=1 battle_only_inert=1 location_gate=1 drive=1 party_item=1 paging=1 status_recalculation=1 status_members=1 agility_quirk=1 equip_rows=1 equip_candidates=1 equip_preview=1 equip_exchange=1 equip_cancel=1 equip_full_stack_quirk=1 equip_exclusive_group=1 equip_member=1 equip_from_status=1 equip_ammunition=1 abilities_list=1 ability_use=1 ability_refusal=1 ability_ep_short=1 abilities_from_status=1 skills_list=1 file_options=1 file_save=1 file_copy=1 file_delete=1 play_time=1 experience_to_next=1 gear_page=1 gear_mirror=1 gear_equip=1 gear_option=1 gear_abilities=1 gear_boarding=1 closed={closed}");
             GetTree().Quit();
         }
         catch(Exception error){GD.PushError(error.ToString());GetTree().Quit(1);}
+    }    /// <summary>A save store in memory: the rendered check never writes the player's save slots.</summary>
+    private sealed class MemorySlots : IMenuSaveSlots
+    {
+        private readonly bool[] _occupied=new bool[15];
+        public int Saved { get; private set; }
+        public int Count => _occupied.Length;
+        public bool Occupied(int slot) => _occupied[slot];
+        public string SaveFromMenu(int slot){_occupied[slot]=true;Saved++;return "";}
+        public string Delete(int slot){if(!_occupied[slot])return "This save slot is empty.";_occupied[slot]=false;return "";}
+        public string Copy(int source,int destination){if(!_occupied[source])return "This save slot is empty.";if(source==destination)return "Choose another slot.";_occupied[destination]=true;return "";}
     }
 }
