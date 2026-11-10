@@ -481,8 +481,17 @@ class FieldEventCompiler:
                 elif ex == 0x90:
                     command(names[ex], dict(actor=str(self.actor), bank=immediate(2), count=immediate(4), values=[immediate(i) for i in (6,8)]))
                 elif ex == 0x93:
+                    # 80089574 reads all five operands through 800acdec. The two
+                    # delays are plain halfword stores (bank +0x322/+0x324), so a
+                    # variable binds directly; the shape, flag and depth operands
+                    # select installed modes and stay literal.
                     flags = immediate(8)
-                    command(names[ex], dict(actor=str(self.actor), start_delay=immediate(2), end_delay=immediate(4), shape=str(immediate(6)), random_rotation=bool(flags&1), range_mode='line' if flags&64 else 'circle' if flags&128 else 'random', sorting=immediate(10)))
+                    args,bindings=dict(actor=str(self.actor), shape=str(immediate(6)), random_rotation=bool(flags&1), range_mode='line' if flags&64 else 'circle' if flags&128 else 'random', sorting=immediate(10)),{}
+                    for name,offset in (('start_delay',2),('end_delay',4)):
+                        operand=self.word(pc+offset)
+                        if operand&0x8000:args[name]=operand&0x7fff
+                        else:bindings[name]=variable(operand)
+                    command(names[ex], args, bindings=bindings)
                 else:
                     fields = {0x91:['start_x','start_y','start_z','end_x','end_y','end_z'],
                               0x92:['speed','gravity_x','gravity_y','gravity_z','start_range','end_range'],
@@ -538,8 +547,11 @@ class FieldEventCompiler:
                     self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=selected,value=index),to=self.node_name(target,stack)) for index,target in enumerate(targets)]+[dict(automatic=True,effects=[dict(op='require',path=selected,minimum=0,maximum=len(targets)-1,message='The animation signal exceeds its original jump table.')],end='invalid_source_branch')])
                     queue.extend((target,stack) for target in targets);continue
             elif op == 0x87:
-                length = 3
-                set_value(variable(0), immediate(1))
+                # 80096790 reads the progress value through 800acdec and stores
+                # it in variable 0 (800a3074).
+                length = 3;operand=self.word(pc+1)
+                if operand&0x8000:set_value(variable(0), operand&0x7fff)
+                else:effects.append(dict(op='copy',path=variable(0),value_path=variable(operand)))
             elif op == 0x98:
                 # 800932d0 reads the field@1 and the entry@3 through 800acdec.
                 length = 5
@@ -1250,11 +1262,15 @@ class FieldEventCompiler:
                 command('camera.height_check',dict(enabled=op==0xb8))
             elif op==0xdb:
                 length = 5
-                args = dict(actor=str(self.actor),index=immediate(1))
-                if self.word(pc+3)&0x8000:args['value'] = min(4095,immediate(3))/4096;command('actor.deformation',args)
+                # 80091f84 reads the channel@1 and the strength@3 through 800acdec.
+                args = dict(actor=str(self.actor));bindings={}
+                if self.word(pc+1)&0x8000:args['index']=immediate(1)
+                else:bindings['index']=variable(self.word(pc+1))
+                if self.word(pc+3)&0x8000:args['value'] = min(4095,immediate(3))/4096
                 else:
                     operand = variable(self.word(pc+3)); operand[0] = 'unsigned_vars'
-                    commands.append(dict(type='actor.deformation',args=dict(**args,divisor=4096,maximum=4095),args_from=dict(value=operand)))
+                    args.update(divisor=4096,maximum=4095);bindings['value']=operand
+                command('actor.deformation',args,bindings=bindings)
             elif op==0x2e:
                 length = 3
                 command('actor.heading',dict(actor=str(self.actor)),True)
@@ -1509,8 +1525,17 @@ class FieldEventCompiler:
                 length=4
                 if immediate(2)<0x40:raise ValueError('Unverified reduced mecha node pool.')
             elif op == 0xfe and ex==0x5d:
-                length = 8
-                command('sound.play',dict(asset=immediate(2),pan=(immediate(4)-64)/64,volume=immediate(6)/127,channel=3))
+                # 8008f6a8 reads the sound@2, pan@4 and volume@6 through 800acdec.
+                # A variable pan or volume is scaled into the actor's scratch
+                # colour, as FE 63 and FE 13 do.
+                length = 8;args=dict(asset=immediate(2),channel=3);bindings={}
+                for name,offset,component,scaling in (('pan',4,'r',dict(scale=1/64,offset=-1)),('volume',6,'g',dict(scale=1/127))):
+                    operand=self.word(pc+offset)
+                    if operand&0x8000:args[name]=((operand&0x7fff)-64)/64 if name=='pan' else (operand&0x7fff)/127
+                    else:
+                        scratch=['entities',str(self.actor),'query_color',component]
+                        effects.append(dict(op='copy',path=scratch,value_path=variable(operand),**scaling));bindings[name]=scratch
+                command('sound.play',args,bindings=bindings)
             elif op == 0xfe and ex==0x8c:
                 length = 8
                 # US8008f3d0 passes operand3's channel pair, operand1's
@@ -2117,9 +2142,23 @@ class FieldEventCompiler:
                 effects.append(dict(op='copy',path=variable(self.word(pc+3)),value_path=['inventory'],index_path=selected,default=0))
             elif op == 0x8d:
                 length=3
-                item=immediate(1);path=['inventory',str(item)]
                 target=self.node_name(pc+length,stack)
                 source=dict(field=self.field,actor=self.actor,pc=pc,callers=list(stack),bytes=self.code[pc:pc+length].hex())
+                if not self.word(pc+1)&0x8000:
+                    # 8009640c reads the item through 800acdec. A variable item
+                    # selects its stack and its bank's slot list at run time, the
+                    # way 8C does when it gives one.
+                    selected=variable(self.word(pc+1));scratch=['entities',str(self.actor),'item_count'];cursor=['entities',str(self.actor),'inventory_slot']
+                    decrement=[dict(op='math',path=scratch,operator='sub',value=1,bits=8,signed=False),dict(op='copy',path=['inventory'],target_index_path=selected,value_path=scratch)]
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,effects=[dict(op='copy',path=scratch,value_path=['inventory'],index_path=selected,default=0)],to=key+'.take',source=source)])
+                    choices=[dict(automatic=True,when=dict(path=scratch,op='gt',value=1),effects=decrement,to=target)]
+                    for category,_,_,capacity in XenogearsDisc.INVENTORY_BANKS:
+                        prefix=key+f'.bank.{category}';slots=['inventory_slots',str(category)]
+                        choices.append(dict(automatic=True,when={'all':[dict(path=scratch,value=1),dict(path=selected,op='gte',value=category*256),dict(path=selected,op='lt',value=(category+1)*256)]},effects=decrement+[dict(op='array_find',path=cursor,value_path=slots,needle_path=selected)],to=prefix))
+                        self.nodes[prefix]=dict(transitions=[dict(automatic=True,when=dict(path=cursor,op='gte',value=0),effects=[dict(op='array_set',path=slots,index_path=cursor,value=-1)],to=target),dict(automatic=True,to=target)])
+                    choices.append(dict(automatic=True,to=target));self.nodes[key+'.take']=dict(transitions=choices)
+                    queue.append((pc+length,stack));continue
+                item=immediate(1);path=['inventory',str(item)]
                 # Retail only decrements an existing stack and removes its
                 # item ID when the count reaches zero. Native inventory is
                 # keyed by item ID, with zero representing an absent stack.
@@ -2198,10 +2237,19 @@ class FieldEventCompiler:
                 length=5
                 for name,value in zip(('x','y','width','height'),(self.code[pc+1]*2,self.code[pc+2],(self.code[pc+3]*3)&255,self.code[pc+4])):set_value(['entities',str(self.actor),'dialogue_style',name],value)
             elif op == 0xd0:
-                length = 11
-                values = [immediate(i) for i in (1,3,5,7,9)]
-                values[2]=(values[2]*3)&255;values[3]&=255
-                set_value(['entities',str(self.actor),'dialogue_style'],dict(zip(['x','y','width','height','flags'],values)))
+                # 8009cee0 reads all five operands through 800acdec: x and y are
+                # halfword stores, the width is three times the operand in a byte,
+                # the height a byte and the flags a word.
+                length = 11;style=['entities',str(self.actor),'dialogue_style']
+                if all(self.word(pc+i)&0x8000 for i in (1,3,5,7,9)):
+                    values = [immediate(i) for i in (1,3,5,7,9)]
+                    values[2]=(values[2]*3)&255;values[3]&=255
+                    set_value(style,dict(zip(['x','y','width','height','flags'],values)))
+                else:
+                    for offset,name,conversion in ((1,'x',{}),(3,'y',{}),(5,'width',dict(scale=3,bits=8,signed=False)),(7,'height',dict(bits=8,signed=False)),(9,'flags',{})):
+                        operand=self.word(pc+offset)
+                        if operand&0x8000:set_value(style+[name],((operand&0x7fff)*3)&255 if name=='width' else (operand&0x7fff)&255 if name=='height' else operand&0x7fff)
+                        else:effects.append(dict(op='copy',path=style+[name],value_path=variable(operand),**conversion))
             elif op == 0xf4:
                 length = 2
                 if self.code[pc+1]:set_value(['entities',str(self.actor),'dialogue_style'],dict(x=0,y=0,width=0,height=0,flags=0))

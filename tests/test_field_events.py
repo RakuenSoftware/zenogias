@@ -1673,3 +1673,44 @@ class FieldEventsTests(unittest.TestCase):
             self.assertEqual(edge['effects'],[step for variable,channel in (('1024','r'),('1026','b')) for step in (
                 dict(op='copy',path=scratch,value_path=['vars',variable]),dict(op='math',path=scratch,operator='bit_and',value=255,bits=32,signed=False),
                 dict(op='copy',path=['entities','0','query_color',channel],value_path=scratch,scale=1/255))])
+
+    def test_literal_or_variable_operands_bind_where_the_command_accepts_them(self):
+        # 87 (80096790): progress through 800acdec.
+        self.assertEqual(self.edge(bytes.fromhex('87 1c00'))['effects'],[dict(op='copy',path=['vars','0'],value_path=['vars','28'],rounding='floor',bits=16,signed=True)])
+        self.assertEqual(self.edge(bytes.fromhex('87 3680'))['effects'],[dict(op='set',path=['vars','0'],value=0x36)])
+        # db (80091f84): channel@1 and strength@3.
+        command=self.edge(bytes.fromhex('db 2804 2404'))['commands'][0]
+        self.assertEqual(command['args'],dict(actor='0',divisor=4096,maximum=4095))
+        self.assertEqual(command['args_from'],dict(index=['vars','1064'],value=['unsigned_vars','1060']))
+        command=self.edge(bytes.fromhex('db 2804 0088'))['commands'][0]
+        self.assertEqual((command['args'],command['args_from']),(dict(actor='0',value=2048/4096),dict(index=['vars','1064'])))
+        # fe 5d (8008f6a8): sound@2, pan@4, volume@6.
+        edge=self.edge(bytes.fromhex('fe5d 5f80 1404 1604'))
+        self.assertEqual(edge['effects'],[dict(op='copy',path=['entities','0','query_color','r'],value_path=['vars','1044'],scale=1/64,offset=-1),dict(op='copy',path=['entities','0','query_color','g'],value_path=['vars','1046'],scale=1/127)])
+        self.assertEqual(edge['commands'],[dict(type='sound.play',args=dict(asset=0x5f,channel=3),args_from=dict(pan=['entities','0','query_color','r'],volume=['entities','0','query_color','g']),**{'await':False})])
+        self.assertEqual(self.edge(bytes.fromhex('fe5d 5f80 4080 7f80'))['commands'],[dict(type='sound.play',args=dict(asset=0x5f,channel=3,pan=0.0,volume=1.0),**{'await':False})])
+        # fe 93 (80089574): the two delays bind; mode operands stay literal.
+        command=self.edge(bytes.fromhex('fe93 0180 2804 0480 0080 0180'))['commands'][0]
+        self.assertEqual(command['args'],dict(actor='0',shape='4',random_rotation=False,range_mode='random',sorting=1,start_delay=1))
+        self.assertEqual(command['args_from'],dict(end_delay=['vars','1064']))
+        with self.assertRaisesRegex(ValueError,'unimplemented variable command operand'):self.edge(bytes.fromhex('fe93 0180 0280 2804 0080 0180'))
+
+    def test_dialogue_window_style_copies_variable_components(self):
+        # d0 (8009cee0): x, y, width*3 (byte), height (byte), flags through 800acdec.
+        style=['entities','0','dialogue_style']
+        self.assertEqual(self.edge(bytes.fromhex('d0 0680 0880 5080 0481 4081'))['effects'],[dict(op='set',path=style,value=dict(x=6,y=8,width=240,height=4,flags=0x140))])
+        self.assertEqual(self.edge(bytes.fromhex('d0 0604 0804 0a04 0c04 4081'))['effects'],[
+            dict(op='copy',path=style+['x'],value_path=['vars','1030']),dict(op='copy',path=style+['y'],value_path=['vars','1032']),
+            dict(op='copy',path=style+['width'],value_path=['vars','1034'],scale=3,bits=8,signed=False),dict(op='copy',path=style+['height'],value_path=['vars','1036'],bits=8,signed=False),
+            dict(op='set',path=style+['flags'],value=0x140)])
+
+    def test_variable_item_removal_decrements_and_frees_the_emptied_slot(self):
+        # 8d (8009640c) reads the item through 800acdec.
+        nodes=FieldEventCompiler(bundle(bytes.fromhex('8d 3004 00')),field=69).compile()['flow']['nodes']
+        count=['entities','0','item_count'];cursor=['entities','0','inventory_slot'];item=['vars','1072']
+        self.assertEqual(nodes['pc.0000']['transitions'][0]['effects'],[dict(op='copy',path=count,value_path=['inventory'],index_path=item,default=0)])
+        take=nodes['pc.0000.take']['transitions'];decrement=[dict(op='math',path=count,operator='sub',value=1,bits=8,signed=False),dict(op='copy',path=['inventory'],target_index_path=item,value_path=count)]
+        self.assertEqual(take[0],dict(automatic=True,when=dict(path=count,op='gt',value=1),effects=decrement,to='pc.0003'))
+        self.assertEqual(take[2],dict(automatic=True,when={'all':[dict(path=count,value=1),dict(path=item,op='gte',value=256),dict(path=item,op='lt',value=512)]},effects=decrement+[dict(op='array_find',path=cursor,value_path=['inventory_slots','1'],needle_path=item)],to='pc.0000.bank.1'))
+        self.assertEqual(take[-1],dict(automatic=True,to='pc.0003'))
+        self.assertEqual(nodes['pc.0000.bank.1']['transitions'],[dict(automatic=True,when=dict(path=cursor,op='gte',value=0),effects=[dict(op='array_set',path=['inventory_slots','1'],index_path=cursor,value=-1)],to='pc.0003'),dict(automatic=True,to='pc.0003')])
