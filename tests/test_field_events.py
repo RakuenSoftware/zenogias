@@ -109,6 +109,32 @@ class FieldEventsTests(unittest.TestCase):
         edge=FieldEventCompiler(bundle(bytes.fromhex('fe8c 7f80 0404 0604 00')),field=15).compile()['flow']['nodes']['pc.0000']['transitions'][0]
         self.assertEqual(edge['commands'],[dict(type='sound.volume',args=dict(volume=1.0),args_from=dict(channel=['vars','1028'],ticks=['vars','1030']),**{'await':False})])
 
+    def test_parent_selector_resolves_party_addresses_and_fe49_clears_it(self):
+        # f9: parent = 8009cdb4 selector; fe 49 stores the 0xff "no parent".
+        header=bytearray(0x84+3*64);struct.pack_into('<I',header,0x80,3)
+        for operand,slot in ((0xff,'0'),(0xfe,'1'),(0xfd,'2')):
+            flow=FieldEventCompiler(bytes(header)+bytes((0xf9,operand,0xfe,0x49,0)),field=69,actor=1).compile()['flow']
+            edges=flow['nodes']['pc.0000']['transitions']
+            self.assertEqual([edge.get('when') for edge in edges],[dict(path=['party_actors',slot],value=0),dict(path=['party_actors',slot],value=2),None])
+            self.assertEqual(edges[1]['commands'],[dict(type='actor.parent',args=dict(actor='1',target='2'),**{'await':False})])
+            self.assertEqual(edges[-1],dict(automatic=True,to='pc.0002'))
+            clear=flow['nodes']['pc.0002']['transitions'][0]
+            self.assertEqual(clear['commands'],[dict(type='actor.parent',args=dict(actor='1',target=''),**{'await':False})])
+            self.assertEqual(clear['to'],'pc.0004')
+        with self.assertRaisesRegex(ValueError,'Unresolved field parent actor selector'):
+            FieldEventCompiler(bytes(header)+bytes((0xf9,3,0)),field=69,actor=1).compile()
+
+    def test_flag_branch_follows_a_party_follower_to_its_live_actor(self):
+        # fe 34: continue when flags0 & 0x0200 of party slot 1's actor, else jump.
+        header=bytearray(0x84+2*64);struct.pack_into('<I',header,0x80,2)
+        flow=FieldEventCompiler(bytes(header)+bytes.fromhex('fe 34 0002 fe 0800 00 00'),field=69).compile()['flow']
+        edges=flow['nodes']['pc.0000']['transitions']
+        self.assertEqual(edges[1],dict(automatic=True,when={'all':[dict(path=['party_actors','1'],value=1),dict(path=['entities','1','flags0'],op='mask',value=0x200)]},to='pc.0007'))
+        self.assertEqual(edges[2:],[dict(automatic=True,when=dict(path=['party_actors','1'],value=candidate),to='pc.0008') for candidate in (0,1)])
+        self.assertIn('pc.0007',flow['nodes']);self.assertIn('pc.0008',flow['nodes'])
+        with self.assertRaisesRegex(ValueError,'surface-contact'):
+            FieldEventCompiler(bytes(header)+bytes.fromhex('fe 36 0040 fd 0800 00 00'),field=69).compile()
+
     def test_angle_step_reads_operands_before_its_aliased_destination(self):
         # fe 72: var[0x400] = step angle var[0x400] toward var[0x402] by 0x20.
         flow=FieldEventCompiler(bundle(bytes.fromhex('fe 72 0004 0004 0204 2000 10 00')),field=70).compile()['flow']
@@ -133,6 +159,41 @@ class FieldEventsTests(unittest.TestCase):
             [(['vars','1046'],5),(0x418,['vars','1064']),(-7,['vars','1066'])])
         self.assertTrue(all(start['op']=='math' and start['operator']=='sub' and start['bits']==16 and start['path']==coordinate for _,start in differences))
         self.assertEqual({key:edge['effects'][-1][key] for key in ('op','path','value_path')},dict(op='copy',path=['vars','1072'],value_path=own+['query_root']))
+
+    def test_actor_distance_ignores_height_and_resolves_party_followers(self):
+        # fe 38: var[0x452] = flat distance between self (fb) and actor 1.
+        header=bytearray(0x84+2*64);struct.pack_into('<I',header,0x80,2)
+        flow=FieldEventCompiler(bytes(header)+bytes.fromhex('fe 38 5204 fb 01 00'),field=70).compile()['flow']
+        edge=flow['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['to'],'pc.0006')
+        own=['entities','0']
+        self.assertEqual([effect['value_path'] for effect in edge['effects'] if effect['op']=='copy' and effect['path']==own+['query_coordinate']],[own+['position','x'],own+['position','z']])
+        self.assertEqual([effect['value_path'] for effect in edge['effects'] if effect['op']=='copy' and effect['path']==own+['query_target_coordinate']],[['entities','1','position','x'],['entities','1','position','z']])
+        self.assertEqual({key:edge['effects'][-1][key] for key in ('op','path','value_path','bits')},dict(op='copy',path=['vars','1106'],value_path=own+['query_root'],bits=16))
+        # fe selects party slot 1's actor at execution; an empty slot stores 0.
+        edges=FieldEventCompiler(bytes(header)+bytes.fromhex('fe 38 5204 fe ff 00'),field=70,player_actor=1).compile()['flow']['nodes']['pc.0000']['transitions']
+        self.assertEqual([edge.get('when') for edge in edges],[dict(path=['party_actors','1'],value=0),dict(path=['party_actors','1'],value=1),None])
+        self.assertEqual(edges[0]['effects'][1]['value_path'],['entities','0','position','x'])
+        self.assertEqual(edges[0]['effects'][2]['value_path'],['entities','1','position','x'])
+        self.assertEqual(edges[-1]['effects'],[dict(op='set',path=['vars','1106'],value=0)])
+        with self.assertRaisesRegex(ValueError,'two party followers'):
+            FieldEventCompiler(bytes(header)+bytes.fromhex('fe 38 5204 fe fd 00'),field=70).compile()
+
+    def test_fixed_point_scale_pair_reads_all_operands_before_storing(self):
+        # fe d3: var[0x406] = (((220<<16)/0x7fff)*var[0x420])>>16, and the
+        # same for var[0x408] from var[0x422].
+        code=bytes.fromhex('fe d3 2004 2204 ffff ffff dc80 dc80 0604 0804 00')
+        edge=FieldEventCompiler(bundle(code),field=70).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['to'],'pc.0012')
+        first=['entities','0','query_value'];second=['entities','0','query_coordinate']
+        def step(path,operator,**right):return dict(op='math',path=path,operator=operator,bits=32,signed=True,**right)
+        self.assertEqual(edge['effects'][:10],[
+            dict(op='set',path=first,value=220),step(first,'shift_left',value=16),step(first,'div',value=0x7fff),step(first,'mul',value_path=['vars','1056']),step(first,'shift_right',value=16),
+            dict(op='set',path=second,value=220),step(second,'shift_left',value=16),step(second,'div',value=0x7fff),step(second,'mul',value_path=['vars','1058']),step(second,'shift_right',value=16)])
+        self.assertEqual([(effect['path'],effect['value_path'],effect['bits']) for effect in edge['effects'][10:]],[(['vars','1030'],first,16),(['vars','1032'],second,16)])
+        for divisor in ('0080','0004'):
+            with self.assertRaisesRegex(ValueError,'unverified scale divisor'):
+                FieldEventCompiler(bundle(bytes.fromhex('fe d3 2004 2204 '+divisor+' ffff dc80 dc80 0604 0804 00')),field=70).compile()
 
     def test_scripted_party_follow_mode_uses_shared_commands(self):
         for opcode,immediate in ((0x43,True),(0x44,False)):
@@ -684,6 +745,18 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(nodes[edge['to']]['transitions'][0]['to'],'pc.000a')
         self.assertEqual(nodes['pc.000a']['transitions'][0]['effects'][0],dict(op='set',path=['vars','0'],value=1))
 
+    def test_explicit_battle_binds_a_variable_formation(self):
+        # fe 84 with a clear bit 15 reads the formation from var[0x400].
+        nodes=FieldEventCompiler(bundle(bytes.fromhex('fe84 0004 0380 ffff 0080 00')),field=22).compile()['flow']['nodes']
+        edge=nodes['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='battle.play',args=dict(resume=True),args_from=dict(asset=['vars','1024']),**{'await':True})])
+        self.assertNotIn('end',edge)
+        leaving=FieldEventCompiler(bundle(bytes.fromhex('fe84 0004 0380 1680 0280 00')),field=22).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(leaving['commands'],[dict(type='battle.play',args=dict(return_field=22,entry=2),args_from=dict(asset=['vars','1024']),**{'await':True})])
+        self.assertEqual(leaving['end'],'handoff')
+        with self.assertRaisesRegex(ValueError,'unimplemented variable command operand'):
+            FieldEventCompiler(bundle(bytes.fromhex('fe84 0880 0380 0004 0080 00')),field=22).compile()
+
     def test_battle_return_waits_keep_distinct_branch_continuations(self):
         compiled=FieldEventCompiler(bundle(bytes.fromhex('710280 fe7f 3500044d0040 00')),field=2).compile()
         nodes=compiled['flow']['nodes'];handoff=nodes['pc.0000']['transitions'][0]
@@ -1035,6 +1108,42 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(flow['nodes'][edge['to']]['transitions'],[])
         self.assertEqual(edge['effects'],[dict(op='set',path=['entities','0','initialized'],value=True),dict(op='add',path=['initialized_count'],value=1)])
         self.assertNotIn('on_end',flow)
+
+    def test_gear_damage_selects_the_live_slot_and_never_destroys_the_gear(self):
+        # fe ac: Gear HP of party slot 0's member -= 15, floored at 1.
+        nodes=FieldEventCompiler(bundle(bytes.fromhex('fe ac 0f00 81 00')),field=17,party=[0]).compile()['flow']['nodes']
+        self.assertEqual(nodes['pc.0000']['transitions'][0]['to'],'pc.0000.gear_hp.0')
+        edge=nodes['pc.0000.gear_hp.2']['transitions'][0];path=['character_stats','2','gear_hp']
+        self.assertEqual(edge['when'],{'all':[dict(path=['party','0'],value=2),dict(path=['assigned_gears','2'],op='gte',value=0),dict(path=['assigned_gears','2'],op='ne',value=255)]})
+        self.assertEqual(edge['effects'],[dict(op='math',path=path,operator='sub',bits=32,signed=True,value=15)])
+        self.assertEqual(nodes['pc.0000.gear_hp.2']['transitions'][1],dict(automatic=True,to='pc.0000.gear_hp.3'))
+        clamp=nodes['pc.0000.gear_hp.2.clamp']['transitions']
+        self.assertEqual(clamp[0],dict(automatic=True,when=dict(path=path,op='lte',value=0),effects=[dict(op='set',path=path,value=1)],to='pc.0000.gear_hp.3'))
+        self.assertEqual(clamp[1],dict(automatic=True,to='pc.0000.gear_hp.3'))
+        self.assertEqual(nodes['pc.0000.gear_hp.10.clamp']['transitions'][1]['to'],'pc.0005')
+        everyone=FieldEventCompiler(bundle(bytes.fromhex('fe ac 0604 00 00')),field=17,party=[0]).compile()['flow']['nodes']['pc.0000.gear_hp.0']['transitions'][0]
+        self.assertEqual(everyone['when']['all'][0],dict(path=['party'],op='contains',value=0))
+        self.assertEqual(everyone['effects'][0]['value_path'],['vars','1030'])
+
+    def test_gear_command_flags_are_ored_into_the_character_record(self):
+        # fe de: character 4's Gear command flags |= 0x4000 (or a variable).
+        edge=FieldEventCompiler(bundle(bytes.fromhex('fe de 0480 00c0 00')),field=17).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['effects'],[dict(op='math',path=['character_stats','4','gear_command_flags'],operator='bit_or',bits=16,signed=False,value=0x4000)])
+        self.assertEqual(edge['to'],'pc.0006')
+        bound=FieldEventCompiler(bundle(bytes.fromhex('fe de 0380 0004 00')),field=17).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(bound['effects'][0]['value_path'],['vars','1024'])
+        with self.assertRaisesRegex(ValueError,'outside the character records'):
+            FieldEventCompiler(bundle(bytes.fromhex('fe de 0b80 00c0 00')),field=17).compile()
+
+    def test_mecha_node_pool_budget_and_empty_handler_have_no_runtime_effect(self):
+        # fe ce only sizes a retail allocation pool; fe d2 only skips its operand.
+        for code,following in (('fe ce 6480 00','pc.0004'),('fe d2 0480 00','pc.0004')):
+            edge=FieldEventCompiler(bundle(bytes.fromhex(code)),field=17).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+            self.assertEqual((edge['effects'],edge['commands'],edge['to']),([],[],following))
+        with self.assertRaisesRegex(ValueError,'reduced mecha node pool'):
+            FieldEventCompiler(bundle(bytes.fromhex('fe ce 2080 00')),field=17).compile()
+        with self.assertRaisesRegex(ValueError,'unimplemented variable command operand'):
+            FieldEventCompiler(bundle(bytes.fromhex('fe ce 0004 00')),field=17).compile()
 
     def test_unsupported_opcode_is_not_silently_skipped(self):
         with self.assertRaisesRegex(ValueError, 'unsupported opcode ff.*0x0000'):
