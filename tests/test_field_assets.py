@@ -153,6 +153,46 @@ class FieldAssetTests(unittest.TestCase):
         group=FieldAssetImporter.__new__(FieldAssetImporter).model(data)['blocks'][0]['groups'][0]
         np.testing.assert_allclose(group['normals'],[[0,1,0]]*3)
 
+    def test_environment_mesh_reads_one_command_word_per_triangle_and_keeps_raw_normals(self):
+        # Kernel mesh type 0x10: two triangles, each one ignored command word,
+        # then a flat type-0 triangle proving the streams stayed aligned.
+        data=bytearray(0x100)
+        struct.pack_into('<I',data,0,1)
+        struct.pack_into('<4H4I',data,0x10,0x10,4,3,2,0x50,0x70,0x90,0xc0)
+        for i,point in enumerate([(0,0,0),(64,0,0),(0,0,64),(64,0,64)]):struct.pack_into('<3h',data,0x50+i*8,*point)
+        for i,normal in enumerate([(0,-4096,0),(2048,-2048,0),(0,-3072,1024),(0,0,0)]):struct.pack_into('<3h',data,0x70+i*8,*normal)
+        struct.pack_into('<BBH8H',data,0x90,0x10,0x77,2,0,1,2,0x5555,3,2,1,0)
+        struct.pack_into('<BBH4H',data,0xa4,0,0x77,1,0,1,2,0)
+        struct.pack_into('<3I',data,0xc0,0x24b4b4b4,0x12345678,0x20ff0000)
+        importer=FieldAssetImporter.__new__(FieldAssetImporter);importer.textures={}
+        importer.texture_words=np.zeros((512,1024),dtype=np.uint16)
+        importer.texture_words[480,0:256]=31
+        importer.texture_words[480,7]=31<<10
+        importer.texture_words[64,640+32]=7
+        raw=importer.model(data,full_texture_pages=True)['blocks'][0]['groups']
+        self.assertEqual([('environment' in group,len(group['vertices'])) for group in raw],[(True,6),(False,3)])
+        self.assertEqual(raw[1]['colors'][0],[0,0,1,1])
+        group=raw[0]
+        self.assertEqual((group['texture'],group['blend'],group['opacity']),('texture-008a-7800-0-0-128-128','opaque',1.0))
+        self.assertEqual(importer.textures[group['texture']].size,(128,128))
+        self.assertEqual(importer.textures[group['texture']].convert('RGBA').getpixel((64,64)),(0,0,255,255))
+        self.assertEqual(importer.textures[group['texture']].convert('RGBA').getpixel((65,64)),(255,0,0,255))
+        self.assertEqual(group['vertices'],[[0,0,0],[1,0,0],[0,0,1],[1,0,1],[0,0,1],[1,0,0]])
+        self.assertEqual(group['environment']['normals'],[[0,1,0],[.5,.5,0],[0,.75,.25],[0,0,0],[0,.75,.25],[.5,.5,0]])
+        self.assertEqual(group['environment']['texels'],[128,128])
+        np.testing.assert_allclose(group['normals'][1],[2**-.5,2**-.5,0])
+        np.testing.assert_allclose(group['normals'][3],[0,-1,0])
+        self.assertEqual(group['uv'],[[64.5/128,64.5/128]]*6)
+        self.assertEqual(group['colors'],[[1,1,1,1]]*6)
+        packed=importer.model(data)['blocks'][0]['groups'][0]
+        width,height=importer.textures[packed['texture']].size
+        self.assertEqual((packed['environment']['origin'],packed['environment']['size']),([8/width,8/height],[128/width,128/height]))
+        self.assertEqual(packed['uv'][0],[(8+64.5)/width,(8+64.5)/height])
+        relocated=importer.model(data,full_texture_pages=True,texture_origin=(960,256))['blocks'][0]['groups'][0]
+        self.assertEqual(relocated['texture'],'texture-009f-7800-0-0-128-128')
+        data[0x90]=0x11
+        with self.assertRaisesRegex(ValueError,'mesh type 0x11'):importer.model(data)
+
     def test_degenerate_flat_face_still_exports_json_normals(self):
         data=bytearray(0xa0)
         struct.pack_into('<I',data,0,1)

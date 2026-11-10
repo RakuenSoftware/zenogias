@@ -387,11 +387,57 @@ class FieldAssetImporter:
             parsed = 0
             while remaining or mesh_count:
                 if not remaining:
-                    _, _, remaining = struct.unpack_from('<BBH', data, mp)
+                    mesh_type, _, remaining = struct.unpack_from('<BBH', data, mp)
                     mp += 4
                     mesh_count -= 1
+                    # The kernel indexes its 17 forty-byte mesh records at
+                    # 8004fe50 with this byte (8002c7d0, 8002ca58).
+                    if mesh_type > 0x10:
+                        raise ValueError(f'Unrecognized model mesh type {mesh_type:#x}')
+                    if not remaining:continue
                 command = struct.unpack_from('<I', data, dp)[0]
                 dp += 4
+                if mesh_type == 0x10:
+                    # Environment-mapped mesh. Record 0x10 advances 8 index
+                    # bytes and one 4-byte command word per triangle into a
+                    # 32-byte POLY_FT3. Its builder 8002dafc never reads the
+                    # command word, so no state words occur here: it sets
+                    # code 0x25 (opaque, texture drawn unmodulated), tpage =
+                    # GetTPage(1,0,0x280,0) and clut = GetClut(0,0x1e0) with
+                    # the position bits replaced by the caller's page. The
+                    # drawer 80030750 reads u16 i0, i1, i2 (the fourth word is
+                    # unused), takes each normal at the vertex's own index and
+                    # writes u = 0x40 + (MAC1 >> 6), v = 0x40 + (MAC2 >> 6) of
+                    # the GTE rotation matrix applied to that normal; 80030988
+                    # patches both shifts and both offsets. UVs are therefore
+                    # view dependent: the group carries the unnormalised
+                    # normals (4096 = 1) and its 128-texel map instead.
+                    indices = struct.unpack_from('<3H', data, mp)
+                    mp += 8
+                    remaining -= 1
+                    parsed += 1
+                    if any(i >= len(vertices) for i in indices):
+                        raise ValueError('Field model vertex index out of bounds.')
+                    status = 0x8a
+                    if texture_origin is not None:status=(status&~31)|((texture_origin[0]//64)&15)|((texture_origin[1]&256)>>4)
+                    texture = self.texture(status, 0x7800, (0, 0, 128, 128))
+                    group = groups.setdefault((texture,'environment'), dict(texture=texture,blend='opaque',opacity=1.0,vertices=[], normals=[], uv=[], colors=[],morphs=[[] for _ in morphs],environment=dict(normals=[],origin=[0.0,0.0],size=[1.0,1.0],texels=[128,128])))
+                    face = np.asarray([vertices[i] for i in indices],dtype=float)
+                    normal = np.cross(face[1]-face[0],face[2]-face[0])
+                    normal = normal/np.linalg.norm(normal) if np.linalg.norm(normal)>0 else np.array([0,1,0])
+                    flat_normal = [float(-normal[0]),float(normal[1]),float(-normal[2])]
+                    for vertex in indices:
+                        x, y, z = vertices[vertex]
+                        nx,ny,nz=struct.unpack_from('<3h',data,normals_offset+vertex*8)
+                        length=math.sqrt(nx*nx+ny*ny+nz*nz)
+                        group['vertices'].append([x / 64, -y / 64, z / 64])
+                        group['normals'].append([nx/length,-ny/length,nz/length] if length else flat_normal)
+                        group['environment']['normals'].append([nx/4096,-ny/4096,nz/4096])
+                        # A zero view normal samples texel (0x40, 0x40).
+                        group['uv'].append([64.5/128,64.5/128])
+                        group['colors'].append([1, 1, 1, 1])
+                        for shape,values in enumerate(morphs):group['morphs'][shape].append(values[vertex])
+                    continue
                 kind = (command >> 24) & ~(16 | 2 | 1)
                 if kind == 0xc4:
                     tpage = command & 0xffff
@@ -471,6 +517,7 @@ class FieldAssetImporter:
                         if not indices:continue
                         item=dict(group,cull='front' if backed else 'none')
                         for name in ('vertices','normals','uv','colors'):item[name]=[group[name][i] for i in indices]
+                        if 'environment' in group:item['environment']=dict(group['environment'],normals=[group['environment']['normals'][i] for i in indices])
                         item['morphs']=[[shape[i] for i in indices] for shape in group['morphs']]
                         split.append(item)
                 render_groups=split
@@ -504,10 +551,12 @@ class FieldAssetImporter:
                     atlas,x,y,w,h,width,height=packed[group['texture']]
                     group['uv']=[[(x+u*w)/width,(y+v*h)/height] for u,v in group['uv']]
                     group['texture']=atlas
-                key=(group['texture'],group['blend'],group['opacity'],group.get('cull'))
+                    if 'environment' in group:group['environment'].update(origin=[x/width,y/height],size=[w/width,h/height])
+                key=(group['texture'],group['blend'],group['opacity'],group.get('cull'),'environment' in group)
                 if key not in merged:merged[key]=group;continue
                 target=merged[key]
                 for name in ('vertices','normals','uv','colors'):target[name].extend(group[name])
+                if 'environment' in group:target['environment']['normals'].extend(group['environment']['normals'])
                 for dest,source in zip(target['morphs'],group['morphs']):dest.extend(source)
             block['groups']=list(merged.values())
         for texture in packed:self.textures.pop(texture,None)

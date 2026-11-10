@@ -194,3 +194,27 @@ def gear_container(data):
                 images=images_at, motion_slots=[offsets.index(offset) for offset in offsets], motions=[motions[offset] for offset in offsets],
                 motion_slot_words=list(struct.unpack_from(f'<{MOTION_SLOTS}H', data, slots_at)),
                 combos=[tuple(data[combos_at + index * 4:combos_at + index * 4 + 4]) for index in range(15)])
+
+
+def gear_environment_map(model_scale, screen=(0x140, 0xda)):
+    """Fight-time texel mapping of a Gear's environment-mapped meshes.
+
+    The kernel drawer 80030750 (mesh type 0x10) rotates each vertex normal by
+    the GTE rotation matrix and writes u = offset + (MAC1 >> shift), v = offset
+    + (MAC2 >> shift). The program sets shift 1 and offset 0x40 for both axes
+    with 80030988(1, 1, 0x40, 0x40) at 800853b4. The matrix is the bone node's
+    composed screen matrix (8008aa2c), so besides the bone, root and look-at
+    rotations it carries the root scale (parameter block +0x20 written at
+    80078f48, applied by 800731f8, 4096 = 1) and the screen matrix 80096fe0
+    that 80089210(width, height) fills and 80049bdc multiplies onto the view at
+    80089a2c: x = ((width << 12) / 320) * height / width, y = ((height << 12) /
+    240) * height / width, with truncating divisions.
+    Returns the texels per unit of the rotated normal (the decoder's
+    environment normals, 4096 = 1) along screen x and screen y (down).
+    """
+    width, height = screen
+    if not 0 < model_scale < 0x8000 or width <= 0 or height <= 0:
+        raise ValueError('Invalid Battling environment-map parameters.')
+    aspect = ((width << 12) // 320 * height // width, (height << 12) // 240 * height // width)
+    return dict(shift=[1, 1], offset=[0x40, 0x40], aspect=list(aspect),
+                texels_per_normal=[value * model_scale / 4096 / 2 for value in aspect])
