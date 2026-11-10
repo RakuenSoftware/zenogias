@@ -2,6 +2,7 @@ using Godot;
 using System;
 using System.Text.Json;
 using Wol.Engine;
+using Wol.Engine.World;
 
 namespace Xeno.Tests;
 
@@ -118,9 +119,10 @@ public partial class ValidateTransport:Node
             int initial=stage switch {Stage.Dream or Stage.Observer=>56,Stage.Cain=>515,Stage.Attack or Stage.SecondAttack=>287,Stage.Surface=>280,Stage.Desert=>278,Stage.Cell=>60,Stage.Deck=>58,Stage.Hold=>57,Stage.Escape=>59,Stage.Launch=>61,Stage.Duel=>62,Stage.CaveFall=>72,Stage.CaveLanding=>281,Stage.CaveEntrance or Stage.CaveHallSensor=>64,Stage.CavePassage or Stage.CaveRetrace=>67,Stage.CaveChamber or Stage.CaveSensor=>65,Stage.CaveShelter or Stage.CaveReturn or Stage.CaveGenerator or Stage.CaveLift=>66,Stage.CavePower=>69,Stage.CaveCalamity=>70,_=>63};
             int destination=stage switch {Stage.Dream=>515,Stage.Cain=>56,Stage.Observer=>287,Stage.Attack=>280,Stage.Surface=>278,Stage.Desert=>287,Stage.SecondAttack=>60,Stage.Cell=>58,Stage.Deck=>57,Stage.Hold=>59,Stage.Escape=>61,Stage.Launch=>62,Stage.Duel=>72,Stage.CaveFall=>281,Stage.CaveLanding=>64,Stage.CaveEntrance or Stage.CaveHallSensor=>67,Stage.CavePassage=>65,Stage.CaveRetrace=>64,Stage.CaveChamber=>66,Stage.CaveSensor=>sensorRetreat?67:66,Stage.CaveShelter=>71,Stage.CaveReturn=>65,Stage.CaveGenerator=>69,Stage.CavePower=>66,Stage.CaveLift=>70,Stage.CaveCalamity=>73,_=>56};
             var path=new System.Collections.Generic.Queue<Vector3>();Xeno.Combat.BattleState? activeBattle=null;
-            loop.ChangeField(initial|(stage is Stage.CaveEntrance or Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity?0x4000:0),repairReturn?2:stage==Stage.CaveLift?(fromShelter?3:2):stage==Stage.CaveCalamity?0:stage==Stage.Hold?1:stage is Stage.CaveReturn or Stage.CaveGenerator?3:stage==Stage.CaveSensor?2:stage==Stage.CavePower?0:stage is Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity?1:0);bool observer=false,preparedOverlay=false,completed=false,captured=false,boulderCaptured=false;int ticks=0,chamberStage=stage==Stage.CaveChamber && sensorsReturn?2:0,chamberChoices=0,chamberQuiet=0,boulderQuiet=0,combatInputs=0,commandedParty=0,playerCameraTicks=0,victories=0,escapes=0,navigationLayer=-1,stationary=0;Vector3 lastPosition=Vector3.Inf,companionOrigin=Vector3.Inf;float sensorJumpHeight=0;bool sensorJumpSeen=false;bool sensorClimbed=false,sensorLaunching=false,sensorDropping=false,poseSeen=false,followed=false,fighting=false,retreating=false,battleWon=false,battleEscaped=false,duelWon=false,bossWon=false,areaDirections=false,currentSituation=false;ulong speakers=0;
+            loop.ChangeField(initial|(stage is Stage.CaveEntrance or Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity?0x4000:0),repairReturn?2:stage==Stage.CaveLift?(fromShelter?3:2):stage==Stage.CaveCalamity?0:stage==Stage.Hold?1:stage is Stage.CaveReturn or Stage.CaveGenerator?3:stage==Stage.CaveSensor?2:stage==Stage.CavePower?0:stage is Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity?1:0);bool observer=false,preparedOverlay=false,completed=false,captured=false,boulderCaptured=false;int ticks=0,chamberStage=stage==Stage.CaveChamber && sensorsReturn?2:0,chamberChoices=0,chamberQuiet=0,boulderQuiet=0,combatInputs=0,commandedParty=0,playerCameraTicks=0,victories=0,escapes=0,navigationLayer=-1,stationary=0;Vector3 lastPosition=Vector3.Inf,companionOrigin=Vector3.Inf;RouteNavigator? navigator=null;RouteNavigator.Maneuver? pendingLink=null,activeLink=null;RouteNavigator.Route? route=null;ulong waitStarted=0;int savePrompts=0;int linkTicks=0,linkFailures=0,approachTicks=0,offRoute=0,maneuvers=0,jumps=0,unreachable=0,linkHops=0,slopeHops=0;bool linkJumped=false;bool poseSeen=false,followed=false,fighting=false,retreating=false,battleWon=false,battleEscaped=false,duelWon=false,bossWon=false,areaDirections=false,currentSituation=false;ulong speakers=0;
             for(int tick=0;tick<36000;tick++)
             {
+                foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right","field_jump","ui_cancel"})Input.ActionRelease(action); // Never carry a held route input into a scene change or battle.
                 if(skipMovies && loop.FieldMovie is {Active:not null} movie)loop.FieldMovieFinished(movie.Receipt);
                 if(loop.FieldId==destination)
                 {
@@ -150,7 +152,21 @@ public partial class ValidateTransport:Node
                 }
                 if(loop.Failure!="")throw new InvalidOperationException(loop.Failure);
                 if(stage==Stage.Escape && loop.FieldId!=initial)throw new InvalidOperationException("The cruiser sank before Fei reached the original escape event.");
-                if(loop.Paused || !IsInstanceValid(loop.FieldView) || !loop.PresentationPrepared || GetNode<SceneManager>("/root/SceneManager").IsTransitioning){await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);tick--;continue;}
+                if(loop.Paused || !IsInstanceValid(loop.FieldView) || !loop.PresentationPrepared || GetNode<SceneManager>("/root/SceneManager").IsTransitioning)
+                {
+                    if(waitStarted==0)waitStarted=Time.GetTicksMsec();
+                    if(loop.Paused && GetTree().Paused && IsInstanceValid(loop.FieldView) && loop.FieldView!.ScriptState?.Menu is {Mode:1,Receipt:not null} && Time.GetTicksMsec()-waitStarted>500)
+                    {
+                        // The route touched the original save point: decline its prompt with the normal Cancel key.
+                        Input.ParseInputEvent(new InputEventKey {Keycode=Key.Escape,PhysicalKeycode=Key.Escape,Pressed=true});await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
+                        Input.ParseInputEvent(new InputEventKey {Keycode=Key.Escape,PhysicalKeycode=Key.Escape,Pressed=false});await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
+                        if(loop.Paused && Time.GetTicksMsec()-waitStarted>5000)loop.CloseSaveSlots();
+                        savePrompts++;GD.Print($"ROUTE_SAVE_PROMPT_DECLINED closed={(loop.Paused?0:1)} tick={ticks}");
+                    }
+                    if(Time.GetTicksMsec()-waitStarted>240000)throw new InvalidOperationException($"The scene handoff never finished: paused={loop.Paused} tree_paused={GetTree().Paused} view={IsInstanceValid(loop.FieldView)} prepared={loop.PresentationPrepared} transitioning={GetNode<SceneManager>("/root/SceneManager").IsTransitioning} battle={(loop.NativeBattle is { } pending?$"{pending.Field}/{pending.Formation}":"none")} field={loop.FieldId} shop={loop.Shop.IsOpen}/{loop.GearShop.IsOpen} tick={ticks}.");
+                    await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);tick--;continue;
+                }
+                waitStarted=0;
                 GetNode<SceneManager>("/root/SceneManager").RestorePresentationPoses();
                 var view=loop.FieldView!;var field=view.Field;field.SetPhysicsProcess(false);bool terminalRead=false;
                 if(stage is Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity && loop.NativeBattle==null && view.PartyActors.TryGetValue(3,out var companion))
@@ -199,7 +215,7 @@ public partial class ValidateTransport:Node
                 }
                 field.AdvanceDialogue();
                 foreach(string speaker in field.Dialogues.Keys)if(int.TryParse(speaker,out int actor) && (uint)actor<64)speakers|=1UL<<actor;
-                foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right","field_jump"})Input.ActionRelease(action);
+                foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right","field_jump","ui_cancel"})Input.ActionRelease(action);
                 if(stage is Stage.Deck or Stage.Hold or Stage.Duel or Stage.CaveEntrance or Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity && loop.NativeBattle is { } battle)
                 {
                     if(stage==Stage.CavePower && (!fei.Mounted || !world.Roster.Get(3).Mounted))throw new InvalidOperationException("The generator gondola enabled encounters during its original on-foot trip.");
@@ -282,101 +298,165 @@ public partial class ValidateTransport:Node
                 }
                 if((stage==Stage.CaveCalamity && loop.FieldId==70 || stage is Stage.CavePower or Stage.CaveLift && loop.FieldId==69 || stage==Stage.Cell && loop.FieldId==60 || stage==Stage.Deck && loop.FieldId==58 || stage==Stage.Hold && loop.FieldId==57 || stage==Stage.Escape && loop.FieldId==59 || stage is Stage.CaveEntrance or Stage.CaveHallSensor && loop.FieldId==64 || stage is Stage.CavePassage or Stage.CaveRetrace && loop.FieldId==67 || stage is Stage.CaveChamber or Stage.CaveSensor && loop.FieldId==65 || stage is Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity && loop.FieldId==66) && (stage==Stage.Escape?view.ScriptState!.Variables.Read(1042,false)==1:ticks>900) && field.ControlEnabled && field.Dialogues.Count==0)
                 {
-                    var player=field.Actors[field.PlayerId];
-                    if(stage==Stage.CaveSensor && sensorLaunching){sensorJumpHeight=Math.Max(sensorJumpHeight,player.Position.Y);sensorJumpSeen|=field.PlayerJump.Active;if((tick&31)==0 && !field.PlayerJump.Active)Input.ActionPress("field_jump");}
-                    if(stage==Stage.CaveSensor && sensorLaunching && field.ActorWalkmeshes.GetValueOrDefault(field.PlayerId)==1 && player.Position.Z>8)
-                    {sensorClimbed=true;sensorLaunching=false;path.Clear();GD.Print("CAVE_SENSOR_LEDGE_REACHED original_jump_input=1");}
-                    var surface=stage==Stage.CaveHallSensor || stage==Stage.CaveSensor && !sensorClimbed?field.WalkmeshLayers[0]:field.WalkLayer!;
-                    int layer=field.ActorWalkmeshes.GetValueOrDefault(field.PlayerId);if(layer!=navigationLayer){navigationLayer=layer;path.Clear();}
-                    bool ramp=stage==Stage.Deck && layer!=1;
-                    if(stage==Stage.CaveSensor && (sensorLaunching || sensorDropping && layer==1))
-                    {path.Clear();path.Enqueue(new Vector3(-10.7f,sensorDropping?.921875f:3.2f,sensorDropping?7:8.45f));}
-
-                    if(path.Count==0)
+                    var player=field.Actors[field.PlayerId];int layer=field.ActorWalkmeshes.GetValueOrDefault(field.PlayerId);
+                    if(navigator==null || !navigator.Matches(field))
                     {
-                        var target=stage==Stage.CaveCalamity?(bossWon?field.Actors["18"].Position:field.Actors["11"].Position):stage==Stage.CaveLift?(loop.FieldId==69?field.Actors[layer==1?"10":"9"].Position:new Vector3(-15f,0,-37f)):stage==Stage.CavePower?(chamberStage==0?field.Actors["14"].Position:chamberStage==1?field.Actors["6"].Position+new Vector3(0,0,.8f):chamberStage==2?field.Actors["15"].Position:new Vector3(-4,12.59375f,31.5f)):stage==Stage.CaveGenerator?new Vector3(-15f,0,-37f):stage==Stage.CaveHallSensor?(chamberStage==0?field.Actors["9"].Position+new Vector3(-.9f,0,0):new Vector3(-23.5f,-4.484375f,-31.8f)):stage==Stage.CaveSensor?(!sensorClimbed?new Vector3(-10.8f,.921875f,7f):chamberStage==0?field.Actors["6"].Position+new Vector3(.8f,0,0):layer==1?new Vector3(-10.8f,3.2f,8.45f):sensorRetreat?new Vector3(20.5f,0,21f):new Vector3(3.52f,.890625f,-23.84f)):stage==Stage.CaveRetrace?new Vector3(49f,0,32f):stage==Stage.CaveReturn?new Vector3(25.4f,0,11.5f):stage==Stage.CaveShelter?new Vector3(4.7f,0,-15.3f):stage==Stage.CaveChamber?(chamberStage<2?field.Actors["8"].Position+new Vector3(.8f,0,0):new Vector3(3.52f,.890625f,-23.84f)):stage==Stage.CavePassage?new Vector3(-48.12f,.03125f,-59.98f):stage==Stage.CaveEntrance?(chamberStage==0?field.Actors["7"].Position+new Vector3(0,0,2.9f):new Vector3(-23.5f,-4.484375f,-31.8f)):stage==Stage.Cell?new Vector3(-20.88f,-5.015625f,-1.05f):stage==Stage.Hold?new Vector3(-7.85f,1.875f,-12.6f):stage==Stage.Escape?new Vector3(0,0,-25):ramp?new Vector3(12.38f,2.391f,-5.854f):new Vector3(12.5f,6.7f,10.55f);var end=field.SurfacePosition(target,-1,surface,new(Class:field.MovementClasses.Player,AllowUphill:true));if(!end.Ok && stage is Stage.CaveLift or Stage.CaveCalamity)for(int ring=0;ring<16 && !end.Ok;ring++){float angle=ring*Mathf.Tau/8,reach=ring<8?.9f:1.4f;end=field.SurfacePosition(target+new Vector3(Mathf.Sin(angle)*reach,0,Mathf.Cos(angle)*reach),-1,surface,new(Class:field.MovementClasses.Player,AllowUphill:true));}int from=(stage==Stage.CaveHallSensor || stage==Stage.CaveSensor && !sensorClimbed) && layer!=0?field.SurfacePosition(player.Position,-1,surface,new(Class:field.MovementClasses.Player,AllowUphill:true)).Triangle:field.PlayerTriangle;
-                        if(!end.Ok || from<0)throw new InvalidOperationException($"No transport hatch surface: player={player.Position} target={target}.");
-                        var previous=new int[surface.Triangles.Length];Array.Fill(previous,-1);previous[from]=from;var search=new System.Collections.Generic.Queue<int>();search.Enqueue(from);
-                        while(search.Count>0 && previous[end.Triangle]<0)
+                        navigator=new RouteNavigator(field);path.Clear();pendingLink=activeLink=null;route=null;
+                        GD.Print($"ROUTE_NAVIGATOR field={loop.FieldId} player={field.PlayerId} jump_apex={navigator.JumpApex:0.###} walk_speed={field.MovementSpeed} hz={field.PresentationHz}/{loop.SceneTickHz} maneuvers={navigator.LinkCount} build_ms={navigator.BuildMilliseconds}");
+                        if(navigator.Level(layer,field.PlayerTriangle))GD.Print("ROUTE_LEVELS "+navigator.Describe(layer,field.PlayerTriangle,layer,field.PlayerTriangle));
+                    }
+                    if(path.Count==0){pendingLink=activeLink=null;}
+                    if(layer!=navigationLayer){navigationLayer=layer;if(activeLink==null){path.Clear();pendingLink=null;}}
+                    int footing=navigator.Node(layer,field.PlayerTriangle);bool level=!field.PlayerJump.Active && navigator.Level(layer,field.PlayerTriangle);float tickScale=(float)(loop.SceneTickHz/field.PresentationHz);
+                    Vector3 aim=Vector3.Zero;bool steer=false;
+                    if(activeLink!=null)
+                    {
+                        // One planned maneuver: stand still, confirm its predicted landing from the actual footing, then hold its direction.
+                        bool left=layer!=activeLink.Layer || navigator.Component(layer,field.PlayerTriangle)!=navigator.Component(activeLink.Layer,activeLink.Triangle);
+                        if(linkTicks<0)linkTicks++;
+                        else if(linkTicks==0)
                         {
-                            int current=search.Dequeue();foreach(int next in surface.Triangles[current].Neighbours)
+                            var predicted=level?navigator.Predict(navigator.Current(),activeLink.Direction,activeLink.Jump,activeLink.Run,activeLink.Hops.Length):null;
+                            if(predicted==null || predicted.EndLayer!=activeLink.EndLayer || navigator.Component(predicted.EndLayer,predicted.EndTriangle)!=navigator.Component(activeLink.EndLayer,activeLink.EndTriangle))
                             {
-                                if(next<0 || previous[next]>=0 || !surface.Triangles[next].Walkable || stage==Stage.CaveSensor && (!sensorClimbed || chamberStage==1 && layer==0) && surface.Triangles[next].JumpUpHill || (surface.Triangles[next].BlockedClasses&field.MovementClasses.Player)!=0 || stage==Stage.Escape && surface.Triangles[next].MaterialIndex is 152 or 153 or 154)continue;
-                                var triangle=surface.Triangles[next];
-                                if(stage==Stage.CaveHallSensor && triangle.JumpUpHill)
+                                if(++linkFailures>=3){navigator.Rejected.Add(activeLink);linkFailures=0;}
+                                activeLink=pendingLink=null;path.Clear();
+                            }
+                            else
+                            {
+                                GD.Print($"ROUTE_MANEUVER_START jump={(activeLink.Jump?1:0)} run={(activeLink.Run?1:0)} contact={(predicted.Contact?1:0)} from={player.Position} layer={layer} direction={activeLink.Direction} predicted={predicted.End} predicted_layer={predicted.EndLayer} rise={predicted.Rise:0.###} top={predicted.Top:0.###} apex={navigator.JumpApex:0.###} ticks={predicted.Ticks}"+(predicted.Hops.Length>0?" slope_hops="+string.Join(";",predicted.Hops):""));
+                                aim=activeLink.Direction;steer=true;if(activeLink.Jump)Input.ActionPress("field_jump");if(activeLink.Run)Input.ActionPress("ui_cancel");linkTicks=1;linkJumped=false;linkHops=0;
+                            }
+                        }
+                        else
+                        {
+                            linkJumped|=field.PlayerJump.Active;
+                            bool expired=linkTicks>(activeLink.Ticks+90)*tickScale,missed=activeLink.Jump && !linkJumped && linkTicks>6*tickScale;
+                            if(level && (left || linkTicks>(activeLink.Ticks+8)*tickScale) && (!activeLink.Jump || linkJumped) || expired || missed)
+                            {
+                                bool arrived=level && layer==activeLink.EndLayer && navigator.Component(layer,field.PlayerTriangle)==navigator.Component(activeLink.EndLayer,activeLink.EndTriangle);
+                                GD.Print($"ROUTE_MANEUVER_END arrived={(arrived?1:0)} jump={(activeLink.Jump?1:0)} jump_seen={(linkJumped?1:0)} at={player.Position} layer={layer} predicted={activeLink.End} ticks={linkTicks}");
+                                if(arrived){linkFailures=0;maneuvers++;if(activeLink.Jump)jumps++;}
+                                else if(++linkFailures>=3){navigator.Rejected.Add(activeLink);linkFailures=0;}
+                                activeLink=pendingLink=null;path.Clear();stationary=0;
+                            }
+                            else
+                            {
+                                aim=activeLink.Direction;steer=true;if(activeLink.Run)Input.ActionPress("ui_cancel");linkTicks++;
+                                // Jump again at once where the jump came down on a sliding surface.
+                                if(linkJumped && linkHops<activeLink.Hops.Length && !field.PlayerJump.Active && navigator.Sliding(layer,field.PlayerTriangle)){Input.ActionPress("field_jump");linkHops++;slopeHops++;}
+                            }
+                        }
+                    }
+                    else
+                    {
+                        if(path.Count==0 && level)
+                        {
+                            var target=stage==Stage.CaveCalamity?(bossWon?field.Actors["18"].Position:field.Actors["11"].Position):stage==Stage.CaveLift?(loop.FieldId==69?field.Actors[layer==2?"9":"10"].Position:new Vector3(-15f,0,-37f)):stage==Stage.CavePower?(chamberStage==0?field.Actors["14"].Position:chamberStage==1?field.Actors["6"].Position+new Vector3(0,0,.8f):chamberStage==2?field.Actors["15"].Position:new Vector3(-4,12.59375f,31.5f)):stage==Stage.CaveGenerator?new Vector3(-15f,0,-37f):stage==Stage.CaveHallSensor?(chamberStage==0?field.Actors["9"].Position+new Vector3(-.9f,0,0):new Vector3(-23.5f,-4.484375f,-31.8f)):stage==Stage.CaveSensor?(chamberStage==0?field.Actors["6"].Position+new Vector3(.8f,0,0):sensorRetreat?new Vector3(20.5f,0,21f):new Vector3(3.52f,.890625f,-23.84f)):stage==Stage.CaveRetrace?new Vector3(49f,0,32f):stage==Stage.CaveReturn?new Vector3(25.4f,0,11.5f):stage==Stage.CaveShelter?new Vector3(4.7f,0,-15.3f):stage==Stage.CaveChamber?(chamberStage<2?field.Actors["8"].Position+new Vector3(.8f,0,0):new Vector3(3.52f,.890625f,-23.84f)):stage==Stage.CavePassage?new Vector3(-48.12f,.03125f,-59.98f):stage==Stage.CaveEntrance?(chamberStage==0?field.Actors["7"].Position+new Vector3(0,0,2.9f):new Vector3(-23.5f,-4.484375f,-31.8f)):stage==Stage.Cell?new Vector3(-20.88f,-5.015625f,-1.05f):stage==Stage.Hold?new Vector3(-7.85f,1.875f,-12.6f):stage==Stage.Escape?new Vector3(0,0,-25):new Vector3(11.44f,7.53f,11.09f);
+                            var probe=new SurfaceConstraints(Class:field.MovementClasses.Player,AllowUphill:true);var end=SurfaceHit.Missing;int endLayer=-1;
+                            for(int ring=-1;ring<32 && !end.Ok;ring++)
+                            {
+                                // Stand on the nearest level ground when the authored point itself lies on a sliding surface.
+                                float angle=ring*Mathf.Tau/8,reach=ring<0?0:.45f*(1+ring/8);var point=target+new Vector3(Mathf.Sin(angle)*reach,0,Mathf.Cos(angle)*reach);float gap=float.PositiveInfinity;
+                                foreach(int candidateLayer in navigator.Layers)
                                 {
-                                    float low=float.PositiveInfinity,high=float.NegativeInfinity;
-                                    foreach(int vertex in triangle.Vertices){low=Math.Min(low,surface.Vertices[vertex].Y);high=Math.Max(high,surface.Vertices[vertex].Y);}
-                                    if(high-low>2.6f)continue;
+                                    var located=field.SurfacePosition(point,-1,field.WalkmeshLayers[candidateLayer],probe);if(!located.Ok || !navigator.Level(candidateLayer,located.Triangle))continue;
+                                    float difference=Math.Abs(located.Position.Y-point.Y)-(candidateLayer==layer?1:0);
+                                    if(difference<gap){gap=difference;end=located;endLayer=candidateLayer;}
                                 }
-                                var center=(surface.Vertices[triangle.Vertices[0]]+surface.Vertices[triangle.Vertices[1]]+surface.Vertices[triangle.Vertices[2]])/3;bool occupied=false;
+                                if(end.Ok && ring>=0)GD.Print($"ROUTE_TARGET_ADJUSTED target={target} standing={end.Position} layer={endLayer}");
+                            }
+                            if(!end.Ok)throw new InvalidOperationException($"No transport hatch surface: player={player.Position} target={target}.");
+                            int goal=navigator.Node(endLayer,end.Triangle);
+                            bool hazard(int candidateLayer,int candidate)=>stage==Stage.Escape && field.WalkmeshLayers[candidateLayer].Triangles[candidate].MaterialIndex is 152 or 153 or 154;
+                            bool clear(int candidateLayer,int candidate)
+                            {
+                                if(hazard(candidateLayer,candidate))return false;
+                                if(navigator.Node(candidateLayer,candidate)==goal)return true;
+                                var surface=field.WalkmeshLayers[candidateLayer];var triangle=surface.Triangles[candidate];
+                                var center=(surface.Vertices[triangle.Vertices[0]]+surface.Vertices[triangle.Vertices[1]]+surface.Vertices[triangle.Vertices[2]])/3;
                                 foreach(var obstacle in field.ActorBounds)
                                 {
                                     if(obstacle.Key==field.PlayerId || !(field.ActorPhysics.GetValueOrDefault(obstacle.Key)?.Collision??false))continue;
                                     var delta=field.Actors[obstacle.Key].Position-center;var volume=obstacle.Value;if(delta.Y>1.5f || delta.Y<-volume.Height)continue;
-                                    occupied=volume.Shape==Wol.Engine.World.ActorBoundsShape.Box?Math.Abs(delta.X)<volume.Width+.2f && Math.Abs(delta.Z)<volume.Depth+.2f:new Vector2(delta.X,delta.Z).Length()<(volume.Radius??.25f)+.3f;
-                                    if(occupied)break;
+                                    if(volume.Shape==Wol.Engine.World.ActorBoundsShape.Box?Math.Abs(delta.X)<volume.Width+.2f && Math.Abs(delta.Z)<volume.Depth+.2f:new Vector2(delta.X,delta.Z).Length()<(volume.Radius??.25f)+.3f)return false;
                                 }
-                                if(occupied && next!=end.Triangle)continue;
-                                previous[next]=current;search.Enqueue(next);
+                                return true;
+                            }
+                            // Landings are predicted against the actors themselves; walking keeps clear of them when it can.
+                            route=navigator.Plan(layer,field.PlayerTriangle,endLayer,end.Triangle,end.Position,clear,(candidateLayer,candidate)=>!hazard(candidateLayer,candidate))??navigator.Plan(layer,field.PlayerTriangle,endLayer,end.Triangle,end.Position,(candidateLayer,candidate)=>!hazard(candidateLayer,candidate),(candidateLayer,candidate)=>!hazard(candidateLayer,candidate));
+                            if(route==null && ++unreachable<300)stationary=0; // A scripted ride or boarding may still be changing the surfaces.
+                            else if(route==null)
+                            {
+                                GD.Print($"WALK_DISCONNECTED player={field.PlayerId} position={player.Position} target={target} standing={end.Position} layer={layer} camera={field.Camera.Position}/{field.CameraTarget}");
+                                GD.Print("ROUTE_UNREACHABLE "+navigator.Describe(layer,field.PlayerTriangle,endLayer,end.Triangle));
+                                foreach(var pilot in view.PartyActors){var node=field.Actors[pilot.Value];GD.Print($"WALK_PARTY character={pilot.Key} actor={pilot.Value} position={node.Position} visible={node.IsVisibleInTree()} sprite={node.GetNodeOrNull<AnimatedSprite3D>("Sprite")?.IsVisibleInTree()} screen={field.Camera.UnprojectPosition(node.GlobalPosition)}");}
+                                foreach(var obstacle in field.ActorBounds)if(obstacle.Key!=field.PlayerId && field.ActorPhysics.GetValueOrDefault(obstacle.Key)?.Collision==true)GD.Print($"WALK_BLOCKER actor={obstacle.Key} at={field.Actors[obstacle.Key].Position} radius={obstacle.Value.Radius} width={obstacle.Value.Width} depth={obstacle.Value.Depth} height={obstacle.Value.Height}");
+                                throw new InvalidOperationException("The player and original field destination are not connected by level ground and jumps within the body's reach.");
+                            }
+                            else
+                            {
+                                unreachable=0;
+                                foreach(var point in route.Points)path.Enqueue(point);pendingLink=route.Link;approachTicks=0;offRoute=0;
+                                GD.Print($"TRANSPORT_HATCH_WALK player={field.PlayerId} from={player.Position} layer={layer} triangles={route.Triangles} maneuvers={route.Links}"+(route.Link is { } planned?$" next={(planned.Run?"running ":"")}{(planned.Jump?"jump":"step")}@{planned.Start}->{planned.End} rise={planned.Rise:0.###} slope_hops={planned.Hops.Length}":"")+$" target={target} standing={end.Position}/{endLayer}");
                             }
                         }
-                        if(previous[end.Triangle]<0)
+                        if(path.Count>0)
                         {
-                            GD.Print($"WALK_DISCONNECTED player={field.PlayerId} position={player.Position} target={target} from={from} end={end.Triangle} layer={layer} camera={field.Camera.Position}/{field.CameraTarget}");
-                            foreach(var pilot in view.PartyActors){var node=field.Actors[pilot.Value];GD.Print($"WALK_PARTY character={pilot.Key} actor={pilot.Value} position={node.Position} visible={node.IsVisibleInTree()} sprite={node.GetNodeOrNull<AnimatedSprite3D>("Sprite")?.IsVisibleInTree()} screen={field.Camera.UnprojectPosition(node.GlobalPosition)}");}
-                            foreach(var obstacle in field.ActorBounds)if(obstacle.Key!=field.PlayerId && field.ActorPhysics.GetValueOrDefault(obstacle.Key)?.Collision==true)GD.Print($"WALK_BLOCKER actor={obstacle.Key} at={field.Actors[obstacle.Key].Position} radius={obstacle.Value.Radius} width={obstacle.Value.Width} depth={obstacle.Value.Depth} height={obstacle.Value.Height}");
-                            throw new InvalidOperationException("The player and original field destination are not connected.");
+                            while(path.Count>1 && new Vector2(path.Peek().X-player.Position.X,path.Peek().Z-player.Position.Z).Length()<(stage is Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity?.35f:.12f))path.Dequeue();
+                            aim=path.Peek()-player.Position;aim.Y=0;steer=true;
+                            if(level && route!=null && !route.Walk.Contains(footing)){if(++offRoute>45){path.Clear();pendingLink=null;steer=false;}}else offRoute=0;
+                            if(steer && pendingLink!=null && path.Count==1)
+                            {
+                                if(aim.Length()<.3f && level)
+                                {
+                                    var predicted=navigator.Predict(navigator.Current(),pendingLink.Direction,pendingLink.Jump,pendingLink.Run,pendingLink.Hops.Length);
+                                    if(predicted!=null && predicted.EndLayer==pendingLink.EndLayer && navigator.Component(predicted.EndLayer,predicted.EndTriangle)==navigator.Component(pendingLink.EndLayer,pendingLink.EndTriangle)){activeLink=pendingLink;linkTicks=-3;steer=false;}
+                                    else if(aim.Length()<.04f || ++approachTicks>90){navigator.Rejected.Add(pendingLink);pendingLink=null;path.Clear();steer=false;}
+                                }
+                            }
+                            else if(steer)
+                            {
+                                bool atTerminal=stage==Stage.CaveChamber && chamberStage<2 && path.Count==1 && aim.Length()<.15f;
+                                if(atTerminal && !terminalRead)aim=field.Actors["8"].Position-player.Position;
+                                if(stage==Stage.CavePower && chamberStage==1 && !terminalRead && path.Count==1 && aim.Length()<.35f)aim=field.Actors["6"].Position-player.Position; // Face the console instead of stepping across the waypoint.
+                                if(stage==Stage.CaveSensor && chamberStage==0 && path.Count==1){aim=field.Actors["6"].Position-player.Position;aim.Y=0;if(aim.Length()<1.1f)aim=Vector3.Zero;}
+                                if(stage==Stage.CaveHallSensor && chamberStage==0 && path.Count==1){aim=field.Actors["9"].Position-player.Position;aim.Y=0;if(aim.Length()<1.3f)aim=Vector3.Zero;}
+                            }
                         }
-                        var route=new System.Collections.Generic.List<int>();for(int at=end.Triangle;at!=from;at=previous[at])route.Add(at);route.Reverse();
-                        int previousTriangle=from;
-                        foreach(int at in route)
+                    }
+                    aim.Y=0;
+                    if(steer && !terminalRead && !aim.IsZeroApprox())
+                    {
+                        aim=aim.Normalized();Vector2 selected=default;float best=float.NegativeInfinity;
+                        for(int pass=0;pass<3 && best==float.NegativeInfinity;pass++)for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)
                         {
-                            var triangle=surface.Triangles[previousTriangle];int edge=Array.IndexOf(triangle.Neighbours,at);if(edge<0)throw new InvalidOperationException("A hatch route lost its shared walk edge.");
-                            path.Enqueue((surface.Vertices[triangle.Vertices[edge]]+surface.Vertices[triangle.Vertices[(edge+1)%3]])/2);previousTriangle=at;
+                            if(x==0 && y==0)continue;var travel=navigator.Travel(x,y);
+                            if(activeLink==null && pass<2)
+                            {
+                                // Keep to level ground: never step onto a sliding surface between maneuvers.
+                                var candidate=field.SurfacePosition(player.Position+travel*(field.MovementSpeed/(float)field.PresentationHz),field.PlayerTriangle,field.WalkLayer,new(Class:field.MovementClasses.Player,AllowUphill:field.PlayerJump.Active || navigator.Sliding(layer,field.PlayerTriangle)));
+                                if(!candidate.Ok || pass==0 && (navigator.Sliding(layer,candidate.Triangle) || stage==Stage.Escape && field.WalkLayer!.Triangles[candidate.Triangle].MaterialIndex is 152 or 153 or 154))continue;
+                            }
+                            float score=travel.Dot(aim);if(score>best){best=score;selected=new(x,y);}
                         }
-                        path.Enqueue(end.Position);GD.Print($"TRANSPORT_HATCH_WALK player={field.PlayerId} from={player.Position} triangles={route.Count}");
-                    }
-                    while(path.Count>1 && new Vector2(path.Peek().X-player.Position.X,path.Peek().Z-player.Position.Z).Length()<(stage==Stage.CaveSensor && sensorClimbed?.1f:stage is Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity?.35f:.12f))path.Dequeue();
-                    if(stage==Stage.CaveSensor && !sensorClimbed && !sensorLaunching && path.Count==1 && new Vector2(path.Peek().X-player.Position.X,path.Peek().Z-player.Position.Z).Length()<.35f)
-                    {sensorLaunching=true;path.Clear();path.Enqueue(new(-10.7f,3.2f,8.45f));Input.ActionPress("field_jump");GD.Print("CAVE_SENSOR_JUMP_TAKEOFF "+player.Position);}
-                    if(stage==Stage.CaveSensor && chamberStage==1 && layer==1 && !sensorDropping && path.Count==1 && new Vector2(path.Peek().X-player.Position.X,path.Peek().Z-player.Position.Z).Length()<.35f)
-                    {sensorDropping=true;path.Clear();path.Enqueue(new(-10.8f,.921875f,7));Input.ActionPress("field_jump");}
-                    var aim=path.Peek()-player.Position;aim.Y=0;
-                    bool atTerminal=stage==Stage.CaveChamber && chamberStage<2 && path.Count==1 && aim.Length()<.15f;
-                    if(atTerminal && !terminalRead)aim=field.Actors["8"].Position-player.Position;
-                    if(stage==Stage.CavePower && chamberStage==1 && !terminalRead && path.Count==1 && aim.Length()<.35f)aim=field.Actors["6"].Position-player.Position; // Face the console instead of stepping across the waypoint.
-                    if(stage==Stage.CaveSensor && sensorClimbed && chamberStage==0 && path.Count==1)aim=field.Actors["6"].Position-player.Position;
-                    if(stage==Stage.CaveHallSensor && chamberStage==0 && path.Count==1)
-                    {aim=field.Actors["9"].Position-player.Position;aim.Y=0;if(aim.Length()<1.3f)aim=Vector3.Zero;}
-                    if(stage==Stage.CaveSensor && (sensorLaunching || sensorDropping && layer==1) && aim.Length()<.03f)aim=Vector3.Zero;
-                    aim=aim.Normalized();Vector2 selected=default;float best=float.NegativeInfinity;
-                    for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)
-                    {
-                        if(x==0 && y==0 || stage is Stage.CaveSensor or Stage.CaveHallSensor && aim.IsZeroApprox())continue;var travel=field.Camera.Basis.X*x+field.Camera.Basis.Z*y;travel.Y=0;travel=travel.Normalized();
-                        var candidate=field.SurfacePosition(player.Position+travel*(field.MovementSpeed/(float)field.PresentationHz),field.PlayerTriangle,surface,new(Class:field.MovementClasses.Player,AllowUphill:stage==Stage.Cell || field.PlayerJump.Active || surface.Triangles[field.PlayerTriangle].JumpUpHill));if(!candidate.Ok && stage!=Stage.CaveSensor || stage==Stage.Escape && surface.Triangles[candidate.Triangle].MaterialIndex is 152 or 153 or 154)continue;
-                        float score=travel.Dot(aim);if(score>best){best=score;selected=new(x,y);}
-                    }
-                    if(!terminalRead){if(selected.X!=0)Input.ActionPress(selected.X>0?"ui_right":"ui_left");if(selected.Y!=0)Input.ActionPress(selected.Y>0?"ui_down":"ui_up");}
-                    if(stage!=Stage.CaveSensor && (stage!=Stage.CaveCalamity || bossWon) && (tick&31)==0 && !field.PlayerJump.Active && (ramp || path.Peek().Y>player.Position.Y+.03f) && new Vector2(path.Peek().X-player.Position.X,path.Peek().Z-player.Position.Z).Length()<1.5f)
-                    {
-                        Input.ActionPress("field_jump");
-
+                        if(selected.X!=0)Input.ActionPress(selected.X>0?"ui_right":"ui_left");if(selected.Y!=0)Input.ActionPress(selected.Y>0?"ui_down":"ui_up");
                     }
                     field._PhysicsProcess(0);
                     stationary=player.Position.DistanceTo(lastPosition)<.005f?stationary+1:0;lastPosition=player.Position;
-                    if(stage==Stage.CaveLift && loop.FieldId==69 && (tick&15)==0 && !field.PlayerJump.Active){string lift=layer==1?"10":"9";if(player.Position.DistanceTo(field.Actors[lift].Position+field.ActorInteractionOffsets.GetValueOrDefault(lift))<(field.ActorBounds.GetValueOrDefault(lift)?.Radius??.35f)+.85f)field.RequestInteraction();}
+                    if(stage==Stage.CaveLift && loop.FieldId==69 && (tick&15)==0 && !field.PlayerJump.Active){string lift=layer==2?"9":"10";if(player.Position.DistanceTo(field.Actors[lift].Position+field.ActorInteractionOffsets.GetValueOrDefault(lift))<(field.ActorBounds.GetValueOrDefault(lift)?.Radius??.35f)+.85f)field.RequestInteraction();}
                     if(stage==Stage.CavePower && (tick&15)==0 && !field.PlayerJump.Active && chamberStage==1 && !terminalRead && player.Position.DistanceTo(field.Actors["6"].Position)<1.4f)field.RequestInteraction();
-                    if(stage==Stage.CaveHallSensor && !field.PlayerJump.Active && chamberStage==0 && !terminalRead && player.Position.DistanceTo(field.Actors["9"].Position)<1.5f)field.RequestInteraction();
-                    if(stage==Stage.CaveSensor && sensorClimbed && chamberStage==0 && !terminalRead && player.Position.DistanceTo(field.Actors["6"].Position)<1.4f)field.RequestInteraction();
+                    if(stage==Stage.CaveHallSensor && !field.PlayerJump.Active && route is {Links:0} && level && chamberStage==0 && !terminalRead && player.Position.DistanceTo(field.Actors["9"].Position)<1.5f)field.RequestInteraction();
+                    if(stage==Stage.CaveSensor && !field.PlayerJump.Active && route is {Links:0} && level && chamberStage==0 && !terminalRead && player.Position.DistanceTo(field.Actors["6"].Position)<1.4f)field.RequestInteraction();
                     if(stage is not (Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity) && (tick&31)==0 && (stage!=Stage.CaveChamber || chamberStage<2 && !terminalRead))field.RequestInteraction();
                     if(stationary==60)
                     {
-                        GD.Print($"TRANSPORT_WALK_WAIT player={player.Position} target={path.Peek()} layer={layer} triangle={field.PlayerTriangle} jumping={field.PlayerJump.Active} jump_seen={sensorJumpSeen} jump_max={sensorJumpHeight} flags4={view.ScriptState!.Entities[int.Parse(field.PlayerId)].Flags4:x}");
+                        GD.Print($"TRANSPORT_WALK_WAIT player={player.Position} target={(path.Count>0?path.Peek():Vector3.Inf)} layer={layer} triangle={field.PlayerTriangle} level={level} sliding={navigator.Sliding(layer,field.PlayerTriangle)} slide_speed={field.PlayerSlideSpeed} jumping={field.PlayerJump.Active} maneuver={(activeLink!=null?linkTicks:-99)} flags4={view.ScriptState!.Entities[int.Parse(field.PlayerId)].Flags4:x}");
                         foreach(var obstacle in field.ActorBounds)if(obstacle.Key!=field.PlayerId && (field.ActorPhysics.GetValueOrDefault(obstacle.Key)?.Collision??false) && field.Actors[obstacle.Key].Position.DistanceTo(player.Position)<3)GD.Print($"TRANSPORT_OBSTACLE actor={obstacle.Key} at={field.Actors[obstacle.Key].Position} radius={obstacle.Value.Radius} width={obstacle.Value.Width} height={obstacle.Value.Height}");
                     }
+                    if(stationary==120 && activeLink==null){path.Clear();pendingLink=null;}
                     if(stationary>240 && !terminalRead)throw new InvalidOperationException("The transport walk stopped before its original hatch.");
-                    if(ticks%600==0)GD.Print($"TRANSPORT_HATCH_POSITION {player.Position} next={path.Peek()} layer={layer} jump={field.PlayerJump.Active}");
+                    if(ticks%600==0)GD.Print($"TRANSPORT_HATCH_POSITION {player.Position} next={(path.Count>0?path.Peek():Vector3.Inf)} layer={layer} jump={field.PlayerJump.Active} maneuvers={maneuvers} jumps={jumps}");
                 }
                 if(stage==Stage.Dream && loop.FieldId==56 && (stage==Stage.Escape?view.ScriptState!.Variables.Read(1042,false)==1:ticks>900) && field.ControlEnabled && field.Dialogues.Count==0 && view.ScriptState!.Variables.Read(1048,false)==1)
                 {
@@ -407,7 +487,7 @@ public partial class ValidateTransport:Node
             }
             if(!completed)throw new InvalidOperationException("The original transport scene did not reach its next chronological field.");
             if(output!=null){using var stream=System.IO.File.Create(output);using var writer=new Utf8JsonWriter(stream);world.WriteSave(writer);}
-            GD.Print($"XENO_TRANSPORT_{stage.ToString().ToUpperInvariant()}_PASS original_field={initial} original_next_field={destination} observer_visible={(observer?1:0)} speakers={speakers:x} source_progress={world.Variables.Read(0,false)} canonical_roster=1 battles={victories} escapes={escapes} combat_inputs={combatInputs} commanded_party={commandedParty:x} party_follow={(followed?1:0)} gear_pose={(poseSeen?1:0)}");GetTree().Quit();
+            GD.Print($"XENO_TRANSPORT_{stage.ToString().ToUpperInvariant()}_PASS original_field={initial} original_next_field={destination} observer_visible={(observer?1:0)} speakers={speakers:x} source_progress={world.Variables.Read(0,false)} canonical_roster=1 battles={victories} escapes={escapes} combat_inputs={combatInputs} commanded_party={commandedParty:x} party_follow={(followed?1:0)} gear_pose={(poseSeen?1:0)} route_maneuvers={maneuvers} route_jumps={jumps} slope_hops={slopeHops}");GetTree().Quit();
         }
         catch(Exception error){GD.PushError(error.ToString());GetTree().Quit(1);}
     }
