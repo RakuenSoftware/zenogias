@@ -151,6 +151,31 @@ class BattleEffectsTests(unittest.TestCase):
         compiler.sources[None]=struct.pack('<2H',0,2)+bytes.fromhex('bc98 8e')
         with self.assertRaises(ValueError):compiler.controller('placed',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='0',target='0')))
 
+    def test_wide_byte_store_into_the_last_local_clears_the_scratch_byte(self):
+        # Kernel 80020dcc stores the byte and clears the next one; after local 14 (two loop counters below the 16-byte
+        # stack top) comes the scratch byte (+9d).
+        compiler=BattleEffectCompiler(None,{})
+        compiler.sources[None]=struct.pack('<2H',0,2)+bytes.fromhex('b401 b401 e60007 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None,frame_count=1)
+        result=compiler.controller('wide',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='0',target='0')))
+        effects=[effect for node in result['flow']['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[]) if effect['op']=='set' and effect['path'][:2]==['battle_effects','wide'] and effect['path'][2] in ('locals','scratch')]
+        self.assertEqual([(effect['path'][2:],effect['value']) for effect in effects],[(['locals','14'],7),(['scratch'],0)])
+        compiler.sources[None]=struct.pack('<2H',0,2)+bytes.fromhex('b401 b401 e60107 8e')
+        with self.assertRaises(ValueError):compiler.controller('wider',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='0',target='0')))
+
+    def test_indexed_scale_word_reads_two_locals_and_stays_live_for_random_bytes(self):
+        # c8 e9/ea (800c1fc8 -> 80021374/800213a8): a 16-bit word from two locals, twice it added to the x/y scale.
+        compiler=BattleEffectCompiler(None,{})
+        # Locals 12..15 after four pushes: e6 0c 00 (12=0, 13=0), e5 0e 02 (14 random 0..1), 15 cleared by e6 0e.
+        compiler.sources[None]=struct.pack('<2H',0,2)+bytes.fromhex('b400 b400 b400 b400 e60000 e50001 e60200 e50202 c8e900 c8ea02 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None,frame_count=1)
+        result=compiler.controller('scaled',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='0',target='0')))
+        styles=[command for node in result['flow']['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='sprite.style' and ('scale_x_delta' in command.get('args',{}) or 'scale_y_delta' in command.get('args_from',{}))]
+        self.assertEqual(styles[0]['args']['scale_x_delta'],0)
+        self.assertEqual(styles[1]['args_from'],dict(scale_y_delta=['battle_effects','scaled','scale_delta']))
+        compiler.sources[None]=struct.pack('<2H',0,2)+bytes.fromhex('b480 b400 e50002 c8e900 8e')
+        with self.assertRaises(ValueError):compiler.controller('unknown',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='0',target='0')))
+
     def test_party_openings_run_together_in_their_own_pools(self):
         compiler=BattleEffectCompiler(None,{},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
         compiler.sources['party.base.0']=struct.pack('<H',24)+b'\0'*46+struct.pack('<H',50)+struct.pack('<2H',0,2)+bytes.fromhex('bcd8 01 80')

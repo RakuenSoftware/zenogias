@@ -26,6 +26,9 @@ public class BattleEffectMotion
     public Vector3 Position,Rotation;
     public double Heading,Pitch,Radius,MotionSpeed,AttachmentY;
     public long Random,Scratch,MoveSpeed,MoveOperand,AttachmentExtent,AttachmentHeight,CameraRatio;
+    /// <summary>A live transform scale word (c8 e9/ea): its two bytes and the scale step twice it makes.</summary>
+    public long ScaleWord,ScaleHigh;
+    public double ScaleDelta;
 }
 public sealed class BattleEffectInvocation : BattleEffectMotion
 {

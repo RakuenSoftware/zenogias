@@ -132,13 +132,13 @@ public partial class ValidateBattleExit : Node
             int inputs=0,turns=0;string endPose="";BattlePhase last=BattlePhase.Initializing;bool sawFader=false,titleStarted=false,returned=false,musicFaded=false;
             // Opening (2615 801e6bdc, entry mode 0): the first party sprite leaves its home, comes down onto it, and the
             // battle waits for that landing (801e6c80) before anyone can act.
-            int battleTicks=0,landed=-1,firstAct=-1,defeatTicks=-1;float peak=0,landingError=-1;ulong? endCamera=null;int expectedCamera=-1;bool cameraSeen=false;
+            int battleTicks=0,landed=-1,firstAct=-1,defeatTicks=-1;bool mountedParty=false;float peak=0,landingError=-1;ulong? endCamera=null;int expectedCamera=-1;bool cameraSeen=false;
             for(int fight=0;fight<200000;fight++,tick++)
             {
                 int buttons=0;
                 if(IsInstanceValid(loop.FieldView) && loop.FieldView!.Encounter is { } encounter && !loop.Paused)
                 {
-                    var state=encounter.State;last=state.Phase;battleTicks++;
+                    var state=encounter.State;last=state.Phase;battleTicks++;if(battleTicks==1)mountedParty=state[0].Mounted;
                     if(state[0].Filled && !state[0].Mounted && landed<0)
                     {
                         var body=loop.FieldView.Field.Actors[state[0].ActorId].Position;var home=state[0].Home;
@@ -148,8 +148,9 @@ public partial class ValidateBattleExit : Node
                     if(encounter.PlayerCanAct && firstAct<0)firstAct=battleTicks;
                     if(loop.FieldView.BattleReturnToTitle && defeatTicks<0)defeatTicks=0;
                     // 800bc404 ahead of the end poses: every combatant on a victory, none on an escape.
-                    if(!cameraSeen && state.Phase is BattlePhase.Victory or BattlePhase.Escaped && endPose!="")
+                    if(state.Phase is BattlePhase.Victory or BattlePhase.Escaped && state.Cycle.Stage==TurnStage.Finished)
                     {
+                        // The camera the battle ends on (held from the end poses to the return).
                         cameraSeen=true;endCamera=loop.FieldView.Field.CameraFit?.SelectionMask;expectedCamera=0;
                         if(state.Phase==BattlePhase.Victory)for(int slot=0;slot<BattleState.SlotCount;slot++)if(state[slot].Filled && !state[slot].Hidden)expectedCamera|=1<<slot;
                     }
@@ -177,7 +178,13 @@ public partial class ValidateBattleExit : Node
                 if(outcome!="defeat" && loop.NativeBattle==null && ReferenceEquals(loop.FieldView,retained) && !loop.Paused){returned=true;break;}
             }
             Hold(0);
-            if(battle.RunsPartyEntry)
+            if(battle.RunsPartyEntry && mountedParty)
+            {
+                // A Gear body has no sprite in 800ccb3c: no opening animation, only the 0x10 frames of 801e6c80.
+                if(firstAct<0x10*2)throw new InvalidOperationException($"The Gear battle let the party act at tick {firstAct}, before 801e6c80's 0x10 frames.");
+                GD.Print($"XENO_BATTLE_EXIT_OPENING_PASS entry={battle.Entry} gear_party=1 first_command_tick={firstAct}");
+            }
+            else if(battle.RunsPartyEntry)
             {
                 if(landed<0 || peak<5 || landingError>1f/64)throw new InvalidOperationException($"The opening animation did not bring the party down onto its home (peak={peak:0.00} landed={landed} error={landingError:0.000}).");
                 if(firstAct<landed)throw new InvalidOperationException($"The battle let the party act at tick {firstAct}, before the opening landed at {landed} (801e6c80).");
@@ -203,7 +210,8 @@ public partial class ValidateBattleExit : Node
             if(!returned)throw new InvalidOperationException($"The battle did not hand the field back (phase={last}).");
             if(outcome=="escape" && (last!=BattlePhase.Escaped || !sawFader && DisplayServer.GetName()!="headless"))throw new InvalidOperationException($"The battle ended in {last} without the escape fader (fader={sawFader}).");
             if(outcome=="win" && last!=BattlePhase.Victory)throw new InvalidOperationException($"The battle ended in {last}, not a victory.");
-            string wantedPose=outcome=="win"?"animation.24":"animation.5";
+            // 800b853c walks the sprite table only: a Gear party keeps its stance.
+            string wantedPose=mountedParty?"":outcome=="win"?"animation.24":"animation.5";
             if(endPose!=wantedPose)throw new InvalidOperationException($"The party ended the battle in pose '{endPose}', not {wantedPose} (800b853c).");
             if(!cameraSeen || endCamera!=(ulong)expectedCamera)throw new InvalidOperationException($"The battle ended with camera selection {endCamera}, not {expectedCamera} (800bc404).");
             // 4. The field is the retained one, unchanged, and its piece resumes.

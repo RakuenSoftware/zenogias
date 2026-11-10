@@ -308,6 +308,7 @@ class BattleEffectCompiler:
         if mode!=9 and not flags&0x2000:state['scale']=2.0
         if root_scale is not None:state['scale']=root_scale
         state['axes_scale']=list(inherited.get('axes_scale',[state['scale']]*3)) if flags&0x2000 and parent is not None else [state['scale']]*3
+        if None in state['axes_scale']:raise ValueError('A child inheriting a live battle sprite scale needs live conversion.')
         gravity=(flags>>2)&63
         if gravity&32:gravity-=64
         state['gravity']=-gravity*2048/(65536*64)*3600
@@ -648,6 +649,29 @@ class BattleEffectCompiler:
                 stack_maximum[address]=max(0,data[pc+1]-1)
                 emit(effects=[dict(op='random',path=path,seed_path=['random_seed'],maximum=32767),dict(op='math',path=path,operator='bit_and',value=255,bits=32),dict(op='copy',path=path,value_path=path,scale=data[pc+1]/256,rounding='floor')])
                 pc+=2
+            elif op==0xc8 and data[pc] in (0xe9,0xea):
+                # Battle C8 (800c1fc8) hands the resolved local's address to the kernel (8001fbe4); e9/ea
+                # (80021374/800213a8) read a signed 16-bit word there, low byte first, and add twice it to the
+                # transform's x/y scale. The word must sit in two initialized, bounded stack locals; either
+                # byte may be live (a random byte from e5), which leaves the axis scale live afterwards.
+                operation,selector=data[pc],data[pc+1];pc+=2;address=stack_pointer+selector
+                if selector&128 or not 0<=address<15 or stack_values[address] is None or stack_values[address+1] is None:raise ValueError(f'Untranslated indexed battle sprite scale word at {start:#x}: owner={identifier}.')
+                if mode==9:continue
+                axis=0 if operation==0xe9 else 1;parts=[stack_values[address],stack_values[address+1]]
+                bounds=[part['value'] if 'value' in part else stack_maximum[address+index] for index,part in enumerate(parts)]
+                if None in bounds or bounds[1]>=128:raise ValueError(f'An indexed battle sprite scale word needs a bounded positive value: address={address} owner={identifier}.')
+                if state['axes_scale'][axis] is None or int(round(state['axes_scale'][axis]*4096))+(bounds[0]+bounds[1]*256)*2>=32768:raise ValueError('An indexed battle sprite scale word needs a known base.')
+                if all('value' in part or bound==0 for part,bound in zip(parts,bounds)):
+                    delta=(parts[0].get('value',0)+parts[1].get('value',0)*256)*2/4096;state['axes_scale'][axis]+=delta
+                    emit([dict(type='sprite.style',args=dict(actor=actor,**{'scale_x_delta' if axis==0 else 'scale_y_delta':delta}))])
+                    continue
+                self.world[identifier].update(scale_delta=0.0,scale_word=0,scale_high=0);state['axes_scale'][axis]=None
+                effects=[]
+                for path,part in ((own+['scale_word'],parts[0]),(own+['scale_high'],parts[1])):
+                    effects.append(dict(op='copy',path=path,value_path=part['value_path']) if 'value_path' in part else dict(op='set',path=path,value=part['value']))
+                effects+=[dict(op='math',path=own+['scale_high'],operator='mul',value=256,bits=32,signed=True),dict(op='math',path=own+['scale_word'],operator='add',value_path=own+['scale_high'],bits=32,signed=True),dict(op='copy',path=own+['scale_delta'],value_path=own+['scale_word'],scale=2/4096)]
+                emit([dict(type='sprite.style',args=dict(actor=actor),args_from={'scale_x_delta' if axis==0 else 'scale_y_delta':own+['scale_delta']})],effects)
+                self.dynamic_controllers.add(identifier)
             elif op in (0xa0,0xa5,0xae,0xc5,0xc8):
                 indexed=op==0xc8;operation=data[pc] if indexed else op
                 if indexed:
@@ -769,6 +793,8 @@ class BattleEffectCompiler:
                     stack_maximum[address]=255
                 if op in (0xdf,0xd6,0xe6):
                     value=data[pc+1];pc+=2
+                    # A stored constant bounds the local until an addition (d6) or another writer changes it.
+                    if identity is None and op!=0xd6:stack_maximum[address]=value
                     if op==0xd6:
                         if identity in self.constant_locals or identity in self.pause_locals:raise ValueError('Mutable indexed byte requires a live operand.')
                         if identity is not None:state['external_values'].pop(address,None)
@@ -780,8 +806,12 @@ class BattleEffectCompiler:
                     if identity is not None:state['external_values'][address]=value
                     emit(effects=[dict(op='set',path=path,value=value)])
                     if op==0xe6:
-                        if identity is not None or not 0<=address+1<15:raise ValueError('Untranslated wide sprite byte store.')
-                        following=own+['locals',str(address+1)];self.world[identifier].setdefault('locals',{}).setdefault(str(address+1),0)
+                        # The cleared byte follows the stored one in the core's local block (+8e+index): index 15
+                        # is the scratch byte (+9d). Past it lies the wait counter (+9e), and a shared window byte
+                        # needs its own shared slot; both stay strict errors.
+                        if identity is not None or not 0<=address+1<16:raise ValueError(f'Untranslated wide sprite byte store: bank={bank} selector={selector:#x} address={address:#x} owner={identifier}.')
+                        if address+1==15:following=own+['scratch']
+                        else:following=own+['locals',str(address+1)];self.world[identifier].setdefault('locals',{}).setdefault(str(address+1),0)
                         stack_values[address+1]=dict(value=0);stack_maximum[address+1]=0
                         emit(effects=[dict(op='set',path=following,value=0)])
                 else:
@@ -1018,6 +1048,7 @@ class BattleEffectCompiler:
                 value=struct.unpack_from('<h',data,pc)[0];pc+=2
                 if mode==9:continue
                 axis=0 if op==0xe9 else 1
+                if state['axes_scale'][axis] is None:raise ValueError('A battle sprite scale step after a live scale word needs live conversion.')
                 scale=(int(round(state['axes_scale'][axis]*4096))+value*2)&65535
                 scale=scale-65536 if scale>=32768 else scale
                 delta=scale/4096-state['axes_scale'][axis]

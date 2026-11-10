@@ -21,7 +21,7 @@ class BattleAssetImporter(RigAssetImporter):
     # the routines). 800b853c: a victory gives every party sprite whose animation is not the death animation 0x15
     # animation 0x18; an escape raises the fader (800b39c0(0x28, 2, ff, ff, ff)), gives them animation 5 and runs
     # 0x28 frames; a defeat poses nobody. Disc file 2615 801e6bdc..801e6c48: with entry mode 0 every party sprite
-    # takes animation 0x17 when the battle loads.
+    # takes animation 0x17 when the battle loads. Both walk the sprite table 800ccb3c, which holds no Gear body.
     PARTY_POSES=dict(victory=0x18,escape=5,escape_frames=0x28,opening=0x17,opening_entry_mode=0,down=0x15)
     # The on-foot party sprite's animations a battle installs: stand, walk, the end poses and death. The opening
     # animation 0x17 is a drawing program instead (BattleEffectCompiler.party_opening, clip kind 'opening'): its
