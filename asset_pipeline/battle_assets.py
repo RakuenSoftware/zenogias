@@ -184,10 +184,40 @@ class BattleAssetImporter(RigAssetImporter):
             roster=getattr(self,'roster',None);party=roster.members if roster is not None and len(roster.members)==1 else None
             try:
                 program=BattleEventCompiler.from_disc(self.disc,self.field,self.battle,compact_invocations=True,combat_events=True,party=party)
+                self.link_on_foot_event(program,party)
                 kinds={command['type'] for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])}
-                self._on_foot_event=program if kinds<=self.ON_FOOT_EVENT_COMMANDS else None
+                self._on_foot_event=program if kinds<=self.ON_FOOT_EVENT_COMMANDS|{'actor.animation'} else None
             except ValueError:self._on_foot_event=None
         return self._on_foot_event
+
+    @staticmethod
+    def link_on_foot_event(program,party):
+        """Resolve the event's sprite requests against the on-foot encounter; returns the drawings they need.
+
+        OP3A (thunk 801e9090 -> 801e818c) resolves its participant through 801e5a98 (a code below 0x10 is the
+        party slot holding that character, 800d2d24[0..2], slot 0 when absent; 0x10 and up is battle slot
+        code-13) and hands it to 801e9430, which takes sprite 800ccb3c[slot] and, for a nonnegative index,
+        starts that animation of the sprite's own bank (800245d8). It installs only the end-of-animation
+        callback 801e93e8 (clears the event's busy byte +0x804) and the standing index +0xb0 (1 for animation
+        1, else -1), which only OP3E's arrival reads; nothing waits on it. With one declared party member
+        the slot is static; a party that the live roster orders is not resolved here.
+        """
+        drawings=program.setdefault('source',{}).setdefault('event_drawings',{})
+        for flow in program['catalog']:
+            for node in flow['nodes'].values():
+                for edge in node['transitions']:
+                    for command in edge.get('commands',[]):
+                        if command['type']!='battle.character_animation':continue
+                        code,animation=command['args']['character'],command['args']['animation']
+                        if animation<0:raise ValueError('An event attack-bank drawing (801e9430, negative index) has no on-foot link.')
+                        if code>=0x10:
+                            if not 3<=code-13<11:raise ValueError('Invalid battle-event participant.')
+                            slot=code-13
+                        elif party is not None and len(party)==1:slot=0
+                        else:raise ValueError('An event sprite participant is chosen by the live party order.')
+                        command.update(type='actor.animation',args=dict(actor=str(slot),animation=animation))
+                        drawings.setdefault(str(slot),[])
+                        if animation not in drawings[str(slot)]:drawings[str(slot)].append(animation)
 
     # Halted events that are still installed without their program, and why.
     EVENTLESS={(2,2):'the closing OP24 (801e7700) chains into the scripted formation 2:0, which has no installed cinematic, and the opening needs OP42/OP43',
@@ -871,8 +901,12 @@ class BattleAssetImporter(RigAssetImporter):
                     enemies=tuple(enemy['slot'] for enemy in combat['enemies']);party_slots=tuple(range(3));actors=party_slots+enemies
                     effects=BattleEffectCompiler(importer.disc,{str(slot):dict(height_path=['battle_frames',str(slot),'frame_height'],extent_path=['battle_frames',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) for slot in actors},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
                     required_animations={enemy['type']:{animation for decision in combat['decisions'] if decision['source']['slot']==enemy['slot'] for purpose in ('default_animation_ids','pose_animation_ids') for animation in decision['source'][purpose]} for enemy in combat['enemies']}
+                    # Drawings an event's OP3A starts on a sprite (link_on_foot_event).
+                    event_drawings=events['source'].get('event_drawings',{}) if events is not None else {}
+                    for enemy in combat['enemies']:required_animations.setdefault(enemy['type'],set()).update(event_drawings.get(str(enemy['slot']),()))
+                    party_drawings=tuple(sorted(set(self.PARTY_SPRITE_ANIMATIONS)|{animation for slot in party_slots for animation in event_drawings.get(str(slot),())}))
                     assets=importer.install_enemy_sprites(folder,(0,1),effects=effects,required_animation_ids=required_animations)
-                    assets.update(importer.install_party_sprites(folder,library,self.PARTY_SPRITE_ANIMATIONS,effects=effects,battle_attack_voice_enabled=True))
+                    assets.update(importer.install_party_sprites(folder,library,party_drawings,effects=effects,battle_attack_voice_enabled=True))
                     assets.update(importer.install_interface(folder,include_names=True))
                     assets.update(importer.install_interface(folder,result_screen=True))
                     interface=json.loads((folder/assets['battle.interface.'+str(importer.configuration[0])]['file']).read_text())

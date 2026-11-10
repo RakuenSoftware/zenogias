@@ -360,6 +360,26 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(first['when'],dict(path=['entities','0','initialized'],value=False))
         self.assertEqual(second['when'],{'all':[dict(path=['entities','1','initialized'],value=False),dict(path=['entities','0','initialized'],value=True)]})
 
+    def test_startup_pass_spends_no_frame_on_self_contained_yields(self):
+        # 800a28d4 runs script 0 with 800affec clear: 59/5a/26 yields and 10 walk steps end nothing.
+        def waits(code,slot=0):
+            flow=FieldEventCompiler(bundle(bytes.fromhex(code)),field=69,slot=slot).compile()['flow']
+            return flow,[command['args'].get('ticks','bound') for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='wait']
+        self.assertEqual(waits('59 5a 260380 00')[1],[0,0,0])
+        # The same instructions keep their frame in an update script.
+        self.assertEqual(waits('59 5a 260380 00',slot=1)[1],[1,1,4])
+        # A source loop or a count beyond the 0x400-execution budget (800a1ef8) is not a bounded pass.
+        self.assertEqual(waits('260580 010000')[1],[6])
+        self.assertEqual(waits('26ff87 00')[1],[2048])
+        # A wait on a variable is not proven to finish in the pass; the rest of the startup keeps its frames.
+        self.assertEqual(waits('260004 59 00')[1][-1],1)
+        flow,_=waits('10 00 4000 4000 0000 e0 1001 00')
+        snap=flow['nodes']['pc.0000.startup']['transitions']
+        self.assertEqual(snap[0]['when'],{'all':[dict(path=['entities','0','destination',axis],value_path=['entities','0','position',axis]) for axis in ('x','z')]})
+        self.assertEqual([command['type'] for command in snap[0]['commands']],['actor.position'])
+        self.assertEqual(snap[0]['to'],'pc.000b')
+        self.assertEqual(snap[1]['commands'][0]['type'],'actor.move')
+
     def test_disabled_model_parent_is_removed_only_without_future_observers(self):
         from unittest.mock import patch
         from asset_pipeline.field_events import compile_disc_field
@@ -528,7 +548,8 @@ class FieldEventsTests(unittest.TestCase):
         commands=[];effects=[]
         for opcode in (0x10,0x11):
             code=bytes([opcode,0])+struct.pack('<3h',2000,0,-500)+bytes([0xe0,opcode,1])+(struct.pack('<H',0x800a) if opcode==0x11 else b'')+b'\0'
-            edge=FieldEventCompiler(bundle(code),field=50).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+            # An update script: a startup walk runs inside the startup pass (test_startup_pass_...).
+            edge=FieldEventCompiler(bundle(code),field=50,slot=1).compile()['flow']['nodes']['pc.0000']['transitions'][0]
             commands.append(edge['commands'][0]);effects.append(edge['effects'])
         self.assertEqual(effects[0],effects[1])
         self.assertEqual(commands[1]['args'],dict(actor='0',speed=1.875,has_height=True,follow_surface=False,max_ticks=10))
