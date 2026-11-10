@@ -88,7 +88,7 @@ class SubgroupOrderTests(unittest.TestCase):
         compiler=self.compile([0xbe,3,0, 0xc3,0x35, 0xbe,3,0, 0xbe,4,0, 0xc3,0x36, 0xbe,4,0, 0x8e])
         self.assertEqual(self.names(compiler),['frame.3','frame.4099','frame.4100','frame.4'])
         self.assertEqual(sorted(compiler.layered_frames['character.0']),[4099,4100])
-        self.assertEqual(compiler.sprites['character.0'].layer_requests[:8],[(3,(group,)) for group in range(8)])
+        self.assertEqual(compiler.sprites['character.0'].layer_requests[:8],[(3,(group,)) for group in range(7,-1,-1)])
 
     def test_a_child_starts_without_the_flag(self):
         # 80023cb4..80023ce0: a child keeps only bits 3 and 4 of its creator's +3c.
@@ -97,14 +97,15 @@ class SubgroupOrderTests(unittest.TestCase):
         compiler.controller('t','character.0',0,'1000',dict(color=[128]*3,scale=2,velocity=[0,0,0],subgroup_depth=True),dict(context=dict(target='3',origin='0')))
         self.assertEqual(self.names(compiler),['frame.3'])
 
-    def test_install_names_one_layer_per_subgroup_nearer_by_a_quarter_unit_each(self):
+    def test_install_names_one_layer_per_subgroup_higher_subgroups_on_top_and_nearer(self):
         import json,tempfile
         from pathlib import Path
         compiler=self.compile([0xc3,0x35, 0xbe,3,0, 0xc3,0x36, 0x8e])
         with tempfile.TemporaryDirectory() as folder:
             assets=compiler.install(folder)
             definition=json.loads((Path(folder)/assets['character.battle-effect.character.0']['file']).read_text())
-        self.assertEqual([layer['depth_bias'] for layer in definition['drawing_layers']],[group/4 for group in range(8)])
+        # Higher subgroups first: the engine draws the first layer last (on top).
+        self.assertEqual([layer['depth_bias'] for layer in definition['drawing_layers']],[group/4 for group in range(7,-1,-1)])
         self.assertEqual(len(definition['frames']['4099']['layers']),8)
         self.assertNotIn('layers',definition['frames']['3'])
         self.assertEqual(definition['layered_animations'],[f'frame.4099.{direction}' for direction in range(5)])

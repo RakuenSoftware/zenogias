@@ -103,10 +103,11 @@ class BattleEffectCompiler:
     # any group control), instead of every piece at the sprite's own entry: subgroup n is drawn n entries nearer.
     # Battle sets the entry shift [80050100] to 2 (800b8984) as the field does, so an entry is SZ/16, 16 source
     # units: 0.25 scene units (the field's sixteen entries nearer = 4.0, character_assets.SPECIAL_ANIMATION_LAYERS).
-    SUBGROUP_LAYERS=[dict(tint='primary',depth_anchor=[0,0,0],depth_bias=group/4) for group in range(8)]
+    # The engine draws a drawing's first layer last (on top), so layer i holds subgroup 7-i.
+    SUBGROUP_LAYERS=[dict(tint='primary',depth_anchor=[0,0,0],depth_bias=(7-index)/4) for index in range(8)]
 
     def layered_frame(self,sprite_bank,frame):
-        """Map a drawn frame to its installed copy that draws each subgroup as a layer SUBGROUP_LAYERS[n] nearer."""
+        """Map a drawn frame to its installed copy that draws subgroup n as layer 7-n (SUBGROUP_LAYERS)."""
         if not frame:return 0
         number=self.LAYERED_FRAME_BASE+frame;images=self.sprites[sprite_bank].images
         if number not in images:
@@ -114,7 +115,7 @@ class BattleEffectCompiler:
             source=frame-self.PRIMARY_FRAME_BASE if frame>=self.PRIMARY_FRAME_BASE else frame
             image,metadata=composer.frame(source)
             if not hasattr(composer,'layer_frame'):raise ValueError('Subgroup drawing order needs a part-composed sprite bank.')
-            layers=[composer.layer_frame(source,(group,)) for group in range(8)]
+            layers=[composer.layer_frame(source,(7-index,)) for index in range(8)]
             images[number]=(image,dict(metadata))
             self.layered_frames.setdefault(sprite_bank,{})[number]=layers
         return number
