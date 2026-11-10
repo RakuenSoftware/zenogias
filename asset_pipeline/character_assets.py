@@ -9,6 +9,19 @@ import numpy as np
 from PIL import Image
 
 
+# Field sprite pass 80076118 (overlay): while the current animation +e8 holds special animation 0x20 or 0x21 (fe 4c/4d
+# store the special number complemented, 8008a93c), the actor is drawn twice instead of once. First its part mask +3d
+# = 0xef keeps the pieces of subgroup 4 alone (8001e298 -> 8001e3d8, table 8004faf8), drawn in colour 1 (+fc..fe,
+# 80021b98) sixteen ordering-table entries nearer than its ordinary entry (OT pointer - 0x40). Then +3d = 0xf7 keeps
+# subgroup 3 alone, drawn in colour 2 (+ff..101) at the entry of the point (0, 0x12c, 0) of its model matrix
+# (8004a64c = RotTransPers, OTZ >> [80050100] = 2), with no ordinary -2 entry adjustment (80076110). Entries are
+# SZ/16, so 16 entries are 256 source units (4 scene units) and 2 entries 0.5; the model matrix carries the
+# sprite's 3/4 scale (80075efc), so the point lies 300*3/4 source units below the actor.
+SPECIAL_ANIMATION_LAYERS=dict(animations=(0x20,0x21),layers=[
+    dict(subgroups=(4,),tint='primary',depth_anchor=[0,0,0],depth_bias=4.0),
+    dict(subgroups=(3,),tint='secondary',depth_anchor=[0,-300*3/4/64,0],depth_bias=-0.5)])
+
+
 class CharacterAssetImporter:
     def install(self, destination, identifier, animation_ids=None):
         """Publish native sprite clips; callers may select a verified scene set."""
@@ -26,6 +39,11 @@ class CharacterAssetImporter:
                 (destination/filename).write_bytes(data)
                 assets[key] = dict(file=filename,sha256=hashlib.sha256(data).hexdigest())
                 frame['asset'] = key
+                if 'layer_files' in frame:
+                    frame['layers']=[]
+                    for name in frame.pop('layer_files'):
+                        layer=folder/name;data=layer.read_bytes();filename=identifier+'-'+layer.name;key=f'graphics/character.{identifier}.{layer.stem}'
+                        (destination/filename).write_bytes(data);assets[key]=dict(file=filename,sha256=hashlib.sha256(data).hexdigest());frame['layers'].append(key)
             if definition.get('model_effects'):
                 for name,image in self.model_textures.items():
                     filename=identifier+'-model-'+name+'.png';image.save(destination/filename)
@@ -38,7 +56,10 @@ class CharacterAssetImporter:
             assets['character.'+identifier] = dict(file=filename,sha256=hashlib.sha256(data).hexdigest())
         return assets
 
-    def __init__(self, data, vram=None, origin=(0,0), *, battle_attack_voice_enabled=None, palette_variant=0, motion_hz=30, view_axis="camera", mirror_positive=False, model_context=None, page_origins=None):
+    def __init__(self, data, vram=None, origin=(0,0), *, battle_attack_voice_enabled=None, palette_variant=0, motion_hz=30, view_axis="camera", mirror_positive=False, model_context=None, page_origins=None, drawing_layers=None):
+        # drawing_layers: dict(animations=ids, layers=[dict(subgroups=..., tint=..., depth_anchor=..., depth_bias=...)])
+        # draws those animations as one picture per layer (the engine's layered drawing).
+        self.drawing_layers=drawing_layers
         if motion_hz not in (30,60):raise ValueError("Unsupported sprite motion clock.")
         if view_axis not in ("camera","x","z"):raise ValueError("Unsupported sprite view axis.")
         self.view_axis = view_axis
@@ -180,16 +201,33 @@ class CharacterAssetImporter:
                 right,bottom=(math.ceil(max(point[axis] for point in corners)-1e-8) for axis in (0,1))
                 image=image.transform((right-left,bottom-top),Image.Transform.AFFINE,(c,s,c*left+s*top-x,-s,c,-s*left+c*top-y),resample=Image.Resampling.NEAREST)
                 x,y=left,top
-            transformed.append((x+tx,y+ty,image))
+            transformed.append((x+tx,y+ty,image,group))
         pieces=transformed
         left, top = min(p[0] for p in pieces), min(p[1] for p in pieces)
-        right = max(x + im.width for x, y, im in pieces)
-        bottom = max(y + im.height for x, y, im in pieces)
+        right = max(x + im.width for x, y, im, _ in pieces)
+        bottom = max(y + im.height for x, y, im, _ in pieces)
         result = Image.new('RGBA', (right - left, bottom - top))
-        for x, y, image in pieces:result.alpha_composite(image, (x - left, y - top))
+        for x, y, image, _ in pieces:result.alpha_composite(image, (x - left, y - top))
+        if not hasattr(self,'placements'):self.placements={}
+        self.placements[number]=(left,top,result.size,pieces)
         metadata = dict(file=f'frame-{number:03d}.png', size=list(result.size), offset=[left + result.width / 2, -top - result.height / 2],source_extent=self.data[base+1],source_height=self.data[base+3],anchors=[[x/64,-y/64] for x,y,_ in groups.values()],anchor_quantum=1/64)
         self.images[number] = result, metadata
         return result, metadata
+
+    def layer_frame(self, number, subgroups):
+        """The pieces of the given sprite subgroups alone, on the canvas of the composed frame.
+
+        Kernel 8001e3d8 tests every piece's subgroup (+14 & 7, assigned by 8001db54/8001d53c from the frame's
+        group controls, 4 before any) against the sprite's part mask +3d through table 8004faf8 (1 << subgroup)
+        and draws it only when the bits are clear; the subgroup's translation and rotation apply as in `frame`.
+        """
+        image,_=self.frame(number)
+        if number==0 or number not in getattr(self,'placements',{}):return Image.new('RGBA',image.size)
+        left,top,size,pieces=self.placements[number]
+        result=Image.new('RGBA',size)
+        for x,y,piece,group in pieces:
+            if group in subgroups:result.alpha_composite(piece,(x-left,y-top))
+        return result
 
     def drawn_frame(self, frame, held):
         """Return the frame retail shows when the animation counter reads `frame`.
@@ -533,8 +571,21 @@ class CharacterAssetImporter:
                 while len(launch['speed'])>1 and launch['speed'][-1]==launch['speed'][-2]:launch['speed'].pop()
                 launch['speed_scale']=[value/walk_speed for value in launch['speed']]
             locomotion['launches']=launches
+        layering=getattr(self,'drawing_layers',None);layered=[]
+        if layering:
+            ids=[identifier for identifier in layering['animations'] if f'animation.{identifier}.0' in animations]
+            layered=sorted({name for identifier in ids for name in animations if name.startswith(f'animation.{identifier}.') or name.startswith(f'{ {0:"idle",1:"walk"}.get(identifier,f"animation.{identifier}")}.')})
+            for number in sorted({sample['frame'] for name in layered for sample in animations[name]}):
+                metadata=self.frame(number)[1]
+                metadata['layer_files']=[]
+                for index,layer in enumerate(layering['layers']):
+                    filename=f'frame-{number:03d}-layer-{index}.png'
+                    self.layer_frame(number,tuple(layer['subgroups'])).save(destination/filename);metadata['layer_files'].append(filename)
         frames = {}
         for number, (image, metadata) in self.images.items():
             image.save(destination / metadata['file'])
             frames[str(number)] = metadata
-        return dict(**(dict(view_axis=self.view_axis) if getattr(self,"view_axis","camera")!="camera" else {}),schema=1,frames=frames,animations=animations,loops=loops,loop_starts=loop_starts,motions=motions,events=events,completion=completion,instant_animations=instant,**(dict(model_effects=model_effects) if model_effects['children'] else {}),locomotion=locomotion,physics=physics,animation_hz=60,pixel_size=1/32,mirror_positive=getattr(self,"mirror_positive",False))
+        if layered:
+            layer_document=dict(drawing_layers=[{key:value for key,value in layer.items() if key!='subgroups'} for layer in layering['layers']],layered_animations=layered)
+        else:layer_document={}
+        return dict(**layer_document,**(dict(view_axis=self.view_axis) if getattr(self,"view_axis","camera")!="camera" else {}),schema=1,frames=frames,animations=animations,loops=loops,loop_starts=loop_starts,motions=motions,events=events,completion=completion,instant_animations=instant,**(dict(model_effects=model_effects) if model_effects['children'] else {}),locomotion=locomotion,physics=physics,animation_hz=60,pixel_size=1/32,mirror_positive=getattr(self,"mirror_positive",False))

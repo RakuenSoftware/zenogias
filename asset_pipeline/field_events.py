@@ -14,9 +14,11 @@ from .text import messages
 
 # Fields whose complete event scripts have been checked on the chronological route.
 VERIFIED_FIELDS=frozenset((490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 278, 280, 281, 282, 287, 288, 289, 290, 291, 292, 293, 295, 299, 301, 302, 304, 515,
-    # S03 Bledavik and the tournament. Not yet: 125/130 (two-colour sprite layers, fe 5f/9a modes 1-2), 102/129 (sound
-    # 359 needs sample bank 2 under an unproven field bank 6), 101 (d8 model swivel on a rig actor).
-    103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 126, 127, 128, 131, 148, 149, 305, 306, 307))
+    # S03 Bledavik and the tournament (125/130: fe 5f/9a colour modes 1-2 and the two-layer drawing of special
+    # animations 0x20/0x21, character_assets.SPECIAL_ANIMATION_LAYERS). Not yet: 102/129 (sound
+    # 359 needs sample bank 2 under an unproven field bank 6), 101 (d8 model swivel on a rig actor), 147 (an unyielding
+    # polling loop needs the retail per-entity instruction budget, 800a1ef8).
+    103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 130, 131, 148, 149, 305, 306, 307))
 # Disc 1 after the Thames (S10-S17): every script slot compiles; installed by FieldAssetImporter.install_late_disc1.
 VERIFIED_FIELDS|=frozenset((326,327,328,329,330,331,332,333,334,335,336,337,338,339,340,341,342,343,344,345,346,347,348,349,350,351,352,353,354,355,356,357,358,359,360,361,362,363,364,365,366,367,368,369,370,371,372,373,374,375,376,377,378,379,380,381,382,383,384,385,386,387,388,405,406,407,408,409,410,412,413,414,415,416,417,418,419,420,421,422,423,424,425,426,427,428,429,430,431,432,433,434,435,436,437,438,439,440,441,442,443,444,445,446,447,448,449,450,451,452,453,454,455,456,459,460,461,462,463,464,465,466,470,471,472,473,474,475,476,477,478,479,480,481,482,484,485,486,487,492,151,163,303,483,494,495,501,502,504,506,507,508,509,510,511,512,513,516,518,519,520,521,522,523,524,526,527,528,529,530,531,532,533,534,535,536,537,538,539,540,541,542,543,544,545,546,547,548,549,550,551,552,553,554,555,556,557,558,559,560,561,562,563,564,565,566,567,568,569,570,571,572,574,575,576,577,578,580,581,582,583,584,585,586,587,588,589,590,591,592,593,594,595,596,597,598,599,600,601,602,603,604,605,606,607,608,609,610,611,457,458,467,468,469,283,411,491,505,525,573,579))
 
@@ -1709,44 +1711,41 @@ class FieldEventCompiler:
                 command('actor.walkmesh',dict(actor=str(self.actor),layer=self.code[pc+1]))
             elif op==0xfe and ex in (0x5f,0x9a):
                 # 8008f1c8 (fe 5f, running entity) and 8008f0b4 (fe 9a, actor
-                # byte@3) store one r,g,b triple by byte@2: bit 0 into +fc..fe,
-                # the sprite colour 80076214 applies on every draw (0x80 is
-                # neutral), bit 1 into +ff..101, the colour of a second layer.
-                # The sprite pass (80076118) draws two layers while the
-                # current animation +e8 is special animation 0x20 or 0x21
-                # (fe 4c/4d store it complemented, 8008a93c): the sprite's
-                # part mask +3d (8001e4bc, table 8004faf8) first selects the
-                # pieces of subgroup 4 alone, drawn in colour 1 sixteen
-                # ordering-table entries nearer, then those of subgroup 3
-                # alone, drawn in colour 2 at the depth of a point 300 units
-                # below the actor - the wading body under a water surface
-                # (special resource 0x5a keeps the hair in subgroup 4 and the
-                # body in subgroup 3). +134 bits 0x20/0x40 instead split one
-                # sprite at height +ee (8001e2f8 upper part in colour 1,
-                # 8001e368 lower part in colour 2). Installed frames compose
-                # every subgroup into one picture and sprite.style holds one
-                # colour, so only mode 3, which sets both, is expressed.
+                # byte@3) read one r,g,b triple (three 800acdec operands) and
+                # store it by byte@2: bit 0 into +fc..fe, the sprite colour
+                # 80076214 applies on every ordinary draw (0x80 is neutral),
+                # bit 1 into +ff..101, the second colour (both start at 0x80,
+                # 80080bb8..80080bcc). The second colour draws the lower part of
+                # a clipped sprite (+134 bit 0x40, 800762d8 -> 8001e368; the
+                # sprite.clip side 2) and subgroup 3 of the two-layer drawing of
+                # special animations 0x20/0x21 (80076118, installed as layered
+                # animations, character_assets.SPECIAL_ANIMATION_LAYERS); the
+                # first colour also draws the upper clip part and subgroup 4.
+                # sprite.style red/green/blue is the first colour, second_* the
+                # second; mode 0 stores nothing.
                 first=4 if ex==0x9a else 3;length=first+6;mode=self.code[pc+2];target=self.code[pc+3] if ex==0x9a else self.actor
-                if mode!=3:raise ValueError('A partial actor colour bank requires its original alternate drawing mode.')
+                if mode&~3:raise ValueError('Unknown actor colour bank selector.')
                 # 8009cdb4(2): ff, fe and fd name the actors of party slots 0-2 ([8005a444..a44c]),
                 # fb the running entity; an empty slot (ff) leaves the colours unchanged (8008f0cc).
                 slot=['party_actors',str(0xff-target)] if target in (0xfd,0xfe) else None
                 target=self.actor if target==0xfb else self.player_actor if target==0xff else target
                 args=dict(actor=str(target));bindings={}
                 for channel,offset in (('red',first),('green',first+2),('blue',first+4)):
-                    operand=self.word(pc+offset)
-                    if operand&0x8000:args[channel]=(operand&255)/128
-                    else:
+                    operand=self.word(pc+offset);names=[name for name,bit in ((channel,1),('second_'+channel,2)) if mode&bit]
+                    if operand&0x8000:
+                        for name in names:args[name]=(operand&255)/128
+                    elif names:
                         path=['entities',str(self.actor),'query_color',channel[0]]
                         effects.append(dict(op='copy',path=['entities',str(self.actor),'query_coordinate'],value_path=variable(operand),bits=8,signed=False))
                         effects.append(dict(op='copy',path=path,value_path=['entities',str(self.actor),'query_coordinate'],scale=1/128))
-                        bindings[channel]=path
-                if slot is not None:
+                        for name in names:bindings[name]=path
+                if mode==0:pass
+                elif slot is not None:
                     following=self.node_name(pc+length,stack)
                     styled=lambda actor:dict(type='sprite.style',args=dict(args,actor=str(actor)),**({'args_from':bindings} if bindings else {}),**{'await':False})
                     self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=slot,value=actor),effects=list(effects),commands=[styled(actor)],to=following) for actor in range(self.actors)]+[dict(automatic=True,effects=list(effects),to=following)])
                     queue.append((pc+length,stack));continue
-                command('sprite.style',args,bindings=bindings or None)
+                else:command('sprite.style',args,bindings=bindings or None)
             elif op == 0xfe and ex == 0x03:
                 # 8008d0f4 stores one 4.12 value as all three model-matrix scale
                 # axes (+f4/f6/f8) and rebuilds the matrix (80072254).

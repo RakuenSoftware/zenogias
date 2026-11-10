@@ -34,6 +34,50 @@ class CharacterAssetsTests(unittest.TestCase):
         image,_=importer.frame(1)
         self.assertEqual([image.getpixel((x,0)) for x in range(2)],[(0,0,255,255),(255,255,0,255)])
 
+    def layered_importer(self,layers):
+        # Animation 0 shows frame 1 for one tick (be 0100, 80). Frame 1 has two pieces: subgroup 3 (control c3) at x=0
+        # with pixels red/green, then subgroup 4 (control c4) at x=2 with pixels red/red.
+        data=bytearray(256)
+        struct.pack_into('<2H',data,0,1,8);struct.pack_into('<3H',data,8,0,10,4);data[20:24]=bytes.fromhex('be010080')
+        frames=64;struct.pack_into('<H',data,frames+2,16);base=frames+16
+        data[base]=2;struct.pack_into('<H',data,base+6,32);struct.pack_into('<H',data,base+10,34)
+        data[base+14:base+22]=bytes([0xc3,0,0,0,0xc4,0,2,0])
+        data[frames+128:frames+133]=bytes([2,1,0,0,0x21]);data[frames+136:frames+141]=bytes([2,1,0,0,0x11])
+        struct.pack_into('<2H',data,206,31,31<<5)
+        importer=CharacterAssetImporter.__new__(CharacterAssetImporter)
+        importer.data,importer.anim,importer.frames,importer.palette=bytes(data),0,frames,200
+        importer.images,importer.frame_count,importer.prebacked,importer.frame_aliases=({},1,False,())
+        importer.drawing_layers=layers
+        return importer
+
+    def test_layered_animation_frames_split_by_subgroup_on_the_frame_canvas(self):
+        # 8001e3d8 draws a piece only when table 8004faf8 (1 << subgroup) and the part mask +3d share no bit.
+        layers=dict(animations=(0,),layers=[dict(subgroups=(4,),tint='primary',depth_anchor=[0,0,0],depth_bias=4.0),dict(subgroups=(3,),tint='secondary',depth_anchor=[0,-3.515625,0],depth_bias=-0.5)])
+        importer=self.layered_importer(layers)
+        image,_=importer.frame(1)
+        red,green,clear=(255,0,0,255),(0,255,0,255),(0,0,0,0)
+        self.assertEqual([image.getpixel((x,0)) for x in range(4)],[red,green,red,red])
+        self.assertEqual([importer.layer_frame(1,(4,)).getpixel((x,0)) for x in range(4)],[clear,clear,red,red])
+        self.assertEqual([importer.layer_frame(1,(3,)).getpixel((x,0)) for x in range(4)],[red,green,clear,clear])
+        with tempfile.TemporaryDirectory() as folder:
+            document=importer.export(folder,[0])
+            self.assertEqual(document['layered_animations'],sorted(f'{name}.{view}' for name in ('animation.0','idle') for view in range(5)))
+            self.assertEqual(document['drawing_layers'],[dict(tint='primary',depth_anchor=[0,0,0],depth_bias=4.0),dict(tint='secondary',depth_anchor=[0,-3.515625,0],depth_bias=-0.5)])
+            self.assertEqual(document['frames']['1']['layer_files'],['frame-001-layer-0.png','frame-001-layer-1.png'])
+        # Without layered animations the document is unchanged.
+        plain=self.layered_importer(None)
+        with tempfile.TemporaryDirectory() as folder:
+            document=plain.export(folder,[0])
+        self.assertNotIn('drawing_layers',document);self.assertNotIn('layer_files',document['frames']['1'])
+
+    def test_special_animation_layers_follow_the_retail_sprite_pass(self):
+        from asset_pipeline.character_assets import SPECIAL_ANIMATION_LAYERS
+        # 80076118: +e8 complemented 0x20/0x21; masks 0xef / 0xf7 keep subgroups 4 / 3; 16 entries of SZ/16 nearer;
+        # the point (0, 0x12c, 0) of the 3/4-scaled model matrix, two entries past an ordinary drawing there.
+        self.assertEqual(SPECIAL_ANIMATION_LAYERS['animations'],(0x20,0x21))
+        self.assertEqual([(layer['subgroups'],layer['tint'],layer['depth_bias']) for layer in SPECIAL_ANIMATION_LAYERS['layers']],[((4,),'primary',16*16/64),((3,),'secondary',-2*16/64)])
+        self.assertEqual(SPECIAL_ANIMATION_LAYERS['layers'][1]['depth_anchor'],[0,-0x12c*3/4/64,0])
+
     def importer(self,code):
         importer=CharacterAssetImporter.__new__(CharacterAssetImporter)
         data=bytearray(20)+code

@@ -216,14 +216,30 @@ public partial class XenogearsAssets : Node
             var authored = frame.GetValueOrDefault("size"); int authoredWidth = 0, authoredHeight = 0; var scaling = SpriteScaling;
             if (scaling.Enlarges && authored.VariantType == Variant.Type.Array && authored.AsGodotArray().Count == 2) { authoredWidth = authored.AsGodotArray()[0].AsInt32(); authoredHeight = authored.AsGodotArray()[1].AsInt32(); }
             var cacheKey = (texturePath, scaling, authoredWidth, authoredHeight);
-            if (_characterImages.TryGetValue(cacheKey, out var cached)) { images[key] = cached; continue; }
-            using var image = new Image(); if (image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok) return new();
-            Texture2D texture;
-            // The frame's authored size keeps drawing in original pixels. Community
-            // images above the authored size are used as supplied.
-            if (scaling.Enlarges && image.GetWidth() == authoredWidth && image.GetHeight() == authoredHeight) texture = ScaledTexture(image, scaling);
-            else texture = ImageTexture.CreateFromImage(image);
-            _characterImages[cacheKey] = texture; images[key] = texture;
+            if (_characterImages.TryGetValue(cacheKey, out var cached)) images[key] = cached;
+            else
+            {
+                using var image = new Image(); if (image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok) return new();
+                Texture2D texture;
+                // The frame's authored size keeps drawing in original pixels. Community
+                // images above the authored size are used as supplied.
+                if (scaling.Enlarges && image.GetWidth() == authoredWidth && image.GetHeight() == authoredHeight) texture = ScaledTexture(image, scaling);
+                else texture = ImageTexture.CreateFromImage(image);
+                _characterImages[cacheKey] = texture; images[key] = texture;
+            }
+            // Layered drawings: one picture per layer on the frame's canvas, loaded like the frame picture.
+            if (frame.TryGetValue("layers", out var layers)) for (int index = 0; index < layers.AsGodotArray().Count; index++)
+            {
+                string layerPath = ResolvedAssets.GetValueOrDefault(layers.AsGodotArray()[index].AsString(), ""); if (layerPath == "") return new();
+                var layerKey = (layerPath, scaling, authoredWidth, authoredHeight);
+                if (!_characterImages.TryGetValue(layerKey, out var layerTexture))
+                {
+                    using var layerImage = new Image(); if (layerImage.LoadPngFromBuffer(FileAccess.GetFileAsBytes(layerPath)) != Error.Ok) return new();
+                    layerTexture = scaling.Enlarges && layerImage.GetWidth() == authoredWidth && layerImage.GetHeight() == authoredHeight ? ScaledTexture(layerImage, scaling) : ImageTexture.CreateFromImage(layerImage);
+                    _characterImages[layerKey] = layerTexture;
+                }
+                images[key.AsString() + ".layer." + index] = layerTexture;
+            }
         }
         var textures = new GDictionary();
         var effects = definition.GetValueOrDefault("model_effects", new GDictionary()).AsGodotDictionary();
