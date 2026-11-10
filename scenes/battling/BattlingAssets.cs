@@ -147,7 +147,7 @@ public sealed class BattlingInstallation
     {
         if (!FileAccess.FileExists(path)) throw new ArgumentException("Missing installed Battling file: "+path);
         using var document=new GltfDocument(); using var state=new GltfState();
-        if (document.AppendFromBuffer(FileAccess.GetFileAsBytes(path),path.GetBaseDir(),state)!=Error.Ok) throw new ArgumentException("Invalid installed Battling model: "+path);
+        if (document.AppendFromBuffer(FileAccess.GetFileAsBytes(path),path.GetBaseDir()+"/",state)!=Error.Ok) throw new ArgumentException("Invalid installed Battling model: "+path);
         var generated=document.GenerateScene(state,30,false,false);
         if (generated is not Node3D scene) { generated?.Free(); throw new ArgumentException("Invalid installed Battling model: "+path); }
         return scene;
