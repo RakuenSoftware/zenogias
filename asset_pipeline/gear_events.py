@@ -230,6 +230,11 @@ class GearEventCompiler:
         audio_requests=set()
         timelines={}
         callback_targets={'distance':set(),'timer':set(),'ground':set()}
+        # Install-time clock for the two retail waits that poll a periodic
+        # flag (looping OP21, OP69): what each instruction does to the camera
+        # tracks and the looping pose phase, its successors, and the wait
+        # commands whose length is resolved after the whole action is decoded.
+        clock_ops,clock_edges,clock_waits,clock_async={},{},{},set()
         resource=['rig_resources',self.actor]
         context=getattr(self,'context',{})
         origin=getattr(self,'origin',self.actor)
@@ -275,6 +280,7 @@ class GearEventCompiler:
             branches=None
             guard=None
             completion_effects=[]
+            clock=None
             if op in (0,2,3):
                 terminal=True
                 if op==0:guard={'not':{}} # Park until an authored callback or replacement interrupts.
@@ -286,6 +292,7 @@ class GearEventCompiler:
                 ticks=max(1,struct.unpack_from('<H',self.code,pc+2)[0]*sample_ticks)
                 blocking=True
                 commands.append(dict(type='wait',args=dict(ticks=ticks),**{'await':True}))
+                clock=('elapse',ticks if ticks>=sample_ticks else None)
             elif op==4:
                 from .xenogears_disc import unpack
                 overlay = unpack(self.rig.disc.file(self.rig.disc.dirs[1]+0x10-2))
@@ -321,14 +328,18 @@ class GearEventCompiler:
             elif op in (8,0x0a):
                 if arg:raise ValueError(f'Untranslated selective Gear track release at {pc:#x}')
                 commands.append(dict(type='rig.stop',args=dict(actor=self.actor)))
+                clock=('pose',None)
             elif op==0x0c:commands.append(dict(type='actor.motion_reset',args=dict(actor=self.actor)))
             elif op==0x0e:commands.append(dict(type='rig.root_stop',args=dict(actor=self.actor)))
-            elif op==0x0f:commands.append(dict(type='camera.restore',args={}))
+            elif op==0x0f:
+                commands.append(dict(type='camera.restore',args={}))
+                clock=('camera',False)
             elif op==0x10:
                 wait_looping=False
                 name,_ = pose(arg,True)
                 commands.append(dict(type='rig.animation',args=dict(actor=self.actor,clips=[name],loop=True)))
                 effects.append(dict(op='set',path=['rig_resources',self.actor,'wait_mode'],value='blend'))
+                clock=('pose',None)
             elif op==0x11:
                 length = 4
                 if pc+length>len(self.code):raise ValueError('Truncated Gear pose binding.')
@@ -341,6 +352,10 @@ class GearEventCompiler:
                 motion=RigAssetImporter.root_motion(self.rig,data,bool(control&0x100))
                 if motion is not None:commands[-1]['args']['root_motion']=motion
                 wait_looping=bool(control&0x100)
+                # Retail 800a24b8..800a24d0: a looping pose keeps header +2 as
+                # its track duration (one less when it plays once), so its
+                # tracks wrap every `duration` bone updates from this instruction.
+                clock=('pose',struct.unpack_from('<H',data,2)[0]*sample_ticks if wait_looping else None)
                 effects.append(dict(op='set',path=['rig_resources',self.actor,'wait_mode'],value='clip'))
                 if geometry:
                     if struct.unpack_from('<h',data,18)[0]>0:
@@ -366,6 +381,7 @@ class GearEventCompiler:
                 name,_ = pose(frame,True)
                 wait_ticks = ticks*sample_ticks
                 wait_looping=False
+                clock=('pose',None)
                 commands.append(dict(type='rig.animation',args=dict(actor=self.actor,clips=[name],loop=True,blend_ticks=wait_ticks,pose_transition=True,rotation_order='xyz')))
                 effects.append(dict(op='set',path=['rig_resources',self.actor,'wait_mode'],value='blend'))
                 if geometry:commands.append(dict(type='compiler.gear_timeline_stop',args=dict(actor=self.actor)))
@@ -376,8 +392,22 @@ class GearEventCompiler:
                 commands.append(dict(type='compiler.gear_timeline_stop',args=dict(actor=self.actor)))
             elif op==0x21:
                 if arg not in (0,3,0xfe):raise ValueError(f'Untranslated Gear animation wait group at {pc:#x}')
-                if wait_looping and arg==0:raise ValueError('Untranslated completion wait on a looping Gear pose.')
-                if arg==3:
+                if wait_looping and arg==0:
+                    # Retail 800ac058 repeats only while the last bone update
+                    # reported bit0 (a group-`arg` track still short of its
+                    # duration, 800a1004). A looping track that reaches its
+                    # duration restarts and reports bit2 instead (800a0fac..
+                    # 800a0fdc), so the wait ends on the update where the pose
+                    # wraps: `duration` updates after OP11 (which invalidates
+                    # the flags, 800ab650) and every `duration` after that.
+                    # The VM runs once per bone update at the retail cadence
+                    # (800aad90), so the phase is known wherever only frame
+                    # waits separate the two instructions; anything else is
+                    # rejected when the clock is resolved below.
+                    blocking=True
+                    commands.append(dict(type='wait',args=dict(ticks=0),**{'await':True}))
+                    clock=('cycle_wait',);clock_waits[pc]=commands[-1]
+                elif arg==3:
                     # Every accepted OP11/13 track has group0. The original
                     # bone updater reports group3 complete when it has no tracks.
                     pass
@@ -511,6 +541,7 @@ class GearEventCompiler:
                 after=f'pc.{pc:04x}.facing'
                 nodes[after]=dict(transitions=[dict(automatic=True,when=dict(path=resource+['facing'],value=True),to=f'pc.{pc+offset:04x}'),dict(automatic=True,to=f'pc.{pc+length:04x}')])
                 pending.append((pc+offset,self.bank,False,controlled,ability))
+                clock_async.add(pc+offset)
             elif op in (0x4b,0x4c,0x4d,0x4e):
                 length=8
                 if pc+length>len(self.code):raise ValueError('Truncated Gear translation vector.')
@@ -581,6 +612,7 @@ class GearEventCompiler:
                     destination=pc+offset
                     callback_targets[kind].add(destination)
                     pending.append((destination,self.bank,False,controlled,ability))
+                    clock_async.add(destination)
                     effects.append(dict(op='set',path=path+['destination'],value=destination))
                     if kind=='distance':effects.append(dict(op='copy',path=path+['radius'],value_path=resource+['step']))
                     elif kind=='timer':effects.append(dict(op='set',path=path+['ticks'],value=max(1,struct.unpack_from('<H',self.code,pc+2)[0]*sample_ticks)))
@@ -687,6 +719,24 @@ class GearEventCompiler:
                 commands.append(dict(type='camera.hold_channels',args={}))
             elif op in (0x68,0x3a):
                 commands.append(dict(type='camera.frame' if op==0x68 else 'camera.restore',args={}))
+                # Retail 800adbf4 -> 800b00f4 frees all nine camera tracks
+                # (800c3bac) and clears the OP69 request byte.
+                clock=('camera',op==0x68)
+            elif op==0x69:
+                # Retail 800adc9c publishes `arg` in 800c3b84 and yields. The
+                # camera update 800b026c runs after the Gear updates with the
+                # same bone-step count (800a9dec) and sets 800c3b88 bit0 while
+                # any of its nine tracks whose tag byte +3 equals the request
+                # is short of its duration (800b0944..800b0970). The next VM
+                # run repeats while bit0 is set, else restores FF and goes on.
+                # The tag is the first operand byte of OP65/66/67 (800b0164
+                # a3). So this waits for the tagged tracks issued since OP68,
+                # and one sample when none is left. Track lengths are literal,
+                # so the wait is resolved below from the same tick counts the
+                # native camera tracks were given.
+                blocking=True
+                commands.append(dict(type='wait',args=dict(ticks=0),**{'await':True}))
+                clock=('camera_wait',arg);clock_waits[pc]=commands[-1]
             elif op in (0x65,0x66):
                 length=8
                 mode,selector,flags,duration,height=struct.unpack_from('<4Bh',self.code,pc+2)
@@ -700,6 +750,7 @@ class GearEventCompiler:
                     effects.append(dict(op='copy',path=output,value_path=['battle_frames',selected,'camera_height'],scale=height/(4096*64)))
                     commands.append(dict(type='camera.bind',args=args,args_from=dict(height=output)))
                 else:commands.append(dict(type='camera.bind',args=args))
+                clock=('track',op-0x5e,mode,args['ticks'])
             elif op==0x67:
                 length=10
                 mode,channel,flags,duration,start,finish=struct.unpack_from('<4B2h',self.code,pc+2)
@@ -709,6 +760,7 @@ class GearEventCompiler:
                 args=dict(channel=('heading','target_heading','pitch','distance','target_distance','target_height','eye_height')[channel],start=start*factor,end=finish*factor,ticks=max(1,duration),relative_start=bool(flags&0x20),relative_end=bool(flags&0x40),shortest=angular,mode='approach' if arg&1 else 'linear',quantum=factor)
                 if channel<2 and not arg&0x20:args.update(basis_actor=self.actor,basis_offset=math.pi)
                 commands.append(dict(type='camera.channel',args=args))
+                clock=('track',channel,mode,args['ticks'])
             elif op==0x62:
                 length=10
                 bone,x,y,z=struct.unpack_from('<4h',self.code,pc+2)
@@ -750,9 +802,28 @@ class GearEventCompiler:
                 elif not value&1:raise ValueError('A sprite cannot satisfy a Gear-busy wait.')
             elif op==0x6d:
                 effects.append(dict(op='set',path=['rig_resources',self.actor,'busy'],value=bool(arg&1)))
+            elif op==0x1d:
+                # Retail 800abf2c -> 800af678 starts a scripted transform track
+                # on bone `arg`: bytes flags, kind, group, repeat, then start
+                # xyz, end xyz and a duration in bone updates (20 bytes). Flags
+                # &7 picks rotation (+0x70), translation (+0x74) or scale
+                # (+0x78); 0x20/0x40 make start/end relative and 0x80 repeats
+                # it on child bones. Kind 2 (stored as 5, update 800a0d2c) is
+                # an angular acceleration: each update adds `end` to a running
+                # velocity and the velocity to the bone angle; at `duration`
+                # the acceleration is zeroed (800a0fe8) and, with repeat set,
+                # the bone keeps turning until OP08/0A releases its tracks.
+                # No bound rig command animates one bone of a posed rig, so
+                # the action stays rejected rather than dropping the motion.
+                length=20
+                if pc+length>len(self.code):raise ValueError('Truncated Gear bone transform track.')
+                raise ValueError(f'Gear action {self.action}: bone transform track (opcode 1d) has no native rig owner at {pc:#06x}')
             else:raise ValueError(f'Gear action {self.action}: unsupported opcode {op:02x} at {pc:#06x}')
             if any(pc<start<pc+length for start in spans):raise ValueError('Gear branch overlaps an instruction.')
             spans[pc]=pc+length
+            if clock is None and (blocking or guard is not None or any(branch[2] for branch in branches or ())):clock=('elapse',None)
+            clock_ops[pc]=clock
+            clock_edges[pc]=[branch[0] for branch in branches] if branches is not None else [] if terminal else [pc+length]
             edge = dict(automatic=True,effects=effects,commands=commands,source=dict(pc=pc,bytes=self.code[pc:pc+length].hex()))
             key,next_key = f'pc.{pc:04x}',f'pc.{pc+length:04x}'
             if guard is not None:edge['when']=guard
@@ -780,6 +851,48 @@ class GearEventCompiler:
             nodes[key]=dict(transitions=[edge])
             if not terminal:pending.append((pc+length,self.bank,wait_looping,controlled,ability))
         if not nodes or not any(any("end" in edge for edge in node["transitions"]) for node in nodes.values()):raise ValueError('A Gear action has no verified termination.')
+        # Resolve the polled waits. State is (camera tracks, looping pose):
+        # camera is None until OP68 empties it, then (channel, tag, ticks left
+        # or None once an unmeasured wait has passed); the pose is (ticks to
+        # its next wrap, period). Joins that disagree and callback entries are
+        # unknown, and a wait that needs an unknown value rejects the action.
+        def elapse(state,ticks):
+            camera,cycle=state
+            if ticks is None:return (None if camera is None else tuple((channel,tag,left if left==0 else None) for channel,tag,left in camera)),None
+            if camera is not None:camera=tuple((channel,tag,None if left is None else max(0,left-ticks)) for channel,tag,left in camera)
+            if cycle is not None and ticks:cycle=((cycle[0]-ticks)%cycle[1],cycle[1])
+            return camera,cycle
+        def advance(pc,state,resolve=False):
+            operation=clock_ops[pc]
+            if operation is None:return state
+            camera,cycle=state;kind=operation[0]
+            if kind=='elapse':return elapse(state,operation[1])
+            if kind=='pose':return camera,(operation[1],operation[1]) if operation[1] else None
+            if kind=='camera':return (() if operation[1] else None),cycle
+            if kind=='track':return (camera if camera is None else tuple(sorted([entry for entry in camera if entry[0]!=operation[1]]+[operation[1:]]))),cycle
+            if kind=='camera_wait':
+                tagged=None if camera is None else [left for channel,tag,left in camera if tag==operation[1]]
+                if tagged is None or None in tagged:
+                    if resolve:raise ValueError('A Gear camera wait needs the tracks issued since its camera frame began.')
+                    return elapse(state,None)
+                ticks=max([sample_ticks]+tagged)
+            else:
+                if cycle is None or not cycle[0]:
+                    if resolve:raise ValueError('Untranslated completion wait on a looping Gear pose.')
+                    return elapse(state,None)
+                ticks=cycle[0]
+            if resolve:clock_waits[pc]['args']['ticks']=ticks
+            return elapse(state,ticks)
+        if clock_waits:
+            states={0:(None,None)}
+            states.update((destination,(None,None)) for destination in clock_async)
+            work=sorted(states)
+            while work:
+                pc=work.pop();state=advance(pc,states[pc])
+                for destination in clock_edges[pc]:
+                    merged=tuple(a if a==b else None for a,b in zip(states[destination],state)) if destination in states else state
+                    if states.get(destination,0)!=merged:states[destination]=merged;work.append(destination)
+            for pc in clock_waits:advance(pc,states[pc],True)
         # The shared runtime owns interruption and cancels its exact native receipts.
         # Bind each source callback once, rather than duplicating receipt guards at every node.
         interrupts=[]

@@ -504,6 +504,23 @@ class BattleEffectsTests(unittest.TestCase):
         self.assertEqual(frames,[1])
         self.assertTrue(any(edge.get('end')=='complete' for node in compiler.catalog[0]['nodes'].values() for edge in node['transitions']))
 
+    def test_cycle_branch_ends_a_one_cycle_program_at_its_callback(self):
+        # Intro call, loop call, then d4 back to the loop call (as Bart's item preparation).
+        program=struct.pack('<3H',0x500,4,0)+bytes.fromhex('e20900 e20a00 d4fdff be0100 85 be0200 85')
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=program
+        frames=[]
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:frames.append(number))
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(one_cycle=True))
+        self.assertEqual(frames,[1,2])
+        self.assertTrue(any(edge.get('end')=='complete' for node in compiler.catalog[0]['nodes'].values() for edge in node['transitions']))
+        for code,context in ((program,{}),(program[:12]+bytes.fromhex('d40300')+program[15:],dict(one_cycle=True)),(program[:12]+bytes.fromhex('d4feff')+program[15:],dict(one_cycle=True)),(program[:6]+bytes.fromhex('e20300 d4fdff'),dict(one_cycle=True)),(program[:6]+bytes.fromhex('be0100 d4fd'),dict(one_cycle=True))):
+            compiler=BattleEffectCompiler(None)
+            compiler.sources[None]=code
+            compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+            with self.assertRaisesRegex(ValueError,'battle sprite cycle branch'):
+                compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),context)
+
     def test_invalid_sprite_calls_fail_conversion(self):
         for code,message in (('85','return stack underflow'),('e20000','call stack overflow'),('e10000','Unbounded battle effect program')):
             compiler=BattleEffectCompiler(None)

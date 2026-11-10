@@ -40,6 +40,39 @@ class AudioInstallationReuse(unittest.TestCase):
         self.assertEqual(records[1]['source']['sample_banks'],[4,0,42])
         self.assertEqual(records[1]['source']['additional_bank_sha256'],records[2]['source']['additional_bank_sha256'])
 
+    def test_gear_sound_banks_share_the_overlay_resource_route_and_sequence_layout(self):
+        def bank(identifier):
+            result=bytearray(48);result[:4]=b'wds ';struct.pack_into('<H',result,32,identifier);return bytes(result)
+        def container(*members):
+            offset=4+4*len(members);table=[]
+            for member in members:table.append(offset if member else 0);offset+=len(member)
+            return struct.pack(f'<{len(members)+1}I',len(members),*table)+b''.join(members)
+        sequence=bytearray(32);sequence[:4]=b'seds';struct.pack_into('<2H',sequence,20,256,0)
+        resource=container(b'\0'*8,container(b'',bytes(sequence),b'',b'',b'',b''))
+        reads=[]
+        class Disc:
+            path=Path('/owned/disc.bin');dirs={42:2000,44:3000}
+            def file(self,index):
+                reads.append(index)
+                if index==24:return bank(0)
+                if index in (3003,3004):return bank(3005-index)
+                if index in (2003,2171,2192,2196):return resource
+                raise AssertionError(index)
+        jobs=[]
+        def render(arguments,**_):
+            job=json.loads(Path(arguments[-1].removeprefix('--audio-job=')).read_text())
+            jobs.extend((request['sound_id'],[struct.unpack_from('<H',Path(path).read_bytes(),32)[0] for path in request['additional_banks']]) for request in job['requests'])
+            Path(job['result']).write_text(json.dumps([dict(source={}) for _ in job['requests']]))
+            return type('Result',(),dict(returncode=0,stdout='',stderr=''))()
+        with tempfile.TemporaryDirectory() as temporary,patch.dict('os.environ',{'GODOT_BIN':'owned-godot'}),patch('asset_pipeline.audio_assets.subprocess.run',side_effect=render):
+            folder=Path(temporary)
+            # Heimdal 5, Schpariel 173, Sword Seraph 194, Clawknight 198.
+            AudioAssetImporter(Disc()).render([('gear_sound',bank_index*256+7,folder/f'{bank_index}.wav') for bank_index in (5,173,194,198)])
+            self.assertEqual([index for index in reads if 2000<=index<3000],[2003,2171,2192,2196])
+            self.assertEqual(jobs,[(256<<16|7,[1,2])]*4)
+            with self.assertRaisesRegex(ValueError,'Unverified Gear sound resource'):
+                AudioAssetImporter(Disc()).render([('gear_sound',7*256+7,folder/'7.wav')])
+
     def test_music_keeps_resident_bank_available_for_sequence_bank_changes(self):
         def bank(identifier):
             result=bytearray(48);result[:4]=b'wds ';struct.pack_into('<H',result,32,identifier);return bytes(result)

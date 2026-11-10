@@ -250,13 +250,18 @@ class BattleAssetImporter(RigAssetImporter):
                 route=[]
                 for selector in self.config[0x140+(origin*8+target)*8+1:0x140+(origin*8+target+1)*8] if any(actor['filled'] and not actor['mounted'] for actor in slots.values()) else ():
                     if selector==255:break
-                    row=(selector&7)-1
-                    if not -1<=row<4:raise ValueError('Invalid on-foot battle route waypoint.')
-                    # initJumpData800877e0 addresses m4[row][7]. Selector0
-                    # therefore reads the four bytes immediately before m4:
-                    # the arena's central waypoint, used by desert jump routes.
-                    point=dict(x=struct.unpack_from('<h',self.config,0)[0]/64,y=0,z=struct.unpack_from('<h',self.config,2)[0]/64) if row<0 else dict(positions[str(row)][7])
-                    route.append(dict(position=point,animation=3 if selector&128 else 2))
+                    # initJumpData 800877e0 reads each waypoint at arena
+                    # config + (selector&7)*32 (800878c0..80087930) with no
+                    # bound on the three bits: 0 is the central waypoint in
+                    # the four bytes before m4, used by desert jump routes,
+                    # and 1..7 are member 7 of position rows 0..6. Rows 4..6
+                    # hold no formation, only these waypoint slots: selectors
+                    # 85/86/87 in the route template shared by the tournament
+                    # ring (8), Lahan (18) and the castle hall (31) point
+                    # there. Bit 7 picks the jump (80087960..80087974); bits
+                    # 3..6 are never read.
+                    x,z=struct.unpack_from('<2h',self.config,(selector&7)*32)
+                    route.append(dict(position=dict(x=x/64,y=0,z=z/64),animation=3 if selector&128 else 2))
                 routes[str(origin)][str(target)]=route
         for slot,actor in slots.items():
             if actor['filled']:actor['home']=dict(gear_positions[str(actor['row'])][int(int(slot)>=3)] if actor['mounted'] else positions[str(actor['row'])][actor['member']+(3 if int(slot)>=3 else 0)])
@@ -1078,12 +1083,23 @@ class BattleAssetImporter(RigAssetImporter):
                 continue
             if kind not in (1,2):raise ValueError('Unconverted battle background layer type.')
             x,y,width,height,_,cx,cy,depth,turns,_,_,_=struct.unpack_from('<12H',self.config,base+16)
-            if depth!=1 or x%64 or y%256:raise ValueError('Unsupported battle panorama texture placement.')
-            if not width or not 0<height<=256 or x+width//2>1024:raise ValueError('Invalid battle panorama extent.')
-            name=f'panorama-{index}';panorama=Image.new('RGBA',(width,height))
-            for left in range(0,width,256):
-                texture=self.texture(((x+left//2)//64)|((y//256)<<4)|(depth<<7),cy*64+cx//16)
-                panorama.paste(self.textures[texture].convert('RGBA').crop((0,0,min(256,width-left),height)),(left,0))
+            if depth!=1:raise ValueError('Unsupported battle panorama texture placement.')
+            if not width or not 0<height<=256-y%256 or x+width//2>1024 or y>=512:raise ValueError('Invalid battle panorama extent.')
+            # Kernel 8002709c keeps the VRAM origin as given (+0x334/+0x336)
+            # and the row inside its page (+0x33a = y%256). The strip builder
+            # 800278f8 then samples the picture linearly from that origin:
+            # each strip starts at VRAM word x + texel/2, takes the texture
+            # page that holds it (80027c64..80027c9c, 64-word steps) and
+            # begins at u = ((x%64)*2 + texel) & 127 (80027a6c..80027aec),
+            # running to the page's right edge. The origin need not sit on a
+            # page boundary: the castle hall (arena 31) starts at word 544
+            # and arena 53 at word 800, 32 words into pages 8 and 12.
+            name=f'panorama-{index}';panorama=Image.new('RGBA',(width,height));left=0
+            while left<width:
+                word=x+left//2;u=word%64*2+left%2;span=min(256-u,width-left)
+                texture=self.texture((word//64)|((y//256)<<4)|(depth<<7),cy*64+cx//16)
+                panorama.paste(self.textures[texture].convert('RGBA').crop((u,y%256,u+span,y%256+height)),(left,0))
+                left+=span
             self.textures[name]=panorama
             layer=dict(texture=name,pixel_size=[width,height],reference_size=[320,224],height=-anchor[1]/64,distance=anchor[2]/64,turns=turns,fill_background=opening)
             if kind==2:
