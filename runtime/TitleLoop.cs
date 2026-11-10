@@ -94,7 +94,7 @@ public partial class TitleLoop : Node
             {
                 var request=NativeBattle??throw new InvalidOperationException("Native combat has no campaign handoff.");
                 using var combat=System.Text.Json.JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[$"battle.{request.Field}.{request.Formation}.combat"]));
-                view.LoadBattle(source,combat.RootElement,Campaign??throw new InvalidOperationException("Native combat has no campaign."));
+                view.LoadBattle(source,combat.RootElement,Campaign??throw new InvalidOperationException("Native combat has no campaign."),request.RunsPartyEntry);
             }
             else view.LoadTypedEvents(source,Campaign,_loadedCheckpoint);
             _loadedCheckpoint=null; Campaign=view.ScriptEvents!.World;

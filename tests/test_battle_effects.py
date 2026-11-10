@@ -138,6 +138,45 @@ class BattleEffectsTests(unittest.TestCase):
             reads=[effect['value_path'] for edge in edges for effect in edge.get('effects',[]) if effect['op']=='copy' and effect['path'][-1]=='attachment_extent']
             self.assertEqual(reads,[['battle_frames','4','frame_height']])
 
+    def test_own_position_destination_captures_the_sprite_and_leaves_it_in_place(self):
+        # 800202f4: kind&0x3f=0x18 reads the sprite's own position (80020428); 0x40 stores it as the
+        # destination (80020a74) for the jump that op 89 (800ba768) aims at it.
+        compiler=BattleEffectCompiler(None,{})
+        compiler.sources[None]=struct.pack('<2H',0,2)+bytes.fromhex('bcd8 a908 a1c0 a308 89 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None,frame_count=1)
+        result=compiler.controller('opening',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='0',target='0')))
+        commands=[command for node in result['flow']['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type'] in ('actor.motion','actor.offset')]
+        self.assertEqual(commands[0]['args'],dict(actor=result['actor'],destination_from_actor=result['actor'],capture_destination=True,position_quantum=1/64))
+        self.assertEqual(commands[1]['args']['offset'],dict(x=16/64,y=0,z=0))
+        self.assertTrue(commands[-1]['args']['ballistic'])
+        compiler.sources[None]=struct.pack('<2H',0,2)+bytes.fromhex('bc98 8e')
+        with self.assertRaises(ValueError):compiler.controller('placed',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='0',target='0')))
+
+    def test_wide_byte_store_into_the_last_local_clears_the_scratch_byte(self):
+        # Kernel 80020dcc stores the byte and clears the next one; after local 14 (two loop counters below the 16-byte
+        # stack top) comes the scratch byte (+9d).
+        compiler=BattleEffectCompiler(None,{})
+        compiler.sources[None]=struct.pack('<2H',0,2)+bytes.fromhex('b401 b401 e60007 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None,frame_count=1)
+        result=compiler.controller('wide',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='0',target='0')))
+        effects=[effect for node in result['flow']['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[]) if effect['op']=='set' and effect['path'][:2]==['battle_effects','wide'] and effect['path'][2] in ('locals','scratch')]
+        self.assertEqual([(effect['path'][2:],effect['value']) for effect in effects],[(['locals','14'],7),(['scratch'],0)])
+        compiler.sources[None]=struct.pack('<2H',0,2)+bytes.fromhex('b401 b401 e60107 8e')
+        with self.assertRaises(ValueError):compiler.controller('wider',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='0',target='0')))
+
+    def test_party_openings_run_together_in_their_own_pools(self):
+        compiler=BattleEffectCompiler(None,{},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        compiler.sources['party.base.0']=struct.pack('<H',24)+b'\0'*46+struct.pack('<H',50)+struct.pack('<2H',0,2)+bytes.fromhex('bcd8 01 80')
+        compiler.sprites['party.base.0']=SimpleNamespace(frame=lambda number:None,frame_count=1)
+        roots=[compiler.party_opening(0,slot,23) for slot in range(3)]
+        self.assertEqual([root['flow']['id'] for root in roots],[f'battle.opening.{slot}.{slot}.23.-1.character.0' for slot in range(3)])
+        self.assertEqual(len({root['actor'] for root in roots}),3)
+        for slot,root in enumerate(roots):
+            self.assertIn(dict(op='add',path=['battle_effects','_pool','opening.'+str(slot),'active'],value=1),root['flow']['enter'])
+            self.assertNotIn(dict(op='set',path=['battle_effects','_voices','seen'],value=0),root['flow']['enter'])
+        with self.assertRaises(ValueError):compiler.on_foot_action('party.base.0',0,0,23,-1)
+        with self.assertRaises(ValueError):compiler.party_opening(0,3,23)
+
     def test_camera_space_debris_uses_the_view_frame_and_its_own_sound_stop(self):
         # c3 15 sets object flag 0x01000000 (800b4a00); f9 2d stores the literal
         # point (800b6930); bc 97 recentres at the battle offset (160,164).
