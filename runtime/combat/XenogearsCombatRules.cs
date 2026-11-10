@@ -853,8 +853,21 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 else
                 {
                     if(arguments.StatSelector==0 && arguments.Power<=0)return new(false,"Resource damage requires a positive divisor.");
-                    if(arguments.StatSelector is not (0 or 6))return new(false,"Unsupported resource damage selector.");
-                    packet.Type=0;packet.Amount=arguments.StatSelector==0?unchecked((int)(target.Hp/(uint)arguments.Power)):unchecked((int)target.MaxHp);
+                    if(arguments.StatSelector is not (0 or 1 or 2 or 3 or 4 or 5 or 6))return new(false,"Unsupported resource damage selector.");
+                    // Retail 80096110 jumps through 800703a0 on record byte +1a: 1 (800961c4) leaves the
+                    // target one point (its Gear's when mounted), 2 (80096238) deals the attacker's own
+                    // missing points, 3 (800962c4) ten times the target pilot's EP (entity +50), 4 (800962fc) deals one point, 5 (80096320) deals the target pilot's
+                    // current HP (entity +4c) whatever its body.
+                    packet.Type=0;packet.Amount=arguments.StatSelector switch
+                    {
+                        0=>unchecked((int)(target.Hp/(uint)arguments.Power)),
+                        1=>unchecked((int)(target.Hp-1)),
+                        2=>unchecked((int)(attacker.MaxHp-attacker.Hp)),
+                        3=>unchecked((int)(t.Ep*10)),
+                        4=>1,
+                        5=>unchecked((int)t.Hp),
+                        _=>unchecked((int)target.MaxHp),
+                    };
                     if(arguments.StatSelector==6){if(target.Mounted)t.Gear.MaxHp=Math.Min(t.Gear.MaxHp,9999);else t.MaxHp=Math.Min(t.MaxHp,9999);}
                 }
             }
