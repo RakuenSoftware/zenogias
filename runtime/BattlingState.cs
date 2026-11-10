@@ -3,9 +3,9 @@ using Wol.Engine.Flow;
 namespace Xeno;
 
 /// <summary>Field fe bf operand @2 (8005061c). Battling tests it at 80085654: 1 opens the program's own menu
-/// and never starts a bout from the operands; 2 starts the bout with 800928c4 set, which adds player 2's zone
-/// steering (8008facc) and starts the event script 800910c4 once a fighter is at or below 96/255 of its HP
-/// (800751fc -> 800720d4); only 0 and 2 leave the program for the field once the bout is decided
+/// and never starts a bout from the operands; 2 starts the bout with 800928c4 set, which keeps player 2's HP at or above
+/// 80/256 of its maximum (80077368), adds player 2's zone steering (8008facc) and starts the event script
+/// 800910c4 once a fighter is at or below 96/255 of its HP (800751fc -> 800720d4); only 0 and 2 leave the program for the field once the bout is decided
 /// (80085d44 -> 800851d4).</summary>
 public enum BattlingLaunch : byte { Bout=0, Menu=1, ScriptedBout=2 }
 

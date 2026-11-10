@@ -28,8 +28,8 @@ HP_ABOVE = 0x8008f4f4
 PLAYER = 0x8009872c
 OPPONENT = 0x80097010
 RESULT_BYTE = 0x80050622
-GLOBAL_8C = 0x80099d8c
-GLOBAL_88 = 0x80099d88
+ATTACK_PRESSES = PLAYER + 0x1660
+SHOTS_FIRED = PLAYER + 0x165c
 RETURN = 0x801ff000
 
 
@@ -69,16 +69,16 @@ def main():
         poke(PLAYER + 0xbc, '<h', maximum)
         return call(HP_ABOVE, PLAYER, numerator)
 
-    def result(won, hp, maximum, enemy_hp, enemy_maximum, tally1654, tally1658, global8c, global88):
+    def result(won, hp, maximum, enemy_hp, enemy_maximum, shot_overheat, boost_overheat, attack_presses, shots_fired):
         poke(PLAYER + 0xb4, '<h', hp)
         poke(PLAYER + 0xbc, '<h', maximum)
         poke(PLAYER + 0xd8, '<I', OPPONENT)
         poke(OPPONENT + 0xb4, '<h', enemy_hp)
         poke(OPPONENT + 0xbc, '<h', enemy_maximum)
-        poke(PLAYER + 0x1654, '<i', tally1654)
-        poke(PLAYER + 0x1658, '<i', tally1658)
-        poke(GLOBAL_8C, '<i', global8c)
-        poke(GLOBAL_88, '<i', global88)
+        poke(PLAYER + 0x1654, '<i', shot_overheat)
+        poke(PLAYER + 0x1658, '<i', boost_overheat)
+        poke(ATTACK_PRESSES, '<i', attack_presses)
+        poke(SHOTS_FIRED, '<i', shots_fired)
         poke(RESULT_BYTE, '<B', 0)
         call(RESULT, won)
         return cpu.mem_read(RESULT_BYTE & 0x1fffffff, 1)[0]
