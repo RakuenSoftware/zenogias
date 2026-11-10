@@ -177,9 +177,9 @@ public partial class FieldView
             }
             if(state.Phase==BattlePhase.Escaped)
             {
-                // 800b85f4: an escape raises an additive white fader over 0x28 frames and steps 0x28 frames before the
+                // 800b85f4: an escape raises the fader (800b39c0 mode 2, the subtractive blend rate, colour ff: a fade to black) over 0x28 frames and steps 0x28 frames before the
                 // battle is torn down; a battle tick is half a frame.
-                if(_battleLeaveTicks==0 && Field.SetScreenColorEffect(new(1,1,1,1),0x28*2,CanvasItemMaterial.BlendModeEnum.Add)!=Error.Ok)throw new InvalidOperationException("Cannot present the escape fader.");
+                if(_battleLeaveTicks==0 && Field.SetScreenColorEffect(new(1,1,1,1),0x28*2,CanvasItemMaterial.BlendModeEnum.Sub)!=Error.Ok)throw new InvalidOperationException("Cannot present the escape fader.");
                 if(_battleLeaveTicks++<0x28*2)return;
             }
             var finalized=encounter.FinalizeResults();if (!finalized.Succeeded) throw new InvalidOperationException(finalized.Error);

@@ -1286,13 +1286,16 @@ generator retail uses (8003fa38), without advancing the campaign's seed. Positio
 fraction instead of rounding to console pixels. A headless run has no frame to capture and
 changes scene at once.
 
-After the routine, 800711a0 puts the screen under an additive white fader and releases it over
+After the routine, 800711a0 raises the fader with colour ff,ff,ff in mode 2 and releases it over
 0x14 frames unless battle flag 0x20 (configuration byte 1, copied to 800c3d48 at 801e5058)
 leaves the screen to the battle's event script. The combat package publishes that flag as
 `source.event_enabled`, and the runtime presents the release for battles without it. In a
 flagged battle the event overlay (disc file 3087, load base 801e5000) owns the screen: its
-opcodes 0x1e (801e7388) and 0x1f (801e73d4) raise and release the same additive white fader
+opcodes 0x1e (801e7388) and 0x1f (801e73d4) raise and release the same fader
 over the operand's frames, and the six-byte opcode at 801e786c sets any fader mode and colour.
+The fader's mode is the GPU blend rate of its quad (800b3918 passes it to GetTPage, 80043a1c):
+rate 2 subtracts the colour from the frame, so a raised ff,ff,ff fader is a black screen and its
+release is a fade in from black. An earlier reading of this fader as additive white was wrong.
 
 When the entry phase ends, 0x10 frames after the routine (801e6d34, flag 800ccc58), the battle
 program frees the sound-effect set it was handed (800595d0; 8003852c checks its "seds" magic)
@@ -1312,7 +1315,7 @@ with `transition`. The runtime does not start that action on entry yet, so the p
 place.
 
 Leaving a battle, 800b853c presents the outcome: a victory (800c48ea without bits c0) plays
-party action 0x18, an escape (bit 40) raises an additive white fader over 0x28 frames while the
+party action 0x18, an escape (bit 40) raises the same fader (a fade to black) over 0x28 frames while the
 party plays action 5 and 0x28 frames pass, and a defeat (bit 80) presents nothing there. The
 runtime presents the escape fader and its 0x28 frames. 80071680 then requests a fader to
 40,40,40 over 0x40 frames, but the program steps only two more frames (801e2184) before it
