@@ -196,21 +196,35 @@ class FieldAssetImporter:
     def component(self, offset):
         return unpack(self.bundle[struct.unpack_from('<I', self.bundle, offset)[0]:])
 
+    # Retail 800776fc..80077754 uploads the eight shared TIMs through 80070340
+    # with the rows of 800adc44: pixel x,y, palette x,y and a palette
+    # width,height that replace the TIM's own rectangle size when nonzero.
+    # Image 4 stores a 16x16 palette block but only its first row is
+    # transferred (16,1); uploading all sixteen would overwrite rows 245..259
+    # at x 256, the compass letter palette (image 2, row 245) among them.
+    SHARED_PLACEMENTS=((672,448,0,251,0,0),(640,480,256,243,16,1),(668,448,256,245,0,0),(640,448,256,242,0,0),
+                       (640,496,256,244,16,1),(960,320,256,247,16,1),(664,448,256,246,16,1),(648,448,256,246,16,1))
+
     def load_textures(self, data=None):
         if data is None:
             # The shared compass bundle also owns the field particle atlas. These
             # uploads precede map-specific uploads in the original field loader.
             common = self.disc.file(self.disc.dirs[4]+0xa7-2)
-            placements = [(672,448,0,251),(640,480,256,243),(668,448,256,245),(640,448,256,242),(640,496,256,244),(960,320,256,247),(664,448,256,246),(648,448,256,246)]
-            for index,(ix,iy,cx,cy) in enumerate(placements):
+            for index,(ix,iy,cx,cy,cw,ch) in enumerate(self.SHARED_PLACEMENTS):
                 base = struct.unpack_from('<I',common,4+index*4)[0]
                 magic,flags = struct.unpack_from('<2I',common,base)
                 if magic!=16:raise ValueError('Invalid shared field TIM.')
                 offset = base+8
                 for palette in ([True,False] if flags&8 else [False]):
                     size,x,y,width,height = struct.unpack_from('<I4H',common,offset)
+                    if size!=12+2*width*height:raise ValueError('Invalid shared field texture bounds.')
                     x,y = (cx,cy) if palette else (ix,iy)
-                    if x+width>1024 or y+height>512 or size!=12+2*width*height:raise ValueError('Invalid shared field texture bounds.')
+                    # 800703e8/80070400 replace the palette rectangle's size
+                    # before LoadImage, which then takes that many words
+                    # from the start of the stored block.
+                    stored = width*height
+                    if palette:width,height = cw or width,ch or height
+                    if x+width>1024 or y+height>512 or width*height>stored:raise ValueError('Invalid shared field texture bounds.')
                     for row in range(height):
                         start = (y+row)*1024+x
                         self.vram[start:start+width] = struct.unpack_from(f'<{width}H',common,offset+12+row*width*2)
@@ -568,8 +582,9 @@ class FieldAssetImporter:
         out (+z north, +x east), the player pointer (512 wide, 768 long) and
         four subtractive shadow quarters (+-1536). All sit 0x80+0x1000 in
         front of the eye. fe 52/54 (800b21d1) hide it. The dial, glyph strip
-        and shadow are shared TIMs 0, 2 and 3; they are decoded with their own
-        palettes because later uploads reuse the letter palette's VRAM row.
+        and shadow are shared TIMs 0, 2 and 3, decoded here with their own
+        palettes: the same words load_textures leaves on VRAM rows 251, 245
+        and 242, which no later shared upload overwrites (SHARED_PLACEMENTS).
         """
         common = self.disc.file(self.disc.dirs[4]+0xa7-2)
         def image(index, bits):
