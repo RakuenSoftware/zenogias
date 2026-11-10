@@ -97,6 +97,8 @@ public partial class TitleLoop
             return;
         }
         // 800789b8: the field loop serves the menu button's request and stands still until the menu returns.
+        // 80071890..80071978: the map serves its request on the same frame or drops it (travel on foot: mode 1).
+        if (state.WorldMap is { } map && state.MainMenuRequested && !(map.MenuDispatchable(1) && state.Transition.Phase==FieldTransitionPhase.Idle)) state.MainMenuRequested=false;
         if (MainMenuState.Dispatchable(state) && state.Transition.Phase==FieldTransitionPhase.Idle) { OpenFieldMainMenu(view,state); return; }
         if (state.Transition.Phase==FieldTransitionPhase.Ready)
         {

@@ -129,6 +129,9 @@ class WorldMapAssetImporter(FieldAssetImporter):
         if any(exit['kind'] not in kinds for exit in package.exit_groups[0]):raise ValueError('Untranslated opening world map exit type.')
         exits=[dict(x=exit['x']/64,z=-(exit['z']+exit['depth'])/64,width=exit['width']/64,depth=exit['depth']/64,field=exit['field']|exit['field_flags'],entry=exit['entry'],mode=exit['name'],kind=kinds[exit['kind']]) for exit in package.exit_groups[0]]
         document=dict(schema=1,presentation_hz=30,models=models,objects=objects,walkmeshes=[dict(vertices=vertices,triangles=triangles)],entries=entries,textures={},character_assets={'0':'worldmap-fei'},movement_classes=dict(player=4),source=dict(worldmap=configuration,metadata_sha256=hashlib.sha256(metadata).hexdigest()),worldmap_exits=exits)
+        # 80073e30/800740b8: the minimap, drawn while campaign word +0x1842 is 0 (select toggles it).
+        minimap=dict(rules.minimap);minimap['background']=self.minimap_texture(minimap['texture'])
+        document['worldmap_minimap']=minimap
         for name,image in self.textures.items():
             filename=prefix+'-'+name+'.png';image.save(destination/filename);key=f'graphics/worldmap.{configuration}.'+name;raw=(destination/filename).read_bytes();assets[key]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest());document['textures'][name]=key
         assets.update(CharacterAssetImporter(self.disc.file(directory),motion_hz=60).install(destination,'worldmap-fei',(0,1)))
@@ -175,6 +178,21 @@ class WorldMapAssetImporter(FieldAssetImporter):
         from .audio_assets import AudioAssetImporter
         assets.update(AudioAssetImporter.install(self.disc,destination,{('music',MAP_MUSIC),('music',MAP_BATTLE_MUSIC)},cache=audio_cache))
         return assets
+
+    def minimap_texture(self,texture):
+        """The 4-bit minimap page as drawn by its semi-transparent abr 0 polygon: palette entries with the STP bit are
+        averaged with the screen (B/2 + F/2, stored as alpha 128), the others replace it, and 0x0000 is not drawn."""
+        from PIL import Image
+        page,clut=texture['page'],texture['clut'];u,v,width,height=texture['uv']
+        if (page>>7)&3:raise ValueError('The minimap page is not 4-bit.')
+        tx,ty=(page&15)*64,((page>>4)&1)*256;px,py=(clut&63)*16,clut>>6
+        palette=self.texture_words[py,px:px+16].astype(np.uint32)
+        x=np.arange(u,u+width)[None,:];y=np.arange(v,v+height)[:,None]
+        indices=(self.texture_words[y+ty,tx+x//4]>>((x%4)*4))&15;words=palette[indices]
+        pixels=np.empty((height,width,4),dtype=np.uint8)
+        for channel,shift in enumerate((0,5,10)):pixels[:,:,channel]=((words>>shift)&31)*255//31
+        pixels[:,:,3]=np.where(words==0,0,np.where(words&0x8000,128,255))
+        key=f'minimap-{page:04x}-{clut:04x}';self.textures[key]=Image.fromarray(pixels,'RGBA');return key
 
     @staticmethod
     def selectable_formations(package):

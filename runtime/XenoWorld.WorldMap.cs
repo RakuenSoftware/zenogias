@@ -30,6 +30,13 @@ public sealed class WorldMapTravelState
     /// <summary>+0x1856: set to 1 by fe d7 (80087b3c). No reader was found in the world-map program.</summary>
     public ushort DriftScriptMark;
 
+    /// <summary>+0x1842: the minimap is drawn while this word is 0 (80071b6c -> 800740b8). Select toggles it in the
+    /// map loop (8007186c..8007188c); no field instruction touches it.</summary>
+    public ushort Minimap;
+    public bool MinimapHidden => Minimap != 0;
+    /// <summary>8007186c: the select press edge (pad bit 0x100) flips the word's low bit.</summary>
+    public void ToggleMinimap(int pressed) { if ((pressed & 0x100) != 0) Minimap ^= 1; }
+
     /// <summary>Low 13 bits of the travel word: Yggdrasil form 0..4 (80073314).</summary>
     public int YggdrasilType => Flags & 0x1fff;
     /// <summary>Bit 0x2000: the next arrival uses the saved Yggdrasil position and clears the bit (80073460).</summary>
@@ -42,6 +49,7 @@ public sealed class WorldMapTravelState
         writer.WriteStartObject();
         writer.WriteStartArray("yggdrasil"); writer.WriteNumberValue(YggdrasilX); writer.WriteNumberValue(YggdrasilY); writer.WriteNumberValue(YggdrasilZ); writer.WriteNumberValue(YggdrasilHeading); writer.WriteEndArray();
         writer.WriteNumber("flags",Flags);
+        if (Minimap != 0) writer.WriteNumber("minimap",Minimap);
         writer.WriteStartArray("thames"); writer.WriteNumberValue(ThamesX); writer.WriteNumberValue(ThamesZ); writer.WriteNumberValue(ThamesRoute); writer.WriteNumberValue(ThamesPlaced); writer.WriteEndArray();
         writer.WriteStartArray("drift"); writer.WriteNumberValue(DriftLowX); writer.WriteNumberValue(DriftX); writer.WriteNumberValue(DriftLowZ); writer.WriteNumberValue(DriftZ); writer.WriteNumberValue(DriftPlaced); writer.WriteNumberValue(DriftScriptMark); writer.WriteEndArray();
         writer.WriteEndObject();
@@ -59,6 +67,7 @@ public sealed class WorldMapTravelState
         Span<ushort> words=stackalloc ushort[6];
         Words(source,"yggdrasil",words[..4]); (YggdrasilX,YggdrasilY,YggdrasilZ,YggdrasilHeading)=(words[0],words[1],words[2],words[3]);
         Flags=source.GetProperty("flags").GetUInt16();
+        Minimap=source.TryGetProperty("minimap",out var minimap)?minimap.GetUInt16():(ushort)0;
         Words(source,"thames",words[..4]); (ThamesX,ThamesZ,ThamesRoute,ThamesPlaced)=(words[0],words[1],words[2],words[3]);
         Words(source,"drift",words); (DriftLowX,DriftX,DriftLowZ,DriftZ,DriftPlaced,DriftScriptMark)=(words[0],words[1],words[2],words[3],words[4],words[5]);
     }

@@ -133,7 +133,9 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         events.AdvanceTick(); _screenSprites?.EndTick(); ScreenPicture?.EndTick(); Field.AdvancePresentation();
         if (Encounter!=null) PresentBattleHits();
         // 80078a40: the menu button is read after the frame's scripts, before its press edge is dropped.
-        if (Encounter==null && ScriptState is { } state && MainMenuState.Requested(state)) state.MainMenuRequested=true;
+        // 8007186c: the map loop flips the minimap word on select every frame it runs.
+        if (Encounter==null && ScriptState?.WorldMap!=null) events.World.WorldMap.ToggleMinimap(ScriptState.Input.Pressed);
+        if (Encounter==null && ScriptState is { } state && (state.WorldMap is { } map?map.MenuRequested(state.Input.Pressed,state.MainMenuRequested || state.MenuOpen):MainMenuState.Requested(state))) state.MainMenuRequested=true;
         _clearInputEdges!(events.World);
     }
     public System.Collections.Generic.IReadOnlyList<string> ScriptProgramNames => _scriptProgramNames;

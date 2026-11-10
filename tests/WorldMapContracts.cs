@@ -14,11 +14,12 @@ public partial class WorldMapContracts : Node
     {
         try
         {
-            string casesFile="",assetsFile="";
+            string casesFile="",assetsFile="",controlsFile="";
             foreach (string argument in OS.GetCmdlineUserArgs())
             {
                 if (argument.StartsWith("--cases=")) casesFile=argument[8..];
                 else if (argument.StartsWith("--assets=")) assetsFile=argument[9..];
+                else if (argument.StartsWith("--controls=")) controlsFile=argument[11..];
             }
             if (casesFile=="" || assetsFile=="") throw new ArgumentException("World-map contracts need --cases and --assets.");
             string folder=System.IO.Path.GetDirectoryName(assetsFile)!;
@@ -120,8 +121,42 @@ public partial class WorldMapContracts : Node
                 if (first<opening.FadeFrames-1) { for (int tick=1;tick<=first+1;tick++) battle|=early.Advance(second,entryX+tick*4096,outside,false); if (battle) throw new Exception("An encounter started behind the fade."); }
                 rendered++;
             }
+            // Menu and minimap buttons against tests/validate_worldmap_controls.py --export-cases.
+            int requests=0,dispatches=0;
+            if (controlsFile!="")
+            {
+                using var controlsDocument=JsonDocument.Parse(System.IO.File.ReadAllText(controlsFile)); var controls=controlsDocument.RootElement;
+                foreach (var item in controls.GetProperty("requests").EnumerateArray())
+                {
+                    bool inExit=item.GetProperty("in_exit").GetBoolean(),inMessage=item.GetProperty("in_message").GetBoolean();
+                    var owner=new WorldMapEncounters(inMessage?border:opening,false);
+                    owner.Advance(new XenoWorld(),inMessage?borderX:inExit?villageX:entryX,inMessage?borderZ:inExit?villageZ:outside,false);
+                    if (owner.MenuRequested(item.GetProperty("pressed").GetInt32(),false)!=item.GetProperty("requested").GetBoolean()) throw new Exception("A menu request differs from retail 80090b88.");
+                    if (owner.MenuRequested(item.GetProperty("pressed").GetInt32(),true)) throw new Exception("A pending menu request was raised twice.");
+                    requests++;
+                }
+                foreach (var item in controls.GetProperty("dispatches").EnumerateArray())
+                {
+                    var travel=new WorldMapTravelState { Minimap=(ushort)item.GetProperty("minimap").GetInt32() }; travel.ToggleMinimap(item.GetProperty("pressed").GetInt32());
+                    if (travel.Minimap!=item.GetProperty("minimap_after").GetInt32()) throw new Exception("The minimap toggle differs from retail 8007186c.");
+                    var owner=new WorldMapEncounters(opening,false); owner.Reset(0); owner.Enter();
+                    owner.FadeFrames=item.GetProperty("fading").GetBoolean()?1:0; owner.Enabled=item.GetProperty("enabled").GetBoolean(); int mode=item.GetProperty("mode").GetInt32();
+                    bool menu=item.GetProperty("menu").GetBoolean();
+                    if (mode<=3)
+                    {
+                        if ((menu && owner.MenuDispatchable(mode))!=item.GetProperty("opened").GetBoolean()) throw new Exception("The menu dispatch differs from retail 800718b8.");
+                    }
+                    else
+                    {
+                        bool refused=false; try { owner.MenuDispatchable(mode); } catch (InvalidOperationException) { refused=true; }
+                        if (!refused) throw new Exception("The Yggdrasil bridge return was not refused.");
+                    }
+                    dispatches++;
+                }
+                if (requests==0 || dispatches==0) throw new Exception("The control cases are empty.");
+            }
             if (opening.FadeFrames!=63 || opening.FootPeriod!=0x180 || opening.AboardPeriod!=0x300 || !opening.MayEnter(1,4) || opening.MayEnter(2,4) || opening.MayEnter(4,0) || !opening.MayEnter(5,2)) throw new Exception("The installed rules differ from the retail tables.");
-            GD.Print($"XENO_WORLDMAP_CONTRACT_PASS packages={packages.Count} lookups={lookups} selections={selections} timer_cases={timers} timer_steps={steps} start_checks={checks} first_encounters={rendered} unarmed_draws=0 fade_frames={opening.FadeFrames}");
+            GD.Print($"XENO_WORLDMAP_CONTRACT_PASS packages={packages.Count} lookups={lookups} selections={selections} timer_cases={timers} timer_steps={steps} start_checks={checks} first_encounters={rendered} unarmed_draws=0 fade_frames={opening.FadeFrames} menu_requests={requests} menu_dispatches={dispatches}");
             GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }

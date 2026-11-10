@@ -104,11 +104,14 @@ public sealed class WorldMapEncounters
     /// freezes the map until Enter. <paramref name="busy"/> is a pending menu or departure.</summary>
     public bool Advance(XenoWorld world, int x, int z, bool busy)
     {
-        if (!Armed || Formation >= 0) return false;
+        _partyX = x; _partyZ = z;
+        if (Formation >= 0) return false;
         if (!_entered) { Reset(world.WorldMap.Flags); Enter(); _entered = true; }
         // An arrival places the party (80073398); only movement after it is a step.
         if (_arrived) { _lastX = x; _lastZ = z; _arrived = false; }
         if (FadeFrames > 0) FadeFrames--;
+        // A map that is not armed keeps its entry state and fade (the menu reads them) but never steps or draws.
+        if (!Armed) return false;
         uint seed = world.RandomSeed;
         bool moved = x != _lastX || z != _lastZ; _lastX = x; _lastZ = z;
         if (moved) Step(ref seed);
@@ -116,6 +119,25 @@ public sealed class WorldMapEncounters
         // 80071868 clears the due count every frame, so an encounter that falls due behind a gate is lost.
         Due = 0; world.RandomSeed = seed;
         return start;
+    }
+
+    /// <summary>The party's last map position (20.12) seen by Advance.</summary>
+    public int X => _partyX;
+    public int Z => _partyZ;
+    private int _partyX, _partyZ;
+
+    /// <summary>80090b88..80090c44 (party task): the triangle press edge (0x10) requests the main menu only while the
+    /// party stands outside every exit and message region of its group (0x80094238 leaves the shown name 8009bd24
+    /// and the message 800a2e68 at -1). The field scene carries the party on foot: group 0.</summary>
+    public bool MenuRequested(int pressed, bool pending) => (pressed & 0x10) != 0 && !pending && Package.ExitAt(0, _partyX, _partyZ) < 0;
+
+    /// <summary>80071890..800718e8 (map loop): a pending request opens the menu only with no fade (8009c178) and
+    /// encounters enabled (8009d554); otherwise it is dropped (80071974). Travel modes 1..3 open the kernel menu
+    /// (0x8001c634); the Yggdrasil modes 4..7 return to the bridge instead (0x8007193c, not converted).</summary>
+    public bool MenuDispatchable(int travelMode)
+    {
+        if (travelMode is < 1 or > 3) throw new InvalidOperationException($"World-map travel mode {travelMode} does not open the main menu.");
+        return FadeFrames == 0 && Enabled;
     }
 
     /// <summary>Map entry and the return from a battle: encounters are enabled again and the fade restarts (800712f0..80071308, 800723dc).</summary>
