@@ -695,7 +695,8 @@ class FieldEventsTests(unittest.TestCase):
         initial = flow['nodes']['pc.0000']['transitions'][0]
         self.assertEqual(initial['effects'], [dict(op='math', path=['entities', '0', bank], operator='bit_or', value=mask, bits=32, signed=False) for bank, mask in [('flags0', 0x100), ('flags4', 0x800)]])
         camera = flow['nodes']['pc.0001']['transitions'][0]
-        self.assertEqual(camera['effects'], [])
+        # 8008fb98 snapshots the follow camera before it enters script mode.
+        self.assertEqual(camera['effects'], [dict(op='copy',path=['presentation','camera','snapshot',name],value_path=['presentation','camera','follow',name]) for name in ('heading','pitch','distance')])
         self.assertEqual(camera['commands'], [dict(type='camera.response',args=dict(target=12,eye=12,quantum=1/64,fraction_bits=16,invert_y=True), **{'await':False}),dict(type='camera.script', args=dict(enabled=True), **{'await': False}),dict(type='camera.orbit_control',args=dict(enabled=False),**{'await':False})])
 
     def test_variable_rotation_binds_source_word_without_scratch_state(self):
@@ -1059,7 +1060,12 @@ class FieldEventsTests(unittest.TestCase):
         command=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
         self.assertTrue(command['await'])
         writes=flow['nodes']['pc.0000.waiting']['transitions'][0]['effects']
-        self.assertEqual(writes,[dict(op='copy',path=['presentation','camera',component,'start'],scope='facts',value_path=[component]) for component in ('target','eye')])
+        # 80090300 (AB) fills both the start and the end point of both tracks.
+        self.assertEqual(writes,[dict(op='copy',path=['presentation','camera',component,role],scope='facts',value_path=[component]) for component in ('target','eye') for role in ('start','end')])
+        for code,component in (('60','target'),('64','eye')):
+            flow=FieldEventCompiler(bundle(bytes.fromhex(code+' 00')),field=14).compile()['flow']
+            self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args'],dict(target=component=='target',position=component=='eye'))
+            self.assertEqual(flow['nodes']['pc.0000.waiting']['transitions'][0]['effects'],[dict(op='copy',path=['presentation','camera',component,'start'],scope='facts',value_path=[component])])
     def test_camera_orbit_uses_the_same_eye_target_basis_as_geometry(self):
         flow=FieldEventCompiler(bundle(bytes.fromhex('b5 01 80 0a 80 00')),field=14).compile()['flow']
         command=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
@@ -1468,3 +1474,70 @@ class FieldEventsTests(unittest.TestCase):
                 # The destinations alias the origin operands on purpose.
                 self.assertEqual([state[('vars',str(address))] for address in (0x400,0x402,0x404)],expected,(values,flags))
                 self.assertTrue(all(effect['path'][0]=='entities' or effect['op']=='copy' and effect['bits']==16 for effect in effects))
+
+    def test_button_mask_is_a_raw_pad_word_reset_per_field(self):
+        # d5: 800b217a = raw word@1; 80074754 ANDs pad 1 with it.
+        for code,mask in (('d5 7f f9',0xf97f),('d5 00 00',0),('d5 ff ff',0xffff),('d5 3f ff',0xff3f)):
+            edge=FieldEventCompiler(bundle(bytes.fromhex(code+' 00')),field=14).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+            self.assertEqual(edge['effects'],[dict(op='set',path=['input','enabled_mask'],value=mask)])
+            self.assertEqual((edge['commands'],edge['to']),([],'pc.0003'))
+        # L1 and R1 share the runtime's one manual-rotation switch.
+        for code in ('d5 fb ff','d5 f7 ff'):
+            with self.assertRaisesRegex(ValueError,'splits the camera rotation pair'):FieldEventCompiler(bundle(bytes.fromhex(code+' 00')),field=14).compile()
+
+    def test_camera_snapshot_registers_are_filled_read_and_overwritten(self):
+        registers=lambda name:['presentation','camera','snapshot',name]
+        fill=[dict(op='copy',path=registers(name),value_path=['presentation','camera','follow',name]) for name in ('heading','pitch','distance')]
+        # fe 6d refreshes the three registers and nothing else.
+        edge=FieldEventCompiler(bundle(bytes.fromhex('fe 6d 00')),field=14).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual((edge['effects'],edge['commands'],edge['to']),(fill,[],'pc.0002'))
+        # f0: heading, pitch, distance into three variables.
+        edge=FieldEventCompiler(bundle(bytes.fromhex('f0 44 04 40 04 42 04 00')),field=14).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['to'],'pc.0007')
+        self.assertEqual([(effect['op'],effect['path'],effect['value_path'],effect['bits']) for effect in edge['effects']],
+                         [('copy',['vars',str(variable)],registers(name),16) for variable,name in ((0x444,'heading'),(0x440,'pitch'),(0x442,'distance'))])
+        # af/b0/b1: byte@3 zero reads the register, otherwise the raw word@1 replaces it.
+        for opcode,name in ((0xaf,'heading'),(0xb0,'pitch'),(0xb1,'distance')):
+            edge=FieldEventCompiler(bundle(bytes((opcode,0x0a,0x04,0,0))),field=14).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+            self.assertEqual(edge['to'],'pc.0004')
+            self.assertEqual({key:edge['effects'][0][key] for key in ('op','path','value_path')},dict(op='copy',path=['vars','1034'],value_path=registers(name)))
+            edge=FieldEventCompiler(bundle(bytes((opcode,0x00,0xfe,1,0))),field=14).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+            self.assertEqual(edge['effects'],[dict(op='set',path=registers(name),value=0xfe00 if opcode==0xb1 else -0x200)])
+
+    def test_camera_goal_reads_differ_from_the_drawn_position_reads(self):
+        # ad / ae: integer parts of the target / eye goal in x, z, y order.
+        for code,component in (('ad 0c 04 0e 04 10 04','target'),('ae 12 04 14 04 16 04','eye')):
+            edge=FieldEventCompiler(bundle(bytes.fromhex(code+' 00')),field=14).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+            first=0x40c if component=='target' else 0x412
+            self.assertEqual(edge['to'],'pc.0007')
+            self.assertEqual([(effect['path'],effect['value_path'],effect['scale'],effect['rounding'],effect['bits']) for effect in edge['effects']],
+                             [(['vars',str(first+index*2)],['presentation','camera',component,'goal',axis],scale,'floor',16) for index,(axis,scale) in enumerate((('x',64),('z',64),('y',-64)))])
+        # fe a8 keeps reading the eased position that retail draws from.
+        edge=FieldEventCompiler(bundle(bytes.fromhex('fe a8 0c 04 0e 04 10 04 00')),field=14).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['effects'][0]['value_path'],['presentation','camera','target','current','x'])
+
+    def test_camera_geometry_restores_a_snapshot_through_variable_operands(self):
+        # a0: sector 0, pitch 25, distance from the variable an f0 filled.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('a0 00 80 19 80 42 04 a0 08 00 1e 80 00 82 a0 01 80 1e 80 00 82 00')),field=14).compile()['flow']
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'],[dict(type='camera.geometry',args=dict(sector=0,pitch=25),args_from=dict(focal=['vars','1090']),**{'await':False})])
+        self.assertEqual(flow['nodes']['pc.0007']['transitions'][0]['commands'],[dict(type='camera.geometry',args=dict(pitch=30,focal=512),args_from=dict(sector=['vars','8']),**{'await':False})])
+        self.assertEqual(flow['nodes']['pc.000e']['transitions'][0]['commands'][0]['args'],dict(azimuth=5*math.pi/4,pitch=30,vertical_fov=math.degrees(2*math.atan(112/512)),distance=16.0,sprite_near=4.0))
+
+    def test_variable_sound_selects_from_the_values_its_variable_can_hold(self):
+        from asset_pipeline.field_events import bind_variable_sounds
+        # a8: var[0x434] = random 0..5; 35: var[0x434] = 9; 74: play var[0x434].
+        flow=FieldEventCompiler(bundle(bytes.fromhex('a8 34 04 05 80 35 34 04 09 00 40 74 34 04 74 07 80 00')),field=14).compile()['flow']
+        play=flow['nodes']['pc.000b']['transitions'][0]
+        self.assertEqual(play['commands'],[dict(type='sound.play',args=dict(assets={},volume=1.0,pan=0.0,channel=3),args_from=dict(asset=['vars','1076']),**{'await':False})])
+        self.assertEqual(play['to'],'pc.000e')
+        self.assertEqual(flow['nodes']['pc.000e']['transitions'][0]['commands'],[dict(type='sound.play',args=dict(asset=7,volume=1.0,pan=0.0,channel=3),**{'await':False})])
+        tables=bind_variable_sounds([flow],{})
+        # Zero is the voiceless sound; the runtime releases the channel for it.
+        self.assertEqual(tables,{('vars','1076'):{str(value):value for value in (1,2,3,4,5,9)}})
+        self.assertEqual(play['commands'][0]['args']['assets'],tables[('vars','1076')])
+        # A write that is neither a literal nor a bounded draw defeats the proof.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('35 34 04 36 04 00 74 34 04 00')),field=14).compile()['flow']
+        with self.assertRaisesRegex(ValueError,'unbounded write: copy'):bind_variable_sounds([flow],{})
+        flow=FieldEventCompiler(bundle(bytes.fromhex('74 34 04 00')),field=14).compile()['flow']
+        with self.assertRaisesRegex(ValueError,'never assigned a sound'):bind_variable_sounds([flow],{})
+        with self.assertRaisesRegex(ValueError,'unbounded write: copy'):bind_variable_sounds([flow],{'field.tick':dict(effects=[dict(op='copy',path=['vars','1076'],scope='facts',value_path=['x'])])})

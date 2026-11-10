@@ -179,7 +179,7 @@ public partial class TitleLoop : Node
         }
         if (Failure!="" || Paused || !IsInstanceValid(FieldView) || FieldView!.ScriptState is not { } state || @event.IsEcho()) return;
         int button=@event.IsAction(AcceptAction)?0x20:@event.IsAction(CancelAction)?0x40:@event.IsAction(JumpAction)?0x80:@event.IsAction(MediumAction)?0x10:@event.IsAction(UpAction)?0x1000:@event.IsAction(RightAction)?0x2000:@event.IsAction(DownAction)?0x4000:@event.IsAction(LeftAction)?0x8000:0;
-        if (button!=0) FieldView.SetSourceInput(@event.IsPressed()?state.Input.Buttons|button:state.Input.Buttons&~button);
+        if (button!=0) FieldView.SetSourceInput(@event.IsPressed()?state.Input.Raw|button:state.Input.Raw&~button);
     }
 
     public bool MenuVisible => Title?.MenuVisible == true;

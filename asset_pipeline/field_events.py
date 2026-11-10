@@ -210,9 +210,46 @@ class FieldEventCompiler:
                 length=2;command('party.follow_mode',dict(immediate=ex==0x43))
             elif op in (0x60, 0x64, 0xab):
                 length = 1
+                # 8008fdd0 (60) copies the target goal 800af8c0 to the target track's
+                # start 800af8f0; 80090068 (64) copies the eye goal 800af8b0 to 800af910.
+                # They read the goals that 80072e20 eases the drawn camera toward, and
+                # the capture reports those. 80090300 (AB) fills both points of both
+                # tracks (800af8f0/800af900 and 800af910/800af920).
                 command('camera.capture', dict(target=op != 0x64, position=op != 0x60),True)
                 for component,enabled in [('target',op!=0x64),('eye',op!=0x60)]:
-                    if enabled:completion_mutations.append(dict(op='copy',path=['presentation','camera',component,'start'],scope='facts',value_path=[component]))
+                    for role in ('start','end') if op==0xab else ('start',):
+                        if enabled:completion_mutations.append(dict(op='copy',path=['presentation','camera',component,role],scope='facts',value_path=[component]))
+            elif op in (0xad,0xae):
+                # 80090b18 (AD) writes the integer halves of the target goal
+                # 800af8c0, 80090b9c (AE) those of the eye goal 800af8b0, to three
+                # variables in x, z, y order. FE A8/A9 are the drawn-position twins.
+                length=7;component='target' if op==0xad else 'eye'
+                for offset,axis,scale in ((1,'x',64),(3,'z',64),(5,'y',-64)):
+                    effects.append(dict(op='copy',path=variable(self.word(pc+offset)),value_path=['presentation','camera',component,'goal',axis],scale=scale,rounding='floor',bits=16,signed=True))
+            elif op==0xf0:
+                # 80090dec copies the camera snapshot registers 800af938 (heading),
+                # 800af936 (pitch) and 800af930 (distance) to three variables.
+                length=7
+                for offset,name in ((1,'heading'),(3,'pitch'),(5,'distance')):
+                    effects.append(dict(op='copy',path=variable(self.word(pc+offset)),value_path=['presentation','camera','snapshot',name],bits=16,signed=True))
+            elif op in (0xaf,0xb0,0xb1):
+                # 80090c20 / 80090cb8 / 80090d50: byte@3 zero reads one snapshot
+                # register into the variable word@1; otherwise the raw word@1
+                # (800acdb8, no literal flag) overwrites it. Heading and pitch are
+                # halfwords read back signed; the distance is a word.
+                length=4;name={0xaf:'heading',0xb0:'pitch',0xb1:'distance'}[op];register=['presentation','camera','snapshot',name]
+                if self.code[pc+3]==0:effects.append(dict(op='copy',path=variable(self.word(pc+1)),value_path=register,bits=16,signed=True))
+                else:set_value(register,self.word(pc+1) if op==0xb1 else struct.unpack_from('<h',self.code,pc+1)[0])
+            elif op==0xd5:
+                # 80092628 stores the raw word@1 at 800b217a (0xffff from 80070a54
+                # on field entry). 80074754 ANDs pad 1's held, pressed and repeat
+                # words with it before scripts, movement, dialogue and the menu read
+                # them; pad 2 and battles are not masked. The source button word has
+                # the retail layout. Manual camera rotation (L1 4, R1 8) is one
+                # shared switch, so a mask must keep or drop both.
+                length=3;mask=self.word(pc+1)
+                if mask&0xc in (4,8):raise ValueError(f'Button mask {mask:#06x} splits the camera rotation pair at {pc:#x}')
+                set_value(['input','enabled_mask'],mask)
             elif op==0x62:
                 length=2;target=self.code[pc+1]
                 target=self.actor if target==0xfb else self.player_actor if target==0xff else target
@@ -694,8 +731,19 @@ class FieldEventCompiler:
                     terminal = True
             elif op == 0xa0:
                 length = 7
-                focal = max(1,immediate(5))
-                command('camera.geometry', dict(azimuth=(immediate(1) + 4) % 8 * math.pi / 4, pitch=immediate(3), vertical_fov=math.degrees(2*math.atan(112/focal)), distance=focal*2/64,sprite_near=focal/128))
+                if all(self.word(pc+offset)&0x8000 for offset in (1,3,5)):
+                    focal = max(1,immediate(5))
+                    command('camera.geometry', dict(azimuth=(immediate(1) + 4) % 8 * math.pi / 4, pitch=immediate(3), vertical_fov=math.degrees(2*math.atan(112/focal)), distance=focal*2/64,sprite_near=focal/128))
+                else:
+                    # 8009ba7c reads all three operands through 800acdec. A variable
+                    # one (typically an F0/B1 snapshot being restored) keeps the
+                    # sector, pitch and distance in retail units for the runtime.
+                    args={};bindings={}
+                    for offset,name in ((1,'sector'),(3,'pitch'),(5,'focal')):
+                        operand=self.word(pc+offset)
+                        if operand&0x8000:args[name]=operand&0x7fff
+                        else:bindings[name]=variable(operand)
+                    command('camera.geometry',args,bindings=bindings)
             elif op == 0xe7:
                 length = 7
                 command('screen.background', dict(color=[immediate(i) / 255 for i in (1, 3, 5)]))
@@ -1148,8 +1196,12 @@ class FieldEventCompiler:
                     ])
                 else:effects.append(dict(op='random',path=variable(self.word(pc+1)),maximum=32767 if op==0x43 else immediate(3),seed_path=['random_seed']))
             elif op == 0x74:
-                length = 3
-                command('sound.play',dict(asset=immediate(1),volume=1.0,pan=0.0,channel=3))
+                # 8008f668 reads the sound through 800acdec, so the operand may be a
+                # variable. The table of sounds it can select is proven and filled by
+                # bind_variable_sounds once every script of the field is compiled.
+                length = 3;operand=self.word(pc+1)
+                if operand&0x8000:command('sound.play',dict(asset=operand&0x7fff,volume=1.0,pan=0.0,channel=3))
+                else:commands.append(dict(type='sound.play',args=dict(assets={},volume=1.0,pan=0.0,channel=3),args_from=dict(asset=variable(operand)),**{'await':False}))
             elif op==0xfe and ex==0x10:
                 length=6
                 command('music.tempo',dict(scale=(immediate(2) or 256)/256,ticks=math.ceil(immediate(4)/8)))
@@ -2234,9 +2286,17 @@ class FieldEventCompiler:
                     # or a second transform that would need synchronization.
                     for bank,mask in [('flags0',0x100),('flags4',0x800)]:
                         effects.append(dict(op='math',path=['entities',str(self.actor),bank],operator='bit_or',value=mask,bits=32,signed=False))
+            elif op==0xfe and ex==0x6d:
+                # 8008fb28 only refreshes the snapshot registers: 800af938 = heading
+                # 800af9e6, 800af936 = pitch 800af9fc, 800af930 = (distance 800af9f8 *
+                # zoom 800af9fe) >> 12, and resets 800af93a to 0x1000.
+                length=2
+                for name in ('heading','pitch','distance'):effects.append(dict(op='copy',path=['presentation','camera','snapshot',name],value_path=['presentation','camera','follow',name]))
             elif op == 0x99:
                 length = 1
                 if not self.title:
+                    # 8008fb98 takes the same snapshot as FE 6D before entering script mode.
+                    for name in ('heading','pitch','distance'):effects.append(dict(op='copy',path=['presentation','camera','snapshot',name],value_path=['presentation','camera','follow',name]))
                     command('camera.response',dict(target=12,eye=12,quantum=1/64,fraction_bits=16,invert_y=True))
                     command('camera.script',dict(enabled=True))
                     command('camera.orbit_control',dict(enabled=False))
@@ -2479,6 +2539,42 @@ class FieldEventCompiler:
         visit(self.node_name(self.entries[self.slot]))
         for name in list(self.nodes):visit(name)
 
+
+def bind_variable_sounds(catalog, actions):
+    """Fill the sound table of each variable-operand sound.play.
+
+    A variable sound is installable only when every write to its variable in the
+    field is a literal or a bounded random draw; the table then covers each value
+    but zero, which the runtime treats as retail's voiceless sound zero. Returns the
+    table per variable, or raises ValueError naming the write that defeats the proof.
+    """
+    pending={}
+    for flow in catalog:
+        for node in flow['nodes'].values():
+            for edge in node['transitions']:
+                for command in edge.get('commands',[]):
+                    if command['type']=='sound.play' and 'asset' in command.get('args_from',{}):pending.setdefault(tuple(command['args_from']['asset']),[]).append(command)
+    if not pending:return {}
+    conditions=frozenset(('eq','ne','lt','lte','gt','gte','mask','mask_missing','contains','size_gte','inside_polygon'))
+    values={path:{0} for path in pending}
+    operands=[catalog,actions]
+    while operands:
+        operand=operands.pop()
+        if isinstance(operand,list):operands.extend(operand)
+        elif isinstance(operand,dict):
+            operands.extend(operand.values())
+            path=operand.get('path')
+            if not isinstance(path,list) or tuple(path) not in values or operand.get('op','eq') in conditions:continue
+            if operand['op']=='set' and isinstance(operand.get('value'),int) and not isinstance(operand['value'],bool) and 0<=operand['value']<=0x7fff:values[tuple(path)].add(operand['value'])
+            elif operand['op']=='random' and isinstance(operand.get('maximum'),int) and 0<=operand['maximum']<=0x7fff:values[tuple(path)].update(range(operand['maximum']+1))
+            else:raise ValueError(f"Variable sound {'/'.join(path)} has an unbounded write: {operand['op']}")
+    tables={}
+    for path,commands in pending.items():
+        table={str(value):value for value in sorted(values[path]) if value}
+        if not table:raise ValueError(f"Variable sound {'/'.join(path)} is never assigned a sound.")
+        for command in commands:command['args']['assets']=dict(table)
+        tables[path]=table
+    return tables
 
 def compile_disc_title(disc):
     bundle = disc.field(490)
@@ -2870,6 +2966,10 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
             operands.extend(operand)
     audio_resources=sorted({effect['value'] for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[]) if effect.get('path')==['audio_bank']})
     audio_requests=set()
+    try:bind_variable_sounds(catalog,actions)
+    except ValueError as error:
+        if not tolerate_unsupported:raise ValueError(f'Field{field} translation incomplete: {error}')
+        errors.append(dict(actor=None, slot=None, error=f'Field{field}: {error}'))
     if audio_resources:
         for flow in catalog:
             # Preserve bank loads that dominate a sound in this source flow.
@@ -2890,7 +2990,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
             for name,node in flow['nodes'].items():
                 edges=[]
                 for edge in node['transitions']:
-                    sounds=[command for command in edge.get('commands',[]) if command['type']=='sound.play' and isinstance(command['args'].get('asset'),int)]
+                    sounds=[command for command in edge.get('commands',[]) if command['type']=='sound.play' and (isinstance(command['args'].get('asset'),int) or 'assets' in command['args'])]
                     if sounds:
                         from copy import deepcopy
                         selected=set(incoming.get(name,{None}))
@@ -2899,6 +2999,11 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                         for resource in audio_resources if None in selected else sorted(selected):
                             variant=deepcopy(edge);variant['when']={'all':[edge.get('when',{}),dict(path=['audio_bank'],value=resource)]}
                             for command in variant['commands']:
+                                if command['type']=='sound.play' and 'assets' in command['args']:
+                                    for number,sound in command['args']['assets'].items():
+                                        alias=f'field-bank-{resource}.{sound}'
+                                        command['args']['assets'][number]=alias;audio_requests.add(('field_sound',(resource<<16)|sound,'sound/'+alias))
+                                    continue
                                 if command['type']!='sound.play' or not isinstance(command['args'].get('asset'),int):continue
                                 sound=command['args']['asset'];alias=f'field-bank-{resource}.{sound}'
                                 command['args']['asset']=alias;audio_requests.add(('field_sound',(resource<<16)|sound,'sound/'+alias))
@@ -2906,6 +3011,12 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                         if None not in selected:continue
                     edges.append(edge)
                 node['transitions']=edges
+    # Unbanked variable sounds come from the resident sequence, like literal ones.
+    for flow in catalog:
+        for node in flow['nodes'].values():
+            for edge in node['transitions']:
+                for command in edge.get('commands',[]):
+                    if command['type']=='sound.play':audio_requests.update(('sound',sound,f'sound/{sound}') for sound in command['args'].get('assets',{}).values() if isinstance(sound,int))
     if any(effect.get('path',[])[:1]==['screen_transition'] for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[])):
         pending=dict(path=['screen_transition','requested'],op='gt',value_path=['screen_transition','completed'])
         for flow in catalog:flow['pause_when']={'any':[flow['pause_when'],pending]} if 'pause_when' in flow else pending

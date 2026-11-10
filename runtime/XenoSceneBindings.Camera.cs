@@ -33,6 +33,20 @@ public sealed partial class XenoSceneBindings
                 return axis==0?-Math.Atan2(y,Math.Sqrt(x*x+z*z)):axis==1?-Math.Atan2(z,x):0;
             },(_,_)=>throw new InvalidOperationException("The live camera orientation is read-only."));ReadDependency(address,"_event_clock");
         }
+        // The follow camera in retail units: 800af9e6 heading (4096 per turn; a0 stores sector<<9, which the
+        // converter authors as the same azimuth), 800af9fc pitch in degrees, and 800af9f8 distance scaled by the
+        // 4096-based zoom 800af9fe. Retail's heading accumulates unwrapped under manual rotation; readers mask it,
+        // so the register view is the canonical 12-bit angle.
+        ReadOnlyInteger("presentation/camera/follow/heading",_=>(long)Math.Round(scene.OrbitHeading*4096/Math.Tau)&0xfff);
+        ReadOnlyInteger("presentation/camera/follow/pitch",_=>unchecked((short)(long)Math.Round(scene.OrbitPitch*180/Math.PI)));
+        ReadOnlyInteger("presentation/camera/follow/distance",_=>(long)Math.Round(scene.CameraDistance*32)*unchecked((short)(long)Math.Round(scene.CameraScale*4096))>>12);
+        foreach(string name in new[]{"heading","pitch","distance"})ReadDependency("presentation/camera/follow/"+name,"_event_clock");
+        // Hidden snapshot registers 800af938 / 800af936 (halfwords) and 800af930 (word): 99 and fe 6d copy the
+        // three values above; f0/af/b0/b1 are their only other readers and writers in the field overlay.
+        var snapshot=Field.CameraSnapshot;
+        Integer("presentation/camera/snapshot/heading",_=>snapshot.Heading,(_,value)=>snapshot.Heading=unchecked((short)value));
+        Integer("presentation/camera/snapshot/pitch",_=>snapshot.Pitch,(_,value)=>snapshot.Pitch=unchecked((short)value));
+        Integer("presentation/camera/snapshot/distance",_=>snapshot.Distance,(_,value)=>snapshot.Distance=unchecked((int)value));
         Number("presentation/orbit/heading",_=>orbit.Heading,(_,value)=>orbit.Heading=value);
         Number("presentation/orbit/pitch",_=>orbit.Pitch,(_,value)=>orbit.Pitch=value);
         Number("presentation/orbit/distance",_=>orbit.Distance,(_,value)=>orbit.Distance=value);
@@ -44,6 +58,10 @@ public sealed partial class XenoSceneBindings
             {
                 string address="presentation/camera/"+(component==CameraPart.Eye?"eye":"target")+"/current/"+"xyz"[index];
                 Number(address,_=>(component==CameraPart.Eye?scene.CameraEye:scene.CameraTarget)[axis],(_,_)=>throw new InvalidOperationException("The current camera position is read-only."));ReadDependency(address,"_event_clock");
+                // Retail keeps a goal (eye 800af8b0, target 800af8c0) that 80072e20 eases the drawn position
+                // (800af880 / 800af890) toward. ad/ae and the 60/64/ab captures read the goal.
+                string goal="presentation/camera/"+(component==CameraPart.Eye?"eye":"target")+"/goal/"+"xyz"[index];
+                Number(goal,_=>(component==CameraPart.Eye?scene.CameraEyeGoal:scene.CameraTargetGoal)[axis],(_,_)=>throw new InvalidOperationException("The camera goal is read-only."));ReadDependency(goal,"_event_clock");
             }
         }
         Record("presentation/orbit/point",_=>new Vector3(orbit.Point.X,orbit.Point.Y,orbit.Point.Z),(_,point)=>orbit.Point=new(point.X,point.Y,point.Z),
@@ -104,7 +122,8 @@ public sealed partial class XenoSceneBindings
         var prepared = new XenoPresentation((XenoWorld _, in PresentationReceipt receipt) =>
         {
             if (field.Events is not FlowRuntime<XenoWorld,XenoPresentation> events) return Error.InvalidData;
-            var capture = new CameraCapture(scene.CameraEye, scene.CameraTarget);
+            // 60 (8008fdd0), 64 (80090068) and ab (80090300) copy the goals, not the eased drawn position.
+            var capture = new CameraCapture(scene.CameraEyeGoal, scene.CameraTargetGoal);
             return events.Complete(receipt, capture, captureResult) ? Error.Ok : Error.InvalidData;
         }, OwnsCompletion: true);
         return _ => prepared;
@@ -112,7 +131,7 @@ public sealed partial class XenoSceneBindings
 
     private Func<XenoWorld, XenoPresentation> BindCameraOrbitControl(JsonElement command)
     {
-        var args = command.GetProperty("args"); string type = command.GetProperty("type").GetString()!; var scene = _scene;
+        var args = command.GetProperty("args"); string type = command.GetProperty("type").GetString()!; var scene = _scene; var field = Field;
         foreach (var property in args.EnumerateObject())
             if (!(type == "camera.orbit_stops" ? property.Name == "mask" : property.Name is "enabled" or "step_radians" or "ticks")) throw new ArgumentException("Unbound camera orbit control argument: " + property.Name);
         XenoPresentationAction apply;
@@ -122,7 +141,15 @@ public sealed partial class XenoSceneBindings
             bool enabled = args.GetProperty("enabled").GetBoolean(); float step = args.TryGetProperty("step_radians", out var value) ? value.GetSingle() : Mathf.Pi / 4;
             int ticks = args.TryGetProperty("ticks", out value) ? value.GetInt32() : 8;
             if (!float.IsFinite(step) || step <= 0 || step > Mathf.Pi || ticks < 1) throw new ArgumentException("Invalid camera orbit input policy.");
-            apply = (XenoWorld _, in PresentationReceipt _) => scene.SetCameraOrbitControl(enabled, step, ticks);
+            // Retail 80072854 / 800728f8 turn the camera from the masked pad word (L1 0x4, R1 0x8). The shared scene
+            // reads its own camera actions, so the script's request is kept and gated by the d5 button mask.
+            var request=Field.CameraOrbitControl;
+            apply = (XenoWorld _, in PresentationReceipt _) =>
+            {
+                var error=scene.SetCameraOrbitControl(enabled && (field.Input.EnabledMask&0xc)!=0, step, ticks);
+                if (error==Error.Ok) { request.Enabled=enabled; request.Step=step; request.Ticks=ticks; }
+                return error;
+            };
         }
         else
         {
@@ -169,7 +196,7 @@ public sealed partial class XenoSceneBindings
                 "camera.frustum_offset"=>property.Name=="offset",
                 "camera.hold"=>property.Name=="component",
                 "camera.follow" => property.Name is "actor" or "ticks",
-                "camera.geometry" => property.Name is "distance" or "vertical_fov" or "azimuth" or "pitch" or "sprite_near", _ => false
+                "camera.geometry" => property.Name is "distance" or "vertical_fov" or "azimuth" or "pitch" or "sprite_near" or "sector" or "focal", _ => false
             };
             if (!accepted) throw new ArgumentException("Unbound " + type + " argument: " + property.Name);
         }
@@ -178,7 +205,7 @@ public sealed partial class XenoSceneBindings
             bool accepted = type switch
             {
                 "camera.point" => property.Name == "position", "camera.view_rotation" => property.Name is "x" or "y" or "z", "camera.follow" => property.Name == "ticks",
-                "camera.geometry" => property.Name is "distance" or "vertical_fov" or "azimuth" or "pitch" or "sprite_near", _ => false
+                "camera.geometry" => property.Name is "distance" or "vertical_fov" or "azimuth" or "pitch" or "sprite_near" or "sector" or "focal", _ => false
             };
             if (!accepted) throw new ArgumentException("Unbound " + type + " operand: " + property.Name);
         }
@@ -208,8 +235,8 @@ public sealed partial class XenoSceneBindings
             var writeEye = _writeCameraEyeStart; var writeTarget = _writeCameraTargetStart;
             apply = (XenoWorld world, in PresentationReceipt _) =>
             {
-                if (target) writeTarget(world, scene.CameraTarget);
-                if (position) writeEye(world, scene.CameraEye);
+                if (target) writeTarget(world, scene.CameraTargetGoal);
+                if (position) writeEye(world, scene.CameraEyeGoal);
                 return Error.Ok;
             };
         }
@@ -251,8 +278,27 @@ public sealed partial class XenoSceneBindings
             if (bound && operands.TryGetProperty("azimuth", out path)) azimuth = NumberPath(path);
             if (bound && operands.TryGetProperty("pitch", out path)) pitch = NumberPath(path);
             if (bound && operands.TryGetProperty("sprite_near", out path)) near = NumberPath(path);
+            // a0 (8009ba7c) with variable operands: the heading sector and the projection distance stay in retail
+            // units until dispatch. It stores ((sector+4)&7)<<9 at 800af9e6 and the distance at 800af9f8, which
+            // is also the snapshot's unit, so f0/b1 results restore the camera through this form.
+            Func<XenoWorld, long>? sector = args.TryGetProperty("sector", out literal) ? IntegerLiteral(literal) : null, focal = args.TryGetProperty("focal", out literal) ? IntegerLiteral(literal) : null;
+            if (bound && operands.TryGetProperty("sector", out path)) sector = IntegerPath(path);
+            if (bound && operands.TryGetProperty("focal", out path)) focal = IntegerPath(path);
+            if (sector != null || focal != null)
+            {
+                if (sector == null || focal == null || pitch == null || distance != null || fov != null || azimuth != null || args.TryGetProperty("sprite_near", out _) || bound && operands.TryGetProperty("sprite_near", out _))
+                    throw new ArgumentException("Retail-unit camera geometry needs exactly a sector, a pitch and a projection distance.");
+                apply = (XenoWorld world, in PresentationReceipt _) =>
+                {
+                    float length = Math.Max(1, focal(world));
+                    return scene.SetCameraGeometry(length * 2 / 64, Mathf.RadToDeg(2 * Mathf.Atan(112 / length)), (int)((sector(world) + 4) & 7) * Mathf.Pi / 4, (float)pitch(world), length / 128);
+                };
+            }
+            else
+            {
             if (distance == null || fov == null || azimuth == null || pitch == null) throw new ArgumentException("Camera geometry needs all projection parameters.");
             apply = (XenoWorld world, in PresentationReceipt _) => scene.SetCameraGeometry((float)distance(world), (float)fov(world), (float)azimuth(world), (float)pitch(world), (float)near(world));
+            }
         }
         var prepared = new XenoPresentation(apply); return _ => prepared;
     }

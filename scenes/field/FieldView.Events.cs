@@ -94,6 +94,9 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         if (ScriptEvents is { } events)
         {
             _inputButtons!(events.World,buttons);
+            // A d5 mask without both rotation buttons also stops the shared scene's own camera actions.
+            var orbit=ScriptState!.CameraOrbitControl; bool rotate=orbit.Enabled && (ScriptState.Input.EnabledMask&0xc)!=0;
+            if (Field.CameraOrbitControlEnabled!=rotate && Field.SetCameraOrbitControl(rotate,orbit.Step,orbit.Ticks)!=Error.Ok) throw new InvalidOperationException("The camera rotation request is invalid.");
             if (Encounter!=null) { _sceneManager.RestorePresentationPoses();Encounter.SetButtons(buttons); }
         }
     }
