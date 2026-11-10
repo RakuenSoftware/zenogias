@@ -153,10 +153,13 @@ class BattleEffectCompiler:
         the queue retains that binding until the entire effect tree retires.
         Interruptible reaction programs keep their own request envelopes.
         """
+        # An enemy attack's drawing is any program of its bank: retail 80078998 copies the decision context's
+        # animation byte (800d2e5e + 8n) into the queued drawing record (800c402f + 48h*n) exactly as the party
+        # attack setters do, and the reader 800aa7dc treats only f7h and ffh specially; no lower bound applies.
         death=reaction and attack==21 and damage_type==0 and isinstance(character,str) and character.startswith('enemy.') and character in self.sources
         if movement:
             if reaction or character not in self.sources or attack not in (2,3,4) or not isinstance(destination_path,(tuple,list)) or not destination_path:raise ValueError('Unverified on-foot movement program.')
-        elif custom_program is None and (damage_type not in (-1,0,4,5,6) or (reaction and (character not in self.sources or (attack not in (8,9,10,12,14,15) and not death))) or (not reaction and not ((not isinstance(character,(str,bool)) and character in range(11) and 0<=attack<7) or (isinstance(character,str) and character.startswith('party.base.') and attack in (17,19,30)) or (isinstance(character,str) and character.startswith('enemy.') and character in self.sources and 29<=attack<struct.unpack_from('<H',self.sources[character])[0])))):raise ValueError(f'Unverified on-foot sprite program: bank={character!r} actor={actor} target={target} animation={attack} damage={damage_type}.')
+        elif custom_program is None and (damage_type not in (-1,0,4,5,6) or (reaction and (character not in self.sources or (attack not in (8,9,10,12,14,15) and not death))) or (not reaction and not ((not isinstance(character,(str,bool)) and character in range(11) and 0<=attack<7) or (isinstance(character,str) and character.startswith('party.base.') and attack in (17,19,30)) or (isinstance(character,str) and character.startswith('enemy.') and character in self.sources and 0<=attack<struct.unpack_from('<H',self.sources[character])[0])))):raise ValueError(f'Unverified on-foot sprite program: bank={character!r} actor={actor} target={target} animation={attack} damage={damage_type}.')
         if destination_path is not None and (not isinstance(destination_path,(tuple,list)) or not destination_path):raise ValueError('Invalid original battle destination binding.')
         if self.clock_path is None:raise ValueError('Basic attack playback requires the actor clock.')
         self.world.setdefault('_voices',dict(enabled=True,seen=0))
@@ -261,7 +264,7 @@ class BattleEffectCompiler:
             self.actors.append(dict(id=int(actor),model=-1,sprite=mode!=15,position=[0,0,0],**({} if mode==15 else dict(effect_asset='battle-effect.'+self.asset_namespace+str(sprite_bank)))))
         own=['battle_effects',identifier]
         self.world[identifier]=dict(requested=0,running=0,completed=0,position=dict(x=0,y=0,z=0),heading=0.0,pitch=0.0,radius=0.0,random=0,rotation=dict(x=0,y=0,z=0),scratch=0,move_speed=0,move_operand=0,motion_speed=0.0)
-        if mode in (10,11):self.world[identifier]['camera_ratio']=0
+        if mode in (10,11):self.world[identifier]['camera_ratio']=0;self.world[identifier]['camera_climb']=dict(x=0.0,y=0.0,z=0.0)
         flow=dict(id=identifier,auto_start=True,repeatable=True,journal_transitions=False,cancel_wait_on_end=True,entry='0',when=dict(path=own+['requested'],op='gt',value_path=own+['completed']),enter=[dict(op='copy',path=own+['running'],value_path=own+['requested']),dict(op='add',path=['presentation','effects_active'],value=1)],on_end=[dict(op='copy',path=own+['completed'],value_path=own+['running']),dict(op='add',path=['presentation','effects_active'],value=-1)],end_commands=[dict(type='actor.retire',args=dict(actor=actor)),dict(type='actor.detach',args=dict(actor=actor))],nodes={})
         if self.actor_pool is not None:
             group=context.get('pool_group','main');pool=['battle_effects','_pool',group]
@@ -353,6 +356,13 @@ class BattleEffectCompiler:
                 if camera_cursor>=len(camera_commands):break
                 command=camera_commands[camera_cursor];camera_cursor+=1
                 if command['type']=='compiler.camera_instruction':pc=command['args']['pc']
+                elif command['type']=='compiler.camera_velocity':
+                    # The live component plus velocity*ticks (source y points down), reached at the same constant rate.
+                    velocity,ticks,component=command['args']['velocity'],command['args']['ticks'],command['args']['component']
+                    live=['presentation','camera',component,'current'];goal=own+['camera_climb']
+                    emit(effects=[dict(op='copy',path=goal+[axis],value_path=live+[axis]) for axis in 'xyz']+[dict(op='add',path=goal+['y'],value=-velocity*ticks/512)])
+                    emit(barrier=dict(type='camera.motion',args=dict(component=component,speed=abs(velocity)*60/512,max_ticks=ticks),args_from=dict(destination=goal),**{'await':True}))
+                    continue
                 else:
                     if command.get('await'):emit(barrier=command)
                     else:emit([command])
@@ -577,7 +587,10 @@ class BattleEffectCompiler:
                     stack_maximum[stack_pointer:stack_pointer+3]=[None]*3
                 destination=start+struct.unpack_from('<h',data,pc)[0]
                 if op==0xe1 and approach is not None and 'entry' not in approach and destination in pc_nodes:
-                    if calls:raise ValueError('Untranslated approach callback inside a sprite call.')
+                    # Retail jumps to the callback inside the same task, so a loop armed inside a subroutine keeps
+                    # that frame: the callback later returns (85) to the caller, as it does here. The loop must be
+                    # balanced: the same frames and locals as when FB armed the callback.
+                    if approach.get('frames')!=(len(calls),stack_pointer):raise ValueError('Untranslated approach callback inside a sprite call.')
                     key=str(step);emit();nodes[key]['transitions'][0]['to']=pc_nodes[destination]
                     approach['watched']=[key for key in nodes if int(key.split('.')[0])>=approach['first']]
                     approach['entry']=str(step);pc=approach['callback']
@@ -593,7 +606,7 @@ class BattleEffectCompiler:
                 if not 0<=callback<len(data):raise ValueError('Battle approach callback exceeds its bundle.')
                 monitor=identifier+'.approach'
                 emit(effects=[dict(op='set',path=own+['approach_watch'],value=1),dict(op='set',path=own+['approach_interrupt'],value=0)])
-                approach=dict(callback=callback,first=step,monitor=monitor,radius=radius);self.interruptions[identifier]=approach
+                approach=dict(callback=callback,first=step,monitor=monitor,radius=radius,frames=(len(calls),stack_pointer));self.interruptions[identifier]=approach
             elif op==0xf8:
                 damage=context.get('damage_type');kind=data[pc+2]&127
                 if kind==7:
@@ -670,7 +683,7 @@ class BattleEffectCompiler:
                             if stack_maximum[stack_pointer+selector] is None or stack_maximum[stack_pointer+selector]>=128:raise ValueError('Untranslated indexed global battle sprite pause.')
                             emit(effects=effects,ticks_from=own+['move_operand'])
                         continue
-                    if operation==0xf1:
+                    if operation in (0xf1,0xf2):
                         if selector&128:
                             if address+2>=len(data):raise ValueError('Truncated external sprite color window.')
                             operands=[]
@@ -689,7 +702,13 @@ class BattleEffectCompiler:
                         effects=[]
                         for index,value in enumerate(operands):
                             path=own+['color_bytes',str(index)]
-                            effects.append(dict(op='copy' if 'value_path' in value else 'set',path=path,**value))
+                            if operation==0xf2:
+                                # Kernel F2 reads the three operand bytes signed and adds each, saturated, to its
+                                # channel, exactly as the literal form; C8 only supplies the operand address.
+                                delta=own+['move_operand']
+                                effects += [dict(op='copy' if 'value_path' in value else 'set',path=delta,**value),dict(op='math',path=delta,operator='bit_and',value=255,bits=8,signed=True),
+                                            dict(op='math',path=path,operator='add',value_path=delta,minimum=0,maximum=255,bits=8,signed=False)]
+                            else:effects.append(dict(op='copy' if 'value_path' in value else 'set',path=path,**value))
                             effects.append(dict(op='copy',path=own+['display_color',str(index)],value_path=path,scale=1/(255 if mode==9 or state.get('motion_line') else 128)))
                         emit([dict(type='sprite.style',args=dict(actor=actor,opacity=state['opacity']),args_from={name:own+['display_color',str(index)] for index,name in enumerate(('red','green','blue'))})],effects)
                         continue

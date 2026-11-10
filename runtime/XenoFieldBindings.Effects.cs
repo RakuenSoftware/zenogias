@@ -105,6 +105,13 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
                             locals[index]=entry.Value.GetInt64();Integer(prefix+"locals/"+entry.Name,_=>locals[index],(_,value)=>locals[index]=value);
                         }
                         break;
+                    case "camera_climb":
+                        registers.CameraClimb=new(field.Value.GetProperty("x").GetSingle(),field.Value.GetProperty("y").GetSingle(),field.Value.GetProperty("z").GetSingle());
+                        for (int index=0;index<3;index++)
+                        {
+                            int axis=index;Number(prefix+"camera_climb/"+"xyz"[axis],_=>registers.CameraClimb[axis],(_,value)=>{ var point=registers.CameraClimb;point[axis]=(float)value;registers.CameraClimb=point; });
+                        }
+                        Record(prefix+"camera_climb",_=>registers.CameraClimb,(_,value)=>registers.CameraClimb=value,static value=>new Vector3(value.GetProperty("x").GetSingle(),value.GetProperty("y").GetSingle(),value.GetProperty("z").GetSingle()),prefix+"camera_climb/x",prefix+"camera_climb/y",prefix+"camera_climb/z");break;
                     case "rotation":
                         registers.Rotation=new(field.Value.GetProperty("x").GetSingle(),field.Value.GetProperty("y").GetSingle(),field.Value.GetProperty("z").GetSingle());
                         for (int index=0;index<3;index++)
