@@ -527,6 +527,7 @@ def main():
             machine.poke(0x800928e8, 'i', generator.choice((0, 0x100, generator.randrange(1 << 20))))
             machine.poke(base.SEED, 'I', generator.getrandbits(32))
             machine.poke(0x80092950, 'i', 0)
+            pre = State(machine, models, None).read()
             machine.call(ROUND_INIT)
             if args.debug_hits:
                 def show(cpu, address, size, user):
@@ -629,7 +630,7 @@ def main():
             if trace is not None:
                 machine.cpu.hook_del(trace)
             totals['knockouts'] += sum(1 for player in (0, 1) if current[names.index(f'p{player}.flags')] & 0x800000)
-            bouts.append(dict(gears=[first, second], names=names, initial=initial, frames=frames))
+            bouts.append(dict(gears=[first, second], names=names, pre=pre, initial=initial, frames=frames))
             print(f'bout {bout}: gears {first} vs {second} frames {len(frames)} program {program} hp {current[names.index("p0.hp")]}/{current[names.index("p1.hp")]}', flush=True)
         args.export_cases.parent.mkdir(parents=True, exist_ok=True)
         args.export_cases.write_text(json.dumps(dict(schema=1, terrain=list(struct.unpack_from('<16384I', terrain_file, 0)), bouts=bouts), separators=(',', ':')))

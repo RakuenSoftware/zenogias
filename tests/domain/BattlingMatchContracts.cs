@@ -156,7 +156,7 @@ public static class BattlingMatchContracts
         var cells=new uint[BattlingTerrain.CellCount]; int cellIndex=0;
         foreach (var word in root.GetProperty("terrain").EnumerateArray()) cells[cellIndex++]=word.GetUInt32();
         var terrain=new BattlingTerrain(cells);
-        var staleSources=new Dictionary<string,int>(); int staleOpen=0, staleChecked=0, bouts=0, frames=0, stages=0, compared=0, hits=0, shots=0, volumes=0, decided=0;
+        var staleSources=new Dictionary<string,int>(); int roundInits=0, staleOpen=0, staleChecked=0, bouts=0, frames=0, stages=0, compared=0, hits=0, shots=0, volumes=0, decided=0;
         var stageCounts=new Dictionary<string,int>();
         foreach (var bout in root.GetProperty("bouts").EnumerateArray())
         {
@@ -166,6 +166,18 @@ public static class BattlingMatchContracts
             for (int index=0;index<accessors.Length;index++)
                 if (!all.TryGetValue(names[index].GetString()!,out accessors[index]!)) throw new Exception("The match contract does not model "+names[index].GetString()+".");
             var expected=new long[accessors.Length]; int at=0;
+            if (bout.TryGetProperty("pre",out var pre))
+            {
+                // The round init 80079b44 and the start positions (80085b10) from the state before them. The record
+                // fields the setup 80084c88 left are loaded; the computer opponent's blocks are reset by the round reset.
+                foreach (var value in pre.EnumerateArray()) expected[at++]=value.GetInt64();
+                for (int index=0;index<accessors.Length;index++) accessors[index].Set(match,expected[index]);
+                match.Rounds=2; match.Level=0;
+                match.StartRound();
+                at=0; foreach (var value in bout.GetProperty("initial").EnumerateArray()) expected[at++]=value.GetInt64();
+                Check(match,accessors,names,expected,bouts,-1,"round init");
+                roundInits++; at=0;
+            }
             foreach (var value in bout.GetProperty("initial").EnumerateArray()) expected[at++]=value.GetInt64();
             // The round init's own result: load it (the matrices first, so that nothing derived overwrites them).
             for (int index=0;index<accessors.Length;index++) accessors[index].Set(match,expected[index]);
@@ -197,7 +209,7 @@ public static class BattlingMatchContracts
                             // The first frame of a round (countdown 0x59 after it) reads a word the round's own setup left; open.
                             if (match.Countdown==0x59) { staleOpen++; }
                             else if (word!=match.State.StaleWord) throw new Exception($"Camera stale word {word}, port {match.State.StaleWord} (bout {bouts} frame {frameIndex}).");
-                            staleChecked++;
+                            else staleChecked++;
                             match.UseRecordFrame=false; match.CameraStaleY=word; match.UpdateCamera();
                         }
                     }
@@ -218,7 +230,7 @@ public static class BattlingMatchContracts
             if (match.Decided!=0) decided++;
             bouts++;
         }
-        Console.WriteLine($"XENO_TYPED_BATTLING_MATCH_PASS bouts={bouts} frames={frames} stages={stages} values_compared={compared} hit_ticks={hits} live_shot_ticks={shots} live_volume_ticks={volumes} decided={decided} camera_stale_words={staleChecked} round_first_frames_open={staleOpen}");
+        Console.WriteLine($"XENO_TYPED_BATTLING_MATCH_PASS bouts={bouts} round_inits={roundInits} frames={frames} stages={stages} values_compared={compared} hit_ticks={hits} live_shot_ticks={shots} live_volume_ticks={volumes} decided={decided} camera_stale_words={staleChecked} round_first_frames_open={staleOpen}");
     }
 
     static void Check(BattlingMatch match, Accessor[] accessors, JsonElement names, long[] expected, int bout, int frame, string stage)
