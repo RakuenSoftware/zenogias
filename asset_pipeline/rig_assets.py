@@ -75,7 +75,11 @@ class RigAssetImporter(FieldAssetImporter):
         self.data1 = self.parts(disc.file(disc.dirs[4]+0x6bb+resource*2-2) if model_data is None else model_data)
         self.data2 = self.parts(disc.file(disc.dirs[4]+0x6ba+resource*2-2) if animation_data is None else animation_data)
         self.poses_only = poses_only
-        self.animation_ids = tuple(animation_ids) if animation_ids is not None else ((0,2) if resource==29 else (0,2,3))
+        if animation_ids is None and not poses_only:
+            # The default set (0,2,3) keeps the programs the rig has: resources 29 and 51 hold only programs 0-2.
+            programs=self.parts(self.data2[-2])
+            animation_ids=tuple(identifier for identifier in (0,2,3) if identifier+1<len(programs) and programs[identifier+1])
+        self.animation_ids = tuple(animation_ids) if animation_ids is not None else (0,2,3)
         if any(not isinstance(identifier,int) or identifier<0 for identifier in self.animation_ids):raise ValueError('Invalid requested field Gear animation.')
         if poses_only and animation_ids is not None:raise ValueError('Field animation selection cannot be applied to pose-only battle rigs.')
         self.auxiliary_data = auxiliary_data or {}
@@ -509,6 +513,9 @@ class RigAssetImporter(FieldAssetImporter):
                     # Field mecha 801e4668 stores the byte at +37h; 801e3714/801e4b94 then build the bone matrices with
                     # 801dc848, which also refreshes a bone whose parent changed, instead of 801dc5c0. The exported rig
                     # always composes children through their parents, which is what value 1 asks for.
+                    # Value 0 is the byte's initial state, the one every program without OP1E runs in; written just
+                    # before the program ends (rig 48 animation 6) it only hands that state back to later programs.
+                    if arg==0 and code[pc:pc+2]==b'\x00\x00':continue
                     if arg!=1:raise ValueError('Unconverted field Gear matrix refresh mode.')
                 elif op==0x62:
                     # 801e57e0 -> 801e7094: mode bits 0..2 select rotation (0, +54..58), translation (1, +5c..64) or,
