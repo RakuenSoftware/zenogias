@@ -219,6 +219,7 @@ public sealed class XenoFieldState
     public readonly FieldMovieState Movie = new();
     public WorldMapArrival? WorldMapArrival { get; internal set; }
     public readonly BattleHandoffState BattleHandoff = new();
+    public readonly BattlingHandoffState Battling = new();
     public BattleEffectsState Effects { get; } = new();
     public BattleCinematicState? Cinematic { get; internal set; }
     public readonly int FieldId;
