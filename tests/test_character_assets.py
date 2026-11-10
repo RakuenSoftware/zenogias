@@ -144,6 +144,16 @@ class CharacterAssetsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
             with self.assertRaisesRegex(ValueError,'underflow'):importer.export(folder,[0])
 
+    def test_source_position_offsets_become_timed_actor_cues(self):
+        importer=self.importer(bytes.fromhex('03 a9 10 aa f8 ab 04 00 81'))
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            definition=importer.export(folder,[0])
+        self.assertEqual(definition['events']['animation.0.0'],[
+            dict(tick=4,type='command',command=dict(type='actor.offset',args=dict(offset=dict(x=.5,y=0,z=0),mirror_x=True))),
+            dict(tick=4,type='command',command=dict(type='actor.offset',args=dict(offset=dict(x=0,y=.25,z=0)))),
+            dict(tick=4,type='command',command=dict(type='actor.offset',args=dict(offset=dict(x=0,y=0,z=.125)))),
+        ])
+
     def test_party_death_voice_cue_retains_its_original_drawing_tick(self):
         importer=self.importer(bytes.fromhex('03 c356 00 81'))
         data=bytearray(importer.data);data.extend(bytes(46-len(data)));struct.pack_into('<H',data,44,8);importer.data=bytes(data)

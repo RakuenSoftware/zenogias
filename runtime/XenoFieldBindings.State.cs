@@ -10,6 +10,10 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
     {
         var field = Field;
         Integer("audio_keep_mask",_=>field.AudioKeepMask,(_,value)=>field.AudioKeepMask=unchecked((ushort)value));
+        Integer("presentation/sound_radius",_=>field.SoundRadius??0x3ff,(_,value)=>field.SoundRadius=value is >0 and <=short.MaxValue?(int)value:throw new ArgumentOutOfRangeException(nameof(value),"Invalid positional sound radius."));
+        Integer("presentation/sound_listener",_=>field.SoundListener,(_,value)=>field.SoundListener=value is >=0 and <=2?(int)value:throw new ArgumentOutOfRangeException(nameof(value),"Unknown sound listener."));
+        IntegerSequence("script_registers",world=>world.ScriptRegisters.Length,(world,index)=>world.ScriptRegisters[index],(world,index,value)=>world.ScriptRegisters[index]=unchecked((ushort)value));
+        for(int register=0;register<5;register++)IntegerElement("script_registers/"+register.ToString(CultureInfo.InvariantCulture),"script_registers",register);
         Integer("audio_bank",_=>field.AudioBank,(_,value)=>field.AudioBank=checked((int)value));
         ReadOnlyInteger("_event_clock", _ => field.Events?.Tick ?? 0, advancesWithEventClock: true);
         Integer("initialized_count", _ => field.InitializedCount, (_, value) => field.InitializedCount = checked((int)value));

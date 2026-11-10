@@ -131,6 +131,11 @@ public sealed class FieldEncounterState
 public sealed class XenoFieldState
 {
     public bool GearGraphics;
+    /// <summary>Positional-sound listener selected by fe 8a: 0 player, 1 camera eye, 2 camera target.</summary>
+    public int SoundListener;
+    /// <summary>Positional-sound attenuation radius in source units once a script issues fe 98.
+    /// Until then the shared renderer's tuned local ambience radius applies (see BOOT_RUNTIME.md).</summary>
+    public int? SoundRadius;
     public int GearShadowScale;
     public int AudioBank=-1;
     public int AudioKeepMask;

@@ -383,6 +383,13 @@ class CharacterAssetImporter:
                             cursor=instruction_start+struct.unpack_from('<h',self.data,cursor)[0]
                         else:cursor+=2
                         continue
+                    if op in (0xa9,0xaa,0xab):
+                        # Same signed byte and drawing-scale conversion as the
+                        # battle effect VM's source position offset handlers.
+                        value=struct.unpack_from('<b',self.data,cursor)[0];cursor+=1
+                        offset=dict(x=0,y=0,z=0);offset[{0xa9:'x',0xaa:'y',0xab:'z'}[op]]=int(value*(2 if drawing_scale is None else drawing_scale))/64*(-1 if op==0xaa else 1)
+                        markers.append(dict(tick=len(motion),type='command',command=dict(type='actor.offset',args=dict(offset=offset,**(dict(mirror_x=True) if op==0xa9 else {})))))
+                        continue
                     if op == 0xa7:
                         delay = self.data[cursor];cursor+=1
                         if delay&128:raise ValueError('Global sprite delay needs scene-timeline translation.')

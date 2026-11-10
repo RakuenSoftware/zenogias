@@ -48,11 +48,12 @@ internal static class SaveContracts
             character.Gear.Hp=10; character.Gear.Fuel=20; original.Roster.AddInactive(character);
         }
         original.Roster.SetActive(new[] {2,0,10});
+        for (int register=0;register<original.ScriptRegisters.Length;register++) original.ScriptRegisters[register]=(ushort)(0x8001+register*0x1111);
         using var bytes=new MemoryStream(); using (var writer=new Utf8JsonWriter(bytes)) original.WriteSave(writer);
         using var json=JsonDocument.Parse(bytes.GetBuffer().AsMemory(0,(int)bytes.Length));
         var restored=XenoWorld.ReadSave(json.RootElement);
         if (restored.Roster.Active.Count!=3 || restored.Roster.Active[0].Id!=2 || restored.Roster.Active[1].Id!=0 || restored.Roster.Active[2].Id!=10 || restored.Roster.Inactive.Count!=8 || restored.Battle!=null) throw new Exception("Save restoration lost roster order or revived an encounter.");
-        if (restored.PartyFrameMask!=original.PartyFrameMask || restored.Gold!=original.Gold || restored.RandomSeed!=original.RandomSeed || restored.GeometryRegisters!=original.GeometryRegisters || !restored.Variables.Words.SequenceEqual(original.Variables.Words)) throw new Exception("Save restoration lost campaign scalars or source words.");
+        if (restored.PartyFrameMask!=original.PartyFrameMask || restored.Gold!=original.Gold || restored.RandomSeed!=original.RandomSeed || restored.GeometryRegisters!=original.GeometryRegisters || !restored.ScriptRegisters.AsSpan().SequenceEqual(original.ScriptRegisters) || !restored.Variables.Words.SequenceEqual(original.Variables.Words)) throw new Exception("Save restoration lost campaign scalars or source words.");
         foreach (var member in restored.Roster.Active)
         {
             if (!ReferenceEquals(member,restored.Roster.Get(member.Id))) throw new Exception("The restored active roster has a shadow record.");
@@ -81,6 +82,11 @@ internal static class SaveContracts
         damaged["active"]![1]=2;
         bool duplicateRejected=false; try { using var malformed=JsonDocument.Parse(damaged.ToJsonString()); XenoWorld.ReadSave(malformed.RootElement); } catch (ArgumentException) { duplicateRejected=true; }
         if (!duplicateRejected || original.Roster.Active[1].Id!=0 || original.Roster.Get(0).Hp!=7) throw new Exception("Invalid roster save changed the live campaign or accepted repeated membership.");
+        var older=JsonNode.Parse(json.RootElement.GetRawText())!.AsObject(); older.Remove("script_registers");
+        using (var olderSave=JsonDocument.Parse(older.ToJsonString())) if (XenoWorld.ReadSave(olderSave.RootElement).ScriptRegisters.AsSpan().ContainsAnyExcept((ushort)0)) throw new Exception("A save without script registers did not start them cleared.");
+        damaged=JsonNode.Parse(json.RootElement.GetRawText())!; damaged["script_registers"]=new JsonArray(1,2,3);
+        bool registersRejected=false; try { using var malformed=JsonDocument.Parse(damaged.ToJsonString()); XenoWorld.ReadSave(malformed.RootElement); } catch (ArgumentException) { registersRejected=true; }
+        if (!registersRejected) throw new Exception("A save with the wrong script register count was accepted.");
         damaged=JsonNode.Parse(json.RootElement.GetRawText())!; damaged["inventory"]![0]![1]=new JsonArray(61,4);
         bool inventoryRejected=false; try { using var malformed=JsonDocument.Parse(damaged.ToJsonString()); XenoWorld.ReadSave(malformed.RootElement); } catch (ArgumentException) { inventoryRejected=true; }
         if (!inventoryRejected || original.Inventory.Quantity(61)!=3) throw new Exception("A duplicate saved stack was accepted or changed the live inventory.");
@@ -96,6 +102,6 @@ internal static class SaveContracts
         bool encounterRejected=false; try { using var stream=new MemoryStream(); using var writer=new Utf8JsonWriter(stream); restored.WriteSave(writer); } catch (InvalidOperationException) { encounterRejected=true; }
         if (!encounterRejected) throw new Exception("An in-progress encounter was serialized as persistent campaign state.");
         restored.EndBattle();
-        Console.WriteLine("XENO_TYPED_SAVE_PASS characters=11 all_public_fields=1 status=1 gear=1 equipment=1 learning=1 ordered_inventory=1 source_words=1 active_order=1 canonical_restored_encounter=1 malformed_preserves_live_state=1 no_save_dto=1");
+        Console.WriteLine("XENO_TYPED_SAVE_PASS characters=11 all_public_fields=1 status=1 gear=1 equipment=1 learning=1 ordered_inventory=1 source_words=1 script_registers=1 active_order=1 canonical_restored_encounter=1 malformed_preserves_live_state=1 no_save_dto=1");
     }
 }

@@ -14,6 +14,7 @@ public sealed partial class XenoWorld
         writer.WriteStartArray("geometry");
         writer.WriteNumberValue(GeometryRegisters.At21A0); writer.WriteNumberValue(GeometryRegisters.At21A4); writer.WriteNumberValue(GeometryRegisters.At21A2);
         writer.WriteNumberValue(GeometryRegisters.At21A6); writer.WriteNumberValue(GeometryRegisters.At21AA); writer.WriteNumberValue(GeometryRegisters.At21A8); writer.WriteEndArray();
+        writer.WriteStartArray("script_registers"); foreach (ushort register in ScriptRegisters) writer.WriteNumberValue(register); writer.WriteEndArray();
         writer.WriteStartArray("active"); foreach (var member in Roster.Active) writer.WriteNumberValue(member.Id); writer.WriteEndArray();
         writer.WriteStartArray("characters"); foreach (var member in Roster.Active) member.WriteSave(writer); foreach (var member in Roster.Inactive) member.WriteSave(writer); writer.WriteEndArray();
         writer.WritePropertyName("inventory"); Inventory.WriteSave(writer); writer.WriteEndObject();
@@ -22,6 +23,11 @@ public sealed partial class XenoWorld
     {
         var world=new XenoWorld { Gold=source.GetProperty("gold").GetUInt32(),RandomSeed=source.GetProperty("random_seed").GetUInt32(),GeometryRegisters=FieldGeometryRegisters.Load(source.GetProperty("geometry")) };
         if(source.TryGetProperty("party_frame_mask",out var frameMask))world.PartyFrameMask=frameMask.GetUInt32();
+        if(source.TryGetProperty("script_registers",out var registers))
+        {
+            if(registers.GetArrayLength()!=world.ScriptRegisters.Length)throw new ArgumentException("A save has the wrong script register count.");
+            int register=0;foreach(var value in registers.EnumerateArray())world.ScriptRegisters[register++]=value.GetUInt16();
+        }
         var variables=source.GetProperty("variables");
         if (variables.GetArrayLength()!=world.Variables.Words.Length) throw new ArgumentException("A save has the wrong campaign word count.");
         int address=0; foreach (var word in variables.EnumerateArray()) { world.Variables.Write(address,word.GetUInt16()); address+=2; }

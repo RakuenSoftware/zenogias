@@ -206,7 +206,7 @@ public partial class ValidateMountain : Node
                                 // mesh-edge midpoint more finely than one source step.
                                 float arrival=Math.Max(.05f,current.MovementSpeed/(float)current.PresentationHz);
                                 while (points.Count > 0 && new Vector2(points[0].Position.X - player.Position.X, points[0].Position.Z - player.Position.Z).Length() < arrival && (!points[0].Jump || current.PlayerJump.Active)) points.RemoveAt(0);
-                                var direction = points.Count > 0 ? points[0].Position - player.Position : Vector3.Back; direction.Y = 0;
+                                var direction = points.Count > 0 ? points[0].Position - player.Position : !descent && leg==0 ? new Vector3(target.X-player.Position.X,0,3) : Vector3.Back; direction.Y = 0;
                                 var right = current.Camera.GlobalBasis.X; var back = current.Camera.GlobalBasis.Z; float determinant = right.X * back.Z - right.Z * back.X;
                                 var axis = new Vector2((direction.X * back.Z - direction.Z * back.X) / determinant, (right.X * direction.Z - right.Z * direction.X) / determinant).Normalized();
                                 Input.ActionPress(axis.X > 0 ? "ui_right" : "ui_left", Math.Abs(axis.X)); Input.ActionPress(axis.Y > 0 ? "ui_down" : "ui_up", Math.Abs(axis.Y));

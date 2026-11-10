@@ -65,5 +65,6 @@
     <Compile Include="ShopContracts.cs" />
     <Compile Include="ShopSourceContracts.cs" />
     <Compile Include="SaveContracts.cs" />
+    <Compile Include="AngleContracts.cs" />
   </ItemGroup>
 </Project>

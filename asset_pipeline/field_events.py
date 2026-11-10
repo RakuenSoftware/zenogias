@@ -11,6 +11,9 @@ import struct
 from .xenogears_disc import XenogearsDisc,unpack
 
 
+# Fields whose complete event scripts have been checked on the chronological route.
+VERIFIED_FIELDS=frozenset((490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 69, 71, 72, 278, 280, 281, 287, 515))
+
 class FieldEventCompiler:
     @classmethod
     def encounter_rules(cls,weights,actor_count=256):
@@ -57,7 +60,7 @@ class FieldEventCompiler:
         if len(script) < 0x84:
             raise ValueError('Truncated field script header.')
         self.actors = struct.unpack_from('<I', script, 0x80)[0]
-        if not 1 <= self.actors <= 256 or field not in (490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 69, 71, 72, 278, 280, 281, 287, 515) or (field == 490 and self.actors != 1):
+        if not 1 <= self.actors <= 256 or field not in VERIFIED_FIELDS or (field == 490 and self.actors != 1):
             raise ValueError('This field is outside the verified campaign conversion route.')
         self.code = script[0x84 + self.actors * 0x40:]
         self.actor, self.slot = actor, slot
@@ -665,6 +668,25 @@ class FieldEventCompiler:
                         if axis=='y':effect['operator']='sub'
                     effects.extend([effect,dict(op='copy',path=destination+[axis],value_path=temporary,scale=1/64)])
                 command('actor.move',dict(actor=str(self.actor),follow_surface=op in (0x4e,0x4f),**(dict(has_height=True) if op in (0x50,0x51) else {}),**(dict(max_ticks=immediate(6 if op==0x4f else 8)) if op in (0x4f,0x51) else {})),True,bindings=dict(destination=destination))
+            elif op==0xca:
+                # 8009a824: var[word@1] = ratan2(op@3, op@5) via 8004b32c; flag
+                # bits 0x40/0x20 of byte@7 select signed immediates.
+                length=8;flags=self.code[pc+7];angle=dict(op='angle',path=variable(self.word(pc+1)),table_path=['angle_table'])
+                for name,offset,mask in (('y',3,0x40),('x',5,0x20)):
+                    if flags&mask:angle[name]=struct.unpack_from('<h',self.code,pc+offset)[0]
+                    else:angle[name+'_path']=variable(self.word(pc+offset))
+                effects.append(angle)
+            elif op==0x49:
+                # 80093d48: var[word@3] = halfword at script byte word@1 +
+                # index@5 (immediate or variable), signed when byte@7 is set.
+                length=8;base=self.word(pc+1);index=self.word(pc+5);signed=self.code[pc+7]!=0
+                if index&0x8000:
+                    offset=base+(index&0x7fff)
+                    if offset+2>len(self.code):raise ValueError(f'Field{self.field} {pc:#x}: script table read outside its code')
+                    set_value(variable(self.word(pc+3)),struct.unpack_from('<h' if signed else '<H',self.code,offset)[0])
+                else:
+                    if base+2>len(self.code):raise ValueError(f'Field{self.field} {pc:#x}: script table outside its code')
+                    effects.append(dict(op='copy',path=variable(self.word(pc+3)),value_path=['script_tables',f'{base:x}'],index_path=variable(index),bits=16,signed=signed))
             elif op in (0x4a,0x4b,0x4c,0x4d):
                 length = {0x4a:6,0x4b:8,0x4c:8,0x4d:10}[op]
                 flags = self.code[pc+5]
@@ -823,7 +845,12 @@ class FieldEventCompiler:
                     command('sound.pan',dict(channel=immediate(4)),bindings=dict(pan=pan))
             elif op == 0xfe and ex in (0x13,0x14,0x65):
                 length = 6
-                command('sound.play',dict(asset=immediate(2),volume=immediate(4)/127 if ex!=0x65 else 1.0,pan=0.0,channel=immediate(4) if ex==0x65 else 0,actor=str(self.actor)))
+                if ex!=0x65 and not self.word(pc+4)&0x8000:
+                    # 8008cd48/8008cdd4 read the emitter volume through 800acdec.
+                    volume=['entities',str(self.actor),'query_color','g']
+                    effects.append(dict(op='copy',path=volume,value_path=variable(self.word(pc+4)),scale=1/127))
+                    command('sound.play',dict(asset=immediate(2),pan=0.0,channel=0,actor=str(self.actor)),bindings=dict(volume=volume))
+                else:command('sound.play',dict(asset=immediate(2),volume=immediate(4)/127 if ex!=0x65 else 1.0,pan=0.0,channel=immediate(4) if ex==0x65 else 0,actor=str(self.actor)))
             elif op == 0xfe and ex in (0x47,0x5b):
                 length = 4
                 command('actor.turn_rate',dict(actor=str(self.actor),radians_per_tick=immediate(2)*math.tau/4096))
@@ -941,6 +968,41 @@ class FieldEventCompiler:
                     else:bindings[name]=variable(value)
                 command('environment.fog',fog,bindings=bindings)
                 command('environment.ambient',dict(color=[immediate(i)/255 for i in (1,3,5)],color_space='linear'))
+            elif op==0xfe and ex==0x98:
+                # 800884cc sets the radius 80086078 uses to attenuate positional sounds.
+                length=4;operand=self.word(pc+2)
+                if operand&0x8000:set_value(['presentation','sound_radius'],operand&0x7fff)
+                else:effects.append(dict(op='copy',path=['presentation','sound_radius'],value_path=variable(operand)))
+            elif op==0xfe and ex==0x8a:
+                # 80089f18 selects the positional-sound listener used by
+                # 80086908: 0 player actor, 1 camera eye, 2 camera target.
+                length=4;operand=self.word(pc+2)
+                if operand&0x8000:set_value(['presentation','sound_listener'],operand&0x7fff)
+                else:effects.append(dict(op='copy',path=['presentation','sound_listener'],value_path=variable(operand)))
+            elif op==0xfe and ex in (0xba,0xbc):
+                # 80087c34/80087d80 store script registers at
+                # [8005a39c]+182c..1834; only fe b9/bb read them back.
+                count=4 if ex==0xba else 1;flags=self.code[pc+2+2*count];length=3+2*count
+                for index in range(count):
+                    register=['script_registers',str(index if ex==0xba else 4)];operand=self.word(pc+2+2*index)
+                    if flags&(0x80>>index):set_value(register,operand)
+                    else:effects.append(dict(op='copy',path=register,value_path=variable(operand),bits=16,signed=False))
+            elif op==0xfe and ex==0xc7:
+                # 800882b8 reads the selected character's Gear byte (kernel
+                # character record +0xa0) through 8008cf3c; selector 0xfc is none.
+                length=6;selector=self.word(pc+2);destination=self.word(pc+4)
+                if not selector&0x8000:raise ValueError(f'Field{self.field} {pc:#x}: unimplemented variable command operand')
+                selector&=0x7fff
+                if selector in (0xfd,0xfe,0xff) or selector!=0xfc and selector>10:raise ValueError(f'Field{self.field} {pc:#x}: unsupported Gear query character {selector:#x}')
+                # Bit 15 addresses 800c3a68+word, outside the 2 KiB word bank;
+                # retail has no reader for that write.
+                if not destination&0x8000:
+                    if selector==0xfc:set_value(variable(destination),0xff)
+                    else:effects.extend([dict(op='copy',path=variable(destination),value_path=['assigned_gears',str(selector)]),dict(op='math',path=variable(destination),operator='bit_and',value=0xff,bits=16,signed=False)])
+            elif op==0xfe and ex in (0xb9,0xbb):
+                count=4 if ex==0xb9 else 1;length=2+2*count
+                for index in range(count):
+                    effects.append(dict(op='copy',path=variable(self.word(pc+2+2*index)),value_path=['script_registers',str(index if ex==0xb9 else 4)]))
             elif op == 0xfe and ex == 0x0c:
                 length = 14
                 # These six globals have no read references in the retail field
@@ -1768,6 +1830,7 @@ class FieldEventCompiler:
                     value = int(effect['value'])&65535
                     effect['value'] = value-65536 if signed and value>=32768 else value
                 elif effect['op']=='copy':effect.update(rounding='floor',bits=16,signed=signed)
+                elif effect['op']=='angle':effect.update(bits=16,signed=signed)
                 elif effect['op'] in ('add','bit_and'):effect.update(operator=effect['op'],op='math',bits=16,signed=signed)
             if self.constant_progress:
                 for effect in effects:
@@ -2335,6 +2398,16 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
         catalog.append(dict(id=identity,auto_start=True,repeatable=True,when=pending,entry='fade',enter=[dict(op='copy',path=['screen_transition','running'],value_path=['screen_transition','requested'])],on_end=[dict(op='copy',path=['screen_transition','completed'],value_path=['screen_transition','running'])],nodes=dict(
             fade=dict(transitions=[dict(automatic=True,commands=[dict(type='presentation.pause',args=dict(domain='actors'),args_from=dict(ticks=['screen_transition','ticks'])),dict(type='screen.fade',args=dict(direction='out'),args_from=dict(ticks=['screen_transition','ticks'])),dict(type='wait',args={},args_from=dict(ticks=['screen_transition','ticks']),**{'await':True})],to='finished')]),
             finished=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',identity]),end='complete')]))))
+    # Opcode 49 tables index script bytes; publish each referenced table as
+    # the halfword at every byte offset from its base to the end of the code.
+    code=script[0x84+struct.unpack_from('<I',script,0x80)[0]*0x40:]
+    script_tables={effect['value_path'][1]:None for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[]) if effect.get('op')=='copy' and effect.get('value_path',[None])[0]=='script_tables'}
+    for key in script_tables:base=int(key,16);script_tables[key]=[struct.unpack_from('<H',code,offset)[0] for offset in range(base,len(code)-1)]
+    if script_tables:shop_world=dict(shop_world,script_tables=script_tables)
+    if any(effect.get('op')=='angle' for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[])):
+        # PsyQ ratan2's octant table at 80057030 in the owned executable.
+        executable=disc.executable();load=struct.unpack_from('<I',executable,24)[0]
+        shop_world=dict(shop_world,angle_table=list(struct.unpack_from('<1025h',executable,2048+0x80057030-load)))
     return dict(schema=1,presentation_hz=30,catalog=catalog,actions=actions,audio_requests=sorted(audio_requests),interactions=interactions,field_rules=field_rules,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
                 world=dict(checkpoint=checkpoint,battle_transition=dict(pending=False),screen_transition=dict(requested=0,running=0,completed=0,ticks=1),initialized_count=0,first_tick=False,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=encounters,encounters_enabled=True,vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, inventory_slots=initial['inventory_slots'], gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0,accumulated=0),**shop_world),

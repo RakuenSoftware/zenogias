@@ -229,7 +229,7 @@ public partial class ValidateTransport:Node
                         }
                         else if(tick%10==0 && encounter.State.Phase==Xeno.Combat.BattlePhase.Victory)buttons=0x20;
                         view.SetSourceInput(buttons);
-                        if(ticks%600==0)GD.Print($"TRANSPORT_DECK_BATTLE formation={battle.Formation} phase={encounter.State.Phase} leader_hp={encounter.State[0].Hp} ally_hp={encounter.State[1].Hp} enemy_hp={encounter.State[3].Hp} fuel={fei.Gear.Fuel} ep={fei.Ep} inputs={combatInputs}");
+                        if(ticks%600==0)GD.Print($"TRANSPORT_DECK_BATTLE formation={battle.Formation} phase={encounter.State.Phase} leader_hp={encounter.State[0].Hp} ally_hp={(encounter.State[1].Filled?encounter.State[1].Hp:-1)} enemy_hp={(encounter.State[3].Filled?encounter.State[3].Hp:-1)} fuel={fei.Gear.Fuel} ep={fei.Ep} inputs={combatInputs}");
                     }
                     loop._PhysicsProcess(1d/loop.SceneTickHz);ticks++;if((tick&7)==0)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);continue;
                 }
@@ -304,6 +304,7 @@ public partial class ValidateTransport:Node
                     var aim=path.Peek()-player.Position;aim.Y=0;
                     bool atTerminal=stage==Stage.CaveChamber && chamberStage<2 && path.Count==1 && aim.Length()<.15f;
                     if(atTerminal && !terminalRead)aim=field.Actors["8"].Position-player.Position;
+                    if(stage==Stage.CavePower && chamberStage==1 && !terminalRead && path.Count==1 && aim.Length()<.35f)aim=field.Actors["6"].Position-player.Position; // Face the console instead of stepping across the waypoint.
                     if(stage==Stage.CaveSensor && sensorClimbed && chamberStage==0 && path.Count==1)aim=field.Actors["6"].Position-player.Position;
                     if(stage==Stage.CaveHallSensor && chamberStage==0 && path.Count==1)
                     {aim=field.Actors["9"].Position-player.Position;aim.Y=0;if(aim.Length()<1.3f)aim=Vector3.Zero;}
