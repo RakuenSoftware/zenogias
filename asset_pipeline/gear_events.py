@@ -196,7 +196,17 @@ class GearEventCompiler:
         self.poses = rig.parts(self.animation[0])
         self.extra = None if bank is None else rig.parts(rig.parts(rig.auxiliary_data[bank])[0])
         if action<0x50:
-            self.code = (script_rig.parts(script_rig.data2[-2]) if script_rig is not None else self.animation)[action+1]
+            table = script_rig.parts(script_rig.data2[-2]) if script_rig is not None else self.animation
+            # Retail 800aa994..800aa9b4 indexes the action pointers behind the
+            # pose entry (object +8 = container +8, set at 800a9450) without a
+            # bound. The word after the last action is the container's end
+            # offset, where the rig's sound section begins; what a Gear does
+            # with that as a program is not established. Sword Seraph (set 74
+            # type 0) has actions 0..47 and its decision routine casts its
+            # prepared ability with animation 48, the cast action that the
+            # party Gears and sets 44, 72 and 73 carry in that slot.
+            if not 0<=action<len(table)-1:raise ValueError(f'Gear action {action} lies past the {len(table)-1} actions of its rig.')
+            self.code = table[action+1]
         elif self.extra is not None:
             self.code = self.extra[action-0x50+1]
         else:raise ValueError('The action requires an auxiliary animation resource.')
@@ -235,6 +245,8 @@ class GearEventCompiler:
         # tracks and the looping pose phase, its successors, and the wait
         # commands whose length is resolved after the whole action is decoded.
         clock_ops,clock_edges,clock_waits,clock_async={},{},{},set()
+        bone_tracks,bone_releases,group_waits=[],[],[]
+        links=self.rig.data1[2]
         resource=['rig_resources',self.actor]
         context=getattr(self,'context',{})
         origin=getattr(self,'origin',self.actor)
@@ -329,6 +341,7 @@ class GearEventCompiler:
                 if arg:raise ValueError(f'Untranslated selective Gear track release at {pc:#x}')
                 commands.append(dict(type='rig.stop',args=dict(actor=self.actor)))
                 clock=('pose',None)
+                if op==0x0a:bone_releases.append(pc)
             elif op==0x0c:commands.append(dict(type='actor.motion_reset',args=dict(actor=self.actor)))
             elif op==0x0e:commands.append(dict(type='rig.root_stop',args=dict(actor=self.actor)))
             elif op==0x0f:
@@ -392,6 +405,7 @@ class GearEventCompiler:
                 commands.append(dict(type='compiler.gear_timeline_stop',args=dict(actor=self.actor)))
             elif op==0x21:
                 if arg not in (0,3,0xfe):raise ValueError(f'Untranslated Gear animation wait group at {pc:#x}')
+                group_waits.append((pc,arg))
                 if wait_looping and arg==0:
                     # Retail 800ac058 repeats only while the last bone update
                     # reported bit0 (a group-`arg` track still short of its
@@ -737,11 +751,15 @@ class GearEventCompiler:
                 # run repeats while bit0 is set, else restores FF and goes on.
                 # The tag is the first operand byte of OP65/66/67 (800b0164
                 # a3). So this waits for the tagged tracks issued since OP68,
-                # and one sample when none is left. Track lengths are literal,
-                # so the wait is resolved below from the same tick counts the
-                # native camera tracks were given.
+                # and one camera step when none is left. A linear track is
+                # short of its duration for a literal number of steps, but an
+                # approach track restarts its counter on every step that still
+                # moves (800b0898) and ends only when its truncated step is
+                # zero (800b0870), which depends on the live camera and actor
+                # positions. The native wait therefore samples the shot's
+                # tracks of this tag once per camera step.
                 blocking=True
-                commands.append(dict(type='wait',args=dict(ticks=0),**{'await':True}))
+                commands.append(dict(type='camera.wait',args=dict(components=[],frame_group=arg,period=sample_ticks),**{'await':True}))
                 clock=('camera_wait',arg);clock_waits[pc]=commands[-1]
             elif op in (0x65,0x66):
                 length=8
@@ -749,24 +767,32 @@ class GearEventCompiler:
                 if selector not in (0xf9,0xff,0xfd,0xfe) or flags:raise ValueError('Untranslated Gear camera anchor mode.')
                 if self.target not in geometry or self.actor not in geometry:raise ValueError('A Gear camera anchor requires battle geometry.')
                 selected=self.target if selector==0xff else origin if selector==0xfe else self.actor
-                args=dict(component='target' if op==0x65 else 'eye',actor=selected,height=geometry[selected]['height']*height/4096,ticks=max(1,duration),mode='approach' if arg&1 else 'linear')
+                # Retail 800a9a50 adds the elapsed vertical blanks (1 + 800ccc5c)
+                # to 800c3e88 and takes one step per two of them; it passes
+                # that step count to every Gear update (800a9db4) and to the
+                # camera update (800a9dec), whose outer loop 800b02b4..800b0a70
+                # steps the nine tracks once per count. Camera durations are
+                # therefore 30 Hz steps like bone durations: `ticks` is the
+                # length on the 60 Hz presentation clock and `period` the
+                # ticks per step, which is what an approach divides by.
+                args=dict(component='target' if op==0x65 else 'eye',actor=selected,height=geometry[selected]['height']*height/4096,ticks=max(1,duration)*sample_ticks,period=sample_ticks,group=mode,mode='approach' if arg&1 else 'linear')
                 if selector==0xf9:args['other_actor']=self.target
                 if geometry[selected].get('mixed'):
                     output=['rig_resources',self.actor,'camera_height']
                     effects.append(dict(op='copy',path=output,value_path=['battle_frames',selected,'camera_height'],scale=height/(4096*64)))
                     commands.append(dict(type='camera.bind',args=args,args_from=dict(height=output)))
                 else:commands.append(dict(type='camera.bind',args=args))
-                clock=('track',op-0x5e,mode,args['ticks'])
+                clock=('track',op-0x5e,mode,None)
             elif op==0x67:
                 length=10
                 mode,channel,flags,duration,start,finish=struct.unpack_from('<4B2h',self.code,pc+2)
                 if channel>6 or flags&~0x60 or arg&~0x21:raise ValueError('Untranslated Gear camera channel mode.')
                 angular=channel<3
                 factor=math.tau/4096 if angular else context.get('camera_scale',1)/64
-                args=dict(channel=('heading','target_heading','pitch','distance','target_distance','target_height','eye_height')[channel],start=start*factor,end=finish*factor,ticks=max(1,duration),relative_start=bool(flags&0x20),relative_end=bool(flags&0x40),shortest=angular,mode='approach' if arg&1 else 'linear',quantum=factor)
+                args=dict(channel=('heading','target_heading','pitch','distance','target_distance','target_height','eye_height')[channel],start=start*factor,end=finish*factor,ticks=max(1,duration)*sample_ticks,period=sample_ticks,group=mode,relative_start=bool(flags&0x20),relative_end=bool(flags&0x40),shortest=angular,mode='approach' if arg&1 else 'linear',quantum=factor)
                 if channel<2 and not arg&0x20:args.update(basis_actor=self.actor,basis_offset=math.pi)
                 commands.append(dict(type='camera.channel',args=args))
-                clock=('track',channel,mode,args['ticks'])
+                clock=('track',channel,mode,None if arg&1 else args['ticks'])
             elif op==0x62:
                 length=10
                 bone,x,y,z=struct.unpack_from('<4h',self.code,pc+2)
@@ -811,20 +837,57 @@ class GearEventCompiler:
                 effects.append(dict(op='set',path=['rig_resources',controlled,'busy'],value=bool(arg&1)))
             elif op==0x1d:
                 # Retail 800abf2c -> 800af678 starts a scripted transform track
-                # on bone `arg`: bytes flags, kind, group, repeat, then start
-                # xyz, end xyz and a duration in bone updates (20 bytes). Flags
-                # &7 picks rotation (+0x70), translation (+0x74) or scale
-                # (+0x78); 0x20/0x40 make start/end relative and 0x80 repeats
-                # it on child bones. Kind 2 (stored as 5, update 800a0d2c) is
-                # an angular acceleration: each update adds `end` to a running
-                # velocity and the velocity to the bone angle; at `duration`
-                # the acceleration is zeroed (800a0fe8) and, with repeat set,
-                # the bone keeps turning until OP08/0A releases its tracks.
-                # No bound rig command animates one bone of a posed rig, so
-                # the action stays rejected rather than dropping the motion.
+                # on bone `arg` (record `arg` of the rig, 0 the root): bytes
+                # flags, kind, group, repeat, then start xyz, end xyz and a
+                # duration in bone updates (20 bytes). Flags &7 picks the
+                # channel: 0 rotation (+0x70, shorts +0x54), 1 translation
+                # (+0x74, words +0x5c), else scale (+0x78, shorts +0x4c).
+                # 0x20/0x40 add the bone's current value to start/end and 0x80
+                # gives every descendant bone the same track (800af980). The
+                # track takes over the record the pose stream used, so the
+                # pose no longer drives that channel; the next pose (800a2548)
+                # or OP08 (800a2acc) takes it back unless the group is FF.
+                # Updates (800a0838, table 80070514 by kind+3; translation
+                # 8007053c) run once per bone step:
+                #  kind 0 (800a0af8): start + (end-start)*(n+1)/duration, the
+                #    start written at once (800af8e4); with repeat it restarts
+                #    from the start one step after the end (800a0fe0);
+                #  kind 1 (800a0bfc): adds (end-value)/duration until that is
+                #    zero on all axes, then writes the end;
+                #  kind 2 (800a0d2c): start is a velocity and end its change:
+                #    each step adds the change to the velocity and the velocity
+                #    to the bone; at `duration` the track ends, or with repeat
+                #    the change is zeroed (800a0fe8) and the bone keeps moving.
+                # Kinds 3..5 (hold, aim at a point) do not occur on disc 1.
                 length=20
                 if pc+length>len(self.code):raise ValueError('Truncated Gear bone transform track.')
-                raise ValueError(f'Gear action {self.action}: bone transform track (opcode 1d) has no native rig owner at {pc:#06x}')
+                flags,kind,group,repeat=struct.unpack_from('<4B',self.code,pc+2)
+                first=struct.unpack_from('<3h',self.code,pc+6);last=struct.unpack_from('<3h',self.code,pc+12);duration=struct.unpack_from('<h',self.code,pc+18)[0]
+                if arg==0:raise ValueError(f'Gear action {self.action}: untranslated transform track on the Gear root at {pc:#06x}')
+                if flags&0x18:raise ValueError(f'Gear action {self.action}: unverified bone transform track flags {flags:#04x} at {pc:#06x}')
+                if flags&7>1:
+                    # Bone scales are only applied by the matrix builder that
+                    # OP1E selects (8009f1c4); 8009ef3c scales the root alone.
+                    raise ValueError(f'Gear action {self.action}: untranslated bone scale track at {pc:#06x}')
+                if kind>2:raise ValueError(f'Gear action {self.action}: untranslated bone transform track kind {kind} at {pc:#06x}')
+                if group==0xff:raise ValueError(f'Gear action {self.action}: untranslated persistent bone transform track at {pc:#06x}')
+                if duration<1 or repeat>1:raise ValueError(f'Gear action {self.action}: invalid bone transform track at {pc:#06x}')
+                # The velocity of kind 2 is a 16-bit word: relative operands
+                # add an unknown bone value to it, and a translation velocity
+                # that leaves the word wraps (a rotation's wrap is whole turns).
+                if kind==2 and (flags&0x60 or flags&7 and any(abs(a+b*duration)>0x7fff for a,b in zip(first,last))):raise ValueError(f'Gear action {self.action}: unverified accelerating bone transform track at {pc:#06x}')
+                if not geometry:raise ValueError('A Gear bone transform track requires its battle geometry.')
+                if flags&7:
+                    scale,quantum=(1/64,-1/64,1/64),1/64
+                else:
+                    # The pose convention of RigAssetImporter.rotation.
+                    scale,quantum=(-math.tau/4096,math.tau/4096,-math.tau/4096),math.tau/4096
+                for bone in (self.subtree(arg) if flags&0x80 else [arg]):
+                    if bone*4>len(links):raise ValueError('A Gear bone transform track references an absent bone.')
+                    commands.append(dict(type='rig.track',args=dict(actor=self.actor,node=f'Bone{bone-1}',channel='position' if flags&7 else 'rotation',curve=('linear','approach','accelerate')[kind],
+                        start=[value*factor for value,factor in zip(first,scale)],end=[value*factor for value,factor in zip(last,scale)],steps=duration,period=sample_ticks,
+                        relative_start=bool(flags&0x20),relative_end=bool(flags&0x40),**{'continue':bool(repeat)},rotation_order='xyz',quantum=quantum)))
+                bone_tracks.append((pc,group))
             else:raise ValueError(f'Gear action {self.action}: unsupported opcode {op:02x} at {pc:#06x}')
             if any(pc<start<pc+length for start in spans):raise ValueError('Gear branch overlaps an instruction.')
             spans[pc]=pc+length
@@ -858,11 +921,24 @@ class GearEventCompiler:
             nodes[key]=dict(transitions=[edge])
             if not terminal:pending.append((pc+length,self.bank,wait_looping,controlled,ability))
         if not nodes or not any(any("end" in edge for edge in node["transitions"]) for node in nodes.values()):raise ValueError('A Gear action has no verified termination.')
-        # Resolve the polled waits. State is (camera tracks, looping pose):
-        # camera is None until OP68 empties it, then (channel, tag, ticks left
-        # or None once an unmeasured wait has passed); the pose is (ticks to
-        # its next wrap, period). Joins that disagree and callback entries are
-        # unknown, and a wait that needs an unknown value rejects the action.
+        if bone_tracks:
+            # OP0A frees the tracks of bone `arg` alone (800ab49c -> 800a216c)
+            # and is lowered as a stop of the whole rig, which also ends the
+            # scripted bone tracks. That is only the same where the part is
+            # put away by the next instruction. OP21 would also wait for a
+            # scripted track of its group (800a1004), which rig.wait ignores.
+            for pc in bone_releases:
+                if self.code[pc+2:pc+3]!=b'\x16':raise ValueError(f'Gear action {self.action}: untranslated single-bone track release beside a bone transform track at {pc:#06x}')
+            for pc,group in group_waits:
+                if any(group==track for _,track in bone_tracks):raise ValueError(f'Gear action {self.action}: untranslated animation wait on a bone transform track at {pc:#06x}')
+        # Resolve the looping-pose waits and place the camera waits. State is
+        # (camera tracks, looping pose): camera is None until OP68 empties
+        # it, then (channel, tag, ticks left; None for an approach track, a
+        # binding, or once an unmeasured wait has passed); the pose is (ticks
+        # to its next wrap, period). Joins that disagree and callback entries
+        # are unknown. A camera wait outside a known shot and a pose wait
+        # whose phase is unknown reject the action; a camera wait on tracks
+        # of unknown length is measured natively and makes the phase unknown.
         def elapse(state,ticks):
             camera,cycle=state
             if ticks is None:return (None if camera is None else tuple((channel,tag,left if left==0 else None) for channel,tag,left in camera)),None
@@ -878,11 +954,15 @@ class GearEventCompiler:
             if kind=='camera':return (() if operation[1] else None),cycle
             if kind=='track':return (camera if camera is None else tuple(sorted([entry for entry in camera if entry[0]!=operation[1]]+[operation[1:]]))),cycle
             if kind=='camera_wait':
-                tagged=None if camera is None else [left for channel,tag,left in camera if tag==operation[1]]
-                if tagged is None or None in tagged:
+                if camera is None:
                     if resolve:raise ValueError('A Gear camera wait needs the tracks issued since its camera frame began.')
                     return elapse(state,None)
-                ticks=max([sample_ticks]+tagged)
+                tagged=[left for channel,tag,left in camera if tag==operation[1]]
+                if None in tagged:
+                    # The tagged tracks have settled when the wait returns.
+                    camera,cycle=elapse(state,None)
+                    return tuple((channel,tag,0 if tag==operation[1] else left) for channel,tag,left in camera),cycle
+                return elapse(state,max([sample_ticks]+tagged))
             else:
                 if cycle is None or not cycle[0]:
                     if resolve:raise ValueError('Untranslated completion wait on a looping Gear pose.')

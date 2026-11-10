@@ -1,4 +1,5 @@
 """Synthetic Gear program contracts, independent of retail meshes and text."""
+import math
 import struct
 from types import SimpleNamespace
 import unittest
@@ -152,25 +153,90 @@ class GearEventsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'looping Gear pose'):
                 self.compiler(bytes.fromhex(code)).compile()
 
-    def test_camera_wait_lasts_as_long_as_the_tracks_carrying_its_tag(self):
+    def test_camera_wait_samples_the_tracks_carrying_its_tag_once_per_camera_step(self):
         code='68 00 67 01 01 00 00 08 00 00 00 00 67 01 00 03 00 0c 00 00 00 00 69 00 69 01 69 02 02 00'
         nodes=self.compiler(bytes.fromhex(code)).compile()['catalog'][0]['nodes']
-        self.assertEqual([nodes[key]['transitions'][0]['commands'] for key in ('pc.0016','pc.0018','pc.001a')],[[dict(type='wait',args=dict(ticks=ticks),**{'await':True})] for ticks in (12,2,2)])
+        self.assertEqual([nodes[key]['transitions'][0]['commands'] for key in ('pc.0016','pc.0018','pc.001a')],[[dict(type='camera.wait',args=dict(components=[],frame_group=tag,period=2),**{'await':True})] for tag in (0,1,2)])
         self.assertEqual(nodes['pc.001a.waiting']['transitions'][0]['to'],'pc.001c')
-        # A later track on the same channel replaces the earlier one and its tag.
-        nodes=self.compiler(bytes.fromhex('68 00 67 01 01 00 00 08 00 00 00 00 67 01 00 00 00 05 00 00 00 00 69 01 69 00 02 00')).compile()['catalog'][0]['nodes']
-        self.assertEqual([nodes[key]['transitions'][0]['commands'][0]['args']['ticks'] for key in ('pc.0016','pc.0018')],[2,3])
+        # Camera durations are 30 Hz steps: eight steps are sixteen presentation ticks, and the wait tag names the track.
+        self.assertEqual({key:nodes['pc.0002']['transitions'][0]['commands'][0]['args'][key] for key in ('ticks','period','group','mode')},dict(ticks=16,period=2,group=1,mode='approach'))
+        self.assertEqual({key:nodes['pc.000c']['transitions'][0]['commands'][0]['args'][key] for key in ('ticks','period','group')},dict(ticks=24,period=2,group=0))
+
+    def test_camera_wait_keeps_the_pose_phase_only_for_tracks_of_literal_length(self):
+        # A linear distance track of four steps, then a looping 12-sample pose: the wait takes the track's eight
+        # ticks, so the pose wraps sixteen ticks later. An approach track ends when it converges, which is not
+        # known at installation, so a pose wait behind it has no measured phase.
+        nodes=self.compiler(bytes.fromhex('68 00 67 00 00 03 00 04 00 00 00 00 11 00 00 01 69 00 21 00 02 00')).compile()['catalog'][0]['nodes']
+        self.assertEqual(nodes['pc.0012']['transitions'][0]['commands'],[dict(type='wait',args=dict(ticks=16),**{'await':True})])
+        with self.assertRaisesRegex(ValueError,'looping Gear pose'):
+            self.compiler(bytes.fromhex('68 00 67 01 00 03 00 04 00 00 00 00 11 00 00 01 69 00 21 00 02 00')).compile()
+        # Tracks of another tag do not hold the wait: one camera step.
+        nodes=self.compiler(bytes.fromhex('68 00 67 00 01 03 00 04 00 00 00 00 11 00 00 01 69 00 21 00 02 00')).compile()['catalog'][0]['nodes']
+        self.assertEqual(nodes['pc.0012']['transitions'][0]['commands'][0]['args'],dict(ticks=22))
 
     def test_camera_wait_needs_every_track_since_the_frame_began(self):
-        for code in ('69 00 02 00','67 01 00 03 00 0c 00 00 00 00 69 00 02 00','68 00 67 01 00 03 00 0c 00 00 00 00 21 fe 69 00 02 00','68 00 67 01 00 03 00 0c 00 00 00 00 0f 00 69 00 02 00'):
+        for code in ('69 00 02 00','67 01 00 03 00 0c 00 00 00 00 69 00 02 00','68 00 67 01 00 03 00 0c 00 00 00 00 0f 00 69 00 02 00'):
             with self.assertRaisesRegex(ValueError,'camera wait'):
                 self.compiler(bytes.fromhex(code)).compile()
 
-    def test_bone_transform_track_is_decoded_but_not_dropped(self):
-        with self.assertRaisesRegex(ValueError,'bone transform track \\(opcode 1d\\) has no native rig owner at 0x0000'):
-            self.compiler(bytes.fromhex('1d 2a 00 02 00 01 00 00 00 00 00 00 40 00 00 00 00 00 10 00 02 00')).compile()
+    def bone_track(self,code,bones=2):
+        compiler=self.compiler(bytes.fromhex(code))
+        # Bone 1 is a root part; every further bone hangs off the one before it.
+        compiler.rig.data1=[b'',b'',b''.join(struct.pack('<2h',0,bone-1) for bone in range(bones))]
+        compiler.context={'actors':{'4':{'position':dict(x=0,y=0,z=0),'height':8}}}
+        return compiler
+
+    def test_bone_transform_track_spins_the_detached_part_on_the_pose_clock(self):
+        # Clawknight action 39: bone 42, rotation, kind 2, repeat; 0x40/4096 turn per step^2 about X for 16 steps.
+        nodes=self.bone_track('1d 2a 00 02 00 01 00 00 00 00 00 00 40 00 00 00 00 00 10 00 02 00',42).compile()['catalog'][-1]['nodes']
+        command,=nodes['pc.0000']['transitions'][0]['commands']
+        self.assertEqual(command['type'],'rig.track')
+        args=dict(command['args']);start,end,quantum=args.pop('start'),args.pop('end'),args.pop('quantum')
+        self.assertEqual(args,dict(actor='4',node='Bone41',channel='rotation',curve='accelerate',steps=16,period=2,relative_start=False,relative_end=False,rotation_order='xyz',**{'continue':True}))
+        self.assertEqual(start,[0,0,0]);self.assertAlmostEqual(quantum,math.tau/4096)
+        # Pose rotations negate X and Z (RigAssetImporter.rotation).
+        self.assertAlmostEqual(end[0],-64*math.tau/4096);self.assertEqual(end[1:],[0,0])
+        self.assertEqual(nodes['pc.0000']['transitions'][0]['to'],'pc.0014')
+
+    def test_bone_transform_track_channels_curves_and_descendants(self):
+        # Translation, kind 1, relative start and end, repeated on the child bone (flags 0xe1).
+        commands=self.bone_track('1d 01 e1 01 00 00 40 00 80 00 c0 00 00 01 00 02 00 03 05 00 02 00').compile()['catalog'][-1]['nodes']['pc.0000']['transitions'][0]['commands']
+        self.assertEqual([command['args']['node'] for command in commands],['Bone0','Bone1'])
+        for command in commands:
+            args=command['args']
+            self.assertEqual((args['channel'],args['curve'],args['steps'],args['relative_start'],args['relative_end'],args['continue'],args['quantum']),('position','approach',5,True,True,False,1/64))
+            self.assertEqual((args['start'],args['end']),([1,-2,3],[4,-8,12]))
+        linear,=self.bone_track('1d 02 00 00 01 00 00 00 00 00 00 00 00 fc 00 00 00 00 14 00 02 00').compile()['catalog'][-1]['nodes']['pc.0000']['transitions'][0]['commands']
+        self.assertEqual((linear['args']['node'],linear['args']['curve'],linear['args']['steps']),('Bone1','linear',20))
+        self.assertAlmostEqual(linear['args']['end'][0],math.tau/4)
+
+    def test_bone_transform_track_rejects_what_has_no_established_owner(self):
+        for code,message in (
+            ('1d 00 00 02 00 01 00 00 00 00 00 00 40 00 00 00 00 00 10 00 02 00','on the Gear root at 0x0000'),
+            ('1d 01 02 00 00 00 00 10 00 10 00 10 00 02 00 02 00 02 08 00 02 00','bone scale track'),
+            ('1d 01 00 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 08 00 02 00','track kind 3'),
+            ('1d 01 00 02 ff 01 00 00 c0 00 00 00 00 00 00 00 00 00 01 00 02 00','persistent bone transform track'),
+            ('1d 01 08 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 08 00 02 00','track flags 0x08'),
+            ('1d 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 02 00','invalid bone transform track'),
+            ('1d 03 00 02 00 01 00 00 00 00 00 00 40 00 00 00 00 00 10 00 02 00','absent bone'),
+            ('1d 01 20 02 00 01 00 00 00 00 00 00 40 00 00 00 00 00 10 00 02 00','unverified accelerating bone transform track'),
+            ('1d 01 01 02 00 01 00 00 00 00 00 00 00 0e 00 00 00 00 10 00 02 00','unverified accelerating bone transform track'),
+            # OP0A frees one bone's tracks; the stop it lowers to would also end the scripted track.
+            ('1d 01 00 02 00 01 00 00 00 00 00 00 40 00 00 00 00 00 10 00 0a 00 02 00','single-bone track release'),
+            # OP21 of the track's group would wait for the scripted track as well.
+            ('1d 01 00 00 00 00 00 00 00 00 00 00 40 00 00 00 00 00 10 00 21 00 02 00','animation wait on a bone transform track')):
+            with self.assertRaisesRegex(ValueError,message):self.bone_track(code).compile()
         with self.assertRaisesRegex(ValueError,'Truncated Gear bone transform track'):
             self.compiler(bytes.fromhex('1d 2a 00 02 00 01 00 00')).compile()
+        with self.assertRaisesRegex(ValueError,'requires its battle geometry'):
+            self.compiler(bytes.fromhex('1d 01 00 02 00 01 00 00 00 00 00 00 40 00 00 00 00 00 10 00 02 00')).compile()
+
+    def test_action_past_the_rig_table_is_rejected_by_name(self):
+        # Sword Seraph: poses + 48 actions, and a decision routine that asks for action 48.
+        rig=SimpleNamespace(data2=[[b'poses']+[bytes.fromhex('0200')]*48,b''],parts=lambda value:value,auxiliary_data={})
+        self.assertEqual(GearEventCompiler(rig,47,'3').code,bytes.fromhex('0200'))
+        with self.assertRaisesRegex(ValueError,'Gear action 48 lies past the 48 actions of its rig'):
+            GearEventCompiler(rig,48,'3')
 
     def test_unknown_action_instructions_do_not_silently_complete(self):
         with self.assertRaisesRegex(ValueError,'unsupported opcode 7f'):
@@ -359,7 +425,7 @@ class GearEventsTests(unittest.TestCase):
         program=compiler.compile()
         nodes=program['catalog'][-1]['nodes']
         binding=nodes['pc.0002']['transitions'][0]['commands'][0]
-        self.assertEqual(binding,dict(type='camera.bind',args=dict(component='target',actor='4',other_actor='5',height=4,ticks=12,mode='approach')))
+        self.assertEqual(binding,dict(type='camera.bind',args=dict(component='target',actor='4',other_actor='5',height=4,ticks=24,period=2,group=0,mode='approach')))
         channel=nodes['pc.000a']['transitions'][0]['commands'][0]['args']
         self.assertEqual((channel['channel'],channel['start'],channel['end']),('distance',16,28.875))
         self.assertTrue(channel['relative_start'] and channel['relative_end'])
