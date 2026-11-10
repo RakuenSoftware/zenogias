@@ -81,6 +81,7 @@ python tests/validate_enemy_decisions.py --owned-disc
 .venv/bin/python tests/validate_ability_targeting.py disc1.bin
 .venv/bin/python tests/validate_item_transaction.py disc1.bin
 .venv/bin/python tests/validate_target_markers.py disc1.bin
+.venv/bin/python tests/validate_gear_combat.py disc1.bin
 ```
 
 The battle-interface exporter runs bounded retail drawing callbacks offline.
@@ -209,6 +210,37 @@ paths must allocate zero managed bytes. Run this audiovisual check on an isolate
 display after building; the pure domain contracts above remain headless checks.
 Actor bounds, interaction, facing, collision-layer policy, rotations and camera
 constraints use typed renderer calls; their displaced command parsers are removed.
+
+`tests/field_runtime_ops_contracts.tscn` runs the same way and covers smaller field
+state owners. The game clock (94/95/96) is campaign state on `XenoWorld`: a mode
+word, a field-frame counter and script variable 10 (minutes in the high byte,
+seconds in the low byte). `FieldView.AdvanceSourceTick` steps it once per field
+source tick before the frame's scripts, through the observed variable binding, so
+scripts waiting on the word wake. Every 31st frame an unstopped clock (mode bit
+0x80 clear) counts up through 61 second values per minute, or down to rest at zero
+when mode bit 0x04 is set. Battles and the world map do not step it, and the mode
+is not saved. Retail draws no timer for it; the fields only compare the word with
+zero. The same scene checks the instant party placement requested by fe b5, the
+fe 05 walkmesh-layer branch, the fe 39 pad-walk scale, fe af bone points and bound
+e7 / fe 3f colour bytes. `screen.clip` (fe 9e) blacks out everything outside the
+source rectangle, which is checked on rendered pixels. Retail leaves the previous
+frame-buffer contents outside the rectangle; the fields that use it wipe open from
+an empty rectangle, so that retained image is not reproduced.
+
+`tests/field_surface_carry_contracts.tscn` covers source flags4 0x80 and 0x40
+(opcode f8), converted as `actor.collision_surface` with `enabled` and `carry`.
+Retail 0x80084158 probes a 0x80 entity's model under the moving body: a body above
+its top, or up to 16 source units below it, stands on that top; a top clearing the
+body's head is passed under; anything else stops the body. The stood-on entity is
+kept at body +0x74 while the walkmesh lies at least 10 units below the top, and the
+body takes that entity's own step. 0x800828d0 then turns a controlled body about a
+supporter whose flags4 has both bits by its change of Y rotation, at the distance
+measured while the body is not sliding. The shared `FieldScene.MoveActor` owns all
+of this for the controlled body (`PlayerSupport`, `ActorCarrySurfaces`); the scene
+checks stepping on, the edge stop, passing under, jump landing, turning with the
+model, surface travel, the flush case and zero managed allocation. The engine's
+own `FIELD_SURFACE_CARRY_CONTRACT_OK` contract mirrors it but cannot run from the
+pinned copy.
 Collision policies are prepared once and shared as immutable configuration.
 Whole-style and whole-position assignments bind concrete structs on their owners.
 The shared record-binding contract verifies released JSON, component notifications,
@@ -218,9 +250,48 @@ The converter no longer emits a second roster-rebuild operation. Party-slot view
 read active membership directly and return the original empty-slot sentinel.
 The qualifier also checks full-party admission, unchanged membership and direct
 availability changes without allocating during repeated joins/removals.
+A party member can also join after its field has loaded (`fe 18`/`fe c6` followed
+by `fe 1a`). Retail 0x8008b978 then resets the entity record of the first actor
+whose initializer starts `16 <character>`, copies the leader's placement, runs
+that initializer synchronously and gathers the following party actors on the
+leader; in Gear graphics mode it does the same for the Gear actor registered for
+the joined party slot. The converter lowers this to ordinary flow effects on the
+joining actor (default flags, a new script generation, the cleared
+`initialized` word and count that restart its own script-0 flow) and waits for
+that initializer before the calling script continues. `actor.reinitialize` and
+`party.regroup` own the scene side. There is no runtime opcode path.
+`tests/validate_party_reinitialization.py disc1.bin --installation=<owned install>`
+converts field 625 unmodified, requests its original party-change script
+(actor 1, script 4) headlessly and checks the two joining actors against the
+canonical roster. It selects the field's initializers, that script and the
+joining actors' update scripts; pass `--whole-field` to run every controller.
+The Gear-mode branch and a parked initializer's restart have conversion tests
+only. Party identity 11 is Margie as a field guest (directory 4 file 16); the
+kernel has no twelfth character record, so her joins and `16 0b` actors stay
+explicit conversion errors until the roster has a field-only guest membership.
 The owned-field qualifier also accepts `--field-program=<converted-program>`.
 Its ready-state idle fixture validates original source waits independently of
 the unconverted render initializers; it is not a village-completion claim.
+
+Field registers that scripts read back are typed field state, reset with the
+field. `input/enabled_mask` is opcode d5's pad mask (800b217a, 0xffff on entry):
+the source button word has the retail logical layout (L1 0x4, R1 0x8, menu 0x10,
+confirm 0x20, cancel/run 0x40, jump 0x80, Select 0x100, Start 0x800, up/right/
+down/left 0x1000-0x8000), and the mask filters it before scripts, movement,
+dialogue and the menu read it. Press edges come from the unmasked word, so a
+button held through an unmask is held, not pressed. Battles read the pad
+unmasked. The scene's manual camera rotation reads its own actions; the script's
+request is kept and switched off while the mask drops both rotation buttons.
+`presentation/camera/snapshot/*` are the hidden registers 800af938 / 800af936 /
+800af930 that 99 and fe 6d fill from `presentation/camera/follow/*`: the 12-bit
+heading, the pitch in degrees and distance*zoom>>12, the units a0 takes, so a
+variable-operand a0 restores a snapshot. `presentation/camera/<part>/goal` is
+the pre-response destination (800af8b0 / 800af8c0) that ad/ae and the 60/64/ab
+captures read; `current` stays the eased position that fe a8/a9 read. A 74
+sound chosen by a variable binds a table over every value its variable is
+proven to hold. `tests/field_register_contracts.tscn` checks these against the
+shared scene and audio owners on an isolated display, with zero managed bytes
+on the repeated path.
 
 Dialogue messages and box styles are typed data. Reopening a prepared layout
 reuses its native controls and shaped pages; choice navigation does not modify
@@ -472,6 +543,33 @@ check validates signed accumulation, wrapping, independent strips, imported
 mipmaps and untouched pixels on an isolated display. Native fog spans below 100
 source units retain their preceding range while their color still updates.
 
+Three further field instructions change pictures the scripts do not own as
+actors. `fe d4` (US80086fd0) draws 33 screen sprites from the shared field page:
+the installer crops the 16x16 pointer and the 8x8 marker into a hidden
+`field.sprites` screen drawing, and `screen.sprites`, `screen.sprite` and
+`screen.sprite.color` drive `XenoScreenSprites`. A sprite is shown only for the
+source tick whose script drew it, as the original links it into one frame's
+ordering table. `fe 77` (US8008a2e8) uploads a directory-4 TIM (file `0x7fb+N`)
+over VRAM; the installer applies each upload to the decoded VRAM, saves every
+field texture that changes, and the instruction becomes an ordinary
+`textures.patch`. Uploads to `(704,256)` are the full-screen picture of
+`fe 9c`/`fe 9d`, which has no converted overlay yet and stays rejected. `fe dd`
+(US800871b0) captures palette rows and rewrites them scaled by `factor/32` per
+5-bit channel (US80026f44; a non-zero colour never becomes transparent zero).
+Each installed texture reads one palette row, so `palette_rows` in the field
+document names the textures of each faded row and `XenoPaletteFades` applies
+the same per-colour function to their decoded pixels, including textures a
+palette upload replaced. A capture's rows that the script never scales upload
+uninitialised heap in retail; they are left unchanged. A faded texture that
+also carries animated strips is still an installation error.
+
+`tests/validate_texture_effects.py <owned disc> --output=<private dir>` installs
+fields 305, 273 and 655, checks the sprite cells and each uploaded replacement
+against the disc's VRAM, and runs the bound commands on an isolated display:
+drawn sprites must reach the screen for exactly their tick, and every scaled
+picture must equal the texture decoded from the scaled palette row byte for
+byte, also after a second capture and after an upload.
+
 Installed Gear libraries have distinct field/formation resource identities.
 This prevents Rankar's model and animation definitions from replacing the
 opening battle's resources. The production installation check verifies each
@@ -484,14 +582,47 @@ binds the active party's drawings and required children and observers. Original
 sprite banks are decoded once per bank in a scene, with independent actor clocks.
 Installed JSON is parsed from UTF-8 bytes without intermediate text copies.
 
-The owned-disc physical oracle checks 1,785 on-foot/mounted cases and 158,865
-assertions against the retail routine, including Weltall's seven records,
+The owned-disc physical oracle checks 5,457 on-foot/mounted cases and 670,411
+assertions against the retail routines, including Weltall's seven records,
 component power, pilot-only modifiers, Gear armor and resistance, post-hit
 handling, and source RNG; measured physical commands allocate zero bytes.
 `validate_native_encounters.py` also prepares the original field-2/formation-2
 Gear encounter, imports its five enemy decisions and separate formation sides,
 and executes all seven Weltall records through WOL's exact playback receipts.
 This domain check does not qualify Gear player controls or audiovisual playback.
+Retail 80094230 sends every mounted attacker to the Gear driver (8009c198), whose
+kind table at 800c34dc is not the on-foot table. The native rules follow it: the
+Gear hit roll (8009d3a0: thresholds 85, -60 for an attacker carrying Gear
+condition 10h, +30 for such a recipient, guard grazes below 95), the 4x-3x
+formula with its own variance and graze division (8009cbc4), Ether amplified by
+Gear byte 9eh over 4, the weapon rider, the post routine (8009c6e8) and the Gear
+condition timers (80099cf0). Kind 1 is the Gear status handler (8009dbfc), kind
+4 repair, kinds 6/7 fuel loss/restore. A party Gear's part bonuses are folded
+when read, as the battle initializer 80097d5c folds them (armour 70h+40h, Ether
+defence 72h+42h, 9ch+4ch, 9fh+4dh, 9eh+54h, power scale 74h+56h); no encounter
+copy of the Gear record exists. `validate_physical_damage.py --owned-disc`
+runs more than 3,200 `gear_driver_*` cases against those routines with the
+Calamity encounter's own combatants, including seeds placed on each side of every
+roll threshold. Mounted enemies' records are installed separately
+(`enemy_gear_attacks`) because the same kind byte means something else on foot.
+
+Party Gears keep an attack level for the encounter (retail entity +148h). Each
+calculated basic attack raises it up to a ceiling (+149h) that the initializer
+derives from the pilot's learned Gear Deathblow word: bits 1c00h, 380h and 70h
+allow levels 1, 2 and 3. The attack page (80083948) takes the three strength
+inputs: the first queues basic record 0..2; if the level latched at turn start
+(800d2c34) is at least that strength, tier `strength` opens and a second input
+queues Deathblow record `3 + 3*(first-1) + (second-1)` when its learned bit is
+set. Each record spends its own fuel word (+24h). A tier-N Deathblow leaves the
+level at latch-N (8009c4b4). Cancel after the first input, an unopened tier or a
+tier with nothing learned ends the turn. Charge (80082d84) sets the guard flag
+and restores 30 fuel plus 20 per attack level. Mode 4 (the level above 3, its
+records 12..14), Booster and the special-option page are not converted; a
+Deathblow whose drawing does not convert is installed as unavailable.
+`tests/validate_gear_combat.py disc1.bin` runs the retail initializer, turn
+snapshot, attack page, level update and Charge offline over 3,136 input
+sequences and compares the native encounter step by step.
+
 Enemy word-to-command conversion shifts before narrowing to an 8-bit field, so
 target masks retain their high byte; word unions preserve aliased operands.
 
@@ -640,6 +771,37 @@ explanations; its layout is newly written and is not a reproduction of the origi
 Upgrades, inventory purchases/sales and HP/fuel servicing edit the existing roster
 and inventory records. Old saves recover original part identities on the first shop visit.
 
+Field menu instructions bind to typed field state. `fe 4f`/`fe 50` clear/set
+`XenoFieldState.MenuDisabled` (800b21d0), the byte the original menu button tests
+before it opens the main menu; `fe 53`/`fe 54` write it together with the compass
+byte. The main menu itself is not implemented, so nothing reads the flag yet.
+`fe 56 v` and `fe cf field entry` raise menu request 1, the party organisation
+screen: the player exchanges one unlocked party member with one unlocked reserve
+member (recruited and inside the party frame mask), cannot leave a slot empty, and
+the same roster records move when the screen closes. `fe 56` also stores `v` in
+variable 2 and `XenoFieldState.SavedEntry`; saves do not read that copy yet.
+`fe 58 n` raises menu request 3, name entry for name slot `n` (0..10 characters,
+11..30 Gears): nine glyphs for a character, ten for a Gear, never empty, starting
+from the current name so an immediate End keeps the default. Entered names live
+in `XenoWorld.Names` and in saves. Installed dialogue still prints its converted
+names. Both screens are native keyboard/controller layouts, not reproductions of
+the original artwork. Party actors bound when the field loaded keep their
+sprites until the next field load.
+
+The field compass is installed with each field (`compass-*.png` and the
+`compass` geometry in the field document) and drawn by `FieldCompass` through
+the shared `FieldScene.Compass` hook: the dial and its N/E/S/W glyphs follow the
+field camera, the pointer turns toward the player's facing at the original rate,
+and `fe 51`..`fe 54` show or hide it. Fields installed before this change have
+no compass artwork and show none until they are reinstalled.
+
+`tests/validate_field_menus.tscn -- --compass=<folder> [--capture=<folder>]`
+runs these instructions through the real bindings, input and renderer on an
+isolated display. `<folder>` holds `compass.json` and the four images written
+by `FieldAssetImporter.export_compass`. `FieldMenuContracts` in the domain
+contracts covers the exchange, lock, name-length and save rules without
+retail content.
+
 Continue with `validate_transport.tscn --cave-return` to walk66→65 entry2
 and restore both mounted pilots with their purchased parts. `--cave-sensor`
 uses normal movement and jump input to reach the Waterfall Grotto sensor,
@@ -707,6 +869,53 @@ dotnet run --project tests/domain/XenoDomainContracts.csproj -- --angle-step-cas
 
 The oracle executes the retail routine for edge and random operands; the
 contract replays every 16-bit case through the compiled field binding.
+
+The Battling lobby's launch and result instructions lower to typed state; the minigame itself has
+no native owner yet, so a launch stops the scene with an explicit error. fe bf (80087848) stores
+six byte operands at 8005061c..80050621 and hands off to the Battling program (kernel module 4,
+disc file 35 at 8006faf0, entry 80088e90) through the same snapshot-and-resume exit as a resumed
+scripted battle; it lowers to the awaited `battling.play` command carrying `launch`, `rule`,
+`player_gear`, `opponent_gear`, `rounds` and `level`, bound to `BattlingHandoffState`. fe c0
+(80087800) copies the program's result byte 80050622 to a script variable and lowers to a copy
+from `battling/result`. `BattlingRules.RoundResult` is the program's result classification
+(80075060 with its HP-fraction helper 8008f4f4): 1..3 for a player-1 round win by remaining HP
+and 0x81..0x88 for a loss.
+
+```sh
+.venv/bin/python tests/validate_battling_result.py disc1.bin --export-cases=.cache/typed-rules/battling-result.json
+dotnet run --project tests/domain/XenoDomainContracts.csproj -- --battling-result-cases=.cache/typed-rules/battling-result.json
+```
+
+The oracle executes both retail routines on the original overlay for edge and random fighter
+records; the contract replays them through the typed rule and reads the result register through
+the compiled fe c0 effect.
+
+Five more field instructions lower to typed state and commands; none is route-qualified.
+fe 6a (8008a604) stores the ordering-table boundary N at 800b21d4: the frame links only slots
+N..0 and hangs the panorama on slot N, and the model renderer sorts by view depth / 16 (AVSZ
+with ZSF3 0x155, shifted by the field's [80050100] = 2), so N is a far cull at (N + 1) / 4
+world units. It lowers to `camera.depth_limit`, which sets the scene camera's far plane; the
+clip-space panorama is unaffected and 4095 restores the camera's own far plane. Retail starts
+every field at N = 0x720 (80070990); the runtime applies a boundary only once a script
+issues one. fe b8 (80087de0) writes the battle-entry mode for random encounters (800b2355)
+or scripted battles (800b2356); each launch copies its register to `battle_entry/selected`
+and `BattleHandoff.Entry` carries it to the battle scene. The modes are documented on
+`BattleEntryMode`; the entry transitions themselves and the field-music stop that mode 4
+skips are not presented yet. fe 0f (8008c938) lowers to `music.transpose`, a semitone ramp
+on the shared audio owner's pitch-shift effect that composes with the tempo ramp. fe d5/d6/d7
+read and store seven campaign words at `[8005a39c]+1844..1856` (`marker_registers`, saved).
+fe d0 (8008764c) lowers to `roster.overwrite`: `XenoWorld.OverwriteCharacter` copies one
+character record over another in place, once, and sets the +22b6 bits retail sets for
+records 9 and 10 (`record_overwrites`, saved).
+
+```sh
+gamescope --backend headless -w 960 -h 672 -W 960 -H 672 -- addons/wol_engine/.dependencies/godot-api/editor/Godot_v4.7.2-stable_mono_linux.x86_64 --display-driver x11 --audio-driver Dummy --rendering-method gl_compatibility --path . res://tests/authored_register_contracts.tscn -- --capture=.cache/authored-depth-limit.png
+```
+
+The contract renders a near and a far box over a panorama and requires the authored
+boundary to remove only the far box, then checks the entry registers through real battle
+handoffs, the transposition against a tempo change, the marker registers and a complete
+record overwrite through a save.
 
 `python tests/validate_field_gears.py disc1.bin --installation=... --field-assets=...`
 checks boarding and dismounting with installed art, beginning both on foot and

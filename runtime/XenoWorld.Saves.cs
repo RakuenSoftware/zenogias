@@ -15,8 +15,11 @@ public sealed partial class XenoWorld
         writer.WriteNumberValue(GeometryRegisters.At21A0); writer.WriteNumberValue(GeometryRegisters.At21A4); writer.WriteNumberValue(GeometryRegisters.At21A2);
         writer.WriteNumberValue(GeometryRegisters.At21A6); writer.WriteNumberValue(GeometryRegisters.At21AA); writer.WriteNumberValue(GeometryRegisters.At21A8); writer.WriteEndArray();
         writer.WriteStartArray("script_registers"); foreach (ushort register in ScriptRegisters) writer.WriteNumberValue(register); writer.WriteEndArray();
+        writer.WriteStartArray("marker_registers"); foreach (ushort register in MarkerRegisters) writer.WriteNumberValue(register); writer.WriteEndArray();
+        writer.WriteNumber("record_overwrites",RecordOverwrites);
         writer.WriteStartArray("active"); foreach (var member in Roster.Active) writer.WriteNumberValue(member.Id); writer.WriteEndArray();
         writer.WriteStartArray("characters"); foreach (var member in Roster.Active) member.WriteSave(writer); foreach (var member in Roster.Inactive) member.WriteSave(writer); writer.WriteEndArray();
+        writer.WritePropertyName("names"); Names.WriteSave(writer);
         writer.WritePropertyName("inventory"); Inventory.WriteSave(writer); writer.WriteEndObject();
     }
     public static XenoWorld ReadSave(JsonElement source)
@@ -28,6 +31,17 @@ public sealed partial class XenoWorld
             if(registers.GetArrayLength()!=world.ScriptRegisters.Length)throw new ArgumentException("A save has the wrong script register count.");
             int register=0;foreach(var value in registers.EnumerateArray())world.ScriptRegisters[register++]=value.GetUInt16();
         }
+        if(source.TryGetProperty("marker_registers",out var markers))
+        {
+            if(markers.GetArrayLength()!=world.MarkerRegisters.Length)throw new ArgumentException("A save has the wrong marker register count.");
+            int marker=0;foreach(var value in markers.EnumerateArray())world.MarkerRegisters[marker++]=value.GetUInt16();
+        }
+        if(source.TryGetProperty("record_overwrites",out var overwrites))
+        {
+            world.RecordOverwrites=overwrites.GetUInt16();
+            if((world.RecordOverwrites&~0x3000)!=0)throw new ArgumentException("A save has unknown character record overwrite flags.");
+        }
+        if(source.TryGetProperty("names",out var names))world.Names.ReadSave(names);
         var variables=source.GetProperty("variables");
         if (variables.GetArrayLength()!=world.Variables.Words.Length) throw new ArgumentException("A save has the wrong campaign word count.");
         int address=0; foreach (var word in variables.EnumerateArray()) { world.Variables.Write(address,word.GetUInt16()); address+=2; }
@@ -223,6 +237,7 @@ public sealed partial class GearState
         writer.WriteNumber(nameof(EtherDefence),EtherDefence);
         writer.WriteNumber(nameof(WeightCapacity),WeightCapacity);
         writer.WriteNumber(nameof(Status7e),Status7e);
+        writer.WriteNumber(nameof(FrameAttribute9c),FrameAttribute9c);
         writer.WriteNumber(nameof(FrameAttribute9d),FrameAttribute9d);
         writer.WriteNumber(nameof(FrameAttribute9e),FrameAttribute9e);
         writer.WriteNumber(nameof(FrameAttribute9f),FrameAttribute9f);
@@ -294,6 +309,7 @@ public sealed partial class GearState
         EtherDefence=source.TryGetProperty(nameof(EtherDefence),out var valueEtherDefence)?valueEtherDefence.GetInt32():0;
         WeightCapacity=source.TryGetProperty(nameof(WeightCapacity),out var valueWeightCapacity)?valueWeightCapacity.GetInt32():0;
         Status7e=source.TryGetProperty(nameof(Status7e),out var valueStatus7e)?valueStatus7e.GetInt32():0;
+        FrameAttribute9c=source.TryGetProperty(nameof(FrameAttribute9c),out var valueFrameAttribute9c)?valueFrameAttribute9c.GetInt32():0;
         FrameAttribute9d=source.TryGetProperty(nameof(FrameAttribute9d),out var valueFrameAttribute9d)?valueFrameAttribute9d.GetInt32():0;
         FrameAttribute9e=source.TryGetProperty(nameof(FrameAttribute9e),out var valueFrameAttribute9e)?valueFrameAttribute9e.GetInt32():0;
         FrameAttribute9f=source.TryGetProperty(nameof(FrameAttribute9f),out var valueFrameAttribute9f)?valueFrameAttribute9f.GetInt32():0;

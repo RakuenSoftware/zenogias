@@ -22,9 +22,16 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
     private readonly Dictionary<(string Family, string Id), AudioStream> _streams = new();
     private readonly HashSet<FieldDialogueStyle> _dialogueStyles = new();
     private readonly bool _battlePresentation;
-    public XenoSceneBindings(JsonElement program, FieldScene scene, AudioDirector audio, Func<string, string, AudioStream?> loadAudio, Func<int, bool, Texture2D?>? loadPortrait = null, Func<JsonElement, XenoPresentation>? bindCharacter = null, Func<JsonElement, XenoPresentation>? bindRig = null,FieldCheckpointState? checkpoint=null,IReadOnlyDictionary<int,string>? partyActors=null,XenoWorld? campaign=null) : base(program,checkpoint:checkpoint)
+    public XenoSceneBindings(JsonElement program, FieldScene scene, AudioDirector audio, Func<string, string, AudioStream?> loadAudio, Func<int, bool, Texture2D?>? loadPortrait = null, Func<JsonElement, XenoPresentation>? bindCharacter = null, Func<JsonElement, XenoPresentation>? bindRig = null,FieldCheckpointState? checkpoint=null,IReadOnlyDictionary<int,string>? partyActors=null,XenoWorld? campaign=null,IReadOnlyList<string?>? gearSlotActors=null) : base(program,checkpoint:checkpoint)
     {
         _partyActors=partyActors;
+        for(int slot=0;slot<3;slot++)
+        {
+            // The Gear actor that OP5C registered for a party slot (8006f990); 255 while none is.
+            int selected=slot;string address="gear_actors/"+slot;
+            ReadOnlyInteger(address,_=>gearSlotActors!=null && selected<gearSlotActors.Count && gearSlotActors[selected] is { } actor?int.Parse(actor,CultureInfo.InvariantCulture):255);
+            ReadDependency(address,"_event_clock");
+        }
         for(int slot=0;slot<3;slot++)
         {
             int selected=slot;string address="party_actors/"+slot;
@@ -156,6 +163,9 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             }
             scene.ActorPhysics[actorId]=body;
             ReadDependency("entities/"+actorId+"/flags0","_event_clock");
+            // fe 05 compares the body's current walkmesh layer (entity +0x10), which the renderer owns.
+            ReadOnlyInteger("entities/"+actorId+"/walkmesh_layer",_=>scene.ActorWalkmeshes.GetValueOrDefault(actorId));
+            ReadDependency("entities/"+actorId+"/walkmesh_layer","_event_clock");
             ReadOnlyBoolean("encounters/dialogues/"+actorId,_=>scene.Dialogues.ContainsKey(actorId));
             ReadDependency("encounters/dialogues/"+actorId,"_event_clock");
             // Source script coordinates address the actual actor root. No script-position bank is copied each tick.
@@ -179,7 +189,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         string type = command.GetProperty("type").GetString()!;
         if (!command.GetProperty("await").GetBoolean()) throw new ArgumentException("A result producer requires an owned awaited receipt.");
         if (type is "actor.motion_wait" or "actor.distance_wait" or "actor.turn_wait") return BindActorCondition(command, completionEffects);
-        if (type is "actor.surface_probe" or "actor.surface_material" or "actor.in_view" or "camera.measure_orbit" or "surface.sample" or "actor.facing") return BindSceneQuery(command, completionEffects);
+        if (type is "actor.surface_probe" or "actor.surface_material" or "actor.in_view" or "camera.measure_orbit" or "surface.sample" or "actor.facing" or "rig.bone_point") return BindSceneQuery(command, completionEffects);
         if (command.TryGetProperty("args_from", out var queryOperands) && queryOperands.EnumerateObject().MoveNext()) throw new ArgumentException("Unbound result producer operands.");
         if (type == "camera.capture") return BindCameraCapture(command, completionEffects);
         var args = command.GetProperty("args"); foreach (var property in args.EnumerateObject()) if (property.Name != "actor") throw new ArgumentException("Unbound result producer argument: " + property.Name);
@@ -256,10 +266,14 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             // All referenced streams are prepared while this catalog binds; execution has no pending disc load.
             var ready=new XenoPresentation(static (XenoWorld _,in PresentationReceipt __)=>Error.Ok); return _=>ready;
         }
+        if (type is "camera.depth_limit" or "music.transpose" or "roster.overwrite") return BindAuthoredCommand(command);
         if (type == "gear_shop.open") return BindGearShop(command);
+        if (type == "party.organize") return BindPartyOrganization(command);
+        if (type == "name.entry") return BindNameEntry(command);
         if (type == "game.menu") return BindFieldMenu(command);
         if (type == "movie.play") return BindMovie(command);
         if (type == "battle.play") return BindBattleHandoff(command);
+        if (type == "battling.play") return BindBattlingHandoff(command);
         if(type=="battle.return_destination")
         {
             var cinematic=Field.Cinematic??throw new ArgumentException("A battle destination needs its cinematic owner.");
@@ -320,18 +334,21 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             bool? walkable=args.TryGetProperty("walkable",out value)?value.GetBoolean():null,uphill=args.TryGetProperty("jump_uphill",out value)?value.GetBoolean():null;
             var scene=_scene;var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>scene.SetSurfaceMaterial(index,blocked,jumping,walkable,uphill));return _=>prepared;
         }
-        if (type is "actor.surface_probe" or "actor.surface_material" or "actor.in_view" or "camera.measure_orbit" or "surface.sample" or "actor.facing")
+        if (type is "actor.surface_probe" or "actor.surface_material" or "actor.in_view" or "camera.measure_orbit" or "surface.sample" or "actor.facing" or "rig.bone_point")
         {
             if (!command.TryGetProperty("await", out var awaited) || !awaited.GetBoolean()) throw new ArgumentException("A scene query requires an owned receipt.");
             return BindSceneQuery(command, default);
         }
         if (type == "actor.collision_surface")
         {
-            foreach (var property in args.EnumerateObject()) if (property.Name is not ("actor" or "enabled")) throw new ArgumentException("Unbound collision surface argument: " + property.Name);
+            foreach (var property in args.EnumerateObject()) if (property.Name is not ("actor" or "enabled" or "carry")) throw new ArgumentException("Unbound collision surface argument: " + property.Name);
             if (command.TryGetProperty("args_from", out var operands) && operands.EnumerateObject().MoveNext()) throw new ArgumentException("Collision surfaces need a prepared policy.");
-            string actor = args.GetProperty("actor").GetString()!; bool enabled = !args.TryGetProperty("enabled", out var value) || value.GetBoolean(); var scene = _scene;
+            string actor = args.GetProperty("actor").GetString()!; var scene = _scene;
+            // Source flags4 0x40 makes the surface turn the body standing on it; a write of either bit leaves the other.
+            bool? carry = args.TryGetProperty("carry", out var turning) ? turning.GetBoolean() : null;
+            bool? enabled = args.TryGetProperty("enabled", out var value) ? value.GetBoolean() : carry.HasValue ? null : true;
             if (scene.PrepareSurfaceProbe(actor) != Error.Ok) throw new ArgumentException("No installed collision surface actor: " + actor);
-            var prepared = new XenoPresentation((XenoWorld _, in PresentationReceipt _) => scene.SetActorCollisionSurface(actor, enabled)); return _ => prepared;
+            var prepared = new XenoPresentation((XenoWorld _, in PresentationReceipt _) => scene.SetActorCollisionSurface(actor, enabled, carry)); return _ => prepared;
         }
         if (type is "lighting.directional" or "lighting.distance" or "environment.ambient" or "environment.fog" or "camera.shake" or "presentation.pause") return BindEnvironment(command);
         if (type is "camera.orbit_control" or "camera.orbit_stops") return BindCameraOrbitControl(command);
@@ -355,8 +372,8 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         {
             foreach (var property in args.EnumerateObject()) if (property.Name!="patch") throw new ArgumentException("Unbound texture patch argument: "+property.Name);
             if (command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext()) throw new ArgumentException("Texture resource patches must bind at import.");
-            string patch=args.GetProperty("patch").GetString()!; var scene=_scene;
-            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>scene.ApplyTexturePatch(patch)); return _=>prepared;
+            string patch=args.GetProperty("patch").GetString()!; var scene=_scene; var palettes=PaletteFades;
+            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{var applied=scene.ApplyTexturePatch(patch);if(applied==Error.Ok)palettes?.Uploaded(patch);return applied;}); return _=>prepared;
         }
         if(type is "textures.strips.start" or "textures.strips.velocity")
         {
@@ -397,7 +414,9 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             bool immediate=args.GetProperty("immediate").GetBoolean();var scene=_scene;
             var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{scene.SetPartyFollowMode(immediate);return Error.Ok;});return _=>prepared;
         }
-        if (type is "screen.fade" or "screen.background" or "screen.color_effect" or "screen.prompt" or "screen.overlay") return BindScreen(command);
+        if (type is "screen.fade" or "screen.background" or "screen.color_effect" or "screen.prompt" or "screen.overlay" or "screen.clip") return BindScreen(command);
+        if (type is "screen.sprites" or "screen.sprite" or "screen.sprite.color") return BindScreenSprites(command);
+        if (type is "textures.palette.capture" or "textures.palette.fade" or "textures.palette.release") return BindPaletteFade(command);
         if (type == "actor.rig" || type == "rig.animation" && !args.TryGetProperty("clips",out _))
         {
             if (_bindRig == null) throw new ArgumentException("No installed rig resource importer is bound.");
@@ -469,6 +488,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         if (type is "actor.motion" or "actor.motion_reset" or "actor.motion_step" or "actor.motion_steer") return BindActorMotion(command);
         if (type is "actor.move" or "actor.jump" or "actor.follow" or "actor.walk_heading" or "actor.stop") return BindActorTravel(command);
         if (type is "party.move" or "party.face") return BindPartyTravel(command);
+        if (type is "actor.reinitialize" or "party.regroup") return BindPartyReinitialization(command);
         if (type is "actor.physics" or "actor.speed" or "actor.turn_rate" or "actor.interaction_offset" or "actor.steer" or "actor.movement_zone" or "actor.walkmesh") return BindActorMovement(command);
         if (type is "camera.limits" or "camera.bounds_padding" or "camera.height_check")
         {
@@ -623,7 +643,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             {
                 bool accepted = type switch
                 {
-                    "sound.play" => property.Name is "asset" or "channel" or "channels" or "volume" or "pan" or "loop" or "actor",
+                    "sound.play" => property.Name is "asset" or "assets" or "channel" or "channels" or "volume" or "pan" or "loop" or "actor",
                     "sound.stop" => property.Name is "channel" or "asset", "sound.pan" => property.Name is "channel" or "pan",
                     "sound.volume" => property.Name is "asset" or "channel" or "volume" or "ticks", "sound.wait" => property.Name == "channels",
                     "music.play" => property.Name is "asset" or "key" or "volume", "music.stop" => false,
@@ -636,6 +656,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             Func<XenoWorld, long> ticks = args.TryGetProperty("ticks", out var valueTicks) ? IntegerLiteral(valueTicks) : static _ => 1;
             Func<XenoWorld, long> channel = args.TryGetProperty("channel", out var valueChannel) ? IntegerLiteral(valueChannel) : static _ => 0;
             Func<XenoWorld, double> scale = args.TryGetProperty("scale", out var valueScale) ? NumberLiteral(valueScale) : static _ => 1;
+            Func<XenoWorld, long>? selectedSound = null;
             if (command.TryGetProperty("args_from", out var operands))
                 foreach (var property in operands.EnumerateObject())
                 {
@@ -647,12 +668,49 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                         case "ticks" when type is "sound.volume" or "music.fade" or "music.tempo": ticks = IntegerPath(property.Value); break;
                         case "channel" when type is "sound.play" or "sound.stop" or "sound.pan" or "sound.volume": channel = IntegerPath(property.Value); break;
                         case "scale" when type == "music.tempo": scale = NumberPath(property.Value); break;
+                        case "asset" when type == "sound.play": selectedSound = IntegerPath(property.Value); break;
                         default: throw new ArgumentException("Unbound " + type + " operand: " + property.Name);
                     }
                 }
             var audio = _audio; XenoPresentationAction apply; bool ownsCompletion = false;
             switch (type)
             {
+                case "sound.play" when selectedSound != null:
+                {
+                    // 74 with a variable operand (8008f668 reads it through 800acdec). The converter proves the
+                    // values the variable can hold and installs each one; the table is resolved here, once.
+                    if (args.TryGetProperty("asset", out _) || args.TryGetProperty("actor", out _) || args.TryGetProperty("channels", out _) || args.TryGetProperty("loop", out _) || !args.TryGetProperty("assets", out var table) || table.ValueKind != JsonValueKind.Object)
+                        throw new ArgumentException("A variable sound selects from an installed table on one channel.");
+                    int highest = 0;
+                    foreach (var entry in table.EnumerateObject())
+                    {
+                        if (!int.TryParse(entry.Name, NumberStyles.None, CultureInfo.InvariantCulture, out int number) || number is < 1 or > 0x7fff) throw new ArgumentException("Invalid variable sound number: " + entry.Name);
+                        highest = Math.Max(highest, number);
+                    }
+                    if (highest == 0) throw new ArgumentException("A variable sound needs at least one installed sound.");
+                    var sounds = new AudioStream?[highest + 1];
+                    foreach (var entry in table.EnumerateObject())
+                    {
+                        string soundId = entry.Value.ValueKind == JsonValueKind.String ? entry.Value.GetString()! : entry.Value.GetInt32().ToString(CultureInfo.InvariantCulture);
+                        if (!_streams.TryGetValue(("sound", soundId), out var sound))
+                        {
+                            sound = _loadAudio("sound", soundId) ?? throw new ArgumentException("Missing installed sound " + soundId);
+                            double length = sound.GetLength(); if (!double.IsFinite(length) || length < 0) throw new ArgumentException("Invalid installed audio duration: " + soundId);
+                            _streams.Add(("sound", soundId), sound);
+                        }
+                        sounds[int.Parse(entry.Name, CultureInfo.InvariantCulture)] = sound;
+                    }
+                    var select = selectedSound;
+                    apply = (XenoWorld world, in PresentationReceipt _) =>
+                    {
+                        long number = select(world); int target = checked((int)channel(world));
+                        // Sound zero has no voices: retail releases the channel pair instead of playing.
+                        if (number == 0) return audio.StopSound(target);
+                        if ((ulong)number >= (ulong)sounds.Length || sounds[number] is not { } chosen) return Error.InvalidParameter;
+                        return audio.PlaySound(chosen, target, default, (float)volume(world), (float)pan(world));
+                    };
+                    break;
+                }
                 case "sound.play":
                 case "music.play":
                 case "sound.volume" when args.TryGetProperty("asset",out _):
@@ -739,6 +797,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                 "actor.scale" or "actor.sprite_scale" or "actor.time_scale" => args.TryGetProperty("value", out var scalar) ? NumberLiteral(scalar) : static _ => 1,
                 _ => static _ => 0
             };
+            var boundAxes = new Func<XenoWorld,double>?[3];
             Func<XenoWorld,double>? sourceTicks = type=="actor.time_scale" && args.TryGetProperty("source_ticks",out var sourceDuration)?NumberLiteral(sourceDuration):null;
             bool angleUnits = type == "actor.face" && !args.TryGetProperty("radians", out _);
             Func<XenoWorld, double> x = static _ => 0, y = static _ => 0, z = static _ => 0;
@@ -759,6 +818,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                         case "angle" when type == "actor.face": value = NumberPath(property.Value); angleUnits = true; break;
                         case "source_ticks" when type=="actor.time_scale": sourceTicks=NumberPath(property.Value); break;
                         case "value" when type is "actor.scale" or "actor.sprite_scale" or "actor.time_scale": value = NumberPath(property.Value); break;
+                        case "scale_x" or "scale_y" or "scale_z" when type == "actor.scale" && args.TryGetProperty("axes", out _): boundAxes[property.Name[^1] - 'x'] = NumberPath(property.Value); break;
                         case "position" when type == "actor.position": x = NumberPath(property.Value, component: "x"); y = NumberPath(property.Value, component: "y"); z = NumberPath(property.Value, component: "z"); positionBound = true; break;
                         case "anchor" when type == "actor.position": x = NumberPath(property.Value, component: "x"); y = NumberPath(property.Value, component: "y"); z = NumberPath(property.Value, component: "z"); anchored = true; break;
                         case "radius" when type == "actor.position": radius = NumberPath(property.Value); break;
@@ -786,7 +846,14 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                 case "actor.scale" when args.TryGetProperty("axes", out var axes):
                     if (axes.GetArrayLength() != 3) throw new ArgumentException("A per-axis actor scale needs three components.");
                     var axisScale = new Vector3(axes[0].GetSingle(), axes[1].GetSingle(), axes[2].GetSingle());
-                    apply = (XenoWorld _, in PresentationReceipt _) => scene.SetActorScale(actorId, axisScale); break;
+                    if (boundAxes[0] == null && boundAxes[1] == null && boundAxes[2] == null) apply = (XenoWorld _, in PresentationReceipt _) => scene.SetActorScale(actorId, axisScale);
+                    else
+                    {
+                        // Bound axes replace their literal component when the instruction runs.
+                        var axisX = boundAxes[0]; var axisY = boundAxes[1]; var axisZ = boundAxes[2];
+                        apply = (XenoWorld world, in PresentationReceipt _) => scene.SetActorScale(actorId, new Vector3(axisX == null ? axisScale.X : (float)axisX(world), axisY == null ? axisScale.Y : (float)axisY(world), axisZ == null ? axisScale.Z : (float)axisZ(world)));
+                    }
+                    break;
                 case "actor.scale": apply = (XenoWorld world, in PresentationReceipt _) => scene.SetActorScale(actorId, (float)value(world)); break;
                 default: apply = (XenoWorld world, in PresentationReceipt _) => scene.SetActorTimeScale(actorId, (float)(sourceTicks==null?value(world):256/Math.Max(1,sourceTicks(world)))); break;
             }

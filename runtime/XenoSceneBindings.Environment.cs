@@ -18,10 +18,12 @@ public sealed partial class XenoSceneBindings
             bool enabled=args.GetProperty("enabled").GetBoolean();
             foreach (var property in args.EnumerateObject()) if (property.Name!="enabled") throw new ArgumentException("Unbound compass argument.");
             if (bound && operands.EnumerateObject().MoveNext()) throw new ArgumentException("A compass setting needs a literal visibility value.");
-            var configured=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>
+            // 800b21d1 is field state whether or not this scene installed compass artwork (battles and the world map do not).
+            var field=Field;var configured=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>
             {
-                if (scene.Compass==null) return enabled?Error.Unconfigured:Error.Ok;
-                scene.Compass.Visible=enabled; return Error.Ok;
+                field.CompassHidden=!enabled;
+                if (scene.Compass!=null) scene.Compass.Visible=enabled;
+                return Error.Ok;
             }); return _=>configured;
         }
         XenoPresentationAction apply;

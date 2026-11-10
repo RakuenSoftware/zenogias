@@ -27,6 +27,8 @@ public partial class TitleLoop : Node
     public AudioDirector Audio = null!;
     public ShopMenu Shop = null!;
     public GearShopMenu GearShop = null!;
+    public PartyOrganizationMenu PartyOrganization = null!;
+    public NameEntryMenu NameEntry = null!;
     public AcceptDialog? FailureDialog;
     public CanvasLayer? MovieOverlay;
     public double SceneTickAccumulator;
@@ -111,7 +113,7 @@ public partial class TitleLoop : Node
 
     public override void _Ready()
     {
-        _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); _scenes = GetNode<SceneManager>("/root/SceneManager"); Audio = new AudioDirector(); AddChild(Audio); Shop = new ShopMenu(); AddChild(Shop); GearShop = new GearShopMenu(); AddChild(GearShop);
+        _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); _scenes = GetNode<SceneManager>("/root/SceneManager"); Audio = new AudioDirector(); AddChild(Audio); Shop = new ShopMenu(); AddChild(Shop); GearShop = new GearShopMenu(); AddChild(GearShop); PartyOrganization = new PartyOrganizationMenu(); AddChild(PartyOrganization); NameEntry = new NameEntryMenu(); AddChild(NameEntry);
         using var config = new ConfigFile(); if (config.Load(Preferences) == Error.Ok)
         {
             SoundMode = Math.Clamp(config.GetValue("audio", "mode", 0).AsInt32(), 0, 2); Volume = Mathf.Clamp(config.GetValue("audio", "volume", 1f).AsSingle(), 0, 1);
@@ -179,7 +181,7 @@ public partial class TitleLoop : Node
         }
         if (Failure!="" || Paused || !IsInstanceValid(FieldView) || FieldView!.ScriptState is not { } state || @event.IsEcho()) return;
         int button=@event.IsAction(AcceptAction)?0x20:@event.IsAction(CancelAction)?0x40:@event.IsAction(JumpAction)?0x80:@event.IsAction(MediumAction)?0x10:@event.IsAction(UpAction)?0x1000:@event.IsAction(RightAction)?0x2000:@event.IsAction(DownAction)?0x4000:@event.IsAction(LeftAction)?0x8000:0;
-        if (button!=0) FieldView.SetSourceInput(@event.IsPressed()?state.Input.Buttons|button:state.Input.Buttons&~button);
+        if (button!=0) FieldView.SetSourceInput(@event.IsPressed()?state.Input.Raw|button:state.Input.Raw&~button);
     }
 
     public bool MenuVisible => Title?.MenuVisible == true;

@@ -162,23 +162,52 @@ class BattleAssetImporter(RigAssetImporter):
         banks=RigAssetImporter.parts(self.disc.file(self.disc.dirs[12]+1))
         common=unpack(banks[3]);attack_ids=sorted({index for flow in decisions['catalog'] for index in flow['source']['attack_ids']})
         if any(index>=len(common)//40 for index in attack_ids):raise ValueError('Enemy attack index exceeds the original common bank.')
-        enemy_attacks=[BattleRulesCompiler.attack_record(common[index*40:(index+1)*40]) if index in attack_ids else None for index in range(max(11,max(attack_ids,default=-1)+1))]
+        # A mounted attacker's records decode through the Gear result table (retail 80094230 -> 8009c198),
+        # and its basic records 0..2 become 15..17 against a recipient on foot (8009ca90).
+        source_enemies=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2)
+        mounted_slots={enemy['slot'] for enemy in enemies if enemy['mounted']}
+        for enemy in enemies:
+            base=0x32+enemy['type']*0x170+0xa4
+            if enemy['mounted'] and (source_enemies[base+0x99] or source_enemies[base+4]):raise ValueError('Unconverted enemy Gear armour-loss or ammunition byte.')
+        gear_ids={index for flow in decisions['catalog'] if flow['source']['slot'] in mounted_slots for index in flow['source']['attack_ids']}
+        foot_ids={index for flow in decisions['catalog'] if flow['source']['slot'] not in mounted_slots for index in flow['source']['attack_ids']}
+        def decode(index,mounted,required):
+            try:return BattleRulesCompiler.attack_record(common[index*40:(index+1)*40],mounted=mounted)
+            except ValueError:
+                if required:raise
+                return None
+        enemy_attacks=[decode(index,False,index in foot_ids) if index in attack_ids else None for index in range(max(11,max(attack_ids,default=-1)+1))]
+        swapped={index+15 for index in gear_ids if index<3 and (index+16)*40<=len(common)}
+        enemy_gear_attacks=[decode(index,True,index in gear_ids) if index in gear_ids|swapped else None for index in range(max(gear_ids|swapped,default=-1)+1)]
         party_attacks=[]
         for character in character_library:
             for mounted in (False,True) if character in both_forms else (character in mounted_party,):
                 gear=self.disc.initial_campaign_state()['assigned_gears'][str(character)] if mounted else -1
                 if gear<0 and mounted:raise ValueError('Mounted character has no assigned Gear.')
                 records=unpack(banks[16+gear if gear>=0 else 4+character])
-                decoded=[BattleRulesCompiler.attack_record(records[index*40:(index+1)*40]) if index<7 else None for index in range((22 if gear>=0 else 23) if character==0 else 7)]
+                # Retail 80094230 sends every mounted attacker to the Gear driver
+                # (8009c198), whose own result table (800c34dc) decodes the kind byte.
+                decoded=[BattleRulesCompiler.attack_record(records[index*40:(index+1)*40],mounted=gear>=0) if index<(18 if gear>=0 else 7) else None for index in range((22 if gear>=0 else 23) if character in (0,3) else 18 if gear>=0 else 7)]
                 techniques=[]
                 if character==0:
                     index=21 if gear>=0 else 22;record=records[index*40:(index+1)*40]
                     if struct.unpack_from('<H',record)[0]!=0x1000 or record[0x13]!=2 or record[2]!=(48 if gear>=0 else 30):raise ValueError('Unverified initial Fei Ether definition.')
-                    decoded[index]=BattleRulesCompiler.attack_record(record)
+                    decoded[index]=BattleRulesCompiler.attack_record(record,mounted=gear>=0)
                     techniques.append(dict(ability=0,record=index,animation=record[2],cost=record[0x13],descriptor=struct.unpack_from('<H',record)[0],effect=6 if gear>=0 else 14,prepare=-1 if gear>=0 else 17))
+                elif character==3 and gear>=0:
+                    # Brigandier's first Ether record: Gear status kind1 (8009d354).
+                    index=21;record=records[index*40:(index+1)*40]
+                    if struct.unpack_from('<H',record)[0]!=0x3000 or record[0x13]!=2 or record[2]!=48 or record[0x16]!=1:raise ValueError('Unverified initial Bart Gear Ether definition.')
+                    decoded[index]=BattleRulesCompiler.attack_record(record,mounted=True)
+                    techniques.append(dict(ability=0,record=index,animation=record[2],cost=record[0x13],descriptor=struct.unpack_from('<H',record)[0],effect=6,prepare=-1))
+                elif character==3:decoded=decoded[:7]
                 party_attacks.append(dict(character=character,gear=gear,records=decoded,techniques=techniques))
                 chain=BattleRulesCompiler.basic_chain(self.disc)
                 party_attacks[-1]['inputs']=[[dict(record=(input if gear>=0 else chain[step*3+input]-1),animation=(records[input*40+2] if gear>=0 else chain[step*3+input]-1),action_points=(-1 if step==0 else 0) if gear>=0 else input+1,fuel=struct.unpack_from('<H',records,input*40+36)[0] if gear>=0 else 0,next_chain=0 if gear>=0 else chain[step*3+input],relocate=gear<0) for input in range(3)] for step in range(8)]
+                if gear>=0:
+                    # Retail 8009a2d4 copies the fuel word at +24h of the first fifteen
+                    # slot records; 80083948 selects 3+3*tier+input (12+input in mode 4).
+                    party_attacks[-1]['gear_attacks']=[dict(record=index,animation=records[index*40+2],fuel=struct.unpack_from('<H',records,index*40+36)[0]) for index in range(15)]
         layout=original['battle_layout']
         result_resource=unpack(RigAssetImporter.parts(self.disc.file(self.disc.dirs[18]))[0])
         result_flags=struct.unpack_from('<H',self.disc.file(self.disc.dirs[16]+1),0x22b6)[0]
@@ -191,7 +220,7 @@ class BattleAssetImporter(RigAssetImporter):
             positions=[layout['positions'][str(row)] for row in range(4)],gear_positions=[layout['gear_positions'][str(row)] for row in range(8)],
             routes=[[layout['routes'][str(origin)][str(target)] for target in range(4)] for origin in range(4)],
             accessible=[[layout['accessible'][str(origin)][str(target)] for target in range(4)] for origin in range(4)],
-            decisions=decisions['catalog'],enemy_attacks=enemy_attacks,party_attacks=party_attacks,attack_chain=BattleRulesCompiler.basic_chain(self.disc),
+            decisions=decisions['catalog'],enemy_attacks=enemy_attacks,**(dict(enemy_gear_attacks=enemy_gear_attacks) if enemy_gear_attacks else {}),party_attacks=party_attacks,attack_chain=BattleRulesCompiler.basic_chain(self.disc),
             controls=controls,items=[list(unpack(banks[2])[index*16:(index+1)*16]) for index in range(48)],results=results,source=dict(decisions['source'],**event_source))
 
     def battle_state(self,party,*,mounted_party=()):
@@ -250,13 +279,18 @@ class BattleAssetImporter(RigAssetImporter):
                 route=[]
                 for selector in self.config[0x140+(origin*8+target)*8+1:0x140+(origin*8+target+1)*8] if any(actor['filled'] and not actor['mounted'] for actor in slots.values()) else ():
                     if selector==255:break
-                    row=(selector&7)-1
-                    if not -1<=row<4:raise ValueError('Invalid on-foot battle route waypoint.')
-                    # initJumpData800877e0 addresses m4[row][7]. Selector0
-                    # therefore reads the four bytes immediately before m4:
-                    # the arena's central waypoint, used by desert jump routes.
-                    point=dict(x=struct.unpack_from('<h',self.config,0)[0]/64,y=0,z=struct.unpack_from('<h',self.config,2)[0]/64) if row<0 else dict(positions[str(row)][7])
-                    route.append(dict(position=point,animation=3 if selector&128 else 2))
+                    # initJumpData 800877e0 reads each waypoint at arena
+                    # config + (selector&7)*32 (800878c0..80087930) with no
+                    # bound on the three bits: 0 is the central waypoint in
+                    # the four bytes before m4, used by desert jump routes,
+                    # and 1..7 are member 7 of position rows 0..6. Rows 4..6
+                    # hold no formation, only these waypoint slots: selectors
+                    # 85/86/87 in the route template shared by the tournament
+                    # ring (8), Lahan (18) and the castle hall (31) point
+                    # there. Bit 7 picks the jump (80087960..80087974); bits
+                    # 3..6 are never read.
+                    x,z=struct.unpack_from('<2h',self.config,(selector&7)*32)
+                    route.append(dict(position=dict(x=x/64,y=0,z=z/64),animation=3 if selector&128 else 2))
                 routes[str(origin)][str(target)]=route
         for slot,actor in slots.items():
             if actor['filled']:actor['home']=dict(gear_positions[str(actor['row'])][int(int(slot)>=3)] if actor['mounted'] else positions[str(actor['row'])][actor['member']+(3 if int(slot)>=3 else 0)])
@@ -451,7 +485,8 @@ class BattleAssetImporter(RigAssetImporter):
                 for category,member in ((0,22),(1,23),(2,17),(3,50),(4,51)):
                     count=struct.unpack_from('<I',name_banks[member])[0]+1
                     references.update({str(category*256+identifier):(member,identifier) for identifier in range(1,min(count,256))})
-                for character in (0,1,2):
+                # System name banks 0..3 hold Fei's, Elly's, Citan's and Bart's Deathblow names; bank 20 their Ether names.
+                for character in (0,1,2,3):
                     count=struct.unpack_from('<I',name_banks[character])[0]+1
                     references.update({f'ability.0.{character}.{bit}':(character,bit) for bit in range(min(count,16))})
                     references.update({f'ability.1.{character}.{bit}':(20,character*16+bit) for bit in range(16)})
@@ -500,12 +535,14 @@ class BattleAssetImporter(RigAssetImporter):
                         labels[f'item.{kind}.{identifier}']=encoded
                 labels['technique.label.slash']=bytes((21,))
                 # Chi/Ether names and two original description lines per entry.
-                for form,identities in ((0,range(3)),(1,range(3))):
+                # Gear Ether names (system bank 20) are indexed by pilot; their descriptions by Gear.
+                pilots={gear:int(character) for character,gear in self.disc.initial_campaign_state()['assigned_gears'].items() if gear>=0}
+                for form,identities in ((0,range(3)),(1,sorted(gear for gear in pilots if pilots[gear]<4))):
                     description_table=self.disc.file(self.disc.dirs[35]-1+form)
                     for identity in identities:
                         name_table=system[identity if form==0 else 20]
                         for ability in range(16):
-                            requests=[(f'technique.name.{form}.{identity}.{ability}',name_table,ability if form==0 else identity*16+ability)]
+                            requests=[(f'technique.name.{form}.{identity}.{ability}',name_table,ability if form==0 else pilots[identity]*16+ability)]
                             requests.extend((f'technique.description{line}.{form}.{identity}.{ability}',description_table,(identity*16+ability)*2+line) for line in range(2))
                             for label,table,entry in requests:
                                 entries=struct.unpack_from('<I',table)[0]+1
@@ -832,12 +869,22 @@ class BattleAssetImporter(RigAssetImporter):
             for actor in tuple(range(len(self.party_characters)))+tuple(enemy['slot'] for enemy in combat['enemies']):
                 if actor<3:
                     profile=next(profile for profile in combat['party_attacks'] if profile['character']==self.party_characters[actor] and profile['gear']>=0)
-                    animations=[entry['animation'] for entry in profile['inputs'][0]]+[entry['animation'] for entry in profile.get('techniques',[])]
                     targets=[enemy['slot'] for enemy in combat['enemies'] if context['actors'][str(enemy['slot'])].get('rig') or context['actors'][str(enemy['slot'])].get('reaction_animations')]
+                    # Tier Deathblows (records 3..11) share the basic-attack action bank. One whose
+                    # drawing is not yet convertible stays in the record table but is marked
+                    # uninstalled, so the command refuses it instead of playing nothing.
+                    deathblows=[]
+                    for entry in profile.get('gear_attacks',[]):
+                        entry['installed']=entry['record']<3 or 3<=entry['record']<12 and all(cinematic.convertible(actor,target,entry['animation']) for target in targets)
+                        if 3<=entry['record']<12 and entry['installed']:deathblows.append(entry['animation'])
+                    animations=[entry['animation'] for entry in profile['inputs'][0]]+deathblows+[entry['animation'] for entry in profile.get('techniques',[])]
+                    # A Gear status record publishes no damage result when applied (FFh) and result 6 otherwise.
+                    status_animations={entry['animation'] for entry in profile.get('techniques',[]) if profile['records'][entry['record']]['operation']=='gear_status'}
                 else:
                     if not context['actors'][str(actor)].get('rig'):continue
                     animations=sorted({animation for flow in combat['decisions'] if flow['source']['slot']==actor for animation in flow['source']['animation_ids']})
                     targets=[int(target) for target,body in context['actors'].items() if body.get('rig') or body.get('reaction_animations')]
+                    status_animations=set()
                 preloaded={ability for flow in combat['decisions'] if flow['source']['slot']==actor for ability in flow['source'].get('ability_ids',())}
                 if len(preloaded)>1 or any(ability>=512 for ability in preloaded):raise ValueError('Multiple queued ability resources need explicit original preparation branches.')
                 ability=next(iter(preloaded),None)
@@ -849,7 +896,7 @@ class BattleAssetImporter(RigAssetImporter):
                     if animations:
                         drawing(actor,target,2,0,'approach');drawing(actor,target,4,0,'return')
                     for animation in animations:
-                        for damage in (0,2,4,5) if actor<3 else (-1,0,2,4,5,6):drawing(actor,target,animation,damage,'attack',ability=ability)
+                        for damage in (-1,6) if animation in status_animations else (0,2,4,5) if actor<3 else (-1,0,2,4,5,6):drawing(actor,target,animation,damage,'attack',ability=ability)
             cinematic.program.update(battle_clips=clips,battle_reactions=reactions)
             if effects is None and (self.field,self.battle)==(70,15):
                 # Each Calamity attack variant nests its falling-debris drawings six
@@ -1078,12 +1125,23 @@ class BattleAssetImporter(RigAssetImporter):
                 continue
             if kind not in (1,2):raise ValueError('Unconverted battle background layer type.')
             x,y,width,height,_,cx,cy,depth,turns,_,_,_=struct.unpack_from('<12H',self.config,base+16)
-            if depth!=1 or x%64 or y%256:raise ValueError('Unsupported battle panorama texture placement.')
-            if not width or not 0<height<=256 or x+width//2>1024:raise ValueError('Invalid battle panorama extent.')
-            name=f'panorama-{index}';panorama=Image.new('RGBA',(width,height))
-            for left in range(0,width,256):
-                texture=self.texture(((x+left//2)//64)|((y//256)<<4)|(depth<<7),cy*64+cx//16)
-                panorama.paste(self.textures[texture].convert('RGBA').crop((0,0,min(256,width-left),height)),(left,0))
+            if depth!=1:raise ValueError('Unsupported battle panorama texture placement.')
+            if not width or not 0<height<=256-y%256 or x+width//2>1024 or y>=512:raise ValueError('Invalid battle panorama extent.')
+            # Kernel 8002709c keeps the VRAM origin as given (+0x334/+0x336)
+            # and the row inside its page (+0x33a = y%256). The strip builder
+            # 800278f8 then samples the picture linearly from that origin:
+            # each strip starts at VRAM word x + texel/2, takes the texture
+            # page that holds it (80027c64..80027c9c, 64-word steps) and
+            # begins at u = ((x%64)*2 + texel) & 127 (80027a6c..80027aec),
+            # running to the page's right edge. The origin need not sit on a
+            # page boundary: the castle hall (arena 31) starts at word 544
+            # and arena 53 at word 800, 32 words into pages 8 and 12.
+            name=f'panorama-{index}';panorama=Image.new('RGBA',(width,height));left=0
+            while left<width:
+                word=x+left//2;u=word%64*2+left%2;span=min(256-u,width-left)
+                texture=self.texture((word//64)|((y//256)<<4)|(depth<<7),cy*64+cx//16)
+                panorama.paste(self.textures[texture].convert('RGBA').crop((u,y%256,u+span,y%256+height)),(left,0))
+                left+=span
             self.textures[name]=panorama
             layer=dict(texture=name,pixel_size=[width,height],reference_size=[320,224],height=-anchor[1]/64,distance=anchor[2]/64,turns=turns,fill_background=opening)
             if kind==2:

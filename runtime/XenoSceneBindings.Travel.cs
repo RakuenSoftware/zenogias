@@ -59,6 +59,17 @@ public sealed partial class XenoSceneBindings
             }
             else target=new((float)(x!(world)*scale),0,(float)(z!(world)*scale));
             long direction=angle(world);
+            if (state.PartyMoveInstant!=0)
+            {
+                // fe b5: 8009aee0 skips the walk and places the member on its destination's ground
+                // (8009e574) before the same arrival facing; the request completes this frame.
+                if (!scene.Actors.TryGetValue(actor,out var member)) return Error.DoesNotExist;
+                var placed=scene.SetActorPosition(actor,new(target.X,member.Position.Y,target.Z)); if (placed!=Error.Ok) return placed;
+                scene.GroundActor(actor);
+                if (direction!=255) { var faced=scene.SetActorFacing(actor,(float)(direction*Math.PI/4)); if (faced!=Error.Ok) return faced; }
+                member.Visible=!gather;
+                return state.Events?.Complete(receipt)==true?Error.Ok:Error.InvalidData;
+            }
             return scene.TravelActor(actor,new(target,HasHeight:false,FollowSurface:true,ArrivalFacing:direction==255?null:(float)(direction*Math.PI/4),ShowOnStart:!gather,HideOnArrival:gather),receipt,completed);
         },OwnsCompletion:true);
         return _=>prepared;

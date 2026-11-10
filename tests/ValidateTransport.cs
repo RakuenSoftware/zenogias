@@ -9,6 +9,35 @@ namespace Xeno.Tests;
 /// <summary>Exercise the original transport scenes, conversations and chronological handoffs.</summary>
 public partial class ValidateTransport:Node
 {
+    private long reportedAttack=-1;
+    /// <summary>Gear commands a player would choose from visible state: Bart keeps Wild Smile on the enemy Gear, each pilot
+    /// builds one attack level with a basic attack, spends it on the strongest learned Deathblow, and Charges when fuel runs short.</summary>
+    private static int GearCommand(Xeno.Combat.BattleEncounter encounter)
+    {
+        var state=encounter.State;var selection=state.Selection;var actor=state[state.Cycle.Slot];var pilot=actor.Character;long fuel=pilot.Gear.Fuel;var table=encounter.GearAttacks;
+        if(selection.Stage is Xeno.Combat.BattleSelectionStage.Targeting or Xeno.Combat.BattleSelectionStage.List)return 0x20;
+        int menu=state.Controls.Menu,opening=0;
+        for(int tier=Math.Min(state.GearTurnLevel,3);tier>=1 && opening==0 && table.Length==15;tier--)
+            for(int strength=3;strength>=1;strength--)
+            {
+                int record=3+(tier-1)*3+strength-1;
+                if((pilot.Abilities2&(0x8000>>record))!=0 && table[record].Installed && fuel>=table[tier-1].Fuel+table[record].Fuel){opening=tier;break;}
+            }
+        if(menu==5)
+        {
+            if(state.GearStep!=0)
+            {
+                for(int strength=3;strength>=1;strength--){int record=encounter.GearRecord(strength);if(record>=0 && fuel>=table[record].Fuel)return strength==3?0x20:strength==2?0x10:0x80;}
+                return 0x40;
+            }
+            if(opening!=0)return opening==3?0x20:opening==2?0x10:0x80;
+            return fuel>=table[2].Fuel?0x20:fuel>=table[1].Fuel?0x10:fuel>=table[0].Fuel?0x80:0x40;
+        }
+        Xeno.Combat.BattleParticipant? enemy=null;for(int slot=3;slot<Xeno.Combat.BattleState.SlotCount;slot++)if(state[slot].Filled && state[slot].Hp>0 && state[slot].Mounted){enemy=state[slot];break;}
+        if(pilot.Id==3 && enemy!=null && (enemy.Character.Gear.Status7c&0x10)==0 && encounter.TechniqueAvailable(0))return menu==4?0x20:menu==1?0x1000:0x2000;
+        if(fuel<table[0].Fuel+table[3].Fuel)return menu==3?0x20:menu==1?0x8000:0x2000;
+        return menu==1?0x20:0x2000;
+    }
     private enum Stage { Flyover,Dream,Cain,Observer,Attack,Surface,Desert,SecondAttack,Cell,Deck,Hold,Escape,Launch,Duel,CaveFall,CaveLanding,CaveEntrance,CavePassage,CaveChamber,CaveShelter,CaveReturn,CaveSensor,CaveRetrace,CaveHallSensor,CaveGenerator,CavePower,CaveLift,CaveCalamity }
     public override async void _Ready()
     {
@@ -243,6 +272,7 @@ public partial class ValidateTransport:Node
                                 buttons=target<0?0x40:selected==target?0x20:selected<target?0x2000:0x8000;
                                 }
                             }
+                            else if(stage==Stage.CaveCalamity && battle.Formation==15 && actor.Mounted)buttons=GearCommand(encounter);
                             else if(battle.Formation==5 && actor.Mounted && actor.Character.Id==0 && encounter.TechniqueAvailable(0) && state.Controls.Menu!=5)buttons=state.Controls.Menu==4?0x20:0x1000;
                             else if(battle.Formation==5 && actor.Mounted && actor.Character.Id==3 && state.Controls.Menu!=5)buttons=state.Controls.Menu==3?0x20:0x8000;
                             else if(!actor.Mounted && state.Controls.ItemsEnabled && actor.Hp<=actor.MaxHp/3 && world.Inventory.Quantity(1)>0 && state.Controls.Menu!=5)buttons=state.Controls.Menu==2?0x20:0x4000;
@@ -251,7 +281,12 @@ public partial class ValidateTransport:Node
                         }
                         else if(tick%10==0 && encounter.State.Phase==Xeno.Combat.BattlePhase.Victory)buttons=0x20;
                         view.SetSourceInput(buttons);
-                        if(ticks%600==0)GD.Print($"TRANSPORT_DECK_BATTLE formation={battle.Formation} phase={encounter.State.Phase} leader_hp={encounter.State[0].Hp} ally_hp={(encounter.State[1].Filled?encounter.State[1].Hp:-1)} enemy_hp={(encounter.State[3].Filled?encounter.State[3].Hp:-1)} fuel={fei.Gear.Fuel} ep={fei.Ep} inputs={combatInputs}");
+                        if(ticks%600==0)GD.Print($"TRANSPORT_DECK_BATTLE formation={battle.Formation} phase={encounter.State.Phase} leader_hp={encounter.State[0].Hp} ally_hp={(encounter.State[1].Filled?encounter.State[1].Hp:-1)} enemy_hp={(encounter.State[3].Filled?encounter.State[3].Hp:-1)} fuel={fei.Gear.Fuel} ep={fei.Ep} inputs={combatInputs} attack_levels={encounter.State[0].AttackLevel}/{(encounter.State[1].Filled?encounter.State[1].AttackLevel:-1)} enemy_gear_status={(encounter.State[3].Filled?encounter.State[3].Character.Gear.Status7c:0):x}");
+                        if(stage==Stage.CaveCalamity && encounter.State.Queue.Playback.AwaitingPlayback && encounter.State.Queue.Playback.Current.Kind==Xeno.Combat.BattleActionKind.Attack && encounter.State.Queue.Playback.Requested!=reportedAttack)
+                        {
+                            reportedAttack=encounter.State.Queue.Playback.Requested;var current=encounter.State.Queue.Playback.Current;int owner=encounter.State.Queue.Actor!.Slot;
+                            GD.Print($"TRANSPORT_GEAR_ATTACK actor={owner} record={current.DamageRecord} target={current.Target} result={current.Impact[current.Target].Type} amount={current.Impact[current.Target].Amount} hp={encounter.State[0].Hp}/{encounter.State[1].Hp}/{encounter.State[3].Hp} fuel={encounter.State[0].Character.Gear.Fuel}/{encounter.State[1].Character.Gear.Fuel} levels={encounter.State[0].AttackLevel}/{encounter.State[1].AttackLevel}");
+                        }
                     }
                     loop._PhysicsProcess(1d/loop.SceneTickHz);ticks++;if((tick&7)==0)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);continue;
                 }

@@ -50,6 +50,7 @@ public sealed partial class CharacterState
                         case "gear_ether_defence": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.EtherDefence,(world,value)=>resolve(world).Gear.EtherDefence=checked((int)value));break;
                         case "gear_weight_capacity": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.WeightCapacity,(world,value)=>resolve(world).Gear.WeightCapacity=checked((int)value));break;
                         case "gear_status7e": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.Status7e,(world,value)=>resolve(world).Gear.Status7e=checked((int)value));break;
+                        case "gear_frame_attribute9c": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.FrameAttribute9c,(world,value)=>resolve(world).Gear.FrameAttribute9c=checked((int)value));break;
                         case "gear_frame_attribute9d": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.FrameAttribute9d,(world,value)=>resolve(world).Gear.FrameAttribute9d=checked((int)value));break;
                         case "gear_frame_attribute9e": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.FrameAttribute9e,(world,value)=>resolve(world).Gear.FrameAttribute9e=checked((int)value));break;
                         case "gear_frame_attribute9f": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.FrameAttribute9f,(world,value)=>resolve(world).Gear.FrameAttribute9f=checked((int)value));break;

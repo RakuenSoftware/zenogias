@@ -11,12 +11,19 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
         var field = Field;
         Integer("audio_keep_mask",_=>field.AudioKeepMask,(_,value)=>field.AudioKeepMask=unchecked((ushort)value));
         Integer("presentation/sound_radius",_=>field.SoundRadius??0x3ff,(_,value)=>field.SoundRadius=value is >0 and <=short.MaxValue?(int)value:throw new ArgumentOutOfRangeException(nameof(value),"Invalid positional sound radius."));
+        Integer("party_move_instant",_=>field.PartyMoveInstant,(_,value)=>field.PartyMoveInstant=unchecked((ushort)value));
+        Integer("presentation/player_speed_scale",_=>field.PlayerSpeedScale,(_,value)=>field.PlayerSpeedScale=unchecked((short)value));
+        Integer("clock/mode",static world=>world.ClockMode,static (world,value)=>world.ClockMode=unchecked((int)value));
+        Integer("clock/ticks",static world=>world.ClockTicks,static (world,value)=>world.ClockTicks=unchecked((int)value));
         Integer("presentation/menu_override",_=>field.MenuOverride,(_,value)=>field.MenuOverride=unchecked((short)value));
         Integer("presentation/sound_listener",_=>field.SoundListener,(_,value)=>field.SoundListener=value is >=0 and <=2?(int)value:throw new ArgumentOutOfRangeException(nameof(value),"Unknown sound listener."));
         IntegerSequence("script_registers",world=>world.ScriptRegisters.Length,(world,index)=>world.ScriptRegisters[index],(world,index,value)=>world.ScriptRegisters[index]=unchecked((ushort)value));
         for(int register=0;register<5;register++)IntegerElement("script_registers/"+register.ToString(CultureInfo.InvariantCulture),"script_registers",register);
         Integer("audio_bank",_=>field.AudioBank,(_,value)=>field.AudioBank=checked((int)value));
         ReadOnlyInteger("_event_clock", _ => field.Events?.Tick ?? 0, advancesWithEventClock: true);
+        Integer("party_load/character",_=>field.StagedPartyCharacter,(_,value)=>field.StagedPartyCharacter=value is >=0 and <11 or 0xff?(int)value:throw new ArgumentOutOfRangeException(nameof(value),"Invalid staged party character."));
+        ReadOnlyBoolean("gear_graphics",_=>field.GearGraphics);
+        ReadDependency("gear_graphics","_event_clock");
         Integer("initialized_count", _ => field.InitializedCount, (_, value) => field.InitializedCount = checked((int)value));
         Integer("request_order", _ => field.RequestOrder, (_, value) => field.RequestOrder = checked((int)value));
         Integer("screen_transition/requested",_=>field.ScreenTransitionRequested,(_,value)=>field.ScreenTransitionRequested=checked((int)value));
@@ -27,7 +34,11 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
         Integer("party_frame_mask", world => world.PartyFrameMask, (world, value) => world.PartyFrameMask = unchecked((uint)value));
         Boolean("first_tick", _ => field.FirstTick, (_, value) => field.FirstTick = value);
         WriteMenuOpen=Boolean("menu_open", _ => field.MenuOpen, (_, value) => field.MenuOpen = value);
+        Boolean("menu_disabled",_=>field.MenuDisabled,(_,value)=>field.MenuDisabled=value);
+        Integer("saved_entry",_=>field.SavedEntry,(_,value)=>field.SavedEntry=checked((ushort)value));
+        WritePartyRevision=Integer("party_revision",_=>field.PartyRevision,(_,value)=>field.PartyRevision=unchecked((int)value));
         Boolean("pause_disabled",_=>field.PauseDisabled,(_,value)=>field.PauseDisabled=value);
+        RegisterAuthoredRegisters();
         ReadOnlyInteger("presentation/movie_frame", _ => field.Movie.Frame);
         Record("presentation/shared_geometry",static world=>world.GeometryRegisters,static (world,value)=>world.GeometryRegisters=value,FieldGeometryRegisters.Load);
         ReadDependency("presentation/movie_frame", "_event_clock");
@@ -37,11 +48,14 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
         var accumulatedWrite=Integer("input/accumulated", _ => field.Input.Accumulated, (_, value) => field.Input.Accumulated = checked((int)value));
         var pressedWrite=Integer("input/pressed", _ => field.Input.Pressed, (_, value) => field.Input.Pressed = checked((int)value));
         var serialWrite=Integer("input/serial", _ => field.Input.Serial, (_, value) => field.Input.Serial = value);
-        InputButtons=(world,buttons)=>
+        // d5 (80092628) stores the raw operand at 800b217a; the next pad read (80074754) applies it.
+        Integer("input/enabled_mask", _ => field.Input.EnabledMask, (_, value) => field.Input.EnabledMask = value is >=0 and <=ushort.MaxValue ? (int)value : throw new ArgumentOutOfRangeException(nameof(value),"A button mask is one pad word."));
+        InputButtons=(world,raw)=>
         {
-            if ((uint)buttons>ushort.MaxValue) throw new ArgumentOutOfRangeException(nameof(buttons));
-            int previous=field.Input.Buttons;
-            pressedWrite(world,field.Input.Pressed|(buttons&~previous));
+            if ((uint)raw>ushort.MaxValue) throw new ArgumentOutOfRangeException(nameof(raw));
+            int mask=field.Input.EnabledMask,buttons=raw&mask,previous=field.Input.Buttons,edges=raw&~field.Input.Raw&mask;
+            field.Input.Raw=raw;
+            pressedWrite(world,field.Input.Pressed|edges);
             accumulatedWrite(world,field.Input.Accumulated|buttons);
             if (previous!=buttons) serialWrite(world,checked(field.Input.Serial+1));
             buttonsWrite(world,buttons);

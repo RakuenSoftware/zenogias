@@ -9,6 +9,27 @@ public sealed partial class XenoWorld
 {
     public Roster<int, CharacterState> Roster { get; } = new(3, static character => character.Id);
     public ScriptVariables Variables { get; } = new(0,0x400);
+    /// <summary>Game clock set by 94/95/96: the executable's mode word (8004f328; 0xff at boot,
+    /// bit 0x80 stopped, bit 0x04 counting down) and field-frame counter (8004f318). Neither is saved.</summary>
+    public int ClockMode = 0xff, ClockTicks;
+    /// <summary>One field frame of 800a325c: every 31st frame an unstopped clock steps the minutes
+    /// (high byte) and seconds (low byte) of script variable 10. Returns whether it wrote the word.</summary>
+    public bool StepClock(out int word)
+    {
+        word=0;
+        if (++ClockTicks<0x1f) return false;
+        ClockTicks=0;
+        if ((ClockMode&0x80)!=0) return false;
+        int current=Variables.Read(10,false),seconds=current&0xff,minutes=current>>8&0xff;
+        if ((ClockMode&4)==0)
+        {
+            // Retail compares the incremented seconds with 0x3d, so a minute holds 61 steps.
+            if (++seconds>=0x3d) { seconds=0; minutes++; }
+        }
+        else if (seconds!=0) seconds--;
+        else if (minutes!=0) { seconds=0x3b; minutes--; }
+        word=(minutes<<8|seconds&0xff)&0xffff; return true;
+    }
     public uint RandomSeed;
     public uint PartyFrameMask=65535;
     public FieldGeometryRegisters GeometryRegisters;
@@ -153,6 +174,8 @@ public sealed partial class GearState
     private StatusValue _status7c,_status7e,_status80,_status82,_status84,_status86;
     internal bool InEncounter;
     public int Status7e { get=>_status7e.Current(InEncounter);set=>_status7e.Set(value,InEncounter); }
+    /// <summary>Gear byte 9ch: the tenths removed from a grazing Gear hit (retail 8009d21c), before part bonuses.</summary>
+    public int FrameAttribute9c;
     public int FrameAttribute9d;
     public int FrameAttribute9e;
     public int FrameAttribute9f;

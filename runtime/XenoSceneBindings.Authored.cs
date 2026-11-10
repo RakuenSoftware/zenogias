@@ -1,0 +1,59 @@
+using System;
+using System.Text.Json;
+using Godot;
+using Wol.Engine.Flow;
+
+namespace Xeno;
+
+public sealed partial class XenoSceneBindings
+{
+    private float? _unlimitedFar;
+
+    /// <summary>fe 6a ordering-table boundary, fe 0f music transposition and fe d0 character record overwrite.</summary>
+    private Func<XenoWorld,XenoPresentation> BindAuthoredCommand(JsonElement command)
+    {
+        string type=command.GetProperty("type").GetString()!; var args=command.GetProperty("args");
+        bool bound=command.TryGetProperty("args_from",out var operands);
+        if (type=="camera.depth_limit")
+        {
+            foreach (var property in args.EnumerateObject()) if (property.Name!="slot") throw new ArgumentException("Unbound depth limit argument: "+property.Name);
+            Func<XenoWorld,long>? slot=args.TryGetProperty("slot",out var literal)?IntegerLiteral(literal):null;
+            if (bound) foreach (var property in operands.EnumerateObject())
+                if (property.Name=="slot") slot=IntegerPath(property.Value); else throw new ArgumentException("Unbound depth limit operand: "+property.Name);
+            if (slot==null || args.TryGetProperty("slot",out literal) && literal.GetInt32() is <0 or >4095) throw new ArgumentException("A depth limit needs an ordering-table slot.");
+            // The panorama is a clip-space backdrop with an unbounded cull box, so the far plane never removes it.
+            var scene=_scene; var field=Field; float unlimited=_unlimitedFar??=scene.Camera.Far;
+            var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt _)=>
+            {
+                long boundary=slot(world); if (boundary is <0 or >4095) return Error.InvalidParameter;
+                field.DepthLimit=(int)boundary;
+                // Slot = view depth / 16 at 64 depth units per world unit; the full table spans every depth.
+                scene.Camera.Far=boundary==4095?unlimited:Math.Max(scene.Camera.Near*2,(boundary+1)/4f); return Error.Ok;
+            });
+            return _=>prepared;
+        }
+        if (type=="music.transpose")
+        {
+            foreach (var property in args.EnumerateObject()) if (property.Name is not ("semitones" or "ticks")) throw new ArgumentException("Unbound music transposition argument: "+property.Name);
+            if (bound && operands.EnumerateObject().MoveNext()) throw new ArgumentException("A music transposition needs its authored interval.");
+            int semitones=args.GetProperty("semitones").GetInt32(),ticks=args.GetProperty("ticks").GetInt32();
+            if (semitones is < -48 or >48 || ticks<0) throw new ArgumentException("Invalid music transposition.");
+            var audio=_audio; var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>audio.SetMusicTranspose(semitones,ticks));
+            return _=>prepared;
+        }
+        if (type=="roster.overwrite")
+        {
+            foreach (var property in args.EnumerateObject()) if (property.Name is not ("source" or "destination")) throw new ArgumentException("Unbound character record copy argument: "+property.Name);
+            if (bound && operands.EnumerateObject().MoveNext()) throw new ArgumentException("A character record copy needs its authored records.");
+            int source=args.GetProperty("source").GetInt32(),destination=args.GetProperty("destination").GetInt32();
+            if ((uint)source>10 || (uint)destination>10 || source==destination) throw new ArgumentException("Invalid character record copy.");
+            var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt _)=>
+            {
+                if (world.Battle!=null || !world.Roster.TryGet(source,out var _) || !world.Roster.TryGet(destination,out var _)) return Error.Unavailable;
+                world.OverwriteCharacter(source,destination); return Error.Ok;
+            });
+            return _=>prepared;
+        }
+        throw new ArgumentException("Unbound authored instruction: "+type);
+    }
+}

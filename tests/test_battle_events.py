@@ -86,6 +86,84 @@ class BattleEventsTests(unittest.TestCase):
         style=flow['nodes']['pc.0000']['transitions'][0]['effects'][-1]['value']
         self.assertEqual(style,dict(x=32767,y=32767,width=14,height=4,flags=4))
 
+    def routine(self,code,slot=2,entry=1):
+        # Entry 0 is the terminator shared by every unused table row.
+        source=bytearray(self.source(b'\x00'+code));struct.pack_into('<H',source,0x44+slot*2,entry)
+        return bytes(source)
+
+    def commands(self,flow):
+        return [command for _,node in sorted(flow['nodes'].items()) for edge in node['transitions'] for command in edge.get('commands',[])]
+
+    def test_opening_halt_and_defeat_policy_are_static_and_do_not_end_the_routine(self):
+        source=self.source(bytes.fromhex('20 25 1d 22 00'))
+        program=BattleEventCompiler.from_source(source,[],field=131,battle=0,combat_events=True)
+        self.assertTrue(program['source']['initial_event_halted'])
+        self.assertEqual(program['source']['scripted_defeat_result'],3)
+        flow=next(flow for flow in program['catalog'] if flow['id']=='battle.131.0.actor.0.routine.0.call.0')
+        for name,following in (('pc.0000','pc.0001'),('pc.0001','pc.0002')):
+            edge=flow['nodes'][name]['transitions'][0]
+            self.assertEqual((edge['commands'],edge['to'],edge['effects']),([],following,[dict(op='add',path=['cadence','steps','0'],value=-1)]))
+        native=BattleEventCompiler.from_source(source,[],field=131,battle=0,native_encounter=True)
+        self.assertEqual((native['catalog'],native['source']['scripted_defeat_result']),([],3))
+        live=BattleEventCompiler.from_source(self.source(bytes.fromhex('1d 22 00')),[],combat_events=True)
+        self.assertFalse(live['source']['initial_event_halted'])
+        self.assertNotIn('scripted_defeat_result',live['source'])
+        # Neither flag is static when the opening routine does not set it.
+        for code in ('20 00','25 00'):
+            with self.assertRaisesRegex(ValueError,'conditional'):BattleEventCompiler(self.routine(bytes.fromhex(code)),2,1,0,2).compile()
+
+    def test_scripted_sprite_travel_resolves_only_proven_literal_variables(self):
+        code=bytes.fromhex('06 00 02 34 03 40 06 02 02 51 ff 40 3f 00 80 00 02 02 02 20 83 3e 10 80 00 02 02 02 20 83 00')
+        flow=BattleEventCompiler(self.routine(code),131,4,0,2,party=(3,0)).compile()
+        self.assertEqual(self.commands(flow),[
+            dict(type='compiler.sprite_travel',args=dict(actor='1',animation=3,source_position=[820,-175,800],turn=False),**{'await':True}),
+            dict(type='compiler.sprite_travel',args=dict(actor='3',animation=2,source_position=[820,-175,800],turn=True,arrival_distance=8),**{'await':True})])
+        self.assertIn('pc.000d.waiting',flow['nodes'])
+        unresolved=BattleEventCompiler(self.routine(code),131,4,0,2).compile()
+        self.assertEqual(self.commands(unresolved)[0]['args']['actor_character'],0)
+        absent=BattleEventCompiler(self.routine(code),131,4,0,2,party=(3,)).compile()
+        self.assertEqual(self.commands(absent)[0]['args']['actor'],'0')
+        # A second table row for the same code, a writer in another routine,
+        # a variable that enemy decisions can write, a join and an
+        # undecoded routine each defeat the proof.
+        shared=bytearray(self.routine(code));struct.pack_into('<H',shared,0x44+3*2,1)
+        other=bytearray(self.routine(code+bytes.fromhex('06 00 02 01 00 40 00')));struct.pack_into('<H',other,0x44+3*2,1+len(code))
+        low=self.routine(bytes.fromhex('06 02 00 01 00 40 3f 00 80 02 00 00 80 00 80 00'))
+        joined=self.routine(bytes.fromhex('06 00 02 01 00 40 3f 00 80 00 02 00 80 00 80 02 00 00 00 00 40 07 00 00'))
+        undecoded=bytearray(self.routine(code+b'\x7e'));struct.pack_into('<H',undecoded,0x44+3*2,1+len(code))
+        for source in (shared,other,low,joined,undecoded):
+            with self.assertRaisesRegex(ValueError,'Dynamic battle-event command operand'):BattleEventCompiler(bytes(source),131,4,0,2).compile()
+
+    def test_scripted_sprite_attack_and_playback_requests_keep_source_operands(self):
+        code=bytes.fromhex('06 02 02 fe ff 40 45 00 80 10 80 02 02 04 80 3b 13 80 3c 13 80 00')
+        flow=BattleEventCompiler(self.routine(code),131,4,0,2,party=(0,)).compile()
+        self.assertEqual(self.commands(flow),[
+            dict(type='compiler.sprite_attack',args=dict(actor='0',target='3',animation=-2,damage_type=4),**{'await':True}),
+            dict(type='compiler.sprite_animation_restart',args=dict(actor='6'),**{'await':False}),
+            dict(type='compiler.sprite_playback_reset',args=dict(actor='6'),**{'await':False})])
+        # 801e5a98 maps any other code to slot code-13, outside the 11 slots.
+        with self.assertRaisesRegex(ValueError,'participant'):BattleEventCompiler(self.routine(bytes.fromhex('3c f6 80 00')),2,1,0,2).compile()
+
+    def test_field_return_mode_is_dropped_only_when_the_event_never_changes_it(self):
+        self.assertEqual(self.commands(BattleEventCompiler(self.routine(bytes.fromhex('49 00 80 00')),84,1,0,2).compile()),[])
+        changed=self.commands(BattleEventCompiler(self.routine(bytes.fromhex('49 01 80 49 00 80 00')),152,15,0,2).compile())
+        self.assertEqual(changed,[dict(type='compiler.field_return_transition',args=dict(mode=mode),**{'await':False}) for mode in (1,0)])
+        with self.assertRaisesRegex(ValueError,'field return mode'):BattleEventCompiler(self.routine(bytes.fromhex('49 02 80 00')),2,1,0,2).compile()
+
+    def test_damaged_pose_suppression_writes_the_combat_record(self):
+        code=bytes.fromhex('4b 11 80 4b 03 80 00')
+        flow=BattleEventCompiler(self.routine(code),152,13,0,2,combat_events=True,party=(3,0)).compile()
+        self.assertEqual(flow['nodes']['pc.0001']['transitions'][0]['effects'][-1],dict(op='math',path=['battle_slots','4','status36'],operator='bit_or',value=1,bits=16,signed=False))
+        self.assertEqual(flow['nodes']['pc.0004']['transitions'][0]['effects'][-1]['path'],['battle_slots','0','status36'])
+        for options in (dict(party=(3,0)),dict(combat_events=True)):
+            with self.assertRaisesRegex(ValueError,'Combat record write'):BattleEventCompiler(self.routine(code),152,13,0,2,**options).compile()
+
+    def test_scripted_voice_set_is_a_blocking_link_request(self):
+        flow=BattleEventCompiler(self.routine(bytes.fromhex('48 03 80 04 80 00')),79,0,0,2).compile()
+        self.assertEqual(self.commands(flow),[dict(type='compiler.character_voice',args=dict(voice_set=3,clip=4),**{'await':True})])
+        self.assertIn('pc.0001.waiting',flow['nodes'])
+        with self.assertRaisesRegex(ValueError,'voice set'):BattleEventCompiler(self.routine(bytes.fromhex('48 0b 80 00 80 00')),79,0,0,2).compile()
+
     def test_unknown_dynamic_or_truncated_instructions_fail_conversion(self):
         for code in (b'\xff',bytes.fromhex('2b 02 00 00'),bytes.fromhex('2b 02')):
             with self.assertRaises(ValueError):BattleEventCompiler(self.source(code),2,1).compile()

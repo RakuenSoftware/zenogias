@@ -71,6 +71,16 @@ public sealed class ScriptEntityState : ActorPhysicsState
     public Vector3 Destination;
     public int DestinationTicks;
     public FieldDialogueStyle Dialogue;
+    /// <summary>The unobserved registers of the original entity reset (80080a74), used when a party actor is
+    /// reinitialized after field load. Flags, the initialization word and the script generation are authored
+    /// flow effects so that their observers are notified; installed physics configuration is not script state.</summary>
+    public void ResetScriptRegisters()
+    {
+        Jump=default; FollowSpacing=10; _fixedFacing=0; SurfaceContact=false; QueryVisible=false; Character=null;
+        Destination=default; DestinationTicks=0; ForcedElevation=0; BaseHeight=0;
+        InventorySlot=InventoryFree=ItemQuery=ItemCount=GoldOperand=PartySlotIndex=0;
+        QueryColor=default; QueryMaterial=QueryCoordinate=QueryTargetCoordinate=QueryValue=0; TurnAngle=TurnDirection=TurnClamp=0;
+    }
 }
 public sealed class FieldParticleOperands
 {
@@ -81,13 +91,31 @@ public sealed class FieldCameraOrbitOperands
     public double Heading,Pitch,Distance;
     public Vector3 Point;
 }
+/// <summary>Retail hidden camera registers 800af938 / 800af936 / 800af930, in retail units: the follow camera's
+/// 12-bit heading, pitch in degrees and distance*zoom>>12. Opcode 99 and fe 6d fill them; f0/af/b0/b1 read or overwrite them.</summary>
+public sealed class FieldCameraSnapshot
+{
+    public int Heading,Pitch,Distance;
+}
+/// <summary>The script's own manual-rotation request (76/77 and their kin). The scene's switch is this request
+/// gated by the d5 button mask, because retail rotates from the masked pad word.</summary>
+public sealed class FieldCameraOrbitControl
+{
+    public bool Enabled; public float Step=MathF.PI/4; public int Ticks=8;
+}
 public sealed class FieldInputState
 {
     public int Buttons, Accumulated, Pressed;
+    /// <summary>Opcode d5 / 800b217a: enabled pad-1 buttons, 0xffff on field entry. Retail 80074754 ANDs the
+    /// held, pressed and repeat words with it; runtime source bits use the same layout as that logical pad word.</summary>
+    public int EnabledMask=0xffff;
+    /// <summary>The unmasked source word. Press edges come from it, so re-enabling a held button does not fabricate a press.</summary>
+    public int Raw;
     public long Serial;
-    public void SetButtons(int buttons)
+    public void SetButtons(int raw)
     {
-        Pressed|=buttons&~Buttons; Accumulated|=buttons;
+        int buttons=raw&EnabledMask;
+        Pressed|=raw&~Raw&EnabledMask; Accumulated|=buttons; Raw=raw;
         if (Buttons!=buttons) { Buttons=buttons; Serial++; }
     }
 }
@@ -133,13 +161,26 @@ public sealed class FieldEncounterState
 public sealed class XenoFieldState
 {
     public bool GearGraphics;
+    /// <summary>Character staged by fe 18/fe c6 for the fe 1a that binds it (800adbc8); 0xff while none is staged (800adbc4).</summary>
+    public int StagedPartyCharacter = 0xff;
     /// <summary>Positional-sound listener selected by fe 8a: 0 player, 1 camera eye, 2 camera target.</summary>
     public int SoundListener;
     /// <summary>fe b7 override of the main-menu body mode (800b234c, read by 800798bc); 0xff derives it from the controlled body.</summary>
     public int MenuOverride = 0xff;
+    /// <summary>fe b5 request counter (800b2348): while nonzero fe 23 / fe 24 place party members instead of walking them.</summary>
+    public int PartyMoveInstant;
+    /// <summary>fe 39 pad-walk speed scale (800b218c), 12-bit fixed; 0x1000 on field entry.</summary>
+    public int PlayerSpeedScale = 0x1000;
+    /// <summary>fe 9e draw-environment clip rectangle in source pixels; the whole 320x224 frame on field entry.</summary>
+    public int ClipX, ClipY, ClipWidth = 320, ClipHeight = 224;
     /// <summary>Positional-sound attenuation radius in source units once a script issues fe 98.
     /// Until then the shared renderer's tuned local ambience radius applies (see BOOT_RUNTIME.md).</summary>
     public int? SoundRadius;
+    /// <summary>Battle-entry mode registers written by fe b8 and copied at each battle launch.</summary>
+    public readonly BattleEntryRegisters BattleEntry = new();
+    /// <summary>Ordering-table boundary (800b21d4) once a script issues fe 6a: slots above it are not drawn, a far
+    /// cull at (slot + 1) / 4 world units; 4095 is the whole table. Until then the scene camera's own far plane applies.</summary>
+    public int? DepthLimit;
     public int GearShadowScale;
     public int AudioBank=-1;
     public int AudioKeepMask;
@@ -157,15 +198,28 @@ public sealed class XenoFieldState
     public readonly FieldParticleOperands ParticleOperands = new();
     public readonly FieldInputState Input = new();
     public readonly FieldCameraOrbitOperands CameraOrbit = new();
+    public readonly FieldCameraSnapshot CameraSnapshot = new();
+    public readonly FieldCameraOrbitControl CameraOrbitControl = new();
     public readonly FieldCheckpointState Checkpoint;
     public readonly FieldMenuState Menu = new();
     public readonly ShopState? Shop;
     public readonly GearShopState? GearShop;
+    public readonly PartyOrganizationState PartyOrganization;
+    public readonly NameEntryState? NameEntry;
+    /// <summary>800b21d0, written by fe 4f/50/53/54 and cleared on field entry: the menu button does not open the main menu while set (80078a5c, 80079a18). Scripted menus ignore it.</summary>
+    public bool MenuDisabled;
+    /// <summary>800b21d1, written by fe 51/52/53/54 and cleared on field entry: the compass is not drawn while set (80074360, 80074488).</summary>
+    public bool CompassHidden;
+    /// <summary>fe 56's copy of the entry a later save resumes at ([8005a39c]+0x1932/+0x2320); -1 until a script writes it.</summary>
+    public int SavedEntry = -1;
+    /// <summary>Advances when the party organisation screen moved roster records, so party views are observed again.</summary>
+    public int PartyRevision;
     public readonly FieldEncounterState Encounters = new();
     public readonly FieldTransitionState Transition = new();
     public readonly FieldMovieState Movie = new();
     public WorldMapArrival? WorldMapArrival { get; internal set; }
     public readonly BattleHandoffState BattleHandoff = new();
+    public readonly BattlingHandoffState Battling = new();
     public BattleEffectsState Effects { get; } = new();
     public BattleCinematicState? Cinematic { get; internal set; }
     public readonly int FieldId;
@@ -204,6 +258,8 @@ public sealed class XenoFieldState
             foreach(var entry in gearMerchants.EnumerateArray())catalogs[index++]=new(entry);
             GearShop=new(new GearEquipmentCatalog(world.GetProperty("gear_equipment")),catalogs);
         }
+        if(world.TryGetProperty("name_entry",out var names))NameEntry=new(names);
+        PartyOrganization=world.TryGetProperty("party_organization",out var organization)?new(organization.GetProperty("Names").Deserialize<string[]>()):new();
         if (world.TryGetProperty("entities", out var entities))
             foreach (var entity in entities.EnumerateObject()) count = Math.Max(count, int.Parse(entity.Name, CultureInfo.InvariantCulture) + 1);
         if (count > 256) throw new ArgumentException("A field has too many source actors.");
@@ -234,7 +290,8 @@ public sealed class XenoFieldState
         if (world.TryGetProperty("battle_transition", out var battle)) BattlePending = battle.GetProperty("pending").GetBoolean();
         if (world.TryGetProperty("input", out var input))
         {
-            Input.Buttons = input.GetProperty("buttons").GetInt32(); Input.Accumulated = input.GetProperty("accumulated").GetInt32();
+            Input.Buttons = Input.Raw = input.GetProperty("buttons").GetInt32(); Input.Accumulated = input.GetProperty("accumulated").GetInt32();
+            if (input.TryGetProperty("enabled_mask", out var enabledMask)) Input.EnabledMask = enabledMask.GetInt32() is >=0 and <=0xffff and var mask ? mask : throw new ArgumentException("Invalid installed button mask.");
             if (input.TryGetProperty("pressed", out var pressed)) Input.Pressed = pressed.GetInt32(); if (input.TryGetProperty("serial", out var serial)) Input.Serial = serial.GetInt64();
         }
         if (checkpoint==null && world.TryGetProperty("checkpoint", out var initialCheckpoint))
