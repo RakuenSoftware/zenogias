@@ -394,6 +394,52 @@ stairs and house exit into Lahan. `tests/native_worldmap.tscn` exercises the ori
 village boundary, world-map movement and town return. Both verify authoritative
 campaign and character identities across actual scene changes.
 
+### World map
+
+The world-map program is private FAT file 37 (loaded at 0x8006faf0). `asset_pipeline/worldmap_package.py`
+reads its tables and the eleven-file map sets of directory 0x24 into a typed package per story map
+(`worldmap.<0..8>.package` and `worldmap.<n>.cells`): entry points, the four exit groups with their kinds,
+names, split shape, both terrain types and the encounter region of each of the 65,536 cells, the split
+half-planes (0x8009b464/0x8009b364), the passability rows per travel mode (0x8009bac8) and the sixteen
+encounter regions with their formation records and weight rows. The nine maps are selected by story
+progress 24, 54, 135, 149, 186, 198, 204 and 237 (0x80071b9c). Metadata sections whose reader is not
+established (+0x0c, +0x14, +0x18, +0x20, +0x24, +0x28), progress-keyed exits and unknown terrain bits are
+refused. The playable scene is still installed for configurations 0 and 1 only and still runs as field
+1024 on foot; it takes its materials, exits and names from the package.
+
+`XenoWorld.WorldMap` (`WorldMapTravelState`) names the campaign cells that field scripts share with the map:
+the saved Yggdrasil position and heading (+182c..+1832), the travel flags (+1834: Yggdrasil type, 0x2000
+arrive at the saved position, 0x4000 aboard), the Thames (+1844..+184a) and the second drifting object
+(+184c..+1856). The converter lowers fe b9..bc and fe d5..d7 to those `world_map/...` paths. Saves write
+them as `world_map`; older `script_registers`/`marker_registers` arrays are still read.
+
+`WorldMapEncounters` ports the map's step timer (80075228, 8007528c: one step per frame in which the party
+moved, one encounter per 0x180 steps on foot and 0x300 aboard), the map loop's start check
+(80071774..80071858) and the weighted selection (80075e7c) over the campaign's retail seed (8003fa38). The
+scene's `worldmap.step` command runs it after the party update; `worldmap.encounter` then launches
+`battle.play` with the region as the formation source (`0x800 + configuration*16 + region`) and
+`worldmap.returned` restarts the fade gate. Retail has no story gate before any of this: the opening map
+selects formations 0, 1 and 2 of region 0 around Lahan with equal weight. Battles install through the
+normal encounter importer. A map is armed only when every formation it can select on foot is installed;
+the event program lists the installed and the missing ones (`worldmap_encounters`). On the opening map the
+two formations of enemy set 0x28 still fail in the battle-effect compiler (indexed operation 0xe7 and
+target attachment 0xc8), so both installed maps are currently unarmed and draw nothing.
+
+```sh
+.venv/bin/python tests/validate_worldmap_package.py disc1.bin
+.venv/bin/python tests/validate_worldmap_encounters.py disc1.bin --export-cases=.cache/worldmap/cases.json
+godot-dotnet --headless --path . res://tests/worldmap_contracts.tscn -- --cases=.cache/worldmap/cases.json --assets=<installed assets.json>
+```
+
+The first compares every cell, entry and exit of all nine installed packages with ports of the retail
+lookups (80093e8c, 80093f18, 80093660, 80094028, 80094060, 80073448, 80094238). The second runs the retail
+timer, selection, start check and lookups in the offline MIPS sandbox over the real map files and prints
+seeds whose first encounter picks each Lahan formation; the third replays the exported retail results
+through the C# package and owner. `validate_worldmap_encounter.tscn -- --installation=<root>
+--assets=<map manifest> --seed=<n> --step=<n> --formation=<n>` then leaves Lahan through its boundary, walks
+the map with held direction input until that battle starts, escapes through the battle menu and resumes
+the same map; it arms the map itself and reports `production_armed`.
+
 `tests/native_saves.tscn` uses the original save invocations in Lahan
 (actor 15) and Mountain Path (actor 60). `tests/validate_campaign_saves.py`
 converts the selected original field and runs that same native qualifier.
@@ -1011,9 +1057,9 @@ the walkmesh allows a Gear to: a jump onto the 1.30 step east of the platform
 Beyond main power, the cave continues 69 → 70 → 73 (the exit overlooking
 Bledavik) → 293, with field 68 joining 64 and 65. The converter now lowers the
 original positional-sound listener (fe 8a: Fei, camera eye or camera target) and
-radius (fe 98), variable emitter volumes (fe 13/14), the five script registers
-at `[8005a39c]+182c..1834` (fe ba/bc store, fe b9/bb load; saved as
-`script_registers`), a character's Gear query (fe c7) and opcode 49 script-data
+radius (fe 98), variable emitter volumes (fe 13/14), the saved Yggdrasil
+position, heading and travel flags at `[8005a39c]+182c..1834` (fe ba/bc store,
+fe b9/bb load; named `world_map` state, see below), a character's Gear query (fe c7) and opcode 49 script-data
 tables, which are published once as read-only typed sequences. Fields without an
 authored fe 98 keep the shared renderer's tuned ambience radius, which preserves Lahan's local
 windmill. Opcode CA stores the original `ratan2` (8004b32c): it lowers to the
@@ -1096,7 +1142,8 @@ or scripted battles (800b2356); each launch copies its register to `battle_entry
 and `BattleHandoff.Entry` carries it to the battle scene. The modes are documented on
 `BattleEntryMode`, and "Battle entry and exit" below describes how they are presented. fe 0f (8008c938) lowers to `music.transpose`, a semitone ramp
 on the shared audio owner's pitch-shift effect that composes with the tempo ramp. fe d5/d6/d7
-read and store seven campaign words at `[8005a39c]+1844..1856` (`marker_registers`, saved).
+read and store the Thames position and the second drifting map object at `[8005a39c]+1844..1856`
+(named `world_map` state, saved).
 fe d0 (8008764c) lowers to `roster.overwrite`: `XenoWorld.OverwriteCharacter` copies one
 character record over another in place, once, and sets the +22b6 bits retail sets for
 records 9 and 10 (`record_overwrites`, saved).

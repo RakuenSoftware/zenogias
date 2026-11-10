@@ -1,0 +1,87 @@
+using System;
+using System.Text.Json;
+
+namespace Xeno;
+
+/// <summary>Campaign cells at [8005a39c] (0x8006d634) that field scripts and the world-map program (private FAT
+/// file 37, loaded at 0x8006faf0) both read and write. Each field is one retail halfword, kept raw.</summary>
+public sealed class WorldMapTravelState
+{
+    /// <summary>+0x182c, +0x182e, +0x1830: saved Yggdrasil position in map units. Field fe ba stores and fe b9 loads
+    /// them; the map loads them at 8008dff4 and stores them at 8008e034.</summary>
+    public ushort YggdrasilX, YggdrasilY, YggdrasilZ;
+    /// <summary>+0x1832: saved Yggdrasil heading (map readers 8007342c, 80073480, 8008e1cc).</summary>
+    public ushort YggdrasilHeading;
+    /// <summary>+0x1834, field fe bc/fe bb. The map reads it at 80073300 (travel mode), 80073448 (arrival) and
+    /// 80075248 (encounter period).</summary>
+    public ushort Flags;
+    /// <summary>+0x1844, +0x1846: Thames position in map units, stored by the map at 800884ec/80088500 and loaded
+    /// by field fe d5 and by the map at 80087dc8/80087ddc.</summary>
+    public ushort ThamesX, ThamesZ;
+    /// <summary>+0x1848: Thames route index (80088510 store, 80087db8 load); +0x184a: set once the map has
+    /// placed the Thames (80087d6c..80087d80). No field instruction touches either.</summary>
+    public ushort ThamesRoute, ThamesPlaced;
+    /// <summary>+0x184c..+0x1852: the second drifting map object. The map stores the low word of its 20.12 x and
+    /// x in map units, then the same pair for z (80088640..80088674), and rebuilds the position as
+    /// (units &lt;&lt; 12) + low word (800885e4..8008861c). Field fe d6 loads X and Z; fe d7 stores them and clears LowZ.</summary>
+    public ushort DriftLowX, DriftX, DriftLowZ, DriftZ;
+    /// <summary>+0x1854: set by the map once it has placed the object (80088594..800885c8), cleared by fe d7.</summary>
+    public ushort DriftPlaced;
+    /// <summary>+0x1856: set to 1 by fe d7 (80087b3c). No reader was found in the world-map program.</summary>
+    public ushort DriftScriptMark;
+
+    /// <summary>Low 13 bits of the travel word: Yggdrasil form 0..4 (80073314).</summary>
+    public int YggdrasilType => Flags & 0x1fff;
+    /// <summary>Bit 0x2000: the next arrival uses the saved Yggdrasil position and clears the bit (80073460).</summary>
+    public bool ArrivesAtSavedPosition => (Flags & 0x2000) != 0;
+    /// <summary>Bit 0x4000: the party is aboard the Yggdrasil (8007330c, 80075258).</summary>
+    public bool Aboard => (Flags & 0x4000) != 0;
+
+    internal void WriteSave(Utf8JsonWriter writer)
+    {
+        writer.WriteStartObject();
+        writer.WriteStartArray("yggdrasil"); writer.WriteNumberValue(YggdrasilX); writer.WriteNumberValue(YggdrasilY); writer.WriteNumberValue(YggdrasilZ); writer.WriteNumberValue(YggdrasilHeading); writer.WriteEndArray();
+        writer.WriteNumber("flags",Flags);
+        writer.WriteStartArray("thames"); writer.WriteNumberValue(ThamesX); writer.WriteNumberValue(ThamesZ); writer.WriteNumberValue(ThamesRoute); writer.WriteNumberValue(ThamesPlaced); writer.WriteEndArray();
+        writer.WriteStartArray("drift"); writer.WriteNumberValue(DriftLowX); writer.WriteNumberValue(DriftX); writer.WriteNumberValue(DriftLowZ); writer.WriteNumberValue(DriftZ); writer.WriteNumberValue(DriftPlaced); writer.WriteNumberValue(DriftScriptMark); writer.WriteEndArray();
+        writer.WriteEndObject();
+    }
+
+    private static void Words(JsonElement source,string name,Span<ushort> words)
+    {
+        var values=source.GetProperty(name);
+        if (values.GetArrayLength()!=words.Length) throw new ArgumentException("A save has the wrong world-map "+name+" word count.");
+        int index=0; foreach (var value in values.EnumerateArray()) words[index++]=value.GetUInt16();
+    }
+
+    internal void ReadSave(JsonElement source)
+    {
+        Span<ushort> words=stackalloc ushort[6];
+        Words(source,"yggdrasil",words[..4]); (YggdrasilX,YggdrasilY,YggdrasilZ,YggdrasilHeading)=(words[0],words[1],words[2],words[3]);
+        Flags=source.GetProperty("flags").GetUInt16();
+        Words(source,"thames",words[..4]); (ThamesX,ThamesZ,ThamesRoute,ThamesPlaced)=(words[0],words[1],words[2],words[3]);
+        Words(source,"drift",words); (DriftLowX,DriftX,DriftLowZ,DriftZ,DriftPlaced,DriftScriptMark)=(words[0],words[1],words[2],words[3],words[4],words[5]);
+    }
+
+    /// <summary>Saves written before these cells were named: five words at +0x182c..+0x1834.</summary>
+    internal void ReadLegacyScriptRegisters(JsonElement registers)
+    {
+        if (registers.GetArrayLength()!=5) throw new ArgumentException("A save has the wrong script register count.");
+        Span<ushort> words=stackalloc ushort[5]; int index=0; foreach (var value in registers.EnumerateArray()) words[index++]=value.GetUInt16();
+        (YggdrasilX,YggdrasilY,YggdrasilZ,YggdrasilHeading,Flags)=(words[0],words[1],words[2],words[3],words[4]);
+    }
+
+    /// <summary>Saves written before these cells were named: +0x1844, +0x1846, +0x184e, +0x1850, +0x1852, +0x1854, +0x1856.</summary>
+    internal void ReadLegacyMarkerRegisters(JsonElement markers)
+    {
+        if (markers.GetArrayLength()!=7) throw new ArgumentException("A save has the wrong marker register count.");
+        Span<ushort> words=stackalloc ushort[7]; int index=0; foreach (var value in markers.EnumerateArray()) words[index++]=value.GetUInt16();
+        (ThamesX,ThamesZ,DriftX,DriftLowZ,DriftZ,DriftPlaced,DriftScriptMark)=(words[0],words[1],words[2],words[3],words[4],words[5],words[6]);
+    }
+}
+
+public sealed partial class XenoWorld
+{
+    /// <summary>Travel state shared by field scripts (fe b9..bc, fe d5..d7) and the world map.</summary>
+    public WorldMapTravelState WorldMap { get; } = new();
+}

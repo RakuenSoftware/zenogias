@@ -1144,14 +1144,31 @@ class BattleAssetImporter(RigAssetImporter):
             assets[f'battle.{self.field}.{self.battle}'] = dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=document['source'])
         return assets
 
+    @staticmethod
+    def encounter_block(disc,field):
+        """The 0x200 formation block and weight rows a battle is launched with.
+
+        A field carries one at bundle +0x148. The world-map program copies the
+        block of the encounter region under the party to the same kernel buffer
+        (0x80075fc8..0x8007606c -> 0x800658dc), so a region is addressed here as
+        source WORLD_MAP_ENCOUNTER_SOURCE + configuration*16 + region.
+        """
+        from .xenogears_disc import unpack
+        from .worldmap_package import WORLD_MAP_ENCOUNTER_SOURCE,WorldMapPackage
+        if field>=WORLD_MAP_ENCOUNTER_SOURCE:
+            configuration,region=divmod(field-WORLD_MAP_ENCOUNTER_SOURCE,16)
+            return WorldMapPackage.region_block(disc,configuration,region)
+        bundle = disc.field(field)
+        return unpack(bundle[struct.unpack_from('<I',bundle,0x148)[0]:])
+
     def __init__(self,disc,field=2,battle=1,*,roster=None):
         self.disc,self.field,self.battle = disc,field,battle
         if roster is not None and not isinstance(roster,BattleRoster):raise ValueError('A battle roster must be declared as a BattleRoster.')
         self.roster=roster if roster is not None else story_roster(field,battle)
+        from .worldmap_package import WORLD_MAP_ENCOUNTER_SOURCE
+        self.world_map=field>=WORLD_MAP_ENCOUNTER_SOURCE
         self.rig_namespace=f'battle-{field}-{battle}'
-        bundle = disc.field(field)
-        from .xenogears_disc import unpack
-        encounters = unpack(bundle[struct.unpack_from('<I',bundle,0x148)[0]:])
+        encounters = self.encounter_block(disc,field)
         if not 0<=battle<16 or len(encounters)<512:raise ValueError('Invalid battle configuration.')
         self.encounter_weights=tuple(encounters[0x200:0x210])
         self.configuration = encounters[battle*32:(battle+1)*32]

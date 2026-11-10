@@ -61,8 +61,9 @@ class FieldAssetImporter:
             assets.update(cls.install_party_drawings(disc,destination))
             assets.update(BattleAssetImporter(disc,2,1).install(destination))
             from .worldmap_assets import WorldMapAssetImporter
-            assets.update(WorldMapAssetImporter(disc).install(destination))
-            assets.update(WorldMapAssetImporter(disc).install(destination,configuration=1))
+            assets.update(WorldMapAssetImporter.install_packages(disc,destination))
+            assets.update(WorldMapAssetImporter(disc).install(destination,audio_cache=audio_cache))
+            assets.update(WorldMapAssetImporter(disc).install(destination,configuration=1,audio_cache=audio_cache))
             programs = [compile_disc_field(disc,4)]+[compile_disc_field(disc,field,initial_progress=progress,party=disc.initial_campaign_state()['party'] if field in (2,14) else [0],reachable_only=True) for field,progress in [(2,3),(14,3),(14,7),(13,6),(13,7),(1,6),(1,7),(5,None),(6,None),(7,None),(8,None),(10,7),(11,7),(17,7)]]
             # Keep the opening's specialized profiles, and install complete
             # native room scripts for persistent story progress on this route.

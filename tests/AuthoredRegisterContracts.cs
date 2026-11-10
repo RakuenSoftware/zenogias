@@ -45,7 +45,7 @@ public partial class AuthoredRegisterContracts : Node, IFlowPresentation<XenoPre
             float unlimited=field.Camera.Far;
             XenoFieldState state; var programs=new FlowProgram<XenoWorld,XenoPresentation>[11];
             using (var source=JsonDocument.Parse("""
-                {"source":{"field":2,"variable_signed":{"1024":true,"1026":true,"1028":true}},"world":{"vars":{"1024":3000,"1026":0,"1028":0},"entities":{}},"catalog":[
+                {"source":{"field":2,"variable_signed":{"1024":true,"1026":true,"1028":true,"1030":true}},"world":{"vars":{"1024":3000,"1026":0,"1028":0,"1030":0},"entities":{}},"catalog":[
                  {"id":"authored-limit","repeatable":true,"entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"camera.depth_limit","args":{"slot":640},"await":false}],"end":"complete"}]}}},
                  {"id":"bound-limit","repeatable":true,"entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"camera.depth_limit","args":{},"args_from":{"slot":["vars","1024"]},"await":false}],"end":"complete"}]}}},
                  {"id":"full-table","repeatable":true,"entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"camera.depth_limit","args":{"slot":4095},"await":false}],"end":"complete"}]}}},
@@ -54,8 +54,8 @@ public partial class AuthoredRegisterContracts : Node, IFlowPresentation<XenoPre
                  {"id":"entry-modes","repeatable":true,"entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"effects":[{"op":"set","path":["battle_entry","encounter"],"value":3},{"op":"copy","path":["battle_entry","scripted"],"value_path":["vars","1026"],"bits":8,"signed":false}],"end":"complete"}]}}},
                  {"id":"music","repeatable":true,"entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"music.transpose","args":{"semitones":-2,"ticks":4},"await":false},{"type":"music.tempo","args":{"scale":0.75,"ticks":2},"await":false}],"end":"complete"}]}}},
                  {"id":"records","entry":"start","nodes":{"start":{"transitions":[{"automatic":true,
-                   "effects":[{"op":"set","path":["marker_registers","2"],"value":4660},{"op":"copy","path":["marker_registers","4"],"value_path":["vars","1024"],"bits":16,"signed":false},{"op":"set","path":["marker_registers","3"],"value":0},{"op":"set","path":["marker_registers","5"],"value":0},{"op":"set","path":["marker_registers","6"],"value":1},
-                    {"op":"copy","path":["vars","1028"],"value_path":["marker_registers","2"]}],
+                   "effects":[{"op":"set","path":["world_map","drift","x"],"value":4660},{"op":"copy","path":["world_map","drift","z"],"value_path":["vars","1024"],"bits":16,"signed":false},{"op":"set","path":["world_map","drift","low_z"],"value":0},{"op":"set","path":["world_map","drift","placed"],"value":0},{"op":"set","path":["world_map","drift","script_mark"],"value":1},{"op":"set","path":["world_map","flags"],"value":24577},{"op":"copy","path":["vars","1030"],"value_path":["world_map","flags"]},
+                    {"op":"copy","path":["vars","1028"],"value_path":["world_map","drift","x"]}],
                    "commands":[{"type":"roster.overwrite","args":{"source":2,"destination":9},"await":false}],"end":"complete"}]}}},
                  {"id":"music-restore","repeatable":true,"entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"music.transpose","args":{"semitones":0,"ticks":0},"await":false},{"type":"music.tempo","args":{"scale":1,"ticks":1},"await":false}],"end":"complete"}]}}},
                  {"id":"battling-bout","repeatable":true,"entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"battling.play","args":{"launch":0,"rule":0,"opponent_gear":5,"rounds":3},"args_from":{"player_gear":["vars","1024"],"level":["vars","1026"]},"await":true}],"end":"complete"}]}}},
@@ -139,7 +139,8 @@ public partial class AuthoredRegisterContracts : Node, IFlowPresentation<XenoPre
             var sourceRecord=world.Roster.Get(2); var destinationRecord=world.Roster.Get(9); var untouched=world.Roster.Get(10);
             bool available=destinationRecord.Available,locked=destinationRecord.PartyLocked,mounted=destinationRecord.Mounted; long untouchedHp=untouched.Hp;
             _events.Start(7); _events.Drain();
-            if (_lastCommand!=Error.Ok || !world.MarkerRegisters.AsSpan().SequenceEqual(new ushort[] {0,0,4660,0,3000,0,1}) || state.Variables.Read(1028,true)!=4660) throw new Exception("The marker registers lost a stored or loaded word.");
+            if (_lastCommand!=Error.Ok || world.WorldMap.DriftX!=4660 || world.WorldMap.DriftZ!=3000 || world.WorldMap.DriftLowZ!=0 || world.WorldMap.DriftPlaced!=0 || world.WorldMap.DriftScriptMark!=1 || world.WorldMap.ThamesX!=0 || world.WorldMap.ThamesZ!=0 || state.Variables.Read(1028,true)!=4660) throw new Exception("The drifting object's cells lost a stored or loaded word.");
+            if (world.WorldMap.Flags!=0x6001 || world.WorldMap.YggdrasilType!=1 || !world.WorldMap.Aboard || !world.WorldMap.ArrivesAtSavedPosition || state.Variables.Read(1030,true)!=0x6001) throw new Exception("The travel flags field 73 stores did not reach the world-map state.");
             if (!ReferenceEquals(world.Roster.Get(9),destinationRecord) || destinationRecord.Id!=9 || world.Roster.Active.Count!=2 || world.Roster.Active[1]!=sourceRecord || world.Roster.Inactive.Count!=9) throw new Exception("The overwrite replaced a record or moved a roster bank.");
             if (destinationRecord.Available!=available || destinationRecord.PartyLocked!=locked || destinationRecord.Mounted!=mounted || untouched.Hp!=untouchedHp) throw new Exception("The overwrite changed state outside the retail records.");
             int compared=Compare(sourceRecord,destinationRecord);
@@ -150,8 +151,8 @@ public partial class AuthoredRegisterContracts : Node, IFlowPresentation<XenoPre
             world.EndBattle(); if (!refused) throw new Exception("A record overwrite during an encounter must be refused.");
             using var bytes=new MemoryStream(); using (var writer=new Utf8JsonWriter(bytes)) world.WriteSave(writer);
             using var saved=JsonDocument.Parse(bytes.GetBuffer().AsMemory(0,(int)bytes.Length)); var loaded=XenoWorld.ReadSave(saved.RootElement);
-            if (!loaded.MarkerRegisters.AsSpan().SequenceEqual(world.MarkerRegisters) || loaded.RecordOverwrites!=0x3000 || Compare(loaded.Roster.Get(10),world.Roster.Get(10))!=compared) throw new Exception("A save lost the marker registers, the overwrite flags or an overwritten record.");
-            GD.Print("XENO_AUTHORED_RECORDS_PASS marker_registers=7 loaded_into_variable=1 compared_members=",compared," same_destination_record=1 roster_banks_unchanged=1 outside_state_kept=1 unlinked=1 flags=0x3000 encounter_refused=1 saved=1");
+            if (loaded.WorldMap.DriftX!=4660 || loaded.WorldMap.DriftZ!=3000 || loaded.WorldMap.DriftScriptMark!=1 || loaded.WorldMap.Flags!=0x6001 || loaded.RecordOverwrites!=0x3000 || Compare(loaded.Roster.Get(10),world.Roster.Get(10))!=compared) throw new Exception("A save lost the world-map travel cells, the overwrite flags or an overwritten record.");
+            GD.Print("XENO_AUTHORED_RECORDS_PASS world_map_cells=6 loaded_into_variable=1 compared_members=",compared," same_destination_record=1 roster_banks_unchanged=1 outside_state_kept=1 unlinked=1 flags=0x3000 encounter_refused=1 saved=1");
 
             long repeatBytes=0;
             for (int stage=0;stage<2;stage++)
@@ -166,7 +167,7 @@ public partial class AuthoredRegisterContracts : Node, IFlowPresentation<XenoPre
             }
             // Music commands are excluded: the shared audio owner resolves its bus by name on each tempo or transposition request.
             if (repeatBytes!=0) throw new Exception("The depth limit or battle entry registers allocate while they repeat: "+repeatBytes);
-            GD.Print("XENO_AUTHORED_REGISTER_CONTRACT_OK depth_limit_and_battle_entry_bytes=",repeatBytes," repeat=1024 depth_limit=1 battle_entry=1 music_transpose=1 marker_registers=1 record_overwrite=1 released_json=1");
+            GD.Print("XENO_AUTHORED_REGISTER_CONTRACT_OK depth_limit_and_battle_entry_bytes=",repeatBytes," repeat=1024 depth_limit=1 battle_entry=1 music_transpose=1 world_map_travel=1 record_overwrite=1 released_json=1");
             state.Events=null; field.Free();
             await ToSignal(GetTree().CreateTimer(.1),SceneTreeTimer.SignalName.Timeout); _audio.Free();
             await ToSignal(GetTree().CreateTimer(.1),SceneTreeTimer.SignalName.Timeout); GetTree().Quit();

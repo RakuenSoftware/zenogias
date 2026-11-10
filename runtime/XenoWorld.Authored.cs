@@ -6,9 +6,6 @@ namespace Xeno;
 
 public sealed partial class XenoWorld
 {
-    /// <summary>Campaign words at [8005a39c]+1844, +1846 (read by field fe d5) and +184e, +1850, +1852, +1854, +1856
-    /// (stored by fe d7, +184e and +1852 read back by fe d6), in that order.</summary>
-    public readonly ushort[] MarkerRegisters=new ushort[7];
     /// <summary>Bits 0x2000 and 0x1000 of [8005a39c]+22b6: field fe d0 (8008764c) sets them when it overwrites
     /// character record 9 or 10. The word's other bits are installed battle rules, not campaign state.</summary>
     public ushort RecordOverwrites;

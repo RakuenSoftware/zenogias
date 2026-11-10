@@ -1,0 +1,129 @@
+using Godot;
+using System;
+using System.Collections.Generic;
+using System.Text.Json;
+
+namespace Xeno.Tests;
+
+/// <summary>Runs the typed world-map package and encounter owner against results the retail routines produced in
+/// tests/validate_worldmap_encounters.py --export-cases. Arguments: --cases=&lt;file&gt; --assets=&lt;assets.json of the
+/// installed packages&gt;.</summary>
+public partial class WorldMapContracts : Node
+{
+    public override void _Ready()
+    {
+        try
+        {
+            string casesFile="",assetsFile="";
+            foreach (string argument in OS.GetCmdlineUserArgs())
+            {
+                if (argument.StartsWith("--cases=")) casesFile=argument[8..];
+                else if (argument.StartsWith("--assets=")) assetsFile=argument[9..];
+            }
+            if (casesFile=="" || assetsFile=="") throw new ArgumentException("World-map contracts need --cases and --assets.");
+            string folder=System.IO.Path.GetDirectoryName(assetsFile)!;
+            using var manifest=JsonDocument.Parse(System.IO.File.ReadAllText(assetsFile));
+            var packages=new Dictionary<int,WorldMapPackage>();
+            WorldMapPackage Package(int configuration)
+            {
+                if (packages.TryGetValue(configuration,out var loaded)) return loaded;
+                using var document=JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(folder,manifest.RootElement.GetProperty($"worldmap.{configuration}.package").GetProperty("file").GetString()!)));
+                string cells=document.RootElement.GetProperty("cells").GetProperty("asset").GetString()!;
+                loaded=WorldMapPackage.Load(document.RootElement,System.IO.File.ReadAllBytes(System.IO.Path.Combine(folder,manifest.RootElement.GetProperty(cells).GetProperty("file").GetString()!)));
+                if (loaded.Configuration!=configuration) throw new Exception("A package names another configuration.");
+                packages.Add(configuration,loaded); return loaded;
+            }
+            using var cases=JsonDocument.Parse(System.IO.File.ReadAllText(casesFile)); var root=cases.RootElement;
+            for (int configuration=0;configuration<9;configuration++) Package(configuration);
+
+            int lookups=0;
+            foreach (var item in root.GetProperty("lookups").EnumerateArray())
+            {
+                var package=Package(item.GetProperty("configuration").GetInt32()); int x=item.GetProperty("x").GetInt32(),z=item.GetProperty("z").GetInt32();
+                if (package.TerrainType(x,z)!=item.GetProperty("terrain").GetInt32() || package.Region(x,z)!=item.GetProperty("region").GetInt32() || package.EncounterRegion(x,z)!=item.GetProperty("encounter_region").GetInt32()) throw new Exception($"Terrain lookup differs from retail at {x},{z}.");
+                for (int group=0;group<4;group++)
+                {
+                    int expected=item.GetProperty("exits")[group].GetInt32(),index=package.ExitAt(group,x,z);
+                    // The retail result is -1 inside a message region, which names no exit.
+                    if (index>=0 && package.ExitGroups[group][index].Kind==WorldMapExitKind.Message) index=-1;
+                    if (index!=expected) throw new Exception($"Exit lookup differs from retail at {x},{z}.");
+                }
+                lookups++;
+            }
+
+            int selections=0;
+            foreach (var item in root.GetProperty("selections").EnumerateArray())
+            {
+                var owner=new WorldMapEncounters(Package(item.GetProperty("configuration").GetInt32()),true); uint seed=item.GetProperty("seed").GetUInt32();
+                bool started=owner.Select(item.GetProperty("x").GetInt32(),item.GetProperty("z").GetInt32(),item.GetProperty("progress").GetInt32(),ref seed,out int region,out int formation);
+                if (started!=item.GetProperty("started").GetBoolean() || region!=item.GetProperty("region").GetInt32() || formation!=item.GetProperty("formation").GetInt32() || seed!=item.GetProperty("final_seed").GetUInt32()) throw new Exception("An encounter selection differs from retail 80075e7c.");
+                selections++;
+            }
+
+            int timers=0,steps=0;
+            foreach (var item in root.GetProperty("timers").EnumerateArray())
+            {
+                var owner=new WorldMapEncounters(Package(0),true); uint seed=item.GetProperty("seed").GetUInt32(); owner.Reset(item.GetProperty("flags").GetUInt16());
+                if (owner.Period!=item.GetProperty("period").GetInt32() && !item.TryGetProperty("count",out _) || owner.Count!=1 || owner.Countdown!=1) throw new Exception("The timer reset differs from retail 80075228.");
+                if (item.TryGetProperty("count",out var count)) { owner.Count=count.GetInt32(); owner.Period=item.GetProperty("period").GetInt32(); }
+                var due=new List<int>(); int total=item.GetProperty("steps").GetInt32();
+                for (int step=1;step<=total;step++) { owner.Step(ref seed); if (owner.Due!=0) due.Add(step); steps++; }
+                var expected=item.GetProperty("timers");
+                for (int timer=0;timer<expected.GetArrayLength();timer++) if (owner.Timers[timer]!=expected[timer].GetUInt16()) throw new Exception("A step timer differs from retail 8007528c.");
+                if (owner.Countdown!=item.GetProperty("countdown").GetInt32() || seed!=item.GetProperty("final_seed").GetUInt32()) throw new Exception("The timer countdown or seed differs from retail 8007528c.");
+                if (item.GetProperty("due").ValueKind==JsonValueKind.Array)
+                {
+                    var retail=item.GetProperty("due"); if (retail.GetArrayLength()!=due.Count) throw new Exception("The due steps differ from retail.");
+                    for (int index=0;index<due.Count;index++) if (retail[index].GetInt32()!=due[index]) throw new Exception("A due step differs from retail.");
+                }
+                timers++;
+            }
+
+            // The map loop's start check: Lahan's entry point on the opening map lies south of the village's exit
+            // region, outside every region, in encounter region 0.
+            var opening=Package(0); var (entryX,entryZ)=opening.Entry(1); int outside=entryZ+(40<<12);
+            var village=Array.Find(opening.ExitGroups[0],exit=>opening.Names[exit.Name]=="Lahan Village"); int villageX=village.X+village.Width/2<<12,villageZ=village.Z+village.Depth/2<<12;
+            if (village.Field!=1 || village.Entry!=9 || village.Kind!=WorldMapExitKind.Confirm || opening.ExitAt(0,villageX,villageZ)<0 || opening.ExitAt(0,entryX,entryZ)>=0 || opening.ExitAt(0,entryX,outside)>=0 || opening.EncounterRegion(entryX,outside)!=0) throw new Exception("The opening map's Lahan region is not where retail has it.");
+            var border=Package(2); int borderX=24000<<12,borderZ=8000<<12; int message=border.ExitAt(0,borderX,borderZ);
+            if (message<0 || border.ExitGroups[0][message].Kind!=WorldMapExitKind.Message) throw new Exception("The Kislev border message region is missing.");
+            int checks=0;
+            foreach (var item in root.GetProperty("checks").EnumerateArray())
+            {
+                bool inExit=item.GetProperty("in_exit").GetBoolean(),inMessage=item.GetProperty("in_message").GetBoolean();
+                if (inExit && inMessage) continue; // 80094238 reports one or the other.
+                var owner=new WorldMapEncounters(inMessage?border:opening,true); owner.Reset(0); owner.Enter();
+                owner.FadeFrames=item.GetProperty("fading").GetBoolean()?1:0; owner.Enabled=item.GetProperty("enabled").GetBoolean(); owner.Due=item.GetProperty("due").GetBoolean()?1:0;
+                uint seed=99; bool started=owner.Check(inMessage?borderX:inExit?villageX:entryX,inMessage?borderZ:inExit?villageZ:outside,7,item.GetProperty("menu").GetBoolean(),ref seed);
+                bool expected=item.GetProperty("starts").GetBoolean();
+                if (started!=expected || (seed!=99)!=expected || owner.Enabled!=(!expected && item.GetProperty("enabled").GetBoolean()) || (owner.Formation>=0)!=expected) throw new Exception("The start check differs from retail 80071774.");
+                checks++;
+            }
+
+            // The whole frame: an unarmed map draws nothing; an armed one meets the exported first encounter.
+            int rendered=0;
+            foreach (var item in root.GetProperty("rendered").EnumerateArray())
+            {
+                var world=new XenoWorld { RandomSeed=item.GetProperty("seed").GetUInt32() };
+                var idle=new WorldMapEncounters(opening,false);
+                for (int tick=0;tick<500;tick++) if (idle.Advance(world,entryX+tick*4096,outside,false)) throw new Exception("An unarmed map started a battle.");
+                if (world.RandomSeed!=item.GetProperty("seed").GetUInt32() || idle.Steps!=0) throw new Exception("An unarmed map used the campaign's random seed.");
+                var owner=new WorldMapEncounters(opening,true); int started=-1;
+                for (int tick=0;tick<500 && started<0;tick++) if (owner.Advance(world,entryX+tick*4096,outside,false)) started=owner.Steps;
+                if (started!=item.GetProperty("due_step").GetInt32() || owner.Formation!=item.GetProperty("formation").GetInt32() || owner.Region!=0 || owner.Source!=0x800 || owner.Enabled) throw new Exception($"The first encounter differs from retail: step {started}, formation {owner.Formation}.");
+                uint frozen=world.RandomSeed; int halted=owner.Steps;
+                if (owner.Advance(world,entryX,outside,false) || world.RandomSeed!=frozen || owner.Steps!=halted) throw new Exception("A chosen battle did not freeze the map.");
+                owner.Enter(); if (!owner.Enabled || owner.Formation!=-1 || owner.FadeFrames!=opening.FadeFrames || owner.Timers[0]!=0) throw new Exception("The battle return lost the map's timers or did not restart its fade.");
+                // An encounter that falls due during the fade is lost (80071868).
+                var early=new WorldMapEncounters(opening,true); var second=new XenoWorld { RandomSeed=item.GetProperty("seed").GetUInt32() }; bool battle=false;
+                early.Advance(second,entryX,outside,false); early.Timers[0]=0; early.Countdown=1;
+                uint probe=second.RandomSeed; int first=WorldMapEncounters.Random(ref probe)%early.Period+1;
+                if (first<opening.FadeFrames-1) { for (int tick=1;tick<=first+1;tick++) battle|=early.Advance(second,entryX+tick*4096,outside,false); if (battle) throw new Exception("An encounter started behind the fade."); }
+                rendered++;
+            }
+            if (opening.FadeFrames!=63 || opening.FootPeriod!=0x180 || opening.AboardPeriod!=0x300 || !opening.MayEnter(1,4) || opening.MayEnter(2,4) || opening.MayEnter(4,0) || !opening.MayEnter(5,2)) throw new Exception("The installed rules differ from the retail tables.");
+            GD.Print($"XENO_WORLDMAP_CONTRACT_PASS packages={packages.Count} lookups={lookups} selections={selections} timer_cases={timers} timer_steps={steps} start_checks={checks} first_encounters={rendered} unarmed_draws=0 fade_frames={opening.FadeFrames}");
+            GetTree().Quit();
+        }
+        catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
+    }
+}

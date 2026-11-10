@@ -18,6 +18,7 @@
     <Compile Include="../../runtime/CharacterState.Disc.cs" />
     <Compile Include="../../runtime/XenoFieldBindings*.cs" />
     <Compile Include="../../runtime/XenoFieldState.cs" />
+    <Compile Include="../../runtime/worldmap/*.cs" />
     <Compile Include="../../runtime/FieldTransitionState.cs" />
     <Compile Include="../../runtime/FieldMovieState.cs" />
     <Compile Include="../../runtime/BattleHandoffState.cs" />

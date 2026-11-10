@@ -12,6 +12,7 @@ import numpy as np
 from .field_assets import FieldAssetImporter
 from .character_assets import CharacterAssetImporter
 from .xenogears_disc import unpack
+from .worldmap_package import WorldMapPackage
 
 
 class WorldMapAssetImporter(FieldAssetImporter):
@@ -20,7 +21,7 @@ class WorldMapAssetImporter(FieldAssetImporter):
         self.vram=[0]*(1024*512)
         self.textures={}
 
-    def install(self,destination,configuration=0):
+    def install(self,destination,configuration=0,*,audio_cache=None,battles=True):
         if configuration not in (0,1):raise ValueError('Only verified Lahan and Blackmoon world-map configurations are enabled.')
         destination=Path(destination)
         assets={}
@@ -28,7 +29,9 @@ class WorldMapAssetImporter(FieldAssetImporter):
         base=43+configuration*11
         prefix=f'worldmap-{configuration}'
         suffix=f'.{configuration}' if configuration else ''
-        metadata=unpack(self.disc.file(directory+base+1-2))
+        package=WorldMapPackage(self.disc,configuration);rules=package.rules
+        if package.base!=base:raise ValueError('World-map configuration base changed.')
+        metadata=package.metadata
         for number in (base+3,base+2):
             data=unpack(self.disc.file(directory+number-2))
             count=struct.unpack_from('<I',data)[0]
@@ -47,12 +50,11 @@ class WorldMapAssetImporter(FieldAssetImporter):
         vertices=[];triangles=[];groups={};vertex_ids={};edges={}
         # Native half-plane material regions preserve the original collision
         # partition inside each cell, independently of its visual diagonal.
-        origins=[(65535,0),(0,0),(32768,0),(32767,0),(65535,32768),(0,32768),(0,0),(65535,0),(65535,0),(0,0),(32768,0),(0,32768),(32767,0),(32768,0),(0,32768),(65535,32768)]
-        normals=[(3664,1832),(-3664,1832),(3664,-1832),(-3664,-1832),(1832,3664),(-1832,3664),(1832,-3664),(-1832,-3664),(2896,2896),(2896,2896),(4096,0),(0,-4096),(-2896,-2896),(2896,-2896),(-2896,2896),(2896,2896)]
+        origins,normals=rules.split_origins,rules.split_normals
         # Retail overlay 0x80094060 indexes the movement table. Its 1 entries
         # permit walking: the outer collision routine returns success when the
-        # inner edge test returns 0 (0x800951d8..0x80095218).
-        passable={0,3,4}
+        # inner edge test returns 0 (0x800951d8..0x80095218). Row 1 is travel on foot.
+        passable={terrain for terrain,allowed in enumerate(rules.passability[1]) if allowed}
         for chunk in range(256):
             data=self.disc.read(terrain_sector+chunk,0x710)
             chunk_x,chunk_z=chunk%16,chunk//16
@@ -82,7 +84,7 @@ class WorldMapAssetImporter(FieldAssetImporter):
                             key=tuple(point)
                             if key not in vertex_ids:vertex_ids[key]=len(vertices);vertices.append(point)
                             ids.append(vertex_ids[key])
-                        material=struct.unpack_from('<H',data,0x510+2*((tile_z*8+row)*16+tile_x*8+col))[0]
+                        material=int(package.materials[chunk_z*16+tile_z*8+row,chunk_x*16+tile_x*8+col])
                         low,high=(material>>4)&7,(material>>7)&7
                         for order in (((0,3,2),(0,1,3)) if word&0x8000 else ((0,1,2),(1,3,2))):
                             for corner in order:
@@ -110,19 +112,15 @@ class WorldMapAssetImporter(FieldAssetImporter):
             models.append(dict(blocks=[landmarks['blocks'][model]]))
             for group in models[-1]['blocks'][0]['groups']:group['cull']='none';group['unshaded']=True
             objects.append(dict(id=100+index,model=len(models)-1,position=[x/64,-y/64,z/64],rotation_radians=[-rx*math.tau/4096,ry*math.tau/4096,-rz*math.tau/4096],sprite=False))
-        table=struct.unpack_from('<I',metadata,4)[0]
-        cursor=table+struct.unpack_from('<I',metadata,table)[0]
+        # An id without a record resolves to the map origin (0x80073508).
         entries=[dict(position=[0,0,0],layer=0,camera=0,facing=0)]
-        while struct.unpack_from('<h',metadata,cursor+2)[0]!=-1:
-            x,identifier,z,_=struct.unpack_from('<4h',metadata,cursor);cursor+=8
-            while len(entries)<=identifier:entries.append(dict(entries[0]))
-            entries[identifier]=dict(position=[x/64,0,-z/64],layer=0,camera=0,facing=0)
-        exit_group=table+struct.unpack_from('<I',metadata,table+4)[0]
-        cursor=table+struct.unpack_from('<I',metadata,exit_group)[0]
-        exits=[]
-        while struct.unpack_from('<h',metadata,cursor+8)[0]!=-1:
-            x,z,w,h,field,entry,mode,kind=struct.unpack_from('<8h',metadata,cursor);cursor+=16
-            exits.append(dict(x=x/64,z=-(z+h)/64,width=w/64,depth=h/64,field=field,entry=entry,mode=mode,kind=kind))
+        for entry in package.entries:
+            while len(entries)<=entry['id']:entries.append(dict(entries[0]))
+            entries[entry['id']]=dict(position=[entry['x']/64,0,-entry['z']/64],layer=0,camera=0,facing=0)
+        # The field scene carries the party on foot only: exit group 0.
+        kinds=dict(confirm=0,contact=1)
+        if any(exit['kind'] not in kinds for exit in package.exit_groups[0]):raise ValueError('Untranslated opening world map exit type.')
+        exits=[dict(x=exit['x']/64,z=-(exit['z']+exit['depth'])/64,width=exit['width']/64,depth=exit['depth']/64,field=exit['field']|exit['field_flags'],entry=exit['entry'],mode=exit['name'],kind=kinds[exit['kind']]) for exit in package.exit_groups[0]]
         document=dict(schema=1,presentation_hz=30,models=models,objects=objects,walkmeshes=[dict(vertices=vertices,triangles=triangles)],entries=entries,textures={},character_assets={'0':'worldmap-fei'},movement_classes=dict(player=4),source=dict(worldmap=configuration,metadata_sha256=hashlib.sha256(metadata).hexdigest()),worldmap_exits=exits)
         for name,image in self.textures.items():
             filename=prefix+'-'+name+'.png';image.save(destination/filename);key=f'graphics/worldmap.{configuration}.'+name;raw=(destination/filename).read_bytes();assets[key]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest());document['textures'][name]=key
@@ -132,20 +130,60 @@ class WorldMapAssetImporter(FieldAssetImporter):
         catalog=[dict(id='worldmap.init',auto_start=True,entry='done',enter_commands=commands,nodes={'done':dict(transitions=[dict(automatic=True,end='ready')])})]
         catalog.append(dict(id='worldmap.source_tick',auto_start=True,entry='wait',nodes={
             'wait':dict(transitions=[dict(automatic=True,commands=[dict(type='wait',args=dict(ticks=1),**{'await':True})],to='update')]),
-            'update':dict(transitions=[dict(automatic=True,commands=[dict(type='actor.update',args=dict(actor='1',continuous=True))],to='wait')])}))
-        from .text import messages
-        prompts=messages(metadata[struct.unpack_from('<I',metadata,28)[0]:])
+            'update':dict(transitions=[dict(automatic=True,commands=[dict(type='actor.update',args=dict(actor='1',continuous=True)),dict(type='worldmap.step',args={})],to='wait')])}))
+        # 80071774..80071858: the map loop starts the battle the encounter owner chose, with entry mode 0
+        # (8005954c), and the map resumes at the same place afterwards (arrival mode bit 0x8000).
+        catalog.append(dict(id='worldmap.encounter',auto_start=True,repeatable=True,when=dict(path=['world_map_encounter','formation'],op='gte',value=0),entry='battle',nodes={
+            'battle':dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=['battle_entry','selected'],value=0)],commands=[dict(type='battle.play',args=dict(resume=True),args_from=dict(asset=['world_map_encounter','formation'],source=['world_map_encounter','source']),**{'await':True})],to='returned')]),
+            'returned':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending','worldmap.encounter']),commands=[dict(type='worldmap.returned',args={})],end='complete')])}))
         for index,exit in enumerate(exits):
-            if exit['kind'] not in (0,1):raise ValueError('Untranslated opening world map exit type.')
             inside={'all':[dict(path=['entities','1','position','x'],op='gte',value=exit['x']),dict(path=['entities','1','position','x'],op='lte',value=exit['x']+exit['width']),dict(path=['entities','1','position','z'],op='gte',value=exit['z']),dict(path=['entities','1','position','z'],op='lte',value=exit['z']+exit['depth'])]}
-            title=prompts[exit['mode']]['text']
+            title=package.names[exit['mode']]
             catalog.append(dict(id='worldmap.exit.'+str(index),auto_start=True,repeatable=True,when=inside,entry='prompt',enter_commands=[dict(type='screen.prompt',args=dict(text=title,visible=True))] if exit['kind']==0 else [],nodes={'prompt':dict(transitions=[dict(automatic=True,when={'not':inside},commands=[dict(type='screen.prompt',args=dict(visible=False))],end='left'),dict(automatic=True,when=dict(path=['input','buttons'],op='mask',value=32) if exit['kind']==0 else {},commands=[dict(type='field.change',args=dict(field=exit['field'],entry=exit['entry']),**{'await':True})],to='depart')]),'depart':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending','worldmap.exit.'+str(index)]),end='departed')])}))
         entity=dict(enabled=True,initialized=True,update_tick=0,flags0=0x4000,flags4=0,destination=dict(x=0,z=0),dialogue_style=dict(x=0,y=0,width=0,height=0,flags=0))
         world=dict(vars={'0':7,'2':1},party=initial['party'],party_frame_mask=initial['party_frame_mask'],available_party=initial['available_party'],character_stats=initial['character_stats'],
             mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'],inventory=initial['inventory'],inventory_slots=initial['inventory_slots'],gold=initial['gold'],ammunition_counters=initial['ammunition_counters'],random_seed=0,
             entities={'1':entity},initialized_count=1,requests={},input=dict(buttons=0,accumulated=0,pressed=0,serial=0))
         program=dict(schema=1,presentation_hz=30,catalog=catalog,world=world,source=dict(field=1024,worldmap=configuration,variable_signed={'0':True,'2':True}),errors=[])
+        installed,missing=([],[]) if not battles else self.install_battles(destination,package,assets,audio_cache)
+        # Encounters are armed only when every formation the map can select here is installed; a partial
+        # table would either stop the scene or change the retail odds.
+        program['worldmap_encounters']=dict(package=f'worldmap.{configuration}.package',armed=bool(battles and installed and not missing),installed=installed,missing=missing)
 
         for key,filename,value in [('field.1024'+suffix,prefix+'.json',document),('field.1024.events'+suffix,prefix+'-events.json',program)]:
             raw=(json.dumps(value,separators=(',',':'))+'\n').encode();(destination/filename).write_bytes(raw);assets[key]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=document['source'])
+        assets.update(package.install(destination))
+        return assets
+
+    @staticmethod
+    def selectable_formations(package):
+        """(region, formation) pairs a party on foot can meet while this map is the selected one."""
+        rules=package.rules;thresholds=rules.progress_thresholds;configuration=package.configuration
+        first=thresholds[configuration-1] if configuration else 0;last=(thresholds[configuration] if configuration<8 else 0x7fff)-1
+        rows=sorted({rules.encounter_row(progress) for progress in (first,last,*(stage for stage in rules.encounter_stages if first<=stage<=last))})
+        return [(region,formation) for region in package.foot_regions() for formation in range(16) if any(package.regions[region]['weights'][row][formation] for row in rows)]
+
+    def install_battles(self,destination,package,assets,audio_cache):
+        """Install the map's battles through the normal encounter importer, one source per region."""
+        import tempfile
+        from .battle_assets import BattleAssetImporter
+        from .worldmap_package import WORLD_MAP_ENCOUNTER_SOURCE
+        installed=[];missing=[];regions={}
+        for region,formation in self.selectable_formations(package):regions.setdefault(region,[]).append(formation)
+        for region,formations in sorted(regions.items()):
+            source=WORLD_MAP_ENCOUNTER_SOURCE+package.configuration*16+region;usable=[]
+            with tempfile.TemporaryDirectory(prefix='xeno-worldmap-battle-') as temporary:
+                for formation in formations:
+                    try:BattleAssetImporter(self.disc,source,formation).install(Path(temporary)/str(formation),audio_cache=audio_cache,encounters=(formation,));usable.append(formation)
+                    # Any conversion failure leaves the formation out and the map unarmed; the reason is installed with it.
+                    except Exception as error:missing.append(dict(source=source,region=region,formation=formation,error=(type(error).__name__+': '+str(error)).splitlines()[0]))
+            if usable:assets.update(BattleAssetImporter(self.disc,source,usable[0]).install(destination,audio_cache=audio_cache,encounters=tuple(usable)))
+            installed.extend(dict(source=source,region=region,formation=formation) for formation in usable)
+        return installed,missing
+
+    @staticmethod
+    def install_packages(disc,destination):
+        """Typed tables of all nine story maps; the scene itself is installed per verified configuration."""
+        assets={}
+        for configuration in range(9):assets.update(WorldMapPackage(disc,configuration).install(destination))
         return assets

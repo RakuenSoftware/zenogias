@@ -1,0 +1,123 @@
+using System;
+
+namespace Xeno;
+
+/// <summary>The world map's random encounters: the step timer (80075228, 8007528c), the frame check of the map
+/// loop (80071774..80071868) and the weighted selection (80075e7c), over the campaign's retail random seed
+/// (8003fa38). One instance lives as long as its map scene, so a battle returns to the same timers, as retail
+/// does by saving and restoring them (80075460, 80075780).</summary>
+public sealed class WorldMapEncounters
+{
+    public readonly WorldMapPackage Package;
+    /// <summary>8009c854: step numbers on which an encounter falls due.</summary>
+    public readonly ushort[] Timers = new ushort[16];
+    /// <summary>8009bcc4 timers in use, 8009be40 period in steps, 8009d64c steps until the refill, 8009d80c timers
+    /// that reached zero on this frame's step.</summary>
+    public int Count, Period, Countdown, Due;
+    /// <summary>8009d554: set on every map entry (80071308), cleared when a battle or an exit starts.</summary>
+    public bool Enabled;
+    /// <summary>Frames until the fader clears its busy flag 8009c178: it starts at 0xf8 and loses 4 per frame.</summary>
+    public int FadeFrames;
+    /// <summary>The region and formation the last check chose; Formation is -1 while no battle is requested.</summary>
+    public int Region = -1, Formation = -1, Source = -1;
+    /// <summary>Whether every formation this map can select is installed. A map that is not armed draws nothing
+    /// and never starts a battle; the installer records the missing formations.</summary>
+    public bool Armed;
+    public int Steps { get; private set; }
+    private bool _entered, _arrived;
+    private int _lastX, _lastZ;
+
+    public WorldMapEncounters(WorldMapPackage package, bool armed) { Package = package; Armed = armed; }
+
+    /// <summary>8003fa38.</summary>
+    public static int Random(ref uint seed)
+    {
+        seed = unchecked(seed * 1103515245u + 12345u);
+        return (int)(seed >> 16 & 0x7fff);
+    }
+
+    /// <summary>80075228: clear the timers; the first step refills them.</summary>
+    public void Reset(ushort travelFlags)
+    {
+        Array.Clear(Timers); Countdown = 1; Period = (travelFlags & 0x4000) != 0 ? Package.AboardPeriod : Package.FootPeriod; Count = 1; Due = 0;
+    }
+
+    /// <summary>8007528c: one movement step of the party.</summary>
+    public void Step(ref uint seed)
+    {
+        Steps++;
+        if (--Countdown == 0)
+        {
+            if (Count > 0 && Period == 0) throw new InvalidOperationException("The encounter period is zero.");
+            for (int timer = 0; timer < Count; timer++)
+            {
+                int step;
+                if (timer == 0) step = Random(ref seed) % Period + 1;
+                else
+                {
+                    bool repeated;
+                    do
+                    {
+                        step = Random(ref seed) % Period + 1; repeated = false;
+                        for (int earlier = 0; earlier < timer; earlier++) if ((short)Timers[earlier] == step) { repeated = true; break; }
+                    } while (repeated);
+                }
+                Timers[timer] = unchecked((ushort)step);
+            }
+            Countdown = Period;
+        }
+        Due = 0;
+        for (int timer = 0; timer < Count; timer++) if (--Timers[timer] == 0) Due++;
+    }
+
+    /// <summary>80075e7c: choose a formation of the region under the point. A region whose row sums to zero has no battle.</summary>
+    public bool Select(int x, int z, int progress, ref uint seed, out int region, out int formation)
+    {
+        region = Package.EncounterRegion(x, z); formation = -1;
+        var weights = Package.Regions[region].Weights.AsSpan(Package.EncounterRow(progress) * 16, 16);
+        int sum = 0; foreach (byte weight in weights) sum += weight;
+        if (sum <= 0) return false;
+        // The routine consumes roll + 1 units of weight; the formation holding the last unit is chosen.
+        int remaining = Random(ref seed) % sum + 1; formation = 0;
+        while (true)
+        {
+            int weight = weights[formation];
+            if (remaining <= weight) return true;
+            remaining -= weight; formation++;
+        }
+    }
+
+    /// <summary>80071774..80071858, after this frame's step: with no fade, no menu request, the party outside every
+    /// exit and message region, encounters enabled and a timer due, the selection runs; a chosen formation
+    /// disables encounters, which ends the map loop (800719c0). The field scene carries the party on foot, so the
+    /// regions are those of exit group 0 (8008ab10).</summary>
+    public bool Check(int x, int z, int progress, bool busy, ref uint seed)
+    {
+        if (FadeFrames != 0 || busy || !Enabled || Due == 0 || Package.ExitAt(0, x, z) >= 0) return false;
+        if (!Select(x, z, progress, ref seed, out int region, out int formation)) return false;
+        Region = region; Formation = formation; Source = Package.Regions[region].Source; Enabled = false;
+        return true;
+    }
+
+    /// <summary>One map frame after the party task: the fader, the step when the party moved, then the map loop's
+    /// check. Returns true when a battle must start; Region, Formation and Source then name it. A chosen battle
+    /// freezes the map until Enter. <paramref name="busy"/> is a pending menu or departure.</summary>
+    public bool Advance(XenoWorld world, int x, int z, bool busy)
+    {
+        if (!Armed || Formation >= 0) return false;
+        if (!_entered) { Reset(world.WorldMap.Flags); Enter(); _entered = true; }
+        // An arrival places the party (80073398); only movement after it is a step.
+        if (_arrived) { _lastX = x; _lastZ = z; _arrived = false; }
+        if (FadeFrames > 0) FadeFrames--;
+        uint seed = world.RandomSeed;
+        bool moved = x != _lastX || z != _lastZ; _lastX = x; _lastZ = z;
+        if (moved) Step(ref seed);
+        bool start = Check(x, z, world.Variables.Read(0, false), busy, ref seed);
+        // 80071868 clears the due count every frame, so an encounter that falls due behind a gate is lost.
+        Due = 0; world.RandomSeed = seed;
+        return start;
+    }
+
+    /// <summary>Map entry and the return from a battle: encounters are enabled again and the fade restarts (800712f0..80071308, 800723dc).</summary>
+    public void Enter() { Enabled = true; FadeFrames = Package.FadeFrames; Formation = -1; _arrived = true; }
+}
