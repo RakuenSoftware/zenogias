@@ -311,6 +311,20 @@ class BattleEnemyCompiler:
                     conditions.append(dict(path=actor+['hp'],op='lte',value_path=lowest))
                     self.nodes[name+f'.lowest.{candidate}']=dict(transitions=[dict(automatic=True,when={'all':conditions},effects=[copy(lowest,actor+['hp']),set_(output,1<<candidate)],to=following),dict(automatic=True,to=following)])
                 pending.append((target,cursor));continue
+            elif op==0x48:
+                # Retail 8007c75c is 47 over the enemy slots 3..10: word[a] becomes the mask of the enemy with
+                # the lowest current HP (+4c, unsigned; a later slot wins ties) among those passing 8007a628
+                # (filled, visible, entity +7c without c002, and without the protected bit 20 when b is zero).
+                # With no candidate the initial index zero publishes slot 0's mask.
+                output=self.variable('words',a);lowest=self.scratch+['quotient']
+                self.nodes[name]=dict(transitions=[dict(automatic=True,effects=[set_(lowest,65535),set_(output,1)],to=name+'.lowest.3')])
+                for candidate in range(3,11):
+                    actor=['battle_slots',str(candidate)];following=name+f'.lowest.{candidate+1}' if candidate<10 else key(target,cursor)
+                    conditions=[dict(path=actor+['filled'],value=True),dict(path=actor+['hidden'],value=False),{'not':dict(path=actor+['entity_status7c'],op='mask',value=0xc002)}]
+                    if b==0:conditions.append(dict(path=actor+['protected'],value=False))
+                    conditions.append(dict(path=actor+['hp'],op='lte',value_path=lowest))
+                    self.nodes[name+f'.lowest.{candidate}']=dict(transitions=[dict(automatic=True,when={'all':conditions},effects=[copy(lowest,actor+['hp']),set_(output,1<<candidate)],to=following),dict(automatic=True,to=following)])
+                pending.append((target,cursor));continue
             elif op == 0x54:
                 self.variable('words',a)
                 effects.append(dict(op='combat',path=self.base,command='xenogears.ai.choose_loadout',arguments=dict(slot=self.slot,word=a,loadout=b)))

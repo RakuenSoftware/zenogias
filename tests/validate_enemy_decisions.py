@@ -505,6 +505,23 @@ def main():
                         state['battle_ai']['enemies']['3']['words']['2']=0xbeef;code+=bytes.fromhex('fdffffff');others+=1
                         case(f'other_row_ally_{seed}_{sorted(rows.items())}_{mounted}_{hidden}_{sorted(statuses.items())}_{protected}_{allow}',BattleEnemyCompiler(code,0,len(code),3),state,[(['random_seed'],after),(['battle_ai','enemies','3','words','2'],selected)])
             print(f'XENO_ENEMY_OTHER_ROW_ALLY_SOURCE_PASS opcode=44 cases={others}')
+            # Weakest enemy 48 (8007c75c): 47 over the enemy slots 3..10.
+            assert table_handler(0x48)==0x8007c75c
+            weakest=0
+            for points,filled,hidden,statuses,protected in (({3:50,4:40,5:60},(3,4,5),(),{},()),({3:50,4:50,8:50},(3,4,8),(),{},()),({3:10,4:20,5:30},(3,4,5),(3,),{},()),
+                    ({3:10,4:20,5:30},(3,4,5),(),{3:2,4:0x8000},()),({3:10,4:20,5:30},(3,4,5),(),{3:0x4000},()),({3:30,4:20,10:10},(3,4,10),(),{},(4,10)),({3:0,4:65535},(3,4),(),{},()),({},(),(),{},())):
+                for allow in (1,0):
+                    code=bytes((0x48,1,allow,0));cpu=kislev(code);state=world()
+                    for slot in range(11):
+                        isfilled=slot in filled
+                        cpu.mem_write(0xccd34+slot*0x170,struct.pack('<H',points.get(slot,0)));cpu.mem_write(0xccd64+slot*0x170,struct.pack('<H',statuses.get(slot,0)));cpu.mem_write(0xccd6c+slot*0x170,struct.pack('<H',32 if slot in protected else 0))
+                        cpu.mem_write(0xd2dcc+slot,bytes([int(isfilled)]));cpu.mem_write(0xc3eb7+slot*0x1c,bytes([128 if slot in hidden else 0]))
+                        if slot>=3:state['battle_slots'][str(slot)].update(filled=isfilled,hidden=slot in hidden,status7c=statuses.get(slot,0) if isfilled else 0,status84=32 if slot in protected and isfilled else 0,hp=points.get(slot,0) if isfilled else 0)
+                    if 3 not in filled:continue
+                    cpu.mem_write(0xd3422,struct.pack('<H',0xbeef));finish(cpu,0x8007c75c);expected=struct.unpack('<H',cpu.mem_read(0xd3422,2))[0]
+                    state['battle_ai']['enemies']['3']['words']['1']=0xbeef;weakest+=1
+                    case(f'weakest_enemy_{sorted(points.items())}_{filled}_{hidden}_{sorted(statuses.items())}_{protected}_{allow}',BattleEnemyCompiler(code+bytes.fromhex('fdffffff'),0,8,3),state,[(['battle_ai','enemies','3','words','1'],expected)])
+            print(f'XENO_ENEMY_WEAKEST_ENEMY_SOURCE_PASS opcode=48 cases={weakest}')
             # Forced turn 73 (8007e8e0): 800d2dc0 = first masked slot + 1; the selector's use of it is checked
             # against 800723e0 by validate_battle_readiness.py.
             for mask in (1,8,0x18,0x400,0x7ff,0):
