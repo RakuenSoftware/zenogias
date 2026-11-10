@@ -16,6 +16,7 @@ public partial class ValidateNativeWorldMap : Node
         try
         {
             var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");
+            foreach (string argument in OS.GetCmdlineUserArgs()) if (argument.StartsWith("--installation=",StringComparison.Ordinal)) { assets.RootPath=argument[15..]; assets.ReloadAssets(); }
             if (assets.Failure!="") throw new InvalidOperationException(assets.Failure);
             foreach (string argument in OS.GetCmdlineUserArgs())
             {
