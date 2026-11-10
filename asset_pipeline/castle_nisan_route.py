@@ -17,3 +17,8 @@ GEBLER_QUARTERS=(162,164,165,166,167,168,169,170,171)
 NISAN=(85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100)
 FIELD_PARTIES=(*((field,(3,)) for field in CASTLE),(154,(3,11)),*((field,(0,)) for field in GEBLER_QUARTERS),(285,(0,)),*((field,(0,3)) for field in NISAN))
 FIELDS=tuple(field for field,_ in FIELD_PARTIES)
+# Castle guard battles by launching field (the castle formation table is shared, the install key is per field):
+# 140, 142, 152, 158 and 159 play formation 5, 142 formation 8, 135 formation 6, 133 formations 11 and 12.
+# Ramsus and Miang (152: 13, 15) and the Id scene (152: 14) are not installed: their event scripts run beyond
+# the halt prelude and 14 has no declared party.
+BATTLES=((140,5),(142,5),(142,8),(152,5),(158,5),(159,5),(135,6),(133,11),(133,12))

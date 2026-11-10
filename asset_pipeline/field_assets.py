@@ -58,7 +58,7 @@ class FieldAssetImporter:
         with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:
             temporary = Path(temporary)
             assets.update(cls.install_fields(disc,destination,(4,2,3,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26,29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,62,72,281,*CAVE_FIELDS,71,293)))
-            from .castle_nisan_route import FIELDS as castle_nisan_fields,FIELD_PARTIES as castle_nisan_parties
+            from .castle_nisan_route import FIELDS as castle_nisan_fields,FIELD_PARTIES as castle_nisan_parties,BATTLES as castle_nisan_battles
             assets.update(cls.install_fields(disc,destination,castle_nisan_fields))
             assets.update(cls.install_party_drawings(disc,destination))
             assets.update(BattleAssetImporter(disc,2,1).install(destination))
@@ -140,6 +140,7 @@ class FieldAssetImporter:
                 encounters=BattleAssetImporter(disc,field,0)
                 for formation,weight in enumerate(encounters.encounter_weights):
                     if formation and weight:assets.update(BattleAssetImporter(disc,field,formation).install(destination,audio_cache=audio_cache))
+            for field,formation in castle_nisan_battles:assets.update(BattleAssetImporter(disc,field,formation).install(destination,audio_cache=audio_cache))
             # Field 70's script plays the Calamity (battle 15) after main power.
             assets.update(BattleAssetImporter(disc,70,15).install(destination,audio_cache=audio_cache))
             cinematic=json.loads((destination/assets['battle.2.1.cinematic']['file']).read_text())
