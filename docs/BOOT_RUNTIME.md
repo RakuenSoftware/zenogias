@@ -133,6 +133,14 @@ silent results and one-time field return. Use `--near-level-up` and `--hold-resu
 paths; `--silent` creates a deliberate private input variant and does not alter
 the original asset package.
 
+Ability unlocks run the routines Result 801e3a18 selects by the fighter's
+character byte, for all eleven characters: primary and secondary learning
+except Chu-Chu/Maria (primary) and character 10 (secondary), the derived Gear
+Deathblow and Gear ether maps, Maria's level-taught Gear Deathblows (801e3ea4)
+and Chu-Chu's Gear 7 rebuild from her max HP and attack (801e3fb0).
+`tests/validate_battle_results.py` runs the retail routine for every character
+as the oracle.
+
 The complete native scene qualification uses the existing owned field assets,
 installs the original combat family once, and runs real player commands and
 renderer completions before resuming the caller:
