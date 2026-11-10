@@ -47,7 +47,8 @@ public partial class ValidateGearEncounter:Node
                 using var manifest=JsonDocument.Parse(System.IO.File.ReadAllText(file));
                 foreach(var asset in manifest.RootElement.EnumerateObject())assets.ResolvedAssets[asset.Name]=System.IO.Path.Combine(folder,asset.Value.GetProperty("file").GetString()!);
                 assets.ResolvedAssets["field.15.events"]=System.IO.Path.Combine(folder,"gear-entry.json");
-                foreach(string suffix in new[]{"",".combat",".cinematic"})assets.ResolvedAssets["battle.15.0"+suffix]=assets.ResolvedAssets["battle."+battle+suffix];
+                // Every installed key of the formation (a per-ordering install adds .parties and .party.<order>) moves to the host's launch.
+                foreach(var key in System.Linq.Enumerable.ToArray(assets.ResolvedAssets.Keys))if(key=="battle."+battle || key.StartsWith("battle."+battle+".",StringComparison.Ordinal))assets.ResolvedAssets["battle.15.0"+key[("battle."+battle).Length..]]=assets.ResolvedAssets[key];
             }
             bool mixed=Array.Exists(OS.GetCmdlineUserArgs(),static argument=>argument=="--mixed");
             // --route-player: the route validator's visible-state Gear player (levels, learned Deathblows, Wild Smile, Charge).

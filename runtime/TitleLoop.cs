@@ -80,7 +80,7 @@ public partial class TitleLoop : Node
         try
         {
             int progress=Campaign?.Variables.Read(0,false)??0;
-            string key=NativeBattle is { } battle?$"battle.{battle.Field}.{battle.Formation}.cinematic":$"field.{FieldId}.events";
+            string key=NativeBattle.HasValue?NativeBattleKey+".cinematic":$"field.{FieldId}.events";
             if(NativeBattle==null && FieldId==1024 && WorldMapConfiguration!=0)key+="."+WorldMapConfiguration;
             string selected=_assets.ResolvedAssets.ContainsKey(key+"."+progress)?key+"."+progress:key;
             if (!_assets.ResolvedAssets.TryGetValue(selected,out string? path)) throw new InvalidOperationException("Missing installed native event catalog: "+selected);
@@ -93,7 +93,7 @@ public partial class TitleLoop : Node
             if (source.GetProperty("source").TryGetProperty("native_combat",out var nativeCombat) && nativeCombat.GetBoolean())
             {
                 var request=NativeBattle??throw new InvalidOperationException("Native combat has no campaign handoff.");
-                using var combat=System.Text.Json.JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[$"battle.{request.Field}.{request.Formation}.combat"]));
+                using var combat=System.Text.Json.JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[NativeBattleKey+".combat"]));
                 view.LoadBattle(source,combat.RootElement,Campaign??throw new InvalidOperationException("Native combat has no campaign."),request.RunsPartyEntry);
             }
             else view.LoadTypedEvents(source,Campaign,_loadedCheckpoint);

@@ -224,3 +224,32 @@ class PartyCharacterTests(unittest.TestCase):
         self.assertEqual([(c,r['scaled_gear']) for c,r in routines.items() if r['scaled_gear']>=0],[(7,7)])
         tables=BattleRulesCompiler.result_tables(bytes(range(256))*16,tuple(range(11)))
         self.assertEqual(sorted(tables['unlock_profiles'],key=int),[str(c) for c in range(11)])
+
+
+class MountedPartyChoiceTests(unittest.TestCase):
+    def test_orderings_keep_locked_members_in_their_slots(self):
+        from asset_pipeline.battle_parties import MountedPartyChoice
+        choice=MountedPartyChoice((0,2,3,5),locked={0:0})
+        self.assertEqual(choice.orderings(),((0,2,3),(0,2,5),(0,3,2),(0,3,5),(0,5,2),(0,5,3)))
+        self.assertEqual(MountedPartyChoice((0,2),sizes=(2,)).orderings(),((0,2),(2,0)))
+        self.assertEqual(len(MountedPartyChoice((0,1,2,3,4,5)).orderings()),120)
+        rosters=MountedPartyChoice((0,3,4),locked={1:3},gears={4:5}).rosters()
+        self.assertEqual([roster.members for roster in rosters],[(0,3,4),(4,3,0)])
+        self.assertTrue(all(roster.mounted for roster in rosters))
+        self.assertEqual([roster.gears for roster in rosters],[{4:5},{4:5}])
+
+    def test_invalid_choices_are_refused(self):
+        from asset_pipeline.battle_parties import MountedPartyChoice
+        for arguments,options in (((),{}),((0,0),{}),((0,11),{}),((0,2),dict(sizes=(3,))),((0,2,3),dict(locked={0:4})),((0,2,3),dict(locked={2:0},sizes=(2,3))),((0,2),dict(gears={3:4}))):
+            with self.assertRaises(ValueError):MountedPartyChoice(arguments,**options)
+
+    def test_party_keys_name_the_slot_order(self):
+        from asset_pipeline.battle_parties import party_key
+        self.assertEqual(party_key((2,0)),'.party.2-0')
+        self.assertEqual(party_key((0,3,4)),'.party.0-3-4')
+
+    def test_a_choice_is_not_a_single_linked_roster(self):
+        from asset_pipeline.battle_parties import MountedPartyChoice
+        subject=importer(roster=MountedPartyChoice((0,2),sizes=(2,)))
+        with self.assertRaisesRegex(ValueError,'linked once per ordering'):subject.declared_roster()
+        with self.assertRaisesRegex(ValueError,'one formation at a time'):subject.install_party_choice('/nonexistent',encounters=(0,))

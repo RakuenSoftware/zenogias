@@ -9,6 +9,8 @@ public partial class TitleLoop
 {
     public XenoWorld? Campaign { get; internal set; }
     public BattleHandoff? NativeBattle { get; private set; }
+    /// <summary>The installed key (document, ".combat", ".cinematic") of the active native battle.</summary>
+    public string NativeBattleKey { get; private set; }="";
     /// <summary>The return mode of the battle that last handed the campaign back to a field (event OP49, 8005942c).
     /// A retained field also receives it on its BattleHandoffState; a destination field reads it here.</summary>
     public BattleReturnMode BattleReturnMode { get; private set; }
@@ -57,7 +59,9 @@ public partial class TitleLoop
         if (state.BattleHandoff.Active is { } request)
         {
             if (NativeBattle!=null || _nativeSuspendedField!=null) throw new InvalidOperationException("A native battle invocation is already active.");
-            if (!_assets.ResolvedAssets.ContainsKey($"battle.{request.Field}.{request.Formation}")) throw new InvalidOperationException($"Missing installed battle geometry: field={request.Field}, formation={request.Formation}.");
+            string battleKey=request.AssetKey(_assets.ResolvedAssets,Campaign);
+            if (!_assets.ResolvedAssets.ContainsKey(battleKey)) throw new InvalidOperationException($"Missing installed battle geometry: field={request.Field}, formation={request.Formation}.");
+            NativeBattleKey=battleKey;
             if (request.Resume) _nativeSuspendedField=(view,FieldId,FieldEntry,SceneTickHz,SceneTickAccumulator);
             else view.RetireTypedEvents();
             NativeBattle=request; FieldView=null; PresentationPrepared=false; SceneTickAccumulator=0; Paused=true;

@@ -37,7 +37,7 @@ public partial class FieldView : Node3D, IScenePresentation
     public override void _Ready()
     {
         _loop = GetNode<TitleLoop>("/root/TitleLoop"); _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); Visible = false;
-        bool battle = _loop.NativeBattle.HasValue; Variant identifier = _loop.NativeBattle is { } request ? $"battle.{request.Field}.{request.Formation}" : _loop.FieldId;
+        bool battle = _loop.NativeBattle.HasValue; Variant identifier = battle ? _loop.NativeBattleKey : _loop.FieldId;
         if(!battle && _loop.FieldId==1024 && _loop.WorldMapConfiguration!=0)identifier=$"field.1024.{_loop.WorldMapConfiguration}";
         using var content = _assets.FieldContent(identifier); if (content.Count == 0) { _loop.FieldFailed("Missing installed field " + _loop.FieldId); return; }
         using var Document = content["document"].AsGodotDictionary(); using var Textures = content["textures"].AsGodotDictionary(); Definition=new(Document); Field = new FieldScene { AdditiveHighlightLimit = 4 }; AddChild(Field);

@@ -33,6 +33,24 @@ public readonly record struct BattleHandoff(int Field, int Formation, bool Resum
     public bool KeepsFieldSounds=>Entry==BattleEntryMode.Fade;
     /// <summary>Only the random-encounter default starts party action 0x17 on entry (801e6be0).</summary>
     public bool RunsPartyEntry=>Entry==BattleEntryMode.Encounter;
+    /// <summary>
+    /// The installed key (document; ".combat" and ".cinematic" follow it) of the battle the live party fights. A formation
+    /// whose mounted party the player picks is linked once per slot order (battle.F.B.parties, battle.F.B.party.c0-c1-c2):
+    /// the loader seats the packed fighters (801e53dc..801e547c) and every converted Gear action is linked against the
+    /// bodies standing in the slots it names, so only the ordering the live packed party matches is valid; any other
+    /// order is refused.
+    /// </summary>
+    public string AssetKey(System.Collections.Generic.IReadOnlyDictionary<string,string> assets,XenoWorld? campaign)
+    {
+        string key=$"battle.{Field}.{Formation}";
+        if(!assets.ContainsKey(key+".parties"))return key;
+        if(campaign==null)throw new System.InvalidOperationException("A battle linked per party order needs the live campaign party.");
+        var order=new System.Collections.Generic.List<int>(3);
+        for(int slot=0;slot<3;slot++)if(campaign.BattlePartyMember(slot) is { } member)order.Add(member.Id);
+        string ordered=key+".party."+string.Join('-',order);
+        if(!assets.ContainsKey(ordered))throw new System.InvalidOperationException($"No battle is installed for this party order: field={Field}, formation={Formation}, party={string.Join(',',order)}.");
+        return ordered;
+    }
 }
 
 /// <summary>One source battle request. Party records remain on the campaign throughout the scene handoff.</summary>

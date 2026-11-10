@@ -11,7 +11,7 @@ from PIL import Image
 from pathlib import Path
 import struct
 from .rig_assets import RigAssetImporter
-from .battle_parties import BattleRoster,CAVE_FIELDS,ESCORT_FLAG,ESCORT_GUEST_CHARACTER,ESCORT_GUEST_GEAR,ESCORT_GUEST_RECORD,ESCORT_GUEST_SLOTS,halt_only_event,story_roster
+from .battle_parties import BattleRoster,MountedPartyChoice,party_key,CAVE_FIELDS,ESCORT_FLAG,ESCORT_GUEST_CHARACTER,ESCORT_GUEST_GEAR,ESCORT_GUEST_RECORD,ESCORT_GUEST_SLOTS,halt_only_event,story_roster
 
 
 class EnemyModelTextures(RigAssetImporter):
@@ -99,6 +99,7 @@ class BattleAssetImporter(RigAssetImporter):
     def declared_roster(self):
         roster=getattr(self,'roster',None)
         if roster is None:raise ValueError('No story party is declared for this battle.')
+        if isinstance(roster,MountedPartyChoice):raise ValueError('This battle fields a mounted party the player picks; it is linked once per ordering (install_party_choice).')
         return roster
 
     def assigned_gear(self,character):
@@ -833,6 +834,36 @@ class BattleAssetImporter(RigAssetImporter):
         assets[interface]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=document['source'])
         return assets
 
+    def install_party_choice(self,destination,*,audio_cache=None,encounters=None):
+        """Install a MountedPartyChoice: one linked battle per ordering, keyed by its slot order.
+
+        Each ordering is the ordinary mounted install of that BattleRoster; its formation document, combat
+        records and linked program are stored under battle.<field>.<formation>.party.<c0>-<c1>-<c2>.
+        Everything else an ordering installs (arena textures, rigs, effect and sound assets) is keyed by the
+        formation and the Gear, not the order, and must come out byte-identical for every ordering; a
+        difference is refused rather than letting one ordering overwrite another's asset. The index
+        battle.<field>.<formation>.parties lists the orderings; the runtime selects the live packed party's.
+        """
+        if encounters is not None:raise ValueError('A player-chosen mounted party is installed one formation at a time.')
+        choice=self.roster;destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
+        if audio_cache is None:audio_cache={}
+        base=f'battle.{self.field}.{self.battle}';shared={};installed={};orderings=[]
+        for roster in choice.rosters():
+            importer=type(self)(self.disc,self.field,self.battle,roster=roster);importer.party_suffix=party_key(roster.members)
+            assets=importer.install(destination,audio_cache=audio_cache)
+            own={key for key in assets if key in (base+importer.party_suffix,base+importer.party_suffix+'.combat',base+importer.party_suffix+'.cinematic')}
+            if len(own)!=3:raise ValueError('A mounted ordering did not install its formation, combat and program.')
+            for key,record in assets.items():
+                if key in own:continue
+                digest=record.get('sha256') if isinstance(record,dict) else None
+                if key in shared and shared[key]!=digest:raise ValueError(f'Party orderings disagree on the shared asset {key}.')
+                shared[key]=digest
+            installed.update(assets);orderings.append(list(roster.members))
+        raw=(json.dumps(dict(field=self.field,formation=self.battle,orderings=orderings,gears={str(character):gear for character,gear in choice.gears}),separators=(',',':'))+'\n').encode()
+        filename=f'battle-{self.field}-{self.battle}-parties.json';(destination/filename).write_bytes(raw)
+        installed[base+'.parties']=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest())
+        return installed
+
     def install(self,destination,*,audio_cache=None,encounters=None):
         """Install native battle data and its shared asset/program library.
 
@@ -844,6 +875,7 @@ class BattleAssetImporter(RigAssetImporter):
         # battle_parties). The declared roster says which bodies can stand there; the formation's own
         # data (event script, flags) selects the linker.
         roster=getattr(self,'roster',None)
+        if isinstance(roster,MountedPartyChoice):return self.install_party_choice(destination,audio_cache=audio_cache,encounters=encounters)
         if self.escort and (roster is None or not roster.mounted):raise ValueError('This formation fields party slot 0 beside two guest Gears (801e5384); it needs a mounted party.')
         scripted=bool(self.configuration[1]&0x20)
         if roster is not None and roster.scene is None and not roster.mounted and not roster.both_forms and (not scripted or self.on_foot_event() is not None):
@@ -1215,9 +1247,10 @@ class BattleAssetImporter(RigAssetImporter):
                 if existing is None:document['objects'].append(dict(id=character['id'],model=-1,position=character['position'],sprite=True))
                 else:existing['sprite']=True
             document['objects'].extend(cinematic.effects.actors)
+            ordering=getattr(self,'party_suffix','')
             for suffix,value in (('',document),('.combat',combat),('.cinematic',program)):
-                filename=f'battle-{self.field}-{self.battle}{suffix}.json';raw=(json.dumps(value,separators=(',',':'))+'\n').encode();(destination/filename).write_bytes(raw)
-                assets[f'battle.{self.field}.{self.battle}'+suffix]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest())
+                filename=f'battle-{self.field}-{self.battle}{ordering.replace(".","-")}{suffix}.json';raw=(json.dumps(value,separators=(',',':'))+'\n').encode();(destination/filename).write_bytes(raw)
+                assets[f'battle.{self.field}.{self.battle}'+ordering+suffix]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest())
             return assets
         if roster.scene!='opening':raise ValueError('An on-foot battle whose event script runs beyond its halt prelude has no converted linker.')
         import tempfile
@@ -1299,7 +1332,9 @@ class BattleAssetImporter(RigAssetImporter):
 
     def __init__(self,disc,field=2,battle=1,*,roster=None):
         self.disc,self.field,self.battle = disc,field,battle
-        if roster is not None and not isinstance(roster,BattleRoster):raise ValueError('A battle roster must be declared as a BattleRoster.')
+        if roster is not None and not isinstance(roster,(BattleRoster,MountedPartyChoice)):raise ValueError('A battle roster must be declared as a BattleRoster or a MountedPartyChoice.')
+        # Asset key suffix of the one ordering a MountedPartyChoice install links (see install_party_choice).
+        self.party_suffix=''
         self.roster=roster if roster is not None else story_roster(field,battle)
         from .worldmap_package import WORLD_MAP_ENCOUNTER_SOURCE
         self.world_map=field>=WORLD_MAP_ENCOUNTER_SOURCE
