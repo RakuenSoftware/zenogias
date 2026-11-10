@@ -416,7 +416,19 @@ class RigAssetImporter(FieldAssetImporter):
                     r,p=np.asarray(r),np.asarray(p);pending=[(r,p)];pending_loop=False;dirty=True;pose_goal=None
                 elif op==0x13:
                     frame,options,repeat,ticks = struct.unpack_from('<4B',code,pc);pc+=4
-                    if arg!=0 or options!=0 or repeat!=0:raise ValueError('Unconverted Gear transition mode.')
+                    if arg==0 and options==0 and repeat==1 and code[pc]==0x21 and code[pc+2:pc+4]==b'\0\0' and not (root_height or root_turn or root_tilt_turn or root_velocity.any() or root_acceleration.any() or scale_tracks or procedural or node_tracks or pose_goal):
+                        # 801e3fd4 passes the repeat byte to 801df0b4, which stores it in each bone track (+1);
+                        # a repeating track restarts at elapsed 1 when it passes its ticks, so after the first pass
+                        # the pose cycles start+delta*1/ticks .. target, and the wait on it (21) never ends.
+                        # Rig 35 animation 7 (field 505): `13 00 04 00 01 02 21 00 00 00`.
+                        target_r,target_p,_ = self.pose(poses[frame],r,p);ticks=max(1,ticks)
+                        delta_r=(np.asarray(target_r)-r+2048)%4096-2048;delta_p=np.asarray(target_p)-p
+                        step=lambda t:(r+delta_r*t/ticks,p+delta_p*t/ticks)
+                        for samples in ([step(t) for t in range(ticks+1)],[step(t) for t in range(1,ticks+1)]+[step(1)]):
+                            name=f'{identifier}_{len(clips)}'
+                            self.animation(name,samples,visibility,root_samples=[(root_y,root_angle,*root_tilt)]*len(samples) if root_authored else None);clips.append(name)
+                        pose_steps.extend([{},{}]);pose_targets.extend([None,None]);loop=True;break
+                    if arg!=0 or options!=0 or repeat!=0:raise ValueError(f'Unconverted Gear transition mode: resource={self.resource} animation={identifier} pc={pc-6:#x} arg={arg} options={options} repeat={repeat}.')
                     target_r,target_p,_ = self.pose(poses[frame],r,p)
                     delta_r = (np.asarray(target_r)-r+2048)%4096-2048
                     pending = [(r+delta_r*t/max(1,ticks),p+(np.asarray(target_p)-p)*t/max(1,ticks)) for t in range(max(1,ticks)+1)]
