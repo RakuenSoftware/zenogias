@@ -38,7 +38,12 @@ class WorldMapRules:
     @classmethod
     def load(cls,disc):
         key=id(disc)
-        if key not in cls._cache:cls._cache[key]=cls(unpack(disc.file(PROGRAM_FILE)))
+        if key not in cls._cache:
+            rules=cls(unpack(disc.file(PROGRAM_FILE)))
+            # The kernel ratan2 octant (8004b32c reads 80057030, 1025 halfwords) that 800941c4 aims the Yggdrasil with.
+            executable=disc.executable();load=struct.unpack_from('<I',executable,24)[0]
+            rules.yggdrasil['arctangent']=list(struct.unpack_from('<1025h',executable,2048+0x80057030-load))
+            cls._cache[key]=rules
         return cls._cache[key]
 
     def __init__(self,program):
@@ -102,6 +107,20 @@ class WorldMapRules:
         if [immediate(address) for address in (0x80073e50,0x80073e5c,0x80073e60,0x80073e74,0x80073e88,0x80073e9c,0x80073eb0,0x80073e3c,0x80073f30,0x80073f44)]!=[0xd0,0x78,0x137,0xd7,0x80,0x7f,0xff,0x380,0x100,0x1fe]:raise ValueError('Unverified minimap background.')
         if [immediate(address) for address in (0x80073fe4,0x80073fe8,0x80073fec,0x80073fac,0x80074048,0x8007404c,0x80074050,0x80074054)]!=[0x30,0xff,0x40,1,0x60,0x80,0x10,2]:raise ValueError('Unverified minimap radar and points.')
         if (code(0x8007414c),code(0x80074154),code(0x80074160),code(0x8007416c),immediate(0x80074190),immediate(0x800741b4),immediate(0x800743b0),immediate(0x800743dc),immediate(0x80074488),immediate(0x80074498),immediate(0x800740cc),immediate(0x800742dc),code(0x80072bc8))!=(0x3c02d00d,0x344200d1,0x3c06300c,0x34c60301,0x30,0x78,0xcf,0x77,0xd0,0x78,0xa340,0xb6f4,0x24020100):raise ValueError('Unverified minimap placement.')
+        # Yggdrasil task (init 8008e190, update 8008e76c). Speed +4a by type through the table 800709f8: type 0 keeps
+        # none, 1 and 2 take 0xc (8008e23c), 3 and 4 take 0x20 (8008e244). Arrival mode 3 (8008e4bc) starts state 0x28
+        # with waypoint index +7c = 0 (8008e4cc). State 0x28 (8008fc8c) aims at waypoint {x, z} of 8009b1ac (8 bytes,
+        # 8008fcc8/8008fcec) through 800941c4 (heading = ratan2(dz, dx) + 0x400, direction (rsin, -rcos)), counts the
+        # index and enters 0x29; at index 4 (8008fd44) it enters 0x2a with the timer +22 = 0x40 (8008fd58). State 0x29
+        # moves through 8008bec8 (each axis steps direction * (speed / 2) until it is within 5 units, 8008bef8/8008bf58)
+        # and returns to 0x28 when both are. Every state turns the drawn heading toward the aim by 0x10 a frame once
+        # they differ by more than 0x10 (8008fda0..8008fe20, the difference wrapped beyond 0x800). State 0x2a counts
+        # the timer below zero (8008fee0), then names field 0x50 entry 1 with the camera heading as the field arrival
+        # (8008fef8..8008ff38) and disables encounters. 800905e8..8009066c stores position >> 12 and heading in the
+        # campaign's saved Yggdrasil cells every frame.
+        if [code(address) for address in (0x8008e4c0,0x8008fcc8,0x8008fcec,0x8008fd44,0x8008fd58,0x8008fef8,0x8008ff0c,0x8008fe0c,0x8008fe1c,0x8008fdc0,0x8008fdec,0x8008bef8,0x8008bf58,0x8008e240,0x8008e244)]!=[0x24020028,0x8422b1ac,0x8422b1b0,0x24020004,0x24030040,0x24020050,0x24020001,0x2442fff0,0x24420010,0x28420801,0x28420011,0x28420005,0x28420005,0x2402000c,0x24020020]:raise ValueError('Unverified Yggdrasil departure.')
+        speeds={0x8008e234:None,0x8008e23c:0xc,0x8008e244:0x20};types=struct.unpack_from('<5I',program,0x800709f8-PROGRAM_BASE)
+        self.yggdrasil=dict(speeds=[speeds[target] for target in types],arrive=5,turn=0x10,departures={'3':dict(waypoints=[list(half(0x8009b1ac+index*8,1)+half(0x8009b1b0+index*8,1)) for index in range(4)],wait=0x40,field=0x50,entry=1)})
         shape=half(0x8009a340,48)
         self.minimap=dict(rect=[0xd0,0x78,0x137-0xd0+1,0xd7-0x78+1],texture=dict(page=0x1e,clut=(0x1fe<<6)|(0x100>>4),uv=[0,0x80,0x80,0x80]),grey=0x80,
             radar=dict(triangles=[[[shape[triangle*12+corner*4],shape[triangle*12+corner*4+1]] for corner in range(3)] for triangle in range(4)],origin=[0xd0,0x78],divisors=[315,341],color=[0xff,0x40,0x40]),
@@ -299,7 +318,7 @@ class WorldMapPackage:
             passability=[list(row) for row in rules.passability],
             encounters=dict(foot_period=rules.foot_period,aboard_period=rules.aboard_period,stages=list(rules.encounter_stages),fade_frames=rules.fade_frames,
                 remapped_terrain=rules.remapped_terrain,region_remap=list(rules.region_remap),regions=regions),
-            landmark_collision=self.landmark_collision,unconverted_sections=sorted(UNCONVERTED))
+            yggdrasil=getattr(self.rules,'yggdrasil',None),landmark_collision=self.landmark_collision,unconverted_sections=sorted(UNCONVERTED))
 
     def install(self,destination):
         destination=Path(destination);assets={}
