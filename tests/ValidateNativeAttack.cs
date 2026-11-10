@@ -79,7 +79,7 @@ public partial class ValidateNativeAttack:FieldView
                 int actor=test.Actor,animation=test.Animation,kind=test.Damage,starter=test.Starter;bool movement=test.Movement,death=test.Death,partyDeath=test.PartyDeath;
                 var owner=state[actor];var recipient=state[test.Target];
                 int voiceMarkerTick=-1,voiceMarkers=0;long voiceStarted=0;
-                FieldScene.AnimationMarkerEventHandler voiceMarker=(body,marker)=>{ if (partyDeath && body==recipient.ActorId && marker==test.VoiceMarker) { voiceMarkerTick=(int)(Field.ActorPresentationTick-voiceStarted);voiceMarkers++; } };
+                FieldScene.AnimationMarkerEventHandler voiceMarker=(body,marker)=>{ if (partyDeath && body==recipient.ActorId && (marker==test.VoiceMarker || test.VoiceMarker.Length==0 && marker.StartsWith("battle.voice.",StringComparison.Ordinal))) { voiceMarkerTick=(int)(Field.ActorPresentationTick-voiceStarted);voiceMarkers++; } };
                 Field.AnimationMarker+=voiceMarker;
                 for (int repeat=0;repeat<6;repeat++)
                 {
@@ -114,7 +114,7 @@ public partial class ValidateNativeAttack:FieldView
                     }
                     if (elapsed>=2400 || ScriptState.Effects.Active!=0 || !movement && !death && !partyDeath && state.Displays.Requested<=initialHit || !encounter.CompletePlayback(state.Queue.Playback.Requested)) throw new Exception($"Original playback did not retire: actor={actor} animation={animation} kind={kind} ticks={elapsed} active={ScriptState.Effects.Active}.");
                     if (death && (recipient.Character.Hp!=0 || Field.Actors[recipient.ActorId].Visible)) throw new Exception("The original enemy death did not follow its calculated lethal impact.");
-                    if (partyDeath && (recipient.Character.Hp!=0 || !Field.Actors[recipient.ActorId].Visible || !Field.AnimationStates[recipient.ActorId].Done || voiceMarkers!=1 || voiceMarkerTick!=test.VoiceTick || _voiceSounds!=1 || _voiceSoundTick!=voiceMarkerTick)) throw new Exception($"Party death pose/voice differs: actor={recipient.ActorId} markers={voiceMarkers} sounds={_voiceSounds} marker_tick={voiceMarkerTick} sound_tick={_voiceSoundTick} expected={test.VoiceTick}.");
+                    if (partyDeath && (recipient.Character.Hp!=0 || !Field.Actors[recipient.ActorId].Visible || !Field.AnimationStates[recipient.ActorId].Done || (test.VoiceTick<0 ? voiceMarkers!=0 || _voiceSounds!=0 : voiceMarkers!=1 || voiceMarkerTick!=test.VoiceTick || _voiceSounds!=1 || _voiceSoundTick!=voiceMarkerTick))) throw new Exception($"Party death pose/voice differs: actor={recipient.ActorId} markers={voiceMarkers} sounds={_voiceSounds} marker_tick={voiceMarkerTick} sound_tick={_voiceSoundTick} expected={test.VoiceTick}.");
                     if (movement)
                     {
                         var arrived=Field.Actors[owner.ActorId].Position;
