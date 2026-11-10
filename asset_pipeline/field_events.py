@@ -223,7 +223,11 @@ class FieldEventCompiler:
             elif op in (0x6d,0x6e):
                 length = 8
                 flags = self.code[pc+7]
-                wave = dict(op='wave',path=variable(self.word(pc+1)),shape='cosine' if op==0x6d else 'sine',period=4096,quantum=1/4096,rounding='floor')
+                # 8009a6ac (6D) scales 8003f8b0, the sine halfword of the table at
+                # 800523f0 (entry 1024 = 4096,0); 8009a768 (6E) scales 8003f8cc,
+                # its cosine halfword. Field 70's pursuit pairs 6E with x and 6D
+                # with z around ratan2(dz,dx).
+                wave = dict(op='wave',path=variable(self.word(pc+1)),shape='sine' if op==0x6d else 'cosine',period=4096,quantum=1/4096,rounding='floor')
                 for offset,name,mask in [(3,'phase',0x40),(5,'amplitude',0x20)]:
                     if flags&mask:wave[name] = struct.unpack_from('<h',self.code,pc+offset)[0]
                     else:wave[name+'_path'] = variable(self.word(pc+offset))

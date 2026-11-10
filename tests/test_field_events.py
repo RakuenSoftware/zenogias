@@ -474,7 +474,7 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(command['args_from'],dict(value=['unsigned_vars','1024']))
 
     def test_trigonometry_is_direct_arithmetic_without_presentation_scratch(self):
-        for opcode, shape in ((0x6d, 'cosine'), (0x6e, 'sine')):
+        for opcode, shape in ((0x6d, 'sine'), (0x6e, 'cosine')):
             code = struct.pack('<BHHHB', opcode, 0x400, 1024, 17, 0x60) + bytes([0])
             edge = FieldEventCompiler(bundle(code), field=1).compile()['flow']['nodes']['pc.0000']['transitions'][0]
             self.assertEqual(edge['effects'], [dict(op='wave', path=['vars','1024'], shape=shape, phase=1024, amplitude=17, period=4096, quantum=1/4096, rounding='floor')])
