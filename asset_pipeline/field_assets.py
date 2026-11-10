@@ -109,9 +109,19 @@ class FieldAssetImporter:
             # Room 20 also contains later-disc scenes under entry IDs 2/3.
             # This route reaches its normal upstairs entrances 0/1; retain the
             # source graph without importing those unrelated late-game movies.
+            # Field 290 actor 30 script 1 (entry 7, set by its script 0 at
+            # 0x1ae3) is the Yggdrasil bridge explosion with Billy that leaves
+            # for field 618: no disc-1 field changes to 290 entry 7. Its fe60
+            # asks file 5 frames 1-537; disc 1's file 5 holds 263 frames and
+            # disc 2's 540. The movie module (FAT file 19 at 801d3000) only
+            # ends at the requested frame number (801d401c..801d4050) and its
+            # CdlReadS (801d42d4) runs on past the file into the next STR
+            # (disc 1 file 6 restarts at frame 1), so the scene needs disc 2.
+            other_disc={(290,'field.290.actor.30.script.1')}
             movies={command['args']['asset']:command['args']
                     for program in programs if program['source']['field']!=20
-                    for flow in program['catalog'] for node in flow['nodes'].values()
+                    for flow in program['catalog'] if (program['source']['field'],flow['id']) not in other_disc
+                    for node in flow['nodes'].values()
                     for edge in node['transitions'] for command in edge.get('commands',[])
                     if command['type']=='movie.play' and command['args']['asset'].startswith('fmv/')}
             for asset,args in sorted(movies.items()):
