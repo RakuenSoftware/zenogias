@@ -88,7 +88,7 @@ public partial class ValidateBattleEvents:Node
                     else if((tick&1)==0 && encounter.PlayerCanAct)
                     {
                         if(lose)encounter.Defend();
-                        else {var actor=final[final.Cycle.Slot];buttons=final.Controls.Menu==5 && !actor.Mounted?(final.RemainingAp>=3?0x20:final.RemainingAp>=2?0x10:0x80):0x20;inputs++;}
+                        else {var actor=final[final.Cycle.Slot];buttons=final.Controls.AttackPage && !actor.Mounted?(final.RemainingAp>=3?0x20:final.RemainingAp>=2?0x10:0x80):0x20;inputs++;}
                     }
                     else if(finished && final.Phase==BattlePhase.Victory && tick%10==0)buttons=0x20;
                     view.SetSourceInput(buttons);

@@ -67,12 +67,12 @@ public partial class ValidateGearEncounter:Node
                     if(mixed && encounter.PlayerCanAct && ((crossFormHits&24)!=24 || final.Cycle.Slot==1 && (partyLanded&2)!=0))encounter.Defend();
                     int buttons=0;if((tick&1)==0 && encounter.PlayerCanAct)
                     {
-                        if(mixed && final.Controls.Menu==5 && !final.FormationCommitted)
+                        if(mixed && final.Controls.AttackPage && !final.FormationCommitted)
                         {
                             int target=final.Cycle.Slot==0 && encounter.IsPlayerTarget(3)?3:4;
                             if(encounter.IsPlayerTarget(target))final.SelectedTarget=target;
                         }
-                        buttons=final.Controls.Menu==5?(mixed?(final.Cycle.Slot==0?0x20:0x80):0x80):0x20;
+                        buttons=final.Controls.AttackPage?(mixed?(final.Cycle.Slot==0?0x20:0x80):0x80):0x20;
                     }
                     else if(final.Phase==BattlePhase.Victory && tick%10==0)buttons=0x20;
                     view.SetSourceInput(buttons);

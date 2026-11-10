@@ -115,12 +115,12 @@ public partial class ValidateDesert : Node
                                 int selected=selection.Scroll*2+selection.Cursor;buttons=selected==target?0x20:selected<target?0x2000:0x8000;healingInputs++;
                                 }
                             }
-                            else if(story && !expectDefeat && battle.Field==53 && !fei.Mounted && world.Inventory.Quantity(1)==0 && fei.Hp<=fei.MaxHp/2 && encounter.State.Controls.Menu!=5)
-                                buttons=encounter.State.Controls.Menu==9?0x20:0x8000; // Out of healing on the long walk: use the original Escape command.
-                            else if((!expectDefeat && (chi && techniqueCasts==0 || grahf && battle.Field==55 && battle.Formation==1)) && encounter.State.Controls.Menu!=5)buttons=encounter.State.Controls.Menu==4?0x20:0x1000;
-                            else if(!fei.Mounted && encounter.State.Controls.ItemsEnabled && fei.Hp<=fei.MaxHp/2 && world.Inventory.Quantity(1)>0 && encounter.State.Controls.Menu!=5)
-                            {buttons=encounter.State.Controls.Menu==2?0x20:0x4000;healingInputs++;}
-                            else buttons=encounter.State.Controls.Menu==5 && fei.Mounted?0x20:encounter.State.Controls.Menu==5?(encounter.State.RemainingAp>=3?0x20:encounter.State.RemainingAp>=2?0x10:0x80):0x20;
+                            else if(story && !expectDefeat && battle.Field==53 && !fei.Mounted && world.Inventory.Quantity(1)==0 && fei.Hp<=fei.MaxHp/2 && !encounter.State.Controls.AttackPage)
+                                buttons=encounter.State.Controls.EscapeCommand?0x20:0x8000; // Out of healing on the long walk: use the original Escape command.
+                            else if((!expectDefeat && (chi && techniqueCasts==0 || grahf && battle.Field==55 && battle.Formation==1)) && !encounter.State.Controls.AttackPage)buttons=encounter.State.Controls.TechniqueCommand?0x20:0x1000;
+                            else if(!fei.Mounted && encounter.State.Controls.ItemsEnabled && fei.Hp<=fei.MaxHp/2 && world.Inventory.Quantity(1)>0 && !encounter.State.Controls.AttackPage)
+                            {buttons=encounter.State.Controls.ItemCommand?0x20:0x4000;healingInputs++;}
+                            else buttons=encounter.State.Controls.AttackPage && fei.Mounted?0x20:encounter.State.Controls.AttackPage?(encounter.State.RemainingAp>=3?0x20:encounter.State.RemainingAp>=2?0x10:0x80):0x20;
                             inputs++;if(battle.Field is 54 or 55)gearInputs++;
                         }
                         else if(tick%10==0 && encounter.State.Phase==Xeno.Combat.BattlePhase.Victory)buttons=0x20;

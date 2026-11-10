@@ -17,7 +17,7 @@ public sealed partial class BattleEncounter
     public bool Approach(int target)
     {
         if (!IsPlayerTarget(target) || State.FormationCommitted || State.RemainingAp<=0 || (State[State.Cycle.Slot].Character.CommandsEnabled&0x40)!=0) return false;
-        State.Controls.Menu=5;State.SelectedTarget=target;State.PlayerPlan.Add(new(BattleActionKind.Approach,TargetMask:1<<target));
+        State.Controls.Menu=State[State.Cycle.Slot].Mounted?0x19:5;State.SelectedTarget=target;State.PlayerPlan.Add(new(BattleActionKind.Approach,TargetMask:1<<target));
         var queue=State.Queue;queue.ExpectedActor=State[State.Cycle.Slot];queue.ExpectedProgram=BattleProgram.PlayerApproach;queue.Requested=checked(queue.Requested+1);return true;
     }
     public bool Attack(int cost,int target)
@@ -92,6 +92,21 @@ public sealed partial class BattleEncounter
             if((gear.Status82&0x10)!=0){gear.Status7c&=0xfe4f;actor.Character.Status7c&=0xefff;}
         }
         actor.Character.EntityFlags=(actor.Character.EntityFlags|1)&255;State.Cycle.Completed=State.Cycle.Requested;return true;
+    }
+    /// <summary>
+    /// Retail 800830dc (menu 15h). A running Booster stops: Gear status 80h bit 8000h and the pilot's status 84h
+    /// bit 8000h clear. Otherwise the Gear sheds condition 20h (and the pilot's 1000h) and both bits are set. The
+    /// pilot bit is the scheduler's double step; the Gear bit costs a fiftieth of the tank after each of its turns
+    /// (8009aeb4). Either way the handler closes the command phase (state +2deh).
+    /// </summary>
+    public bool Booster()
+    {
+        if(!PlayerCanAct || State.Controls.Menu!=0x15)return false;
+        var actor=State[State.Cycle.Slot];if(!actor.Filled || !actor.Mounted || actor.Hp<=0)return false;
+        var pilot=actor.Character;var gear=pilot.Gear;
+        if((gear.Status80&0x8000)!=0){gear.Status80&=0x7fff;pilot.Status84&=0x7fff;}
+        else{gear.Status7c&=0xffdf;pilot.Status7c&=0xefff;gear.Status80|=0x8000;pilot.Status84|=0x8000;}
+        State.Cycle.Completed=State.Cycle.Requested;return true;
     }
     public bool EndAttack()
     {

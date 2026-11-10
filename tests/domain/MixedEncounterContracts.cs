@@ -29,7 +29,7 @@ internal static class MixedEncounterContracts
                 }
                 else
                 {
-                    if(state.Controls.Menu==5 && (checkedInputs&(1<<slot))==0)
+                    if(state.Controls.AttackPage && (checkedInputs&(1<<slot))==0)
                     {
                         int ap=state.RemainingAp;long requested=state.Queue.Requested,fuel=actor.Character.Gear.Fuel;int disabled=actor.Character.CommandsEnabled;
                         actor.Character.CommandsEnabled|=0x2000;

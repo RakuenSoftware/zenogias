@@ -15,14 +15,14 @@ public partial class ValidateTransport:Node
     {
         var state=encounter.State;var selection=state.Selection;var actor=state[state.Cycle.Slot];var pilot=actor.Character;long fuel=pilot.Gear.Fuel;var table=encounter.GearAttacks;
         if(selection.Stage is Xeno.Combat.BattleSelectionStage.Targeting or Xeno.Combat.BattleSelectionStage.List)return 0x20;
-        int menu=state.Controls.Menu,opening=0;
+        var controls=state.Controls;int opening=0;
         for(int tier=Math.Min(state.GearTurnLevel,3);tier>=1 && opening==0 && table.Length==15;tier--)
             for(int strength=3;strength>=1;strength--)
             {
                 int record=3+(tier-1)*3+strength-1;
                 if((pilot.Abilities2&(0x8000>>record))!=0 && table[record].Installed && fuel>=table[tier-1].Fuel+table[record].Fuel){opening=tier;break;}
             }
-        if(menu==5)
+        if(controls.AttackPage)
         {
             if(state.GearStep!=0)
             {
@@ -33,9 +33,9 @@ public partial class ValidateTransport:Node
             return fuel>=table[2].Fuel?0x20:fuel>=table[1].Fuel?0x10:fuel>=table[0].Fuel?0x80:0x40;
         }
         Xeno.Combat.BattleParticipant? enemy=null;for(int slot=3;slot<Xeno.Combat.BattleState.SlotCount;slot++)if(state[slot].Filled && state[slot].Hp>0 && state[slot].Mounted){enemy=state[slot];break;}
-        if(pilot.Id==3 && enemy!=null && (enemy.Character.Gear.Status7c&0x10)==0 && encounter.TechniqueAvailable(0))return menu==4?0x20:menu==1?0x1000:0x2000;
-        if(fuel<table[0].Fuel+table[3].Fuel)return menu==3?0x20:menu==1?0x8000:0x2000;
-        return menu==1?0x20:0x2000;
+        if(pilot.Id==3 && enemy!=null && (enemy.Character.Gear.Status7c&0x10)==0 && encounter.TechniqueAvailable(0))return controls.TechniqueCommand?0x20:controls.AttackCommand?0x1000:0x2000;
+        if(fuel<table[0].Fuel+table[3].Fuel)return controls.GuardCommand?0x20:controls.AttackCommand?0x8000:0x2000;
+        return controls.AttackCommand?0x20:0x2000;
     }
     private enum Stage { Flyover,Dream,Cain,Observer,Attack,Surface,Desert,SecondAttack,Cell,Deck,Hold,Escape,Launch,Duel,CaveFall,CaveLanding,CaveEntrance,CavePassage,CaveChamber,CaveShelter,CaveReturn,CaveSensor,CaveRetrace,CaveHallSensor,CaveGenerator,CavePower,CaveLift,CaveCalamity }
     public override async void _Ready()
@@ -245,7 +245,7 @@ public partial class ValidateTransport:Node
                         if(!holdForPose && (tick&1)==0 && encounter.PlayerCanAct && (stage is not (Stage.Duel or Stage.CaveEntrance) || playerCameraTicks>=30))
                         {
                             var state=encounter.State;var selection=state.Selection;var actor=state[state.Cycle.Slot];
-                            if(retreating)buttons=state.Controls.Menu==9?0x20:0x8000;
+                            if(retreating)buttons=state.Controls.EscapeCommand?0x20:0x8000;
                             else if(selection.Stage==Xeno.Combat.BattleSelectionStage.Targeting)buttons=0x20;
                             else if(selection.Stage==Xeno.Combat.BattleSelectionStage.List)
                             {
@@ -257,10 +257,10 @@ public partial class ValidateTransport:Node
                                 }
                             }
                             else if(stage==Stage.CaveCalamity && battle.Formation==15 && actor.Mounted)buttons=GearCommand(encounter);
-                            else if(battle.Formation==5 && actor.Mounted && actor.Character.Id==0 && encounter.TechniqueAvailable(0) && state.Controls.Menu!=5)buttons=state.Controls.Menu==4?0x20:0x1000;
-                            else if(battle.Formation==5 && actor.Mounted && actor.Character.Id==3 && state.Controls.Menu!=5)buttons=state.Controls.Menu==3?0x20:0x8000;
-                            else if(!actor.Mounted && state.Controls.ItemsEnabled && actor.Hp<=actor.MaxHp/3 && world.Inventory.Quantity(1)>0 && state.Controls.Menu!=5)buttons=state.Controls.Menu==2?0x20:0x4000;
-                            else buttons=state.Controls.Menu==5 && !actor.Mounted?(state.RemainingAp>=3?0x20:state.RemainingAp>=2?0x10:0x80):0x20;
+                            else if(battle.Formation==5 && actor.Mounted && actor.Character.Id==0 && encounter.TechniqueAvailable(0) && !state.Controls.AttackPage)buttons=state.Controls.TechniqueCommand?0x20:0x1000;
+                            else if(battle.Formation==5 && actor.Mounted && actor.Character.Id==3 && !state.Controls.AttackPage)buttons=state.Controls.GuardCommand?0x20:0x8000;
+                            else if(!actor.Mounted && state.Controls.ItemsEnabled && actor.Hp<=actor.MaxHp/3 && world.Inventory.Quantity(1)>0 && !state.Controls.AttackPage)buttons=state.Controls.ItemCommand?0x20:0x4000;
+                            else buttons=state.Controls.AttackPage && !actor.Mounted?(state.RemainingAp>=3?0x20:state.RemainingAp>=2?0x10:0x80):0x20;
                             combatInputs++;commandedParty|=1<<actor.Slot;
                         }
                         else if(tick%10==0 && encounter.State.Phase==Xeno.Combat.BattlePhase.Victory)buttons=0x20;

@@ -127,8 +127,8 @@ public partial class ValidateBlackmoonForest : Node
                             }
                             int buttons=0;
                             if(battle.Formation==15 && tick%1200==0)GD.Print($"BLACKMOON_RANKAR tick={tick} active={view.ScriptState!.Cinematic?.CombatActive} phase={encounter.State.Phase} mounted={fei.Mounted} hp={fei.Hp} gear_hp={fei.Gear.Hp} rankar_hp={encounter.State[3].Hp}");
-                            if((tick&1)==0 && encounter.PlayerCanAct && !fei.Mounted && encounter.State.Cycle.Slot==0 && battle.Formation==15)buttons=encounter.State.Controls.Menu==3?0x20:0x8000;
-                            else if((tick&1)==0 && encounter.PlayerCanAct)buttons=encounter.State.Controls.Menu==5?0x80:0x20;
+                            if((tick&1)==0 && encounter.PlayerCanAct && !fei.Mounted && encounter.State.Cycle.Slot==0 && battle.Formation==15)buttons=encounter.State.Controls.GuardCommand?0x20:0x8000;
+                            else if((tick&1)==0 && encounter.PlayerCanAct)buttons=encounter.State.Controls.AttackPage?0x80:0x20;
                             else if(tick%10==0 && encounter.State.Phase==Xeno.Combat.BattlePhase.Victory)buttons=0x20;
                             if(battle.Formation==15 && buttons!=0 && encounter.PlayerCanAct) {if(fei.Mounted)rankarGearInputs++;else rankarFootInputs++;}
                             view.SetSourceInput(buttons);

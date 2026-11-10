@@ -68,7 +68,7 @@ public partial class ValidateNaturalEncounter:Node
                 var view=loop.FieldView!;view.Field.SetPhysicsProcess(false);
                 if (view.Encounter is { } battle)
                 {
-                    view.SetSourceInput((tick&1)==0 && battle.PlayerCanAct?(battle.State.Controls.Menu==9?0x20:0x8000):0);
+                    view.SetSourceInput((tick&1)==0 && battle.PlayerCanAct?(battle.State.Controls.EscapeCommand?0x20:0x8000):0);
                     if (profile) { GD.Print($"XENO_NATIVE_ENCOUNTER_MEMORY managed_live={GC.GetTotalMemory(false)} resident={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64} native={OS.GetStaticMemoryUsage()}");profile=false; }
                 }
                 loop._PhysicsProcess(1d/60);
