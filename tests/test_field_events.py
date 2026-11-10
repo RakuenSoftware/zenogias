@@ -1578,3 +1578,98 @@ class FieldEventsTests(unittest.TestCase):
         flow=FieldEventCompiler(bundle(bytes.fromhex('74 34 04 00')),field=14).compile()['flow']
         with self.assertRaisesRegex(ValueError,'never assigned a sound'):bind_variable_sounds([flow],{})
         with self.assertRaisesRegex(ValueError,'unbounded write: copy'):bind_variable_sounds([flow],{'field.tick':dict(effects=[dict(op='copy',path=['vars','1076'],scope='facts',value_path=['x'])])})
+
+    def test_game_clock_instructions_set_typed_clock_state(self):
+        # 94 (800945d4): variable 10 = minutes@1 << 8 | seconds@3, counter 0, mode ff; length 5.
+        stopped=[dict(op='set',path=['clock','ticks'],value=0),dict(op='set',path=['clock','mode'],value=0xff)]
+        edge=self.edge(bytes.fromhex('94 0580 1e80'))
+        self.assertEqual((edge['to'],edge['commands']),('pc.0005',[]))
+        self.assertEqual(edge['effects'],stopped+[dict(op='set',path=['vars','10'],value=0x051e)])
+        # Only the low byte of each operand reaches the word.
+        self.assertEqual(self.edge(bytes.fromhex('94 0581 ff81'))['effects'][-1]['value'],0x05ff)
+        # A variable operand is masked and packed through the actor's integer registers.
+        edge=self.edge(bytes.fromhex('94 0004 1e80'))
+        high,low=['entities','0','query_value'],['entities','0','query_coordinate']
+        self.assertEqual(edge['effects'][2:],[
+            dict(op='copy',path=high,value_path=['vars','1024']),dict(op='math',path=high,operator='bit_and',value=255,bits=32,signed=False),
+            dict(op='set',path=low,value=0x1e),dict(op='math',path=low,operator='bit_and',value=255,bits=32,signed=False),
+            dict(op='math',path=high,operator='shift_left',value=8,bits=32,signed=False),
+            dict(op='math',path=high,operator='bit_or',value_path=low,bits=32,signed=False),
+            dict(op='copy',path=['vars','10'],value_path=high,rounding='floor',bits=16,signed=True)])
+        # 95 (80094650) stores its mode byte; 96 (8009468c) stops and rewinds the counter.
+        edge=self.edge(bytes.fromhex('95 04'))
+        self.assertEqual((edge['to'],edge['effects']),('pc.0002',[dict(op='set',path=['clock','mode'],value=4)]))
+        edge=self.edge(bytes.fromhex('96'))
+        self.assertEqual((edge['to'],edge['effects']),('pc.0001',stopped))
+
+    def test_instant_party_travel_request_is_cleared_by_the_completed_formation(self):
+        # fe b5 (80087fa4) increments 800b2348; fe 23 / fe 24 zero it when they complete.
+        edge=self.edge(bytes.fromhex('feb5'))
+        self.assertEqual((edge['to'],edge['commands']),('pc.0002',[]))
+        self.assertEqual(edge['effects'],[dict(op='math',path=['party_move_instant'],operator='add',value=1,bits=16,signed=False)])
+        clear=[dict(op='set',path=['party_move_instant'],value=0)]
+        for code,following in (('fe23 c0ff 8000 0001 00ff 4000 c0fe fc fd80 ff80 0280','pc.0015'),('fe24','pc.0002')):
+            nodes=FieldEventCompiler(bundle(bytes.fromhex(code)+b'\0'),field=21).compile()['flow']['nodes']
+            self.assertEqual(nodes['pc.0000']['transitions'][0]['effects'],[])
+            waiting=nodes['pc.0000.waiting']['transitions'][0]
+            self.assertEqual((waiting['to'],waiting['effects']),(following,clear))
+
+    def test_screen_clip_binds_literal_and_variable_rectangles(self):
+        # fe 9e (8008efe4 -> 80071f64): x@2, y@4, width@6, height@8; length 10.
+        edge=self.edge(bytes.fromhex('fe9e 0080 0080 4081 e080'))
+        self.assertEqual(edge['to'],'pc.000a')
+        self.assertEqual(edge['commands'],[dict(type='screen.clip',args=dict(rectangle=[0,0,320,224]),**{'await':False})])
+        edge=self.edge(bytes.fromhex('fe9e 2204 6f80 1e04 0180'))
+        self.assertEqual(edge['commands'],[dict(type='screen.clip',args=dict(rectangle=[0,111,0,1]),args_from=dict(x=['vars','1058'],width=['vars','1054']),**{'await':False})])
+
+    def test_walkmesh_layer_branch_resolves_actors_and_party_slots(self):
+        # fe 05 (80095cc4): actor@2, layer@3, jump@5; length 7.
+        edges=FieldEventCompiler(bundle(bytes.fromhex('fe05 fb 0180 0800 00 00')),field=21).compile()['flow']['nodes']['pc.0000']['transitions']
+        self.assertEqual(edges[0]['when'],dict(path=['entities','0','walkmesh_layer'],op='eq',value=1))
+        self.assertEqual([edge['to'] for edge in edges],['pc.0007','pc.0008'])
+        edges=FieldEventCompiler(bundle(bytes.fromhex('fe05 00 0204 0800 00 00')),field=21).compile()['flow']['nodes']['pc.0000']['transitions']
+        self.assertEqual(edges[0]['when'],dict(path=['entities','0','walkmesh_layer'],op='eq',value_path=['vars','1026']))
+        # A party selector follows the slot's live actor; an empty slot takes the jump.
+        for selector,slot in ((0xff,'0'),(0xfe,'1'),(0xfd,'2')):
+            edges=FieldEventCompiler(bundle(bytes((0xfe,5,selector))+bytes.fromhex('0080 0800 00 00')),field=21).compile()['flow']['nodes']['pc.0000']['transitions']
+            self.assertEqual(edges[0]['when'],{'all':[dict(path=['party_actors',slot],value=0),dict(path=['entities','0','walkmesh_layer'],op='eq',value=0)]})
+            self.assertEqual([(edge['to'],'when' in edge) for edge in edges],[('pc.0007',True),('pc.0008',False)])
+        with self.assertRaisesRegex(ValueError,'Unresolved walkmesh-layer actor'):
+            FieldEventCompiler(bundle(bytes.fromhex('fe05 05 0180 0800 00 00')),field=21).compile()
+
+    def test_player_speed_scale_is_typed_field_state(self):
+        # fe 39 (8008d230): 12-bit fixed operand@2 stored at 800b218c; length 4.
+        path=['presentation','player_speed_scale']
+        edge=self.edge(bytes.fromhex('fe39 0088'))
+        self.assertEqual((edge['to'],edge['effects'],edge['commands']),('pc.0004',[dict(op='set',path=path,value=0x800)],[]))
+        self.assertEqual(self.edge(bytes.fromhex('fe39 0204'))['effects'],[dict(op='copy',path=path,value_path=['vars','1026'])])
+
+    def test_rig_bone_point_completes_with_source_coordinates(self):
+        # fe af (8008800c): slot@2, bone@4, x/y/z@6/8/10, flags@12, outputs @13/15/17; length 19.
+        nodes=FieldEventCompiler(bundle(bytes.fromhex('feaf 0100 1500 ceff 2003 2c01 f8 1004 1404 1204 00')),field=21).compile()['flow']['nodes']
+        edge=nodes['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='rig.bone_point',args=dict(slot=1,bone=21,point=[-50,800,300]),**{'await':True})])
+        waiting=nodes['pc.0000.waiting']['transitions'][0]
+        self.assertEqual(waiting['to'],'pc.0013')
+        self.assertEqual(waiting['effects'],[dict(op='copy',path=['vars',address],scope='facts',value_path=[axis],rounding='floor',bits=16,signed=True) for address,axis in (('1040','x'),('1044','y'),('1042','z'))])
+        # Variable local coordinates stay bound; a variable slot or bone has no installed owner.
+        edge=FieldEventCompiler(bundle(bytes.fromhex('feaf 0000 0000 0004 0000 0204 d0 1004 1404 1204 00')),field=21).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'][0]['args'],dict(slot=0,bone=0,point=[0,0,0]))
+        self.assertEqual(edge['commands'][0]['args_from'],dict(x=['vars','1024'],z=['vars','1026']))
+        for flags in ('78','b8'):
+            with self.assertRaisesRegex(ValueError,'unimplemented variable command operand'):
+                FieldEventCompiler(bundle(bytes.fromhex('feaf 0004 0000 0000 0000 0000 '+flags+' 1004 1404 1204 00')),field=21).compile()
+
+    def test_background_colour_binds_variable_bytes(self):
+        # e7 (80091a78) and fe 3f (8008b0e8) store the low byte of three 800acdec operands.
+        for code,following in (('e7 ff80 8080 0080','pc.0007'),('fe3f ff80 8080 0080','pc.0008')):
+            edge=self.edge(bytes.fromhex(code))
+            self.assertEqual((edge['to'],edge['effects']),(following,[]))
+            self.assertEqual(edge['commands'],[dict(type='screen.background',args=dict(color=[1,128/255,0]),**{'await':False})])
+        scratch=['entities','0','query_value']
+        for code in ('e7 0004 8080 0204','fe3f 0004 8080 0204'):
+            edge=self.edge(bytes.fromhex(code))
+            self.assertEqual(edge['commands'],[dict(type='screen.background',args=dict(color=[0,128/255,0]),args_from=dict(red=['entities','0','query_color','r'],blue=['entities','0','query_color','b']),**{'await':False})])
+            self.assertEqual(edge['effects'],[step for variable,channel in (('1024','r'),('1026','b')) for step in (
+                dict(op='copy',path=scratch,value_path=['vars',variable]),dict(op='math',path=scratch,operator='bit_and',value=255,bits=32,signed=False),
+                dict(op='copy',path=['entities','0','query_color',channel],value_path=scratch,scale=1/255))])

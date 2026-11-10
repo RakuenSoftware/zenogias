@@ -155,6 +155,12 @@ public sealed class XenoFieldState
     public int SoundListener;
     /// <summary>fe b7 override of the main-menu body mode (800b234c, read by 800798bc); 0xff derives it from the controlled body.</summary>
     public int MenuOverride = 0xff;
+    /// <summary>fe b5 request counter (800b2348): while nonzero fe 23 / fe 24 place party members instead of walking them.</summary>
+    public int PartyMoveInstant;
+    /// <summary>fe 39 pad-walk speed scale (800b218c), 12-bit fixed; 0x1000 on field entry.</summary>
+    public int PlayerSpeedScale = 0x1000;
+    /// <summary>fe 9e draw-environment clip rectangle in source pixels; the whole 320x224 frame on field entry.</summary>
+    public int ClipX, ClipY, ClipWidth = 320, ClipHeight = 224;
     /// <summary>Positional-sound attenuation radius in source units once a script issues fe 98.
     /// Until then the shared renderer's tuned local ambience radius applies (see BOOT_RUNTIME.md).</summary>
     public int? SoundRadius;

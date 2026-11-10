@@ -13,10 +13,10 @@ public sealed partial class XenoSceneBindings
     {
         string type = command.GetProperty("type").GetString()!; var args = command.GetProperty("args"); var scene = _scene; var field = Field;
         foreach (var property in args.EnumerateObject())
-            if (!(type switch { "actor.surface_probe" => property.Name is "actor" or "target", "actor.surface_material" => property.Name=="actor", "actor.in_view" => property.Name is "actor" or "rectangle" or "viewport", "surface.sample" => property.Name is "position" or "layer" or "actor", "actor.facing" => property.Name is "actor" or "position", _ => false })) throw new ArgumentException("Unbound " + type + " argument: " + property.Name);
+            if (!(type switch { "actor.surface_probe" => property.Name is "actor" or "target", "actor.surface_material" => property.Name=="actor", "actor.in_view" => property.Name is "actor" or "rectangle" or "viewport", "surface.sample" => property.Name is "position" or "layer" or "actor", "actor.facing" => property.Name is "actor" or "position", "rig.bone_point" => property.Name is "actor" or "anchor" or "point", _ => false })) throw new ArgumentException("Unbound " + type + " argument: " + property.Name);
         bool dynamic = command.TryGetProperty("args_from", out var operands);
         if (dynamic) foreach (var property in operands.EnumerateObject())
-            if (!(type is "surface.sample" or "actor.facing" && property.Name == "position" || type == "surface.sample" && property.Name == "layer")) throw new ArgumentException("Unbound scene query operand: " + property.Name);
+            if (!(type is "surface.sample" or "actor.facing" && property.Name == "position" || type == "surface.sample" && property.Name == "layer" || type == "rig.bone_point" && property.Name is "x" or "y" or "z")) throw new ArgumentException("Unbound scene query operand: " + property.Name);
         bool hasResult = effects.ValueKind != JsonValueKind.Undefined; XenoPresentationAction apply;
         if(type=="actor.surface_material")
         {
@@ -32,6 +32,28 @@ public sealed partial class XenoSceneBindings
                 }
                 if(field.Events is not FlowRuntime<XenoWorld,XenoPresentation> events)return Error.Unconfigured;
                 return (result==null?events.Complete(receipt):events.Complete(receipt,material,result))?Error.Ok:Error.InvalidData;
+            };
+        }
+        else if (type == "rig.bone_point")
+        {
+            // fe af: the local point is in source units inside the bone's frame; the result is the
+            // world point in source units (Y down), as retail RotTrans leaves it in the script words.
+            string actor = args.GetProperty("actor").GetString()!, name = args.GetProperty("anchor").GetString()!; var local = args.GetProperty("point");
+            if (local.GetArrayLength() != 3) throw new ArgumentException("A bone point needs three source coordinates.");
+            if (scene.BindAttachmentAnchor(actor, name, out var anchor) != Error.Ok || anchor == null) throw new ArgumentException("No installed rig bone: " + actor + "/" + name);
+            Func<XenoWorld, double> x = NumberLiteral(local[0]), y = NumberLiteral(local[1]), z = NumberLiteral(local[2]);
+            if (dynamic && operands.TryGetProperty("x", out var path)) x = NumberPath(path);
+            if (dynamic && operands.TryGetProperty("y", out path)) y = NumberPath(path);
+            if (dynamic && operands.TryGetProperty("z", out path)) z = NumberPath(path);
+            var result = hasResult ? BindResultEffects<Vector3>(effects, static component => component switch
+            { "x" => static value => value.X, "y" => static value => value.Y, "z" => static value => value.Z, _ => throw new ArgumentException("Unknown bone point result: " + component) }) : null;
+            apply = (XenoWorld world, in PresentationReceipt receipt) =>
+            {
+                if (!GodotObject.IsInstanceValid(anchor) || !anchor.IsInsideTree()) return Error.DoesNotExist;
+                var point = anchor.GlobalTransform * new Vector3((float)x(world) / 64, -(float)y(world) / 64, (float)z(world) / 64);
+                var source = new Vector3(MathF.Round(point.X * 64), MathF.Round(-point.Y * 64), MathF.Round(point.Z * 64));
+                if (field.Events is not FlowRuntime<XenoWorld,XenoPresentation> events) return Error.Unconfigured;
+                return (result == null ? events.Complete(receipt) : events.Complete(receipt, source, result)) ? Error.Ok : Error.InvalidData;
             };
         }
         else if (type == "actor.surface_probe")

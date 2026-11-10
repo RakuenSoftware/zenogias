@@ -30,7 +30,11 @@ public sealed partial class XenoSceneBindings
             bool blocked=field.MenuOpen || (body.Flags4&0x38)!=0;
             var axis=blocked?Vector2.Zero:new Vector2(((buttons>>13)&1)-((buttons>>15)&1),((buttons>>14)&1)-((buttons>>12)&1));
             bool running=!blocked && (buttons&0x40)!=0;
-            return scene.SetActorControlInput(actor,axis,!blocked && (field.Input.Pressed&0x80)!=0,running?2:1,running?"run":null);
+            // fe 39: 8007b614 multiplies the pad-walk speed by the 12-bit scale 800b218c. A zero
+            // scale stops the body and a negative one walks it backwards.
+            float scale=field.PlayerSpeedScale/4096f;
+            if (scale==0) { axis=Vector2.Zero; scale=1; } else if (scale<0) { axis=-axis; scale=-scale; }
+            return scene.SetActorControlInput(actor,axis,!blocked && (field.Input.Pressed&0x80)!=0,(running?2:1)*scale,running?"run":null);
         });
         return _=>prepared;
     }

@@ -11,6 +11,10 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
         var field = Field;
         Integer("audio_keep_mask",_=>field.AudioKeepMask,(_,value)=>field.AudioKeepMask=unchecked((ushort)value));
         Integer("presentation/sound_radius",_=>field.SoundRadius??0x3ff,(_,value)=>field.SoundRadius=value is >0 and <=short.MaxValue?(int)value:throw new ArgumentOutOfRangeException(nameof(value),"Invalid positional sound radius."));
+        Integer("party_move_instant",_=>field.PartyMoveInstant,(_,value)=>field.PartyMoveInstant=unchecked((ushort)value));
+        Integer("presentation/player_speed_scale",_=>field.PlayerSpeedScale,(_,value)=>field.PlayerSpeedScale=unchecked((short)value));
+        Integer("clock/mode",static world=>world.ClockMode,static (world,value)=>world.ClockMode=unchecked((int)value));
+        Integer("clock/ticks",static world=>world.ClockTicks,static (world,value)=>world.ClockTicks=unchecked((int)value));
         Integer("presentation/menu_override",_=>field.MenuOverride,(_,value)=>field.MenuOverride=unchecked((short)value));
         Integer("presentation/sound_listener",_=>field.SoundListener,(_,value)=>field.SoundListener=value is >=0 and <=2?(int)value:throw new ArgumentOutOfRangeException(nameof(value),"Unknown sound listener."));
         IntegerSequence("script_registers",world=>world.ScriptRegisters.Length,(world,index)=>world.ScriptRegisters[index],(world,index,value)=>world.ScriptRegisters[index]=unchecked((ushort)value));

@@ -14,6 +14,7 @@ public partial class XenoFieldBindings<TPresentation> : FlowStateSchema<XenoWorl
     {
         Field = field; RegisterFieldState(program);
         RegisterCinematicState(program);RegisterEffectState(program);
+        Action<XenoWorld,long>? clockWord=null;
         if (program.GetProperty("world").TryGetProperty("vars",out var authored)) foreach (var variable in authored.EnumerateObject())
         {
             int address = int.Parse(variable.Name, NumberStyles.None, CultureInfo.InvariantCulture);
@@ -21,7 +22,8 @@ public partial class XenoFieldBindings<TPresentation> : FlowStateSchema<XenoWorl
             bool signedWord = program.GetProperty("source").GetProperty("variable_signed").GetProperty(variable.Name).GetBoolean();
             if (address<0x400)
             {
-                Integer("vars/" + variable.Name, world => world.Variables.Read(address, signedWord), (world, value) => world.Variables.Write(address, value));
+                var write=Integer("vars/" + variable.Name, world => world.Variables.Read(address, signedWord), (world, value) => world.Variables.Write(address, value));
+                if (address==10) clockWord=write;
                 ReadOnlyInteger("unsigned_vars/" + variable.Name, world => world.Variables.Read(address, false));
             }
             else
@@ -32,6 +34,15 @@ public partial class XenoFieldBindings<TPresentation> : FlowStateSchema<XenoWorl
             }
             ReadDependency("unsigned_vars/" + variable.Name, "vars/" + variable.Name);
         }
+        // The retail field loop (80078acc) steps the clock once per frame; battles and the world map
+        // run other overlays. A program that never names variable 10 has no observer to notify.
+        var origin=program.GetProperty("source");
+        bool fieldLoop=origin.TryGetProperty("field",out _) && !origin.TryGetProperty("battle",out _) && !origin.TryGetProperty("worldmap",out _);
+        AdvanceClock=world=>
+        {
+            if (!fieldLoop || !world.StepClock(out int word)) return;
+            if (clockWord!=null) clockWord(world,word); else world.Variables.Write(10,word);
+        };
         Integer("random_seed", static world => world.RandomSeed, static (world, value) => world.RandomSeed = unchecked((uint)value));
         Integer("gold", static world => world.Gold, static (world, value) => { if (value is < 0 or > uint.MaxValue) throw new InvalidOperationException("Gold exceeds its source range."); world.Gold = (uint)value; });
         IntegerSequence("inventory", static world => world.Inventory.Categories.Length * 256, static (world, encoded) => world.Inventory.Quantity(encoded), static (world, encoded, value) => world.Inventory.SetQuantity(encoded, value));
@@ -118,6 +129,8 @@ public partial class XenoFieldBindings<TPresentation> : FlowStateSchema<XenoWorl
             }
     }
     public Action<XenoWorld,bool> WriteMenuOpen { get; private set; } = null!;
+    /// <summary>Advances the campaign's game clock by one field frame through the observed variable binding.</summary>
+    public Action<XenoWorld> AdvanceClock { get; private set; } = null!;
     public Action<XenoWorld,int> InputButtons { get; private set; } = null!;
     public Action<XenoWorld> ClearInputEdges { get; private set; } = null!;
 
