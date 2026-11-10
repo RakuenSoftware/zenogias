@@ -12,6 +12,7 @@ from asset_pipeline.xenogears_disc import XenogearsDisc
 from asset_pipeline.title_menu import extract_title_menu
 from asset_pipeline.field_events import compile_disc_title
 from asset_pipeline.field_assets import FieldAssetImporter
+from asset_pipeline.battling_export import BattlingAssetExporter
 
 
 def main():
@@ -60,6 +61,8 @@ def main():
             sha256=hashlib.sha256(destination.read_bytes()).hexdigest())
         print('Converting intro and Lahan fields, walkmeshes and Fei locomotion', flush=True)
         manifest['assets'].update(FieldAssetImporter.install_intro(disc, stage))
+        print('Converting Battling Gears, arena and interface', flush=True)
+        manifest['assets'].update(BattlingAssetExporter(disc).export(stage))
         for original in [disc, disc2]:
             key = 'disc1_archive' if original is disc else 'disc2_archive'
             destination = stage / (key + '.xga')
