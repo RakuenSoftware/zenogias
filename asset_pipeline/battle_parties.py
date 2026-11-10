@@ -18,7 +18,8 @@ nothing in a formation names a character. The live campaign state is at 8006d634
   Gear row n.
 * Formation flag 0x10 (801e5384) replaces all of this: only party slot 0 fights (no mask test), slots 1 and
   2 become character 10 in Gear 0x11 (801e5488, 801e5534), 8009b098 gives those two fixed records (HP 100)
-  and every slot is mounted (801e4120). These are allied guest Gears, which nothing converts yet.
+  and every slot is mounted (801e4120). These are allied guest Gears: encounter-local copies that no roster
+  owns (see `ESCORT_GUEST_*`); the installer links Gear 0x11 for slots 1 and 2 and the runtime builds them.
 
 The runtime does the same: `XenoWorld.BattlePartyMember` packs the party slots that pass the available and
 frame words, and each `BattleParticipant` takes the mount byte of the party slot with its own battle slot
@@ -42,6 +43,16 @@ CAVE_FIELDS=(64,67,65,66,68,69,70,73)
 CASTLE_FIELDS=(101,130,131,*range(133,160))
 # Formation flag 0x10: party slot 0 with two guest Gears (801e5384).
 ESCORT_FLAG=0x10
+# The guests: 801e5490..801e54a0 writes character 10 into fighter bytes 1 and 2 (800d2d25/26), so the loader
+# copies that character's live 0xa4 record (801e54f0..801e5518); 801e5534..801e5548 then replaces the copied
+# record's Gear byte (+a0) with 0x11 for battle slots 1 and 2, whose Gear record (8006dfac + 0x11*0xa4) is
+# copied next (801e554c..801e5590). 8009b098 (called from 801e4ae4 when 800d3294 is set) overwrites, in both
+# guest entities: HP and maximum HP (+4c, +4e) = 100, hit (+5e) = 20, evade (+5f) = 15, the enabled commands
+# (+7a) = 0x1fbf and the Gear attack-level ceiling (+149) = 0.
+ESCORT_GUEST_SLOTS=(1,2)
+ESCORT_GUEST_CHARACTER=10
+ESCORT_GUEST_GEAR=0x11
+ESCORT_GUEST_RECORD=dict(hp=100,max_hp=100,hit=20,evade=15,commands_enabled=0x1fbf,max_attack_level=0)
 
 
 class BattleRoster(namedtuple('BattleRoster','members mounted both_forms gears scene')):
@@ -77,6 +88,13 @@ STORY_ROSTERS=(
     ((2,),(1,),BattleRoster((0,),True,scene='opening')),
     ((2,),(3,),BattleRoster((0,),True,scene='cinematic')),
     ((2,),None,BattleRoster((0,),True)),
+    # World-map regions (source 0x800 + configuration*16 + region, see worldmap_package). The map program
+    # launches with the live party like a field does (0x800711b0 copies the three mount bytes). Configuration
+    # 0 (progress below 24) is walked between Lahan and the Mountain Path, configuration 1 (24..53) between
+    # the Mountain Path, Blackmoon Forest, Dazil and the desert; the parties of the fields on both ends are
+    # Fei and Citan on foot (15, 53, 57, 58 below; the earned forest exit and Dazil saves hold exactly them),
+    # and Elly only travels inside the forest (22..24).
+    (tuple(range(0x800,0x820)),None,BattleRoster((0,2))),
     # Mountain path and desert: Fei and Citan on foot.
     ((15,53,57,58),None,BattleRoster((0,2))),
     # Blackmoon Forest: Fei, Elly and Citan on foot. Formation 15 is the Rankar fight, where Fei boards
@@ -93,6 +111,7 @@ STORY_ROSTERS=(
     ((83,),(4,),BattleRoster((0,2,3),True)),
     ((83,),None,BattleRoster((2,3),True)),
     ((82,),None,BattleRoster((0,),True)),
+    # 79:0 carries formation flag 0x10: Bart, from party slot 0, beside the two guest Gears (ESCORT_GUEST_*).
     ((79,),None,BattleRoster((3,),True)),
     # Tournament rounds: the cutaway adds Fei (fe 18 00) and masks Bart (fe 3b 03), so Fei fights alone.
     (CASTLE_FIELDS,(0,1,2,3,4),BattleRoster((0,))),
@@ -143,6 +162,15 @@ STORY_ROSTERS=(
     # Thames deck: 311 entry 3 and 323 empty the party, add Fei, Elly and Bart and mount all three slots.
     ((311,),(9,10),BattleRoster((0,1,3),True,gears={3:4})),
     ((323,),(8,),BattleRoster((0,1,3),True,gears={3:4})),
+    # Aquvy on foot: the transport ship, Ethos headquarters and the dig site. The party is the player's pick of
+    # the members the route has made available: Fei, Elly, Citan and Bart from the Thames (311 to 323 add them,
+    # fe 18) and Rico (346 and 352 add him beside Elly, Citan and Bart). Billy is left out: his gun records
+    # (flags 8820h) do not convert yet, so a party holding him is refused at battle entry ("no imported attack
+    # records").
+    # Id (383:15): the launching script tests the party for Elly, Bart, Billy, Rico and Chu-Chu and never for
+    # Fei, who is absent from this fight; the library is the Aquvy one without him.
+    ((383,),(15,),BattleRoster((1,2,3,5))),
+    ((333,334,336,337,338,339,341,*range(343,351),353,355,363,*range(368,376),377,379,384,385,387),None,BattleRoster((0,1,2,3,5))),
 )
 
 

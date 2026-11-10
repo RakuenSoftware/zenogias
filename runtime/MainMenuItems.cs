@@ -6,7 +6,7 @@ namespace Xeno;
 /// <summary>The fields of one original item record the field menu reads (+6, +4 bit 0, +8, +0xa, +0xc).</summary>
 public readonly record struct FieldItem(string Name,string Description,int Availability,bool Party,int Factor,int Flags,int Mask)
 {
-    /// <summary>801e3510: the two debug items (factor 1 fills the inventory banks, 2 rewrites the ability records). They are not converted.</summary>
+    /// <summary>801e3510: the two debug items (factor 1 fills the inventory banks, 2 rewrites the ability records).</summary>
     public bool Debug => (Flags&1)!=0 && Factor is 1 or 2;
 }
 
@@ -22,7 +22,20 @@ public static class FieldItemRules
         return items;
     }
     /// <summary>801db984: record byte 6 bit 0x80 allows field use; bit 0x20 also needs the menu parameter (80059171, the fe 99 word).</summary>
-    public static bool Usable(in FieldItem item,int requestMode) => (item.Availability&0x80)!=0 && ((item.Availability&0x20)==0 || requestMode!=0) && !item.Debug;
+    public static bool Usable(in FieldItem item,int requestMode) => (item.Availability&0x80)!=0 && ((item.Availability&0x20)==0 || requestMode!=0);
+
+    /// <summary>801e31c0 with the world: the record rules, then the debug routines of 801e3510 for record +0xa bit 0.</summary>
+    public static bool Apply(XenoWorld world,CharacterState member,in FieldItem item)
+    {
+        bool refused=Apply(member,item);
+        if((item.Flags&1)!=0)
+            switch(item.Factor)
+            {
+                case 1:FieldDebugItems.Fill(world.Inventory);break;
+                case 2:FieldDebugItems.Learn(world);break;
+            }
+        return refused;
+    }
 
     /// <summary>801e31c0: apply one item to one character record. Returns whether the character refused it.</summary>
     public static bool Apply(CharacterState member,in FieldItem item)
@@ -181,10 +194,11 @@ public sealed class ItemsScreenState
             case 3:Member=Step(Member,-1);TargetMask=Mask();break;
             case 5:_result=0;_phase=Phase.Leave;break;
             case 4:
-                var item=_item;bool used=false;
+                // 801dbbd8: each confirm applies the item the slot holds now; the target mode stays the first item's (sp+0x38).
+                var item=Item(_index);bool used=false;
                 // 801dbba4: every targeted member is offered the item; one unit is spent if any accepted.
                 for(int slot=0;slot<_party.Length;slot++)
-                    if((TargetMask&(1<<slot))!=0)used|=!FieldItemRules.Apply(_world!.Roster.Get(_party[slot]),item);
+                    if((TargetMask&(1<<slot))!=0)used|=!FieldItemRules.Apply(_world!,_world!.Roster.Get(_party[slot]),item);
                 if(used)
                 {
                     Sound=ItemsScreenSound.Used;

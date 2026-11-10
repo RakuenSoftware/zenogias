@@ -133,6 +133,14 @@ silent results and one-time field return. Use `--near-level-up` and `--hold-resu
 paths; `--silent` creates a deliberate private input variant and does not alter
 the original asset package.
 
+Ability unlocks run the routines Result 801e3a18 selects by the fighter's
+character byte, for all eleven characters: primary and secondary learning
+except Chu-Chu/Maria (primary) and character 10 (secondary), the derived Gear
+Deathblow and Gear ether maps, Maria's level-taught Gear Deathblows (801e3ea4)
+and Chu-Chu's Gear 7 rebuild from her max HP and attack (801e3fb0).
+`tests/validate_battle_results.py` runs the retail routine for every character
+as the oracle.
+
 The complete native scene qualification uses the existing owned field assets,
 installs the original combat family once, and runs real player commands and
 renderer completions before resuming the caller:
@@ -383,9 +391,26 @@ the camera layer stops the target and compares the held and the tracked target
 over every pair of stopped neighbours. `advanced_deathblows` is bit 0x4000 of
 [8005a39c]+22b6, set by fe d1: it is saved campaign state on `XenoWorld`, read
 by the Result rules for the seventh AP point and the later deathblow unlocks,
-and no longer baked into the installed battle rules. fe ae (the Gear boost
-jump of fields 496-500 and 503) stays an explicit conversion error until the
-Gear rig body has a jump.
+and no longer baked into the installed battle rules. fe ae (80096af4, the Gear
+launch of fields 496-500 and 503) writes `input/boost/enabled`, `/animation`,
+`/ticks` and clears `/counter` (800b2344/2346/2340/2342). Those bodies are
+sprite Gears (5c), and installed field Gear banks now carry animation 4 as
+`locomotion.launches`: takeoff frames, upward velocity (a1), gravity (a3), and
+the forward speed of a0/a5 per 30 Hz frame relative to the bank's walk speed.
+While enabled, the pad controller of `actor.update` (8009f848) launches instead
+of jumping: a press with the counter at zero and a surface that allows the
+body's class (80081f5c) restarts the animation, also in mid-air, where the
+cleared velocity first falls under the launch gravity through the takeoff
+frames; the counter reloads and drops by one each frame. A held direction moves
+the body at the animation's own speed. Gear 6's animation 4 steps past its
+drawings, so that bank installs without a launch and launching it is an
+explicit runtime error. `tests/validate_gear_launch.py disc1.bin
+--installation=<install> [--field=496] [--capture-prefix=<path>]` converts the
+field unmodified with its Gear bank, enters it mounted and checks the
+registers, the launch, the ignored early press, the mid-air restart, the
+landing and the launch step against the walk step (with captures on an
+isolated display). The fe ae palette pass (80078c5c, OR 0c63 over the CLUT
+rows at y 480) is not converted.
 
 Dialogue messages and box styles are typed data. Reopening a prepared layout
 reuses its native controls and shaped pages; choice navigation does not modify
@@ -737,8 +762,40 @@ leaves the command a table that the bound values index; anything else stays an
 error. A picture written through one rectangle is replaced whole. A picture
 that several rectangles share holds the last copy to each, so its patches are
 `texture_regions` - the pixels a rectangle can change and their mask - which
-`XenoTextureRegions` draws into the live texture. Rectangles that overlap in
-one picture (field 321's variable destinations) remain an installation error.
+`XenoTextureRegions` draws into the live texture.
+
+Some pictures depend on VRAM writes made while the field runs, so no installed
+picture can hold them: copies whose rectangles read each other (field 321's
+variable destinations), copies out of a draw buffer ((0,0) or (0,256), field
+155's `e1 (0,0,320,256) -> (320,256)`), the mode-5 field change's old frame
+(800a62a4 moves `(704,256,320,255)` to `(320,255)` after the new field loads;
+fields 131-154 change into 155 so) and the `fe 67` texture movie. For such a
+field the installer writes `vram.gz` - the field's 1024x512 words and, per
+picture that reads a written word or palette entry, the word and texel every
+pixel reads - and lists `document.vram` (pictures, every `e1` copy, the copies
+that read a draw buffer, `old_frame`, movies). `XenoVramPictures` applies each
+copy, frame and movie frame to its words in execution order and decodes the
+pictures that read them again, as the GPU samples the page (4/8-bit through the
+palette row with a zero colour transparent, 16-bit with a zero word
+transparent). A draw-buffer copy first writes the displayed frame into the
+buffer; a mode-5 change hands the captured old frame over before the new
+field's first frame. A picture is composed for the old frame only when every
+word it reads is unwritten in the installed VRAM (a blank picture).
+
+`fe 67` (8008ee14) asks the movie loop (800a7c58, state 2) to decode an STR
+range into a VRAM rectangle while the field keeps running. Its frames are
+installed as 15-bit words (MDEC mode 0 at 801d46a0: no STP bit, so black is
+transparent) with the field frame each becomes complete: reading starts at the
+sector offset, the sector filter (801d6040) drops sectors before the first frame,
+and the drive reads five sectors a field frame. The loop leaves after the last
+frame and keeps it in VRAM. `fe cb` raises the stop request, `fe cc` waits for
+state 0 and `fe 61` right after `fe 67` waits for the stream (800adb7c).
+Operands read from variables (field 665, whose sectors are disc 2's stream) and
+the XA audio mode bit 0x40 remain conversion errors.
+`tests/validate_vram_pictures.py <owned disc> --output=<private dir>` installs
+fields 321, 155 and 243 and compares every composed picture, read back from its
+texture, with a simulation of the same VRAM writes, pixel for pixel, and checks
+the movie's frame schedule, its waits and the stop request.
 
 `fe 3d` / `fe 3e` (US8008aec8/8008afd8) index the light and colour matrices by
 an unchecked row. Row 3 of `fe 3e` is light 0's green and blue words, so

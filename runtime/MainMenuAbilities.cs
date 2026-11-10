@@ -23,8 +23,15 @@ public sealed class AbilityCatalog
     /// <summary>801e97f0: per character, bit (1 &lt;&lt; cell) marks an ether that works outside battle.</summary>
     public int[] Usable { get; }
     public DeathblowTable[] Skills { get; }
-    public AbilityCatalog(JsonElement ethers,JsonElement usable,JsonElement deathblows)
+    /// <summary>801e97ac: the button glyphs of each deathblow row (0xf9 Cross, 0xfa Triangle, 0xfb Square); none before the catalogue had them.</summary>
+    public int[][]? Buttons { get; }
+    public AbilityCatalog(JsonElement ethers,JsonElement usable,JsonElement deathblows,JsonElement? buttons=null)
     {
+        if(buttons is { } rows)
+        {
+            Buttons=rows.Deserialize<int[][]>()!;
+            if(Buttons.Length!=Deathblows || Array.Exists(Buttons,static row=>row.Length>5 || Array.Exists(row,static glyph=>glyph is <0xf9 or >0xfb)))throw new ArgumentException("The original deathblow buttons are thirteen rows of up to five button glyphs.");
+        }
         Usable=usable.Deserialize<int[]>()!;
         if(ethers.GetArrayLength()!=MainMenuCatalog.Characters || Usable.Length!=MainMenuCatalog.Characters || deathblows.GetArrayLength()!=MainMenuCatalog.Characters)throw new ArgumentException("The ability tables cover the eleven original characters.");
         Ethers=new FieldEther[MainMenuCatalog.Characters][];Skills=new DeathblowTable[MainMenuCatalog.Characters];int id=0;
@@ -102,6 +109,14 @@ public static class AbilityRules
         if(Learned(member.Abilities0,row))return new(DeathblowRowState.Learned,table.Names[row],row<7?table.Ap[row]:-1,0);
         int percent=Progress(member.Proficiency,table.Requirements[row],row,advanced);
         return percent>=50?new(DeathblowRowState.Learning,table.Names[row],-1,percent):new(DeathblowRowState.Hidden,"",-1,percent);
+    }
+    /// <summary>801e1544 state 1: a learned row's buttons, in order; empty when the catalogue predates them.</summary>
+    public static string Buttons(AbilityCatalog catalog,int row)
+    {
+        if(catalog.Buttons is not { } rows)return "";
+        var text=new System.Text.StringBuilder();
+        foreach(int glyph in rows[row])text.Append(glyph switch { 0xf9=>'\u2715',0xfa=>'\u25b3',_=>'\u25a1' });
+        return text.ToString();
     }
     /// <summary>801e2100: the deathblow list buzzes for characters 7 and 8, and its member switch passes over them.</summary>
     public static bool Listless(int character) => character is 7 or 8;

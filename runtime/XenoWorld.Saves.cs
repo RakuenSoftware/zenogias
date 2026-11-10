@@ -15,7 +15,7 @@ public sealed partial class XenoWorld
         writer.WriteNumberValue(GeometryRegisters.At21A0); writer.WriteNumberValue(GeometryRegisters.At21A4); writer.WriteNumberValue(GeometryRegisters.At21A2);
         writer.WriteNumberValue(GeometryRegisters.At21A6); writer.WriteNumberValue(GeometryRegisters.At21AA); writer.WriteNumberValue(GeometryRegisters.At21A8); writer.WriteEndArray();
         writer.WritePropertyName("world_map"); WorldMap.WriteSave(writer);
-        writer.WriteNumber("record_overwrites",RecordOverwrites); writer.WriteBoolean("advanced_deathblows",AdvancedDeathblows);
+        writer.WriteNumber("record_overwrites",RecordOverwrites); writer.WriteBoolean("advanced_deathblows",AdvancedDeathblows); WriteMenuState(writer);
         writer.WriteStartArray("ammunition_counters"); foreach (int counter in AmmunitionCounters) writer.WriteNumberValue(counter); writer.WriteEndArray();
         writer.WriteStartArray("active"); foreach (var member in Roster.Active) writer.WriteNumberValue(member.Id); writer.WriteEndArray();
         // The field guest holds a slot and a recruited bit but no character record.
@@ -50,6 +50,7 @@ public sealed partial class XenoWorld
             int counter=0;foreach(var value in counters.EnumerateArray()){int amount=value.GetInt32();if(amount is <0 or >255)throw new ArgumentException("A save has an invalid ammunition counter.");world.AmmunitionCounters[counter++]=amount;}
         }
         if(source.TryGetProperty("advanced_deathblows",out var deathblows))world.AdvancedDeathblows=deathblows.GetBoolean();
+        world.ReadMenuState(source);
         if(source.TryGetProperty("names",out var names))world.Names.ReadSave(names);
         var variables=source.GetProperty("variables");
         if (variables.GetArrayLength()!=world.Variables.Words.Length) throw new ArgumentException("A save has the wrong campaign word count.");
@@ -307,6 +308,8 @@ public sealed partial class GearState
         writer.WriteNumber(nameof(WeaponStatusMask2),WeaponStatusMask2);
         writer.WriteNumber(nameof(WeaponAccuracy2),WeaponAccuracy2);
         writer.WriteNumber(nameof(WeaponStatusChance2),WeaponStatusChance2);
+        writer.WriteNumber(nameof(SecondGunId),SecondGunId);
+        writer.WriteNumber(nameof(Attribute74),Attribute74);
         writer.WriteStartArray(nameof(Accessories));foreach(int value in Accessories)writer.WriteNumberValue(value);writer.WriteEndArray();
         writer.WriteStartArray(nameof(StatusDurations));foreach(int value in StatusDurations)writer.WriteNumberValue(value);writer.WriteEndArray();
 
@@ -379,6 +382,8 @@ public sealed partial class GearState
         WeaponStatusMask2=source.TryGetProperty(nameof(WeaponStatusMask2),out var valueWeaponStatusMask2)?valueWeaponStatusMask2.GetInt32():0;
         WeaponAccuracy2=source.TryGetProperty(nameof(WeaponAccuracy2),out var valueWeaponAccuracy2)?valueWeaponAccuracy2.GetInt32():0;
         WeaponStatusChance2=source.TryGetProperty(nameof(WeaponStatusChance2),out var valueWeaponStatusChance2)?valueWeaponStatusChance2.GetInt32():0;
+        SecondGunId=source.TryGetProperty(nameof(SecondGunId),out var valueSecondGunId)?valueSecondGunId.GetInt32():-1;
+        Attribute74=source.TryGetProperty(nameof(Attribute74),out var valueAttribute74)?valueAttribute74.GetInt32():-1;
         if(source.TryGetProperty(nameof(Accessories),out var valueAccessories)) { if(valueAccessories.GetArrayLength()!=3)throw new ArgumentException("Invalid saved Gear accessory count.");for(int slot=0;slot<3;slot++)Accessories[slot]=valueAccessories[slot].GetInt32(); }
         if(source.TryGetProperty(nameof(StatusDurations),out var valueStatusDurations)) { if(valueStatusDurations.GetArrayLength()!=16)throw new ArgumentException("Invalid saved Gear status_duration count.");for(int slot=0;slot<16;slot++)StatusDurations[slot]=valueStatusDurations[slot].GetInt32(); }
 

@@ -11,6 +11,31 @@ class BattleEnemyTests(unittest.TestCase):
         source=bytes.fromhex(hexadecimal)
         return BattleEnemyCompiler(source,0,len(source),3).compile()
 
+    def reaction(self,hexadecimal):
+        source=bytes.fromhex(hexadecimal)
+        compiler=BattleEnemyCompiler(source,0,len(source),4);compiler.program=2
+        return compiler.compile()
+
+    def test_reaction_opcode_62_publishes_the_runner_return(self):
+        effects=lambda flow:[effect for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[])]
+        flow=self.reaction('80 00 00 00 62 00 00 00 69 00 00 00 fd ff ff ff')
+        self.assertIn(dict(op='set',path=['battle_ai','reaction_ends_turn'],value=True),effects(flow))
+        self.assertEqual(flow['id'],'battle.enemy.4.reaction')
+        # Programs 0 and 3 run 62 as the dispatcher's plain exit.
+        self.assertFalse(any(effect.get('path')==['battle_ai','reaction_ends_turn'] for effect in effects(self.compile('62 00 00 00 fd ff ff ff'))))
+
+    def test_reaction_queues_only_delay_and_name_contexts(self):
+        self.reaction('80 00 00 00 01 03 09 00 01 00 0c 00 01 04 00 00 01 00 0e 00 fd ff ff ff')
+        for context in ('01','04','02'):
+            with self.assertRaisesRegex(ValueError,'Unconverted reaction action context'):
+                self.reaction(f'80 00 00 00 01 00 {context} 00 fd ff ff ff')
+
+    def test_attack_descriptor_is_record_bytes_20_to_23(self):
+        from asset_pipeline.battle_rules import BattleRulesCompiler
+        record=bytes(range(40))
+        self.assertEqual(BattleRulesCompiler.attack_descriptor(record),[0x20,0x21,0x22,0x23])
+        with self.assertRaises(ValueError):BattleRulesCompiler.attack_descriptor(record[:39])
+
     def test_default_animation_context_keeps_its_native_pose_dependency(self):
         flow=self.compile('01 04 06 00 01 00 03 00 fd ff ff ff')
         self.assertEqual(flow['source']['default_animation_ids'],[6])
@@ -86,8 +111,21 @@ class BattleEnemyTests(unittest.TestCase):
         self.assertNotIn('when',choices[11]);self.assertEqual(choices[11]['effects'],[dict(op='set',path=output,value=0)])
         hp=self.compile('2c 03 01 01 fd ff ff ff')['nodes']['pc.0000.context.0']['transitions']
         self.assertEqual(hp[11]['effects'][0]['value_path'],['battle_slots','11','hp'])
-        for selector in (0,3,23):
+        # 8006fbdc: 0 is +4e, 4 the status word +80, 23 the status word +38; the sentinel reads zero.
+        for selector,name in ((0,'max_hp'),(4,'status80'),(11,'status8e'),(23,'status38')):
+            other=self.compile(f'2c 03 {selector:02x} 01 fd ff ff ff')['nodes']['pc.0000.context.0']['transitions']
+            self.assertEqual(other[5]['effects'][0]['value_path'],['battle_slots','5',name]);self.assertEqual(other[11]['effects'],[dict(op='set',path=output,value=0)])
+        for selector in (12,20,24):
             with self.subTest(selector=selector),self.assertRaisesRegex(ValueError,'word-property'):self.compile(f'2c 03 {selector:02x} 01 fd ff ff ff')
+
+    def test_other_row_ally_filters_row_and_body(self):
+        # 44 (8007c33c): the 4b loop for an unmounted enemy in another row than the acting enemy's.
+        flow=self.compile('44 02 00 00 fd ff ff ff')
+        conditions=[edge['when'] for node,body in flow['nodes'].items() if '.count.' in node for edge in body['transitions'] if 'when' in edge]
+        self.assertTrue(conditions)
+        for condition in conditions:
+            self.assertIn(dict(path=condition['all'][0]['path'][:2]+['row'],op='ne',value_path=['battle_slots','3','row']),condition['all'])
+            self.assertIn(dict(path=condition['all'][0]['path'][:2]+['mounted'],value=False),condition['all'])
 
     def effects(self,flow):
         return [effect for _,edge in self.edges(flow) for effect in edge.get('effects',[])]
@@ -117,9 +155,9 @@ class BattleEnemyTests(unittest.TestCase):
         flow=self.compile('28 06 0a 77 28 09 2e 00 29 00 90 01 29 01 5e 01 29 03 ff ff fd ff ff ff')
         self.assertEqual([(effect['path'],effect['value']) for effect in self.effects(flow) if effect['op']=='set'],
             [(actor+['agility'],10),(actor+['ether'],0x2e),(actor+['max_hp'],400),(actor+['hp'],350),(actor+['status7e'],0xffff)])
-        for selector in (0,1,5,7,8,10,23,24):
+        for selector in (0,1,3,8,14,23,24):
             with self.subTest(byte=selector),self.assertRaisesRegex(ValueError,'byte-property'):self.compile(f'28 {selector:02x} 01 00 fd ff ff ff')
-        for selector in (2,4,12,23,24):
+        for selector in (2,12,20,24):
             with self.subTest(word=selector),self.assertRaisesRegex(ValueError,'word-property'):self.compile(f'29 {selector:02x} 01 00 fd ff ff ff')
 
     def test_target_byte_property_requires_a_proven_self_mask(self):
@@ -146,7 +184,7 @@ class BattleEnemyTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError,'self mask'):self.compile(code)
         for code in proven:
             source=bytes.fromhex(code);self.assertTrue(BattleEnemyCompiler(source,0,len(source),3).holds_self_mask(len(source)-8,source[-5]))
-        with self.assertRaisesRegex(ValueError,'byte-property'):self.compile('80 00 00 00 64 00 00 00 2b 01 05 00 fd ff ff ff')
+        with self.assertRaisesRegex(ValueError,'byte-property'):self.compile('80 00 00 00 64 00 00 00 2b 01 08 00 fd ff ff ff')
         with self.assertRaises(ValueError):self.compile('80 00 00 00 64 00 00 00 2b 10 09 00 fd ff ff ff')
 
     def test_placement_byte_and_reserve_condition(self):

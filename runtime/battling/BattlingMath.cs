@@ -80,6 +80,9 @@ public static class BattlingMath
     /// bits.</summary>
     public static int LengthXZ(in BattlingVector vector)=>SquareRoot0(unchecked(Square(vector.X)+Square(vector.Z)));
 
+    /// <summary>Program 800886fc: SquareRoot0 of the squared s16-truncated components of a long vector (SQR, 32-bit sums).</summary>
+    public static int Length(in BattlingVector vector)=>SquareRoot0(unchecked(Square(vector.X)+Square(vector.Y)+Square(vector.Z)));
+
     /// <summary>Program 800887a4: SquareRoot0 of the squared s16-truncated differences of two points.</summary>
     public static int Distance(in BattlingVector from, in BattlingVector to)
         =>SquareRoot0(unchecked(Square(to.X-from.X)+Square(to.Y-from.Y)+Square(to.Z-from.Z)));

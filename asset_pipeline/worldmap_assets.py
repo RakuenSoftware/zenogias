@@ -15,6 +15,10 @@ from .xenogears_disc import unpack
 from .worldmap_package import WorldMapPackage
 
 
+# The story maps' sequences b+5 and b+8 are byte-identical to field music 40 and 29 (checked by the installer).
+MAP_MUSIC,MAP_BATTLE_MUSIC=40,29
+
+
 class WorldMapAssetImporter(FieldAssetImporter):
     def __init__(self,disc):
         self.disc=disc
@@ -22,7 +26,7 @@ class WorldMapAssetImporter(FieldAssetImporter):
         self.textures={}
 
     def install(self,destination,configuration=0,*,audio_cache=None,battles=True):
-        if configuration not in (0,1):raise ValueError('Only verified Lahan and Blackmoon world-map configurations are enabled.')
+        if configuration not in (0,1,2):raise ValueError('Only the Lahan, Blackmoon and first Yggdrasil world-map configurations are enabled.')
         destination=Path(destination)
         assets={}
         directory=self.disc.dirs[0x24]
@@ -31,6 +35,9 @@ class WorldMapAssetImporter(FieldAssetImporter):
         suffix=f'.{configuration}' if configuration else ''
         package=WorldMapPackage(self.disc,configuration);rules=package.rules
         if package.base!=base:raise ValueError('World-map configuration base changed.')
+        music=lambda number:self.disc.file(self.disc.dirs[28]+18+number*2)
+        if self.disc.file(directory+base+5-2)!=music(MAP_MUSIC) or self.disc.file(directory+base+8-2)!=music(MAP_BATTLE_MUSIC) or self.disc.file(directory+base+4-2)!=self.disc.file(self.disc.dirs[28]+17+40*2):
+            raise ValueError('The world-map music no longer matches its field music and bank.')
         metadata=package.metadata
         for number in (base+3,base+2):
             data=unpack(self.disc.file(directory+number-2))
@@ -118,15 +125,26 @@ class WorldMapAssetImporter(FieldAssetImporter):
             while len(entries)<=entry['id']:entries.append(dict(entries[0]))
             entries[entry['id']]=dict(position=[entry['x']/64,0,-entry['z']/64],layer=0,camera=0,facing=0)
         # The field scene carries the party on foot only: exit group 0.
-        kinds=dict(confirm=0,contact=1)
+        # Message regions (kind 4, 80094300) show their text while the party is inside and lead nowhere.
+        kinds=dict(confirm=0,contact=1,message=4)
         if any(exit['kind'] not in kinds for exit in package.exit_groups[0]):raise ValueError('Untranslated opening world map exit type.')
         exits=[dict(x=exit['x']/64,z=-(exit['z']+exit['depth'])/64,width=exit['width']/64,depth=exit['depth']/64,field=exit['field']|exit['field_flags'],entry=exit['entry'],mode=exit['name'],kind=kinds[exit['kind']]) for exit in package.exit_groups[0]]
         document=dict(schema=1,presentation_hz=30,models=models,objects=objects,walkmeshes=[dict(vertices=vertices,triangles=triangles)],entries=entries,textures={},character_assets={'0':'worldmap-fei'},movement_classes=dict(player=4),source=dict(worldmap=configuration,metadata_sha256=hashlib.sha256(metadata).hexdigest()),worldmap_exits=exits)
+        # 80073e30/800740b8: the minimap, drawn while campaign word +0x1842 is 0 (select toggles it).
+        minimap=dict(rules.minimap);minimap['background']=self.minimap_texture(minimap['texture'])
+        document['worldmap_minimap']=minimap
         for name,image in self.textures.items():
             filename=prefix+'-'+name+'.png';image.save(destination/filename);key=f'graphics/worldmap.{configuration}.'+name;raw=(destination/filename).read_bytes();assets[key]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest());document['textures'][name]=key
         assets.update(CharacterAssetImporter(self.disc.file(directory),motion_hz=60).install(destination,'worldmap-fei',(0,1)))
         initial=self.disc.initial_campaign_state()
-        commands=[dict(type='actor.character',args=dict(actor='1',asset=0)),dict(type='camera.geometry',args=dict(distance=18,vertical_fov=45,azimuth=0,pitch=38)),dict(type='camera.follow',args=dict(actor='1')),dict(type='screen.fade',args=dict(direction='in',ticks=15))]
+        commands=[dict(type='actor.character',args=dict(actor='1',asset=0)),dict(type='camera.geometry',args=dict(distance=rules.camera_distance/64,vertical_fov=math.degrees(2*math.atan(112/rules.projection)),azimuth=0,pitch=rules.camera_pitch*360/4096)),dict(type='camera.follow',args=dict(actor='1')),dict(type='screen.fade',args=dict(direction='in',ticks=15))]
+        # 800725d8..80072628: an arrival from a field plays the map piece b+5 from its start at full volume; travel
+        # mode 7 (Yggdrasil types 3 and 4, never in configurations 0 and 1) takes b+7 instead. b+5 is byte for byte
+        # field music 40 with its bank 46 (b+4), in all nine story maps.
+        commands.append(dict(type='music.play',args=dict(asset=str(MAP_MUSIC))))
+        # 0x8009161c..0x80091648: the shoulder buttons move the camera heading target by 0x200 (45 degrees) at 0x40 per
+        # frame, eight frames a step.
+        commands.append(dict(type='camera.orbit_control',args=dict(enabled=True,step_radians=math.pi/4,ticks=8)))
         catalog=[dict(id='worldmap.init',auto_start=True,entry='done',enter_commands=commands,nodes={'done':dict(transitions=[dict(automatic=True,end='ready')])})]
         catalog.append(dict(id='worldmap.source_tick',auto_start=True,entry='wait',nodes={
             'wait':dict(transitions=[dict(automatic=True,commands=[dict(type='wait',args=dict(ticks=1),**{'await':True})],to='update')]),
@@ -134,12 +152,22 @@ class WorldMapAssetImporter(FieldAssetImporter):
         # 80071774..80071858: the map loop starts the battle the encounter owner chose, with entry mode 0
         # (8005954c), and the map resumes at the same place afterwards (arrival mode bit 0x8000).
         catalog.append(dict(id='worldmap.encounter',auto_start=True,repeatable=True,when=dict(path=['world_map_encounter','formation'],op='gte',value=0),entry='battle',nodes={
-            'battle':dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=['battle_entry','selected'],value=0)],commands=[dict(type='battle.play',args=dict(resume=True),args_from=dict(asset=['world_map_encounter','formation'],source=['world_map_encounter','source']),**{'await':True})],to='returned')]),
-            'returned':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending','worldmap.encounter']),commands=[dict(type='worldmap.returned',args={})],end='complete')])}))
+            # 800711b0..80071258: the map keeps its piece's handle (8004f2fc) and plays b+8, which is field music 29
+            # (sequence and bank 38) in every map, at full volume. 800723a4..800723d0 and 80072644..800726bc on the
+            # return stop it and resume the kept piece from its position, rising to full volume over 0xf0.
+            'battle':dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=['battle_entry','selected'],value=0)],commands=[dict(type='music.play',args=dict(asset=str(MAP_BATTLE_MUSIC),suspend=True)),dict(type='battle.play',args=dict(resume=True),args_from=dict(asset=['world_map_encounter','formation'],source=['world_map_encounter','source']),**{'await':True})],to='returned')]),
+            'returned':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending','worldmap.encounter']),commands=[dict(type='worldmap.returned',args={}),dict(type='music.resume',args=dict(volume=1,ticks=0xf0))],end='complete')])}))
         for index,exit in enumerate(exits):
             inside={'all':[dict(path=['entities','1','position','x'],op='gte',value=exit['x']),dict(path=['entities','1','position','x'],op='lte',value=exit['x']+exit['width']),dict(path=['entities','1','position','z'],op='gte',value=exit['z']),dict(path=['entities','1','position','z'],op='lte',value=exit['z']+exit['depth'])]}
             title=package.names[exit['mode']]
-            catalog.append(dict(id='worldmap.exit.'+str(index),auto_start=True,repeatable=True,when=inside,entry='prompt',enter_commands=[dict(type='screen.prompt',args=dict(text=title,visible=True))] if exit['kind']==0 else [],nodes={'prompt':dict(transitions=[dict(automatic=True,when={'not':inside},commands=[dict(type='screen.prompt',args=dict(visible=False))],end='left'),dict(automatic=True,when=dict(path=['input','buttons'],op='mask',value=32) if exit['kind']==0 else {},commands=[dict(type='field.change',args=dict(field=exit['field'],entry=exit['entry']),**{'await':True})],to='depart')]),'depart':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending','worldmap.exit.'+str(index)]),end='departed')])}))
+            leave=[dict(automatic=True,when={'not':inside},commands=[dict(type='screen.prompt',args=dict(visible=False))],end='left')]
+            if exit['kind']!=4:leave.append(dict(automatic=True,when=dict(path=['input','buttons'],op='mask',value=32) if exit['kind']==0 else {},commands=[dict(type='field.change',args=dict(field=exit['field'],entry=exit['entry']),**{'await':True})],to='depart'))
+            catalog.append(dict(id='worldmap.exit.'+str(index),auto_start=True,repeatable=True,when=inside,entry='prompt',enter_commands=[dict(type='screen.prompt',args=dict(text=title,visible=True))] if exit['kind'] in (0,4) else [],nodes={'prompt':dict(transitions=leave),**({} if exit['kind']==4 else {'depart':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending','worldmap.exit.'+str(index)]),end='departed')])})}))
+        # 8008fef8..8008ff38: a scripted Yggdrasil departure names its field when it is done.
+        for mode,departure in rules.yggdrasil['departures'].items():
+            catalog.append(dict(id='worldmap.departure.'+mode,auto_start=True,when=dict(path=['world_map_departure','finished'],op='eq',value=int(mode)),entry='leave',nodes={
+                'leave':dict(transitions=[dict(automatic=True,commands=[dict(type='field.change',args=dict(field=departure['field'],entry=departure['entry']),**{'await':True})],to='depart')]),
+                'depart':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending','worldmap.departure.'+mode]),end='departed')])}))
         entity=dict(enabled=True,initialized=True,update_tick=0,flags0=0x4000,flags4=0,destination=dict(x=0,z=0),dialogue_style=dict(x=0,y=0,width=0,height=0,flags=0))
         world=dict(vars={'0':7,'2':1},party=initial['party'],party_frame_mask=initial['party_frame_mask'],available_party=initial['available_party'],character_stats=initial['character_stats'],
             mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'],inventory=initial['inventory'],inventory_slots=initial['inventory_slots'],gold=initial['gold'],ammunition_counters=initial['ammunition_counters'],random_seed=0,
@@ -148,12 +176,31 @@ class WorldMapAssetImporter(FieldAssetImporter):
         installed,missing=([],[]) if not battles else self.install_battles(destination,package,assets,audio_cache)
         # Encounters are armed only when every formation the map can select here is installed; a partial
         # table would either stop the scene or change the retail odds.
+        # The party leader's retail walking speed (WorldMapRules.foot_speed, map units per 30 Hz frame).
+        program['worldmap_travel']=dict(foot_speed=rules.foot_speed*30/64)
         program['worldmap_encounters']=dict(package=f'worldmap.{configuration}.package',armed=bool(battles and installed and not missing),installed=installed,missing=missing)
 
         for key,filename,value in [('field.1024'+suffix,prefix+'.json',document),('field.1024.events'+suffix,prefix+'-events.json',program)]:
             raw=(json.dumps(value,separators=(',',':'))+'\n').encode();(destination/filename).write_bytes(raw);assets[key]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=document['source'])
         assets.update(package.install(destination))
+        from .audio_assets import AudioAssetImporter
+        assets.update(AudioAssetImporter.install(self.disc,destination,{('music',MAP_MUSIC),('music',MAP_BATTLE_MUSIC)},cache=audio_cache))
         return assets
+
+    def minimap_texture(self,texture):
+        """The 4-bit minimap page as drawn by its semi-transparent abr 0 polygon: palette entries with the STP bit are
+        averaged with the screen (B/2 + F/2, stored as alpha 128), the others replace it, and 0x0000 is not drawn."""
+        from PIL import Image
+        page,clut=texture['page'],texture['clut'];u,v,width,height=texture['uv']
+        if (page>>7)&3:raise ValueError('The minimap page is not 4-bit.')
+        tx,ty=(page&15)*64,((page>>4)&1)*256;px,py=(clut&63)*16,clut>>6
+        palette=self.texture_words[py,px:px+16].astype(np.uint32)
+        x=np.arange(u,u+width)[None,:];y=np.arange(v,v+height)[:,None]
+        indices=(self.texture_words[y+ty,tx+x//4]>>((x%4)*4))&15;words=palette[indices]
+        pixels=np.empty((height,width,4),dtype=np.uint8)
+        for channel,shift in enumerate((0,5,10)):pixels[:,:,channel]=((words>>shift)&31)*255//31
+        pixels[:,:,3]=np.where(words==0,0,np.where(words&0x8000,128,255))
+        key=f'minimap-{page:04x}-{clut:04x}';self.textures[key]=Image.fromarray(pixels,'RGBA');return key
 
     @staticmethod
     def selectable_formations(package):

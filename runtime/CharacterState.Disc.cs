@@ -20,6 +20,8 @@ public sealed partial class CharacterState
                         case "gear_primary_weapon_id": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.PrimaryWeaponId,(world,value)=>resolve(world).Gear.PrimaryWeaponId=checked((int)value));break;
                         case "gear_secondary_weapon_id": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.SecondaryWeaponId,(world,value)=>resolve(world).Gear.SecondaryWeaponId=checked((int)value));break;
                         case "gear_tertiary_weapon_id": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.TertiaryWeaponId,(world,value)=>resolve(world).Gear.TertiaryWeaponId=checked((int)value));break;
+                        case "gear_second_gun_id": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.SecondGunId,(world,value)=>resolve(world).Gear.SecondGunId=checked((int)value));break;
+                        case "gear_attribute74": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.Attribute74,(world,value)=>resolve(world).Gear.Attribute74=checked((int)value));break;
                         case "gear_armour_id": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.ArmourId,(world,value)=>resolve(world).Gear.ArmourId=checked((int)value));break;
                         case "gear_weapon_id": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.WeaponId,(world,value)=>resolve(world).Gear.WeaponId=checked((int)value));break;
                         case "gear_engine_scale": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.EngineScale,(world,value)=>resolve(world).Gear.EngineScale=checked((int)value));break;
@@ -190,9 +192,27 @@ public sealed partial class CharacterState
     internal static CharacterState ReadDisc(int identity,JsonElement fields)
     {
         var record=new CharacterState(identity);
+        record.LoadDiscFields(fields);
+        return record;
+    }
+    private void LoadDiscFields(JsonElement fields)
+    {
         var schema=new FlowStateSchema<CharacterState,int>();
         BindDiscFields(schema,"",fields,static actor=>actor);
-        foreach (var stat in fields.EnumerateObject()) schema.LoadValue(record,stat.Name,stat.Value);
-        return record;
+        foreach (var stat in fields.EnumerateObject()) schema.LoadValue(this,stat.Name,stat.Value);
+    }
+    /// <summary>One guest Gear of formation flag 10h: the loader copies the live record of the guest character
+    /// (801e54f0..801e5518, 0xa4 bytes of 8006d8a0 + character*0xa4), then the record of Gear <paramref name="gear"/>
+    /// (801e554c..801e5590), whose original disc fields <paramref name="gearRecord"/> carries. The copy is
+    /// encounter-local: the roster record is not changed and nothing is merged back.</summary>
+    internal static CharacterState EscortGuest(CharacterState live,int gear,JsonElement gearRecord)
+    {
+        var buffer=new System.Buffers.ArrayBufferWriter<byte>();
+        using (var writer=new Utf8JsonWriter(buffer)) live.WriteSave(writer);
+        using var copy=JsonDocument.Parse(buffer.WrittenMemory);
+        var guest=ReadSave(copy.RootElement);
+        foreach (var stat in gearRecord.EnumerateObject()) if (!stat.Name.StartsWith("gear_",StringComparison.Ordinal)) throw new ArgumentException("A guest Gear record carries only Gear fields.");
+        guest.LoadDiscFields(gearRecord);guest.Gear.Id=gear;guest.Mounted=true;
+        return guest;
     }
 }

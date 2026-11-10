@@ -75,11 +75,10 @@ class RigAssetImporter(FieldAssetImporter):
         self.data1 = self.parts(disc.file(disc.dirs[4]+0x6bb+resource*2-2) if model_data is None else model_data)
         self.data2 = self.parts(disc.file(disc.dirs[4]+0x6ba+resource*2-2) if animation_data is None else animation_data)
         self.poses_only = poses_only
-        if animation_ids is None and not poses_only:
-            # The default set (0,2,3) keeps the programs the rig has: resources 29 and 51 hold only programs 0-2.
-            programs=self.parts(self.data2[-2])
-            animation_ids=tuple(identifier for identifier in (0,2,3) if identifier+1<len(programs) and programs[identifier+1])
-        self.animation_ids = tuple(animation_ids) if animation_ids is not None else (0,2,3)
+        self.animation_ids = tuple(animation_ids) if animation_ids is not None else ((0,2) if resource==29 else (0,2,3))
+        # The default set is a convenience, not a source request: rigs 51 and 68 carry only animations 0..2,
+        # so a default the rig lacks is left out. Requested animations stay strict.
+        self.optional_animation_ids = frozenset() if animation_ids is not None else frozenset(self.animation_ids)-{0}
         if any(not isinstance(identifier,int) or identifier<0 for identifier in self.animation_ids):raise ValueError('Invalid requested field Gear animation.')
         if poses_only and animation_ids is not None:raise ValueError('Field animation selection cannot be applied to pose-only battle rigs.')
         self.auxiliary_data = auxiliary_data or {}
@@ -155,26 +154,6 @@ class RigAssetImporter(FieldAssetImporter):
             if not flags&1 and bone<nr:rotations[bone] = struct.unpack_from('<3h',data,cursor);cursor+=6
             if not flags&2 and bone<nt:positions[bone] = struct.unpack_from('<3h',data,cursor);cursor+=6
         return rotations,positions,cursor
-
-    @staticmethod
-    def relative_spin(code):
-        """The bones and per-update offsets of a program that only spins bones, else None.
-
-        Field mecha (disc file 2604, handler table 801dc040): 0a, 0c and 08 open the program; OP1D (801e45a8)
-        starts a relative rotation track (selector 60, kind 0, zero start, one tick) per bone; OP21 (801e46d4)
-        waits for one of their groups; OP32 (801e4db8 -> 801e5858) is an unconditional jump by the signed word
-        after it, relative to its own address, here back to the first track (rig 10 animations 1-3).
-        """
-        pc=0
-        while pc+2<=len(code) and code[pc] in (0x0a,0x0c,0x08) and not code[pc+1]:pc+=2
-        body=pc;bones=[];groups=set()
-        while pc+20<=len(code) and code[pc]==0x1d:
-            selector,mode,group,repeat=code[pc+2:pc+6];start=struct.unpack_from('<3h',code,pc+6);target=struct.unpack_from('<3h',code,pc+12);ticks=struct.unpack_from('<H',code,pc+18)[0]
-            if selector!=0x60 or mode or repeat or any(start) or ticks!=1 or not code[pc+1] or code[pc+1] in (bone for bone,_ in bones):return None
-            bones.append((code[pc+1],target));groups.add(group);pc+=20
-        if not bones or pc+6>len(code) or code[pc]!=0x21 or code[pc+1] not in groups or code[pc+2]!=0x32 or code[pc+3]:return None
-        if pc+2+struct.unpack_from('<h',code,pc+4)[0]!=body:return None
-        return bones
 
     def keyframes(self,data,rotations,positions,loop):
         duration,flags,encoding = struct.unpack_from('<3H',data,2)
@@ -260,21 +239,35 @@ class RigAssetImporter(FieldAssetImporter):
         times = [i/self.ANIMATION_RATE for i in range(len(samples))] if len(samples)>1 else [0.0]
         time_accessor = self.accessor(times,'SCALAR')
         animation = dict(name=name,samplers=[],channels=[])
+        scale_bones=set(scale_bones)
+        parents=getattr(self,'parents',None)
+        if scale_bones:
+            if len(scale_samples)!=len(samples):raise ValueError('Gear bone scale samples lost their clip clock.')
+            if rotation_bones is not None:raise ValueError('Scaled Gear bones need their children\'s offsets in the clip.')
+        def offset(sample,index,bone):
+            # 801dc848 (refresh mode 1): CompMatrix(parent world, local) moves a child by the parent's world matrix,
+            # whose basis carries the parent's own scale, so a child's offset follows its parent's scale.
+            point=[float(value) for value in sample[1][bone]]
+            parent=parents[bone] if parents is not None else -1
+            if parent>=0 and parent in scale_bones:point=[value*float(factor)/4096 for value,factor in zip(point,scale_samples[index][parent])]
+            return [point[0]/64,-point[1]/64,point[2]/64]
         for bone in range(len(samples[0][0])):
             for kind,path in [(0,'rotation'),(1,'translation')]:
                 if rotation_bones is not None and (kind!=0 or bone not in rotation_bones):continue
-                values = [self.rotation(sample[0][bone]) if kind==0 else [sample[1][bone][0]/64,-sample[1][bone][1]/64,sample[1][bone][2]/64] for sample in samples]
+                values = [self.rotation(sample[0][bone]) if kind==0 else offset(sample,index,bone) for index,sample in enumerate(samples)]
                 if kind==0:
                     for index in range(1,len(values)):
                         if sum(a*b for a,b in zip(values[index-1],values[index]))<0:values[index]=[-value for value in values[index]]
                 animation['samplers'].append(dict(input=time_accessor,output=self.accessor(values,'VEC4' if kind==0 else 'VEC3'),interpolation='LINEAR'))
                 animation['channels'].append(dict(sampler=len(animation['samplers'])-1,target=dict(node=bone+1,path=path)))
-        # Bone scale (record +4c..+50, 4096 = 1): written by OP62 mode 2 and OP1D scale tracks. A bone node's
-        # scale also scales its children, as the retail matrix chain does.
+        # Bone scale (record +4c..+50, 4096 = 1): written by OP62 mode 2 and OP1D scale tracks, drawn only in
+        # matrix refresh mode 1 (801dc848). There a child's local matrix is inverse(parent scale) * rotation * own
+        # scale, so a scale shapes only the bone's own mesh (its Scale node, between the bone and its Part) and
+        # the offsets of its direct children (above); it is not inherited down the chain.
         for bone in sorted(scale_bones):
-            if len(scale_samples)!=len(samples):raise ValueError('Gear bone scale samples lost their clip clock.')
+            if bone+1 not in self.mesh_nodes:continue
             animation['samplers'].append(dict(input=time_accessor,output=self.accessor([[float(value)/4096 for value in sample[bone]] for sample in scale_samples],'VEC3'),interpolation='LINEAR'))
-            animation['channels'].append(dict(sampler=len(animation['samplers'])-1,target=dict(node=bone+1,path='scale')))
+            animation['channels'].append(dict(sampler=len(animation['samplers'])-1,target=dict(node=self.scale_node(bone+1),path='scale')))
         for bone,visible in (visibility or {}).items():
             if bone not in self.mesh_nodes:continue
             animation['samplers'].append(dict(input=time_accessor,output=self.accessor([[1 if visible else 0]*3]*len(samples),'VEC3'),interpolation='STEP'))
@@ -287,6 +280,72 @@ class RigAssetImporter(FieldAssetImporter):
                 animation['channels'].append(dict(sampler=len(animation['samplers'])-1,target=dict(node=0,path=path)))
         self.native.setdefault('animations',[]).append(animation)
         return duration
+
+    def scale_node(self,record):
+        """Node index of the Scale node between bone `record` and its Part, made when first needed."""
+        nodes=self.native['nodes'];name=f'Scale{record-1}'
+        for index,node in enumerate(nodes):
+            if node.get('name')==name:return index
+        part=self.mesh_nodes[record];bone=nodes[record]
+        index=len(nodes);nodes.append(dict(name=name,children=[part]))
+        bone['children'][bone['children'].index(part)]=index
+        return index
+
+    def spin_loop(self, code, bones):
+        """Node tracks for a program that only turns bones at a constant rate, or None.
+
+        Rig 10 animations 1..3 (fields 232 269 271 279 311): after 0a/0c/08, one relative bone track per bone
+        (1d, selector 60h, one tick, each in its own group), a wait on one of those groups (21), and a jump back
+        to the first track (32, 801e4db8: pc = instruction + s16). A track issued in a frame makes the wait
+        yield in that frame (801e45cc sets the issued flag that 801e46d4 tests); the next frame's track update
+        completes every one-tick track, the wait passes and the jump reissues them. Each bone therefore turns by
+        its offset once per update, for ever: a constant-velocity node track that continues.
+        """
+        pc=0
+        while pc+2<=len(code) and code[pc] in (0x0a,0x0c,0x08) and code[pc+1]==0:pc+=2
+        start=pc;offsets={};groups=set()
+        while pc+20<=len(code) and code[pc]==0x1d:
+            bone=code[pc+1];selector,mode,group,repeat=code[pc+2:pc+6]
+            first=struct.unpack_from('<3h',code,pc+6);target=struct.unpack_from('<3h',code,pc+12);ticks=struct.unpack_from('<H',code,pc+18)[0]
+            if selector!=0x60 or mode or repeat or any(first) or ticks!=1 or not 1<=bone<=bones or bone in offsets or group in groups:return None
+            offsets[bone]=target;groups.add(group);pc+=20
+        if not offsets or pc+8>len(code) or code[pc]!=0x21 or code[pc+1] not in groups or code[pc+2:pc+4]!=bytes((0x32,0)):return None
+        if pc+2+struct.unpack_from('<h',code,pc+4)[0]!=start:return None
+        clock=getattr(self,'PRESENTATION_RATE',60)//self.ANIMATION_RATE;factors=(-math.tau/4096,math.tau/4096,-math.tau/4096)
+        return [dict(node=f'Bone{bone-1}',channel='rotation',curve='accelerate',start=[value*factor for value,factor in zip(target,factors)],end=[0.0,0.0,0.0],
+                     steps=1,period=clock,**{'continue':True},rotation_order='xyz',quantum=math.tau/4096) for bone,target in offsets.items()]
+
+    def spin_up(self, code, bones, base):
+        """Node tracks for a program that accelerates bones and then turns them at the reached rate, or None.
+
+        Rig 10 animation 4 (field 269): after 0a/0c/08, one kind-2 track per bone (1d mode 2, its own group, no
+        repeat, start 0, an acceleration per update for `ticks` updates), a wait on one of their groups (21), then
+        the spin_loop body whose per-update offsets are what the accelerations reach (ticks * acceleration).
+        801e6974 stores start (+4) and acceleration (+a) for mode 2 with the live pose added when selector bits
+        20h/40h are set; the kind 5 update (801de978) adds +a to +4 and +4 to the pose each update. The wait
+        passes in the frame of the last update, because 801e36bc updates tracks (801ddbf8) before running the
+        program (801e39f0), and the reissued one-tick body turns by the same rate from the next update on: one
+        accelerating node track that keeps its final rate. That equivalence holds for a live pose of zero, the
+        converted pose for these bones (`base`).
+        """
+        pc=0
+        while pc+2<=len(code) and code[pc] in (0x0a,0x0c,0x08) and code[pc+1]==0:pc+=2
+        tracks={};groups=set();length=None
+        while pc+20<=len(code) and code[pc]==0x1d and code[pc+3]==2:
+            bone=code[pc+1];selector,mode,group,repeat=code[pc+2:pc+6]
+            start=struct.unpack_from('<3h',code,pc+6);change=struct.unpack_from('<3h',code,pc+12);ticks=struct.unpack_from('<H',code,pc+18)[0]
+            if selector&~0x60 or repeat or any(start) or not ticks or length not in (None,ticks) or not 1<=bone<=bones or bone in tracks or group in groups:return None
+            tracks[bone]=(selector,change);groups.add(group);length=ticks;pc+=20
+        if not tracks or pc+2>len(code) or code[pc]!=0x21 or code[pc+1] not in groups:return None
+        body=self.spin_loop(code[pc+2:],bones)
+        if body is None or [track['node'] for track in body]!=[f'Bone{bone-1}' for bone in tracks]:return None
+        factors=(-math.tau/4096,math.tau/4096,-math.tau/4096);result=[]
+        for track,(bone,(selector,change)) in zip(body,tracks.items()):
+            if any(int(value) for value in base[bone-1]):return None
+            if any(abs(value*length*factor-rate)>1e-9 for value,factor,rate in zip(change,factors,track['start'])):return None
+            result.append(dict(node=track['node'],channel='rotation',curve='accelerate',start=[0.0,0.0,0.0],end=[value*factor for value,factor in zip(change,factors)],
+                steps=length,period=track['period'],relative_start=bool(selector&0x20),relative_end=bool(selector&0x40),**{'continue':True},rotation_order='xyz',quantum=math.tau/4096))
+        return result
 
     def export(self,destination):
         destination = Path(destination)
@@ -330,6 +389,7 @@ class RigAssetImporter(FieldAssetImporter):
             if index<translations:cursor+=6
             node = dict(name=f'Bone{index}',rotation=self.rotation(angles),translation=[position[0]/64,-position[1]/64,position[2]/64],children=[])
             self.native['nodes'].append(node)
+        self.parents=[parent for _,parent in links]
         for index,(_,parent) in enumerate(links):
             if parent>=len(links) or parent==index:raise ValueError('Invalid Gear bone hierarchy.')
             self.native['nodes'][parent+1 if parent>=0 else 0]['children'].append(index+1)
@@ -345,8 +405,15 @@ class RigAssetImporter(FieldAssetImporter):
         # Import the programs requested by translated field events. The default
         # preserves the opening's roster; later scenes supply their own set.
         for identifier in ([] if self.poses_only else self.animation_ids):
-            if identifier+1>=len(animation) or not animation[identifier+1]:raise ValueError(f'Missing field Gear animation {identifier}.')
+            if identifier+1>=len(animation) or not animation[identifier+1]:
+                if identifier in getattr(self,'optional_animation_ids',()):continue
+                raise ValueError(f'Missing field Gear animation {identifier}.')
             code = animation[identifier+1]
+            spin=self.spin_loop(code,len(base_r))
+            if spin is None:spin=self.spin_up(code,len(base_r),base_r)
+            if spin is not None:
+                name=f'{identifier}_0';self.animation(name,[(np.asarray(base_r),np.asarray(base_p))],{})
+                plans[str(identifier)]=dict(clips=[name],loop=False,node_tracks=spin);continue
             pc,visibility,r,p = 0,{},np.asarray(base_r),np.asarray(base_p)
             clips,loop = [],False
             pending=None;pending_loop=False;dirty=True;procedural=None;pose_goal=None;pose_steps=[];pose_targets=[];has_live_pose=False
@@ -355,55 +422,34 @@ class RigAssetImporter(FieldAssetImporter):
             root_tilt=[0.0,0.0];root_tilt_turn=None;root_group=None
             # Bone scales and their OP1D scale tracks (selector 2): bone -> [start, target, ticks, elapsed, group, repeat].
             scale=np.full((len(r),3),4096,dtype=np.float64);scale_tracks={};scaled_bones=set();node_tracks=[]
-            spin=self.relative_spin(code)
-            if spin is not None:
-                # Each pass of the loop offsets its bones once per mecha update, forever: the constant per-update
-                # velocity of a continuing accelerating track (the form rig 11 animation 2 authors directly).
-                clock=getattr(self,'PRESENTATION_RATE',60)//self.ANIMATION_RATE
-                for bone,offset in spin:
-                    if not 1<=bone<=len(r):raise ValueError(f'Field Gear spin outside the rig: {bone}.')
-                    node_tracks.append(dict(node=f'Bone{bone-1}',channel='rotation',curve='accelerate',start=[value*factor for value,factor in zip(offset,(-math.tau/4096,math.tau/4096,-math.tau/4096))],
-                        end=[0.0,0.0,0.0],steps=1,period=clock,**{'continue':True},rotation_order='xyz',quantum=math.tau/4096))
-                pc=len(code)
+            # Linear bone tracks baked into the clips: (record index, kind) -> [start, delta, ticks, elapsed, group].
+            # Node tracks the plan starts with: group -> ticks. Matrix refresh mode (OP1E): unknown until set.
+            bone_tracks={};node_groups={};refresh=None;deferred=[];marks=[];now=0
+            def bone_step(r,p):
+                r,p=r.copy(),p.copy()
+                for key,track in list(bone_tracks.items()):
+                    track[3]+=1;product=track[1]*track[3]
+                    # 801de728: start + delta*(elapsed+1)/ticks with MIPS division (toward zero).
+                    (r if key[1]==0 else p)[key[0]]=track[0]+np.sign(product)*(np.abs(product)//track[2])
+                    if track[3]>=track[2]:del bone_tracks[key]
+                return r,p
+            def emit(**arguments):deferred.append(arguments)
             def scale_step():
                 for bone,track in scale_tracks.items():
                     start,target,ticks,elapsed=track[0],track[1],track[2],track[3]+1
                     if elapsed>ticks and track[5]:elapsed=1
                     track[3]=min(elapsed,ticks)
                     scale[bone]=start+(target-start)*track[3]/ticks
-            emitted=[];entered={}
             while pc<len(code):
-                # What a backward OP32 needs to repeat from here: the clips made so far and the pose state.
-                settled=(pending is None or len(pending)<=1 and not pending_loop) and procedural is None and root_turn is None and root_tilt_turn is None and not scale_tracks and not node_tracks and pose_goal is None and not has_live_pose
-                entered.setdefault(pc,(len(clips),np.asarray(r).copy(),np.asarray(p).copy(),settled,(root_y,root_angle,tuple(root_tilt),tuple(root_velocity),tuple(root_acceleration),root_height)))
                 instruction = struct.unpack_from('<H',code,pc)[0]
                 op,arg = instruction&255,instruction>>8
                 pc+=2;advance=None;terminal=False
-                if op==0x32:
-                    # Field mecha 801e4db8 -> 801e5858: jump by the signed word after the instruction, relative to
-                    # its own address. A jump back to a point whose pose state recurs here repeats the clips made
-                    # since then forever; they become one looping clip (the engine loops a plan's last clip).
-                    target=pc-2+struct.unpack_from('<h',code,pc)[0]
-                    if target not in entered or target>=pc-2:raise ValueError('Unconverted field Gear jump.')
-                    first,start_r,start_p,quiet,start_root=entered[target]
-                    body=emitted[first:]
-                    settled=(pending is None or len(pending)<=1 and not pending_loop) and procedural is None and root_turn is None and root_tilt_turn is None and not scale_tracks and not node_tracks and pose_goal is None and not has_live_pose
-                    if not quiet or not settled or not body or start_root!=(root_y,root_angle,tuple(root_tilt),tuple(root_velocity),tuple(root_acceleration),root_height) or np.any((np.asarray(start_r)-np.asarray(r))%4096) or not np.array_equal(start_p,p) or any(options['rotation_bones'] is not None for _,_,options in body):
-                        raise ValueError('Unconverted field Gear loop state.')
-                    if any(options['visibility']!=body[0][2]['visibility'] or options['scale_bones']!=body[0][2]['scale_bones'] or (options['root_samples'] is None)!=(body[0][2]['root_samples'] is None) for _,_,options in body):raise ValueError('Unconverted field Gear loop state.')
-                    joined=dict(body[0][2]);samples=list(body[0][1])
-                    for name,clip,options in body[1:]:
-                        samples+=clip[1:];joined['scale_samples']=list(joined['scale_samples'])+list(options['scale_samples'][1:])
-                        if joined['root_samples'] is not None:joined['root_samples']=list(joined['root_samples'])+list(options['root_samples'][1:])
-                    name=f'{identifier}_loop';visibility_now=joined.pop('visibility')
-                    self.animation(name,samples,visibility_now,**joined)
-                    del clips[first:],pose_steps[first:],pose_targets[first:]
-                    clips.append(name);pose_steps.append({});pose_targets.append(None);loop=True
-                    break
                 if op==0:
                     advance=max(0,len(pending)-1) if pending is not None else 0
                     if root_turn is not None:advance=max(advance,root_turn[2]-root_turn[3])
                     if root_tilt_turn is not None:advance=max(advance,root_tilt_turn[2]-root_tilt_turn[3])
+                    # Baked tracks keep updating after the program ends; the last clip runs them to their targets.
+                    advance=max([advance]+[track[2]-track[3] for track in bone_tracks.values()])
                     terminal=True;loop=pending_loop
                     repeating={track[2] for track in scale_tracks.values() if track[5]}
                     if repeating:
@@ -413,6 +459,31 @@ class RigAssetImporter(FieldAssetImporter):
                     # Field mechaOverlay case 1 uses counter > operand. The
                     # battle variant uses >=; these are distinct source clocks.
                     advance=struct.unpack_from('<H',code,pc)[0]+1;pc+=2
+                elif op==0x32:
+                    # 801e4db8: pc = instruction + s16. A backward jump repeats the program from there; once the
+                    # converted state on reaching the jump equals the state on the previous arrival, the clips in
+                    # between are one period: they become one looping clip after the clips that led into it.
+                    target=pc-2+struct.unpack_from('<h',code,pc)[0];pc+=2
+                    if not 0<=target<pc-4:raise ValueError(f'Unconverted field Gear jump: resource={self.resource} animation={identifier} pc={pc-4:#x}.')
+                    if pending is not None and len(pending)>1 or pending_loop or procedural is not None or pose_goal is not None or root_turn is not None or root_tilt_turn is not None or root_velocity.any() or root_acceleration.any() or root_height or any(track[5] for track in scale_tracks.values()) or None in node_groups.values() or has_live_pose:
+                        raise ValueError(f'A field Gear jump loop with running live-pose, root or repeating tracks is unconverted: resource={self.resource} animation={identifier}.')
+                    pending=None
+                    signature=(r.astype(np.int64).tobytes(),p.astype(np.int64).tobytes(),scale.tobytes(),repr(sorted(visibility.items())),repr(sorted((key,track[0].tolist(),track[1].tolist(),track[2:]) for key,track in bone_tracks.items())),
+                        repr(sorted((key,np.asarray(track[0]).tolist(),np.asarray(track[1]).tolist(),track[2:]) for key,track in scale_tracks.items() if track[3]<track[2])),root_angle,tuple(root_tilt),root_y)
+                    if marks and marks[-1][1]==signature:
+                        first=marks[-1][0];names=clips[first:]
+                        if not names:raise ValueError('A field Gear jump loop that takes no time never yields.')
+                        parts=[next(item for item in deferred if item['name']==name) for name in names]
+                        if any((item['root_samples'] is None)!=(parts[0]['root_samples'] is None) or item['rotation_bones'] is not None or item['visibility']!=parts[0]['visibility'] for item in parts):raise ValueError('A field Gear jump loop needs one clip shape.')
+                        merged=dict(parts[0],samples=list(parts[0]['samples']),scale_samples=list(parts[0]['scale_samples']),scale_bones=set().union(*(item['scale_bones'] for item in parts)))
+                        if merged['root_samples'] is not None:merged['root_samples']=list(merged['root_samples'])
+                        for item in parts[1:]:
+                            merged['samples']+=item['samples'][1:];merged['scale_samples']+=item['scale_samples'][1:]
+                            if merged['root_samples'] is not None:merged['root_samples']+=item['root_samples'][1:]
+                        deferred=[item for item in deferred if item['name'] not in names]+[merged];clips=clips[:first+1]
+                        del pose_steps[first+1:];del pose_targets[first+1:];loop=True;terminal=True;break
+                    if len(marks)>=8:raise ValueError(f'A field Gear jump loop does not return to its state: resource={self.resource} animation={identifier}.')
+                    marks.append((len(clips),signature));pc=target;continue
                 elif op==0x08:
                     # Releasing tracks freezes their current sampled pose.
                     pending=None;pending_loop=False;pose_goal=None
@@ -445,7 +516,19 @@ class RigAssetImporter(FieldAssetImporter):
                     r,p=np.asarray(r),np.asarray(p);pending=[(r,p)];pending_loop=False;dirty=True;pose_goal=None
                 elif op==0x13:
                     frame,options,repeat,ticks = struct.unpack_from('<4B',code,pc);pc+=4
-                    if arg!=0 or options!=0 or repeat!=0:raise ValueError('Unconverted Gear transition mode.')
+                    if arg==0 and options==0 and repeat==1 and code[pc]==0x21 and code[pc+2:pc+4]==b'\0\0' and not (root_height or root_turn or root_tilt_turn or root_velocity.any() or root_acceleration.any() or scale_tracks or procedural or node_tracks or pose_goal):
+                        # 801e3fd4 passes the repeat byte to 801df0b4, which stores it in each bone track (+1);
+                        # a repeating track restarts at elapsed 1 when it passes its ticks, so after the first pass
+                        # the pose cycles start+delta*1/ticks .. target, and the wait on it (21) never ends.
+                        # Rig 35 animation 7 (field 505): `13 00 04 00 01 02 21 00 00 00`.
+                        target_r,target_p,_ = self.pose(poses[frame],r,p);ticks=max(1,ticks)
+                        delta_r=(np.asarray(target_r)-r+2048)%4096-2048;delta_p=np.asarray(target_p)-p
+                        step=lambda t:(r+delta_r*t/ticks,p+delta_p*t/ticks)
+                        for samples in ([step(t) for t in range(ticks+1)],[step(t) for t in range(1,ticks+1)]+[step(1)]):
+                            name=f'{identifier}_{len(clips)}'
+                            self.animation(name,samples,visibility,root_samples=[(root_y,root_angle,*root_tilt)]*len(samples) if root_authored else None);clips.append(name)
+                        pose_steps.extend([{},{}]);pose_targets.extend([None,None]);loop=True;break
+                    if arg!=0 or options!=0 or repeat!=0:raise ValueError(f'Unconverted Gear transition mode: resource={self.resource} animation={identifier} pc={pc-6:#x} arg={arg} options={options} repeat={repeat}.')
                     target_r,target_p,_ = self.pose(poses[frame],r,p)
                     delta_r = (np.asarray(target_r)-r+2048)%4096-2048
                     pending = [(r+delta_r*t/max(1,ticks),p+(np.asarray(target_p)-p)*t/max(1,ticks)) for t in range(max(1,ticks)+1)]
@@ -458,6 +541,44 @@ class RigAssetImporter(FieldAssetImporter):
                     start=struct.unpack_from('<3h',code,pc+4)
                     target=struct.unpack_from('<3h',code,pc+10)
                     ticks=struct.unpack_from('<H',code,pc+16)[0];pc+=18
+                    kind=min(selector&7,2)
+                    if mode==0 and arg!=0 and selector in (0,1):
+                        # Absolute linear track (801e6974 without bits 20h/40h): the start is written to the bone at
+                        # once (mode < 2), then 801de728 moves it to start + delta*elapsed/ticks each update; without
+                        # repeat 801df7a8 releases it at the end and the bone holds the target. Independent of the
+                        # live pose, so it is baked; rig 15 animation 6 (field 184) staggers these in a jump loop.
+                        if repeat or not ticks or not 1<=arg<=len(r) or procedural is not None:raise ValueError(f'Unconverted absolute Gear bone track: resource={self.resource} animation={identifier} pc={pc-20:#x}.')
+                        if pending is not None:
+                            if len(pending)>1:raise ValueError('An absolute Gear bone track during a running pose transition needs per-bone ownership.')
+                            pending=None;pose_goal=None
+                        values=r if kind==0 else p;values[arg-1]=start
+                        delta=(np.asarray(target,dtype=np.int64)-np.asarray(start,dtype=np.int64)+32768)%65536-32768
+                        bone_tracks[(arg-1,kind)]=[np.asarray(start,dtype=np.int64),delta,ticks,0,group];dirty=True
+                        continue
+                    if mode==0 and arg!=0 and selector&0x60 and not selector&~0x67 and kind==selector&7 and not (kind==0 and selector&0x60 in (0x20,0x60)):
+                        # Linear track on the live pose (801e6974): bit 20h adds the live value to the start, bit 40h
+                        # adds it to the target (read before the start is written to the bone). Rig 30 animation 7
+                        # (40h, rotation), rig 19 animation 6 (61h, translation), rig 44 animation 9 (22h, scale). The
+                        # live pose is the previous program's, so the plan starts these as engine node tracks, whose
+                        # relative flags read the node when the plan starts: before any time passes in the program.
+                        if clips or deferred or pending is not None or procedural is not None or now or not ticks or repeat not in (0,1) or not 1<=arg<=len(r):
+                            raise ValueError(f'Unconverted procedural Gear bone track: resource={self.resource} animation={identifier} pc={pc-20:#x} selector={selector:#x} mode={mode} repeat={repeat} start={start} ticks={ticks} bone={arg} pending={pending is not None} clips={len(clips)}.')
+                        clock=getattr(self,'PRESENTATION_RATE',60)//self.ANIMATION_RATE
+                        common=dict(curve='linear',steps=ticks,period=clock,relative_start=bool(selector&0x20),relative_end=bool(selector&0x40),**{'continue':bool(repeat)},rotation_order='xyz')
+                        if kind==2:
+                            if refresh!=1:raise ValueError('A Gear bone scale outside matrix refresh mode 1 is not drawn (801dc5c0).')
+                            if arg in self.mesh_nodes:
+                                node_tracks.append(dict(node=self.native['nodes'][self.scale_node(arg)]['name'],channel='scale',start=[value/4096 for value in start],end=[value/4096 for value in target],quantum=1/4096,**common))
+                            for child,parent in enumerate(self.parents):
+                                if parent!=arg-1:continue
+                                # The child's offset is its translation times this scale (801dc848); linear in the scale.
+                                offset=[float(value)/64 for value in p[child]];offset[1]=-offset[1]
+                                node_tracks.append(dict(node=f'Bone{child}',channel='position',start=[o*value/4096 for o,value in zip(offset,start)],end=[o*value/4096 for o,value in zip(offset,target)],quantum=0,**common))
+                        else:
+                            factors,quantum=((1/64,-1/64,1/64),1/64) if kind==1 else ((-math.tau/4096,math.tau/4096,-math.tau/4096),math.tau/4096)
+                            node_tracks.append(dict(node=f'Bone{arg-1}',channel='position' if kind==1 else 'rotation',start=[value*factor for value,factor in zip(start,factors)],end=[value*factor for value,factor in zip(target,factors)],quantum=quantum,**common))
+                        node_groups[group]=None if repeat or node_groups.get(group,0) is None else max(node_groups.get(group,0),ticks)
+                        continue
                     if mode==2 and arg!=0 and selector&7 in (0,1):
                         # Kind 2 (as in the battle Gear OP1D, 800af678/800a0d2c): the start is a velocity per bone update
                         # and the target an acceleration added each update for `ticks` updates; with repeat the bone keeps
@@ -478,6 +599,7 @@ class RigAssetImporter(FieldAssetImporter):
                         # repeat restarts it until the tracks are released.
                         if selector!=2 or mode or repeat not in (0,1) or not ticks or not 1<=arg<=len(r) or pending is not None or procedural is not None:
                             raise ValueError(f'Unconverted field Gear scale track: resource={self.resource} animation={identifier} pc={pc-20:#x}.')
+                        if refresh!=1:raise ValueError('A Gear bone scale outside matrix refresh mode 1 is not drawn (801dc5c0).')
                         scale_tracks[arg-1]=[np.asarray(start,dtype=np.float64),np.asarray(target,dtype=np.float64),ticks,0,group,repeat]
                         scale[arg-1]=start;scaled_bones.add(arg-1);dirty=True
                         continue
@@ -494,21 +616,23 @@ class RigAssetImporter(FieldAssetImporter):
                         continue
                     if selector not in (0x20,0x60) or mode or repeat or any(start) or not ticks or not 1<=arg<=len(r) or pending is not None:raise ValueError(f'Unconverted procedural Gear bone track: resource={self.resource} animation={identifier} pc={pc-20:#x} selector={selector:#x} mode={mode} repeat={repeat} start={start} ticks={ticks} bone={arg} pending={pending is not None} clips={len(clips)}.')
                     if selector==0x60 and (sum(value!=0 for value in target)>1 or any(abs(value)>2048 for value in target)):raise ValueError('Relative Gear tracks need preserved multi-axis source offsets.')
-                    if procedural is None:procedural=dict(ticks=ticks,bones=set(),groups=set(),relative=selector==0x60)
+                    if procedural is None:procedural=dict(ticks=ticks,bones=set(),group=group,relative=selector==0x60)
                     if procedural['relative']!=(selector==0x60):raise ValueError('Mixed absolute and relative Gear tracks need per-bone ownership.')
                     if procedural['ticks']!=ticks:raise ValueError('Procedural Gear tracks need their independent clocks.')
-                    procedural['bones'].add(arg-1);procedural['groups'].add(group);has_live_pose=True
+                    procedural['bones'].add(arg-1);procedural['group']=group;has_live_pose=True
                     r[arg-1]=np.asarray(target,dtype=np.int32);dirty=True
+                elif op==0x21 and (arg in node_groups or any(track[4]==arg for track in bone_tracks.values())):
+                    # 21 passes in the frame whose update completes the group's track (801e36bc updates, then runs).
+                    if procedural is not None or node_groups.get(arg,0) is None or any(track[4]==arg and track[5] for track in scale_tracks.values()):raise ValueError('A wait on a repeating or procedural Gear track never ends.')
+                    advance=max(([node_groups[arg]-now] if arg in node_groups else [])+[track[2]-track[3] for track in bone_tracks.values() if track[4]==arg]+[track[2]-track[3] for track in scale_tracks.values() if track[4]==arg]+[0])
+                    if pending is not None:advance=max(advance,len(pending)-1)
                 elif op==0x21 and any(track[4]==arg for track in scale_tracks.values()):
                     if procedural is not None or any(track[4]==arg and track[5] for track in scale_tracks.values()):raise ValueError('A wait on a repeating Gear scale track never ends.')
                     advance=max(track[2]-track[3] for track in scale_tracks.values() if track[4]==arg)
                     if pending is not None:advance=max(advance,len(pending)-1)
                 elif op==0x21:
                     if procedural is not None:
-                        # Every track of one procedural set starts on the same update with the same tick count (checked
-                        # above), so a wait on any of their groups ends when all of them do (rig 10 animations 1-3 put
-                        # thirteen bones on groups 0-12 and wait on group 0).
-                        if arg not in procedural['groups']:raise ValueError('Unconverted procedural Gear wait group.')
+                        if arg!=procedural['group']:raise ValueError('Unconverted procedural Gear wait group.')
                         advance=1
                     else:
                         advance=max(0,len(pending)-1) if pending is not None else 0
@@ -535,13 +659,18 @@ class RigAssetImporter(FieldAssetImporter):
                     else:root_acceleration=vector
                     root_authored=True
                 elif op==0x1e:
-                    # Field mecha 801e4668 stores the byte at +37h; 801e3714/801e4b94 then build the bone matrices with
-                    # 801dc848, which also refreshes a bone whose parent changed, instead of 801dc5c0. The exported rig
-                    # always composes children through their parents, which is what value 1 asks for.
-                    # Value 0 is the byte's initial state, the one every program without OP1E runs in; written just
-                    # before the program ends (rig 48 animation 6) it only hands that state back to later programs.
-                    if arg==0 and code[pc:pc+2]==b'\x00\x00':continue
-                    if arg!=1:raise ValueError('Unconverted field Gear matrix refresh mode.')
+                    # Field mecha 801e4668 stores the byte at +37h (0 at entity setup, 801e3578); 801e3714/801e4b94 then
+                    # build the bone matrices with 801dc848 (nonzero) or 801dc5c0 (zero). Both compose rotation and
+                    # translation through the parents; 801dc848 also applies each bone's own scale (+4c..50) and the
+                    # inverse of its parent's, 801dc5c0 ignores bone scale. With every bone at 4096 the two draw the
+                    # same pose, so mode 0 is converted there (rig 48 animation 6 ends with it, field 247).
+                    if arg==0:
+                        scaling=any(track['channel']=='scale' for track in node_tracks) and (None in node_groups.values() or max(node_groups.values(),default=0)>now)
+                        if (scale!=4096).any() or any(track[3]<track[2] or track[5] for track in scale_tracks.values()) or scaling:
+                            raise ValueError('Matrix refresh mode 0 with a Gear bone scale other than 4096 hides that scale.')
+                        refresh=0
+                    elif arg==1:refresh=1
+                    else:raise ValueError('Unconverted field Gear matrix refresh mode.')
                 elif op==0x62:
                     # 801e57e0 -> 801e7094: mode bits 0..2 select rotation (0, +54..58), translation (1, +5c..64) or,
                     # for any other value, scale (+4c..50); bit 20h adds instead of setting; bit 80h repeats the write on
@@ -564,12 +693,19 @@ class RigAssetImporter(FieldAssetImporter):
                         if arg&7==0:r[record]=(r[record]+vector if relative else vector)
                         elif arg&7==1:p[record]=(p[record]+vector if relative else vector)
                         else:
+                            if refresh!=1:raise ValueError('A Gear bone scale outside matrix refresh mode 1 is not drawn (801dc5c0).')
                             scale[record]=(scale[record]+vector if relative else vector);scaled_bones.add(record);scale_tracks.pop(record,None)
                     dirty=True
+                # The handler table (801dc040) has no default: a command outside the chain above is not converted
+                # (this guard was lost in 92639f6, after which unknown commands were skipped as two bytes).
                 else:raise ValueError(f'Unconverted Gear animation command {op:#x}.')
                 if advance is not None:
                     if advance or dirty or not clips:
-                        if pending is None:samples=[(r,p)]*(advance+1)
+                        if bone_tracks:
+                            if pending is not None or ground_branch is not None:raise ValueError('Baked Gear bone tracks during a pose transition or a landing branch need per-bone ownership.')
+                            samples=[(r,p)]
+                            for tick in range(advance):samples.append(bone_step(*samples[-1]))
+                        elif pending is None:samples=[(r,p)]*(advance+1)
                         else:
                             period=max(1,len(pending)-1)
                             samples=[pending[t%period] if pending_loop and t>=len(pending) else pending[min(t,len(pending)-1)] for t in range(advance+1)]
@@ -588,9 +724,7 @@ class RigAssetImporter(FieldAssetImporter):
                             if root_height and root_y>0 and ground_branch is not None:
                                 pc=ground_branch;ground_branch=None;terminal=False;advance=tick;samples=samples[:tick+1];scale_samples=scale_samples[:tick+1];break
                         name=f'{identifier}_{len(clips)}'
-                        options=dict(visibility=dict(visibility),rotation_bones=procedural['bones'] if procedural is not None else None,root_samples=root_samples if root_authored else None,scale_samples=scale_samples,scale_bones=set(scaled_bones))
-                        emitted.append((name,samples,options))
-                        self.animation(name,samples,options['visibility'],**{key:value for key,value in options.items() if key!='visibility'});clips.append(name)
+                        emit(name=name,samples=[(np.array(a),np.array(b)) for a,b in samples],visibility=dict(visibility),rotation_bones=set(procedural['bones']) if procedural is not None else None,root_samples=root_samples if root_authored else None,scale_samples=[np.array(item) for item in scale_samples],scale_bones=set(scaled_bones));clips.append(name);now+=advance
                         clock=getattr(self,'PRESENTATION_RATE',60)/self.ANIMATION_RATE
                         if procedural is not None:
                             if op!=0x21:raise ValueError('An interrupted procedural Gear track needs its retained target clock.')
@@ -607,6 +741,7 @@ class RigAssetImporter(FieldAssetImporter):
                                 pending=[pending[(offset+t)%period] for t in range(period+1)]
                             else:pending=pending[min(advance,len(pending)-1):]
                     if terminal:break
+            for item in deferred:self.animation(item.pop('name'),item.pop('samples'),item.pop('visibility'),**item)
             if not clips:
                 name = str(identifier)
                 self.animation(name,[(r,p)],visibility)

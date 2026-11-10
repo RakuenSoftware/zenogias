@@ -194,6 +194,13 @@ public partial class XenogearsAssets : Node
         }
         return new() { ["document"] = document, ["textures"] = textures };
     }
+    /// <summary>Reads the installed binary data a field document names (its "data" table) by name.</summary>
+    public Func<string, byte[]?> FieldData(GDictionary document)
+    {
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (document.TryGetValue("data", out var table)) foreach (var pair in table.AsGodotDictionary()) names[pair.Key.AsString()] = pair.Value.AsString();
+        return name => names.TryGetValue(name, out var key) && ResolvedAssets.TryGetValue(key, out var path) ? FileAccess.GetFileAsBytes(path) : null;
+    }
     public GDictionary CharacterContent(string id)
     {
         string path = ResolvedAssets.GetValueOrDefault("character." + id, ""); if (path == "") return new(); Variant parsed;

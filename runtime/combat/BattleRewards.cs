@@ -21,6 +21,19 @@ public sealed class UnlockProfile
     public int[] Secondary { get; init; } = [];
     public int[] DerivedPhysical { get; init; } = [];
     public int[] DerivedEther { get; init; } = [];
+    public UnlockRoutines Routines { get; init; } = new();
+}
+/// <summary>The unlock routines Result 801e3a18 runs for one character (dispatch on entity +56h, 801e3a78..801e3ba8).</summary>
+public sealed class UnlockRoutines
+{
+    public bool Primary { get; init; } = true;
+    public bool Secondary { get; init; } = true;
+    public bool DerivedPhysical { get; init; } = true;
+    public bool DerivedEther { get; init; } = true;
+    /// <summary>801e3ea4: level thresholds of the derived physical table teach ability word 2 bits 1000h&gt;&gt;i (Maria).</summary>
+    public bool GearDeathblowLevels { get; init; }
+    /// <summary>801e3fb0: the Gear record rebuilt from the fighter's max HP and attack (Chu-Chu, Gear 7); -1 for none.</summary>
+    public int ScaledGear { get; init; } = -1;
 }
 
 /// <summary>Encounter awards and display receipts, never alternate copies of character stats or inventory.</summary>

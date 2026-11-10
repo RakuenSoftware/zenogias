@@ -11,8 +11,8 @@ namespace Xeno.Tests.Domain;
 /// the return value and the presentation calls must equal retail, and the per-tick paths must not allocate.</summary>
 public static class BattlingFighterContracts
 {
-    sealed record Field(string Name, Func<BattlingFighter,long> Get, Action<BattlingFighter,long> Set);
-    sealed record Global(string Name, Func<BattlingMatchState,long> Get, Action<BattlingMatchState,long> Set);
+    internal sealed record Field(string Name, Func<BattlingFighter,long> Get, Action<BattlingFighter,long> Set);
+    internal sealed record Global(string Name, Func<BattlingMatchState,long> Get, Action<BattlingMatchState,long> Set);
 
     static void Vector(List<Field> fields, string name, Func<BattlingFighter,BattlingVector> get, Action<BattlingFighter,BattlingVector> set)
     {
@@ -21,7 +21,7 @@ public static class BattlingFighterContracts
         fields.Add(new(name+"_z",f=>get(f).Z,(f,v)=>{ var vector=get(f); vector.Z=(int)v; set(f,vector); }));
     }
 
-    static List<Field> Fields()
+    internal static List<Field> Fields()
     {
         var fields=new List<Field>();
         Vector(fields,"position",f=>f.Position,(f,v)=>f.Position=v);
@@ -111,7 +111,7 @@ public static class BattlingFighterContracts
         return fields;
     }
 
-    static List<Global> Globals()=>new()
+    internal static List<Global> Globals()=>new()
     {
         new("distance_xz",m=>m.DistanceXZ,(m,v)=>m.DistanceXZ=(int)v),
         new("distance",m=>m.Distance,(m,v)=>m.Distance=(int)v),

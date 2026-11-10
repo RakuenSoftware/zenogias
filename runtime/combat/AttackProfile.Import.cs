@@ -7,15 +7,27 @@ namespace Xeno.Combat;
 public sealed partial class AttackProfile
 {
     /// <summary>Load original numeric records directly as WOL commands against actual encounter participants.</summary>
-    internal static AttackProfile Import(JsonElement records,BattleParticipant actor,BattleParticipant[] targets,int character=-1,int gear=-1)
+    internal static AttackProfile Import(JsonElement records,BattleParticipant actor,BattleParticipant[] targets,int character=-1,int gear=-1,JsonElement descriptors=default)
     {
+        // Bytes 20h..23h per record (retail 80099fb0/8009c9c4 copy them to 800d2ca4..a7); absent records publish zero.
+        var published=new uint[records.GetArrayLength()];
+        if(descriptors.ValueKind!=JsonValueKind.Undefined)
+        {
+            if(descriptors.GetArrayLength()!=published.Length)throw new ArgumentException("Original attack descriptors do not match their records.");
+            for(int index=0;index<published.Length;index++)
+            {
+                var entry=descriptors[index];if(entry.ValueKind==JsonValueKind.Null)continue;
+                if(entry.GetArrayLength()!=4)throw new ArgumentException("Invalid original attack descriptor.");
+                for(int component=0;component<4;component++)published[index]|=(uint)entry[component].GetByte()<<(component*8);
+            }
+        }
         var attacks=new CommandStep<XenoWorld,CombatCommand>[records.GetArrayLength()][][];
         for (int index=0;index<attacks.Length;index++)
         {
             var record=records[index];if (record.ValueKind==JsonValueKind.Null) continue;
             string operation=record.GetProperty("operation").GetString()!;
             foreach (var field in record.EnumerateObject())
-                if (field.Name is not ("operation" or "power") && !(operation=="physical" && field.Name is "hit_modifier" or "attack_flags" or "power_components" or "power_mode" or "defence_mode" or "element" or "resist_mask") && !(operation is "status" or "gear_status" && field.Name is "accuracy" or "group" or "mask") && !(operation=="status_clear" && field.Name is "accuracy" or "mask") && !(operation is "drain" or "resource_damage" or "maximum_hp_damage" && field.Name is "accuracy" or "accuracy_mode" or "stat_selector") && !(operation=="gear_fuel" && field.Name=="stat_selector")) throw new ArgumentException("Unbound native attack field: "+field.Name);
+                if (field.Name is not ("operation" or "power") && !(operation=="physical" && field.Name is "hit_modifier" or "attack_flags" or "power_components" or "power_mode" or "defence_mode" or "element" or "resist_mask") && !(operation is "status" or "gear_status" && field.Name is "accuracy" or "group" or "mask") && !(operation=="status" && field.Name=="attack_flags") && !(operation=="status_clear" && field.Name is "accuracy" or "mask") && !(operation is "drain" or "resource_damage" or "maximum_hp_damage" && field.Name is "accuracy" or "accuracy_mode" or "stat_selector") && !(operation=="gear_fuel" && field.Name=="stat_selector")) throw new ArgumentException("Unbound native attack field: "+field.Name);
             attacks[index]=new CommandStep<XenoWorld,CombatCommand>[BattleState.SlotCount][];
             foreach (var target in targets)
             {
@@ -23,12 +35,13 @@ public sealed partial class AttackProfile
                 {
                     "physical"=>new CombatCommand(CombatOperation.Physical,actor,target,Power:record.GetProperty("power").GetInt32(),HitModifier:record.GetProperty("hit_modifier").GetInt32(),Party:actor.Slot<3,AttackFlags:record.TryGetProperty("attack_flags",out var flags)?flags.GetInt32():0,PowerComponents:record.TryGetProperty("power_components",out var components)?components.GetInt32():0,PowerMode:record.TryGetProperty("power_mode",out var powerMode)?powerMode.GetInt32():0,DefenceMode:record.TryGetProperty("defence_mode",out var defenceMode)?defenceMode.GetInt32():0,Element:record.TryGetProperty("element",out var element)?element.GetInt32():0,Mask:record.TryGetProperty("resist_mask",out var resist)?resist.GetInt32():0),
                     "gear_status"=>new CombatCommand(CombatOperation.GearStatus,actor,target,Power:record.GetProperty("power").GetInt32(),Accuracy:record.GetProperty("accuracy").GetInt32(),Group:record.GetProperty("group").GetInt32(),Mask:record.GetProperty("mask").GetInt32()),
-                    "status"=>new CombatCommand(CombatOperation.Status,actor,target,Power:record.GetProperty("power").GetInt32(),Accuracy:record.GetProperty("accuracy").GetInt32(),Group:record.GetProperty("group").GetInt32(),Mask:record.GetProperty("mask").GetInt32()),
+                    "status"=>new CombatCommand(CombatOperation.Status,actor,target,Power:record.GetProperty("power").GetInt32(),Accuracy:record.GetProperty("accuracy").GetInt32(),Group:record.GetProperty("group").GetInt32(),Mask:record.GetProperty("mask").GetInt32(),AttackFlags:record.TryGetProperty("attack_flags",out var statusFlags)?statusFlags.GetInt32():0),
                     "status_clear"=>new CombatCommand(CombatOperation.ClearStatus,actor,target,Accuracy:record.GetProperty("accuracy").GetByte(),Mask:record.GetProperty("mask").GetByte()),
                     "healing"=>new CombatCommand(CombatOperation.Healing,actor,target,Power:record.GetProperty("power").GetInt32()),
                     "recovery"=>new CombatCommand(CombatOperation.Recovery,actor,target,Power:record.GetProperty("power").GetInt32()),
                     "gear_fuel"=>new CombatCommand(CombatOperation.GearFuel,actor,target,Power:record.GetProperty("power").GetInt32(),StatSelector:record.GetProperty("stat_selector").GetInt32()),
                     "gear_repair"=>new CombatCommand(CombatOperation.GearRepair,actor,target,Power:record.GetProperty("power").GetInt32()),
+                    "gear_frame_repair"=>new CombatCommand(CombatOperation.GearFrameRepair,actor,target),
                     "resource_damage" or "maximum_hp_damage"=>new CombatCommand(CombatOperation.ResourceDamage,actor,target,Power:record.GetProperty("power").GetInt32(),Accuracy:record.GetProperty("accuracy").GetInt32(),AccuracyMode:record.GetProperty("accuracy_mode").GetInt32(),StatSelector:record.TryGetProperty("stat_selector",out var resourceStat)?resourceStat.GetInt32():6),
                     "drain"=>new CombatCommand(CombatOperation.Drain,actor,target,Power:record.GetProperty("power").GetInt32(),Accuracy:record.GetProperty("accuracy").GetInt32(),AccuracyMode:record.GetProperty("accuracy_mode").GetInt32(),StatSelector:record.GetProperty("stat_selector").GetInt32()),
                     _=>throw new ArgumentException("Unconverted native attack operation.")
@@ -36,6 +49,6 @@ public sealed partial class AttackProfile
                 attacks[index][target.Slot]=[new(command),new(new CombatCommand(CombatOperation.PostAttack,actor,target,Party:actor.Slot<3,Distinct:actor!=target))];
             }
         }
-        return new() { Character=character,Gear=gear,Records=attacks };
+        return new() { Character=character,Gear=gear,Records=attacks,Descriptors=published };
     }
 }

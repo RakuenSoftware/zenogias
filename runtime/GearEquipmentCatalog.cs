@@ -6,12 +6,12 @@ namespace Xeno;
 public readonly record struct GearFrame(string Name,string Description,uint Flags,int Price,uint MaxHp,int Weight,int Agility,int Attribute9d,int Attribute9e,int Attribute9f);
 public readonly record struct GearEngine(string Name,string Description,uint Flags,int Price,int MaxFuel,int Output,int Scale,int Response);
 public readonly record struct GearArmour(string Name,string Description,uint Flags,int Price,int Defence,int EtherDefence);
-public readonly record struct GearAccessory(string Name,string Description,uint Flags,int Price,int Weight,int Defence,int EtherDefence,int Fire,int Water,int Wind,int Earth,int Power,int Effect,int EffectValue,int Accuracy,int Duration);
-public readonly record struct GearWeapon(string Name,string Description,uint Flags,int Price,uint Compatibility,int PowerTrait,int Accuracy,int StatusChance,int StatusMask);
-public readonly record struct GearEquipmentDefault(int Frame,int Engine,int PrimaryWeapon,int SecondaryWeapon,int TertiaryWeapon,int Armour,int[] Accessories,int Weapon,int WeightCapacity);
+public readonly record struct GearAccessory(string Name,string Description,uint Flags,int Price,int Weight,int Defence,int EtherDefence,int Fire,int Water,int Wind,int Earth,int Power,int Effect,int EffectValue,int Accuracy,int Duration,int EtherAmp=0,int Group=0);
+public readonly record struct GearWeapon(string Name,string Description,uint Flags,int Price,uint Compatibility,int PowerTrait,int Accuracy,int StatusChance,int StatusMask,int Class=0);
+public readonly record struct GearEquipmentDefault(int Frame,int Engine,int PrimaryWeapon,int SecondaryWeapon,int TertiaryWeapon,int Armour,int[] Accessories,int Weapon,int WeightCapacity,int SecondGun=0,int Attribute74=0);
 
 /// <summary>Immutable disc definitions. Recalculation edits the pilot's authoritative Gear in place.</summary>
-public sealed class GearEquipmentCatalog
+public sealed partial class GearEquipmentCatalog
 {
     private readonly GearFrame[] _frames;
     public ReadOnlySpan<GearFrame> Frames => _frames;
@@ -24,6 +24,7 @@ public sealed class GearEquipmentCatalog
     private readonly GearWeapon[] _weapons;
     public ReadOnlySpan<GearWeapon> Weapons => _weapons;
     private readonly GearEquipmentDefault[] _defaults;
+    public ReadOnlySpan<GearEquipmentDefault> Defaults => _defaults;
     private readonly string[] _pilotNames;
     public string PilotName(int id) => _pilotNames[id];
     public GearEquipmentCatalog(JsonElement source)

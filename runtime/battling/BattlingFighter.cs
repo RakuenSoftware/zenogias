@@ -127,39 +127,59 @@ public sealed class BattlingGearRules
     public readonly byte[] MoveDamage=new byte[ComboStates];
     /// <summary>Rule record u8 +0x18: ether shot power; 0 = cannot shoot.</summary>
     public byte ShotPower;
+    /// <summary>Rule record u8 +6..+8: three of the four weights the opponent logic copies into its state block at
+    /// 80090c88 (0x80 in every retail record); the fourth is byte +9, MoveDamage[0].</summary>
+    public readonly byte[] ComputerWeights=new byte[3];
     /// <summary>Parameter block u8 +3: body radius of the fighter push.</summary>
     public byte BodyRadius;
     /// <summary>The combo table, indexed by combo state.</summary>
     public readonly BattlingComboEntry[] Combos=new BattlingComboEntry[ComboStates];
 }
 
-/// <summary>One of the 16 melee volumes at fighter +0x104 (0x54 bytes each). Layout as read in the analysis
-/// notes; no ported routine uses it yet.</summary>
+/// <summary>One of the 16 melee volumes at fighter +0x104 (0x54 bytes each), written by 80073cec from the hit
+/// records of the animation events and tested by the hit resolution 80075b50 of the opponent. The fourth word of
+/// each segment point (+0x0c, +0x1c, +0x2c, +0x3c) is a stack word the point reader never writes; nothing reads it
+/// and it is not kept.</summary>
 public struct BattlingMeleeVolume
 {
-    /// <summary>+0x00 / +0x20 the current segment, +0x10 / +0x30 the previous one.</summary>
+    /// <summary>+0x00 the current segment start, +0x10 the previous one, +0x20 the current end, +0x30 the previous one.</summary>
     public BattlingVector Start, PreviousStart, End, PreviousEnd;
-    /// <summary>+0x44 bit 0 fresh, bit 1 single point; +0x45 state (0 free, 1 live, 2 updated this tick); +0x46
-    /// reaction kind; +0x47 damage; +0x48 frame parity.</summary>
-    public byte Shape, State, Reaction, Damage, Parity;
-    /// <summary>+0x4c owner tag; +0x50 combo state of the move.</summary>
+    /// <summary>+0x40 (s16): the sound 80075b50 plays for an unguarded hit. No routine writes it; it stays 0.</summary>
+    public short Sound;
+    /// <summary>+0x43: the record's first bone.</summary>
+    public byte Bone;
+    /// <summary>+0x44 bit 0: fresh (no previous segment yet, not tested); bit 1: a single point.</summary>
+    public byte Shape;
+    /// <summary>+0x45: 0 free, 1 live, 2 extended this tick (80073ca4 turns 2 into 1 and anything else into 0).</summary>
+    public byte State;
+    /// <summary>+0x46: the record's kind byte (the reaction of a hit); +0x47: the damage of the attack.</summary>
+    public byte Kind, Damage;
+    /// <summary>+0x48: the low byte of the frame counter 800928e8 when it was last written.</summary>
+    public byte Parity;
+    /// <summary>+0x4c: the owner tag 8007cd14 made of the record's first point.</summary>
     public int Owner;
+    /// <summary>+0x50 (pointer into the combo table): the combo entry of the move; -1 the rest entry.</summary>
     public sbyte ComboEntry;
 }
 
-/// <summary>One of the 8 projectiles at fighter +0x64c (0x44 bytes each). Layout as read in the analysis notes;
-/// no ported routine uses it yet.</summary>
+/// <summary>One of the 8 projectiles at fighter +0x64c (0x44 bytes each): spawn 80073424, update 80073644. The fourth
+/// position words (+0x0c, +0x1c) copy a stack word of the spawn and are never read.</summary>
 public struct BattlingProjectile
 {
-    /// <summary>+0x00 position, +0x10 previous position.</summary>
+    /// <summary>+0x00 position, +0x10 position at the start of the update.</summary>
     public BattlingVector Position, Previous;
-    /// <summary>+0x20 velocity, +0x28 unit direction (4096 = 1).</summary>
+    /// <summary>+0x20 velocity (s16 x 3), +0x28 unit direction (s16 x 3, 4096 = 1) and +0x2e the high half of the
+    /// word 8004901c stores with its Z (the sign of Z).</summary>
     public BattlingDirection Velocity, Direction;
+    public short DirectionPad;
     /// <summary>+0x30 active, +0x31 speed, +0x32 behaviour, +0x33 mode.</summary>
     public byte Active, Speed, Behaviour, Mode;
-    /// <summary>+0x34 distance to the opponent's centre, +0x38 owner tag.</summary>
-    public int Distance, Owner;
-    /// <summary>+0x3c power, +0x3e homing weight, +0x40 life.</summary>
+    /// <summary>+0x34: distance to the opponent's body centre at the last update.</summary>
+    public int Distance;
+    /// <summary>+0x38: the tag the trail effects key on; a stack word of the spawn's caller, read only by the
+    /// presentation call 8007c880. Not kept.</summary>
+    public int Owner;
+    /// <summary>+0x3c power, +0x3e homing weight (4096 = 1), +0x40 life.</summary>
     public short Power, Homing, Life;
 }
 
@@ -285,6 +305,8 @@ public sealed class BattlingFighter
     public short StaggerLoad;
     /// <summary>+0x918 (u8): hit flash.</summary>
     public byte HitFlash;
+    /// <summary>+0x91c (s32 x 3): where the last hit landed (80075e8c, 800762ac); its fourth word is a stack word.</summary>
+    public BattlingVector LastHit;
     /// <summary>+0x92c (s32 x 3, fourth word +0x938): body axis bottom point.</summary>
     public BattlingVector BodyBottom;
     public int BodyBottomW;
@@ -296,6 +318,8 @@ public sealed class BattlingFighter
     /// <summary>+0x95c (s32 x 3, fourth word +0x968): top point at the start of the tick.</summary>
     public BattlingVector PreviousBodyTop;
     public int PreviousBodyTopW;
+    /// <summary>+0x96c, +0x96e (s16): Y of the second and of the first top joint at the last body update (8007941c).</summary>
+    public short SecondJointY, FirstJointY;
     /// <summary>+0x970 (s32): damage received this tick.</summary>
     public int DamageTaken;
     /// <summary>+0x974 (s32 x 3): position of the volume or projectile that hit.</summary>
@@ -320,6 +344,9 @@ public sealed class BattlingFighter
     public int ShotsFired, AttackPresses;
     /// <summary>+0x1668 (s16): hits taken.</summary>
     public short HitsTaken;
+
+    /// <summary>+0x5c (pointer): the model hierarchy: node words, matrices and the motion in progress.</summary>
+    public BattlingBody Body=null!;
 
     public BattlingFighter(byte index, BattlingGearRules gear)
     {
@@ -366,7 +393,14 @@ public struct BattlingPad
 /// name pointer [80091198 + state * 4] retail stores at +0, and the damage byte at +4 (8007655c..80076604).</summary>
 public struct BattlingComboReadout
 {
+    /// <summary>Name shown (+0): a combo state 0..14, or Shot (8009112c, the ether shot) or Rest (8006fc74, stored
+    /// by the round reset).</summary>
     public byte ComboState, Damage;
+    /// <summary>+8: the name the timer started for (same encoding, 0 after the reset); +0xc: the animation clock when
+    /// it started; +0x10: the animation clock of the last hit record.</summary>
+    public byte StartedName;
+    public int StartClock, LastClock;
+    public const byte Shot=15, Rest=16, Cleared=17;
 }
 
 public enum BattlingPresentationKind : byte
@@ -381,6 +415,26 @@ public enum BattlingPresentationKind : byte
     Effect,
     /// <summary>800776a8(fighter, strength): pad rumble request; the options and the pad decide whether it plays.</summary>
     Rumble,
+    /// <summary>8008eb88(fighter, event, anchor, flag): a Gear event sound.</summary>
+    GearCue,
+    /// <summary>A hidden part of a fighter's model was hidden (Parameter = bone, Flag 1) or shown (Flag 0).</summary>
+    Part,
+    /// <summary>Announcer text of the round state 800751c8 (Parameter: BattlingAnnouncement).</summary>
+    Announce,
+}
+
+/// <summary>Strings the round state 800751c8 prints through 8007ec54.</summary>
+public enum BattlingAnnouncement { Round=0, Ready=1, Fight=2, KnockOut=3, Draw=4, Practice=5, Start=6 }
+
+public static class BattlingAnnouncements
+{
+    /// <summary>The program's strings: ROUND %d (8006fcb4), READY (8006fc8c), FIGHT!! (8006fc64), KNOCK OUT!! (8006fc48),
+    /// DRAW GAME (8006fc3c), PRACTICE (8006fca8), START (8006fc6c).</summary>
+    public static string Text(BattlingAnnouncement line, int round)=>line switch
+    {
+        BattlingAnnouncement.Round=>"ROUND "+round.ToString(System.Globalization.CultureInfo.InvariantCulture), BattlingAnnouncement.Ready=>"READY", BattlingAnnouncement.Fight=>"FIGHT!!",
+        BattlingAnnouncement.KnockOut=>"KNOCK OUT!!", BattlingAnnouncement.Draw=>"DRAW GAME", BattlingAnnouncement.Practice=>"PRACTICE", _=>"START",
+    };
 }
 
 /// <summary>The point of a fighter record a presentation call was given.</summary>
@@ -391,6 +445,8 @@ public enum BattlingAnchor : byte
     Position,
     /// <summary>Record +0x93c.</summary>
     BodyTop,
+    /// <summary>The point carried in the event (a projectile, a joint or a hit position).</summary>
+    Point,
 }
 
 /// <summary>One presentation call the rules made, in call order.</summary>
@@ -405,6 +461,8 @@ public struct BattlingPresentationEvent
     public int Parameter;
     /// <summary>Fourth argument of 8008ebd0; 0 otherwise.</summary>
     public int Flag;
+    /// <summary>The position of a Point anchor.</summary>
+    public BattlingVector Point;
 }
 
 /// <summary>Original tables the fighter rules read, supplied by the installed content.</summary>
@@ -437,7 +495,7 @@ public sealed class BattlingFighterTables
 /// <summary>The globals the two fighters share, one instance per match, mutated in place.</summary>
 public sealed class BattlingMatchState
 {
-    public const int EventCapacity=64;
+    public const int EventCapacity=512;
 
     public readonly BattlingFighterTables Tables;
     public readonly BattlingTerrain Terrain;
@@ -468,6 +526,27 @@ public sealed class BattlingMatchState
     public byte CameraDivisor;
     /// <summary>Kernel seed [8005a1fc].</summary>
     public BattlingRandom Random;
+    /// <summary>The draws retail makes from the same kernel generator for effect colours and positions only. The port
+    /// keeps them on their own stream so that presentation cannot change the rules (BATTLING_SPEC 6.3).</summary>
+    public BattlingRandom CosmeticRandom=new(1);
+    /// <summary>The animation frame of the last hit record the event walker ran (its s5 that 800740e4 saves at the stack word
+    /// the camera's wall routine 800828f8 reads without writing). Before any hit record ran retail holds an unknown word;
+    /// 0 here.</summary>
+    public int RecordFrame;
+    /// <summary>The unnormalised plane Y of the last ground query (80078d20) and of the last projectile height query (80073644).</summary>
+    public int GroundPlaneY, PreviousGroundPlaneY, ShotPlaneY;
+    /// <summary>The stack word the camera's wall routine reads (BattlingMatch.CameraStaleY).</summary>
+    public int StaleWord;
+    /// <summary>[800928e8]: the main loop's frame counter, one a frame (80088f4c). Volumes keep its low byte.</summary>
+    public int FrameCounter;
+    /// <summary>u8 [8009264e]: the trail byte of the rest combo entry 8009264c (1 after the round reset 800790f0).</summary>
+    public byte RestTrail;
+    /// <summary>[80092654], [80092658]: the entry point 80075888 last found (80075a4c stores the circle centre).</summary>
+    public int HitX, HitZ;
+    /// <summary>[80092a24..80092a2c] and [80092648]: where the last hit flashed and the flash level (0x10 a hit, 4 a
+    /// guarded melee hit; 0 from the start of every tick). The hit light 8007334c reads them.</summary>
+    public BattlingVector HitLight;
+    public int HitLightLevel;
     /// <summary>[80096fb8 + 20 * player], indexed by the PlayerTwo flag.</summary>
     public readonly BattlingComboReadout[] Readouts=new BattlingComboReadout[2];
 
@@ -487,6 +566,11 @@ public sealed class BattlingMatchState
     {
         if (EventCount==EventCapacity) throw new InvalidOperationException("The Battling presentation events of a tick were not taken.");
         ref BattlingPresentationEvent slot=ref Events[EventCount++];
-        slot.Kind=kind; slot.Fighter=fighter; slot.Anchor=anchor; slot.Parameter=parameter; slot.Flag=flag;
+        slot.Kind=kind; slot.Fighter=fighter; slot.Anchor=anchor; slot.Parameter=parameter; slot.Flag=flag; slot.Point=default;
+    }
+
+    internal void Record(BattlingPresentationKind kind, byte fighter, in BattlingVector point, int parameter, int flag)
+    {
+        Record(kind,fighter,BattlingAnchor.Point,parameter,flag); Events[EventCount-1].Point=point;
     }
 }

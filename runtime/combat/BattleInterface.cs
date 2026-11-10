@@ -23,6 +23,8 @@ public sealed class BattleInterface : IDisposable
     private readonly ScreenQuad?[,,] _abilities=new ScreenQuad?[2,11,16];
     private readonly ScreenQuad?[,,] _techniqueNames=new ScreenQuad?[2,38,16];
     private readonly ScreenQuad?[,,,] _techniqueDescriptions=new ScreenQuad?[2,38,16,2];
+    private readonly ScreenQuad?[,] _optionNames=new ScreenQuad?[38,4];
+    private readonly ScreenQuad?[,,] _optionDescriptions=new ScreenQuad?[38,4,2];
     private readonly Texture2D?[] _bars=new Texture2D?[4];
     private readonly int[] _descriptors=new int[48];
     private readonly BattleLabelGlyph[] _summary=[],_progress=[];
@@ -33,7 +35,15 @@ public sealed class BattleInterface : IDisposable
     private readonly bool _result;
     private readonly List<ScreenQuad> _drawings=new(512),_rasters=new(256),_fills=new(4);
     private bool _invalid;
+    private readonly int[] _partyColumns=[],_partyOffsets=[];
+    private readonly CockpitGlyph[] _cockpitGlyphs=new CockpitGlyph[GearCockpit.Capacity];
+    private GearCommandPanel? _panel;
+    private long _panelTurn=-1;
+    private readonly PartyWindowSprite[] _timeLabels=new PartyWindowSprite[3*BattlePartyWindow.TimeLabelGlyphs];
+    private readonly PartyWindowGlyph[] _partyGlyphs=new PartyWindowGlyph[27],_fuelGlyphs=new PartyWindowGlyph[GearFuelLine.Capacity];
     public int MenuQuadCapacity { get; }
+    public int PartyQuadCapacity { get; }
+    public int FuelQuadCapacity { get; }
     public int DamageQuadCapacity { get; }
     public int ItemQuadCapacity { get; }
 
@@ -66,6 +76,14 @@ public sealed class BattleInterface : IDisposable
                     else if(parts[1] is "description0" or "description1")_techniqueDescriptions[form,identity,ability,parts[1][^1]-'0']=quad;
                     else throw new ArgumentException("Unknown original technique text.");
                 }
+                else if(parts.Length==4 && parts[0]=="option")
+                {
+                    int gear=int.Parse(parts[2],CultureInfo.InvariantCulture),option=int.Parse(parts[3],CultureInfo.InvariantCulture);
+                    if((uint)gear>=38 || (uint)option>=4)throw new ArgumentException("Invalid original Special Option label.");
+                    if(parts[1]=="name")_optionNames[gear,option]=quad;
+                    else if(parts[1] is "description0" or "description1")_optionDescriptions[gear,option,parts[1][^1]-'0']=quad;
+                    else throw new ArgumentException("Unknown original Special Option text.");
+                }
                 else if (parts.Length==4 && parts[0]=="ability")
                 {
                     int kind=int.Parse(parts[1],CultureInfo.InvariantCulture),character=int.Parse(parts[2],CultureInfo.InvariantCulture),ability=int.Parse(parts[3],CultureInfo.InvariantCulture);
@@ -97,7 +115,16 @@ public sealed class BattleInterface : IDisposable
                 var descriptors=source.GetProperty("items").GetProperty("descriptors");if (descriptors.GetArrayLength()!=48) throw new ArgumentException("Invalid original consumable descriptor count.");
                 for (int item=0;item<48;item++) _descriptors[item]=descriptors[item].GetInt32();
             }
+            if (source.TryGetProperty("party_window",out var party))
+            {
+                _partyColumns=new int[GearPartyWindow.HpColumns];_partyOffsets=new int[GearPartyWindow.LayoutOffsets];
+                var columns=party.GetProperty("hp_columns");var offsets=party.GetProperty("offsets");
+                if (columns.GetArrayLength()!=_partyColumns.Length || offsets.GetArrayLength()!=_partyOffsets.Length) throw new ArgumentException("Invalid original party window columns.");
+                for (int index=0;index<_partyColumns.Length;index++) _partyColumns[index]=columns[index].GetInt32();
+                for (int index=0;index<_partyOffsets.Length;index++) _partyOffsets[index]=offsets[index].GetInt32();
+            }
             int largestGlyph=0;foreach (var glyph in _atlas.Glyphs) if (glyph!=null) largestGlyph=Math.Max(largestGlyph,glyph.Length);
+            PartyQuadCapacity=(_partyGlyphs.Length+_timeLabels.Length)*largestGlyph;FuelQuadCapacity=GearCockpit.Capacity*largestGlyph;
             DamageQuadCapacity=7*largestGlyph;
             ItemQuadCapacity=34*largestGlyph+56;_drawings.EnsureCapacity(ItemQuadCapacity);
             foreach (var menu in _menus)
@@ -147,6 +174,76 @@ public sealed class BattleInterface : IDisposable
             int shade=(flags&255)/2;if (flags>0x1fff) shade=(disabled&(0x8000>>(flags&15)))!=0?0x10:(flags&0xf0)/2;
             float brightness=shade==0?1:shade/128f;
             _invalid|=_atlas.AppendGlyph(_drawings,glyph,row.Position,new(brightness,brightness,brightness,1))!=Error.Ok;
+        }
+        return Render(key,Vector2.Zero);
+    }
+    /// <summary>The mounted rows of the original party window (see <see cref="GearPartyWindow"/>); on-foot rows are not converted.</summary>
+    public Error DrawPartyWindow(string key,BattleState battle)
+    {
+        if (_result) return Error.InvalidParameter;
+        int count=0,layout=GearPartyWindow.Layout(battle);bool any=false;
+        for (int slot=0;slot<3;slot++)
+        {
+            var member=battle[slot];if (!member.Filled || !member.Mounted) continue;
+            if (_partyColumns.Length==0) return Error.FileMissingDependencies;
+            any=true;var gear=member.Character.Gear;
+            if (!GearPartyWindow.Append(_partyGlyphs,ref count,_partyColumns,_partyOffsets,layout,slot,gear.Hp,gear.MaxHp,gear.Fuel)) return Error.InvalidData;
+        }
+        if (!any) { _scene.HideScreenQuads(key);return Error.Ok; }
+        _drawings.Clear();_rasters.Clear();_fills.Clear();_invalid=false;
+        // 80073538 state 0: the "Time" label of every slot that is not taking its turn (8008023c / 800809a0).
+        int labels=0;
+        for(int slot=0;slot<3;slot++)
+        {
+            var member=battle[slot];if(!member.Filled || !member.Mounted || battle.Cycle.Stage==TurnStage.Active && battle.Cycle.Slot==slot)continue;
+            if(!BattlePartyWindow.AppendTimeLabel(_timeLabels,ref labels,_partyOffsets,layout,slot))return Error.InvalidData;
+        }
+        for(int index=0;index<labels;index++)
+        {
+            var sprite=_timeLabels[index];if((uint)sprite.Glyph>=_atlas.Glyphs.Length || _atlas.Glyphs[sprite.Glyph] is not { } quads)return Error.FileMissingDependencies;
+            // 80076a10 full size (scale 1000h), 80076a6c half size (800h); 80076c34 greys the shadow glyph to 40h, semi-transparent.
+            float scale=sprite.Scale/4096f;var tint=sprite.Shadow?new Color(.5f,.5f,.5f,.5f):Colors.White;
+            foreach(var quad in quads)_drawings.Add(quad with {Offset=new Vector2(sprite.X,sprite.Y)+quad.Offset*scale,Size=quad.Size*scale,Tint=tint});
+        }
+        for (int index=0;index<count;index++)
+        {
+            var glyph=_partyGlyphs[index];
+            // 80072938 shades the HP prims: (80h,80h,0) at level 1, (80h,0,0) at level 2.
+            var tint=glyph.Shade switch { 1=>new Color(1,1,0,1),2=>new Color(1,0,0,1),_=>Colors.White };
+            _invalid|=_atlas.AppendGlyph(_drawings,glyph.Glyph,new(glyph.X,glyph.Y),tint)!=Error.Ok;
+        }
+        return Render(key,Vector2.Zero);
+    }
+    /// <summary>
+    /// The Gear cockpit of 80074ab8 while a mounted player (not character 7) takes a turn: the command panel latched at the
+    /// turn setup (8009a2d4 -> 80089af8, see <see cref="GearCommandPanel"/>) and the fuel line (<see cref="GearFuelLine"/>).
+    /// <paramref name="shown"/> is work2 +c7h (until the command phase closes), <paramref name="decorated"/> +adh (until the
+    /// first action commit 80085c88). The decoration 80088b80 is not drawn: it draws from the battle random seed every
+    /// frame (8001bd40), which the frame-independent rules do not consume.
+    /// </summary>
+    public Error DrawFuelLine(string key,BattleState battle,bool shown,bool decorated,bool advancedDeathblows)
+    {
+        if (_result) return Error.InvalidParameter;
+        if (!shown || !GearFuelLine.Visible(battle)) { _scene.HideScreenQuads(key);_panelTurn=-1;return Error.Ok; }
+        var actor=battle[battle.Cycle.Slot];var gear=actor.Character.Gear;int count=0;
+        if(_panelTurn!=battle.Cycle.Requested || _panel==null)
+        {
+            // 8007ff14 -> 8009a2d4 latches the values once per turn.
+            if(gear.Hp<0 || gear.Hp>uint.MaxValue || gear.MaxHp<0 || gear.MaxHp>uint.MaxValue)return Error.InvalidData;
+            if(!GearCommandPanel.Latch(out var values,battle.Cycle.Slot,gear.Status7c,gear.Status80,(int)gear.Fuel,(int)gear.MaxFuel,gear.EngineOutput,gear.PowerScale,gear.PowerTrait0,gear.PowerTrait2,actor.Character.CommandLoadout,gear.Agility,actor.GearDefenceLoss,(uint)gear.Hp,(uint)gear.MaxHp,actor.HyperGauge,advancedDeathblows,actor.Character.Level,gear.Id,actor.AttackLevel)
+                || !GearCommandPanel.TryBuild(values,out var panel))return Error.InvalidData;
+            _panel=panel;_panelTurn=battle.Cycle.Requested;
+        }
+        if (!GearFuelLine.Append(_fuelGlyphs,ref count,gear.Fuel,gear.MaxFuel)) return Error.InvalidData;
+        int drawn=0;if(!GearCockpit.Append(_cockpitGlyphs,ref drawn,true,decorated,_panel,_fuelGlyphs.AsSpan(0,count),null))return Error.InvalidData;
+        _drawings.Clear();_rasters.Clear();_fills.Clear();_invalid=false;
+        // Render() paints the list back to front; the cockpit list is already in paint order.
+        for (int index=drawn-1;index>=0;index--)
+        {
+            var glyph=_cockpitGlyphs[index];int first=_drawings.Count;
+            _invalid|=_atlas.AppendGlyph(_drawings,glyph.Glyph,new(glyph.X,glyph.Y),Colors.White)!=Error.Ok;
+            // 80076b68 additive, 80076bf0 subtractive.
+            if(glyph.Blend!=0)for(int quad=first;quad<_drawings.Count;quad++)_drawings[quad]=_drawings[quad] with {Blend=glyph.Blend==1?CanvasItemMaterial.BlendModeEnum.Add:CanvasItemMaterial.BlendModeEnum.Sub};
         }
         return Render(key,Vector2.Zero);
     }
@@ -228,6 +325,45 @@ public sealed class BattleInterface : IDisposable
         _rasters.Add(slash with {Offset=new(276,198)});_rasters.Add(epLabel with {Offset=new(236,198)});
         _invalid|=_atlas.AppendNumber(_rasters,(uint)actor.Character.MaxEp,0,new(292,198),8,Colors.White,_itemLabels.AsSpan(0,10))!=Error.Ok;
         DrawWindow(32,48,280,112,0x4a);DrawWindow(32,160,280,56,0x4a);return Render(key,Vector2.Zero);
+    }
+    /// <summary>
+    /// The Special Options modal of 8008cfb8: windows (8008f8f4) at (116,160,172,56), (132,76,156,80) and (28,160,80,24);
+    /// 800930ac's list sprite at (148,84) shows each listed entry's name (80033a8c Gear*4+i) two rows into its 16-pixel
+    /// row and its fuel at (252,84) in four 8-pixel digit cells (800c3e5c images; leading zeros blank, the ones digit
+    /// only for a listed entry); 80090b90's cursor glyph E0h+pointer at (8Ch, 58h+16*cursor). For a listed entry under
+    /// the cursor 800939cc adds its name at (124,166), the target and range icons of its descriptor (800d2f68 entries
+    /// 9/8/7 and Ch/Dh/15h, as in the Item header) at (36,166) and (72,166), and its two text lines at (136,182) and
+    /// (136,198).
+    /// </summary>
+    public Error DrawSpecialOptions(string key,BattleEncounter encounter)
+    {
+        var state=encounter.State;var selection=state.Selection;var actor=state[state.Cycle.Slot];var options=encounter.SpecialOptions;
+        int gear=actor.Character.Gear.Id;
+        if(_result || options.Length!=GearSpecialOptions.Count || (uint)gear>=38 || (uint)selection.Cursor>=GearSpecialOptions.Count || (uint)selection.Pointer>4)return Error.InvalidParameter;
+        _drawings.Clear();_rasters.Clear();_fills.Clear();_invalid=false;
+        for(int option=0;option<GearSpecialOptions.Count;option++)
+        {
+            bool listed=encounter.SpecialOptionListed(option);if(!listed)continue;
+            int cost=options[option]!.Value.Cost,y=86+16*option;if((uint)cost>9999)return Error.InvalidData;
+            if(_optionNames[gear,option] is { } name)_rasters.Add(name with {Offset=new(148,y)});
+            bool started=false;
+            for(int cell=0,power=1000;cell<4;cell++,power/=10)
+            {
+                int digit=cost/power%10;if(digit==0 && !started && cell<3)continue;
+                started=true;if(_itemLabels[digit] is not { } image)return Error.FileMissingDependencies;
+                _rasters.Add(image with {Offset=new(252+8*cell,y)});
+            }
+        }
+        if(encounter.SpecialOptionListed(selection.Cursor))
+        {
+            var entry=options[selection.Cursor]!.Value;int descriptor=entry.Descriptor,mode=descriptor&15;
+            if(_optionNames[gear,selection.Cursor] is { } name)_rasters.Add(name with {Offset=new(124,166)});
+            if(_itemLabels[(descriptor&0x4000)!=0?19:(descriptor&0x1000)!=0?17:18] is not { } target || _itemLabels[mode==1?23:mode==2?31:22] is not { } range)return Error.FileMissingDependencies;
+            _rasters.Add(target with {Offset=new(36,166)});_rasters.Add(range with {Offset=new(72,166)});
+            for(int line=0;line<2;line++)if(_optionDescriptions[gear,selection.Cursor,line] is { } text)_rasters.Add(text with {Offset=new(136,182+16*line)});
+        }
+        _invalid|=_atlas.AppendGlyph(_drawings,0xe0+selection.Pointer,new(GearSpecialOptions.CursorX,GearSpecialOptions.CursorY+GearSpecialOptions.RowHeight*selection.Cursor),Colors.White)!=Error.Ok;
+        DrawWindow(116,160,172,56,0x4a);DrawWindow(132,76,156,80,0x4a);DrawWindow(28,160,80,24,0x4a);return Render(key,Vector2.Zero);
     }
     public Error DrawSummary(string key,int slot,CharacterState actor,uint displayedExp,uint gain,in BattleGrowthDelta growth,bool settled=false)
     {

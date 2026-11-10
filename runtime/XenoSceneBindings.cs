@@ -385,7 +385,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         }
         if (type=="textures.patch")
         {
-            var scene=_scene; var palettes=PaletteFades; var regions=TextureRegions;
+            var scene=_scene; var palettes=PaletteFades; var regions=TextureRegions; var vram=Vram;
             if (args.TryGetProperty("patches",out var table))
             {
                 // e1 with variable operands: the installer proved the values each operand can hold and installed one
@@ -408,14 +408,15 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                 {
                     long key=0; foreach (var reader in readers) { long value=reader(world); if (value is <0 or >=1024) return Error.InvalidParameter; key=key*1024+value; }
                     if (!installed.TryGetValue(key,out var name)) return Error.InvalidParameter;
-                    var applied=scene.ApplyTexturePatch(name);if(applied!=Error.Ok)return applied;palettes?.Uploaded(name);return regions?.Apply(name)??Error.Ok;
+                    var applied=scene.ApplyTexturePatch(name);if(applied!=Error.Ok)return applied;palettes?.Uploaded(name);applied=regions?.Apply(name)??Error.Ok;return applied!=Error.Ok || vram==null || !vram.HasCopy(name)?applied:vram.Copy(name);
                 }); return _=>selected;
             }
             foreach (var property in args.EnumerateObject()) if (property.Name!="patch") throw new ArgumentException("Unbound texture patch argument: "+property.Name);
             if (command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext()) throw new ArgumentException("Texture resource patches must bind at import.");
             string patch=args.GetProperty("patch").GetString()!;
-            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{var applied=scene.ApplyTexturePatch(patch);if(applied!=Error.Ok)return applied;palettes?.Uploaded(patch);return regions?.Apply(patch)??Error.Ok;}); return _=>prepared;
+            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{var applied=scene.ApplyTexturePatch(patch);if(applied!=Error.Ok)return applied;palettes?.Uploaded(patch);applied=regions?.Apply(patch)??Error.Ok;return applied!=Error.Ok || vram==null || !vram.HasCopy(patch)?applied:vram.Copy(patch);}); return _=>prepared;
         }
+        if (type is "textures.movie" or "textures.movie_stop" or "textures.movie_wait") return BindTextureMovie(command);
         if(type is "textures.strips.start" or "textures.strips.velocity")
         {
             foreach(var property in args.EnumerateObject())if(property.Name!="animation" && (type!="textures.strips.velocity" || property.Name is not ("strip" or "velocity")))throw new ArgumentException("Unbound texture strip argument.");
@@ -848,7 +849,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                 bool accepted = property.Name == "actor" || type switch
                 {
                     "control.enabled" => property.Name == "enabled", "actor.visible" => property.Name == "visible", "actor.turn" => property.Name == "radians",
-                    "actor.face" => property.Name is "angle" or "radians" or "relative_camera", "actor.position" => property.Name is "position" or "anchor" or "radius" or "epsilon" or "relative",
+                    "actor.face" => property.Name is "angle" or "radians" or "relative_camera", "actor.position" => property.Name is "position" or "anchor" or "radius" or "epsilon" or "relative" or "axes",
                     "actor.animation" => property.Name is "name" or "animation" or "special", "actor.animation_release" => property.Name == "animation",
                     "actor.scale" or "actor.sprite_scale" => property.Name == "value" || type == "actor.scale" && property.Name == "axes",
                     "actor.time_scale" => property.Name is "value" or "source_ticks", _ => false
@@ -907,7 +908,21 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                     if (positionBound == anchored || anchored && radius == null || positionBound && (radius != null || args.TryGetProperty("epsilon", out _))) throw new ArgumentException("An actor position requires either coordinates or an anchor and radius.");
                     apply = anchored
                         ? (XenoWorld world, in PresentationReceipt _) => scene.SetActorPosition(actorId, new((float)x(world), (float)y(world), (float)z(world)), (float)radius!(world), (float)epsilon(world))
-                        : (XenoWorld world, in PresentationReceipt _) => scene.SetActorPosition(actorId, new((float)x(world), (float)y(world), (float)z(world)),relative); break;
+                        : (XenoWorld world, in PresentationReceipt _) => scene.SetActorPosition(actorId, new((float)x(world), (float)y(world), (float)z(world)),relative);
+                    if (args.TryGetProperty("axes", out var placedAxes))
+                    {
+                        // Only the named axes are placed; the others keep the actor's current coordinates.
+                        if (anchored || relative) throw new ArgumentException("Axis placement requires a direct absolute position.");
+                        bool[] placed = new bool[3]; foreach (var axis in placedAxes.EnumerateArray()) placed[axis.GetString() switch { "x" => 0, "y" => 1, "z" => 2, _ => throw new ArgumentException("Invalid placement axis.") }] = true;
+                        apply = (XenoWorld world, in PresentationReceipt _) =>
+                        {
+                            if (!scene.Actors.TryGetValue(actorId, out var body)) return Error.DoesNotExist;
+                            var point = body.Position;
+                            if (placed[0]) point.X = (float)x(world); if (placed[1]) point.Y = (float)y(world); if (placed[2]) point.Z = (float)z(world);
+                            return scene.SetActorPosition(actorId, point, false);
+                        };
+                    }
+                    break;
                 case "actor.ground": apply = (XenoWorld _, in PresentationReceipt _) => scene.GroundActor(actorId); break;
                 case "actor.animation":
                     string animation = args.TryGetProperty("name", out var name) ? name.GetString()! : (args.TryGetProperty("special", out var special) && special.GetBoolean() ? "special." : "") + "animation." + args.GetProperty("animation").GetInt32().ToString(CultureInfo.InvariantCulture);

@@ -46,11 +46,26 @@ public partial class ValidateMainMenu : Node
             accessories[0]=new() {Item=92,Quantity=1};accessories[1]=new() {Item=2,Quantity=1};accessories[2]=new() {Item=16,Quantity=2};accessories[5]=new() {Item=90,Quantity=99};
             world.Inventory.Categories=[bank,weapons,accessories];
             int closed=0;
+            // 12:34:56 of play in 1/60 s, and Fei's experience to the next levels (801d55b4 draws seven digits of each word).
+            world.PlayTime=(12*3600+34*60+56)*60;members[0].PhysicalExpRemaining=1234;members[0].EtherExpRemaining=56;
             if(menu.Present(world,0,0,()=>closed++)!=Error.Ok)throw new Exception("The main menu did not open.");
+            if(!menu.PartyText(0).EndsWith("Next 1234 / 56",StringComparison.Ordinal))throw new Exception("The party panel does not show the experience to the next levels: "+menu.PartyText(0));
+            if(menu.TimeText!="Time 012:34:56")throw new Exception("The play-time window does not show the counter: "+menu.TimeText);
+            world.PlayTime+=60*61;await Frames(2);
+            if(menu.TimeText!="Time 012:35:57")throw new Exception("The play-time window is not redrawn every frame: "+menu.TimeText);
             var state=menu.State;
             // 800594cc starts at zero: the first opening rests on Exit.
             if(state.Cursor!=0 || state.Members!=3 || state.GearMembers!=0 || menu.Present(world,0,0,()=>{})==Error.Ok)throw new Exception("The first opening is not the original one.");
             await Capture(capture,"main-menu-open");
+            // File without the fe 99 word: Delete and Copy only, Copy preselected (801da020); no Load.
+            var slots=new MemorySlots();menu.SaveSlots=slots;
+            await Action("ui_up");await Action("ui_accept");
+            var file=menu.FileScreen??throw new Exception("File did not open its options.");
+            if(file.Count!=2 || file.Option!=FileOption.Copy)throw new Exception("File without the fe 99 word is not Delete and Copy with Copy preselected.");
+            await Capture(capture,"file-options");
+            await Action("ui_cancel");
+            if(menu.FileScreen!=null || state.Entry!=MainMenuEntry.File)throw new Exception("Cancel did not leave File.");
+            await Action("ui_down");
             await Action("ui_up",2);
             if(state.Entry!=MainMenuEntry.Gear)throw new Exception("Up did not step toward Status.");
             await Action("ui_accept");
@@ -173,6 +188,8 @@ public partial class ValidateMainMenu : Node
             await Action("ui_up");await Action("ui_accept");
             var skills=menu.Skills??throw new Exception("The Status screen's Skills option did not open the deathblow list.");
             if(skills.Member!=1 || skills.Row(0)!=new DeathblowRow(DeathblowRowState.Learned,"Ukigumo",4,0) || skills.Row(1).Ap!=5 || skills.Row(2)!=new DeathblowRow(DeathblowRowState.Learning,"Jinrai",-1,75) || skills.Row(3).State!=DeathblowRowState.Hidden || skills.Row(7).State!=DeathblowRowState.Hidden)throw new Exception("Citan's deathblow rows are not the original ones.");
+            // 801e97ac row 0 is Triangle, Cross; row 2 Square, Cross.
+            if(AbilityRules.Buttons(catalog.Abilities!,0)!="\u25b3\u2715" || AbilityRules.Buttons(catalog.Abilities!,2)!="\u25a1\u2715" || menu.Status!="")throw new Exception("The deathblow rows do not carry their buttons.");
             await Capture(capture,"skills-list");
             await Action("ui_page_down");
             if(skills.Member!=2 || skills.Character.Id!=3)throw new Exception("The shoulder code did not switch the deathblow list's member.");
@@ -221,6 +238,21 @@ public partial class ValidateMainMenu : Node
             if(menu.IsOpen || closed!=1 || state.RememberedCursor!=(int)MainMenuEntry.Items)throw new Exception("Cancel did not leave the menu and remember its cursor.");
             // The fe 99 word preselects File and keeps the remembered cursor.
             if(menu.Present(world,1,1,()=>closed++)!=Error.Ok || state.Entry!=MainMenuEntry.File || !state.GearVariant)throw new Exception("The fe 99 word did not preselect File.");
+            // With it File lists Save, preselected; one operation returns to the main menu.
+            await Action("ui_accept");file=menu.FileScreen??throw new Exception("File did not open its options.");
+            if(file.Count!=3 || file.Option!=FileOption.Save)throw new Exception("The fe 99 word did not offer Save.");
+            await Action("ui_accept");await Action("ui_down");
+            if(menu.FileOperation!=FileOption.Save || menu.SlotCursor!=1)throw new Exception("Save did not ask for a slot.");
+            await Capture(capture,"file-save-slots");
+            await Action("ui_accept");
+            if(menu.FileScreen!=null || slots.Saved!=1 || !slots.Occupied(1) || menu.Status!="Saved.")throw new Exception("Save did not write the chosen slot and return.");
+            await Action("ui_accept");await Action("ui_down");await Action("ui_accept");
+            if(menu.FileOperation!=FileOption.Copy)throw new Exception("Down from Save did not reach Copy.");
+            await Action("ui_accept");if(menu.CopySource!=-1)throw new Exception("An empty slot became a copy source.");
+            await Action("ui_down");await Action("ui_accept");await Action("ui_down",3);await Action("ui_accept");
+            if(!slots.Occupied(4) || menu.Status!="Copied.")throw new Exception("Copy did not copy slot 2 to slot 5.");
+            await Action("ui_accept");await Action("ui_down",2);await Action("ui_accept");await Action("ui_down",4);await Action("ui_accept");
+            if(slots.Occupied(4) || !slots.Occupied(1) || menu.Status!="Deleted.")throw new Exception("Delete did not empty slot 5.");
             // Billy's second page: a new gun unloads the first ammunition row and opens its list by itself.
             members[4].Available=true;members[4].CommandLoadout=4;members[4].WeaponId=31;members[4].ExtraGuns[0]=35;members[4].ExtraGuns[1]=35;members[4].ExtraGuns[2]=37;
             members[4].Ammunition[0]=50;members[4].Ammunition[1]=67;members[4].Ammunition[2]=69;members[4].Ammunition[3]=57;
@@ -245,11 +277,79 @@ public partial class ValidateMainMenu : Node
             if(equip.ListOpen || members[4].Ammunition[0]!=53 || weapons[4].Quantity!=1 || world.AmmunitionCounters[3]!=100 || equip.Shown.Attack!=(catalog.Equipment.Weapons[53].Power+catalog.Equipment.Weapons[57].Power)*6/10)throw new Exception("The ammunition was not loaded.");
             await Action("ui_cancel");
             if(menu.Equip!=null || state.Entry!=MainMenuEntry.Equip)throw new Exception("Cancel did not return from Equip.");
+            // Gear: Fei holds Weltall (Gear 0) with its New Game parts; banks 3 and 4 hold Gear weapons and accessories.
+            var gearTables=catalog.Gear??throw new Exception("The catalogue has no Gear tables.");var fei=members[0];
+            fei.Gear.Id=0;fei.Gear.Hp=1000;fei.Gear.MaxHp=3000;fei.Gear.Fuel=500;fei.Gear.MaxFuel=1200;fei.Abilities3=0xc000;fei.GearCommandFlags=0;
+            var gearWeapons=new ItemStack[100];var gearParts=new ItemStack[150];gearParts[0]=new() {Item=90,Quantity=1};gearParts[1]=new() {Item=2,Quantity=2};
+            world.Inventory.Categories=[bank,weapons,accessories,gearWeapons,gearParts];
+            await Action("ui_cancel");
+            if(menu.Present(world,0,1,()=>closed++)!=Error.Ok || state.GearMembers!=1 || state.Entry!=MainMenuEntry.File)throw new Exception("The menu did not reopen with Fei's Gear.");
+            await Action("ui_up");await Action("ui_accept");
+            var gear=menu.GearScreen??throw new Exception("The Gear entry did not open its screen.");
+            var parts=gearTables.Equipment.Accessories;
+            // 801e3ecc rebuilt the accessory sums of the New Game parts (Extra Ar twice, part 41); 801e3c2c shows defence and agility with them.
+            if(gear.Member!=0 || gear.Option!=GearOption.Equip || fei.Gear.Accessories[0]!=1 || fei.Gear.ArmourBonus!=parts[1].Defence*2+parts[41].Defence || gear.Shown.Defence!=((fei.Gear.Armour+fei.Gear.ArmourBonus)&0xffff) || world.SpareGears[1] is null || world.SpareGears[1]!.Accessories[2]!=41)
+                throw new Exception("The Gear page did not recalculate Weltall and mirror it into Gear 1.");
+            await Capture(capture,"gear-page");
+            await Action("ui_accept");
+            var gearEquip=menu.GearEquip??throw new Exception("Gear Equip did not open.");
+            await Action("ui_down");await Action("ui_accept");
+            // The accessory list: the blank row, then the bank's compatible stacks; Frame HP10 is previewed.
+            if(!gearEquip.ListOpen || gearEquip.Row!=1 || gearEquip.Count!=3 || gearEquip.Candidate(1)!=90 || gearEquip.Candidate(2)!=2)throw new Exception("The Gear accessory list is not the blank row and bank 4.");
+            await Action("ui_down");
+            if(fei.Gear.Accessories[0]!=90 || fei.Gear.SpecialOptions!=1)throw new Exception("Moving over Frame HP10 did not preview it.");
+            await Capture(capture,"gear-equip");
+            await Action("ui_accept");
+            if(gearEquip.ListOpen || fei.Gear.Accessories[0]!=90 || gearParts[0].Item!=0 || gearParts[2].Item!=1 || gearParts[2].Quantity!=1 || (fei.GearCommandFlags&0x8000)==0)throw new Exception("Frame HP10 was not exchanged with bank 4.");
+            await Action("ui_cancel");
+            if(menu.GearEquip!=null || menu.GearScreen!=gear)throw new Exception("Cancel did not return to the Gear page.");
+            // Gear Option: Fix Frame HP is listed once the Special Options bit is set; it costs (3000/10*2/9)/10*10 = 60 fuel.
+            await Action("ui_up",2);await Action("ui_accept");
+            var option=menu.GearAbilities??throw new Exception("Gear Option did not open.");
+            if(option.Mode!=2 || option.Flag(0)!=(AbilityRules.Shown|AbilityRules.Enabled) || option.Cost(0)!=60 || option.Entry(0).Name!="Fix Frame HP")throw new Exception("Fix Frame HP is not usable for 60 fuel.");
+            await Action("ui_accept");await Action("ui_accept");
+            if(fei.Gear.Hp!=1300 || fei.Gear.Fuel!=440 || menu.Status!="Used Fix Frame HP.")throw new Exception("Fix Frame HP did not repair a tenth of the Gear's HP for 60 fuel.");
+            await Capture(capture,"gear-option");
+            await Action("ui_cancel");await Action("ui_cancel");
+            if(menu.GearAbilities!=null || menu.GearScreen!=gear)throw new Exception("Cancel did not return from Gear Option.");
+            await Action("ui_down");await Action("ui_accept");
+            var etherList=menu.GearAbilities??throw new Exception("Gear Abilities did not open.");
+            if(etherList.Mode!=1 || etherList.Flag(0)!=AbilityRules.Shown || etherList.Flag(1)!=AbilityRules.Shown || etherList.Flag(2)!=0 || etherList.Entry(0).Name!="Guided Shot")throw new Exception("The Gear ether list is not Weltall's learned ethers, view only.");
+            await Capture(capture,"gear-abilities");
+            await Action("ui_accept");if(etherList.Targeting)throw new Exception("A Gear ether was usable from the menu.");
+            await Action("ui_cancel");
+            // Get ON - OFF writes only the mounted state.
+            await Action("ui_up",2);await Action("ui_accept");
+            if(gear.Option!=GearOption.Boarding || !fei.Mounted || !gear.Mounted)throw new Exception("Get on did not board Fei.");
+            await Capture(capture,"gear-boarding");
+            await Action("ui_accept");if(fei.Mounted)throw new Exception("Get off did not unboard Fei.");
+            await Action("ui_cancel");
+            if(menu.GearScreen!=null || state.Entry!=MainMenuEntry.Gear)throw new Exception("Cancel did not return from the Gear entry.");
+            await Action("ui_up",3);
+            // Debug Skill (item 34, 801e5178): fixed ability records for everyone, every character recruited.
+            bank[0]=new() {Item=34,Quantity=1};
+            await Action("ui_down");await Action("ui_accept");
+            items=menu.Items??throw new Exception("The Items entry did not open.");
+            if(!items.Usable(0))throw new Exception("Debug Skill is not usable from the field menu.");
+            await Action("ui_accept",3);
+            if(members[1].Abilities1!=0xfff0 || members[1].GearCommandFlags!=0xc000 || !members[8].Available || bank[0].Item!=0 || menu.Status!="Used Debug Skill.")throw new Exception("Debug Skill did not rewrite the ability records.");
+            await Capture(capture,"items-debug-skill");
+            await Action("ui_cancel");await Action("ui_up");
             await Action("ui_down",5);await Action("ui_accept");
-            if(menu.IsOpen || closed!=3 || state.RememberedCursor!=(int)MainMenuEntry.Items)throw new Exception("Exit did not leave the menu.");
-            GD.Print($"XENO_MAIN_MENU_PASS entries={catalog.Labels.Length} remembered_cursor=1 gear_refused=1 items_list=1 mark_use_swap=1 target_step=1 consume_clear=1 battle_only_inert=1 location_gate=1 drive=1 party_item=1 paging=1 status_recalculation=1 status_members=1 agility_quirk=1 equip_rows=1 equip_candidates=1 equip_preview=1 equip_exchange=1 equip_cancel=1 equip_full_stack_quirk=1 equip_exclusive_group=1 equip_member=1 equip_from_status=1 equip_ammunition=1 abilities_list=1 ability_use=1 ability_refusal=1 ability_ep_short=1 abilities_from_status=1 skills_list=1 closed={closed}");
+            if(menu.IsOpen || closed!=4 || state.RememberedCursor!=(int)MainMenuEntry.Items)throw new Exception("Exit did not leave the menu.");
+            GD.Print($"XENO_MAIN_MENU_PASS entries={catalog.Labels.Length} remembered_cursor=1 gear_refused=1 items_list=1 mark_use_swap=1 target_step=1 consume_clear=1 battle_only_inert=1 location_gate=1 drive=1 party_item=1 paging=1 status_recalculation=1 status_members=1 agility_quirk=1 equip_rows=1 equip_candidates=1 equip_preview=1 equip_exchange=1 equip_cancel=1 equip_full_stack_quirk=1 equip_exclusive_group=1 equip_member=1 equip_from_status=1 equip_ammunition=1 abilities_list=1 ability_use=1 ability_refusal=1 ability_ep_short=1 abilities_from_status=1 skills_list=1 deathblow_buttons=1 file_options=1 file_save=1 file_copy=1 file_delete=1 play_time=1 experience_to_next=1 gear_page=1 gear_mirror=1 gear_equip=1 gear_option=1 gear_abilities=1 gear_boarding=1 debug_skill=1 closed={closed}");
             GetTree().Quit();
         }
         catch(Exception error){GD.PushError(error.ToString());GetTree().Quit(1);}
+    }    /// <summary>A save store in memory: the rendered check never writes the player's save slots.</summary>
+    private sealed class MemorySlots : IMenuSaveSlots
+    {
+        private readonly bool[] _occupied=new bool[15];
+        public int Saved { get; private set; }
+        public int Count => _occupied.Length;
+        public bool Occupied(int slot) => _occupied[slot];
+        public string SaveFromMenu(int slot){_occupied[slot]=true;Saved++;return "";}
+        public string Delete(int slot){if(!_occupied[slot])return "This save slot is empty.";_occupied[slot]=false;return "";}
+        public string Copy(int source,int destination){if(!_occupied[source])return "This save slot is empty.";if(source==destination)return "Choose another slot.";_occupied[destination]=true;return "";}
     }
 }

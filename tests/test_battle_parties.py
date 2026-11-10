@@ -31,6 +31,8 @@ class StoryRosterTests(unittest.TestCase):
         for field in CAVE_FIELDS:
             for battle in (1,5,15):self.assertEqual(story_roster(field,battle),BattleRoster((0,3),True))
         for field in (15,53,57,58):self.assertEqual(story_roster(field,7),BattleRoster((0,2)))
+        for source in (0x800,0x80f,0x810,0x812,0x81f):self.assertEqual(story_roster(source,0),BattleRoster((0,2)))
+        self.assertIsNone(story_roster(0x820,0))
         for field in (22,23,24):self.assertEqual(story_roster(field,0),BattleRoster((0,1,2)))
 
     def test_lair_parties_follow_the_launching_field_and_formation(self):
@@ -83,6 +85,15 @@ class RosterInstallTests(unittest.TestCase):
         # A character outside the roster still resolves through the New Game record (tests, fixtures).
         self.assertEqual(subject.assigned_gear(2),3)
 
+    def test_guest_gear_formation_mounts_slot_zero_beside_character_ten_in_gear_eleven_hex(self):
+        # 801e5488: fighters are party slot 0, then character 10 twice; 801e5534 gives slots 1 and 2 Gear 0x11.
+        subject=importer(flags=0xb0,roster=BattleRoster((3,),True))
+        self.assertTrue(subject.escort)
+        self.assertEqual(subject.gear_slots(),((0,3,4),(1,10,0x11),(2,10,0x11)))
+        for roster in (BattleRoster((0,3),True),BattleRoster((3,)),BattleRoster((0,),both_forms=(0,))):
+            with self.assertRaisesRegex(ValueError,'exactly one mounted party member'):importer(flags=0xb0,roster=roster).gear_slots()
+        self.assertFalse(importer(flags=0xa0,roster=BattleRoster((3,),True)).escort)
+
     def test_on_foot_library_owns_no_gear_body_and_boarding_members_keep_their_slot(self):
         self.assertEqual(importer(roster=BattleRoster((0,2,3))).gear_slots(),())
         self.assertEqual(importer(roster=BattleRoster((0,),both_forms=(0,))).gear_slots(),((0,0,0),))
@@ -90,7 +101,7 @@ class RosterInstallTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'no assigned Gear'):importer(roster=BattleRoster((7,),True)).gear_slots()
 
     def test_install_refuses_what_the_formation_does_not_support(self):
-        with self.assertRaisesRegex(ValueError,'guest Gears'):importer(flags=0xa0|ESCORT_FLAG,roster=BattleRoster((3,),True)).install('unused')
+        with self.assertRaisesRegex(ValueError,'guest Gears'):importer(flags=0xa0|ESCORT_FLAG,roster=BattleRoster((3,))).install('unused')
         with self.assertRaisesRegex(ValueError,'No story party'):importer().install('unused')
         with self.assertRaisesRegex(ValueError,'No story party'):importer().rig_importers()
         scripted=importer(flags=0xe0,roster=BattleRoster((0,)));scripted.on_foot_event=lambda:None
@@ -109,6 +120,14 @@ class PartyBodyTests(unittest.TestCase):
         self.assertIn(('sprite_sound',3+0x52,'sound/battle.sprite.85'),compiler.audio_requests)
         for character in (11,-1,True,'3'):
             with self.assertRaisesRegex(ValueError,'Unverified party death'):compiler.party_death(character,0,dict(voice_tick=12,voice_sample=85,voice_enabled=True))
+
+    def test_death_drawing_without_a_voice_instruction_plays_silently(self):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        clip=compiler.party_death(6,2,dict(voice_tick=None,voice_sample=None,voice_enabled=False))
+        self.assertFalse(compiler.audio_requests)
+        commands=[command['type'] for node in clip['flow']['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
+        self.assertIn('actor.animation',commands);self.assertNotIn('sound.play',commands)
+        with self.assertRaisesRegex(ValueError,'Unverified party death'):compiler.party_death(6,1,dict(voice_tick=None,voice_sample=None,voice_enabled=True))
 
     def test_attack_programs_come_from_each_members_own_bundle(self):
         requested=[]
@@ -183,7 +202,7 @@ class SharedGearModelTests(unittest.TestCase):
 
 
 class PartyCharacterTests(unittest.TestCase):
-    def test_result_unlock_tables_cover_the_seven_characters_of_the_common_path(self):
+    def test_result_unlock_tables_cover_every_character(self):
         from asset_pipeline.battle_rules import BattleRulesCompiler
         resource=bytes(range(256))*16
         tables=BattleRulesCompiler.result_tables(resource,(0,5,6))
@@ -191,5 +210,35 @@ class PartyCharacterTests(unittest.TestCase):
         base=5*0x110
         self.assertEqual(tables['unlock_profiles']['5']['levels'],list(resource[base+0x100:base+0x10d]))
         self.assertEqual(tables['unlock_profiles']['5']['primary'][1][0],struct.unpack_from('<H',resource,base+14)[0])
-        for character in (7,8,9,10,True):
-            with self.assertRaisesRegex(ValueError,'characters 7 to 10'):BattleRulesCompiler.result_tables(resource,(character,))
+        for character in (11,-1,True):
+            with self.assertRaisesRegex(ValueError,'original roster'):BattleRulesCompiler.result_tables(resource,(character,))
+
+    def test_result_unlock_routines_follow_the_retail_dispatcher(self):
+        from asset_pipeline.battle_rules import BattleRulesCompiler
+        routines={character:BattleRulesCompiler.result_unlock_routines(character) for character in range(11)}
+        self.assertEqual([c for c,r in routines.items() if not r['primary']],[7,8])
+        self.assertEqual([c for c,r in routines.items() if not r['secondary']],[10])
+        self.assertEqual([c for c,r in routines.items() if r['derived_physical']],[0,1,2,3,4,5,6,9])
+        self.assertEqual([c for c,r in routines.items() if r['derived_ether']],[0,1,2,3,4,5,6,7])
+        self.assertEqual([c for c,r in routines.items() if r['gear_deathblow_levels']],[8])
+        self.assertEqual([(c,r['scaled_gear']) for c,r in routines.items() if r['scaled_gear']>=0],[(7,7)])
+        tables=BattleRulesCompiler.result_tables(bytes(range(256))*16,tuple(range(11)))
+        self.assertEqual(sorted(tables['unlock_profiles'],key=int),[str(c) for c in range(11)])
+
+
+class OnFootEventLinkTests(unittest.TestCase):
+    @staticmethod
+    def program(*commands):
+        return dict(catalog=[dict(id='e',nodes={'a':dict(transitions=[dict(automatic=True,commands=[dict(type='battle.character_animation',args=dict(character=c,animation=a),**{'await':False}) for c,a in commands])])})],source={})
+
+    def test_op3a_resolves_the_participant_like_801e5a98(self):
+        program=self.program((0,1),(5,6),(0x10,2),(0x12,4))
+        BattleAssetImporter.link_on_foot_event(program,(0,))
+        commands=program['catalog'][0]['nodes']['a']['transitions'][0]['commands']
+        # A lone party member holds slot 0, and 801e5a98 falls back to slot 0 for an absent character.
+        self.assertEqual([(c['type'],c['args']) for c in commands],[('actor.animation',dict(actor='0',animation=1)),('actor.animation',dict(actor='0',animation=6)),('actor.animation',dict(actor='3',animation=2)),('actor.animation',dict(actor='5',animation=4))])
+        self.assertEqual(program['source']['event_drawings'],{'0':[1,6],'3':[2],'5':[4]})
+
+    def test_op3a_rejects_live_party_order_attack_banks_and_absent_slots(self):
+        for commands,party,message in ((((0,1),),(0,2),'live party order'),(((0,1),),None,'live party order'),(((0,-1),),(0,),'attack-bank'),(((0x1e,1),),(0,),'participant')):
+            with self.assertRaisesRegex(ValueError,message):BattleAssetImporter.link_on_foot_event(self.program(*commands),party)

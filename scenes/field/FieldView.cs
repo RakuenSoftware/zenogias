@@ -16,6 +16,7 @@ public partial class FieldView : Node3D, IScenePresentation
 {
     public FieldScene Field = null!;
     public FieldCompass? Compass { get; private set; }
+    public WorldMapMinimap? Minimap { get; private set; }
     private readonly Dictionary<string, CharacterAsset> _characterAssets = new();
     public FieldDefinition Definition { get; protected set; } = null!;
     public readonly Dictionary<int, string> PartyActors = new();
@@ -28,6 +29,8 @@ public partial class FieldView : Node3D, IScenePresentation
     public XenoPaletteFades? PaletteFades { get; private set; }
     public XenoScreenPicture? ScreenPicture { get; private set; }
     public XenoTextureRegions? TextureRegions { get; private set; }
+    /// <summary>Pictures composed from VRAM words at run time (texture copies that read each other, texture movies, mode-5 field change).</summary>
+    public XenoVramPictures? Vram { get; private set; }
     public override void _Notification(int what)
     {
         if (what != NotificationPredelete) return;
@@ -42,10 +45,11 @@ public partial class FieldView : Node3D, IScenePresentation
         using var content = _assets.FieldContent(identifier); if (content.Count == 0) { _loop.FieldFailed("Missing installed field " + _loop.FieldId); return; }
         using var Document = content["document"].AsGodotDictionary(); using var Textures = content["textures"].AsGodotDictionary(); Definition=new(Document); Field = new FieldScene { AdditiveHighlightLimit = 4 }; AddChild(Field);
         var result = Field.LoadField(Document, Textures); if (result != Error.Ok) { _loop.FieldFailed("Cannot construct installed field: " + result); return; } Field.ControlEnabled = !battle;
-        if (!battle) { if (Field.ScreenLayer==null) Field.CreateScreenLayer(); Compass=FieldCompass.Install(Field,Document,Textures); }
+        if (!battle) { if (Field.ScreenLayer==null) Field.CreateScreenLayer(); Compass=FieldCompass.Install(Field,Document,Textures); Minimap=WorldMapMinimap.Install(Field,Document,Textures,()=>ScriptEvents?.World); }
         PaletteFades = XenoPaletteFades.Load(Field, Document, Textures);
         ScreenPicture = XenoScreenPicture.Load(Field, Document, Textures);
         TextureRegions = XenoTextureRegions.Load(Field, Document, Textures);
+        Vram = XenoVramPictures.Load(Field, Document, Textures, _assets.FieldData(Document));
         if (!battle && (_loop.FieldId == 1 || _loop.FieldId is >= 5 and <= 14) && SetRoundedArchitecture(true) != Error.Ok) { _loop.FieldFailed("Cannot prepare rounded Lahan architecture."); return; }
         var lighting = Document.GetValueOrDefault("lighting", new GDictionary()).AsGodotDictionary();
         bool linearLighting = lighting.GetValueOrDefault("color_space", "").AsString() == "linear";

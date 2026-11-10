@@ -29,8 +29,14 @@ public sealed partial class XenoSceneBindings
             int axis=index;string address="presentation/camera/live/rotation/"+"xyz"[axis];
             Number(address,_=>
             {
+                // Battle 800c15a4 places the eye at target - r*M[:,0] with M = RotMatrix(x,y,0) = Rx*Ry (8003f738),
+                // so the view direction is r*(cos y, sin x sin y, -cos x sin y). The angles 99 copies must rebuild
+                // the current eye through that product: invert it, keeping sin y's sign with -z (yaw continuity).
                 var delta=scene.CameraTarget-scene.CameraEye;double x=Math.Floor(delta.X*64),y=Math.Floor(-delta.Y*64),z=Math.Floor(delta.Z*64);
-                return axis==0?-Math.Atan2(y,Math.Sqrt(x*x+z*z)):axis==1?-Math.Atan2(z,x):0;
+                double sign=z>0?-1:1,sinYaw=sign*Math.Sqrt(y*y+z*z);
+                // 800d30b0 holds 4096-per-turn integers; the recovered angle is that integer.
+                double angle=axis==0?(y==0 && z==0?0:Math.Atan2(y*sign,-z*sign)):axis==1?Math.Atan2(sinYaw,x):0;
+                return Math.Round(angle*4096/Math.Tau)*Math.Tau/4096;
             },(_,_)=>throw new InvalidOperationException("The live camera orientation is read-only."));ReadDependency(address,"_event_clock");
         }
         // The follow camera in retail units: 800af9e6 heading (4096 per turn; a0 stores sector<<9, which the

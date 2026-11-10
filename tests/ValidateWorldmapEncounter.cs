@@ -10,8 +10,7 @@ namespace Xeno.Tests;
 /// until the retail step timer and selection start a battle from encounter region 0, escapes through the battle
 /// menu and resumes the same map. Arguments: --installation=&lt;root&gt; --assets=&lt;assets.json&gt; --seed=&lt;campaign
 /// seed&gt; --step=&lt;due step&gt; --formation=&lt;index&gt; from tests/validate_worldmap_encounters.py, --capture=&lt;png prefix&gt;.
-/// A map whose formations are not all installed is not armed in play; this check arms it for the one formation
-/// its seed selects and reports that.</summary>
+/// The map must be armed by its installation (every formation its regions can select is installed).</summary>
 public partial class ValidateWorldmapEncounter : Node
 {
     private static readonly string[] Directions=["ui_down","ui_right","ui_up","ui_left"];
@@ -65,7 +64,7 @@ public partial class ValidateWorldmapEncounter : Node
             var map=loop.FieldView!; var field=map.Field; var campaign=loop.Campaign!; var fei=campaign.Roster.Get(0); var program=map.ScriptEvents!;
             var encounters=map.ScriptState!.WorldMap??throw new InvalidOperationException("The installed map has no encounter owner.");
             if (campaign.Variables.Read(0,false)>=24 || encounters.Package.Configuration!=0) throw new InvalidOperationException("The check needs the opening map.");
-            bool production=encounters.Armed; encounters.Armed=true; campaign.RandomSeed=seed; uint gold=campaign.Gold;
+            bool production=encounters.Armed; if (!production) throw new InvalidOperationException("The installed opening map is not armed: a formation of its regions is missing."); campaign.RandomSeed=seed; uint gold=campaign.Gold;
             var start=field.Actors[field.PlayerId].Position;
             for (int tick=0;tick<30;tick++) { loop._PhysicsProcess(1d/30); if (loop.Failure!="") throw new InvalidOperationException(loop.Failure); }
             if (encounters.Steps!=0 || campaign.RandomSeed!=seed || loop.NativeBattle!=null || encounters.Period!=encounters.Package.FootPeriod || encounters.Count!=1) throw new InvalidOperationException("Standing still stepped the encounter timer or drew from the campaign seed.");

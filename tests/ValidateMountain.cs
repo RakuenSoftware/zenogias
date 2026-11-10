@@ -363,20 +363,41 @@ public partial class ValidateMountain : Node
                 }
                 GD.Print($"XENO_BURNING_LAHAN_STORY_PASS original_events=1 continuous_battles={(aftermathOnly?0:1)} post_battle_field=3 exile_scene=1 worldmap=1024 progress=24");
                 if(loop.WorldMapConfiguration!=1)throw new InvalidOperationException("Exile retained the pre-attack world-map configuration.");
-                bool forestEntrance=false;
-                for(int tick=0;tick<1800;tick++)
+                // Held eight-way pad input toward the forest, as a player walks; the armed map's random battles are
+                // fought or escaped through the battle's own command ring (MapBattlePlayer).
+                bool forestEntrance=false;var mapBattles=new MapBattlePlayer();var mapView=loop.FieldView!;int mapStill=0;Vector3 mapLast=default;
+                for(int tick=0;tick<12000;tick++)
                 {
-                    var map=loop.FieldView!.Field;map.SetPhysicsProcess(false);
-                    var target=new Vector3(461.73047f,0,-176.25f);
-                    var delta=target-map.Actors[map.PlayerId].Position;delta.Y=0;
-                    map.MoveActor(delta.Normalized(),1d/30);
+                    foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right"})Input.ActionRelease(action);
+                    if(loop.Failure!="")throw new InvalidOperationException(loop.Failure);
+                    if(loop.FieldId<0)throw new InvalidOperationException("A map battle on the way to the forest defeated the party.");
+                    if(mapBattles.Drive(loop,tick,"exile")){loop._PhysicsProcess(1d/60);if(tick%8==0)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);continue;}
+                    if(loop.Paused || GetNode<SceneManager>("/root/SceneManager").IsTransitioning || !ReferenceEquals(loop.FieldView,mapView)){await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);continue;}
+                    var map=mapView.Field;map.SetPhysicsProcess(false);
+                    if(map.InputPrompt.Visible && map.InputPrompt.Text=="Blackmoon Forest") {forestEntrance=true;break;}
+                    if(map.ControlEnabled)
+                    {
+                        var player=map.Actors[map.PlayerId];var delta=new Vector3(461.73047f,0,-176.25f)-player.Position;delta.Y=0;delta=delta.Normalized();
+                        Vector2 axis=default;float best=float.NegativeInfinity;
+                        for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)
+                        {
+                            if(x==0 && y==0)continue;
+                            var travel=map.Camera.Basis.X*x+map.Camera.Basis.Z*y;travel.Y=0;travel=travel.Normalized();
+                            if(!map.SurfacePosition(player.Position+travel*(map.MovementSpeed/(float)map.PresentationHz),map.PlayerTriangle,map.WalkLayer,new(Class:map.MovementClasses.Player)).Ok)continue;
+                            float score=travel.Dot(delta);if(score>best){best=score;axis=new(x,y);}
+                        }
+                        if(axis.X!=0)Input.ActionPress(axis.X>0?"ui_right":"ui_left");if(axis.Y!=0)Input.ActionPress(axis.Y>0?"ui_down":"ui_up");
+                        map._PhysicsProcess(0);
+                        mapStill=player.Position.DistanceTo(mapLast)<.005f?mapStill+1:0;mapLast=player.Position;
+                        if(mapStill>240)throw new InvalidOperationException($"The exile walk stopped at {player.Position}.");
+                    }
                     loop._PhysicsProcess(1d/30);
                     if(tick%8==0)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
-                    if(loop.Failure!="")throw new InvalidOperationException(loop.Failure);
-                    if(map.InputPrompt.Visible && map.InputPrompt.Text=="Blackmoon Forest") {forestEntrance=true;break;}
                 }
+                foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right"})Input.ActionRelease(action);
                 if(!forestEntrance)throw new InvalidOperationException("Fei could not walk from exile arrival to the original Blackmoon Forest entrance.");
-                GD.Print("XENO_BLACKMOON_APPROACH_PASS original_worldmap_configuration=1 physical_traversal=1 source_entrance_prompt=1");
+                var exileEncounters=mapView.ScriptState!.WorldMap;
+                GD.Print($"XENO_BLACKMOON_APPROACH_PASS original_worldmap_configuration=1 physical_traversal=1 held_input=1 source_entrance_prompt=1 armed={(exileEncounters?.Armed==true?1:0)} steps={exileEncounters?.Steps} map_battles={mapBattles.Battles} victories={mapBattles.Victories} escapes={mapBattles.Escapes} battle_inputs={mapBattles.Inputs} hp={loop.Campaign.Roster.Get(0).Hp}");
                 foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--forest-world-out="))
                 {
                     using var output=System.IO.File.Create(argument[19..]);using var writer=new System.Text.Json.Utf8JsonWriter(output);loop.Campaign.WriteSave(writer);

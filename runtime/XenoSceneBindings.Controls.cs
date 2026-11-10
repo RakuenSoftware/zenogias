@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using Godot;
 using Wol.Engine.Flow;
+using Wol.Engine.World;
 
 namespace Xeno;
 
@@ -37,8 +38,51 @@ public sealed partial class XenoSceneBindings
             bool running=!blocked && (buttons&0x40)!=0;
             // fe d9: 8009f950 reads the d-pad heading from the table turned by half a turn.
             if (field.ControlsReversed!=0) axis=-axis;
-            return scene.SetActorControlInput(actor,axis,!blocked && (field.Input.Pressed&0x80)!=0,running?2:1,running?"run":null);
+            bool jump=!blocked && (field.Input.Pressed&0x80)!=0;
+            // fe ae: while enabled the pad controller (8009f848) launches instead of jumping.
+            if (field.Launch.Enabled!=0) return Launch(scene,field,actor,axis,jump,running);
+            field.Launch.Flight=null;
+            return scene.SetActorControlInput(actor,axis,jump,running?2:1,running?"run":null);
         });
         return _=>prepared;
+    }
+
+    /// <summary>The fe ae pad controller (8009f848..8009f90c) and the launch it starts. A press of 0x80 with the counter
+    /// at zero, no menu request (800adb64) and a surface that does not block the body's class (80081f5c) sets flags0
+    /// 0x800 and entity+e8 = 0xff, so the launch animation restarts even in mid-air (no flags0 0x1800 test), and loads
+    /// the counter with the register's frames; the counter then drops by one every frame. The mover (80083034) leaves
+    /// the forward speed to the animation's a0/a5 and keeps it only while a direction is held (80082f70 clears the
+    /// sprite velocity otherwise). A restarted animation clears the velocity (80023658), so a mid-air launch falls under
+    /// the launch gravity through its takeoff frames before the animation's a1 sets the upward velocity again.</summary>
+    private static Error Launch(FieldScene scene,XenoFieldState field,string actor,Vector2 axis,bool pressed,bool running)
+    {
+        var launch=field.Launch; ref var jump=ref scene.PlayerJump; var body=scene.Actors[actor];
+        if (launch.Flight is { } inFlight)
+        {
+            if (!jump.Active || jump.Animation!=inFlight.Animation) launch.Flight=null;
+            else if (launch.Restarted && jump.Elapsed>=inFlight.TakeoffTicks)
+            {
+                jump=new() { Active=true, Origin=body.Position.Y, Animation=inFlight.Animation, Hz=inFlight.Hz, VelocityPerTick=inFlight.VelocityPerTick, GravityPerTick=inFlight.GravityPerTick };
+                launch.Restarted=false;
+            }
+        }
+        if (pressed && launch.Counter==0 && scene.WalkLayer is { } layer && (uint)scene.PlayerTriangle<(uint)layer.Triangles.Length)
+        {
+            int movementClass=scene.ActorPhysics.GetValueOrDefault(actor)?.MovementClass ?? scene.MovementClasses.Player;
+            if ((layer.Triangles[scene.PlayerTriangle].JumpBlockedClasses&(movementClass>>1))==0)
+            {
+                string animation="animation."+launch.Animation.ToString(CultureInfo.InvariantCulture);
+                var flight=CharacterLaunches.Find(scene.CharacterDefinitions[actor],animation);
+                if (flight==null) return Error.Unavailable;
+                bool airborne=jump.Active;
+                jump=new() { Active=true, Origin=body.Position.Y, Animation=animation, Hz=flight.Hz, TakeoffTicks=airborne?0:flight.TakeoffTicks,
+                    VelocityPerTick=airborne?0:flight.VelocityPerTick, GravityPerTick=flight.GravityPerTick };
+                scene.ActorForcedAnimations[actor]=animation; scene.AnimationStates.Remove(actor);
+                launch.Flight=flight; launch.Elapsed=0; launch.Restarted=airborne; launch.Counter=unchecked((short)launch.Ticks);
+            }
+        }
+        if (launch.Counter!=0) launch.Counter--;
+        float speed=launch.Flight is { } current ? current.Speed(launch.Elapsed++) : running?2:1;
+        return scene.SetActorControlInput(actor,axis,false,speed,launch.Flight==null && running?"run":null);
     }
 }

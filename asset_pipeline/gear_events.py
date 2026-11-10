@@ -25,9 +25,11 @@ class GearEventCompiler:
         for _ in range(count):
             if offset<0 or offset+3>len(data):raise ValueError('Truncated timed Gear event.')
             frame,kind = struct.unpack_from('<hB',data,offset)
-            length = {1:20,2:18,4:28,5:8,6:4,7:6,8:10}.get(kind)
+            # Types 3 and 4 share handler 800ae824 (table 8007075c): one emitter record whose mode byte
+            # (type-3, stored at +2 by 800a32d8) selects screen (0) or world (1) samples.
+            length = {1:20,2:18,3:28,4:28,5:8,6:4,7:6,8:10}.get(kind)
             if length is None:raise ValueError(f'Untranslated timed Gear event type {kind}.')
-            if kind in (2,4):
+            if kind in (2,3,4):
                 if offset+6>len(data):raise ValueError('Truncated timed Gear ribbon event.')
                 if not data[offset+4]:length=6
             if offset+length>len(data):raise ValueError('Truncated timed Gear event.')
@@ -39,7 +41,7 @@ class GearEventCompiler:
                 event.update(slot=raw[3],enabled=bool(raw[4]))
                 if event['enabled']:event.update(detached=bool(raw[5]),bone=raw[6],color=list(raw[7:10]),offset=list(struct.unpack_from('<3h',raw,10)),radius=struct.unpack_from('<H',raw,16)[0])
             elif kind==6:pass # Retail 800aeaa4 publishes hit displays, then advances four bytes.
-            elif kind==4:
+            elif kind in (3,4):
                 event.update(slot=raw[3],enabled=bool(raw[4]))
                 if event['enabled']:event.update(bone=raw[5],interval=raw[6],lifetime=raw[7],initial_color=list(raw[8:11]),end_color=list(raw[11:14]),start=list(struct.unpack_from('<3h',raw,14)),end=list(struct.unpack_from('<3h',raw,20)),semitransparent=bool(raw[26]))
             elif kind==7:event.update(bone=raw[4],visible=bool(raw[5]&1))
@@ -134,11 +136,15 @@ class GearEventCompiler:
                 if bone*4>len(links):raise ValueError('Timed Gear visibility references an absent bone.')
                 if bone and struct.unpack_from('<h',links,(bone-1)*4)[0]>=0:
                     commands.append(dict(type='rig.part_visible',args=dict(actor=actor,part=f'Part{bone-1}',visible=record['visible'])))
-            elif record['type']==4:
-                # Retail 800ae824..800ae938 configures the rig's world-space
-                # strip emitter. 800a05a0..800a07e8 samples its bone endpoints;
-                # existing strips continue fading after the emitter is stopped.
+            elif record['type'] in (3,4):
+                # Retail 800ae824..800ae938 configures the rig's strip emitter.
+                # Type 4 (mode 1) samples world-space bone endpoints (800a05a0..800a07e8,
+                # MVMVA); type 3 (mode 0) samples their projected screen points instead
+                # (800a0368..800a059c, RTPS), and 800a2fd8 draws those pieces (+0e = 0)
+                # with the stored screen coordinates in the first ordering-table slot, in
+                # front of the scene. Existing strips continue fading after a stop.
                 args=dict(actor=actor,slot=record['slot'],enabled=record['enabled'])
+                if record['type']==3 and record['enabled']:args['screen_space']=True
                 if record['enabled']:
                     if record['lifetime']<1 or max(1,min(record['interval'],7))>record['lifetime']:raise ValueError('Unverified Gear ribbon sampling interval.')
                     if record['bone']*4>len(links):raise ValueError('Gear ribbon references an absent bone.')
@@ -296,7 +302,7 @@ class GearEventCompiler:
             # OP4A with a literal slot (800ace70 -> 800acfd8) writes the X/Z of the object OP1F selected (s4), so it
             # also places a foreign Gear; FB and the relative selectors resolve against that object (800af438 with
             # a0=s4) and are not converted there.
-            if controlled!=self.actor and op not in (0x1f,0x40,0x6d) and not (op==0x4a and arg<13):raise ValueError('Unconverted instruction on a selected foreign Gear.')
+            if controlled!=self.actor and op not in (0x1f,0x27,0x40,0x48,0x6d) and not (op==0x4a and arg<13):raise ValueError(f'Unconverted instruction {op:#x} at {pc:#x} on a selected foreign Gear.')
             commands,effects,length,blocking,terminal = [],[],2,False,False
             branches=None
             guard=None
@@ -513,7 +519,8 @@ class GearEventCompiler:
             elif op==0x48:
                 # mecha.m36=0 overwrites root altitude from the terrain after
                 # animation/motion; nonzero preserves its animated jump height.
-                commands.append(dict(type='rig.terrain_follow',args=dict(actor=self.actor,enabled=arg==0)))
+                # Retail 800ace34 stores it at +36 of the OP1F-selected object (s4).
+                commands.append(dict(type='rig.terrain_follow',args=dict(actor=controlled,enabled=arg==0)))
             elif op==0x4f:
                 if not geometry or not arg:raise ValueError('Unresolved Gear destination velocity.')
                 commands.append(dict(type='actor.motion',args=dict(actor=self.actor,local=True,heading_offset=getattr(self.rig,"model_yaw",math.pi),ticks=arg*sample_ticks),args_from=dict(destination=resource+['anchor'])))
@@ -640,8 +647,10 @@ class GearEventCompiler:
                     if kind=='distance':effects.append(dict(op='copy',path=path+['radius'],value_path=resource+['step']))
                     elif kind=='timer':effects.append(dict(op='set',path=path+['ticks'],value=max(1,struct.unpack_from('<H',self.code,pc+2)[0]*sample_ticks)))
             elif op==0x27:
-                # Retail rebuilds cached bone matrices (8009ef3c/8009f1c4).
-                # Native Node3D transforms propagate those matrices automatically.
+                # Retail 800ac520 rebuilds the cached bone matrices (8009ef3c, or 8009f1c4 when +37 is set) of
+                # the object OP1F selected (s4), which may be a foreign Gear (Brigandier Deathblows, records 7
+                # and 11, run it on the target). Native Node3D transforms propagate those matrices
+                # automatically for any rig, so the selection does not matter here.
                 pass
             elif op in (0x28,0x29):
                 length=4
@@ -687,7 +696,14 @@ class GearEventCompiler:
                 # setupMechaForEvent explicitly initializes this target's
                 # damage type to zero. The introductory scripted battle has
                 # no combat damage evaluation that changes it.
-                if context.get('cinematic_without_damage_display',False):
+                if arg==8:
+                    # 800acb50..800acb94: selector 8 ignores the result and requires every
+                    # recipient to be a Gear whose rig flag word (+4ah) has bit 2. With or
+                    # without a damage display, the result packet does not enter it.
+                    recipient=geometry.get(self.target,{})
+                    if recipient.get('rig') and 'rig_flags' not in recipient:raise ValueError('Unresolved recipient Gear rig flags.')
+                    selected=bool(recipient.get('rig')) and bool(recipient['rig_flags']&2)
+                elif context.get('cinematic_without_damage_display',False):
                     # Damage type zero is the HP/EP damage group, branch selector 0.
                     if arg not in (0,4,5):raise ValueError('Unresolved cinematic Gear damage branch.')
                     selected=arg==0

@@ -18,7 +18,9 @@ public partial class TitleLoop : Node
     public int SoundMode, FieldId = -1, FieldEntry, SceneTickHz = 60;
     public bool FieldGearGraphics { get; private set; }
     // Retail world-map configuration changes when the exile scene sets progress24.
-    public int WorldMapConfiguration => (Campaign?.Variables.Read(0,false)??0)>=24 ? 1 : 0;
+    /// <summary>0x80071b9c: the story map for arrival modes below 8 is chosen by progress against 0x8009b566.</summary>
+    private static readonly int[] WorldMapThresholds=[24,54,135,149,186,198,204,237];
+    public int WorldMapConfiguration { get { int progress=Campaign?.Variables.Read(0,false)??0,configuration=0; foreach(int threshold in WorldMapThresholds) if(progress>=threshold) configuration++; return configuration; } }
     public float Volume = 1;
     public bool Stereo => SoundMode != 2;
     public readonly AudioEffectStereoEnhance SoundWidth = new();
@@ -43,7 +45,7 @@ public partial class TitleLoop : Node
     private SceneManager _scenes = null!;
     public void FieldFailed(string detail)
     {
-        Failure = detail; Paused = true; DropBattleEntry(); if (IsInstanceValid(FieldView)) FieldView!.Field.SetPhysicsProcess(false); GD.PushError(detail);
+        Failure = detail; Paused = true; DropBattleEntry(); DropFieldChange(); if (IsInstanceValid(FieldView)) FieldView!.Field.SetPhysicsProcess(false); GD.PushError(detail);
         if (DisplayServer.GetName() == "headless") return;
         if (FailureDialog == null)
         {
@@ -56,7 +58,9 @@ public partial class TitleLoop : Node
         CloseSaveSlots(); _loadedCheckpoint = null; RetireTitle();
         if (IsInstanceValid(FieldView)) FieldView!.RetireTypedEvents();
         if (_nativeSuspendedField is { } suspended && IsInstanceValid(suspended.View)) suspended.View.RetireTypedEvents();
-        _nativeSuspendedField=null; Campaign=null; NativeBattle=null; _nativeMovieOwner=null; _nativeMovieReceipt=null; DropBattleEntry();
+        _nativeSuspendedField=null; Campaign=null; NativeBattle=null; _nativeMovieOwner=null; _nativeMovieReceipt=null; DropBattleEntry(); DropFieldChange();
+        if (_battlingSuspendedField is { } bout && IsInstanceValid(bout.View)) bout.View.RetireTypedEvents();
+        _battlingSuspendedField=null; ActiveBattling=null;
 
         for (int channel = 0; channel < 8; channel++) Audio.StopSound(channel);
         // 800790a8: a field that starts with battle result 1 frees the piece an encounter kept (80085eec).
@@ -94,7 +98,7 @@ public partial class TitleLoop : Node
             {
                 var request=NativeBattle??throw new InvalidOperationException("Native combat has no campaign handoff.");
                 using var combat=System.Text.Json.JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[$"battle.{request.Field}.{request.Formation}.combat"]));
-                view.LoadBattle(source,combat.RootElement,Campaign??throw new InvalidOperationException("Native combat has no campaign."));
+                view.LoadBattle(source,combat.RootElement,Campaign??throw new InvalidOperationException("Native combat has no campaign."),request.RunsPartyEntry);
             }
             else view.LoadTypedEvents(source,Campaign,_loadedCheckpoint);
             _loadedCheckpoint=null; Campaign=view.ScriptEvents!.World;
@@ -112,6 +116,17 @@ public partial class TitleLoop : Node
                 scene.SnapCamera(Wol.Engine.World.CameraPart.Target,target+new Vector3(0,.5f,0));
                 _worldMapArrival=null;
             }
+            // 800a5c40 starts the new field's fade-in (and, in modes 2 to 5, draws the old frame over its first frames).
+            if (NativeBattle==null && _fieldChange is { Phase:FieldChangeOverlay.Stage.Loading } change)
+            {
+                // Mode 5 (800a62a4) moves the old frame into the new field's VRAM at (320,255) before its first frames.
+                if (change.Mode==5 && change.Picture is { } old && view.Vram is { } vram)
+                {
+                    using var frame=old.GetImage(); var written=vram.WriteOldFrame(frame);
+                    if (written!=Error.Ok) throw new InvalidOperationException("The mode-5 field change could not move the old frame: "+written);
+                }
+                change.Enter(view.Field,SceneTickHz);
+            }
             // A battle stays halted under its entry routine, which resumes it (800b8098 returns before the battle runs).
             if (NativeBattle==null) { Paused=false; ApplyCampaignHandoff(); }
         }
@@ -120,7 +135,7 @@ public partial class TitleLoop : Node
 
     public override void _Ready()
     {
-        _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); _scenes = GetNode<SceneManager>("/root/SceneManager"); Audio = new AudioDirector(); AddChild(Audio); Shop = new ShopMenu(); AddChild(Shop); GearShop = new GearShopMenu(); AddChild(GearShop); PartyOrganization = new PartyOrganizationMenu(); AddChild(PartyOrganization); NameEntry = new NameEntryMenu(); AddChild(NameEntry); MainMenu = new MainMenu(); AddChild(MainMenu);
+        _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); _scenes = GetNode<SceneManager>("/root/SceneManager"); Audio = new AudioDirector(); AddChild(Audio); Shop = new ShopMenu(); AddChild(Shop); GearShop = new GearShopMenu(); AddChild(GearShop); PartyOrganization = new PartyOrganizationMenu(); AddChild(PartyOrganization); NameEntry = new NameEntryMenu(); AddChild(NameEntry); MainMenu = new MainMenu { SaveSlots=this }; AddChild(MainMenu);
         using var config = new ConfigFile(); if (config.Load(Preferences) == Error.Ok)
         {
             SoundMode = Math.Clamp(config.GetValue("audio", "mode", 0).AsInt32(), 0, 2); Volume = Mathf.Clamp(config.GetValue("audio", "volume", 1f).AsSingle(), 0, 1);
@@ -155,6 +170,7 @@ public partial class TitleLoop : Node
     }
     public override void _PhysicsProcess(double delta)
     {
+        AdvancePlayTime(delta);
         if (Paused || Failure != "" || GetTree().Paused) return;
         if (Title != null && FieldId < 0)
         {
@@ -182,6 +198,10 @@ public partial class TitleLoop : Node
     }
 
     /// <summary>The held pad word in the original layout; 0x10 is the menu button.</summary>
+    private static readonly StringName GuardAction = "field_camera_left", ShotAction = "field_camera_right";
+    /// <summary>The Battling pad word (80076884): triangle 0x10 attack A, circle 0x20 attack B, cross 0x40 boost, square 0x80
+    /// jump, L1 0x04 guard, R1 0x08 ether shot and the d-pad, on the shared actions that stand for those buttons.</summary>
+    public static int BattlingButtons() => SourceButtons() | (Input.IsActionPressed(GuardAction)?0x04:0) | (Input.IsActionPressed(ShotAction)?0x08:0);
     public static int SourceButtons() => (Input.IsActionPressed(AcceptAction)?0x20:0)|(Input.IsActionPressed(CancelAction)?0x40:0)|(Input.IsActionPressed(JumpAction)?0x80:0)|(Input.IsActionPressed(MediumAction)?0x10:0)|(Input.IsActionPressed(UpAction)?0x1000:0)|(Input.IsActionPressed(RightAction)?0x2000:0)|(Input.IsActionPressed(DownAction)?0x4000:0)|(Input.IsActionPressed(LeftAction)?0x8000:0);
 
     public override void _Input(InputEvent @event)

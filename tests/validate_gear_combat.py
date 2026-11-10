@@ -8,6 +8,7 @@ and commands, never these instructions:
 * 80083948  Gear attack input (menu 19h), with 80086b88/80086f98/80087af0
 * 8009c4b4  attack-level update after each calculated result
 * 80082d4c  Charge command (menu 12h)
+* 8009ada0  turn-end status results, with 80085618 applying the fuel result (10) at each turn end (80085b58)
 """
 import hashlib
 import itertools
@@ -100,6 +101,7 @@ def verify_scope(overlay):
 
 
 def main():
+    from unicorn.mips_const import UC_MIPS_REG_A1,UC_MIPS_REG_V0
     root=Path(__file__).resolve().parents[1]
     disc_path=next((argument for argument in sys.argv[1:] if not argument.startswith('--')),root/'disc1.bin')
     with XenogearsDisc(disc_path) as disc:
@@ -113,7 +115,7 @@ def main():
     verify_scope(overlay)
     # Table 800c34cc maps a record index to its learned bit; the converter assumes identity for 0..14.
     assert overlay[0x800c34cc-0x8006faf0:0x800c34cc-0x8006faf0+15]==bytes(range(15))
-    cases=[];entries=[];charges=[]
+    cases=[];entries=[];charges=[];drains=[]
     # Battle entry: retail derives the ceiling from the learned Gear Deathblow word and folds part bonuses.
     for slot,character in ((0,0),(1,3)):
         machine=Retail(overlay,records[character],slot,character);gear=bytearray(kernel[0x978+gears[character]*0xa4:0x978+(gears[character]+1)*0xa4])
@@ -153,7 +155,21 @@ def main():
                     machine.number(STATE+0x2dd,0x12,'B');machine.number(0x800d3014,4,'B');machine.call(0x80082d4c,slot)
                     charges.append(dict(name=f'charge_{slot}_{level}_{fuel}_{capacity}_{status}',slot=slot,level=level,fuel=fuel,capacity=capacity,status7c=status,gear_status82=0x10 if status else 0,gear_status7c=0x1b0 if status else 0,
                         expected=dict(fuel=machine.half(base+0xa4+0x38),entity_flags=machine.byte(base+0x15a)&0x7f,level=machine.byte(base+0x148),status7c=machine.half(base+0x7c),gear_status7c=machine.half(base+0xa4+0x7c),done=machine.byte(STATE+0x2de))))
-    fixture=dict(encounter=encounter,characters=characters,entries=entries,cases=cases,charges=charges)
+        # Turn end (80072220 -> 80085b58): 8009ada0 yields the fuel result; 80085618 applies it (800859cc).
+        for gear7c in (0,0x80):
+            for gear80 in (0,0x8000):
+                for status in (0,0x8000):
+                    for fuel,capacity in ((500,1200),(30,1200),(0,49),(1000,2550),(5,65535)):
+                        machine.reset(gear,learned=0x1ff0,level=0,maximum=3,fuel=fuel,disabled=0);base=ENTITY+slot*0x170
+                        machine.number(base+0xa4+0x3a,capacity,'H');machine.number(base+0x7c,status,'H');machine.number(base+0x120,gear7c,'H');machine.number(base+0x124,gear80,'H')
+                        machine.write(0x801f0000,bytes(12));machine.cpu.reg_write(UC_MIPS_REG_A1,0x801f0000);machine.call(0x8009ada0,slot)
+                        produced=machine.cpu.reg_read(UC_MIPS_REG_V0);out=struct.unpack('<3I',machine.cpu.mem_read(0x1f0000,12))
+                        if produced and out[2]:
+                            machine.write(0x800c4000,b'\xff'*11);machine.number(0x800c4000+slot,10,'B');machine.number(0x800c3fe8+slot*2,out[2],'H')
+                            machine.number(STATE+0x2da,0,'B');machine.write(0x800d2dcc,bytes(11));machine.number(0x800d2dcc+slot,1,'B');machine.call(0x80085618,0)
+                        drains.append(dict(name=f'drain_{slot}_{gear7c:x}_{gear80:x}_{status:x}_{fuel}_{capacity}',slot=slot,gear_status7c=gear7c,gear_status80=gear80,status7c=status,fuel=fuel,capacity=capacity,
+                            expected=dict(amount=out[2] if produced else 0,fuel=machine.half(base+0xa4+0x38))))
+    fixture=dict(encounter=encounter,characters=characters,entries=entries,cases=cases,charges=charges,drains=drains)
     export=next((argument[9:] for argument in sys.argv if argument.startswith('--export=')),None)
     if export:
         Path(export).write_text(json.dumps(fixture));print(f'XENO_GEAR_COMBAT_EXPORTED inputs={len(cases)} entries={len(entries)} charges={len(charges)}');return
@@ -162,7 +178,7 @@ def main():
         result=subprocess.run(['dotnet','run','--project','tests/domain/XenoDomainContracts.csproj','--','--gear-combat-cases='+str(path)],cwd=root,capture_output=True,text=True,timeout=600)
         assert result.returncode==0 and 'XENO_NATIVE_GEAR_COMBAT_PASS' in result.stdout,result.stdout[-3000:]+result.stderr[-3000:]
         print(''.join(line+'\n' for line in result.stdout.splitlines() if line.startswith('XENO_NATIVE_GEAR_COMBAT_PASS')),end='')
-    print(f'XENO_RETAIL_GEAR_COMBAT_PASS inputs={len(cases)} entries={len(entries)} charges={len(charges)} source_handlers=5')
+    print(f'XENO_RETAIL_GEAR_COMBAT_PASS inputs={len(cases)} entries={len(entries)} charges={len(charges)} drains={len(drains)} source_handlers=7')
 
 
 if __name__=='__main__':main()
