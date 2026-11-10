@@ -422,6 +422,8 @@ public partial class ValidateTransport:Node
                                 if(stage==Stage.CavePower && chamberStage==1 && !terminalRead && path.Count==1 && aim.Length()<.35f)aim=field.Actors["6"].Position-player.Position; // Face the console instead of stepping across the waypoint.
                                 if(stage==Stage.CaveSensor && chamberStage==0 && path.Count==1){aim=field.Actors["6"].Position-player.Position;aim.Y=0;if(aim.Length()<1.1f)aim=Vector3.Zero;}
                                 if(stage==Stage.CaveHallSensor && chamberStage==0 && path.Count==1){aim=field.Actors["9"].Position-player.Position;aim.Y=0;if(aim.Length()<1.3f)aim=Vector3.Zero;}
+                                // A battle on the last steps returns the party facing elsewhere: turn to the lift console as a player would before pressing.
+                                if(stage==Stage.CaveLift && loop.FieldId==69 && path.Count==1 && aim.Length()<.35f){string console=layer==2?"9":"10";aim=field.Actors[console].Position+field.ActorInteractionOffsets.GetValueOrDefault(console)-player.Position;}
                             }
                         }
                     }
