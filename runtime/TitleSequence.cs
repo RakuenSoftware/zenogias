@@ -38,6 +38,7 @@ public sealed class TitleSequence : IFlowPresentation<TitleInstruction>
     private TitleCommand.Movie? _movie;
     private PresentationReceipt _menuReceipt, _movieReceipt;
     private long _menuDeadline;
+    private bool _menuDisabled;
 
     public TitleSequence(JsonElement source, IFlowPresentation<TitleInstruction> display, bool extraAmvNext = false)
     {
@@ -123,6 +124,8 @@ public sealed class TitleSequence : IFlowPresentation<TitleInstruction>
             Boolean("extra_amv_next", static world => world._extraAmvNext, static (world, value) => world._extraAmvNext = value);
             WriteButtons = Integer("input/buttons", static world => world._buttons, static (world, value) => world._buttons = checked((int)value));
             Integer("presentation/movie_frame", static world => world._movieFrame, static (world, value) => world._movieFrame = checked((int)value));
+            // The title field (490) runs fe 50/52 like any field: 800b21d0 is the field program's menu byte, which field entry clears.
+            Boolean("menu_disabled", static world => world._menuDisabled, static (world, value) => world._menuDisabled = value);
             var signed = source.GetProperty("source").GetProperty("variable_signed");
             foreach (var entry in source.GetProperty("world").GetProperty("vars").EnumerateObject())
             {
