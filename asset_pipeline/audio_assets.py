@@ -223,6 +223,14 @@ class AudioAssetImporter:
                     resident=self.disc.file(24)
                     if resident[:4]!=b'wds ' or struct.unpack_from('<H',resident,32)[0]!=0:raise ValueError('Missing resident music sample bank.')
                     if bank_id!=0:additional_banks=[resident]
+                    # Field sequences can also select bank1 (music24 in field
+                    # 80, the Lair hangar, plays FC/7C 1): the common bank1
+                    # (file26) stays resident beside bank0, as for the field's
+                    # common sound sequences above.
+                    if bank_id not in (0,1):
+                        common=self.disc.file(26)
+                        if common[:4]!=b'wds ' or struct.unpack_from('<H',common,32)[0]!=1:raise ValueError('Missing original common field sample bank1.')
+                        additional_banks.append(common)
                 if kind in ('gear_sound','gear_base_sound','party_gear_sound','battle_sound','battle_voice','sprite_sound','character_sound','ability_sound'):
                     # Sequences can select another bank with FC/7C while playing;
                     # the header's initial bank0 does not describe all instruments.
