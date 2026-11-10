@@ -9,6 +9,9 @@ public partial class TitleLoop
 {
     public XenoWorld? Campaign { get; internal set; }
     public BattleHandoff? NativeBattle { get; private set; }
+    /// <summary>The return mode of the battle that last handed the campaign back to a field (event OP49, 8005942c).
+    /// A retained field also receives it on its BattleHandoffState; a destination field reads it here.</summary>
+    public BattleReturnMode BattleReturnMode { get; private set; }
     private (FieldView View,int Field,int Entry,int Hz,double Accumulator)? _nativeSuspendedField;
     private FieldView? _nativeMovieOwner;
     private PresentationReceipt? _nativeMovieReceipt;
@@ -30,7 +33,10 @@ public partial class TitleLoop
         if (view.BattleReturned)
         {
             if (view.BattleReturnToTitle) { _startupAction="title.return";ReturnToTitle();return; }
+            BattleReturnMode=state.Cinematic?.FieldReturn??BattleReturnMode.Reveal;
             var battle=NativeBattle??throw new InvalidOperationException("A native combat return has no campaign handoff.");
+            // 800a3148: the field publishes the battle result byte 800594d0 as script variable 0x46.
+            (Campaign??throw new InvalidOperationException("A battle return has no campaign.")).Variables.Write(Combat.BattleEncounter.FieldResultVariable,(int)view.BattleExit);
             if (battle.Resume) { Paused=true;_=ResumeCampaignField();return; }
             var destination=battle.Return??throw new InvalidOperationException("The battle has no terminal destination.");
             view.RetireTypedEvents();
@@ -40,6 +46,9 @@ public partial class TitleLoop
         {
             if (state.Cinematic.ReturnToTitle) { _startupAction="title.return"; ReturnToTitle(); return; }
             if (NativeBattle is not { } battle) throw new InvalidOperationException("A native battle return has no owning field invocation.");
+            BattleReturnMode=state.Cinematic.FieldReturn;
+            // A scripted battle leaves through OP21 (801e74b8: end byte 1), which battle end reports as result 0 (8007148c).
+            (Campaign??throw new InvalidOperationException("A battle return has no campaign.")).Variables.Write(Combat.BattleEncounter.FieldResultVariable,(int)Combat.BattleExit.Victory);
             var explicitDestination=state.Cinematic.ReturnDestination;
             if (!explicitDestination.HasValue && battle.Resume) { Paused=true; _=ResumeCampaignField(); return; }
             var destination=explicitDestination??battle.Return??throw new InvalidOperationException("The battle has no terminal destination.");
@@ -146,7 +155,7 @@ public partial class TitleLoop
             NativeBattle=null; _nativeSuspendedField=null; Audio.PresentationHz=SceneTickHz;
             var events=saved.View.ScriptEvents??throw new InvalidOperationException("The retained field lost its native program.");
             var handoff=saved.View.ScriptState!.BattleHandoff;
-            if (!handoff.Finish(events,handoff.Receipt)) throw new InvalidOperationException("The retained field rejected its battle return.");
+            if (!handoff.Finish(events,handoff.Receipt,BattleReturnMode)) throw new InvalidOperationException("The retained field rejected its battle return.");
             await _scenes.ChangeScene("",0,mode:SceneManager.SceneChangeMode.Resume);
             _scenes.RestorePresentationPoses(); events.Drain();
             if (Failure=="") { Paused=false; ApplyCampaignHandoff(); }
