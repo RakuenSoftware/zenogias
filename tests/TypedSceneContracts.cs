@@ -1377,6 +1377,7 @@ public partial class TypedSceneContracts : Node, IFlowPresentation<XenoPresentat
         GD.Print("XENO_TYPED_FIELD_TRANSITION_PASS runtime_bytes=",exitBytes," repeat=1024 source_directions=1 entry=1 styling=1 collision_approach=1 blocked_exit=1 terminal_receipt=1 exact_cancel=1 no_state_transfer=1 released_json=1");
         GD.Print("XENO_TYPED_WORLDMAP_HANDOFF_PASS explicit_yaw=1 current_yaw=1 signed_sentinel=1 travel_mode=1 source_field_variables_preserved=1 owned_terminal_receipt=1 released_json=1");
         exitState.Events=null; _transition=null;
+        ScriptedApproachContract(host,world);
         controlState.Events=null; controlScene.Free(); _field=field;
         XenoFieldState movieState;
         using (var source=JsonDocument.Parse("""
@@ -1533,5 +1534,57 @@ public partial class TypedSceneContracts : Node, IFlowPresentation<XenoPresentat
         battleField.Events=null; _battleHandoff=null;
         _audio.CommandCompleted -= AudioCompleted; field.Free(); state.Events = null;
         GD.Print("XENO_TYPED_SCENE_CONTRACT_OK runtime_bytes=", bytes, " native_actor=1 canonical_roster=1 native_audio=1 source_wait=1 typed_result=1 released_json=1 no_command_bags=1");
+    }
+
+    /// <summary>Retail 80092894 mode 1 (player.approach) sets the controlled body's flags4 0x38, so 8007c780 skips the
+    /// triangle material mask on every walkmesh layer while it steers, and clears the bits when it arrives or has held
+    /// still for 65 frames. Field 302's entry scene walks through the door strip whose material blocks the player class.</summary>
+    private void ScriptedApproachContract(Node host,XenoWorld world)
+    {
+        var previousField=_field; var previousEvents=_events;
+        var scene=_field=new FieldScene(); host.AddChild(scene); scene.SetPhysicsProcess(false);
+        using (var geometry=Json.ParseString("""{"schema":1,"presentation_hz":30,"models":[],"movement_classes":{"player":4,"actor":1},"objects":[{"id":0,"position":[0,0,0],"sprite":true}],"walkmeshes":[{"vertices":[[-2,0,-1],[-2,0,1],[4,0,-1],[4,0,1],[6,0,-1],[6,0,1],[14,0,-1],[14,0,1]],"triangles":[{"vertices":[0,1,3],"neighbours":[-1,-1,1]},{"vertices":[0,3,2],"neighbours":[0,2,-1]},{"vertices":[2,3,5],"neighbours":[1,-1,3],"blocked_classes":4},{"vertices":[2,5,4],"neighbours":[2,4,-1],"blocked_classes":4},{"vertices":[4,5,7],"neighbours":[3,-1,5]},{"vertices":[4,7,6],"neighbours":[4,-1,-1]}]}]}""").AsGodotDictionary())
+        using (var images=new Godot.Collections.Dictionary()) if (scene.LoadField(geometry,images)!=Error.Ok) throw new Exception("Scripted-approach geometry did not load.");
+        XenoFieldState state;
+        using (var source=JsonDocument.Parse("""
+            {"source":{"variable_signed":{}},"world":{"vars":{},"entities":{
+             "0":{"initialized":true,"enabled":true,"update_tick":0,"flags0":16384,"flags4":0,"destination":{"x":0,"z":0},"dialogue_style":{"x":0,"y":0,"width":0,"height":0,"flags":0}}}},
+             "catalog":[{"id":"approach-through","entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"player.approach","args":{"x":640,"z":0},"await":true}],"end":"complete"}]}}},
+              {"id":"approach-held","entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[{"type":"player.approach","args":{"x":1920,"z":0},"await":true}],"end":"complete"}]}}}]}
+            """))
+        {
+            var bindings=new XenoSceneBindings(source.RootElement,scene,_audio,static (_,_)=>null);
+            var compiled=new FlowProgram<XenoWorld,XenoPresentation>[2];
+            for (int slot=0;slot<2;slot++) compiled[slot]=FlowProgram<XenoWorld,XenoPresentation>.Compile(source.RootElement.GetProperty("catalog")[slot],bindings);
+            bindings.Seal(); _events=new(world,compiled,this,bindings.ClockObservers); state=bindings.Field; state.Events=_events;
+        }
+        if (scene.AttachPlayer("0",scene.WalkmeshLayers[0],0)!=Error.Ok) throw new Exception("The scripted approach could not attach its body.");
+        // Pad walking stops at the door strip: its material blocks the player class.
+        scene.SetActorPosition("0",Vector3.Zero); scene.PlayerTriangle=1;
+        for (int tick=0;tick<60;tick++) scene.MoveActor(Vector3.Right,1d/30,"0");
+        if (scene.Actors["0"].Position.X>4.01f) throw new Exception("The blocked material did not stop pad walking: "+scene.Actors["0"].Position);
+        long bytes=0; int through=0,held=0;
+        for (int pass=0;pass<2;pass++)
+        {
+            long before=GC.GetAllocatedBytesForCurrentThread();
+            for (int repeat=0;repeat<16;repeat++)
+            {
+                scene.SetActorPosition("0",Vector3.Zero); scene.PlayerTriangle=1;
+                _events.Start(0); _events.Drain();
+                if ((state.Entities[0].Flags4&0x38)!=0x38 || !scene.ActorCollisionLayers["0"].Unrestricted(0) || !scene.ActorCollisionLayers["0"].Unrestricted(2))
+                    throw new Exception("The scripted approach did not set flags4 0x38 on the steered body.");
+                through=0; while (_events.Status(0)!=FlowStatus.Complete && through++<300) { scene.AdvancePresentation(); _events.Drain(); }
+                if (through>=300 || scene.Actors["0"].Position.X<9.74f || (state.Entities[0].Flags4&0x38)!=0 || scene.ActorCollisionLayers["0"].Unrestricted(0))
+                    throw new Exception("The scripted approach did not cross the blocked strip or kept its layers: "+through+" "+scene.Actors["0"].Position);
+                _events.Start(1); _events.Drain();
+                held=0; while (_events.Status(1)!=FlowStatus.Complete && held++<600) { scene.AdvancePresentation(); _events.Drain(); }
+                if (held>=600 || scene.Actors["0"].Position.X>14.01f || (state.Entities[0].Flags4&0x38)!=0 || scene.ActorCollisionLayers["0"].Unrestricted(0))
+                    throw new Exception("A held scripted approach did not end after 65 still frames or kept its layers: "+held+" "+scene.Actors["0"].Position);
+            }
+            bytes=GC.GetAllocatedBytesForCurrentThread()-before;
+        }
+        if (bytes!=0) throw new Exception("The scripted approach allocates at dispatch, completion or source ticks: "+bytes);
+        GD.Print("XENO_SCRIPTED_APPROACH_LAYERS_PASS runtime_bytes=",bytes," repeat=16 pad_blocked=1 material_unrestricted=1 cleared_on_arrival=1 cleared_after_65_still=1 through_ticks=",through," held_ticks=",held);
+        state.Events=null; scene.Free(); _field=previousField; _events=previousEvents;
     }
 }
