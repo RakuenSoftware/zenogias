@@ -452,7 +452,7 @@ def pads(generator, frames, player):
     words, frame = [], 0
     directions = (0x1000, 0x2000, 0x4000, 0x8000, 0x3000, 0x6000, 0xc000, 0x9000)
     while frame < frames:
-        intent = generator.choices(('move', 'attack', 'combo', 'shot', 'jump', 'guard', 'boost', 'idle', 'step'), (5, 6, 5, 2, 1, 2, 2, 2, 1))[0]
+        intent = generator.choices(('move', 'attack', 'combo', 'shot', 'jump', 'guard', 'boost', 'idle', 'step'), (4, 8, 7, 3, 1, 2, 2, 1, 1))[0]
         length = generator.randint(3, 40)
         stick = generator.choice(directions)
         for tick in range(length):
@@ -487,6 +487,7 @@ def main():
     parser.add_argument('--seed', type=int, default=0xba771)
     parser.add_argument('--gears', type=int, nargs='*')
     parser.add_argument('--coverage', action='store_true')
+    parser.add_argument('--pairs', help='comma-separated first:second Gear pairs, one bout each')
     parser.add_argument('--debug-hits', action='store_true')
     args = parser.parse_args()
     generator = random.Random(args.seed)
@@ -504,6 +505,8 @@ def main():
         class_bits = gear_class_bits(overlay)
         story = [(0, 5), (0, 18), (0, 28), (0, 23), (0, 19), (0, 21), (0, 20), (0, 24), (0, 17)]
         pairs = [story[index % len(story)] if index < len(story) else (generator.randrange(GEAR_COUNT), generator.randrange(GEAR_COUNT)) for index in range(args.bouts)]
+        if args.pairs:
+            pairs = [tuple(int(gear) for gear in pair.split(':')) for pair in args.pairs.split(',')]
         if args.gears:
             pairs = [(args.gears[0], args.gears[1])] * args.bouts
         bouts, totals = [], dict(frames=0, hits=0, shots=0, knockouts=0, rounds=0, volumes=0)
@@ -552,7 +555,7 @@ def main():
             frames = []
             scripts = [pads(generator, args.frames, 0), pads(generator, args.frames, 1)]
             previous = [0, 0]
-            trace = machine.cpu.hook_add(UC_HOOK_CODE, lambda cpu, address, size, user: executed.add(address), begin=0x80072178, end=0x8007b390) if args.coverage else None
+            trace = machine.cpu.hook_add(UC_HOOK_CODE, lambda cpu, address, size, user: executed.add(address), begin=0x80072170, end=0x8007b390) if args.coverage else None
             for frame in range(args.frames):
                 held = [scripts[0][frame], scripts[1][frame]]
                 first_sample = [(held[0], held[0] & ~previous[0]), (held[1], held[1] & ~previous[1])]
@@ -630,6 +633,13 @@ def main():
             print(f'bout {bout}: gears {first} vs {second} frames {len(frames)} program {program} hp {current[names.index("p0.hp")]}/{current[names.index("p1.hp")]}', flush=True)
         args.export_cases.parent.mkdir(parents=True, exist_ok=True)
         args.export_cases.write_text(json.dumps(dict(schema=1, terrain=list(struct.unpack_from('<16384I', terrain_file, 0)), bouts=bouts), separators=(',', ':')))
+    if args.coverage:
+        routines = {'projectiles': (0x80073644, 0x80073b7c), 'spawn': (0x80073424, 0x80073644), 'point': (0x80073b7c, 0x80073ca4), 'volumes': (0x80073ca4, 0x80073de4),
+                    'record': (0x800740e4, 0x80074678), 'events': (0x80074678, 0x80074998), 'parts': (0x80074998, 0x80074ab4), 'clock': (0x80074ba4, 0x80075060),
+                    'result': (0x80075060, 0x800751c8), 'round': (0x800751c8, 0x8007570c), 'segment': (0x80075750, 0x80075888), 'segment_hit': (0x80075888, 0x80075a4c),
+                    'quad': (0x80075a4c, 0x80075b50), 'hits': (0x80075b50, 0x80076438), 'snap': (0x80078154, 0x80078194), 'body': (0x8007920c, 0x800796b8),
+                    'update': (0x80079df0, 0x8007a21c)}
+        print('XENO_BATTLING_MATCH_COVERAGE ' + ' '.join(f'{name}={sum(1 for a in range(b, e, 4) if a in executed)}/{(e - b) // 4}' for name, (b, e) in routines.items()))
     print(f'XENO_BATTLING_MATCH_RETAIL_EXPORT bouts={len(bouts)} frames={totals["frames"]} hit_ticks={totals["hits"]} decided={totals["rounds"]} executed={len(executed)}')
 
 
