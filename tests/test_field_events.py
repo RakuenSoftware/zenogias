@@ -1370,7 +1370,7 @@ class FieldEventsTests(unittest.TestCase):
         flow=FieldEventCompiler(bundle(bytes.fromhex('19 40 00 80 ff c0 00')),field=2).compile()['flow']
         commands=flow['nodes']['pc.0000']['transitions'][0]['commands']
         self.assertEqual([command['type'] for command in commands],['actor.position','actor.ground'])
-        self.assertEqual(commands[1]['args'],dict(actor='0'))
+        self.assertEqual(commands[1]['args'],dict(actor='0',source_search=True))
 
     def test_new_game_uses_the_resident_menu_handoff_before_title_resume(self):
         program = FieldEventCompiler(bundle(bytes.fromhex('fe 57 00'))).compile()
