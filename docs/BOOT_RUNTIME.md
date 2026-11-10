@@ -231,7 +231,9 @@ Actor bounds, interaction, facing, collision-layer policy, rotations and camera
 constraints use typed renderer calls; their displaced command parsers are removed.
 
 `tests/field_runtime_ops_contracts.tscn` runs the same way and covers smaller field
-state owners. The game clock (94/95/96) is campaign state on `XenoWorld`: a mode
+state owners. Run plain `--headless` it still checks every state owner but skips the
+screen-clip pixel samples (the headless display server never emits a drawn frame) and
+reports `rendered=0`. The game clock (94/95/96) is campaign state on `XenoWorld`: a mode
 word, a field-frame counter and script variable 10 (minutes in the high byte,
 seconds in the low byte). `FieldView.AdvanceSourceTick` steps it once per field
 source tick before the frame's scripts, through the observed variable binding, so
@@ -1232,7 +1234,9 @@ discarding the actor. Explicit global cues keep their original mix.
 interior loads, source preservation and actual near/far windmill events;
 `-- --output=/tmp/xeno-lahan-details` captures comparisons.
 `validate_architecture.tscn` checks source bytes/buffers, materials, caching,
-collision and doorway positions. On an isolated display, pass
+collision and doorway positions. It reads field 1 from `-- --assets-root=<installation>`
+(an error if that installation lacks it) or the default installation, and prints
+`XENO_ARCHITECTURE_SKIP` when the checkout has none. On an isolated display, pass
 `-- --output=/tmp/xeno-architecture` for original/rounded comparison views.
 
 The resolution dropdown contains only modes reported by the selected monitor.
