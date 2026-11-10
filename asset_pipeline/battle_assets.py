@@ -14,6 +14,25 @@ from .rig_assets import RigAssetImporter
 from .battle_parties import BattleRoster,CAVE_FIELDS,ESCORT_FLAG,halt_only_event,story_roster
 
 
+class EnemyModelTextures(RigAssetImporter):
+    """The VRAM an enemy set's sprite loader leaves behind, as the texture source of a model its programs bind.
+
+    Effect f3 mode 15 binds a TMD from the enemy's own bundle; its primitives name a texture page and CLUT in
+    VRAM, where the enemy loader has uploaded only the atlas strips. A primitive that reads outside them would
+    show whatever else VRAM holds, so it is refused.
+    """
+    def __init__(self,words,loaded):
+        self.texture_words=words;self.loaded=loaded;self.textures={};self.relocate=False
+
+    def texture(self,status,clut,rect=None,*,layout=None):
+        depth=(status>>7)&3;packing={0:4,1:2,2:1}.get(depth)
+        tx,ty=(status&15)*64,((status>>4)&1)*256;px,py=(clut&63)*16,clut>>6
+        u,v,width,height=rect if rect is not None else (0,0,256,256)
+        if packing is None or py>=512 or not self.loaded[ty+v:ty+v+height,tx+u//packing:tx+(u+width-1)//packing+1].all() or depth<2 and not self.loaded[py,px:px+(16 if depth==0 else 256)].all():
+            raise ValueError('An enemy model texture lies outside its uploaded sprite atlas.')
+        return super().texture(status,clut,rect,layout=layout)
+
+
 class BattleAssetImporter(RigAssetImporter):
     PARTY_SPRITE_FILES=(1,2,4,3,5,6,7,8,9,10,11)
     BATTLE_VOICE_FILES=tuple({9:2,10:6,8:15}.get(character,character)+0x52 for character in range(17))
@@ -456,7 +475,7 @@ class BattleAssetImporter(RigAssetImporter):
         if len(data)<8:raise ValueError('Truncated battle sprite roster.')
         count,start_page=struct.unpack_from('<2B',data)
         if not 1<=count<=8 or 8+count*12>len(data):raise ValueError('Invalid battle sprite roster.')
-        vram=np.zeros((512,1024),dtype=np.uint16);origins=[];entries=[];x=start_page*64+320
+        vram=np.zeros((512,1024),dtype=np.uint16);loaded=np.zeros((512,1024),dtype=bool);origins=[];entries=[];x=start_page*64+320
         for index in range(count):
             control,atlas,gear=struct.unpack_from('<2IB',data,8+index*12)
             if gear:
@@ -476,7 +495,7 @@ class BattleAssetImporter(RigAssetImporter):
                     if not atlas+4+strips*4<=offset<=len(data)-4:raise ValueError('Invalid enemy atlas strip offset.')
                     width,height=struct.unpack_from('<2H',data,offset);left=x+strip*64
                     if not width or not height or left<0 or left+width>1024 or height>256 or offset+4+width*height*2>len(data):raise ValueError('Enemy atlas strip exceeds its texture page.')
-                    vram[256:256+height,left:left+width]=np.frombuffer(data,dtype='<u2',count=width*height,offset=offset+4).reshape(height,width)
+                    vram[256:256+height,left:left+width]=np.frombuffer(data,dtype='<u2',count=width*height,offset=offset+4).reshape(height,width);loaded[256:256+height,left:left+width]=True
                 origins.append(origin);x+=strips*64
                 if x>704:x=0
             else:
@@ -495,6 +514,7 @@ class BattleAssetImporter(RigAssetImporter):
             identifier=f'enemy-{enemy_set}-{selected}'
             if effects is not None:
                 bank=f'enemy.{enemy_set}.{selected}';effects.sources[bank]=self.parts(data[control:])[0];effects.sprites[bank]=character
+                effects.model_contexts.setdefault(bank,EnemyModelTextures(vram,loaded))
                 for slot,value in enumerate(self.configuration[8:16],3):
                     if value==selected and str(slot) in effects.geometry:effects.geometry[str(slot)]['drawing_bank']=bank
             selected_animations=animation_ids if animation_ids is None else tuple(sorted(set(animation_ids)|set((required_animation_ids or {}).get(selected,()))))
