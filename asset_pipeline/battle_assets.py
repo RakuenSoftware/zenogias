@@ -17,6 +17,12 @@ from .battle_parties import BattleRoster,CAVE_FIELDS,ESCORT_FLAG,halt_only_event
 class BattleAssetImporter(RigAssetImporter):
     PARTY_SPRITE_FILES=(1,2,4,3,5,6,7,8,9,10,11)
     BATTLE_VOICE_FILES=tuple({9:2,10:6,8:15}.get(character,character)+0x52 for character in range(17))
+    # Party sprite animations the battle program sets outside an action (tests/validate_battle_party_poses.py runs
+    # the routines). 800b853c: a victory gives every party sprite whose animation is not the death animation 0x15
+    # animation 0x18; an escape raises the fader (800b39c0(0x28, 2, ff, ff, ff)), gives them animation 5 and runs
+    # 0x28 frames; a defeat poses nobody. Disc file 2615 801e6bdc..801e6c48: with entry mode 0 every party sprite
+    # takes animation 0x17 when the battle loads.
+    PARTY_POSES=dict(victory=0x18,escape=5,escape_frames=0x28,opening=0x17,opening_entry_mode=0,down=0x15)
 
     @staticmethod
     def gear_roster_models(roster):

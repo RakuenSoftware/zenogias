@@ -8,7 +8,7 @@ namespace Xeno.Tests;
 
 /// <summary>Enters an installed field from an earned save, selects a battle entry mode in the field's fe b8 register and
 /// lets the field's own encounter check launch the battle, then captures the entry routine frame by frame and checks
-/// its clock, its hold on the battle, the opening fader and the field music.
+/// its clock, its hold on the battle, the opening fader and the encounter music.
 /// Arguments: --world=save.json --field=N [--gear] --entry=N --mode=0..5 --capture-prefix=path [--frames=1,10,...].</summary>
 public partial class ValidateBattleEntry : Node
 {
@@ -36,7 +36,7 @@ public partial class ValidateBattleEntry : Node
             using(var source=JsonDocument.Parse(System.IO.File.ReadAllText(worldPath)))loop.Campaign=XenoWorld.ReadSave(source.RootElement);
             GD.Print($"XENO_BATTLE_ENTRY_START field={field} entry={entry} mode={mode} assets={assets.ResolvedAssets.Count}");
             loop.ChangeField(field|(gear?0x4000:0),entry);
-            var selected=(BattleEntryMode)mode;BattleEntryOverlay? overlay=null;int launched=-1,fieldTicks=0,battleTicksAtEntry=-1,completedAt=-1,steps=0,lastFrame=0,playingBefore=0;
+            var selected=(BattleEntryMode)mode;BattleEntryOverlay? overlay=null;int launched=-1,fieldTicks=0,battleTicksAtEntry=-1,completedAt=-1,steps=0,lastFrame=0,playingBefore=0;string musicBefore="";
             ulong started=0,finished=0,routineStarted=0;bool held=true,fieldCaptured=false;var pending=new Queue<int>(frames.OrderBy(value=>value));var after=new Queue<int>(new[] {1,20,45,90});
             for(int tick=0;tick<12000;tick++)
             {
@@ -55,7 +55,7 @@ public partial class ValidateBattleEntry : Node
                     if(!IsInstanceValid(loop.FieldView) || loop.FieldView!.ScriptState is not { } state || loop.Paused)continue;
                     fieldTicks++;
                     if(fieldTicks<90)continue;
-                    if(!fieldCaptured){fieldCaptured=true;playingBefore=Playing(loop);if(DisplayServer.GetName()!="headless")await Capture(prefix+$"-mode{mode}-field.png");}
+                    if(!fieldCaptured){fieldCaptured=true;playingBefore=Playing(loop);musicBefore=loop.Audio.MusicKey;if(DisplayServer.GetName()!="headless")await Capture(prefix+$"-mode{mode}-field.png");}
                     // The register fe b8 writes for random encounters; the field's own check copies it to the launch.
                     state.BattleEntry.Encounter=selected;
                     if(!state.EncountersEnabled)throw new InvalidOperationException("This field has no random encounters.");
@@ -105,9 +105,11 @@ public partial class ValidateBattleEntry : Node
                     GD.Print($"XENO_BATTLE_ENTRY_BATTLE mode={mode} offset={offset} effect={view.Field.ScreenEffect?.Color} has_effect={view.Field.HasColorEffect} owns_screen={view.BattleOwnsOpeningScreen} playing={Playing(loop)} before={playingBefore} paused={loop.Paused}");
                     if(after.Count==0)
                     {
-                        // The battle program leaves the music handle alone (it only releases the field's sound-effect set).
-                        if(Playing(loop)!=playingBefore)throw new InvalidOperationException($"Entry {selected} changed the music.");
-                        GD.Print($"XENO_BATTLE_ENTRY_PASS mode={mode} frames={lastFrame} music_before={playingBefore} music_after={Playing(loop)}");
+                        // The battle program itself plays nothing (it only releases the field's sound-effect set); the field
+                        // main loop started encounter music 29 at the launch (8007838c, table 800b2270 filled with 0x1d by
+                        // 80070960) and kept the field's piece for its return (8001b66c).
+                        if(loop.Audio.MusicKey!="29" || !loop.Audio.MusicSuspended || musicBefore=="")throw new InvalidOperationException($"Entry {selected} plays music {loop.Audio.MusicKey} (suspended={loop.Audio.MusicSuspended}, field piece {musicBefore}), not encounter music 29 over the kept field piece.");
+                        GD.Print($"XENO_BATTLE_ENTRY_PASS mode={mode} frames={lastFrame} music_before={musicBefore} music_after={loop.Audio.MusicKey} field_piece_kept={loop.Audio.MusicSuspended}");
                         GetTree().Quit(0);return;
                     }
                 }
