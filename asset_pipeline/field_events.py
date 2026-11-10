@@ -739,13 +739,49 @@ class FieldEventCompiler:
                     file,x,y,clut=struct.unpack_from('<4h',self.code,pc+3)
                     if file<0 or x<0 or y<0 or not (0<=clut<24 or clut==0xff):raise ValueError(f'Field{self.field} {pc:#x}: invalid texture upload')
                     # At X>=0x2c0, Y>=0x100 retail first saves the particle page
-                    # (800a915c): that area is the full-screen picture shown by
-                    # FE9C/FE9D/FE9E, not a field texture.
-                    if x>=0x2c0 and y>=0x100:raise ValueError(f'Field{self.field} {pc:#x}: a screen picture upload needs its FE9C/FE9D picture overlay')
-                    command('textures.patch',dict(patch=f'tim.{file}.{x}.{y}.{clut}'))
+                    # (800a915c): (704,256,320,224) is the screen picture that
+                    # FE9D/FE9C (800a5924) and field change mode 4 (800a5c40)
+                    # draw as five 64-wide 16-bit columns, not a field texture.
+                    if x>=0x2c0 and y>=0x100:
+                        if (x,y)!=(0x2c0,0x100):raise ValueError(f'Field{self.field} {pc:#x}: a screen picture upload away from (704,256)')
+                        command('screen.picture.load',dict(picture=f'tim.{file}'))
+                    else:command('textures.patch',dict(patch=f'tim.{file}.{x}.{y}.{clut}'))
                 elif phase==2:length=3
                 else:raise ValueError(f'Field{self.field} {pc:#x}: unknown texture upload phase')
                 command('wait',dict(ticks=1),True)
+            elif op == 0xfe and ex in (0x9c,0x9d):
+                # 8008efa0 (fe 9c) / 8008f070 (fe 9d) store the 800acdec
+                # duration in 800adb3c and mode 2 / 3 in 800adb38, and return.
+                # The frame loop (800782e4) calls 800a5924 after the script
+                # pass and the frame's draw; it runs further whole frames,
+                # scripts included, inside its own loops:
+                # mode 3 sets bit 15 of every picture word (800a5774), builds
+                # five additive POLY_FT4 columns over VRAM (704,256,320,224)
+                # (800a663c: semi-transparent, tpage mode B+F, 16-bit), fades
+                # the field out (80071dcc, as opcode b4) and shows the picture
+                # at brightness (i-1)*(0x800000/N)>>16 on frame 0<i<N, 0 on
+                # frame 0 (800a5600 writes the next frame's buffer), 0x80 being
+                # the texel itself. It then keeps redrawing its two primitive
+                # buffers, steps N-1 and N-2 in turn, until the mode register
+                # changes.
+                # mode 2 draws the picture alone on a cleared screen for four
+                # frames without updating the field (800a5884), fades the
+                # field in (80071e58, as opcode b3) and shows the picture at
+                # 0x80, then 0x80-((i-1)*(0x800000/N)>>16) on frame i, for N
+                # frames; it clears the mode register and restores the
+                # particle page (800a91f0).
+                length=4;ticks=self.word(pc+2)
+                if not ticks&0x8000 or not ticks&0x7fff:raise ValueError(f'Field{self.field} {pc:#x}: unimplemented variable command operand')
+                command('screen.picture',dict(mode='in' if ex==0x9d else 'out',ticks=ticks&0x7fff))
+            elif op == 0xfe and ex == 0xa3:
+                # 800881e8: byte@2 zero calls 800a915c, which copies VRAM
+                # (960,256,64,256) - the particle page under the last picture
+                # column - to the heap once (800adb34 guards it); non-zero
+                # calls 800a91f0, which uploads that copy again and frees it.
+                # Particles and screen sprites here are installed pictures of
+                # their own and a screen picture never overwrites them, so the
+                # copy has no consumer.
+                length=3
             elif op == 0xfe and ex == 0xdd:
                 # 800871b0: mode 0 stores VRAM (0,A,256,B) - B palette rows -
                 # into a capture buffer; mode 1 writes row A of that capture,

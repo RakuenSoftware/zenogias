@@ -245,6 +245,25 @@ class FieldAssetImporter:
             written.append((left,top,width,height));offset+=size
         return tuple(reversed(written))
 
+    def screen_picture(self, file):
+        """Decode the screen picture a field instruction FE77 uploads to (704,256).
+
+        US800a663c draws VRAM (704,256,320,224) as five 64-wide 16-bit columns
+        after US800a5774 has set bit 15 of every word, so every pixel blends
+        and the picture has no transparent colour. Each 5-bit channel c is
+        stored as (c<<3)|(c>>2), a round trip through c=byte>>3.
+        """
+        from PIL import Image
+        tim=self.disc.file(self.disc.dirs[4]+0x7fb+file-2)
+        if len(tim)<20 or struct.unpack_from('<2I',tim)!=(16,2):raise ValueError('A screen picture upload is not a 16-bit TIM.')
+        size,_,_,width,height=struct.unpack_from('<I4H',tim,8)
+        if (width,height)!=(320,224) or size!=12+2*width*height or 8+size>len(tim):raise ValueError('A screen picture upload does not fill the 320x224 picture.')
+        words=np.frombuffer(tim,dtype='<u2',count=width*height,offset=20).reshape(height,width)
+        pixels=np.empty((height,width,3),dtype=np.uint8)
+        for channel,shift in enumerate((0,5,10)):
+            value=(words>>shift)&31;pixels[:,:,channel]=(value<<3)|(value>>2)
+        return Image.fromarray(pixels,'RGB')
+
     @staticmethod
     def scale_palette(words, factor):
         """Scale 15-bit colours as field instruction FEDD does.
@@ -710,6 +729,13 @@ class FieldAssetImporter:
             name = f'particle-{index}'
             image.save(destination/(name+'.png'))
             document['particle_shapes'][str(index)] = dict(texture=name,size=[width/2,height/2],offset=[dx/4,-dy/4],filter='linear')
+        # FE77 uploads to (704,256) are whole screen pictures for FE9D/FE9C.
+        pictures=sorted({command['args']['picture'] for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='screen.picture.load'})
+        if pictures:
+            document['screen_pictures']={}
+            for picture in pictures:
+                name='picture-'+picture.replace('.','-');self.textures[name]=self.screen_picture(int(picture.split('.')[1]))
+                self.textures[name].save(destination/(name+'.png'));document['screen_pictures'][picture]=name
         document['texture_patches'] = {}
         operations = {}
         for flow in program['catalog']:

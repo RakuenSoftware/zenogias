@@ -1,6 +1,7 @@
-"""Check field screen sprites (fe d4), texture uploads (fe 77) and palette fades (fe dd).
+"""Check field screen sprites (fe d4), texture uploads (fe 77), palette fades (fe dd)
+and the full-screen picture (fe 9d / fe 9c).
 
-Installs fields 305, 273 and 655 privately from the owned disc, checks the
+Installs fields 305, 273, 655 and 394 privately from the owned disc, checks the
 installed documents against the retail layout, writes the images a real VRAM
 would decode after each upload and palette scale, and runs the bound commands
 through the shared renderer on an isolated display.
@@ -17,11 +18,33 @@ from asset_pipeline import field_events
 from asset_pipeline.field_assets import FieldAssetImporter
 from asset_pipeline.xenogears_disc import XenogearsDisc
 
-FIELDS=(305,273,655)
+FIELDS=(305,273,655,394)
 
 
 def flow(name,commands,effects=()):
     return dict(id=name,entry='start',nodes=dict(start=dict(transitions=[dict(automatic=True,effects=list(effects),commands=[dict(type=kind,args=args,**(dict(args_from=bound) if bound else {}),**{'await':False}) for kind,args,bound in commands],end='complete')])))
+
+
+def picture_frames(fade_in, hold, fade_out):
+    """Brightness of every frame US800a5924 draws for fe 9d N, a hold and fe 9c M.
+
+    The five columns exist once per primitive buffer; a frame draws the
+    current buffer and 800a5600 writes the next one. -1 marks the four frames
+    800a5884 draws without updating the field.
+    """
+    buffers=[0x80,0x80];current=0;frames=[]
+    buffers[current^1]=0;level=0
+    for _ in range(fade_in):
+        current^=1;frames.append((buffers[current],False));buffers[current^1]=level>>16;level+=0x800000//fade_in
+    for _ in range(hold):
+        current^=1;frames.append((buffers[current],False))
+    buffers=[0x80,0x80]
+    for _ in range(4):
+        current^=1;frames.append((buffers[current],True))
+    level=0x800000
+    for _ in range(fade_out):
+        current^=1;frames.append((buffers[current],False));buffers[current^1]=level>>16;level=max(0,level-0x800000//fade_out)
+    return frames
 
 
 def main():
@@ -95,8 +118,22 @@ def main():
             importer.upload_tim(14,320,256,0xff);later=document['texture_patches']['tim.14.320.256.255'][texture]
             assert Image.open(output/assets[f'graphics/field.655.{later}']['file']).convert('RGBA').tobytes()==decode(importer,texture).tobytes()
             cases.append(dict(name='reupload-655',field=655,view=[texture],flows=faded+[flow('next',[('textures.patch',dict(patch='tim.14.320.256.255'),None)])],checks=[dict(texture=texture,bound=later)]))
-        fixture=output/'fixture.json';fixture.write_text(json.dumps(dict(sprites=305,cases=cases)))
-    print(f'XENO_TEXTURE_EFFECT_ASSETS_PASS fields={len(FIELDS)} sprites=33 cases={len(cases)}')
+        # fe 77 to (704,256) in field 394: eight 16-bit 320x224 frames, each
+        # installed whole; word zero is black because 800a5774 sets bit 15.
+        pictures=documents[394]['screen_pictures']
+        assert sorted(pictures)==[f'tim.{file}' for file in range(67,75)] and not documents[394]['texture_patches']
+        for name,texture in pictures.items():
+            tim=disc.file(disc.dirs[4]+0x7fb+int(name[4:])-2);words=np.frombuffer(tim,dtype='<u2',count=320*224,offset=20).reshape(224,320)
+            with Image.open(output/assets[f'graphics/field.394.{texture}']['file']) as image:
+                image=np.asarray(image.convert('RGB'));assert image.shape==(224,320,3)
+                for channel,shift in enumerate((0,5,10)):assert np.array_equal(image[:,:,channel]>>3,(words>>shift)&31)
+        # The script fades file 69 in over 32 frames and out over 32; a
+        # shorter pair exercises the same loops with an odd step.
+        picture=dict(field=394,picture='tim.69',texture=str(output/assets['graphics/field.394.'+pictures['tim.69']]['file']),runs=[
+            dict(fade_in=fade_in,hold=hold,fade_out=fade_out,frames=[[level,int(still)] for level,still in picture_frames(fade_in,hold,fade_out)]) for fade_in,hold,fade_out in ((32,5,32),(7,2,3),(1,3,1))])
+        assert [level for level,_ in picture['runs'][0]['frames'][:3]+picture['runs'][0]['frames'][31:37]]==[0,0,4,120,124,120,124,120,124]
+        fixture=output/'fixture.json';fixture.write_text(json.dumps(dict(sprites=305,cases=cases,picture=picture)))
+    print(f'XENO_TEXTURE_EFFECT_ASSETS_PASS fields={len(FIELDS)} sprites=33 cases={len(cases)} pictures={len(pictures)}')
     if args.no_run:return
     godot=root/'addons/wol_engine/.dependencies/godot-api/editor/Godot_v4.7.2-stable_mono_linux.x86_64'
     command=['gamescope','--backend','headless','-w','960','-h','672','-W','960','-H','672','--',str(godot),'--display-driver','x11','--audio-driver','Dummy','--rendering-method','gl_compatibility','--path',str(root),'res://tests/validate_texture_effects.tscn','--','--assets='+str(output/'manifest.json'),'--fixture='+str(fixture),'--capture='+str(output)]

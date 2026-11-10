@@ -27,7 +27,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         _loop = GetNode<TitleLoop>("/root/TitleLoop"); _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
         _sceneManager=GetNode<Wol.Engine.SceneManager>("/root/SceneManager"); _interactionPrograms.Clear();
         PrepareRigAssets(program);
-        var bindings = new XenoSceneBindings(program, Field, _loop.Audio, _assets.AudioAsset, _assets.PortraitAsset, BindCharacter, BindRig,checkpoint,PartyActors,campaign,GearSlotActors) { PaletteFades=PaletteFades };
+        var bindings = new XenoSceneBindings(program, Field, _loop.Audio, _assets.AudioAsset, _assets.PortraitAsset, BindCharacter, BindRig,checkpoint,PartyActors,campaign,GearSlotActors) { PaletteFades=PaletteFades, ScreenPicture=ScreenPicture };
         if(Encounter==null)bindings.Field.GearGraphics=_loop.FieldGearGraphics;
         var catalog = program.GetProperty("catalog"); var programs = new FlowProgram<XenoWorld, XenoPresentation>[programSlots.IsEmpty?catalog.GetArrayLength():programSlots.Length]; int slot = 0;
         _scriptProgramNames=new string[programs.Length];
@@ -107,11 +107,13 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
     public void AdvanceSourceTick()
     {
         var events=ScriptEvents??throw new InvalidOperationException("The field has no source program.");
+        // US800a5884: a picture leaving the screen is first drawn alone for four frames in which nothing updates.
+        if (ScreenPicture is { Frozen: true } still) { still.EndTick(); return; }
         _sceneManager.RestorePresentationPoses();
         if (Encounter!=null) AdvanceBattle();
         // Retail 80078acc runs the clock (800a31e8) ahead of the frame's scripts.
         _advanceClock!(events.World);
-        events.AdvanceTick(); ScriptState!.ScreenSprites?.EndTick(); Field.AdvancePresentation();
+        events.AdvanceTick(); ScriptState!.ScreenSprites?.EndTick(); ScreenPicture?.EndTick(); Field.AdvancePresentation();
         if (Encounter!=null) PresentBattleHits();
         _clearInputEdges!(events.World);
     }

@@ -225,8 +225,26 @@ class FieldEventsTests(unittest.TestCase):
         self.assertIn('pc.0012',nodes)
         for source,message in (('fe 77 00 00','unpaired texture file load'),('fe 77 00 fe 77 01 0c00 4001 0001 ff00 70 00','unpaired texture file load'),
                                ('fe 77 01 0c00 4001 0001 ff00 b0 00','unimplemented variable command operand'),('fe 77 01 0c00 4001 0001 1800 f0 00','invalid texture upload'),
-                               ('fe 77 01 4500 c002 0001 0000 f0 00','screen picture upload'),('fe 77 03 00','unknown texture upload phase')):
+                               ('fe 77 01 4500 c102 0001 0000 f0 00','screen picture upload away'),('fe 77 03 00','unknown texture upload phase')):
             with self.assertRaisesRegex(ValueError,message):FieldEventCompiler(bundle(bytes.fromhex(source)),field=70).compile()
+
+    def test_screen_picture_upload_fades_in_and_out_over_the_field(self):
+        # Field 394: fe 77 uploads file 0x45 to (704,256); fe 9d (8008f070,
+        # mode 3) and fe 9c (8008efa0, mode 2) are 4 bytes and only store the
+        # request 800a5924 serves after the frame. fe a3 (800881e8, 3 bytes)
+        # saves or restores the particle page under the picture.
+        code=bytes.fromhex('fe a3 00  fe 77 01 4500 c002 0001 0000 f0  fe 9d 2080  fe 9c 1080  fe a3 01 00')
+        nodes=FieldEventCompiler(bundle(code),field=70).compile()['flow']['nodes']
+        wait=dict(type='wait',args=dict(ticks=1),**{'await':True})
+        self.assertEqual(nodes['pc.0000']['transitions'][0].get('commands',[]),[])
+        self.assertEqual(nodes['pc.0000']['transitions'][0].get('effects',[]),[])
+        self.assertEqual(nodes['pc.0003']['transitions'][0]['commands'],[dict(type='screen.picture.load',args=dict(picture='tim.69'),**{'await':False}),wait])
+        self.assertEqual(nodes['pc.000f']['transitions'][0]['commands'],[dict(type='screen.picture',args=dict(mode='in',ticks=32),**{'await':False})])
+        self.assertEqual(nodes['pc.0013']['transitions'][0]['commands'],[dict(type='screen.picture',args=dict(mode='out',ticks=16),**{'await':False})])
+        self.assertEqual(nodes['pc.0017']['transitions'][0].get('commands',[]),[])
+        self.assertIn('pc.001a',nodes)
+        for source in ('fe 9d 0400 00','fe 9c 0080 00'):
+            with self.assertRaisesRegex(ValueError,'unimplemented variable command operand'):FieldEventCompiler(bundle(bytes.fromhex(source)),field=70).compile()
 
     def test_palette_row_fade_captures_scales_and_releases(self):
         # fe dd (800871b0): capture and scale are 7 bytes, release and the

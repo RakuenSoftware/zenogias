@@ -14,6 +14,7 @@ public partial class ValidateTextureEffects : Node, IFlowPresentation<XenoPresen
     private FlowRuntime<XenoWorld, XenoPresentation> _events = null!;
     private AudioDirector _audio = null!;
     private string _capture = "";
+    private XenoScreenPicture? _picture;
     public void Present(in PresentationReceipt receipt, in XenoPresentation command)
     {
         if (command.Execute(_events.World, receipt) != Error.Ok) throw new Exception("A bound texture command failed.");
@@ -42,7 +43,8 @@ public partial class ValidateTextureEffects : Node, IFlowPresentation<XenoPresen
             int sprites = await Sprites(assets, fixture.RootElement.GetProperty("sprites").GetInt32());
             int cases = 0, pictures = 0, pixels = 0;
             foreach (var item in fixture.RootElement.GetProperty("cases").EnumerateArray()) { var (count, bytes) = await Case(assets, item); cases++; pictures += count; pixels += bytes / 4; }
-            GD.Print($"XENO_TEXTURE_EFFECTS_PASS sprites={sprites} cases={cases} pictures={pictures} exact_pixels={pixels}");
+            var (frames, samples) = await Picture(assets, fixture.RootElement.GetProperty("picture"));
+            GD.Print($"XENO_TEXTURE_EFFECTS_PASS sprites={sprites} cases={cases} pictures={pictures} exact_pixels={pixels} picture_frames={frames} picture_samples={samples}");
             GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
@@ -56,7 +58,7 @@ public partial class ValidateTextureEffects : Node, IFlowPresentation<XenoPresen
         var fades = XenoPaletteFades.Load(field, document, textures); var named = new Dictionary<string, Texture2D>();
         foreach (var pair in textures) named.Add(pair.Key.AsString(), (Texture2D)pair.Value.AsGodotObject());
         using var source = JsonDocument.Parse(program); var catalog = source.RootElement.GetProperty("catalog");
-        var bindings = new XenoSceneBindings(source.RootElement, field, _audio, static (_, _) => null) { PaletteFades = fades };
+        var bindings = new XenoSceneBindings(source.RootElement, field, _audio, static (_, _) => null) { PaletteFades = fades, ScreenPicture = _picture = XenoScreenPicture.Load(field, document, textures) };
         var programs = new FlowProgram<XenoWorld, XenoPresentation>[catalog.GetArrayLength()];
         for (int slot = 0; slot < programs.Length; slot++) programs[slot] = FlowProgram<XenoWorld, XenoPresentation>.Compile(catalog[slot], bindings, waitSignal: slot, observerSlot: slot);
         bindings.Seal(); var world = new XenoWorld(); var actor = new CharacterState(0) { Hp = 1, MaxHp = 1 }; world.Roster.AddInactive(actor); world.Roster.SetActive(new[] { 0 });
@@ -117,6 +119,104 @@ public partial class ValidateTextureEffects : Node, IFlowPresentation<XenoPresen
         var after = await Frame("sprites-freed");
         GD.Print($"XENO_SCREEN_SPRITES_PASS drawn=2 marker_pixels={markerPixels} pointer_pixels={pointerPixels} redraw_bytes={allocated}");
         field.QueueFree(); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); return XenoScreenSprites.Count;
+    }
+    /// <summary>fe 9d / fe 9c: every frame's brightness against the retail loop, and the drawn pixels against the picture.</summary>
+    private async System.Threading.Tasks.Task<(int Frames, int Samples)> Picture(XenogearsAssets assets, JsonElement item)
+    {
+        string name = item.GetProperty("picture").GetString()!; int frames = 0, samples = 0, run = 0;
+        using var expected = Image.LoadFromFile(item.GetProperty("texture").GetString()!); expected.Convert(Image.Format.Rgb8);
+        foreach (var timing in item.GetProperty("runs").EnumerateArray())
+        {
+            int fadeIn = timing.GetProperty("fade_in").GetInt32(), hold = timing.GetProperty("hold").GetInt32(), fadeOut = timing.GetProperty("fade_out").GetInt32();
+            static string Flow(string id, string commands) => "{\"id\":\"" + id + "\",\"entry\":\"start\",\"nodes\":{\"start\":{\"transitions\":[{\"automatic\":true,\"effects\":[{\"op\":\"add\",\"path\":[\"vars\",\"1028\"],\"value\":1}],\"commands\":[" + commands + "],\"end\":\"complete\"}]}}}";
+            string program = "{\"source\":{\"variable_signed\":{\"1028\":true}},\"world\":{\"vars\":{\"1028\":0}},\"catalog\":["
+                + Flow("upload", "{\"type\":\"screen.picture.load\",\"args\":{\"picture\":\"" + name + "\"},\"await\":false}") + ","
+                + Flow("in", "{\"type\":\"screen.picture\",\"args\":{\"mode\":\"in\",\"ticks\":" + fadeIn + "},\"await\":false}") + ","
+                + Flow("out", "{\"type\":\"screen.picture\",\"args\":{\"mode\":\"out\",\"ticks\":" + fadeOut + "},\"await\":false}") + ","
+                + "{\"id\":\"clock\",\"entry\":\"start\",\"nodes\":{\"start\":{\"transitions\":[{\"automatic\":true,\"effects\":[{\"op\":\"add\",\"path\":[\"vars\",\"1028\"],\"value\":16}],\"commands\":[{\"type\":\"wait\",\"args\":{\"ticks\":1},\"await\":true}],\"to\":\"start\"}]}}}]}";
+            var (field, state, _, _) = Open(assets, item.GetProperty("field").GetInt32(), program); var picture = _picture ?? throw new Exception("The field's screen pictures were not bound.");
+            // Look at the whole field, lit flat, so the fade under the picture is visible.
+            field.PrepareEnvironment(); if (field.SetAmbientLight(Colors.White) != Error.Ok) throw new Exception("Cannot light the checked field.");
+            Aabb? bounds = null;
+            foreach (var node in field.FindChildren("*", "MeshInstance3D", true, false)) { var mesh = (MeshInstance3D)node; if (mesh.Mesh == null) continue; var box = mesh.GlobalTransform * mesh.GetAabb(); bounds = bounds is { } known ? known.Merge(box) : box; }
+            if (bounds is not { } target) throw new Exception("The picture field has no geometry.");
+            float reach = Math.Max(target.Size.X, Math.Max(target.Size.Y, target.Size.Z)) * .8f + 1;
+            field.Camera.Far = reach * 4 + 100; field.Camera.LookAtFromPosition(target.GetCenter() + new Vector3(.4f, .6f, .7f).Normalized() * reach, target.GetCenter(), Vector3.Up);
+            // This field is a dark room; a plain backdrop makes every sample of the frame take part in the fade.
+            if (field.SetScreenBackground(new Color(.25f, .45f, .35f)) != Error.Ok) throw new Exception("Cannot colour the checked field.");
+            if (picture.Shown || !picture.Idle) throw new Exception("A screen picture was live before its request.");
+            // The clock flow counts the ticks in which scripts ran: 16 a tick.
+            _events.Start(3); _events.Drain();
+            long Clock() => state.Variables.Read(1028, true) >> 4;
+            void Step() { if (picture.Frozen) { picture.EndTick(); return; } _events.AdvanceTick(); picture.EndTick(); field.AdvancePresentation(); }
+            Step(); var before = await Frame($"picture-{run}-before");
+            int lit = 0; for (int y = 0; y < before.GetHeight(); y += 8) for (int x = 0; x < before.GetWidth(); x += 8) if (before.GetPixel(x, y).V > .1f) lit++;
+            if (lit < 64) throw new Exception("The picture field draws nothing to fade.");
+            _events.Start(0); _events.Drain(); _events.Start(1); _events.Drain();
+            // The frame that stored the request is drawn without the picture.
+            Step(); if (picture.Shown || picture.Idle) throw new Exception("A picture request was served inside its own frame.");
+            var sequence = timing.GetProperty("frames"); int index = 0; long ran = Clock();
+            int Compare(Image shown, int brightness, float visible)
+            {
+                var frame = picture.GetViewport().GetScreenTransform() * picture.GetGlobalTransformWithCanvas() * picture.Frame; int checkedPixels = 0; float scale = brightness / 128f; bool linear = field.DialogueLayer.TextureFilter == CanvasItem.TextureFilterEnum.Linear;
+                for (int y = 4; y < 224; y += 8) for (int x = 4; x < 320; x += 8)
+                {
+                    // The frame is fitted to the display, so a screen pixel filters the four texels around its centre.
+                    var point = (frame.Position + new Vector2(x + .5f, y + .5f) * frame.Size / new Vector2(320, 224)).Floor();
+                    var texel = (point + new Vector2(.5f, .5f) - frame.Position) * new Vector2(320, 224) / frame.Size - new Vector2(.5f, .5f); var corner = texel.Floor(); var weight = texel - corner;
+                    Color Texel(int dx, int dy) => expected.GetPixel(Math.Clamp((int)corner.X + dx, 0, 319), Math.Clamp((int)corner.Y + dy, 0, 223));
+                    var wanted = linear ? Texel(0, 0).Lerp(Texel(1, 0), weight.X).Lerp(Texel(0, 1).Lerp(Texel(1, 1), weight.X), weight.Y) : expected.GetPixel(Math.Clamp((int)Math.Round(texel.X), 0, 319), Math.Clamp((int)Math.Round(texel.Y), 0, 223));
+                    var got = shown.GetPixel((int)point.X, (int)point.Y); var under = before.GetPixel((int)point.X, (int)point.Y) * visible;
+                    for (int channel = 0; channel < 3; channel++)
+                    {
+                        float value = Math.Min(1, wanted[channel] * scale + under[channel]);
+                        if (Math.Abs(got[channel] - value) > 2.5f / 255) throw new Exception($"run {run}: picture pixel ({x},{y}) channel {channel} is {got[channel] * 255:0.#}, retail adds to {value * 255:0.#} at brightness {brightness}.");
+                    }
+                    checkedPixels++;
+                }
+                return checkedPixels;
+            }
+            async System.Threading.Tasks.Task Play(int count, string stage)
+            {
+                for (int frame = 0; frame < count; frame++, index++, frames++)
+                {
+                    bool alone = picture.Frozen; Step(); int wanted = sequence[index][0].GetInt32(); bool still = sequence[index][1].GetInt32() != 0;
+                    if (!picture.Shown || picture.Brightness != wanted || alone != still) throw new Exception($"run {run} {stage} frame {frame}: brightness {picture.Brightness} shown={picture.Shown} still={alone}, retail draws {wanted} still={still}.");
+                    if (still && Clock() != ran) throw new Exception($"run {run}: scripts ran while the picture was drawn alone.");
+                    if (!still) { if (Clock() != ran + 1) throw new Exception($"run {run} {stage} frame {frame}: scripts ran {Clock() - ran} ticks in one picture frame."); }
+                    ran = Clock();
+                }
+            }
+            await Play(fadeIn, "in");
+            {
+                await Play(hold - 1, "hold");
+                // The field has faded to black: the frame is the picture alone at the held brightness.
+                if (fadeIn > 1) samples += Compare(await Frame($"picture-{run}-held"), picture.Brightness, 0);
+                else if (field.ScreenFade.Color.A < 1) throw new Exception("The field did not fade out under the picture.");
+            }
+            // The last held frame is the one whose scripts ask for the picture to leave.
+            _events.Start(2); _events.Drain(); await Play(1, "hold");
+            await Play(4, "alone"); samples += Compare(await Frame($"picture-{run}-alone"), 0x80, 0);
+            await Play(fadeOut - 1, "out");
+            if (fadeOut > 8)
+            {
+                // Part-way out the frame is the returning field plus the dimmed picture.
+                float returned = 1 - field.ScreenFade.Color.A; if (picture.Brightness is <= 0 or >= 0x80 || returned is <= 0 or >= 1) throw new Exception("The leaving picture is not between its ends.");
+                samples += Compare(await Frame($"picture-{run}-leaving"), picture.Brightness, returned);
+            }
+            // A request made during the fade is dropped with the mode register; the next frame has no picture.
+            _events.Start(1); _events.Drain(); await Play(1, "out");
+            Step(); frames++;
+            if (picture.Shown || !picture.Idle || picture.Brightness != 0) throw new Exception($"run {run}: the picture outlived its fade.");
+            for (int settle = 0; settle < fadeOut + 2; settle++) Step();
+            if (field.ScreenFade.Color.A != 0 || picture.Shown) throw new Exception($"run {run}: the field did not return.");
+            var after = await Frame($"picture-{run}-after"); int different = 0;
+            for (int y = 0; y < after.GetHeight(); y += 4) for (int x = 0; x < after.GetWidth(); x += 4) if (!after.GetPixel(x, y).IsEqualApprox(before.GetPixel(x, y))) different++;
+            if (different != 0) throw new Exception($"run {run}: {different} samples differ once the picture has gone.");
+            GD.Print($"XENO_SCREEN_PICTURE_RUN in={fadeIn} hold={hold} out={fadeOut} frames={index} lit_field_samples={lit}");
+            field.QueueFree(); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); run++;
+        }
+        return (frames, samples);
     }
     private async System.Threading.Tasks.Task<(int Pictures, int Bytes)> Case(XenogearsAssets assets, JsonElement item)
     {

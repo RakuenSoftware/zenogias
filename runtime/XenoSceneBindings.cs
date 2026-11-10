@@ -412,6 +412,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         }
         if (type is "screen.fade" or "screen.background" or "screen.color_effect" or "screen.prompt" or "screen.overlay" or "screen.clip") return BindScreen(command);
         if (type is "screen.sprites" or "screen.sprite" or "screen.sprite.color") return BindScreenSprites(command);
+        if (type is "screen.picture" or "screen.picture.load") return BindScreenPicture(command);
         if (type is "textures.palette.capture" or "textures.palette.fade" or "textures.palette.release") return BindPaletteFade(command);
         if (type == "actor.rig" || type == "rig.animation" && !args.TryGetProperty("clips",out _))
         {
