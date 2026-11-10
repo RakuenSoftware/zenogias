@@ -58,6 +58,41 @@ class BattleEffectCompiler:
         self.constant_locals={}
         self.stored_locals={}
         self.pause_locals=set()
+        self.primary_sprites={}
+
+    # Frame numbers at or above this decode from the party sprite's primary set (see op 90).
+    PRIMARY_FRAME_BASE=512
+
+    def primary_sprite(self,sprite_bank):
+        if not (isinstance(sprite_bank,str) and sprite_bank.startswith('character.')):raise ValueError('Untranslated alternate sprite frame set.')
+        character=int(sprite_bank.split('.',1)[1]);primary=self.primary_sprites.get(character)
+        if primary is None:
+            from .battle_assets import BattleAssetImporter
+            raw=self.disc.file(self.disc.dirs[45]+BattleAssetImporter.PARTY_SPRITE_FILES[character]-2)
+            primary=self.primary_sprites[character]=CharacterAssetImporter(raw,motion_hz=60,view_axis='x')
+        return primary
+
+    def primary_frame_count(self,sprite_bank):
+        return self.primary_sprite(sprite_bank).frame_count
+
+    def primary_frame(self,sprite_bank,frame):
+        """Map a frame drawn while a party attack drawing is on its primary set to its installed number.
+
+        Battle 800ba568 / 800b8b48 (800bf2b8) load the acting on-foot party member's attack bundle, the file
+        the US loader table 801e95bc+8n+4 names (Fei 18, directory 2D, the bank this compiler calls
+        `character.N`), at turn start; 800b9a48 stores it as the sprite's alternate set (+4c) and 800b9a7c
+        starts actions below 16 negated, so 800245d8 draws them from that set (+44 = +4c). Op 90 (800210f0)
+        then switches the sprite to its primary set (+48 = the battle sprite file the loader table's first
+        word names, `party.base.N`) and back. Only the frame set (800222bc / 80022224: frames, palette and
+        program table) changes; the running program pointer stays, so later frame numbers decode from the
+        primary bundle's frames with its palette.
+        """
+        primary=self.primary_sprite(sprite_bank)
+        if not frame:return 0
+        if not 1<=frame<=primary.frame_count:raise ValueError('Primary battle sprite frame exceeds its set.')
+        number=self.PRIMARY_FRAME_BASE+frame;images=self.sprites[sprite_bank].images
+        if number not in images:images[number]=primary.frame(frame)
+        return number
 
     def source(self,bank):
         if bank not in self.sources:
@@ -185,7 +220,7 @@ class BattleEffectCompiler:
         except ValueError:return False
         return True
 
-    def on_foot_action(self,character,actor,target,attack,damage_type,*,reaction=False,movement=False,destination_path=None,profile=None,dynamic_target=False,custom_program=None,grapple=None,opening=False):
+    def on_foot_action(self,character,actor,target,attack,damage_type,*,reaction=False,movement=False,destination_path=None,profile=None,dynamic_target=False,custom_program=None,grapple=None,opening=False,combo=None):
         """Compile an on-foot attack, reaction, enemy death or travel pose.
 
         The serial actor pool must finish before another attack starts. This
@@ -211,7 +246,7 @@ class BattleEffectCompiler:
         self.world.setdefault('_voices',dict(enabled=True,seen=0))
         actor,target=str(actor),str(target);bank=character if reaction or isinstance(character,str) else f'character.{character}'
         shared_target=self.actor_pool is not None and (not reaction or dynamic_target) and not opening
-        action_key=(bank,actor,attack,damage_type,profile,tuple(destination_path or ()),dynamic_target,custom_program,grapple)
+        action_key=(bank,actor,attack,damage_type,profile,tuple(destination_path or ()),dynamic_target,custom_program,grapple,combo)
         if shared_target and action_key in self.action_roots:return self.action_roots[action_key]
         if bank not in self.sources:
             if isinstance(character,str):raise ValueError('Battle sprite bank is not installed: '+character)
@@ -229,7 +264,7 @@ class BattleEffectCompiler:
         identifier=f'battle.{"movement" if movement else "reaction" if reaction else "opening" if opening else "playback"}.{actor}.{"target" if shared_target else target}.{attack}.{damage_type}'
         if profile is not None:identifier+=f'.character.{profile}'
         if custom_program is not None:identifier+=f'.script.{script_bank}.{header}'+('.grapple.'+'.'.join(map(str,grapple)) if grapple is not None else '')
-        root=self.controller(identifier,script_bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(**(dict(drawing_bank=bank) if custom_program is not None else {}),pool_group='reaction.'+actor if reaction else 'opening.'+actor if opening else 'movement' if movement else 'attack',camera_mode='fit',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,one_cycle=isinstance(character,str) and character.startswith('party.base.') and attack==17,recipient_iteration=shared_target and not reaction,looping_travel=movement and attack==2,source_scale_path=self.geometry.get(actor,{}).get('source_scale_path'),voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,**(dict(combo=False) if not reaction and not movement and not isinstance(character,(str,bool)) and character in range(11) else {}),context=dict(target=target,origin=actor),terrain_contact=True,**(dict(target_slot_path=['battle','attack_origin_slot' if reaction else 'attack_drawing_target'],target_path=['battle','attack_origin_actor' if reaction else 'attack_target_actor'],target_extent_path=['battle','attack_origin_extent' if reaction else 'attack_target_extent'],target_height_path=['battle','attack_origin_height' if reaction else 'attack_target_height'],target_camera_path=['battle','attack_origin_camera_actors' if reaction else 'attack_camera_actors']) if shared_target else {})))
+        root=self.controller(identifier,script_bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(**(dict(drawing_bank=bank) if custom_program is not None else {}),pool_group='reaction.'+actor if reaction else 'opening.'+actor if opening else 'movement' if movement else 'attack',camera_mode='fit',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,one_cycle=isinstance(character,str) and character.startswith('party.base.') and attack==17,recipient_iteration=shared_target and not reaction,looping_travel=movement and attack==2,source_scale_path=self.geometry.get(actor,{}).get('source_scale_path'),voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,**(dict(combo=False) if not reaction and not movement and not isinstance(character,(str,bool)) and character in range(11) else dict(combo=combo) if isinstance(combo,bool) else {}),context=dict(target=target,origin=actor),terrain_contact=True,**(dict(target_slot_path=['battle','attack_origin_slot' if reaction else 'attack_drawing_target'],target_path=['battle','attack_origin_actor' if reaction else 'attack_target_actor'],target_extent_path=['battle','attack_origin_extent' if reaction else 'attack_target_extent'],target_height_path=['battle','attack_origin_height' if reaction else 'attack_target_height'],target_camera_path=['battle','attack_origin_camera_actors' if reaction else 'attack_camera_actors']) if shared_target else {})))
         if shared_target and not reaction:root['flow']['enter'].append(dict(op='copy',path=['battle','attack_drawing_target'],value_path=['battle','attack_initial_target']))
         source_scale_path=self.geometry.get(actor,{}).get('source_scale_path')
         if source_scale_path:
@@ -345,6 +380,9 @@ class BattleEffectCompiler:
         state['external_values']={}
         state.pop('depth_order_requested',None)
         state['render_mode']=mode
+        # A child copies its creator's current frame set (+44, 80023e74), but render modes 5 (the common atlas) and
+        # 9 (solid fill) never draw from it; their drawing bank, which their own children inherit, is not the party's.
+        if mode in (5,9):state.pop('primary_frames',None)
         enter_commands.append(dict(type='sprite.style',args=dict(actor=actor,blend='mix',tint_bypass=False,world_space=False,scale_before_rotation=False,repeat_x=1,strip_speed=0,motion_line_seconds=0,render_priority=0,pivot=[0,0],color=[value/(255 if mode==9 or state.get('motion_line') else 128) for value in state['color']]+[1.0])))
         if mode!=9 and not flags&0x2000:state['scale']=2.0
         if root_scale is not None:state['scale']=root_scale
@@ -499,6 +537,7 @@ class BattleEffectCompiler:
                     frame_views=None
                     frame=packed&511
                     if packed&0x8000 and frame:
+                        if state.get('primary_frames'):raise ValueError('Untranslated primary-set battle frame alias.')
                         aliases=self.sprites[sprite_bank].frame_aliases
                         if frame>len(aliases):raise ValueError('Mapped battle frame exceeds its original table.')
                         frame=aliases[frame-1]
@@ -529,18 +568,20 @@ class BattleEffectCompiler:
                 elif mode==15:pass # Model tasks have no sprite drawing transfer.
                 elif frame_views is not None:
                     for sample in frame_views:
-                        if not 0<=sample['frame']<=self.sprites[sprite_bank].frame_count:sample['frame']=0
-                        self.sprites[sprite_bank].frame(sample['frame'])
-                    name=f'frame.views{flags&3}.'+'.'.join(str(sample['frame'])+('f' if sample['flip_x'] else '')+('v' if sample['flip_y'] else '') for sample in frame_views)
-                    self.frame_styles.setdefault(sprite_bank,{})[name]=[dict(sample) for sample in frame_views]
+                        if not 0<=sample['frame']<=(self.primary_frame_count(sprite_bank) if state.get('primary_frames') else self.sprites[sprite_bank].frame_count):sample['frame']=0
+                    drawn=[dict(sample,frame=self.primary_frame(sprite_bank,sample['frame'])) for sample in frame_views] if state.get('primary_frames') else frame_views
+                    for sample in drawn:self.sprites[sprite_bank].frame(sample['frame'])
+                    name=f'frame.views{flags&3}.'+'.'.join(str(sample['frame'])+('f' if sample['flip_x'] else '')+('v' if sample['flip_y'] else '') for sample in drawn)
+                    self.frame_styles.setdefault(sprite_bank,{})[name]=[dict(sample) for sample in drawn]
                     self.frame_view_counts.setdefault(sprite_bank,{})[name]={0:2,1:4,2:8}[flags&3]
                     commands.append(dict(type='actor.animation',args=dict(actor=actor,name=name)))
                 elif frame or op==0xbe:
-                    self.sprites[sprite_bank].frame(frame)
-                    name=f'frame.{frame}'
+                    drawn=self.primary_frame(sprite_bank,frame) if state.get('primary_frames') else frame
+                    self.sprites[sprite_bank].frame(drawn)
+                    name=f'frame.{drawn}'
                     if frame_flip_x or frame_flip_y:
                         name+=f'.flip{int(frame_flip_x)+2*int(frame_flip_y)}'
-                        self.frame_styles.setdefault(sprite_bank,{})[name]=dict(frame=frame,ticks=1,flip_x=frame_flip_x,flip_y=frame_flip_y)
+                        self.frame_styles.setdefault(sprite_bank,{})[name]=dict(frame=drawn,ticks=1,flip_x=frame_flip_x,flip_y=frame_flip_y)
                     commands.append(dict(type='actor.animation',args=dict(actor=actor,name=name)))
                 emit(commands,ticks=delay)
             elif op in (0xe0,0xbd):
@@ -610,6 +651,7 @@ class BattleEffectCompiler:
                     delta=[value-256 if value&128 else value for value in data[color_pc+1:color_pc+4]]
                     angle=struct.unpack_from('<b',data,pc+1 if color_pc!=pc else color_pc+5)[0]*math.tau/256 if color_pc!=pc or turn_after else None
                     samples=[dict(sample,ticks=count*hold) for sample in frame_views] if frame_views is not None else [dict(frame=0 if mode==9 else frame,ticks=count*hold,flip_x=frame_flip_x,flip_y=frame_flip_y)]
+                    if state.get('primary_frames'):samples=[dict(sample,frame=self.primary_frame(sprite_bank,sample['frame'])) for sample in samples]
                     events=[];denominator=255 if mode==9 or state.get('motion_line') else 128
                     for index in range(count):
                         tick=index*hold
@@ -1353,22 +1395,30 @@ class BattleEffectCompiler:
                     if not 0<=address<16 or stack_values[address] is None:raise ValueError('Missing angle stack operand.')
                     operand=stack_values[address]
                 emit([dict(type='sprite.style',args=dict(actor=actor),args_from=dict(angle_delta=own+['rotation','z']))],effects=[dict(op='copy' if 'value_path' in operand else 'set',path=own+['move_operand'],**operand),dict(op='math',path=own+['move_operand'],operator='bit_and',value=255,bits=8,signed=True),dict(op='copy',path=own+['rotation','z'],value_path=own+['move_operand'],scale=-math.tau/4096)])
-            elif op==0xc3 and data[pc]==0x68:
-                # Battle 800b3fa8 selects the alternate set (+4c) when the signed byte +af is negative, else the primary
-                # (+48). Every Battle store to +af writes a pose below 80h (800b93f8, 800b946c, 800b99ec: 11h/1ch,
-                # 800bfe14: status icons, 800c1448: 3fh) and the word stores to +ac (800b4540, 800b4b30, 800b5998,
-                # 800b90dc, 800bb508, 800bf838, 800c002c, 800c1c74) change only its low bits, so the primary set is
-                # selected; with the primary current, 800222bc changes no frames (see c3 69 below).
-                if state.get('alternate_frames'):raise ValueError('Untranslated alternate sprite frame set.')
-                pc+=1
-            elif op==0xc3 and data[pc]==0x69:
-                # Battle 800b3f88 reselects the frame set its +b0 bit 400h names: the alternate (+4c) when set, else
-                # the primary (+48) through 800222bc, which rebuilds frames only when the set differs from the current
-                # one (+44). Only 800210f0 (op 90), c3 68 and c3 69 itself set that bit, and none of them is converted,
-                # so the drawing is on its primary set and nothing changes; 800222bc's VRAM origin reset (800591ad) has
-                # no consumer because frames are decoded from the bundle's own tile data.
-                if state.get('alternate_frames'):raise ValueError('Untranslated alternate sprite frame set.')
-                pc+=1
+            elif op==0x90 or op==0xc3 and data[pc] in (0x68,0x69):
+                # Frame-set selection. A party attack drawing (bank `character.N`) starts on its sprite's alternate
+                # set (+44 = +4c, +b0 bit 400h set by 800245d8, +af = the negated action, see primary_frame). Op 90
+                # (800210f0) switches to the primary set (+48) when the current set is not it and clears bit 400h,
+                # else to +4c and sets it. C3 68 (800b3fa8) selects +4c when the signed +af is negative, else +48;
+                # C3 69 (800b3f88) selects the set bit 400h names. 800222bc rebuilds only when the set changes.
+                # A child copies +44 and +48 from its creator (80023e74..80023e88) but not +4c, +af (cleared by
+                # 80023804) or bit 400h, so in a child only op 90 away from the alternate set is determined.
+                # Other banks run on their primary set (+44 = +48, +af below 80h, bit 400h clear: see the stores
+                # listed below); there C3 68 / C3 69 change nothing and op 90 would select an unset +4c.
+                kind=op if op==0x90 else data[pc]
+                if op==0xc3:pc+=1
+                party_attack=isinstance(sprite_bank,str) and sprite_bank.startswith('character.')
+                if not party_attack:
+                    # Every Battle store to +af writes a pose below 80h (800b93f8, 800b946c, 800b99ec: 11h/1ch,
+                    # 800bfe14: status icons, 800c1448: 3fh) and the word stores to +ac (800b4540, 800b4b30, 800b5998,
+                    # 800b90dc, 800bb508, 800bf838, 800c002c, 800c1c74) change only its low bits.
+                    if kind==0x90 or state.get('primary_frames'):raise ValueError(f'Untranslated battle effect opcode {op:02x} at {start:#x}: owner={identifier} following={data[pc:pc+6].hex()}.')
+                elif parent is None:
+                    if kind==0x90:state['primary_frames']=not state.get('primary_frames')
+                    elif kind==0x68:state['primary_frames']=False
+                    # C3 69: bit 400h always names the current set here, so nothing changes.
+                elif kind==0x90 and not state.get('primary_frames'):state['primary_frames']=True
+                else:raise ValueError(f'Untranslated child frame-set selection {kind:02x} at {start:#x}: owner={identifier}.')
             elif op==0xc3 and data[pc]==4:
                 pc+=1;state.pop('grapple',None);key=str(step);emit();transitions=[]
                 for candidate,roots in state.pop('grapple_roots',{}).items():
@@ -1417,7 +1467,8 @@ class BattleEffectCompiler:
                     banks=[(f'party.base.{profile}',profile) for profile in profiles] if int(candidate)<3 else [(self.geometry[candidate].get('drawing_bank'),None)]
                     if not banks or any(drawing_bank not in self.sources for drawing_bank,profile in banks):raise ValueError('Target drawing replacement requires its installed sprite bank.')
                     for drawing_bank,profile in banks:
-                        replacement=self.on_foot_action(drawing_bank,candidate,context['context']['origin'],0,0,reaction=True,profile=profile,dynamic_target=True,custom_program=(bank,target_header),grapple=(actor,*state['grapple']) if 'grapple' in state else None)
+                        # The Combo flag (800c4928, F8 kind 8) is global: the replaced target program sees the attacker's.
+                        replacement=self.on_foot_action(drawing_bank,candidate,context['context']['origin'],0,0,reaction=True,profile=profile,dynamic_target=True,custom_program=(bank,target_header),grapple=(actor,*state['grapple']) if 'grapple' in state else None,combo=context.get('combo'))
                         if 'grapple' in state:state.setdefault('grapple_roots',{}).setdefault(candidate,set()).add(replacement['actor'])
                         generation=['battle_effects','_pool','reaction.'+candidate,'generation']
                         conditions=[dict(path=['battle_slots',candidate,'mounted'],value=False)]
