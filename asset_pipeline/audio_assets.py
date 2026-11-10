@@ -223,14 +223,6 @@ class AudioAssetImporter:
                     resident=self.disc.file(24)
                     if resident[:4]!=b'wds ' or struct.unpack_from('<H',resident,32)[0]!=0:raise ValueError('Missing resident music sample bank.')
                     if bank_id!=0:additional_banks=[resident]
-                    # Field sequences can also select bank1 (music24 in field
-                    # 80, the Lair hangar, plays FC/7C 1): the common bank1
-                    # (file26) stays resident beside bank0, as for the field's
-                    # common sound sequences above.
-                    if bank_id not in (0,1):
-                        common=self.disc.file(26)
-                        if common[:4]!=b'wds ' or struct.unpack_from('<H',common,32)[0]!=1:raise ValueError('Missing original common field sample bank1.')
-                        additional_banks.append(common)
                 if kind in ('gear_sound','gear_base_sound','party_gear_sound','battle_sound','battle_voice','sprite_sound','character_sound','ability_sound'):
                     # Sequences can select another bank with FC/7C while playing;
                     # the header's initial bank0 does not describe all instruments.
@@ -275,7 +267,14 @@ class AudioAssetImporter:
                         if struct.unpack_from('<H',Path(path).read_bytes(),32)[0]==bank_id:raise ValueError(f'Original sample bank {bank_id} was loaded but became unavailable for {job["kind"]} {job["sound_id"]}.')
                     if bank_id not in discovered:
                         payload=None
-                        for candidate_index in range(80):
+                        if bank_id==1 and job['kind']=='music':
+                            # Field music can select bank1 (music24 in field 80,
+                            # the Lair hangar, plays FC/7C 1). The common bank1
+                            # (file26) stays resident beside bank0 in fields, as
+                            # for the field's common sound sequences above.
+                            common=self.disc.file(26)
+                            if common[:4]==b'wds ' and struct.unpack_from('<H',common,32)[0]==1:payload=common
+                        for candidate_index in range(80 if payload is None else 0):
                             candidate=self.disc.file(self.disc.dirs[28]+17+candidate_index*2)
                             if len(candidate)>=34 and candidate[:4]==b'wds ' and struct.unpack_from('<H',candidate,32)[0]==bank_id:
                                 payload=candidate;break
