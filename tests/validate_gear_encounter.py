@@ -3,6 +3,8 @@
 Run validate_gear_encounter.tscn on an isolated display with --assets=<export>/assets.json.
 --field/--battle/--party install another Gear formation for a declared mounted party (for example
 --field=64 --battle=1 --party=3 for Bart alone); run the scene with --battle=64.1 --pilot=3.
+Pass the scene --world=<earned save> (and --progress=<min>..<max> for the story window it must be in) to fight
+with the party at story strength; without it the scene keeps the New Game campaign. A defeat fails the scene.
 Generated retail assets and programs remain local and ignored.
 """
 import argparse
