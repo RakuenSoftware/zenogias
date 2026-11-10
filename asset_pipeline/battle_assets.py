@@ -23,7 +23,7 @@ class BattleAssetImporter(RigAssetImporter):
     BATTLE_VOICE_FILES=tuple({9:2,10:6,8:15}.get(character,character)+0x52 for character in range(17))
 
     def rig_importers(self):
-        campaign=(self.field,self.battle) in ((24,15),(54,0),(55,1),(62,2),(70,15)) or self.field in CAVE_FIELDS and 1<=self.battle<=5
+        campaign=(self.field,self.battle) in ((24,15),(54,0),(55,1),(62,2),(69,0),(70,15)) or self.field in CAVE_FIELDS and 1<=self.battle<=5
         if not campaign and (self.field!=2 or self.battle not in (1,2,3)):raise ValueError('This Gear roster is outside the verified campaign route.')
         enemy=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2+1)
         from .xenogears_disc import unpack
@@ -791,7 +791,7 @@ class BattleAssetImporter(RigAssetImporter):
                 filename='battle-2-3'+suffix+'.json';raw=(json.dumps(value,separators=(',',':'))+'\n').encode();(destination/filename).write_bytes(raw)
                 assets['battle.2.3'+suffix]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest())
             return assets
-        if (self.field,self.battle) in ((2,2),(24,15),(54,0),(55,1),(62,2),(70,15)) or self.field in CAVE_FIELDS and 1<=self.battle<=5:
+        if (self.field,self.battle) in ((2,2),(24,15),(54,0),(55,1),(62,2),(69,0),(70,15)) or self.field in CAVE_FIELDS and 1<=self.battle<=5:
             from copy import deepcopy
             from .battle_cinematic import BattleCinematicCompiler
             from .battle_rules import BattleRulesCompiler
