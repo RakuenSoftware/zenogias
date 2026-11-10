@@ -38,6 +38,20 @@ class RigAssetsTests(unittest.TestCase):
         self.assertEqual(sorted(export(frozenset({2,3}))),['0','2'])
         with self.assertRaisesRegex(ValueError,'Missing field Gear animation 3'):export(frozenset())
 
+    def test_relative_one_tick_tracks_in_a_jump_loop_become_constant_spins(self):
+        # Rig 10 animation 1 shape: 0a 0c 08, one relative one-tick track per bone (own group), wait, jump back.
+        track=lambda bone,group,target:bytes((0x1d,bone,0x60,0,group,0))+struct.pack('<7h',0,0,0,*target,1)
+        body=track(2,0,(0,-300,0))+track(3,1,(0,0,300))
+        code=bytes.fromhex('0a00 0c00 0800')+body+bytes.fromhex('2100 3200')+struct.pack('<h',-(len(body)+2))+bytes.fromhex('7777')
+        rig=RigAssetImporter.__new__(RigAssetImporter);rig.ANIMATION_RATE=30;rig.PRESENTATION_RATE=30
+        tracks=rig.spin_loop(code,4)
+        self.assertEqual([track['node'] for track in tracks],['Bone1','Bone2'])
+        self.assertTrue(all(track['continue'] and track['steps']==1 and track['end']==[0.0,0.0,0.0] for track in tracks))
+        np.testing.assert_allclose(tracks[0]['start'],[0,-300*2*np.pi/4096,0])
+        np.testing.assert_allclose(tracks[1]['start'],[0,0,-300*2*np.pi/4096])
+        self.assertIsNone(rig.spin_loop(code.replace(bytes.fromhex('2100'),bytes.fromhex('2105')),4))
+        self.assertIsNone(rig.spin_loop(bytes.fromhex('0a00')+track(2,0,(0,-300,0))[:-2]+struct.pack('<H',2)+bytes.fromhex('2100 3200')+struct.pack('<h',-22),4))
+
     def test_bone_scale_writes_and_tracks_grow_then_loop(self):
         # Rig 57 animation 7 shape: OP1E 1, OP62 mode 2 collapses bone 1, then a scale track grows it over
         # 4 ticks (group 3), a wait on that group, and a repeating 2-tick track loops at the program end.

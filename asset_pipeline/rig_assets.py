@@ -267,6 +267,30 @@ class RigAssetImporter(FieldAssetImporter):
         self.native.setdefault('animations',[]).append(animation)
         return duration
 
+    def spin_loop(self, code, bones):
+        """Node tracks for a program that only turns bones at a constant rate, or None.
+
+        Rig 10 animations 1..3 (fields 232 269 271 279 311): after 0a/0c/08, one relative bone track per bone
+        (1d, selector 60h, one tick, each in its own group), a wait on one of those groups (21), and a jump back
+        to the first track (32, 801e4db8: pc = instruction + s16). A track issued in a frame makes the wait
+        yield in that frame (801e45cc sets the issued flag that 801e46d4 tests); the next frame's track update
+        completes every one-tick track, the wait passes and the jump reissues them. Each bone therefore turns by
+        its offset once per update, for ever: a constant-velocity node track that continues.
+        """
+        pc=0
+        while pc+2<=len(code) and code[pc] in (0x0a,0x0c,0x08) and code[pc+1]==0:pc+=2
+        start=pc;offsets={};groups=set()
+        while pc+20<=len(code) and code[pc]==0x1d:
+            bone=code[pc+1];selector,mode,group,repeat=code[pc+2:pc+6]
+            first=struct.unpack_from('<3h',code,pc+6);target=struct.unpack_from('<3h',code,pc+12);ticks=struct.unpack_from('<H',code,pc+18)[0]
+            if selector!=0x60 or mode or repeat or any(first) or ticks!=1 or not 1<=bone<=bones or bone in offsets or group in groups:return None
+            offsets[bone]=target;groups.add(group);pc+=20
+        if not offsets or pc+8>len(code) or code[pc]!=0x21 or code[pc+1] not in groups or code[pc+2:pc+4]!=bytes((0x32,0)):return None
+        if pc+2+struct.unpack_from('<h',code,pc+4)[0]!=start:return None
+        clock=getattr(self,'PRESENTATION_RATE',60)//self.ANIMATION_RATE;factors=(-math.tau/4096,math.tau/4096,-math.tau/4096)
+        return [dict(node=f'Bone{bone-1}',channel='rotation',curve='accelerate',start=[value*factor for value,factor in zip(target,factors)],end=[0.0,0.0,0.0],
+                     steps=1,period=clock,**{'continue':True},rotation_order='xyz',quantum=math.tau/4096) for bone,target in offsets.items()]
+
     def export(self,destination):
         destination = Path(destination)
         destination.mkdir(parents=True,exist_ok=True)
@@ -328,6 +352,10 @@ class RigAssetImporter(FieldAssetImporter):
                 if identifier in getattr(self,'optional_animation_ids',()):continue
                 raise ValueError(f'Missing field Gear animation {identifier}.')
             code = animation[identifier+1]
+            spin=self.spin_loop(code,len(base_r))
+            if spin is not None:
+                name=f'{identifier}_0';self.animation(name,[(np.asarray(base_r),np.asarray(base_p))],{})
+                plans[str(identifier)]=dict(clips=[name],loop=False,node_tracks=spin);continue
             pc,visibility,r,p = 0,{},np.asarray(base_r),np.asarray(base_p)
             clips,loop = [],False
             pending=None;pending_loop=False;dirty=True;procedural=None;pose_goal=None;pose_steps=[];pose_targets=[];has_live_pose=False
