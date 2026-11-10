@@ -18,6 +18,8 @@ public sealed class MainMenuCatalog
     public string[] StatusOptions { get; }
     public FieldItem[] Items { get; }
     public CharacterEquipmentCatalog Equipment { get; }
+    /// <summary>The ether and deathblow tables; a catalogue installed before the Abilities screens has none.</summary>
+    public AbilityCatalog? Abilities { get; }
     public MainMenuCatalog(JsonElement source)
     {
         if(source.GetProperty("Schema").GetInt32()!=1)throw new ArgumentException("Unsupported main-menu catalogue.");
@@ -27,6 +29,7 @@ public sealed class MainMenuCatalog
         if(StatusOptions.Length!=StatusScreenState.Options)throw new ArgumentException("The original Status entry has three options.");
         Items=FieldItemRules.Load(source.GetProperty("Items"));
         Equipment=new(source.GetProperty("Weapons"),source.GetProperty("Accessories"));
+        if(source.TryGetProperty("Ethers",out var ethers))Abilities=new(ethers,source.GetProperty("EtherUsable"),source.GetProperty("Deathblows"));
         var entries=source.GetProperty("Entries");
         if(entries.GetArrayLength()!=MainMenuState.Entries)throw new ArgumentException("The original main menu has seven entries.");
         Labels=new string[MainMenuState.Entries];int index=0;

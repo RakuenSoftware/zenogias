@@ -1102,11 +1102,23 @@ including an item lost when it returns to a stack of 99 or to a full bank, and
 the gun user's first ammunition row unloading when the gun changes. The Gear
 mode of that screen is not converted.
 
+The Abilities list (801ddf24 in mode 0, from the main menu and from Status)
+shows a member's twelve Ether/Chi cells. Only the ethers of table 801e97f0
+can be used: confirm opens a target cursor over the party (the whole party for
+Holy Light), each confirm heals the targets below their maximum HP by the
+caster's ether stat times the power byte and charges the EP once. The power
+byte is read from the attack rows, as the original does. Status -> Skills is
+the view-only deathblow list (801e20c8): learned rows with their AP cost, rows
+being learned with their percentage from 50% (801e1418, on table member 43,
+which is the Result program's requirement table). The Gear modes of the
+Abilities list and the deathblow rows' button sequences are not converted.
+
 ```sh
 .venv/bin/python tests/validate_main_menu.py            # request, dispatch, body variant, top level, Status loop
 .venv/bin/python tests/validate_field_items.py          # 801e31c0 for every item, whole Items screen 801dbe54
 .venv/bin/python tests/validate_character_equipment.py  # 801e36d4, 801e3a80, weight
 .venv/bin/python tests/validate_menu_equip.py           # 801de5cc, 801dfb68, 801df0d4, 801df890, 801e0434, whole Equip screen 801e05d0
+.venv/bin/python tests/validate_menu_abilities.py       # loader 801c72bc, 801e35bc, 801dc3d8, 801e1418, 801e1ac8, whole lists 801ddf24 (with 801dd790) and 801e20c8
 ```
 
 Each runs the original routines under emulation and compares the typed state

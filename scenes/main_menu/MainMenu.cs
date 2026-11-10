@@ -42,7 +42,7 @@ public partial class MainMenu : CanvasLayer
     /// <summary>Drops the screen without its completion, when its field retires underneath it.</summary>
     public void Abandon()
     {
-        if(!IsOpen)return;_equip?.Abandon();_equip=null;_items?.Abandon();_items=null;_statusScreen?.Abandon();_statusScreen=null;State.Close();Clear();_closed=null;
+        if(!IsOpen)return;_equip?.Abandon();_equip=null;_abilities?.Abandon();_abilities=null;_skills?.Abandon();_skills=null;_items?.Abandon();_items=null;_statusScreen?.Abandon();_statusScreen=null;State.Close();Clear();_closed=null;
     }
     private void Clear()
     {
@@ -92,6 +92,8 @@ public partial class MainMenu : CanvasLayer
     {
         if(!IsOpen)return MainMenuResult.None;
         if(_equip!=null)return PressEquip(input);
+        if(_abilities!=null)return PressAbilities(input);
+        if(_skills!=null)return PressSkills(input);
         if(_items!=null)return PressItems(input);
         if(_statusScreen!=null)return PressStatus(input);
         var result=State.Press(input switch
@@ -106,6 +108,12 @@ public partial class MainMenu : CanvasLayer
             _items=new ItemsScreenState(Catalog!.Items);
             if(_items.Open(State)){BuildItems();RefreshItems("");return result;}
             _items=null;
+        }
+        // 801c53e0: Abilities opens the Ether/Chi list of the menu's member (work+0x4dc).
+        if(result==MainMenuResult.Entered && State.Entry==MainMenuEntry.Abilities)
+        {
+            if(OpenAbilities(State.Member))return result;
+            Refresh(NoAbilityTables);return result;
         }
         // 801c5410: Equip opens on the menu's member (work+0x4dc).
         if(result==MainMenuResult.Entered && State.Entry==MainMenuEntry.Equip && OpenEquip(State.Member))return result;
@@ -175,10 +183,13 @@ public partial class MainMenu : CanvasLayer
         if(result==StatusScreenResult.Closed){_statusScreen=null;Build();Refresh("");return MainMenuResult.Moved;}
         // 801e2e54: the Equip option runs the Equip loop on the member on show.
         if(result==StatusScreenResult.Entered && screen.Option==StatusOption.Equip && OpenEquip(screen.Member))return MainMenuResult.Moved;
+        // 801e2da4: Abilities runs the Ether/Chi list and Skills the deathblow list, both on the member on show.
+        if(result==StatusScreenResult.Entered && screen.Option==StatusOption.Abilities && OpenAbilities(screen.Member))return MainMenuResult.Moved;
+        if(result==StatusScreenResult.Entered && screen.Option==StatusOption.Skills && OpenSkills(screen.Member))return MainMenuResult.Moved;
         RefreshStatus(result switch
         {
             StatusScreenResult.Refused=>"This character has no deathblows.",
-            StatusScreenResult.Entered=>OptionLabel(screen)+" is not converted yet.",
+            StatusScreenResult.Entered=>screen.Option==StatusOption.Equip?OptionLabel(screen)+" is not converted yet.":NoAbilityTables,
             _=>""
         });
         return MainMenuResult.Moved;
@@ -246,8 +257,8 @@ public partial class MainMenu : CanvasLayer
             if(@event.IsActionPressed(action,true))
             {
                 GetViewport().SetInputAsHandled();
-                // The shoulder codes (9 and 10) page the Items list and change the Status or Equip member.
-                if(input is "next" or "previous" && _items==null && _statusScreen==null && _equip==null)return;
+                // The shoulder codes (9 and 10) page the Items list and change the Status, Equip, Abilities or Skills member.
+                if(input is "next" or "previous" && _items==null && _statusScreen==null && _equip==null && _abilities==null)return;
                 Press(input);return;
             }
     }

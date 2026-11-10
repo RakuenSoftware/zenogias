@@ -4,7 +4,7 @@ using System;
 namespace Xeno.Tests;
 
 /// <summary>
-/// Drives the native main menu and its Items screen with real input events over one campaign roster and inventory,
+/// Drives the native main menu and its screens with real input events over one campaign roster and inventory,
 /// using the catalogue installed from the disc. Use an isolated display; captures are optional.
 /// </summary>
 public partial class ValidateMainMenu : Node
@@ -130,6 +130,56 @@ public partial class ValidateMainMenu : Node
             if(menu.Equip!=null || menu.StatusScreen!=status || status.Member!=2 || status.Recalculations!=shownBefore+1 || status.Shown.Attack!=20+catalog.Equipment.Weapons[17].Power)throw new Exception("Leaving Equip did not show the Status member again.");
             await Action("ui_cancel");
             if(menu.StatusScreen!=null || !menu.IsOpen || state.Entry!=MainMenuEntry.Status)throw new Exception("Cancel did not return from Status.");
+            // Abilities: cursor 3. Fei knows Guided Shot and InnerHealing; only InnerHealing works outside battle (801e97f0).
+            members[0].Abilities1=0xc000;members[0].Ep=5;members[0].Ether=10;members[0].Hp=100;members[2].Abilities1=0x8000;members[2].Ep=2;members[2].Ether=8;members[2].Hp=150;members[3].Hp=members[3].MaxHp;
+            await Action("ui_down",3);await Action("ui_accept");
+            var abilities=menu.Abilities??throw new Exception("The Abilities entry did not open its screen.");
+            if(abilities.Member!=0 || abilities.Cursor!=0 || abilities.Flag(0)!=AbilityRules.Shown || abilities.Flag(1)!=(AbilityRules.Shown|AbilityRules.Enabled) || abilities.Flag(2)!=0 || abilities.Ether(1).Name!="InnerHealing" || abilities.Ether(1).Cost!=2)throw new Exception("Fei's list is not his learned ethers with the field-usable one enabled.");
+            await Capture(capture,"abilities-list");
+            await Action("ui_accept");if(abilities.Targeting)throw new Exception("A battle-only ether was usable from the menu.");
+            await Action("ui_right");await Action("ui_accept");
+            if(abilities.Cursor!=1 || !abilities.Targeting || abilities.Target!=0 || abilities.TargetMask!=1)throw new Exception("Confirming InnerHealing did not ask for a target.");
+            await Capture(capture,"abilities-target");
+            await Action("ui_down");await Action("ui_accept");
+            // 801e35bc: ether stat 10 times the power byte 5; the cost of 2 EP is charged once.
+            if(abilities.Target!=1 || members[2].Hp!=200 || members[0].Ep!=3 || menu.Status!="Used InnerHealing.")throw new Exception("InnerHealing did not restore 50 HP to Citan for 2 EP.");
+            await Action("ui_down");await Action("ui_accept");
+            if(abilities.Target!=2 || members[0].Ep!=3 || menu.Status!="It would have no effect.")throw new Exception("A member at full HP was not refused.");
+            await Action("ui_up");await Action("ui_accept");
+            // The heal is held to the maximum, and with 1 EP left the window closes by itself and the cell is disabled.
+            if(members[2].Hp!=220 || members[0].Ep!=1 || abilities.Targeting || abilities.Flag(1)!=AbilityRules.Shown)throw new Exception("The use window did not close once the EP ran short.");
+            await Action("ui_accept");if(abilities.Targeting)throw new Exception("An ether was usable without the EP for it.");
+            await Action("ui_down",7);await Action("ui_right");
+            if(abilities.Cursor!=11)throw new Exception("The cell cursor is not held inside the twelve cells.");
+            await Action("ui_left");await Action("ui_page_down");
+            if(abilities.Cursor!=10 || abilities.Member!=1 || abilities.Character.Id!=2 || abilities.Flag(0)!=(AbilityRules.Shown|AbilityRules.Enabled) || abilities.Ether(0).Name!="Sazanami")throw new Exception("The shoulder code did not show Citan's list with the cursor kept.");
+            await Action("ui_cancel");
+            if(menu.Abilities!=null || !menu.IsOpen || state.Entry!=MainMenuEntry.Abilities)throw new Exception("Cancel did not return from Abilities.");
+            // Status -> Abilities lists the member on show, but a use still starts on the menu's first member.
+            await Action("ui_up",3);await Action("ui_accept");
+            status=menu.StatusScreen??throw new Exception("The Status entry did not open its screen.");
+            await Action("ui_page_down");await Action("ui_down");await Action("ui_accept");
+            abilities=menu.Abilities??throw new Exception("The Status screen's Abilities option did not open the list.");
+            if(abilities.Member!=1 || abilities.Character.Id!=2 || abilities.Cursor!=0)throw new Exception("Abilities did not start on the Status member.");
+            await Action("ui_accept");
+            if(!abilities.Targeting || abilities.Target!=0)throw new Exception("The target cursor did not start on the menu's member.");
+            await Action("ui_accept");
+            if(members[0].Hp!=140 || members[2].Ep!=0 || abilities.Targeting)throw new Exception("Sazanami did not restore 40 HP to Fei for Citan's last 2 EP.");
+            shownBefore=status.Recalculations;
+            await Action("ui_cancel");
+            if(menu.Abilities!=null || menu.StatusScreen!=status || status.Member!=1 || status.Recalculations!=shownBefore+1)throw new Exception("Leaving Abilities did not show the Status member again.");
+            // Status -> Skills: learned rows with their AP cost, a row being learned from 50%, the rest hidden (801e1418).
+            members[2].Abilities0=0xc000;members[2].Proficiency[4]=10;members[2].Proficiency[6]=30;
+            await Action("ui_up");await Action("ui_accept");
+            var skills=menu.Skills??throw new Exception("The Status screen's Skills option did not open the deathblow list.");
+            if(skills.Member!=1 || skills.Row(0)!=new DeathblowRow(DeathblowRowState.Learned,"Ukigumo",4,0) || skills.Row(1).Ap!=5 || skills.Row(2)!=new DeathblowRow(DeathblowRowState.Learning,"Jinrai",-1,75) || skills.Row(3).State!=DeathblowRowState.Hidden || skills.Row(7).State!=DeathblowRowState.Hidden)throw new Exception("Citan's deathblow rows are not the original ones.");
+            await Capture(capture,"skills-list");
+            await Action("ui_page_down");
+            if(skills.Member!=2 || skills.Character.Id!=3)throw new Exception("The shoulder code did not switch the deathblow list's member.");
+            await Action("ui_accept");await Action("ui_cancel");
+            if(menu.Skills!=null || menu.StatusScreen!=status || status.Option!=StatusOption.Skills)throw new Exception("Cancel did not return from the deathblow list.");
+            await Action("ui_cancel");
+            if(menu.StatusScreen!=null || !menu.IsOpen || state.Entry!=MainMenuEntry.Status)throw new Exception("Cancel did not return from Status.");
             // Equip from the main menu: Fei wears Martial Wear and a Power Ring.
             await Action("ui_down");await Action("ui_accept");
             equip=menu.Equip??throw new Exception("The Equip entry did not open its screen.");
@@ -197,7 +247,7 @@ public partial class ValidateMainMenu : Node
             if(menu.Equip!=null || state.Entry!=MainMenuEntry.Equip)throw new Exception("Cancel did not return from Equip.");
             await Action("ui_down",5);await Action("ui_accept");
             if(menu.IsOpen || closed!=3 || state.RememberedCursor!=(int)MainMenuEntry.Items)throw new Exception("Exit did not leave the menu.");
-            GD.Print($"XENO_MAIN_MENU_PASS entries={catalog.Labels.Length} remembered_cursor=1 gear_refused=1 items_list=1 mark_use_swap=1 target_step=1 consume_clear=1 battle_only_inert=1 location_gate=1 drive=1 party_item=1 paging=1 status_recalculation=1 status_members=1 agility_quirk=1 equip_rows=1 equip_candidates=1 equip_preview=1 equip_exchange=1 equip_cancel=1 equip_full_stack_quirk=1 equip_exclusive_group=1 equip_member=1 equip_from_status=1 equip_ammunition=1 closed={closed}");
+            GD.Print($"XENO_MAIN_MENU_PASS entries={catalog.Labels.Length} remembered_cursor=1 gear_refused=1 items_list=1 mark_use_swap=1 target_step=1 consume_clear=1 battle_only_inert=1 location_gate=1 drive=1 party_item=1 paging=1 status_recalculation=1 status_members=1 agility_quirk=1 equip_rows=1 equip_candidates=1 equip_preview=1 equip_exchange=1 equip_cancel=1 equip_full_stack_quirk=1 equip_exclusive_group=1 equip_member=1 equip_from_status=1 equip_ammunition=1 abilities_list=1 ability_use=1 ability_refusal=1 ability_ep_short=1 abilities_from_status=1 skills_list=1 closed={closed}");
             GetTree().Quit();
         }
         catch(Exception error){GD.PushError(error.ToString());GetTree().Quit(1);}
