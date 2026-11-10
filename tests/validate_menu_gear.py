@@ -170,16 +170,161 @@ def main():
         save=bytearray(kernel);holder=assign(save,gear);party=[holder,0xff,0xff];struct.pack_into('<H',save,ABILITY(15)+4,0xffff)
         cpu.mem_write(P(PILOTS),bytes(pilots));cpu.mem_write(P(SAVE),bytes(save));cpu.mem_write(P(PARTY+0x30),bytes(party));call(cpu,0x801dfe2c,0)
         after=bytes(cpu.mem_read(P(SAVE),SIZE));assert pilots[gear]==15 and not changed_only_typed(save,after) and {offset for offset in range(SIZE) if save[offset]!=after[offset] and offset not in TYPED}<={0x18ba,0x18bb,0x18a4,0x18a5},gear
-    fixture=dict(catalog=catalog,recalculations=recalculations)
+    # 801c72bc(5 / 6) with the save block: each listed member's Gear block lands at T+0x4c+gear*4 and 801e4998 writes the
+    # Fix Frame HP fuel of option row 0 (+0x5c8+0x24) from that Gear's maximum HP.
+    repair_fuel=lambda maximum:((maximum//10*2//9)&0xffff)//10*10
+    fuel_cases=0
+    for code in (5,6):
+        for trial in range(24):
+            save=bytearray(kernel);gears=generator.sample(range(17),3);party=generator.sample(range(11),3)
+            for character in range(11):save[RECORD(character)+0xa0]=0xff
+            for character,gear in zip(party,gears):
+                save[RECORD(character)+0xa0]=gear;struct.pack_into('<I',save,GEAR(gear)+0x64,generator.choice((generator.randrange(1<<32),generator.randrange(100000),3000)))
+            cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
+            load,size=struct.unpack_from('<II',executable,24);cpu.mem_write(P(load),executable[2048:2048+size]);cpu.mem_write(P(BASE),overlay);cpu.mem_write(P(SAVE),bytes(save))
+            cpu.mem_write(P(0x800625a0),struct.pack('<I',WORK))
+            for offset,pointer in ((0x330,TABLES),(0x33c,PARTY),(0x430,S430)):cpu.mem_write(P(WORK+offset),struct.pack('<I',pointer))
+            cpu.mem_write(P(PARTY+0x30),bytes(party));heap=[0x80100000]
+            allowed=((0x801c72bc,0x801c7b0c),(0x80032e88,0x80032f54),(0x8003342c,0x80033474),(0x801e4998,0x801e4a40))
+            def hook(emulator,address,size,_,heap=heap):
+                if address==RETURN or any(low<=address<high for low,high in allowed):return
+                result=0
+                if address==0x80031bdc:result=heap[0];heap[0]+=(emulator.reg_read(UC_MIPS_REG_A0)+0x13)&~3
+                elif address==0x800295d8:emulator.mem_write(P(emulator.reg_read(UC_MIPS_REG_A1)),archive)
+                elif address==0x800288ec:result=len(archive)
+                emulator.reg_write(UC_MIPS_REG_V0,result);emulator.reg_write(UC_MIPS_REG_PC,emulator.reg_read(UC_MIPS_REG_RA))
+            cpu.hook_add(UC_HOOK_CODE,hook);call(cpu,0x801c72bc,code)
+            for character,gear in zip(party,gears):
+                block=bytes(cpu.mem_read(P(word(cpu,TABLES+0x4c+gear*4)),0x5c8+4*0x28));expected=bytearray(blocks[gear][:0x5c8+4*0x28])
+                struct.pack_into('<H',expected,0x5c8+0x24,repair_fuel(struct.unpack_from('<I',save,GEAR(gear)+0x64)[0]))
+                assert block==bytes(expected),(code,gear);fuel_cases+=1
+            assert bytes(cpu.mem_read(P(SAVE),SIZE))==bytes(save)
+
+    # 801e23cc: the whole Gear entry on scripted input codes.
+    real={0x801e23cc,0x801e2250,0x801d9704,0x801dfe2c,0x801e3ecc,0x801e433c,0x801e4754,0x801e4928,0x801e3c2c,0x801c8678,0x801c865c,0x801c8640,
+          0x801e05d0,0x801de5cc,0x801df0d4,0x801df5d0,0x801df890,0x801dfb68,0x801e0434,0x801ddf24,0x801dc3d8,0x801dd790,0x801e35bc,0x801dc1d4,0x801e4998}
+    ranges=[(0x801e2250,0x801e2be4),(0x801d9704,0x801d9808),(0x801dfe2c,0x801dff5c),(0x801e3c2c,0x801e4a40),(0x801e05d0,0x801e0f78),(0x801de5cc,0x801dfe2c),(0x801e0434,0x801e05d0),
+            (0x801ddf24,0x801de29c),(0x801dc1d4,0x801dce60),(0x801dd790,0x801ddf24),(0x801e35bc,0x801e36d4)]
+    gweapons=lambda item:struct.unpack_from('<I',tables[42],item*20+4)[0];gaccessories=lambda item:struct.unpack_from('<I',tables[19],item*28)[0]
+    def gear_stock(save,gears):
+        for start,size in ((B3I,100),(B3Q,100),(B4I,150),(B4Q,150)):save[start:start+size]=bytes(size)
+        fits=lambda bit,table,count:[item for item in range(1,count) if table(item)&bit]
+        bit=0
+        for gear in gears:bit|=1<<gear
+        # Gear weapon ids 98 and 99 (nameless, class 0) would make 801df244 write the party lock mask (save+0x22b6+id =
+        # +0x2318/+0x2319); no bank can hold them in play and the native rule refuses them.
+        held=generator.sample(fits(bit,gweapons,98) or [1],min(len(fits(bit,gweapons,98)),generator.randrange(0,30)))+generator.sample(range(1,98),generator.randrange(0,10))
+        worn=generator.sample(fits(bit,gaccessories,150) or [1],min(len(fits(bit,gaccessories,150)),generator.randrange(0,40)))+generator.sample(range(1,150),generator.randrange(0,15))
+        for item,slot in zip(dict.fromkeys(held),generator.sample(range(100),len(set(held)))):save[B3I+slot]=item;save[B3Q+slot]=generator.choice((1,1,2,5,98,99))
+        for item,slot in zip(dict.fromkeys(worn),generator.sample(range(150),len(set(worn)))):save[B4I+slot]=item;save[B4Q+slot]=generator.choice((1,1,2,5,98,99))
+        for item in range(50,98):save[0x22b6+item]=generator.choice((0,37,99,100,100,100))
+    def run_session(save,party,variant,inputs):
+        cpu=machine(overlay,tables,real,ranges);cpu.mem_write(P(SAVE),bytes(save));cpu.mem_write(P(PARTY+0x30),bytes(party));cpu.mem_write(P(PILOTS),bytes(pilots))
+        cpu.mem_write(P(0x80059179),bytes((variant,)))
+        # 801e86c8 (stubbed: it draws the labels) counts the Gear row of 801ea1ec into work+0x33a: four options.
+        cpu.mem_write(P(WORK+0x33a),bytes((4,)));cpu.mem_write(P(WORK+0x336),bytes((2,)))
+        for slot in range(3):cpu.mem_write(P(PARTY+0x60+slot),bytes((int(party[slot]!=0xff and save[RECORD(party[slot])+0xa0]!=0xff),)))
+        feed=list(inputs);log=[];heard=[];calls=[0,0];heap=[0x80198000]
+        def hook(emulator,address,size,_,feed=feed,log=log,heard=heard,calls=calls,heap=heap):
+            if address==0x801c7bf4:
+                emulator.mem_write(P(WORK+0x325),bytes((feed.pop(0) if feed else 5,)));caller=emulator.reg_read(UC_MIPS_REG_RA)
+                if caller==0x801e0680:
+                    log.append([20]+[emulator.reg_read(register)&0xff for register in (UC_MIPS_REG_S4,UC_MIPS_REG_S6,UC_MIPS_REG_S2,UC_MIPS_REG_S3)]+[emulator.reg_read(UC_MIPS_REG_S1),emulator.mem_read(P(emulator.reg_read(UC_MIPS_REG_SP)+0x60),1)[0]]
+                               +list(struct.unpack('<6H',emulator.mem_read(P(TABLES+0xb8),12)))+list(struct.unpack('<6H',emulator.mem_read(P(word(emulator,WORK+0x360)+0x280),12))))
+                elif caller==0x801ddea0:log.append([2])
+                else:assert caller in (0x801e2450,0x801ddf9c,0x801dd968),hex(caller)
+            elif address==0x801e25d8:
+                cursor=emulator.mem_read(P(WORK+0x338),1)[0];member=emulator.reg_read(UC_MIPS_REG_S2)&0xff
+                log.append([10,member,cursor,int((emulator.reg_read(UC_MIPS_REG_S3)&0xff)!=0)]+list(struct.unpack('<6H',emulator.mem_read(P(TABLES+0xb8),12))))
+            elif address==0x801ddfb8:log.append([0,emulator.reg_read(UC_MIPS_REG_S2)&0xff,emulator.reg_read(UC_MIPS_REG_S1)]+list(emulator.mem_read(P(word(emulator,WORK+0x430)+0x1084),12)))
+            elif address==0x801dd9a4:log.append([1,emulator.reg_read(UC_MIPS_REG_S7)&0xff])
+            elif address==0x801c8574:heard.append(emulator.reg_read(UC_MIPS_REG_A0))
+            elif address==0x801df0d4:calls[0]+=1
+            elif address==0x801e0434:calls[1]+=1
+            elif address==0x80031bdc:
+                # A bump allocator: 801e2250 and 801dc1d4 take separate buffers.
+                result=heap[0];heap[0]+=(emulator.reg_read(UC_MIPS_REG_A0)+0x13)&~3;assert heap[0]<0x801c0000
+                emulator.reg_write(UC_MIPS_REG_V0,result);emulator.reg_write(UC_MIPS_REG_PC,emulator.reg_read(UC_MIPS_REG_RA))
+            elif address==0x801c72bc:
+                code=emulator.reg_read(UC_MIPS_REG_A0)
+                if code in (5,6):
+                    # What the loader was shown above to do: the listed members' blocks, with 801e4998's fuel in option row 0.
+                    for character in bytes(emulator.mem_read(P(PARTY+0x30),3)):
+                        if character==0xff:continue
+                        gear=emulator.mem_read(P(SAVE+RECORD(character)+0xa0),1)[0]
+                        if gear==0xff:continue
+                        block=bytearray(blocks[gear]);struct.pack_into('<H',block,0x5c8+0x24,repair_fuel(struct.unpack('<I',emulator.mem_read(P(SAVE+GEAR(gear)+0x64),4))[0]))
+                        emulator.mem_write(P(GBLOCKS+gear*0x800),bytes(block));emulator.mem_write(P(TABLES+0x4c+gear*4),struct.pack('<I',GBLOCKS+gear*0x800))
+                emulator.reg_write(UC_MIPS_REG_V0,0);emulator.reg_write(UC_MIPS_REG_PC,emulator.reg_read(UC_MIPS_REG_RA))
+        for address in (0x801c7bf4,0x801e25d8,0x801ddfb8,0x801dd9a4,0x801c8574,0x801df0d4,0x801e0434,0x801c72bc,0x80031bdc):cpu.hook_add(UC_HOOK_CODE,hook,begin=address,end=address)
+        call(cpu,0x801e23cc,0);after=bytes(cpu.mem_read(P(SAVE),SIZE));assert changed_only_typed(save,after),([hex(o) for o in range(SIZE) if save[o]!=after[o] and o not in TYPED][:8])
+        heard=[sound for sound in heard if sound in (4,0x37)]
+        return dict(party=party,variant=variant,inputs=inputs,before=world(save),after=world(after),log=log,sounds=heard,unread=len(feed)),calls
+    sessions=[];frames=0;confirms=0;unloads=0;sounds=[]
+    for trial in range(int(next((argument[9:] for argument in sys.argv if argument.startswith('--trials=')),240))):
+        save=bytearray(kernel);dress(save)
+        for character in range(11):save[RECORD(character)+0xa0]=0xff
+        party=generator.sample(range(11),generator.choice((1,2,3,3)))
+        if trial%3==0 and 4 not in party:party[generator.randrange(len(party))]=4
+        if trial%5==1 and 7 not in party:party[generator.randrange(len(party))]=7
+        free=list(range(17))
+        for character in party:
+            if character==4 and trial%2==0:gear=5 if 5 in free else free[0]
+            elif character==7:gear=7 if 7 in free else free[0]
+            else:gear=generator.choice(free) if generator.random()<0.85 else 0xff
+            if gear!=0xff:free.remove(gear)
+            save[RECORD(character)+0xa0]=gear
+        if all(save[RECORD(character)+0xa0]==0xff for character in party):save[RECORD(party[0])+0xa0]=free.pop(0)
+        gears=[save[RECORD(character)+0xa0] for character in party if save[RECORD(character)+0xa0]!=0xff]
+        for character in range(11):
+            if character not in party and generator.random()<0.3 and free:gear=generator.choice(free);free.remove(gear);save[RECORD(character)+0xa0]=gear
+        gear_stock(save,gears)
+        for gear in gears:
+            at=GEAR(gear)
+            if gear in (5,13):save[at+0xc]=generator.choice((31,32,33,34,35,37));save[at+0xf]=generator.choice((31,37,35));save[at+4]=generator.choice((0,50,57,61,67));save[at+7]=generator.choice((0,57,58,67))
+            else:save[at+0xc]=generator.choice([item for item in range(50) if gweapons(item)&(1<<gear)] or [0])
+            save[at+9:at+12]=bytes(generator.choice([0,0]+[item for item in range(150) if gaccessories(item)&(1<<gear)][:30]) for _ in range(3))
+            maximum=generator.randrange(100,20000);struct.pack_into('<2I',save,at+0x60,generator.choice((maximum,generator.randrange(maximum))),maximum)
+            full=generator.randrange(10,3000);struct.pack_into('<2H',save,at+0x38,generator.randrange(full),full)
+        for character in party:
+            struct.pack_into('<H',save,ABILITY(character)+0x1a,generator.choice((0xffff,0x8000,generator.randrange(65536))))
+        save[MOUNTED:MOUNTED+3]=bytes(generator.choice((0,0,1)) for _ in range(3))
+        struct.pack_into('<H',save,FLAGS,generator.choice((0,0x1000)))
+        party+=[0xff]*(3-len(party));variant=generator.choice((0,0,1))
+        inputs=[]
+        while len(inputs)<generator.randrange(30,300):
+            roll=generator.random()
+            if roll<0.12:inputs+=[1]*generator.randrange(0,4)+[4]+[generator.choice((0,1,1,2,3,4,4,6,8,9,10)) for _ in range(generator.randrange(0,6))]+[4]+[1]*generator.randrange(0,30)+[3]*generator.randrange(0,10)+[generator.choice((4,4,5))]+[5]
+            elif roll<0.22:inputs+=[3,4]+[generator.choice((0,1,2,3,4,4,4,8,9,10)) for _ in range(generator.randrange(0,12))]+[5,5,8]
+            elif roll<0.3:inputs+=[3,3,4]+[generator.choice((0,1,2,3,4,4,4,4,8,9,10)) for _ in range(generator.randrange(0,12))]+[5,8,5,8]
+            else:inputs.append(generator.choice((0,1,1,2,3,3,4,4,4,6,7,8,8,9,10,12)+((5,) if generator.random()<0.04 else ())))
+        session,calls=run_session(save,party,variant,inputs);sessions.append(session)
+        frames+=len(session['log']);confirms+=calls[0];unloads+=calls[1];sounds+=session['sounds']
+    # Directed: Billy's Gear loads ammunition with counters below and at 100, and changes its gun, which unloads +4 and
+    # confirms the ammunition page by itself.
+    for counter,inputs in ((37,[4,0,4,4,5,5]),(100,[4,0,4,4,5,5]),(99,[4,0,1,4,4,5,5]),(100,[4,4,1,4,8,8,5,5]),(37,[4,4,4,8,4,5,5])):
+        save=bytearray(kernel);dress(save)
+        for character in range(11):save[RECORD(character)+0xa0]=0xff
+        save[RECORD(4)+0xa0]=5;at=GEAR(5);save[at+0xc]=32;save[at+0xf]=37;save[at+4]=53;save[at+7]=57
+        for start,size in ((B3I,100),(B3Q,100),(B4I,150),(B4Q,150)):save[start:start+size]=bytes(size)
+        for slot,(item,quantity) in enumerate(((54,3),(55,1),(58,99),(53,2),(33,1),(34,4),(56,2))):save[B3I+slot]=item;save[B3Q+slot]=quantity
+        for item in range(50,98):save[0x22b6+item]=counter
+        session,calls=run_session(save,[4,0xff,0xff],0,inputs);sessions.append(session)
+        frames+=len(session['log']);confirms+=calls[0];unloads+=calls[1];sounds+=session['sounds']
+        assert session['before']['counters']!=session['after']['counters'] or counter==100,(counter,session['log'],session['before']['characters'][4]['Gear']['WeaponId'])
+    entries=[entry for session in sessions for entry in session['log']]
+    assert len(sessions)<100 or confirms>100 and unloads>2 and sounds.count(0x37)>10 and sounds.count(4)>20 and {entry[0] for entry in entries}=={0,1,2,10,20},(confirms,unloads,sounds.count(0x37),sounds.count(4),{entry[0] for entry in entries})
+
+    fixture=dict(catalog=catalog,recalculations=recalculations,sessions=sessions)
     export=next((argument[9:] for argument in sys.argv if argument.startswith('--export=')),None)
     if export:
-        Path(export).write_text(json.dumps(fixture));print(f'XENO_MENU_GEAR_EXPORTED recalculations={len(recalculations)}');return
+        Path(export).write_text(json.dumps(fixture));print(f'XENO_MENU_GEAR_EXPORTED recalculations={len(recalculations)} sessions={len(sessions)}');return
     with tempfile.TemporaryDirectory(prefix='xeno-menu-gear-') as temporary:
         path=Path(temporary)/'cases.json';path.write_text(json.dumps(fixture))
         result=subprocess.run(['dotnet','run','--project','tests/domain/XenoDomainContracts.csproj','--','--menu-gear-cases='+str(path)],cwd=root,capture_output=True,text=True,timeout=900)
         assert result.returncode==0 and 'XENO_NATIVE_MENU_GEAR_PASS' in result.stdout,result.stdout[-3000:]+result.stderr[-3000:]
         print(next(line for line in result.stdout.splitlines() if 'XENO_NATIVE_MENU_GEAR_PASS' in line))
-    print(f'XENO_RETAIL_MENU_GEAR_PASS recalculations={len(recalculations)} recalculate=801e3ecc page=801e3c2c rows=801dfe2c')
+    print(f'XENO_RETAIL_MENU_GEAR_PASS recalculations={len(recalculations)} fix_frame_fuel={fuel_cases} sessions={len(sessions)} frames={frames} confirms={confirms} unloads={unloads} repairs={sounds.count(0x37)} refusals={sounds.count(4)} loader=801c72bc/801e4998 recalculate=801e3ecc page=801e3c2c rows=801dfe2c loop=801e23cc equip=801e05d0 lists=801ddf24')
 
 if __name__=='__main__':
     main()

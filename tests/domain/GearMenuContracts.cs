@@ -90,6 +90,46 @@ internal static class GearMenuContracts
             Require(patched==test.GetProperty("patched_after").GetBoolean(),"The pilot table rewrite differs in "+name);
             recalculations++;
         }
-        Console.WriteLine($"XENO_NATIVE_MENU_GEAR_PASS recalculations={recalculations}");
+        int sessions=0,frames=0;
+        static int[] Rows(GearDisplayStats shown) => [shown.Attack,shown.Defence,shown.EtherDefence,shown.Response,shown.Agility,shown.EtherAmp];
+        foreach(var test in root.GetProperty("sessions").EnumerateArray())
+        {
+            string name="session "+sessions;var world=Load(test.GetProperty("before"));
+            int[] party=test.GetProperty("party").EnumerateArray().Select(static value=>value.GetInt32()).ToArray();
+            world.Roster.SetActive(party.Where(static id=>id!=0xff).ToArray());
+            var mounted=test.GetProperty("before").GetProperty("mounted");
+            for(int slot=0;slot<party.Length;slot++)if(party[slot]!=0xff)world.Roster.Get(party[slot]).Mounted=mounted[slot].GetInt32()!=0;
+            var menu=new MainMenuState();Require(menu.Open(world,test.GetProperty("variant").GetInt32(),0),"The menu did not open in "+name);
+            var gear=new GearScreenState(catalog);Require(gear.Open(menu),"The Gear entry did not open in "+name);
+            GearEquipScreenState? equip=null;GearAbilitiesScreenState? abilities=null;
+            var inputs=new Queue<int>(test.GetProperty("inputs").EnumerateArray().Select(static value=>value.GetInt32()));
+            var expected=test.GetProperty("log");var sounds=new List<int>();int frame=0;bool open=true;
+            while(open)
+            {
+                int[] state=equip!=null?[20,equip.Member,equip.Page,equip.Row,equip.Cursor,equip.Top,equip.ListOpen?1:0,..Rows(equip.Shown),..Rows(equip.Before)]
+                    :abilities!=null?(abilities.Listing?[0,abilities.Member,abilities.Cursor,..Enumerable.Range(0,AbilityCatalog.Cells).Select(abilities.Flag)]:abilities.Targeting?[1,abilities.Member]:[2])
+                    :[10,gear.Member,gear.Cursor,gear.Mounted?1:0,..Rows(gear.Shown)];
+                Require(frame<expected.GetArrayLength() && state.SequenceEqual(expected[frame].EnumerateArray().Select(static value=>value.GetInt32())),$"Frame {frame} differs from 801e23cc in {name}: {string.Join(",",state)} for {(frame<expected.GetArrayLength()?expected[frame].ToString():"none")}");
+                int code=inputs.Count!=0?inputs.Dequeue():5;frame++;frames++;
+                if(equip!=null){if(!equip.Frame(code)){equip=null;gear.Returned();}continue;}
+                if(abilities!=null)
+                {
+                    bool still=abilities.Frame(code);
+                    if(abilities.Sound==AbilitiesScreenSound.Used)sounds.Add(0x37);else if(abilities.Sound==AbilitiesScreenSound.Buzz)sounds.Add(4);
+                    if(!still){abilities=null;gear.Returned();}
+                    continue;
+                }
+                var result=gear.Press(code);
+                if(result==GearScreenResult.Refused)sounds.Add(4);
+                if(result==GearScreenResult.Closed)open=false;
+                if(result!=GearScreenResult.Entered)continue;
+                if(gear.Option==GearOption.Equip){equip=new GearEquipScreenState(catalog.Equipment);Require(equip.Open(menu,gear.Member,gear.Shown),"Gear Equip did not open in "+name);}
+                else{abilities=new GearAbilitiesScreenState(catalog,gear.Option==GearOption.Abilities?1:2);Require(abilities.Open(menu,gear.Member),"A Gear list did not open in "+name);}
+            }
+            Require(frame==expected.GetArrayLength() && inputs.Count==test.GetProperty("unread").GetInt32(),$"The screen ran {frame} frames for {expected.GetArrayLength()} in {name}");
+            Require(sounds.SequenceEqual(test.GetProperty("sounds").EnumerateArray().Select(static value=>value.GetInt32())),$"The sounds differ in {name}: {string.Join(",",sounds)} for {test.GetProperty("sounds")}");
+            Same(world,test.GetProperty("after"),name,party);sessions++;
+        }
+        Console.WriteLine($"XENO_NATIVE_MENU_GEAR_PASS recalculations={recalculations} sessions={sessions} frames={frames}");
     }
 }
