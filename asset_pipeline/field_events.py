@@ -15,6 +15,18 @@ from .xenogears_disc import XenogearsDisc,unpack
 VERIFIED_FIELDS=frozenset((490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 278, 280, 281, 287, 515))
 
 class FieldEventCompiler:
+    # 8007838c: a random encounter takes its music from the selected slot of the table at 800b2270. The field
+    # start fills all sixteen slots with 0x1d (80070960..80070a1c) and nothing else writes them, so every random
+    # encounter plays music 29. When another piece plays (8004f338 differs) the loop marks it to be kept
+    # (8004f348, unless nothing plays), stops it through 8001b66c, which then saves the handle in 8004f2fc
+    # instead of freeing it, and loads music 29 (80085b20), which starts at volume 7f (80085e14..80085e40).
+    # Scripted launches (800934a4, 800935f4) do none of this: their music is the field script's.
+    ENCOUNTER_MUSIC=dict(type='music.play',args=dict(asset='29',suspend=True))
+    # 80078d44 runs when the field program returns. The battle left its music playing (801e2744 stops it only
+    # for a launch that did not come from a field); 800790c4 finds it differs from the field's own piece, which
+    # 8007954c restored from 800afc78, stops it and, with a kept handle, resumes that handle through
+    # 80039b68(handle, 7f, f0): from its position, rising from silence over 0xf0 ticks.
+    ENCOUNTER_RETURN_MUSIC=dict(type='music.resume',args=dict(volume=1,ticks=0xf0))
     @classmethod
     def encounter_rules(cls,weights,actor_count=256):
         """Translate retail 8008e718/80079288 into ordinary native flows.
@@ -42,8 +54,8 @@ class FieldEventCompiler:
             'decrement':dict(transitions=[dict(automatic=True,when=dict(path=timer,value=65535),effects=[dict(op='add',path=index,value=1)],to='expire'),dict(automatic=True,effects=[dict(op='math',path=timer,operator='sub',value=1,bits=16,signed=False),dict(op='array_set',path=timers,index_path=index,value_path=timer),dict(op='add',path=index,value=1)],to='expire')]),
             'due':dict(transitions=[dict(automatic=True,when=dict(path=own+['found'],op='lt',value=0),end='complete'),dict(automatic=True,effects=[dict(op='array_set',path=timers,index_path=own+['found'],value=65535),dict(op='random',path=own+['roll'],seed_path=['random_seed'],maximum=sum(weights))],to='select')]),
             'select':dict(transitions=[]),
-            'battle':dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=['battle_transition','pending'],value=True),dict(op='copy',path=['battle_entry','selected'],value_path=['battle_entry','encounter'])],commands=[dict(type='battle.play',args=dict(resume=True),args_from=dict(asset=own+['selected']),**{'await':True})],to='returned')]),
-            'returned':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending','field.encounters.check']),effects=[dict(op='set',path=['battle_transition','pending'],value=False)],end='complete')]),
+            'battle':dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=['battle_transition','pending'],value=True),dict(op='copy',path=['battle_entry','selected'],value_path=['battle_entry','encounter'])],commands=[cls.ENCOUNTER_MUSIC,dict(type='battle.play',args=dict(resume=True),args_from=dict(asset=own+['selected']),**{'await':True})],to='returned')]),
+            'returned':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending','field.encounters.check']),effects=[dict(op='set',path=['battle_transition','pending'],value=False)],commands=[cls.ENCOUNTER_RETURN_MUSIC],end='complete')]),
         }
         for slot in range(15,-1,-1):
             if weights[slot]:check['select']['transitions'].append(dict(automatic=True,when=dict(path=own+['roll'],op='gt',value=sum(weights[:slot])),effects=[dict(op='set',path=own+['selected'],value=slot)],to='battle'))
@@ -2688,7 +2700,12 @@ class FieldEventCompiler:
                 command('screen.fade', dict(direction='in' if op == 0xb3 else 'out', ticks=immediate(1)))
             elif op == 0x75:
                 length = 3
-                if self.title:set_value(['presentation', 'music'], immediate(1))
+                if self.title:
+                    # The title field's only music instruction is `75 ff 80` in front of its menu: 8008f76c stops
+                    # the piece that plays (8001b66c). Nothing plays after a boot; after a lost battle it is the
+                    # piece the field start selected for result 1 (8007908c).
+                    if immediate(1)!=255:raise ValueError('The title field starts no music of its own.')
+                    command('music.stop',{})
                 else:
                     music=immediate(1)
                     command('music.stop',{}) if music==255 else command('music.play',dict(asset=str(music)))

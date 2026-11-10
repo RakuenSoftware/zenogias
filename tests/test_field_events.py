@@ -400,7 +400,22 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(FieldEventCompiler(bundle(bytes.fromhex('fe84 0880 0080 ffff 0080 00')),field=22).compile()['flow']['nodes']['pc.0000']['transitions'][0]['effects'],[scripted])
         launch=FieldEventCompiler.encounter_rules([1]*16)['catalog'][1]['nodes']['battle']['transitions'][0]
         self.assertEqual(launch['effects'][-1],dict(op='copy',path=['battle_entry','selected'],value_path=['battle_entry','encounter']))
-        self.assertEqual(launch['commands'][0]['type'],'battle.play')
+        self.assertEqual([command['type'] for command in launch['commands']],['music.play','battle.play'])
+
+    def test_random_encounters_keep_the_field_music_for_the_return(self):
+        check=FieldEventCompiler.encounter_rules([1]*16)['catalog'][1]['nodes']
+        # 80070960 fills the encounter music table with 0x1d; 800783d0 keeps the piece that was playing.
+        self.assertEqual(check['battle']['transitions'][0]['commands'][0],dict(type='music.play',args=dict(asset='29',suspend=True)))
+        # 80085e74: 80039b68(kept handle, 7f, f0).
+        self.assertEqual(check['returned']['transitions'][0]['commands'],[dict(type='music.resume',args=dict(volume=1,ticks=240))])
+        # Scripted launches leave the music to the field script.
+        self.assertEqual(self.edge(bytes.fromhex('710280'))['commands'][0]['type'],'battle.play')
+
+    def test_the_title_field_stops_the_music_in_front_of_its_menu(self):
+        # 8008f76c with operand ff: 8001b66c stops the piece the field start chose after a lost battle (8007908c).
+        edge=FieldEventCompiler(bundle(bytes.fromhex('75ff80 00'))).compile()['catalog'][1]['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='music.stop',args={},**{'await':False})])
+        with self.assertRaisesRegex(ValueError,'starts no music'):FieldEventCompiler(bundle(bytes.fromhex('750e80 00'))).compile()
 
     def test_music_transposition_is_signed_semitones_on_the_tempo_clock(self):
         self.assertEqual(self.edge(bytes.fromhex('fe0ffeff0100c0'))['commands'],[dict(type='music.transpose',args=dict(semitones=-2,ticks=1),**{'await':False})])

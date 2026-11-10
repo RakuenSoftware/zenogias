@@ -32,7 +32,7 @@ public partial class TitleLoop
         }
         if (view.BattleReturned)
         {
-            if (view.BattleReturnToTitle) { _startupAction="title.return";ReturnToTitle();return; }
+            if (view.BattleReturnToTitle) { _startupAction="title.return";_titleAfterDefeat=true;ReturnToTitle();return; }
             BattleReturnMode=state.Cinematic?.FieldReturn??BattleReturnMode.Reveal;
             var battle=NativeBattle??throw new InvalidOperationException("A native combat return has no campaign handoff.");
             // 800a3148: the field publishes the battle result byte 800594d0 as script variable 0x46.
@@ -44,7 +44,7 @@ public partial class TitleLoop
         }
         if (state.Cinematic?.ReturnReceipt!=null)
         {
-            if (state.Cinematic.ReturnToTitle) { _startupAction="title.return"; ReturnToTitle(); return; }
+            if (state.Cinematic.ReturnToTitle) { _startupAction="title.return"; _titleAfterDefeat=true; ReturnToTitle(); return; }
             if (NativeBattle is not { } battle) throw new InvalidOperationException("A native battle return has no owning field invocation.");
             BattleReturnMode=state.Cinematic.FieldReturn;
             // A scripted battle leaves through OP21 (801e74b8: end byte 1), which battle end reports as result 0 (8007148c).
@@ -110,6 +110,9 @@ public partial class TitleLoop
     {
         try
         {
+            // The sound-effect voices the field left playing, which the battle silences after its entry phase.
+            _fieldSounds.Clear();
+            foreach (var child in Audio.GetChildren()) if (child is AudioStreamPlayer { Playing:true,Stream:{ } stream } player && !player.Bus.ToString().StartsWith("wol_music_",StringComparison.Ordinal)) _fieldSounds.Add(stream);
             if (DisplayServer.GetName()!="headless")
             {
                 await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);
@@ -136,10 +139,24 @@ public partial class TitleLoop
             field.ScreenEffect.Color=new(1,1,1,1);
             if (field.SetScreenColorEffect(new(0,0,0,1),0x14*SceneTickHz/BattleEntryTransition.SourceHz,CanvasItemMaterial.BlendModeEnum.Add,releaseWhenZero:true)!=Error.Ok) throw new InvalidOperationException("Cannot release the battle's opening fader.");
         }
+        // 801e6d34 ends the entry phase 0x10 frames after the routine (800ccc58). 80071290 then silences every voice
+        // that plays from the field's sound-effect set (8003a094 on 800595d0) unless the entry mode is 4, and frees
+        // the set in every mode (8003852c).
+        if (!battle.KeepsFieldSounds && _fieldSounds.Count>0)
+        {
+            var silenced=_fieldSounds.ToArray(); var timer=GetTree().CreateTimer(0x10/(double)BattleEntryTransition.SourceHz,processAlways:false);
+            timer.Timeout+=()=> { if (NativeBattle==battle && Failure=="") foreach (var stream in silenced) Audio.StopSound(stream); };
+        }
+        _fieldSounds.Clear();
         Paused=false; ApplyCampaignHandoff();
     }
+    private readonly System.Collections.Generic.List<AudioStream> _fieldSounds=new();
+    private FieldReturnOverlay? _fieldReturn;
+    public FieldReturnOverlay? FieldReturn=>_fieldReturn;
     private void DropBattleEntry()
     {
+        if (_fieldReturn is { } returning && IsInstanceValid(returning)) returning.QueueFree();
+        _fieldReturn=null;
         if (_battleEntry is { } entry && IsInstanceValid(entry)) { entry.Completed-=BattleEntryCompleted; entry.QueueFree(); }
         _battleEntry=null;
     }
@@ -150,15 +167,43 @@ public partial class TitleLoop
             var saved=_nativeSuspendedField??throw new InvalidOperationException("The battle has no retained field.");
             var battle=FieldView??throw new InvalidOperationException("The battle scene has retired.");
             while (_scenes.IsTransitioning) await ToSignal(_scenes,SceneManager.SignalName.TransitionFinished);
+            // 800a5884: the field program's start reads back the frame the battle last showed.
+            ImageTexture? last=null;
+            if (DisplayServer.GetName()!="headless")
+            {
+                await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);
+                if (FieldView!=battle || Failure!="") return;
+                using var image=GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb();
+                last=ImageTexture.CreateFromImage(image);
+            }
             battle.RetireTypedEvents();
             FieldView=saved.View; FieldId=saved.Field; FieldEntry=saved.Entry; SceneTickHz=saved.Hz; SceneTickAccumulator=saved.Accumulator;
             NativeBattle=null; _nativeSuspendedField=null; Audio.PresentationHz=SceneTickHz;
             var events=saved.View.ScriptEvents??throw new InvalidOperationException("The retained field lost its native program.");
             var handoff=saved.View.ScriptState!.BattleHandoff;
             if (!handoff.Finish(events,handoff.Receipt,BattleReturnMode)) throw new InvalidOperationException("The retained field rejected its battle return.");
+            var returnMode=BattleReturnMode;
+            if (last!=null) { _fieldReturn=new(returnMode,last); AddChild(_fieldReturn); }
             await _scenes.ChangeScene("",0,mode:SceneManager.SceneChangeMode.Resume);
             _scenes.RestorePresentationPoses(); events.Drain();
-            if (Failure=="") { Paused=false; ApplyCampaignHandoff(); }
+            if (Failure!="") return;
+            if (_fieldReturn is { } overlay)
+            {
+                // 80071e58(0x20): the field's screen fader starts at black and is released over 0x20 field frames. The
+                // usual return runs it under the dissolving battle frame; an OP49 return starts it after that frame has
+                // faded alone (80078fb0, then 800791e4), with the field held until then.
+                var field=saved.View.Field; int ticks=FieldReturnOverlay.Frames*saved.Hz/FieldReturnOverlay.SourceHz;
+                field.FadeScreen(false,1); field.ScreenFade.Color=new(0,0,0,1);
+                if (returnMode==BattleReturnMode.Reveal) field.FadeScreen(true,ticks);
+                else
+                {
+                    var view=saved.View;
+                    overlay.Completed+=()=> { if (_fieldReturn!=overlay) return; _fieldReturn=null; if (Failure!="" || FieldView!=view) return; view.Field.FadeScreen(true,ticks); Paused=false; ApplyCampaignHandoff(); };
+                    return;
+                }
+                overlay.Completed+=()=> { if (_fieldReturn==overlay) _fieldReturn=null; };
+            }
+            Paused=false; ApplyCampaignHandoff();
         }
         catch (Exception error) { FieldFailed("Native battle return failed: "+error); }
     }

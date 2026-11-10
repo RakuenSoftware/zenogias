@@ -34,6 +34,10 @@ public partial class TitleLoop : Node
     public CanvasLayer? MovieOverlay;
     public double SceneTickAccumulator;
     private string _startupAction = "boot";
+    /// <summary>The kernel's battle mode (8001b6c4) answers end byte 0x81 by selecting field 490, the title field, as the
+    /// next field with result byte 1 (8001b7d0..8001b808); 8007908c then gives that field music 14.</summary>
+    public const string GameOverMusic = "14";
+    private bool _titleAfterDefeat;
     private bool _titleExtraAmvNext;
     private XenogearsAssets _assets = null!;
     private SceneManager _scenes = null!;
@@ -55,7 +59,8 @@ public partial class TitleLoop : Node
         _nativeSuspendedField=null; Campaign=null; NativeBattle=null; _nativeMovieOwner=null; _nativeMovieReceipt=null; DropBattleEntry();
 
         for (int channel = 0; channel < 8; channel++) Audio.StopSound(channel);
-        Audio.StopMusic();
+        // 800790a8: a field that starts with battle result 1 frees the piece an encounter kept (80085eec).
+        Audio.StopMusic(); Audio.DiscardSuspendedMusic();
         FieldId = -1; FieldGearGraphics=false; FieldEntry = 0; FieldView = null; Failure = ""; Paused = false; TitleConfirmConsumed = false; SceneTickAccumulator = 0;
         if (MovieOverlay != null) { MovieOverlay.QueueFree(); MovieOverlay = null; }
         _ = _scenes.ChangeScene("res://scenes/startup.tscn", 0);
@@ -136,7 +141,15 @@ public partial class TitleLoop : Node
             Title = new(program.RootElement, this, _titleExtraAmvNext);
             SceneTickHz = Title.Hz; SceneTickAccumulator = 0; Audio.PresentationHz = SceneTickHz;
             bool returning = _startupAction == "title.return"; _startupAction = "boot";
+            bool lost = _titleAfterDefeat; _titleAfterDefeat = false;
             Title.Start(returning); ApplyTitleHandoff();
+            // 8007908c: a field that starts with battle result 1 takes music 14 instead of its own piece, and the
+            // title field has none. It plays until the title script's `75 ff 80` in front of the menu.
+            if (returning && lost)
+            {
+                if (_assets.AudioAsset("music", GameOverMusic) is { } music) { if (Audio.PlayMusic(music, GameOverMusic) != Error.Ok) throw new InvalidOperationException("Cannot play the music of a lost battle."); }
+                else GD.PushWarning("This installation predates the music of a lost battle; reinstall the discs to hear it.");
+            }
         }
         catch (Exception error) { FieldFailed("Cannot load the typed title sequence: " + error.Message); }
     }

@@ -140,6 +140,8 @@ class FieldAssetImporter:
             assets.update(BattleAssetImporter(disc,70,15).install(destination,audio_cache=audio_cache))
             cinematic=json.loads((destination/assets['battle.2.1.cinematic']['file']).read_text())
             requests.update(tuple(request) for request in cinematic['audio_requests'])
+            # The title field takes music 14 when it starts after a lost battle (8007908c).
+            requests.add(('music',14))
             assets.update(AudioAssetImporter.install(disc,destination,requests,cache=audio_cache))
         return assets
 

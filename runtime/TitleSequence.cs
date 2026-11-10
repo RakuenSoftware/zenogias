@@ -12,6 +12,7 @@ public abstract record TitleCommand
     public sealed record Movie(string Asset, int FirstFrame, int FinalFrame, bool Skippable) : TitleCommand;
     public sealed record Menu(int TimeoutTicks, int TimeoutResult, FlowResultEffect<TitleSequence, MenuAnswer> Apply) : TitleCommand;
     public sealed record Handoff(int Mode) : TitleCommand;
+    public sealed record MusicStop : TitleCommand;
 }
 public readonly record struct TitleInstruction(TitleCommand Command);
 public readonly record struct MenuAnswer(int Value);
@@ -149,7 +150,7 @@ public sealed class TitleSequence : IFlowPresentation<TitleInstruction>
             foreach (var property in args.EnumerateObject())
                 if (!(type switch
                 {
-                    "title.show" => false, "screen.fade" => property.Name is "direction" or "ticks", "game.handoff" => property.Name == "mode",
+                    "title.show" or "music.stop" => false, "screen.fade" => property.Name is "direction" or "ticks", "game.handoff" => property.Name == "mode",
                     "movie.play" => property.Name is "asset" or "frames" or "first_frame" or "file_number" or "mode" or "skippable",
                     "menu.open" => property.Name is "timeout_ticks" or "timeout_facts", _ => false
                 })) throw new ArgumentException("Unbound title command argument: " + property.Name);
@@ -157,6 +158,7 @@ public sealed class TitleSequence : IFlowPresentation<TitleInstruction>
             switch (type)
             {
                 case "title.show": result = new TitleCommand.Show(); break;
+                case "music.stop": result = new TitleCommand.MusicStop(); break;
                 case "screen.fade":
                     string direction = args.GetProperty("direction").GetString()!; int ticks = args.GetProperty("ticks").GetInt32();
                     if (direction is not ("in" or "out") || ticks < 0) throw new ArgumentException("Invalid title fade.");
