@@ -35,6 +35,8 @@ class FieldAssetImporter:
         font = DialogueFontImporter.export(disc,destination)
         assets.update(DialoguePortraitImporter.install(disc,destination))
         assets.update(ShopAssetImporter(disc).install(destination))
+        from .main_menu import MainMenuImporter
+        assets.update(MainMenuImporter(disc).install(destination))
         for key,filename in [('font.dialogue','dialogue-font.json'),('graphics/dialogue.font','dialogue-font.png')]:
             assets[key] = dict(file=filename,sha256=hashlib.sha256((destination/filename).read_bytes()).hexdigest())
         with tempfile.TemporaryDirectory(prefix='xeno-fields-') as temporary:

@@ -111,8 +111,12 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         if (Encounter!=null) AdvanceBattle();
         // Retail 80078acc runs the clock (800a31e8) ahead of the frame's scripts.
         _advanceClock!(events.World);
+        // 800a2070: the script runner clears the player's frame mark before the frame's scripts.
+        ScriptState!.PlayerControlTick=false;
         events.AdvanceTick(); Field.AdvancePresentation();
         if (Encounter!=null) PresentBattleHits();
+        // 80078a40: the menu button is read after the frame's scripts, before its press edge is dropped.
+        if (Encounter==null && ScriptState is { } state && MainMenuState.Requested(state)) state.MainMenuRequested=true;
         _clearInputEdges!(events.World);
     }
     public System.Collections.Generic.IReadOnlyList<string> ScriptProgramNames => _scriptProgramNames;

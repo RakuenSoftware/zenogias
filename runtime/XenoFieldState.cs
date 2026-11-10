@@ -208,6 +208,12 @@ public sealed class XenoFieldState
     public readonly NameEntryState? NameEntry;
     /// <summary>800b21d0, written by fe 4f/50/53/54 and cleared on field entry: the menu button does not open the main menu while set (80078a5c, 80079a18). Scripted menus ignore it.</summary>
     public bool MenuDisabled;
+    /// <summary>800adb68: the controlled body's update (8009f5f4) owned this frame; the script runner clears it first (800a2070).</summary>
+    public bool PlayerControlTick;
+    /// <summary>The entity that update belongs to (800b226c); -1 until a controlled body has updated.</summary>
+    public int ControlledEntity = -1;
+    /// <summary>800adb64 == 0x80: the menu button asked for the main menu (80078a90); served by 800789b8.</summary>
+    public bool MainMenuRequested;
     /// <summary>800b21d1, written by fe 51/52/53/54 and cleared on field entry: the compass is not drawn while set (80074360, 80074488).</summary>
     public bool CompassHidden;
     /// <summary>fe 56's copy of the entry a later save resumes at ([8005a39c]+0x1932/+0x2320); -1 until a script writes it.</summary>

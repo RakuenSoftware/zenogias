@@ -952,6 +952,9 @@ class FieldEventCompiler:
                     queue.extend([(pc+length,stack),(jump,stack)]);continue
                 branches=[(pc+length,dict(path=['entities',str(actor),bank],op='mask',value=mask)),(jump,{})]
             elif op==0xfe and ex==0x99:
+                # 8008848c stores operand^1 at 800b236c (cleared on field entry, 80070850). fe 55
+                # (80093744) and the menu button (80078a98) pass it to the menu program as its
+                # parameter byte 80059171: nonzero makes the main menu preselect File (801c6ab8).
                 length=3
                 set_value(['menu_mode'],self.code[pc+2]^1)
             elif op==0xfe and ex==0xaa:
@@ -2329,7 +2332,9 @@ class FieldEventCompiler:
             elif op==0xfe and ex==0x5a:
                 length=4;merchant=immediate(2)&255
                 if merchant>=30:raise ValueError('Invalid original Gear merchant stock selector.')
-                set_value(['menu_mode'],5);set_value(['menu_open'],True)
+                # 80093a04 stores the merchant in the menu parameter byte (80059171) and requests
+                # menu 5; it does not write the fe 99 word (800b236c) the main menu and fe 55 read.
+                set_value(['menu_open'],True)
                 command('gear_shop.open',dict(merchant=merchant),True)
                 completion_mutations.append(dict(op='set',path=['menu_open'],value=False))
             elif op==0xfe and ex==0x56:
