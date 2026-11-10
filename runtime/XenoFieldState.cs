@@ -71,6 +71,16 @@ public sealed class ScriptEntityState : ActorPhysicsState
     public Vector3 Destination;
     public int DestinationTicks;
     public FieldDialogueStyle Dialogue;
+    /// <summary>The unobserved registers of the original entity reset (80080a74), used when a party actor is
+    /// reinitialized after field load. Flags, the initialization word and the script generation are authored
+    /// flow effects so that their observers are notified; installed physics configuration is not script state.</summary>
+    public void ResetScriptRegisters()
+    {
+        Jump=default; FollowSpacing=10; _fixedFacing=0; SurfaceContact=false; QueryVisible=false; Character=null;
+        Destination=default; DestinationTicks=0; ForcedElevation=0; BaseHeight=0;
+        InventorySlot=InventoryFree=ItemQuery=ItemCount=GoldOperand=PartySlotIndex=0;
+        QueryColor=default; QueryMaterial=QueryCoordinate=QueryTargetCoordinate=QueryValue=0; TurnAngle=TurnDirection=TurnClamp=0;
+    }
 }
 public sealed class FieldParticleOperands
 {
@@ -133,6 +143,8 @@ public sealed class FieldEncounterState
 public sealed class XenoFieldState
 {
     public bool GearGraphics;
+    /// <summary>Character staged by fe 18/fe c6 for the fe 1a that binds it (800adbc8); 0xff while none is staged (800adbc4).</summary>
+    public int StagedPartyCharacter = 0xff;
     /// <summary>Positional-sound listener selected by fe 8a: 0 player, 1 camera eye, 2 camera target.</summary>
     public int SoundListener;
     /// <summary>fe b7 override of the main-menu body mode (800b234c, read by 800798bc); 0xff derives it from the controlled body.</summary>

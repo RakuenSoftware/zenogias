@@ -22,9 +22,16 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
     private readonly Dictionary<(string Family, string Id), AudioStream> _streams = new();
     private readonly HashSet<FieldDialogueStyle> _dialogueStyles = new();
     private readonly bool _battlePresentation;
-    public XenoSceneBindings(JsonElement program, FieldScene scene, AudioDirector audio, Func<string, string, AudioStream?> loadAudio, Func<int, bool, Texture2D?>? loadPortrait = null, Func<JsonElement, XenoPresentation>? bindCharacter = null, Func<JsonElement, XenoPresentation>? bindRig = null,FieldCheckpointState? checkpoint=null,IReadOnlyDictionary<int,string>? partyActors=null,XenoWorld? campaign=null) : base(program,checkpoint:checkpoint)
+    public XenoSceneBindings(JsonElement program, FieldScene scene, AudioDirector audio, Func<string, string, AudioStream?> loadAudio, Func<int, bool, Texture2D?>? loadPortrait = null, Func<JsonElement, XenoPresentation>? bindCharacter = null, Func<JsonElement, XenoPresentation>? bindRig = null,FieldCheckpointState? checkpoint=null,IReadOnlyDictionary<int,string>? partyActors=null,XenoWorld? campaign=null,IReadOnlyList<string?>? gearSlotActors=null) : base(program,checkpoint:checkpoint)
     {
         _partyActors=partyActors;
+        for(int slot=0;slot<3;slot++)
+        {
+            // The Gear actor that OP5C registered for a party slot (8006f990); 255 while none is.
+            int selected=slot;string address="gear_actors/"+slot;
+            ReadOnlyInteger(address,_=>gearSlotActors!=null && selected<gearSlotActors.Count && gearSlotActors[selected] is { } actor?int.Parse(actor,CultureInfo.InvariantCulture):255);
+            ReadDependency(address,"_event_clock");
+        }
         for(int slot=0;slot<3;slot++)
         {
             int selected=slot;string address="party_actors/"+slot;
@@ -469,6 +476,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         if (type is "actor.motion" or "actor.motion_reset" or "actor.motion_step" or "actor.motion_steer") return BindActorMotion(command);
         if (type is "actor.move" or "actor.jump" or "actor.follow" or "actor.walk_heading" or "actor.stop") return BindActorTravel(command);
         if (type is "party.move" or "party.face") return BindPartyTravel(command);
+        if (type is "actor.reinitialize" or "party.regroup") return BindPartyReinitialization(command);
         if (type is "actor.physics" or "actor.speed" or "actor.turn_rate" or "actor.interaction_offset" or "actor.steer" or "actor.movement_zone" or "actor.walkmesh") return BindActorMovement(command);
         if (type is "camera.limits" or "camera.bounds_padding" or "camera.height_check")
         {
