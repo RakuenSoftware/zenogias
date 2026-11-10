@@ -1039,3 +1039,95 @@ class FieldEventsTests(unittest.TestCase):
         flow = FieldEventCompiler(bundle(bytes.fromhex('21 00 82 00')),field=4).compile()['flow']
         command = flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
         self.assertEqual(command,dict(type='actor.time_scale',args=dict(actor='0',value=0.5),**{'await':False}))
+
+    def test_exact_pad_branch_compares_the_whole_held_word(self):
+        flow = FieldEventCompiler(bundle(bytes.fromhex('e2 00 30 07 00 00 00 00')),field=4).compile()['flow']
+        edges = flow['nodes']['pc.0000']['transitions']
+        self.assertEqual((edges[0]['when'],edges[0]['to']),(dict(path=['input','buttons'],value=0x3000),'pc.0005'))
+        self.assertEqual((edges[1]['when'],edges[1]['to']),({},'pc.0007'))
+
+    def test_camera_sector_query_uses_the_measured_orbit_heading(self):
+        flow = FieldEventCompiler(bundle(bytes.fromhex('a5 00 04 00')),field=4).compile()['flow']
+        edge = flow['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='camera.measure_orbit',args={},**{'await':True})])
+        effects = flow['nodes']['pc.0000.waiting']['transitions'][0]['effects']
+        self.assertEqual(effects[0],dict(op='copy',path=['vars','1024'],scope='facts',value_path=['heading'],scale=4096/math.tau,offset=0x8ff,rounding='floor',bits=16,signed=True))
+        self.assertEqual([(effect['operator'],effect['value']) for effect in effects[1:]],[('shift_right',9),('bit_and',7)])
+        # B5 turns the camera to engine sector (s+4)%8; the query returns s.
+        for sector in range(8):
+            for heading in ((sector+4)%8*512-255,(sector+4)%8*512,(sector+4)%8*512+256):
+                self.assertEqual(((heading%4096+0x8ff)>>9)&7,sector)
+                tangent=-(heading%4096)-0x800
+                self.assertEqual((7-((tangent-0x100)>>9))&7,sector)
+
+    def test_ether_recovery_selects_the_live_slot_and_caps_at_the_maximum(self):
+        for opcode in ('7c','7e'):
+            nodes=FieldEventCompiler(bundle(bytes.fromhex(opcode+'64008100')),field=17,party=[0]).compile()['flow']['nodes']
+            edge=nodes['pc.0000.ep.2']['transitions'][0]
+            self.assertEqual(edge['when'],dict(path=['party','0'],value=2))
+            self.assertEqual(edge['effects'],[dict(op='math',path=['character_stats','2','ep'],operator='add',bits=16,signed=False,value=100)])
+            cap=nodes['pc.0000.ep.2.cap']['transitions']
+            self.assertEqual(cap[0]['when'],dict(path=['character_stats','2','ep'],op='gt',value_path=['character_stats','2','max_ep']))
+            self.assertEqual(cap[0]['effects'],[dict(op='copy',path=['character_stats','2','ep'],value_path=['character_stats','2','max_ep'])])
+            self.assertEqual((cap[1].get('effects'),cap[1]['to']),(None,'pc.0000.ep.3'))
+            self.assertEqual(nodes['pc.0000.ep.10']['transitions'][1]['to'],'pc.0004')
+            variable=FieldEventCompiler(bundle(bytes.fromhex(opcode+'06040000')),field=17,party=[0]).compile()['flow']['nodes']['pc.0000.ep.0']['transitions'][0]
+            self.assertEqual(variable['when'],dict(path=['party'],op='contains',value=0))
+            self.assertEqual(variable['effects'][0]['value_path'],['vars','1030'])
+
+    def test_compass_restore_is_the_inverse_of_compass_hide(self):
+        flow = FieldEventCompiler(bundle(bytes.fromhex('fe 51 fe 52 00')),field=4).compile()['flow']
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'],[dict(type='compass.visible',args=dict(enabled=True),**{'await':False})])
+        self.assertEqual(flow['nodes']['pc.0002']['transitions'][0]['commands'],[dict(type='compass.visible',args=dict(enabled=False),**{'await':False})])
+
+    def test_model_translation_binds_variables_as_signed_halfwords(self):
+        code=struct.pack('<BBhHhB',0xfe,0x1d,6,0x400,-4,0xa0)+bytes([0])
+        edge=FieldEventCompiler(bundle(code),field=4,static_models=(3,5)).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        scratch=['entities','0','query_target_coordinate']
+        self.assertEqual(edge['effects'],[dict(op='copy',path=scratch,value_path=['vars','1024'],bits=16,signed=True)])
+        self.assertEqual(edge['commands'],[dict(type='actor.motion',args=dict(actor=model,velocity_scale=30/64,velocity_x=6,velocity_y=4),args_from=dict(velocity_z=scratch),**{'await':False}) for model in ('3','5')])
+        code=struct.pack('<BBHHHB',0xfe,0x1d,0x400,0x402,0x404,0)+bytes([0])
+        edge=FieldEventCompiler(bundle(code),field=4,static_models=(3,)).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['effects'][2],dict(op='copy',path=['entities','0','query_value'],value_path=['vars','1028'],bits=16,signed=True,scale=-1))
+        self.assertEqual(edge['commands'][0]['args_from'],dict(velocity_x=['entities','0','query_coordinate'],velocity_z=scratch,velocity_y=['entities','0','query_value']))
+        constant=FieldEventCompiler(bundle(struct.pack('<BBhhhB',0xfe,0x1d,64,0,-32,0xe0)+bytes([0])),field=4,static_models=(3,)).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(constant['commands'][0]['args'],dict(actor='3',velocity=[30.0,15.0,0.0]))
+
+    def test_dynamic_point_orbit_matches_the_constant_fold(self):
+        # Shared effect semantics: 32-bit integer math, table waves floored after
+        # the 1/4096 quantum, and 16-bit signed stores into script variables.
+        def wrap(value,bits):
+            value&=(1<<bits)-1
+            return value-(1<<bits) if value>>(bits-1) else value
+        def run(effects,state):
+            read=lambda effect,name:state[tuple(effect[name+'_path'])] if name+'_path' in effect else effect[name]
+            for effect in effects:
+                path=tuple(effect['path'])
+                if effect['op']=='set':state[path]=effect['value']
+                elif effect['op']=='copy':
+                    value=state[tuple(effect['value_path'])]+effect.get('offset',0)
+                    state[path]=wrap(value,effect['bits']) if 'bits' in effect else value
+                elif effect['op']=='math':
+                    left,right=state[path],read(effect,'value')
+                    value=left*right if effect['operator']=='mul' else left+right if effect['operator']=='add' else left>>right
+                    self.assertIn(effect['operator'],('mul','add','shift_right'))
+                    state[path]=wrap(value,effect['bits'])
+                elif effect['op']=='wave':
+                    self.assertEqual((effect['period'],effect['quantum'],effect['rounding']),(4096,1/4096,'floor'))
+                    shape=math.sin if effect['shape']=='sine' else math.cos
+                    sample=round(shape(math.fmod(read(effect,'phase'),4096)/4096*math.tau)*4096)/4096
+                    state[path]=math.floor(sample*read(effect,'amplitude'))
+                else:self.fail(effect['op'])
+        operands=[(300,-200,50,1234,-17,640),(-7,9,-1000,-3000,45,91),(0,0,0,0x7ff,90,2000),(12,34,56,4095,-90,441),(-32000,5,7,513,33,-128)]
+        for values in operands:
+            constant=FieldEventCompiler(bundle(struct.pack('<B6hB3H',0xeb,*values,0xfc,0x40c,0x40e,0x410)+bytes([0])),field=4).compile()['flow']['nodes']['pc.0000']['transitions'][0]['effects']
+            expected=[effect['value'] for effect in constant]
+            for flags in (0x00,0xe0,0xc0,0xec,0x14,0x08):
+                words=[value if flags&mask else 0x400+index*2 for index,(value,mask) in enumerate(zip(values,(0x80,0x40,0x20,0x10,0x08,0x04)))]
+                code=b'\xeb'+b''.join(struct.pack('<h' if flags&mask else '<H',word) for word,mask in zip(words,(0x80,0x40,0x20,0x10,0x08,0x04)))+struct.pack('<B3H',flags,0x400,0x402,0x404)+bytes([0])
+                effects=FieldEventCompiler(bundle(code),field=4).compile()['flow']['nodes']['pc.0000']['transitions'][0]['effects']
+                state={('vars',str(0x400+index*2)):value for index,value in enumerate(values)}
+                run(effects,state)
+                # The destinations alias the origin operands on purpose.
+                self.assertEqual([state[('vars',str(address))] for address in (0x400,0x402,0x404)],expected,(values,flags))
+                self.assertTrue(all(effect['path'][0]=='entities' or effect['op']=='copy' and effect['bits']==16 for effect in effects))

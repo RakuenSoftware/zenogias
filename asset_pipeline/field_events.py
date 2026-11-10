@@ -865,10 +865,24 @@ class FieldEventCompiler:
             elif op==0xfe and ex==0x1d:
                 # US800984ec / renderObjects: nonscript model translation.
                 # The source stores (x,z,y); rendering negates the vertical axis.
-                length=9
-                if self.code[pc+8]!=0xe0:raise ValueError('Model translation variables are not yet converted.')
+                # Byte@8 bits 0x80/0x40/0x20 select signed immediates (8009cf78,
+                # 8009cfbc, 8009d000); a clear bit reads the variable instead. The
+                # halfwords at 800b21ae/b0/b2 are added to the accumulated
+                # translation every frame (800749e4..80074a44).
+                length=9;flags=self.code[pc+8]
                 x,z,y=struct.unpack_from('<3h',self.code,pc+2)
-                for model in self.static_models:command('actor.motion',dict(actor=str(model),velocity=[x*30/64,-y*30/64,z*30/64]))
+                if flags&0xe0==0xe0:
+                    for model in self.static_models:command('actor.motion',dict(actor=str(model),velocity=[x*30/64,-y*30/64,z*30/64]))
+                elif self.static_models:
+                    # Narrow each variable to the stored signed halfword (negating
+                    # the vertical one) and let the motion scale the whole vector.
+                    args={};bound={}
+                    for name,offset,mask,scratch,sign in (('velocity_x',2,0x80,'query_coordinate',1),('velocity_z',4,0x40,'query_target_coordinate',1),('velocity_y',6,0x20,'query_value',-1)):
+                        if flags&mask:args[name]=sign*struct.unpack_from('<h',self.code,pc+offset)[0]
+                        else:
+                            path=['entities',str(self.actor),scratch];bound[name]=path
+                            effects.append(dict(op='copy',path=path,value_path=variable(self.word(pc+offset)),bits=16,signed=True,**(dict(scale=-1) if sign<0 else {})))
+                    for model in self.static_models:command('actor.motion',dict(actor=str(model),velocity_scale=30/64,**args),bindings=bound)
             elif op == 0xfe and ex == 0x66:
                 length = 10
                 args=dict(asset=immediate(2),channel=immediate(8));bindings={}
@@ -1338,35 +1352,79 @@ class FieldEventCompiler:
                 command('camera.measure_orbit',{},True)
                 for offset,name,scale,delta in [(1,'heading',4096/6.283185307179586,0),(3,'pitch',1,1),(5,'distance',32,0)]:
                     completion_mutations.append(dict(op='copy',path=variable(self.word(pc+offset)),scope='facts',value_path=[name],scale=scale,offset=delta))
+            elif op == 0xa5:
+                # 8009a534: var[word@1] = 8009a514() = (7-((tan-0x100)>>9))&7, the
+                # camera sector also published as variable 8. tan (800af98c,
+                # 80073a80) is ratan2 of target minus eye, less 0x400; in F3's
+                # eye-minus-target heading H that is -H-0x800, so the sector is
+                # ((H+0x8ff)>>9)&7 (B5 sector s turns the camera to H=(s+4)*512).
+                length = 3
+                destination = variable(self.word(pc+1))
+                command('camera.measure_orbit',{},True)
+                completion_mutations.append(dict(op='copy',path=destination,scope='facts',value_path=['heading'],scale=4096/6.283185307179586,offset=0x8ff))
+                completion_mutations.append(dict(op='math',path=destination,operator='shift_right',value=9,bits=16,signed=False))
+                completion_mutations.append(dict(op='math',path=destination,operator='bit_and',value=7,bits=16,signed=False))
             elif op==0xeb:
                 length=20
                 flags=self.code[pc+13]
-                if flags&0x1c!=0x1c:raise ValueError(f'Dynamic point-orbit angles need shared math flow conversion at {pc:#x}.')
                 x,z,y,heading,pitch,radius=struct.unpack_from('<6h',self.code,pc+1)
-                # The authored angles and radius are constants. Fold the original
-                # 12-bit trigonometry and signed 16.16 matrix calculation at
-                # installation; capture any live origin before the three variable writes.
-                angle=(((pitch*0xb60)>>8)+0xc00)&4095
-                cosine=round(math.cos(angle*math.tau/4096)*4096);sine=round(math.sin(angle*math.tau/4096)*4096)
-                vertical=(((-cosine*radius*32+0x80000000)&0xffffffff)-0x80000000)>>16
-                horizontal=(((sine*radius*32+0x80000000)&0xffffffff)-0x80000000)>>16
-                delta=(((-horizontal*65536+0x80000000)&0xffffffff)-0x80000000)
-                yaw=(heading&4095)*math.tau/4096
-                output=[]
-                for origin,coefficient in ((x,round(math.sin(yaw)*4096)),(z,round(math.cos(yaw)*4096))):
-                    rotated=(((coefficient*delta>>12)+0x80000000)&0xffffffff)-0x80000000
-                    output.append(((((origin<<16)+rotated+0x80000000)&0xffffffff)-0x80000000)>>16)
-                output.append(((y+vertical+32768)&65535)-32768)
-                captured=[]
-                for axis,offset,mask,scratch in ((0,1,0x80,'query_coordinate'),(1,3,0x40,'query_target_coordinate'),(2,5,0x20,'query_value')):
-                    if flags&mask:captured.append(None)
+                if flags&0x1c!=0x1c:
+                    # 800910c0 with a live heading (0x10 clear), pitch (0x08) or
+                    # radius (0x04). With A=((pitch*0xb60)>>8)+0xc00 and the 4096
+                    # scaled table of 6D/6E (the 800af93a factor is always 0x1000):
+                    #   v=(-(cos(A)*radius<<5))>>16, h=(sin(A)*radius<<5)>>16,
+                    #   X=x+((sin(heading)*-h)>>12), Z=z+((cos(heading)*-h)>>12), Y=y+v.
+                    # A floored wave of amplitude a yields (table*a)>>12, so v uses
+                    # -2*radius and h uses 2*radius. Every operand is read into the
+                    # three scratch words before the first destination is written.
+                    first,second,third=(['entities',str(self.actor),name] for name in ('query_coordinate','query_target_coordinate','query_value'))
+                    def integer(path,operator,**operand):effects.append(dict(op='math',path=path,operator=operator,bits=32,signed=True,**operand))
+                    def table(path,shape,phase,amplitude):effects.append(dict(op='wave',path=path,shape=shape,period=4096,quantum=1/4096,rounding='floor',amplitude_path=amplitude,**phase))
+                    if flags&0x08:elevation=dict(phase=((pitch*0xb60)>>8)+0xc00)
                     else:
-                        path=['entities',str(self.actor),scratch];captured.append(path)
-                        effects.append(dict(op='copy',path=path,value_path=variable(self.word(pc+offset)),bits=16,signed=True))
-                for axis,(offset,value,origin) in enumerate(zip((14,16,18),output,(x,z,y))):
-                    target=variable(self.word(pc+offset))
-                    if captured[axis] is None:set_value(target,value)
-                    else:effects.append(dict(op='copy',path=target,value_path=captured[axis],offset=((value-origin+32768)&65535)-32768,bits=16,signed=True))
+                        effects.append(dict(op='copy',path=first,value_path=variable(self.word(pc+9))))
+                        integer(first,'mul',value=0xb60);integer(first,'shift_right',value=8);integer(first,'add',value=0xc00)
+                        elevation=dict(phase_path=first)
+                    if flags&0x04:set_value(second,-2*radius)
+                    else:
+                        effects.append(dict(op='copy',path=second,value_path=variable(self.word(pc+11))))
+                        integer(second,'mul',value=-2)
+                    table(third,'cosine',elevation,second)
+                    integer(second,'mul',value=-1)
+                    table(first,'sine',elevation,second)
+                    integer(first,'mul',value=-1)
+                    yaw=dict(phase=heading) if flags&0x10 else dict(phase_path=variable(self.word(pc+7)))
+                    table(second,'sine',yaw,first)
+                    table(first,'cosine',yaw,first)
+                    for path,offset,mask,origin in ((second,1,0x80,x),(first,3,0x40,z),(third,5,0x20,y)):
+                        integer(path,'add',**(dict(value=origin) if flags&mask else dict(value_path=variable(self.word(pc+offset)))))
+                    for path,offset in ((second,14),(first,16),(third,18)):
+                        effects.append(dict(op='copy',path=variable(self.word(pc+offset)),value_path=path))
+                else:
+                    # The authored angles and radius are constants. Fold the original
+                    # 12-bit trigonometry and signed 16.16 matrix calculation at
+                    # installation; capture any live origin before the three variable writes.
+                    angle=(((pitch*0xb60)>>8)+0xc00)&4095
+                    cosine=round(math.cos(angle*math.tau/4096)*4096);sine=round(math.sin(angle*math.tau/4096)*4096)
+                    vertical=(((-cosine*radius*32+0x80000000)&0xffffffff)-0x80000000)>>16
+                    horizontal=(((sine*radius*32+0x80000000)&0xffffffff)-0x80000000)>>16
+                    delta=(((-horizontal*65536+0x80000000)&0xffffffff)-0x80000000)
+                    yaw=(heading&4095)*math.tau/4096
+                    output=[]
+                    for origin,coefficient in ((x,round(math.sin(yaw)*4096)),(z,round(math.cos(yaw)*4096))):
+                        rotated=(((coefficient*delta>>12)+0x80000000)&0xffffffff)-0x80000000
+                        output.append(((((origin<<16)+rotated+0x80000000)&0xffffffff)-0x80000000)>>16)
+                    output.append(((y+vertical+32768)&65535)-32768)
+                    captured=[]
+                    for axis,offset,mask,scratch in ((0,1,0x80,'query_coordinate'),(1,3,0x40,'query_target_coordinate'),(2,5,0x20,'query_value')):
+                        if flags&mask:captured.append(None)
+                        else:
+                            path=['entities',str(self.actor),scratch];captured.append(path)
+                            effects.append(dict(op='copy',path=path,value_path=variable(self.word(pc+offset)),bits=16,signed=True))
+                    for axis,(offset,value,origin) in enumerate(zip((14,16,18),output,(x,z,y))):
+                        target=variable(self.word(pc+offset))
+                        if captured[axis] is None:set_value(target,value)
+                        else:effects.append(dict(op='copy',path=target,value_path=captured[axis],offset=((value-origin+32768)&65535)-32768,bits=16,signed=True))
             elif op == 0xec:
                 length = 15
                 selector = self.code[pc+1]
@@ -1571,6 +1629,28 @@ class FieldEventCompiler:
                     self.nodes[node+'.clamp']=dict(transitions=[dict(automatic=True,when=dict(path=path,op='lte',value=0),effects=[dict(op='set',path=path,value=1)],to=following),dict(automatic=True,effects=[dict(op='math',path=path,operator='bit_and',value=65535,bits=32,signed=False)],to=following)])
                 queue.append((pc+length,stack))
                 continue
+            elif op in (0x7c,0x7e):
+                # 80096f18 (7C) and 80097108 (7E) are the same routine: for the
+                # slots of mask {7,1,2,4}[byte@3&3] they call 80096920, which adds
+                # the amount to the member's u16 at +0x2bc (EP) and caps it at
+                # +0x2be (max EP). The HP adder 80096844 has no caller in the US
+                # build. Byte@3 bit 0x80 selects a signed immediate (8009cf78).
+                length=4
+                flags=self.code[pc+3]
+                amount=dict(value=struct.unpack_from('<h',self.code,pc+1)[0]) if flags&0x80 else dict(value_path=variable(self.word(pc+1)))
+                destination=self.node_name(pc+length,stack)
+                source=dict(field=self.field,actor=self.actor,pc=pc,callers=list(stack),bytes=self.code[pc:pc+length].hex())
+                self.nodes[key]=dict(transitions=[dict(automatic=True,to=key+'.ep.0',source=source)])
+                for character in range(11):
+                    node=key+'.ep.'+str(character)
+                    following=key+'.ep.'+str(character+1) if character<10 else destination
+                    path=['character_stats',str(character),'ep'];maximum=['character_stats',str(character),'max_ep']
+                    selected=dict(path=['party'],op='contains',value=character) if flags&3==0 else dict(path=['party',str((flags&3)-1)],value=character)
+                    self.nodes[node]=dict(transitions=[dict(automatic=True,when=selected,effects=[dict(op='math',path=path,operator='add',bits=16,signed=False,**amount)],to=node+'.cap'),dict(automatic=True,to=following)])
+                    # The sum is stored as u16 before the unsigned comparison.
+                    self.nodes[node+'.cap']=dict(transitions=[dict(automatic=True,when=dict(path=path,op='gt',value_path=maximum),effects=[dict(op='copy',path=path,value_path=maximum)],to=following),dict(automatic=True,to=following)])
+                queue.append((pc+length,stack))
+                continue
             elif op == 0x9a:
                 length = 6 if immediate(1)==0 else 3
                 command('camera.follow',dict(actor=str(self.player_actor),ticks=immediate(1)))
@@ -1764,6 +1844,12 @@ class FieldEventCompiler:
                     # source timing and controller conditions remain intact.
                     branches[0][1]['_prompt_visible'] = False
                     branches[1][1]['_prompt_visible'] = True
+            elif op == 0xe2:
+                # 80096150 -> 800960e4 continues only while the held pad word
+                # 800afe9c (the word 31 masks) equals raw word@1 exactly;
+                # otherwise it jumps to word@3.
+                length = 5
+                branches = [(pc + length, dict(path=['input', 'buttons'], value=self.word(pc + 1))), (self.word(pc + 3), {})]
             elif op == 0x26:
                 length = 3
                 operand=self.word(pc+1)
@@ -1883,6 +1969,11 @@ class FieldEventCompiler:
             elif op == 0xfe and ex == 0x52:
                 length=2
                 if not self.title:command('compass.visible',dict(enabled=False))
+            elif op == 0xfe and ex == 0x51:
+                # 80093bfc clears 800b21d1, the byte fe 52 (80093c20) sets; the
+                # compass draw at 80074360/80074488 is skipped while it is set.
+                length=2
+                if not self.title:command('compass.visible',dict(enabled=True))
             elif op == 0xfe and ex in (0x50,0x86):
                 length=2 if ex==0x50 else 3
                 set_value(['presentation',f'field_{ex:02x}'],list(self.code[pc+2:pc+length]))
