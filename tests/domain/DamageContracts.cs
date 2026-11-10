@@ -19,14 +19,17 @@ internal static class DamageContracts
             var world=new XenoWorld { RandomSeed=input.GetProperty("random_seed").GetUInt32() };
             // Party slots address canonical roster members; empty enemy slots have no character record.
             for(int slot=0;slot<3;slot++)world.Roster.AddInactive(new CharacterState(slot));
-            world.Roster.SetActive(new[]{0,1,2});foreach(var fielded in world.Roster.Active)fielded.Available=true;var battle=world.BeginBattle();
+            int partySize=input.TryGetProperty("party_size",out var size)?size.GetInt32():3;world.Roster.SetActive(partySize==2?new[]{0,1}:new[]{0,1,2});foreach(var fielded in world.Roster.Active)fielded.Available=true;var battle=world.BeginBattle();
             foreach(var entry in input.GetProperty("battle_slots").EnumerateObject())
             {
                 int slot=int.Parse(entry.Name);var row=entry.Value;var participant=battle[slot];
-                if(!row.GetProperty("filled").GetBoolean())continue;
+                if(!row.GetProperty("filled").GetBoolean() || slot<3 && slot>=partySize)continue;
                 if(slot>=3)participant.SetEnemy(new CharacterState(slot));var actor=participant.Character;
                 actor.Mounted=row.GetProperty("mounted").GetBoolean();participant.SetBody(actor.Mounted);actor.Hp=row.GetProperty("hp").GetInt64();actor.MaxHp=row.GetProperty("max_hp").GetInt64();actor.Ep=row.GetProperty("ep").GetInt64();actor.MaxEp=row.GetProperty("max_ep").GetInt64();
                 actor.Status7e=row.TryGetProperty("status7e",out var immunity)?immunity.GetInt32():0;
+                foreach(var (name,assign) in new (string,Action<int>)[]{("status32",v=>actor.Status32=v),("status82",v=>actor.Status82=v),("status86",v=>actor.Status86=v),("status8e",v=>actor.Status8e=v),("stop_ticks",v=>actor.StopTicks=v)})
+                    if(row.TryGetProperty(name,out var value))assign(value.GetInt32());
+                if(row.TryGetProperty("status_timers",out var timers))foreach(var timer in timers.EnumerateObject())actor.StatusTimers[int.Parse(timer.Name)]=timer.Value.GetInt32();
                 actor.Status80=row.TryGetProperty("status80",out var status80)?status80.GetInt32():0;actor.Status84=row.TryGetProperty("status84",out var status84)?status84.GetInt32():0;
                 actor.Status8c=row.TryGetProperty("status8c",out var status8c)?status8c.GetInt32():0;actor.CommandsEnabled=row.TryGetProperty("commands_enabled",out var enabled)?enabled.GetInt32():0;
                 actor.Status7c=row.GetProperty("status7c").GetInt32();actor.Status88=row.GetProperty("status88").GetInt32();actor.Status8a=row.GetProperty("status8a").GetInt32();actor.SpecialAccuracy=row.GetProperty("special_accuracy").GetInt32();
@@ -83,14 +86,14 @@ internal static class DamageContracts
                     }
                     else
                     {
-                        var actor=battle[slot].Character;actual=field switch { "hp"=>actor.Hp,"ep"=>actor.Ep,"gear_hp"=>actor.Gear.Hp,"status7c"=>actor.Status7c,"status80"=>actor.Status80,"status84"=>actor.Status84,"status88"=>actor.Status88,"status8c"=>actor.Status8c,"commands_enabled"=>actor.CommandsEnabled,"gear_status7c"=>actor.Gear.Status7c,"fuel"=>actor.Gear.Fuel,_=>throw new Exception("Unknown original damage participant assertion.") };
+                        var actor=battle[slot].Character;actual=field switch { "hp"=>actor.Hp,"ep"=>actor.Ep,"gear_hp"=>actor.Gear.Hp,"status7c"=>actor.Status7c,"status80"=>actor.Status80,"status84"=>actor.Status84,"status88"=>actor.Status88,"status8c"=>actor.Status8c,"commands_enabled"=>actor.CommandsEnabled,"stop_ticks"=>actor.StopTicks,"status_timers"=>actor.StatusTimers[int.Parse(path[3].GetString()!)],"gear_status7c"=>actor.Gear.Status7c,"fuel"=>actor.Gear.Fuel,_=>throw new Exception("Unknown original damage participant assertion.") };
                     }
                 }
                 else if(path[0].GetString()=="random_seed")actual=world.RandomSeed;
                 else if(path[0].GetString()=="battle_formations")actual=path[2].GetString()=="count"?battle.Formations[int.Parse(path[1].GetString()!)].Count:battle.Formations[int.Parse(path[1].GetString()!)].MemberMask;
                 else actual=path[1].GetString() switch
                 {
-                    "damage_result_mask"=>battle.DamageResultMask,"hp_changed"=>battle.HpChanged[int.Parse(path[2].GetString()!)]?1:0,
+                    "damage_result_mask"=>battle.DamageResultMask,"condition_message"=>battle.ConditionMessage,"hp_changed"=>battle.HpChanged[int.Parse(path[2].GetString()!)]?1:0,
                     "damage"=>path[3].GetString()=="type"?battle.Damage[int.Parse(path[2].GetString()!)].Type:battle.Damage[int.Parse(path[2].GetString()!)].Amount,
                     _=>throw new Exception("Unknown original damage assertion: "+path)
                 };
