@@ -1,5 +1,6 @@
 using Godot;
 using System;
+using System.Linq;
 using System.Text.Json;
 using Wol.Engine;
 using Wol.Engine.World;
@@ -498,7 +499,8 @@ public partial class ValidateTransport:Node
                     if(stationary>240 && !terminalRead)throw new InvalidOperationException("The transport walk stopped before its original hatch.");
                     if(ticks%600==0)GD.Print($"TRANSPORT_HATCH_POSITION {player.Position} next={(path.Count>0?path.Peek():Vector3.Inf)} layer={layer} jump={field.PlayerJump.Active} maneuvers={maneuvers} jumps={jumps}");
                 }
-                if(stage==Stage.Story && loop.FieldId!=storyRoom){storyRoom=loop.FieldId;storyStep=0;storyTalked=false;storyQuiet=0;}
+                if(stage==Stage.Story && loop.FieldId!=storyRoom){storyRoom=loop.FieldId;storyStep=0;storyTalked=false;storyQuiet=0;GD.Print($"STORY_ROOM field={loop.FieldId} entry={world.Variables.Read(2,false)} progress={world.Variables.Read(0,false)} player={field.PlayerId}@{field.Actors[field.PlayerId].Position} control={field.ControlEnabled} tick={ticks}");}
+                if(stage==Stage.Story && trace && ticks%15==0)GD.Print($"STORY_TRACE field={loop.FieldId} tick={ticks} player={field.Actors[field.PlayerId].Position} party={string.Join(";",view.PartyActors.Select(pair=>pair.Value+"@"+field.Actors[pair.Value].Position))} a13={(field.Actors.TryGetValue("13",out var door)?door.Position:Vector3.Zero)} control={field.ControlEnabled} flows={(view.ScriptEvents==null?"":string.Join(",",System.Linq.Enumerable.Where(System.Linq.Enumerable.Range(0,view.ScriptEvents.ProgramCount),slot=>view.ScriptEvents.Status(slot) is Wol.Engine.Flow.FlowStatus.Running or Wol.Engine.Flow.FlowStatus.Delayed or Wol.Engine.Flow.FlowStatus.AwaitingPresentation or Wol.Engine.Flow.FlowStatus.AwaitingSignal).Select(slot=>view.ScriptProgramNames[slot].Replace("field.","")+"@"+view.ScriptEvents.Instruction(slot))))}");
                 if(stage==Stage.Story && storyRoute.TryGetValue(loop.FieldId,out var storyLegs) && storyStep<storyLegs.Length && field.ControlEnabled)
                 {
                     string goal=storyLegs[storyStep];var player=field.Actors[field.PlayerId];
