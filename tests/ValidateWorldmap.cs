@@ -38,11 +38,11 @@ public partial class ValidateWorldmap : Node
             {
                 if(tick<55)field.MoveActor(Vector3.Back,1d/30);
                 loop._PhysicsProcess(1d/30);if(loop.Failure!="")throw new InvalidOperationException(loop.Failure);
-                if(field.InputPrompt.Visible && field.InputPrompt.Text=="Lahan")break;
+                if(field.InputPrompt.Visible && field.InputPrompt.Text=="Lahan Village")break;
                 if(tick%10==0)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
             }
             if(field.Actors["1"].Position.DistanceTo(start)<.5f)throw new InvalidOperationException("World map spawn cannot walk.");
-            if (field.InputPrompt == null || !field.InputPrompt.Visible || field.InputPrompt.Text != "Lahan") throw new InvalidOperationException($"Original town region has no entry prompt: position={field.Actors["1"].Position} prompt={field.InputPrompt?.Text} control={field.ControlEnabled}."); Input.ActionPress("ui_accept");
+            if (field.InputPrompt == null || !field.InputPrompt.Visible || field.InputPrompt.Text != "Lahan Village") throw new InvalidOperationException($"Original town region has no entry prompt: position={field.Actors["1"].Position} prompt={field.InputPrompt?.Text} control={field.ControlEnabled}."); Input.ActionPress("ui_accept");
             for (int tick = 0; tick < 200; tick++) { loop._PhysicsProcess(1.0 / 30); if (loop.Failure != "") throw new InvalidOperationException(loop.Failure); if (loop.FieldId == 1 && IsInstanceValid(loop.FieldView)) { loop.FieldView!.Field.SetPhysicsProcess(false); if (!loop.Paused) break; } if (tick % 10 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
             Input.ActionRelease("ui_accept"); world = loop.Campaign!;
             if (loop.FieldId != 1 || loop.FieldEntry != 9 || !IsInstanceValid(loop.FieldView) || world.Inventory.Quantity(61) != expectedItem || world.Gold != 123) throw new InvalidOperationException("Town return lost its entry or state.");
