@@ -678,3 +678,16 @@ class BattleEffectsTests(unittest.TestCase):
         compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
         with self.assertRaisesRegex(ValueError,'opcode ff'):
             compiler.controller('unknown',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+
+
+class CameraClimbTests(unittest.TestCase):
+    def test_linked_camera_target_vertical_velocity_moves_by_velocity_times_ticks(self):
+        from asset_pipeline.battle_choreography import BattleChoreographyCompiler
+        # Mode 11 header: (flags>>8)&7 = 3, plus 8 for bit 4000h; the program follows at relative 0.
+        program=struct.pack('<2H',0x4300,0)+bytes.fromhex('a1a0 a71c a170 a712 8a a100 3f 988e')
+        mode,commands=BattleChoreographyCompiler(None,animation=program).controller(0,linked_effects=True)
+        self.assertEqual(mode,11)
+        climbs=[command['args'] for command in commands if command['type']=='compiler.camera_velocity']
+        self.assertEqual(climbs,[dict(component='target',velocity=-96,ticks=30),dict(component='target',velocity=112,ticks=20)])
+        self.assertEqual(commands[-2],dict(type='wait',args=dict(ticks=16),**{'await':True}))
+        with self.assertRaises(ValueError):BattleChoreographyCompiler(None,animation=program).controller(0)
