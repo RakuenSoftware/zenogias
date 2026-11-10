@@ -42,6 +42,26 @@ class BattleAssetImporter(RigAssetImporter):
         if not roster.mounted and roster.both_forms and roster.both_forms!=roster.members:raise ValueError('A party that boards during the battle beside on-foot members is not converted.')
         return tuple((slot,character,self.assigned_gear(character)) for slot,character in enumerate(roster.members if roster.mounted else roster.both_forms))
 
+    def on_foot_technique_drawing(self,character,animation):
+        """The effect resource and casting pose of an on-foot technique, from its record's animation byte.
+
+        Retail 800b9978..800b99f4: an action animation of 16 or more is not a sprite program. The
+        ability resource is (animation-16) plus the character's base (800c3630), and the caster plays
+        pose 28 when that resource is below the character's threshold (800c3648, the deathblows) and
+        pose 17 otherwise, before 800bf600 loads the resource.
+        """
+        from .xenogears_disc import unpack
+        overlay=unpack(self.disc.file(self.disc.dirs[1]+14))
+        if hashlib.sha256(overlay).hexdigest()!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':raise ValueError('Unverified technique resource table.')
+        if not 0<=character<11 or not 16<=animation<256:raise ValueError('An on-foot technique needs an ability animation.')
+        return self.technique_drawing(animation,*(struct.unpack_from('<h',overlay,address-0x8006faf0+character*2)[0] for address in (0x800c3630,0x800c3648)))
+
+    @staticmethod
+    def technique_drawing(animation,base,threshold):
+        effect=animation-16+base
+        if animation<16 or not 0<=effect<512:raise ValueError('Invalid technique ability resource.')
+        return dict(effect=effect,prepare=28 if effect<threshold else 17)
+
     def halts_without_script(self):
         """True when the formation's event is only the OP20 halt of one actor (the tournament's event 32)."""
         from .xenogears_disc import unpack
@@ -218,7 +238,9 @@ class BattleAssetImporter(RigAssetImporter):
                     index=21 if gear>=0 else 22;record=records[index*40:(index+1)*40]
                     if struct.unpack_from('<H',record)[0]!=0x1000 or record[0x13]!=2 or record[2]!=(48 if gear>=0 else 30):raise ValueError('Unverified initial Fei Ether definition.')
                     decoded[index]=BattleRulesCompiler.attack_record(record,mounted=gear>=0)
-                    techniques.append(dict(ability=0,record=index,animation=record[2],cost=record[0x13],descriptor=struct.unpack_from('<H',record)[0],effect=6 if gear>=0 else 14,prepare=-1 if gear>=0 else 17))
+                    drawing=dict(effect=6,prepare=-1) if gear>=0 else self.on_foot_technique_drawing(character,record[2])
+                    if gear<0 and drawing!=dict(effect=14,prepare=17):raise ValueError('Unverified initial Fei Ether drawing.')
+                    techniques.append(dict(ability=0,record=index,animation=record[2],cost=record[0x13],descriptor=struct.unpack_from('<H',record)[0],**drawing))
                 elif character==3 and gear>=0:
                     # Brigandier's first Ether record: Gear status kind1 (8009d354).
                     index=21;record=records[index*40:(index+1)*40]
@@ -705,7 +727,7 @@ class BattleAssetImporter(RigAssetImporter):
                                     if actor<3 and animation>=22:
                                         technique=next(ability for kit in combat['party_attacks'] if kit['character']==profile and kit['gear']<0 for ability in kit['techniques'] if ability['animation']==animation)
                                         identifier=f'battle.technique.{actor}.{target}.{animation}.{damage}.character.{profile}'
-                                        request=effects.compile(identifier,dict(ability=technique['effect'],actor=str(actor),context=dict(origin=str(actor),target=str(target),damage_type=damage),controller_context=dict(recipient_iteration=True,target_slot_path=['battle','attack_drawing_target'],target_path=['battle','attack_target_actor'],target_extent_path=['battle','attack_target_extent'],target_height_path=['battle','attack_target_height'],target_camera_path=['battle','attack_camera_actors'])),None)
+                                        request=effects.compile(identifier,dict(ability=technique['effect'],actor=str(actor),context=dict(origin=str(actor),target=str(target),damage_type=damage),controller_context=dict(recipient_iteration=True,target_slot_path=['battle','attack_drawing_target'],target_path=['battle','attack_target_actor'],target_extent_path=['battle','attack_target_extent'],target_height_path=['battle','attack_target_height'],target_camera_path=['battle','attack_camera_actors'],camera_actors_path=['battle','attack_target_camera_mask'])),None)
                                         root=next(flow for flow in effects.catalog if flow['id']==identifier)
                                         root['enter'].append(dict(op='copy',path=['battle','attack_drawing_target'],value_path=['battle','attack_initial_target']))
                                         clip=dict(request=request)
@@ -899,7 +921,7 @@ class BattleAssetImporter(RigAssetImporter):
                     for damage in (0,4,5):
                         if animation in techniques:
                             identifier=f'battle.technique.{actor}.{target}.{animation}.{damage}.character.{profile}'
-                            request=effects.compile(identifier,dict(ability=techniques[animation]['effect'],actor=str(actor),context=dict(origin=str(actor),target=str(target),damage_type=damage),controller_context=dict(recipient_iteration=True,target_slot_path=['battle','attack_drawing_target'],target_path=['battle','attack_target_actor'],target_extent_path=['battle','attack_target_extent'],target_height_path=['battle','attack_target_height'],target_camera_path=['battle','attack_camera_actors'])),None)
+                            request=effects.compile(identifier,dict(ability=techniques[animation]['effect'],actor=str(actor),context=dict(origin=str(actor),target=str(target),damage_type=damage),controller_context=dict(recipient_iteration=True,target_slot_path=['battle','attack_drawing_target'],target_path=['battle','attack_target_actor'],target_extent_path=['battle','attack_target_extent'],target_height_path=['battle','attack_target_height'],target_camera_path=['battle','attack_camera_actors'],camera_actors_path=['battle','attack_target_camera_mask'])),None)
                             next(flow for flow in effects.catalog if flow['id']==identifier)['enter'].append(dict(op='copy',path=['battle','attack_drawing_target'],value_path=['battle','attack_initial_target']))
                             clip=dict(request=request)
                         else:clip=effects.on_foot_action(profile,actor,target,animation,damage,profile=profile,destination_path=['battle','movement_goal'])

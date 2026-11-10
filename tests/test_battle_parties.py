@@ -109,6 +109,16 @@ class PartyBodyTests(unittest.TestCase):
         # A sprite bank that was never installed is refused instead of borrowing another member's bundle.
         with self.assertRaisesRegex(ValueError,'not installed: party.base.3'):compiler.on_foot_action('party.base.3',0,3,17,0,profile=3)
 
+    def test_on_foot_technique_resource_follows_the_retail_tables(self):
+        # 800b9978..800b99f4 with the bases 800c3630 and thresholds 800c3648 of Fei, Elly, Citan and Bart.
+        drawing=BattleAssetImporter.technique_drawing
+        self.assertEqual(drawing(30,0,6),dict(effect=14,prepare=17))    # Fei, Guided Shot
+        self.assertEqual(drawing(16,0,6),dict(effect=0,prepare=28))     # Fei's first deathblow resource
+        self.assertEqual(drawing(20,22,26),dict(effect=26,prepare=17))  # Elly, first Ether
+        self.assertEqual(drawing(24,47,55),dict(effect=55,prepare=17))  # Citan, Renki
+        self.assertEqual(drawing(20,74,78),dict(effect=78,prepare=17))  # Bart, first Ether
+        with self.assertRaisesRegex(ValueError,'ability resource'):drawing(6,0,6)
+
     def test_render_mode_14_is_an_ordinary_sprite_task(self):
         # 80023468 / 80024730 / 80025224: sprite layout, no mode setup and mode 0's draw callback. Only the
         # scratch texture strip of 8001dc74 differs, which a decoded frame image does not need.
