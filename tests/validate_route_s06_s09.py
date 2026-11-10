@@ -46,14 +46,16 @@ def main():
     parser.add_argument('--disc',type=Path,default=repository/'disc1.bin')
     parser.add_argument('--fields',type=int,nargs='*',help='Only these route fields (default: all)')
     parser.add_argument('--no-battles',action='store_true')
+    parser.add_argument('--battles-only',action='store_true',help='Skip the field installs (battles into one shared destination)')
     parser.add_argument('--movies',action='store_true')
     args=parser.parse_args()
     fields=tuple(args.fields) if args.fields else route_s06_s09.FIELDS
     assert set(fields)<=set(route_s06_s09.FIELDS),sorted(set(fields)-set(route_s06_s09.FIELDS))
     with XenogearsDisc(args.disc) as disc,tempfile.TemporaryDirectory(prefix='xeno-s06s09-') as folder:
         destination=Path(folder)
+        if args.battles_only:fields=()
         assets=FieldAssetImporter.install_fields(disc,destination,fields)
-        programs=[program for program in route_s06_s09.programs(disc) if program['source']['field'] in fields]
+        programs=[program for program in route_s06_s09.programs(disc) if program['source']['field'] in fields] if fields else []
         for program in programs:
             assert not program['errors'],(program['source']['field'],program['errors'])
         specials=sorted({command['args']['asset'] for program in programs for command in commands(program) if command['type']=='actor.special_animation'})
@@ -82,10 +84,15 @@ def main():
         if not args.no_battles:
             battle_requests=[]
             def capture(cls,disc,destination,requests,*,cache=None):
-                battle_requests.extend(requests);return {request[2] if len(request)==3 else f'{request[0]}/{request[1]}':dict(file='unrendered.ogg') for request in requests}
+                # Rendering needs the Godot host; an empty stand-in keeps the importer's own file reads working.
+                battle_requests.extend(requests);Path(destination).mkdir(parents=True,exist_ok=True);out={}
+                for request in requests:
+                    filename=f'{request[0]}-{request[1]}.ogg';(Path(destination)/filename).write_bytes(b'')
+                    out[request[2] if len(request)==3 else f'{request[0]}/{request[1]}']=dict(file=filename,sha256='0'*64)
+                return out
             with patch.object(audio_assets.AudioAssetImporter,'install',classmethod(capture)):
                 for field,formation in route_s06_s09.BATTLES:
-                    if args.fields and field not in fields:continue
+                    if args.fields and not args.battles_only and field not in fields:continue
                     from asset_pipeline.battle_assets import BattleAssetImporter
                     assets.update(BattleAssetImporter(disc,field,formation).install(destination,audio_cache={}));battles+=1
             resolve_audio(disc,battle_requests)

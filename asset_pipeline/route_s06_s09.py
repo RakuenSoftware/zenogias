@@ -24,9 +24,24 @@ S08_FIELDS=(261,262,263,264,265,266,267,268,270,271,279)
 S09_FIELDS=(286,297,298,308,309,310,312,313,314,315,316,317,318,319,320,322,323,324,325)
 FIELDS=S06_FIELDS+S07_FIELDS+S08_FIELDS+S09_FIELDS
 
-# Formations whose complete install converts, as (field, formation). Scripted launches are installed from the
-# launching field; random encounters from the first field whose table arms them.
-BATTLES=()
+# Formations whose complete install converts, as (field, formation): the asset key is the launching field's, so a
+# formation is installed once per field that starts it.
+SCRIPTED_BATTLES=(
+    # Nomad Fix Bot, provoked at the repair robot (actor 5) in the desert cave.
+    (172,3),(173,3),
+    # Sand Tripper pair on the second fleet deck (181 launches formations 1 and 3; 3 is not converted).
+    (181,1),
+    # Battling initiation rounds 1-3 (Leonardo, Heinrich, Vargas); rounds 4 and 5 (199:6, 199:7) are not.
+    (199,3),(199,4),(199,5),
+    # Rankar R.
+    (224,14),
+    # Reactor ship deck, scene entries 0-2 (formations 13, 12, 11); entries 3 and 4 (10, 8) are not converted.
+    (245,13),(245,12),(245,11),
+    # Gear dock.
+    (252,3),
+)
+RANDOM_BATTLES=()
+BATTLES=SCRIPTED_BATTLES+RANDOM_BATTLES
 
 
 def programs(disc):
