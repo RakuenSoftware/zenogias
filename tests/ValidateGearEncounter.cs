@@ -15,13 +15,21 @@ public partial class ValidateGearEncounter:Node
         try
         {
             var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");
+            // --battle=<field>.<formation> and --pilot=<character> qualify another installed Gear roster's slot 0.
+            string battle="2.2";int pilot=0;
+            foreach(string argument in OS.GetCmdlineUserArgs())
+            {
+                if(argument.StartsWith("--assets-root=")) {assets.RootPath=argument[14..].TrimEnd('/')+"/";assets.ReloadAssets();if(assets.Failure!="")throw new InvalidOperationException(assets.Failure);}
+                else if(argument.StartsWith("--battle="))battle=argument[9..];
+                else if(argument.StartsWith("--pilot="))pilot=int.Parse(argument[8..],System.Globalization.CultureInfo.InvariantCulture);
+            }
             foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--assets="))
             {
                 string file=argument[9..],folder=System.IO.Path.GetDirectoryName(file)!;
                 using var manifest=JsonDocument.Parse(System.IO.File.ReadAllText(file));
                 foreach(var asset in manifest.RootElement.EnumerateObject())assets.ResolvedAssets[asset.Name]=System.IO.Path.Combine(folder,asset.Value.GetProperty("file").GetString()!);
                 assets.ResolvedAssets["field.15.events"]=System.IO.Path.Combine(folder,"gear-entry.json");
-                foreach(string suffix in new[]{"",".combat",".cinematic"})assets.ResolvedAssets["battle.15.0"+suffix]=assets.ResolvedAssets["battle.2.2"+suffix];
+                foreach(string suffix in new[]{"",".combat",".cinematic"})assets.ResolvedAssets["battle.15.0"+suffix]=assets.ResolvedAssets["battle."+battle+suffix];
             }
             bool mixed=Array.Exists(OS.GetCmdlineUserArgs(),static argument=>argument=="--mixed");
             bool captured=false;int lastPlaybackTick=0;int partyAttacked=0,partyLanded=0,crossFormHits=0;CharacterState? citan=null;long unusedGearFuel=0;
@@ -33,7 +41,7 @@ public partial class ValidateGearEncounter:Node
                 var view=loop.FieldView!;view.Field.SetPhysicsProcess(false);
                 if(!invoked && view.ScriptState!.InitializedCount==view.ScriptState.Entities.Length)
                 {
-                    invoked=true;source=view;fei=loop.Campaign!.Roster.Get(0);initialFuel=fei.Gear.Fuel;
+                    invoked=true;source=view;fei=loop.Campaign!.Roster.Get(pilot);initialFuel=fei.Gear.Fuel;
                     if(mixed) {citan=loop.Campaign.Roster.Get(2);unusedGearFuel=citan.Gear.Fuel;}
                     foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--world-out="))
                     {
@@ -78,7 +86,7 @@ public partial class ValidateGearEncounter:Node
                     if(playback.AwaitingPlayback && tick-lastPlaybackTick>2400)throw new InvalidOperationException($"Drawing stalled: actor={final.Queue.Actor!.Slot} kind={playback.Current.Kind} receipt={receipt}.");
                     if(tick%600==0 && playback.AwaitingPlayback)
                     {
-                        var g=view.ScriptState!.Cinematic!.Gears[final.Cycle.Slot];
+                        var gears=view.ScriptState!.Cinematic!.Gears;var g=(uint)final.Cycle.Slot<(uint)gears.Length?gears[final.Cycle.Slot]:null; // On-foot enemies own no Gear record.
                         if(g!=null)
                         GD.Print($"BATTLE_STATE phase={final.Phase} cycle={final.Cycle.Stage} slot={final.Cycle.Slot} playback={playback.Requested}/{playback.Completed} action={playback.Current.Kind} pos={final[final.Cycle.Slot].Position} owner={g.Owner} busy={g.Busy} target={g.Target} snapshot={g.TargetSnapshot} callbacks=d:{g.Distance.Active}/{g.Distance.Ready}/{g.Distance.Consumed} g:{g.Ground.Active}/{g.Ground.Ready}/{g.Ground.Consumed} t:{g.Timer.Active}/{g.Timer.Ready}/{g.Timer.Consumed} fuel={fei!.Gear.Fuel}");
                         
@@ -89,7 +97,7 @@ public partial class ValidateGearEncounter:Node
                     if(final is not { Phase:BattlePhase.Victory } || !final.Rewards.Finalized || attacks==0 || fei!.Gear.Fuel>=initialFuel)throw new InvalidOperationException("Gear victory bypassed attacks, fuel or original results.");
                     if(mixed && (partyLanded!=3 || partyAttacked!=3 || (crossFormHits&3)!=3 || (crossFormHits&24)!=24 || citan!.Gear.Fuel!=unusedGearFuel))throw new InvalidOperationException($"Mixed scene did not exercise its shared actors: party={partyAttacked} cross_form={crossFormHits}.");
                     if(mixed)GD.Print($"XENO_MIXED_SCENE_PASS mounted_party=1 on_foot_party=1 mounted_enemy=1 on_foot_enemy=1 cross_form_actors={crossFormHits} original_drawings=1 shared_results=1 retained_field_return=1");
-                    GD.Print($"XENO_GEAR_ENCOUNTER_PASS player_input=1 attacks={attacks} fuel_spent={initialFuel-fei.Gear.Fuel} canonical_pilot=1 retained_field_return=1 original_results=1");
+                    GD.Print($"XENO_GEAR_ENCOUNTER_PASS battle={battle} pilot={pilot} gear={fei.Gear.Id} player_input=1 attacks={attacks} fuel_spent={initialFuel-fei.Gear.Fuel} canonical_pilot=1 retained_field_return=1 original_results=1");
                     GetNode<SceneManager>("/root/SceneManager")._Notification((int)NotificationWMCloseRequest);return;
                 }
                 loop._PhysicsProcess(1d/loop.SceneTickHz);if(tick%4==0)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);

@@ -12,6 +12,9 @@ public sealed partial class XenoWorld
     /// <summary>Bits 0x2000 and 0x1000 of [8005a39c]+22b6: field fe d0 (8008764c) sets them when it overwrites
     /// character record 9 or 10. The word's other bits are installed battle rules, not campaign state.</summary>
     public ushort RecordOverwrites;
+    /// <summary>Bit 0x4000 of [8005a39c]+22b6, clear in the New Game image and set by field fe d1 (8008754c). The
+    /// Result rules read it: AP per turn may pass 6 and the deathblow unlock walk may go past its seventh entry.</summary>
+    public bool AdvancedDeathblows;
 
     /// <summary>Field fe d0: one authored overwrite of a character record by another. The destination keeps its
     /// identity, roster bank and availability; nothing links the two records afterwards.</summary>
@@ -36,6 +39,8 @@ public sealed partial class CharacterState
         Attack=source.Attack; Defence=source.Defence; Armour=source.Armour; Hit=source.Hit; Evade=source.Evade; SpecialAccuracy=source.SpecialAccuracy;
         Agility=source.Agility; Ether=source.Ether; EtherDefence=source.EtherDefence;
         WeaponId=source.WeaponId; WeightBase=source.WeightBase; WeightExtra=source.WeightExtra;
+        AttackBonus=source.AttackBonus; DefenceBonus=source.DefenceBonus; AgilityBonus=source.AgilityBonus; EtherBonus=source.EtherBonus; EtherDefenceBonus=source.EtherDefenceBonus; HitBonus=source.HitBonus; EvadeBonus=source.EvadeBonus; Bonus30=source.Bonus30; Bonus31=source.Bonus31;
+        WeaponTrait0=source.WeaponTrait0; WeaponTrait2=source.WeaponTrait2; WeaponTrait3=source.WeaponTrait3; SecondWeaponTrait0=source.SecondWeaponTrait0; SecondWeaponTrait2=source.SecondWeaponTrait2; SecondWeaponTrait3=source.SecondWeaponTrait3; WeightTenths=source.WeightTenths; source.Ammunition.CopyTo(Ammunition,0);
         PowerTrait0=source.PowerTrait0; PowerTrait1=source.PowerTrait1; PowerTrait2=source.PowerTrait2; PowerTrait3=source.PowerTrait3;
         Level=source.Level; EtherLevel=source.EtherLevel; Abilities0=source.Abilities0; Abilities1=source.Abilities1; Abilities2=source.Abilities2; Abilities3=source.Abilities3;
         GearCommandFlags=source.GearCommandFlags; PhysicalExp=source.PhysicalExp; EtherExp=source.EtherExp;

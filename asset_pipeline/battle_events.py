@@ -4,21 +4,25 @@ This is independent of the field bytecode format. Noah's MIT battle-event code
 and the original US event overlay supply operand and synchronization semantics.
 Unsupported source instructions fail conversion rather than skipping a scene.
 
-Battle code runs the event before combat (800712e4) until its OP22, again from
-the battle loop while the event is not halted, and once more at battle end
-with variable 0 set to 0xff (80071498). Three kinds of script follow from the
-opening routine of actor 0:
+Battle code runs the event before combat (800712e4), again from the battle
+loop (80071e14, 80072110, 80079db0) and once more at battle end (80071548).
+Every call enters the interpreter 801e879c, which returns at once while the
+event state's halt byte (+0x800) is set and otherwise runs whole actor passes
+until an OP22 has been executed (801e9378..801e93bc). Battle end runs it only
+after a victory or an OP25 defeat: it stores 0xff in variable 0, the party's
+knock-out bits in variables 16..18 and clears the halt byte (80071498..80071540).
+Three kinds of script follow from the opening routine of actor 0:
 
 - OP20 first: the event halts itself for the duration of combat. Its opening
-  still runs to OP22, and routine 1 is the closing scene. `native_encounter`
-  installs none of it; `combat_events` compiles it and reports
-  `source.initial_event_halted`, so that enemy decisions do not resume it.
+  still runs to OP22, and what follows that OP22 (routine 1 once the opening
+  routine has ended) is the closing scene. `combat_events` compiles all of it
+  against `battle_script`; `native_encounter` is the older form that installs
+  none of it and reports `source.initial_event_halted`.
 - OP37 first: no combat takes place; the whole battle is the script, which is
   the default conversion.
 - Neither: the script stays live between turns and needs `combat_events`.
 
-Instructions that drive an on-foot sprite's own drawing programs, a voice set
-or the field's return are emitted as `compiler.*` requests with their source
+Instructions that drive an on-foot sprite's own drawing programs are emitted as `compiler.*` requests with their source
 operands. They are not runtime commands: the encounter linker has to resolve
 them and refuses to install a program in which one survives.
 """
@@ -82,6 +86,17 @@ class BattleEventCompiler:
         while 0<=pc<len(code) and code[pc] not in (0,1,2,0x22) and code[pc] in BattleEventCompiler.LENGTHS:
             opening.add(code[pc]);pc+=BattleEventCompiler.LENGTHS[code[pc]]
         return dict(routines=routines,writers=writers,aliases=aliases,returns=frozenset(returns),complete=complete,halted=0x20 in opening,defeat_result=3 if 0x25 in opening else None)
+
+    @staticmethod
+    def link_requests(program):
+        """Every `compiler.*` request left in a flow or a whole program.
+
+        A request is not a runtime command: until the encounter linker has
+        replaced it the battle cannot be installed, so a scan has to count
+        each one as a gap. Returns sorted (type, flow id, source pc) rows.
+        """
+        flows=program['catalog'] if 'catalog' in program else [program]
+        return sorted((command['type'],flow['id'],edge.get('source',{}).get('pc',-1)) for flow in flows for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type'].startswith('compiler.'))
 
     def __init__(self,source,field,battle,actor=0,slot=0,dialogs=None,call_slot=0,*,combat_events=False,party=None):
         self.source,self.field,self.battle,self.actor,self.slot = source,field,battle,actor,slot
@@ -250,11 +265,22 @@ class BattleEventCompiler:
                 # this pass still runs to its OP22; the later calls from the
                 # battle loop (80071e14, 80072110, 80079db0) return at once.
                 # Battle end (80071498..80071548) stores 0xff in variable 0,
-                # clears the halt and runs the event once more. Only the opening,
-                # unconditional form is a static property of the encounter;
-                # it is published as source.initial_event_halted.
-                if not self.facts['halted']:raise ValueError(f'Unverified conditional battle-event halt at {pc:#x}')
+                # clears the halt and runs the event once more. With the
+                # encounter the halt is live `battle_script` state; without it
+                # only the opening, unconditional form is a static property,
+                # published as source.initial_event_halted.
+                if self.combat_events:effects.append(dict(op='set',path=['battle_script','halted'],value=True))
+                elif not self.facts['halted']:raise ValueError(f'Unverified conditional battle-event halt at {pc:#x}')
                 length=1
+            elif op==0x21 and self.combat_events:
+                # Retail 801e74b8 sets 800d2fc4, the halt byte and the battle
+                # end byte 800c48ea = 1. The battle loop (800713ac..800713cc)
+                # leaves when either byte is set, battle end skips an unhalted
+                # event's last run (800714c8) and the result program skips its
+                # award screens (801e2624). All three are `battle_script`
+                # state of the encounter.
+                length=1
+                effects.append(dict(op='set',path=['battle_script','end_requested'],value=True))
             elif op in (0x21,0x37):
                 length = 1
                 command('battle.combat_result' if op==0x37 else 'battle.result_presentation',dict(result='success') if op==0x37 else dict(silent=True))
@@ -266,11 +292,13 @@ class BattleEventCompiler:
                 # Retail 801e775c sets 800c3d5c and returns 1. Its only reader
                 # is battle end (80071428): when a battle with an event ends in
                 # defeat (800c48ea bit 7 without the escape bit 6), the result
-                # byte 800594d0 that the field reads becomes 3 and the event's
-                # closing routine runs as it does after a victory. The flag is
-                # never cleared, so the opening unconditional form is a static
-                # property, published as source.scripted_defeat_result.
-                if self.facts['defeat_result'] is None:raise ValueError(f'Unverified conditional scripted-defeat policy at {pc:#x}')
+                # byte 800594d0 that the field reads becomes 3, the end byte
+                # becomes 1 and the event's closing run happens as it does
+                # after a victory. Nothing clears the flag during the battle.
+                # Without the encounter only the opening unconditional form is
+                # a static property, published as source.scripted_defeat_result.
+                if self.combat_events:effects.append(dict(op='set',path=['battle_script','scripted_defeat'],value=True))
+                elif self.facts['defeat_result'] is None:raise ValueError(f'Unverified conditional scripted-defeat policy at {pc:#x}')
                 length=1
             elif op==0x23:
                 length = 7
@@ -376,16 +404,26 @@ class BattleEventCompiler:
                 command('compiler.sprite_attack',dict(participant(1),**participant(3,'target'),animation=animation,damage_type=operand(7)&0xff),True)
             elif op==0x48:
                 length=5
-                # Retail 801e8750 -> 800b838c(set, clip): row `set` of the
-                # table at 800c35dc is {first file, first sound}. It loads the
-                # set's bank file and file first+1+clip, starts sound
-                # first sound+clip (80039e60), yields while 8003a5d0 reports
-                # it busy and then frees both files. Rows 0..10 follow the
-                # character order (Bart's battle uses row 3, Citan's row 2).
-                # No installed audio family covers these files yet.
+                # Retail 801e8750 -> 800b838c(set, clip) selects directory
+                # 0x2d (80028470(0x2c,1)) and reads row `set` of the table at
+                # 800c35dc: {first file, first sound}. File `first` is the
+                # set's sequence (80038428) and file first+1+clip the clip's
+                # own sample bank (80037fd8); set 8 always loads first+1. It
+                # starts sound first sound+clip of that sequence (80039e60)
+                # and then only draws frames (800be790) while 8003a5d0
+                # reports the sound busy: the event and the battle stand
+                # still. Awaiting the sound in this routine is the same thing
+                # only while nothing else of the event can be running, which
+                # holds when every routine request of the event is a joining
+                # OP05 and the other actors' resident routines hold nothing
+                # but portrait selections.
                 voice,clip=operand(1),operand(3)
                 if voice>10 or voice==8 and clip:raise ValueError(f'Unverified scripted battle voice set at {pc:#x}')
-                command('compiler.character_voice',dict(voice_set=voice,clip=clip),True)
+                idle=all(self.code[address] in (0,0x1b) for (actor,slot),routine in self.facts['routines'].items() if actor!=self.actor and slot<2 for address in routine['reached'])
+                joined=all(self.code[address] not in (3,4) for routine in self.facts['routines'].values() for address in routine['reached'])
+                if not self.facts['complete'] or not idle or not joined:raise ValueError(f'Unverified event activity during a blocking battle voice at {pc:#x}')
+                command('sound.play',dict(asset=f'battle.voice.{voice}.{clip}',bank='battle_voice',voice_set=voice,clip=clip,volume=1.0,pan=0.0,channel=7))
+                command('sound.wait',dict(channels=[7]),True)
             elif op==0x49:
                 length=3
                 # Retail 801e7424 stores the operand's low byte in 8005942c.
@@ -393,11 +431,16 @@ class BattleEventCompiler:
                 # 80078ec8, 80078f0c, 80078f9c) replaces its usual reveal with
                 # a brightness ramp when the byte is 1. Battle entry clears
                 # it (801e409c) and nothing else writes it, so an event whose
-                # every OP49 stores 0 never changes it.
+                # every OP49 stores 0 never changes it. With the byte at 1 the
+                # field skips its usual reveal step (80078ec8) and instead
+                # calls 800a5600 with a level that falls from 0x80 to 0 in
+                # steps of 4 per frame (80078f44..80078fd4). The mode is typed
+                # state of the battle handoff; the field's return owns its
+                # presentation.
                 mode=operand(1)&0xff
                 if mode or not self.facts['complete'] or self.facts['returns']!={0x8000}:
                     if mode>1:raise ValueError(f'Unverified field return mode at {pc:#x}')
-                    command('compiler.field_return_transition',dict(mode=mode))
+                    command('battle.field_return_mode',dict(mode=mode))
             elif op==0x4b:
                 length=3
                 # Retail 801e7684 sets bit 0 of the participant's combat
@@ -542,7 +585,7 @@ class BattleEventCompiler:
                 paused=dict(path=['battle_script','combat_active'],value=True)
                 flow['pause_when']={'any':[flow['pause_when'],paused]} if 'pause_when' in flow else paused
         world=dict(battle_event_variables={str(index):0 for index in sorted(variables)},actors=actors,cadence=dict(tick=0,phase=-1,quotient=0,steps={str(actor):0 for actor in range(count)}),presentation=dict(dialogue_style=dict(x=32767,y=32767,width=16,height=8,flags=496)))
-        if combat_events:world['battle_script']=dict(combat_active=False,camera_mode=2)
+        if combat_events:world['battle_script']=dict(combat_active=False,camera_mode=2,halted=False,scripted_defeat=False,end_requested=False)
         return dict(schema=1,catalog=flows,actions={'battle.enter':{},'battle.tick':{}},configuration=dict(journal_lifecycle=False,transition_budget=16384),world=world,source=dict(field=field,battle=battle,event=event,script_sha256=hashlib.sha256(source).hexdigest(),actor_count=count,routines=len(visited),invocation_slot_limits=slot_limits,initial_event_halted=native_encounter or halted,**(dict(scripted_defeat_result=facts['defeat_result']) if event_enabled and facts['defeat_result'] is not None else {})))
 
     @classmethod

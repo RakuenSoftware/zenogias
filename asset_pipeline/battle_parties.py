@@ -1,0 +1,125 @@
+"""Who fights a battle: the retail participant selection and the story rosters to install.
+
+Retail derives the fighting party when the battle program loads (US loader, disc file 2615 at 801e4000);
+nothing in a formation names a character. The live campaign state is at 8006d634:
+
+* 801e53dc..801e547c: mask = available (8006f364, state+1d30) & party frame (8006f366, state+1d32) & 7ff.
+  Each of the three party slot bytes (8006f368.., state+1d34) is tested with 80089c9c (bit table 800c3448;
+  an empty slot ff has no bit) and the survivors are packed, in slot order, into 800d2d24; the rest is 7f.
+  Field fe 3a / fe 3b (8008ce64) only edit that frame word, so a masked member stays in the party but
+  does not fight: the tournament rounds are Fei alone while Bart keeps his party slot.
+* 801e54e0..801e55f8: each fighter's 0xa4 character record (8006d8a0 + character*0xa4) is copied into its
+  battle slot and the Gear record is chosen by that live record's byte a0 (8006dfac + gear*0xa4, ff -> 0).
+  The Gear is the live assignment (field fe a1), not a property of the formation.
+* 801e40d4..801e4144: battle slot n is mounted when state+22b1+n is set, the byte field fe 41 / fe 42
+  (8009fc48 / 8009fcac) writes for party slot n before a launch. The formation's enemy bytes carry their own
+  Gear bit; the formation flags say nothing about the party's bodies.
+* 801e41b4..801e4254: an on-foot fighter takes its row from formation byte 4+n; a mounted one stands in
+  Gear row n.
+* Formation flag 0x10 (801e5384) replaces all of this: only party slot 0 fights (no mask test), slots 1 and
+  2 become character 10 in Gear 0x11 (801e5488, 801e5534), 8009b098 gives those two fixed records (HP 100)
+  and every slot is mounted (801e4120). These are allied guest Gears, which nothing converts yet.
+
+The runtime does the same from `world.roster.active`, the frame mask and each member's mount state
+(`XenoWorld.BattlePartyMember`, `BattleParticipant.Mounted`), and selects attack profiles and drawings by
+the live character and Gear. Two retail details are not reproduced: the available word is not consulted
+(every party instruction that adds a member marks it available), and the mount state travels with the
+character rather than with the party slot index. Boarding during a battle writes the byte back by matching
+the character (800827b8), and no launch of the route masks a member in front of one with another body.
+What the installer has to know is therefore only which bodies can stand in the party slots at that point
+of the story. `BattleRoster` states that as data:
+
+* on foot, `members` is a library: every character who can be in the masked party there. Each party slot
+  gets every member's drawings and the runtime selects by the live roster, in any order and number.
+* mounted, `members` is the party in slot order, because a Gear's action programs are linked against the
+  rigs standing in the other slots. `gears` names a Gear other than the New Game assignment.
+"""
+from collections import namedtuple
+
+# Balthasar's cave below the Aveh desert, in route order from the entrance
+# (64) through main power (69) to the exit overlooking Bledavik (73).
+# Fei and Bart travel and fight here.
+CAVE_FIELDS=(64,67,65,66,68,69,70,73)
+# Fatima Castle and the tournament share one formation table (byte-identical in all of these fields).
+CASTLE_FIELDS=(101,130,131,*range(133,160))
+# Formation flag 0x10: party slot 0 with two guest Gears (801e5384).
+ESCORT_FLAG=0x10
+
+
+class BattleRoster(namedtuple('BattleRoster','members mounted both_forms gears scene')):
+    """The bodies one battle installs for its party slots.
+
+    `both_forms` lists members who own an on-foot and a Gear body in the same battle (they board during it).
+    `scene` marks the two scripted Lahan scenes that are linked as cinematics instead of encounters.
+    """
+    __slots__=()
+
+    def __new__(cls,members,mounted=False,*,both_forms=(),gears=None,scene=None):
+        members=tuple(members);both_forms=tuple(both_forms)
+        if not 1<=len(members)<=11 or len(set(members))!=len(members) or any(isinstance(member,bool) or not isinstance(member,int) or not 0<=member<11 for member in members):raise ValueError('Invalid battle roster.')
+        if not isinstance(mounted,bool) or mounted and len(members)>3:raise ValueError('A mounted party is at most three ordered slots.')
+        if any(member not in members for member in both_forms) or both_forms and mounted:raise ValueError('Only an on-foot party member can board during a battle.')
+        gears=dict(gears or {})
+        if any(character not in members or isinstance(gear,bool) or not isinstance(gear,int) or not 0<=gear<20 for character,gear in gears.items()):raise ValueError('Invalid battle roster Gear assignment.')
+        if scene not in (None,'opening','cinematic'):raise ValueError('Unknown scripted battle scene.')
+        return super().__new__(cls,members,mounted,both_forms,gears,scene)
+
+    def gear(self,disc,character):
+        """The Gear this install links for a member: the declared one, else the New Game assignment."""
+        gear=self.gears[character] if character in self.gears else disc.initial_campaign_state()['assigned_gears'][str(character)]
+        if gear<0:raise ValueError('Mounted character has no assigned Gear.')
+        return gear
+
+
+# (fields, formations or None for the whole table, roster). The first matching row wins. The party column
+# is what the launching field script has set up: its party instructions (fe 18 / fe 19), the frame mask
+# (fe 3a / fe 3b) and the mount instruction (fe 41) in front of each launch.
+STORY_ROSTERS=(
+    # Lahan nightmare: Fei in Weltall. Formation 1 is the scripted opening, 3 the scripted destruction.
+    ((2,),(1,),BattleRoster((0,),True,scene='opening')),
+    ((2,),(3,),BattleRoster((0,),True,scene='cinematic')),
+    ((2,),None,BattleRoster((0,),True)),
+    # Mountain path and desert: Fei and Citan on foot.
+    ((15,53,57,58),None,BattleRoster((0,2))),
+    # Blackmoon Forest: Fei, Elly and Citan on foot. Formation 15 is the Rankar fight, where Fei boards
+    # Weltall during the battle.
+    ((24,),(15,),BattleRoster((0,),both_forms=(0,))),
+    ((22,23,24),None,BattleRoster((0,1,2))),
+    # Desert ambush, Grahf's Wyrm and the sand cruiser: Fei in Weltall.
+    ((54,55,62),None,BattleRoster((0,),True)),
+    # Balthasar's cave: Fei in Weltall and Bart in Brigandier.
+    (CAVE_FIELDS,None,BattleRoster((0,3),True)),
+    # Bart's Lair under the Gebler attack. 84 entry 7 removes Fei and Bart and gives Citan Heimdal;
+    # 83 removes Fei unless it is entered through entry 0, which mounts all three; 82 removes Citan and Bart.
+    ((84,),None,BattleRoster((2,),True)),
+    ((83,),(4,),BattleRoster((0,2,3),True)),
+    ((83,),None,BattleRoster((2,3),True)),
+    ((82,),None,BattleRoster((0,),True)),
+    ((79,),None,BattleRoster((3,),True)),
+    # Tournament rounds: the cutaway adds Fei (fe 18 00) and masks Bart (fe 3b 03), so Fei fights alone.
+    (CASTLE_FIELDS,(0,1,2,3,4),BattleRoster((0,))),
+    # Fatima Castle guards on foot. Bart infiltrates alone and Fei and Citan can be with him later, so every
+    # one of them is installed and the live roster decides. The parties of formations 13 to 15 (Ramsus and
+    # Miang, Id) are set up in field script that is not converted, so nothing is declared for them.
+    (CASTLE_FIELDS,(5,6,7,8,9,11,12),BattleRoster((0,2,3))),
+)
+
+
+def story_roster(field,battle):
+    """The roster the story fields for this formation, or None when no launching script is known."""
+    for fields,formations,roster in STORY_ROSTERS:
+        if field in fields and (formations is None or battle in formations):return roster
+    return None
+
+
+def halt_only_event(source):
+    """True when a battle event script is nothing but the OP20 halt (801e746c) of its one actor.
+
+    The event header holds the actor count at 0x40 and eight routine offsets per actor. Scripts with further
+    actors carry routines that the battle requests later (dialogue, scripted turns); those are not halt-only.
+    """
+    import struct
+    if len(source)<0x54:raise ValueError('Truncated battle-event header.')
+    count=struct.unpack_from('<I',source,0x40)[0];code=0x44+count*16
+    entry=struct.unpack_from('<H',source,0x44)[0]
+    return count==1 and code+entry<len(source) and source[code+entry]==0x20

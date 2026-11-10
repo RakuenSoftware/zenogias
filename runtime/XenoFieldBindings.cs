@@ -55,45 +55,44 @@ public partial class XenoFieldBindings<TPresentation> : FlowStateSchema<XenoWorl
             }
         if (program.GetProperty("world").TryGetProperty("inventory", out var inventory))
             foreach (var entry in inventory.EnumerateObject()) IntegerElement("inventory/" + entry.Name, "inventory", int.Parse(entry.Name, CultureInfo.InvariantCulture));
-        IntegerSequence("party", static world => world.Roster.Active.Count, static (world, index) => world.Roster.Active[index].Id);
-        IntegerMembership("party", static (world, id) =>
-        {
-            if (world.Battle != null) throw new InvalidOperationException("Field party changes require a retired encounter.");
-            int character = checked((int)id); bool changed = world.Roster.Activate(character);
-            if (changed) world.Roster.Get(character).Mounted = false; return changed;
-        }, static (world, id) =>
-        {
-            if (world.Battle != null) throw new InvalidOperationException("Field party changes require a retired encounter.");
-            if (id == 255) return false;
-            return world.Roster.Deactivate(checked((int)id));
-        });
+        // Party slots 80062590..: the active roster records and, in her slot, the field guest (identity 11).
+        IntegerSequence("party", static world => world.PartyCount, static (world, index) => world.PartyIdentity(index));
+        IntegerMembership("party", static (world, id) => world.JoinParty(checked((int)id)), static (world, id) => world.LeaveParty(checked((int)id)));
         // The party organisation screen moves roster records outside a flow effect and then advances this revision.
         ReadDependency("party","party_revision");
         for (int slot = 0; slot < 3; slot++)
         {
             int selected = slot; string address = "party/" + slot;
-            ReadOnlyInteger(address, world => selected < world.Roster.Active.Count ? world.Roster.Active[selected].Id : 255);
+            ReadOnlyInteger(address, world => world.PartyIdentity(selected));
             ReadDependency(address, "party");
             string mounted="party_state/"+slot+"/mounted";
-            Boolean(mounted,world=>selected<world.Roster.Active.Count && world.Roster.Active[selected].Mounted,
-                (world,value)=> { if (selected<world.Roster.Active.Count) world.Roster.Active[selected].Mounted=value; });
+            Boolean(mounted,world=>world.PartyRecord(selected) is { Mounted: true },
+                (world,value)=>
+                {
+                    if (world.PartyRecord(selected) is { } member) member.Mounted=value;
+                    else if (value && world.PartyIdentity(selected)==XenoWorld.FieldGuest) throw new InvalidOperationException("The field guest has no Gear to mount.");
+                });
             ReadDependency(mounted,"party");
         }
+        // Recruited bits [8005a39c]+0x1d30: the eleven roster records and bit 11, the field guest.
         IntegerSequence("available_party", static world =>
         {
-            int count = 0; var active = world.Roster.Active; var inactive = world.Roster.Inactive;
+            int count = world.GuestRecruited ? 1 : 0; var active = world.Roster.Active; var inactive = world.Roster.Inactive;
             for (int index = 0; index < active.Count; index++) if (active[index].Available) count++;
             for (int index = 0; index < inactive.Count; index++) if (inactive[index].Available) count++; return count;
         }, static (world, index) =>
         {
             for (int id = 0; id < 11; id++) if (world.Roster.TryGet(id, out var member) && member.Available && index-- == 0) return id;
+            if (world.GuestRecruited && index == 0) return XenoWorld.FieldGuest;
             throw new ArgumentOutOfRangeException(nameof(index));
         });
         IntegerMembership("available_party", static (world, id) =>
         {
+            if (id == XenoWorld.FieldGuest) { bool joined = !world.GuestRecruited; world.GuestRecruited = true; return joined; }
             var member = world.Roster.Get(checked((int)id)); bool changed = !member.Available; member.Available = true; return changed;
         }, static (world, id) =>
         {
+            if (id == XenoWorld.FieldGuest) { bool left = world.GuestRecruited; world.GuestRecruited = false; return left; }
             var member = world.Roster.Get(checked((int)id)); bool changed = member.Available; member.Available = false; return changed;
         });
         if (program.GetProperty("world").TryGetProperty("script_tables",out var scriptTables))
@@ -147,11 +146,17 @@ public partial class XenoFieldBindings<TPresentation> : FlowStateSchema<XenoWorl
             world.Roster.AddInactive(new(id));
             foreach (var stat in character.Value.EnumerateObject()) LoadValue(world, "character_stats/" + character.Name + "/" + stat.Name, stat.Value);
         }
-        foreach (var member in source.GetProperty("available_party").EnumerateArray()) world.Roster.Get(member.GetInt32()).Available = true;
+        foreach (var member in source.GetProperty("available_party").EnumerateArray())
+            if (member.GetInt32() == XenoWorld.FieldGuest) world.GuestRecruited = true; else world.Roster.Get(member.GetInt32()).Available = true;
         foreach (var assignment in source.GetProperty("assigned_gears").EnumerateObject()) world.Roster.Get(int.Parse(assignment.Name, CultureInfo.InvariantCulture)).Gear.Id = assignment.Value.GetInt32();
         foreach (var mounted in source.GetProperty("mounted").EnumerateObject()) world.Roster.Get(int.Parse(mounted.Name, CultureInfo.InvariantCulture)).Mounted = mounted.Value.GetBoolean();
-        var party = source.GetProperty("party"); var active = new int[party.GetArrayLength()]; int index = 0;
-        foreach (var member in party.EnumerateArray()) active[index++] = member.GetInt32(); world.Roster.SetActive(active);
+        // The ordered party slots; identity 11 is the field guest's slot, not a roster record.
+        var party = source.GetProperty("party"); Span<int> active = stackalloc int[3]; int index = 0, guest = -1;
+        if (party.GetArrayLength() > 3) throw new ArgumentException("The party exceeds its three slots.");
+        foreach (var member in party.EnumerateArray())
+            if (member.GetInt32() != XenoWorld.FieldGuest) active[index++] = member.GetInt32();
+            else if (guest >= 0) throw new ArgumentException("A party cannot contain the field guest twice."); else guest = index;
+        world.Roster.SetActive(active[..index]); world.RestoreGuest(world.GuestRecruited, guest);
         LoadValue(world, "gold", source.GetProperty("gold")); LoadValue(world, "random_seed", source.GetProperty("random_seed"));
         foreach (var variable in source.GetProperty("vars").EnumerateObject()) LoadValue(world, "vars/" + variable.Name, variable.Value);
         var categories = source.GetProperty("inventory_slots"); int count = 0;

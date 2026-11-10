@@ -12,7 +12,7 @@ class BattleEventsTests(unittest.TestCase):
 
     def test_combat_event_boundary_pauses_only_the_original_script_slices(self):
         program=BattleEventCompiler.from_source(self.source(bytes.fromhex('1d22 0000')),[],field=24,battle=15,combat_events=True)
-        self.assertEqual(program['world']['battle_script'],dict(combat_active=False,camera_mode=2))
+        self.assertEqual(program['world']['battle_script'],dict(combat_active=False,camera_mode=2,halted=False,scripted_defeat=False,end_requested=False))
         flow=next(flow for flow in program['catalog'] if flow['id']=='battle.24.15.actor.0.routine.0.call.0')
         self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['effects'][-1],dict(op='set',path=['battle_script','camera_mode'],value=1))
         camera=flow['nodes']['pc.0000']['transitions'][0]['commands'][0]
@@ -94,23 +94,33 @@ class BattleEventsTests(unittest.TestCase):
     def commands(self,flow):
         return [command for _,node in sorted(flow['nodes'].items()) for edge in node['transitions'] for command in edge.get('commands',[])]
 
-    def test_opening_halt_and_defeat_policy_are_static_and_do_not_end_the_routine(self):
+    def test_halt_defeat_policy_and_event_end_are_encounter_state_and_do_not_end_the_routine(self):
         source=self.source(bytes.fromhex('20 25 1d 22 00'))
         program=BattleEventCompiler.from_source(source,[],field=131,battle=0,combat_events=True)
+        self.assertEqual(program['world']['battle_script'],dict(combat_active=False,camera_mode=2,halted=False,scripted_defeat=False,end_requested=False))
         self.assertTrue(program['source']['initial_event_halted'])
         self.assertEqual(program['source']['scripted_defeat_result'],3)
         flow=next(flow for flow in program['catalog'] if flow['id']=='battle.131.0.actor.0.routine.0.call.0')
-        for name,following in (('pc.0000','pc.0001'),('pc.0001','pc.0002')):
+        cost=dict(op='add',path=['cadence','steps','0'],value=-1)
+        for name,following,flag in (('pc.0000','pc.0001','halted'),('pc.0001','pc.0002','scripted_defeat')):
             edge=flow['nodes'][name]['transitions'][0]
-            self.assertEqual((edge['commands'],edge['to'],edge['effects']),([],following,[dict(op='add',path=['cadence','steps','0'],value=-1)]))
+            self.assertEqual((edge['commands'],edge['to'],edge['effects']),([],following,[cost,dict(op='set',path=['battle_script',flag],value=True)]))
+        # The closing run continues behind the opening's OP22: here the routine end.
+        self.assertEqual(flow['nodes']['pc.0003']['transitions'][0]['to'],'pc.0004')
         native=BattleEventCompiler.from_source(source,[],field=131,battle=0,native_encounter=True)
         self.assertEqual((native['catalog'],native['source']['scripted_defeat_result']),([],3))
         live=BattleEventCompiler.from_source(self.source(bytes.fromhex('1d 22 00')),[],combat_events=True)
         self.assertFalse(live['source']['initial_event_halted'])
         self.assertNotIn('scripted_defeat_result',live['source'])
-        # Neither flag is static when the opening routine does not set it.
+        # With the encounter both flags are live state, so a later or conditional instruction converts too;
+        # without it neither is static unless the opening routine sets it.
+        for code,flag in (('20 00','halted'),('25 00','scripted_defeat'),('21 00','end_requested')):
+            edge=BattleEventCompiler(self.routine(bytes.fromhex(code)),2,1,0,2,combat_events=True).compile()['nodes']['pc.0001']['transitions'][0]
+            self.assertEqual((edge['commands'],edge['effects'][1:]),([],[dict(op='set',path=['battle_script',flag],value=True)]))
         for code in ('20 00','25 00'):
             with self.assertRaisesRegex(ValueError,'conditional'):BattleEventCompiler(self.routine(bytes.fromhex(code)),2,1,0,2).compile()
+        # Outside an encounter OP21 remains the scripted battle's own result presentation.
+        self.assertEqual(self.commands(BattleEventCompiler(self.routine(bytes.fromhex('21 00')),2,1,0,2).compile()),[dict(type='battle.result_presentation',args=dict(silent=True),**{'await':False})])
 
     def test_scripted_sprite_travel_resolves_only_proven_literal_variables(self):
         code=bytes.fromhex('06 00 02 34 03 40 06 02 02 51 ff 40 3f 00 80 00 02 02 02 20 83 3e 10 80 00 02 02 02 20 83 00')
@@ -147,7 +157,7 @@ class BattleEventsTests(unittest.TestCase):
     def test_field_return_mode_is_dropped_only_when_the_event_never_changes_it(self):
         self.assertEqual(self.commands(BattleEventCompiler(self.routine(bytes.fromhex('49 00 80 00')),84,1,0,2).compile()),[])
         changed=self.commands(BattleEventCompiler(self.routine(bytes.fromhex('49 01 80 49 00 80 00')),152,15,0,2).compile())
-        self.assertEqual(changed,[dict(type='compiler.field_return_transition',args=dict(mode=mode),**{'await':False}) for mode in (1,0)])
+        self.assertEqual(changed,[dict(type='battle.field_return_mode',args=dict(mode=mode),**{'await':False}) for mode in (1,0)])
         with self.assertRaisesRegex(ValueError,'field return mode'):BattleEventCompiler(self.routine(bytes.fromhex('49 02 80 00')),2,1,0,2).compile()
 
     def test_damaged_pose_suppression_writes_the_combat_record(self):
@@ -158,11 +168,28 @@ class BattleEventsTests(unittest.TestCase):
         for options in (dict(party=(3,0)),dict(combat_events=True)):
             with self.assertRaisesRegex(ValueError,'Combat record write'):BattleEventCompiler(self.routine(code),152,13,0,2,**options).compile()
 
-    def test_scripted_voice_set_is_a_blocking_link_request(self):
+    def test_scripted_voice_blocks_only_when_nothing_else_of_the_event_can_run(self):
         flow=BattleEventCompiler(self.routine(bytes.fromhex('48 03 80 04 80 00')),79,0,0,2).compile()
-        self.assertEqual(self.commands(flow),[dict(type='compiler.character_voice',args=dict(voice_set=3,clip=4),**{'await':True})])
-        self.assertIn('pc.0001.waiting',flow['nodes'])
-        with self.assertRaisesRegex(ValueError,'voice set'):BattleEventCompiler(self.routine(bytes.fromhex('48 0b 80 00 80 00')),79,0,0,2).compile()
+        self.assertEqual(self.commands(flow),[
+            dict(type='sound.play',args=dict(asset='battle.voice.3.4',bank='battle_voice',voice_set=3,clip=4,volume=1.0,pan=0.0,channel=7),**{'await':False}),
+            dict(type='sound.wait',args=dict(channels=[7]),**{'await':True})])
+        self.assertEqual(BattleEventCompiler.link_requests(flow),[])
+        for code in ('48 08 80 01 80 00','48 0b 80 00 80 00'):
+            with self.assertRaisesRegex(ValueError,'voice set'):BattleEventCompiler(self.routine(bytes.fromhex(code)),79,0,0,2).compile()
+        # A request that does not join (OP03) can leave another routine running through the voice.
+        with self.assertRaisesRegex(ValueError,'event activity'):BattleEventCompiler(self.routine(bytes.fromhex('03 00 63 48 03 80 04 80 00'))[:-1]+bytes.fromhex('00'),79,0,0,2).compile()
+        # So can another actor whose resident routine does more than choose a portrait.
+        source=bytearray(0x64);struct.pack_into('<I',source,0x40,2);struct.pack_into('<8H',source,0x44,*[0]*8);struct.pack_into('<8H',source,0x54,6,*[5]*7)
+        with self.assertRaisesRegex(ValueError,'event activity'):BattleEventCompiler(bytes(source)+bytes.fromhex('48 03 80 04 80 00 2b 02 80 00'),79,0).compile()
+        struct.pack_into('<8H',source,0x54,6,*[5]*7)
+        flow=BattleEventCompiler(bytes(source)+bytes.fromhex('48 03 80 04 80 00 1b 03 00'),79,0).compile()
+        self.assertEqual(len(self.commands(flow)),2)
+
+    def test_surviving_link_requests_are_reported_as_gaps(self):
+        flow=BattleEventCompiler(self.routine(bytes.fromhex('3c 10 80 2b 02 80 00')),79,0,0,2).compile()
+        self.assertEqual(BattleEventCompiler.link_requests(flow),[('compiler.sprite_playback_reset',flow['id'],1)])
+        program=BattleEventCompiler.from_source(self.source(bytes.fromhex('20 1d 22 00')),[],combat_events=True)
+        self.assertEqual(BattleEventCompiler.link_requests(program),[])
 
     def test_unknown_dynamic_or_truncated_instructions_fail_conversion(self):
         for code in (b'\xff',bytes.fromhex('2b 02 00 00'),bytes.fromhex('2b 02')):

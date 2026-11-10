@@ -17,5 +17,6 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
         Integer("battling/result",_=>battling.Result,(_,_)=>throw new System.InvalidOperationException("The Battling result belongs to its program."));
         IntegerSequence("marker_registers",world=>world.MarkerRegisters.Length,(world,index)=>world.MarkerRegisters[index],(world,index,value)=>world.MarkerRegisters[index]=unchecked((ushort)value));
         for(int register=0;register<7;register++)IntegerElement("marker_registers/"+register.ToString(CultureInfo.InvariantCulture),"marker_registers",register);
+        Boolean("advanced_deathblows",static world=>world.AdvancedDeathblows,static (world,value)=>world.AdvancedDeathblows=value);
     }
 }

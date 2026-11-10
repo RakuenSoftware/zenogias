@@ -23,18 +23,19 @@ public sealed partial class XenoSceneBindings
             if (scene.PlayerId!=actor)
             {
                 body.FollowPlayer=true;
-                for(int slot=1;slot<world.Roster.Active.Count;slot++)if(body.Character==world.Roster.Active[slot]){body.FollowSpacing=slot*10;break;}
+                for(int slot=1;slot<world.PartyCount;slot++)if(body.PartyIdentity==world.PartyIdentity(slot)){body.FollowSpacing=slot*10;break;}
                 return Error.Ok;
             }
+            // 8009f694: the controlled body's update marks the frame as the player's (800adb68) unless a dialogue
+            // window is open or 800b2176 is set; the menu button is only read on such a frame (80078a84).
+            field.ControlledEntity=index;field.PlayerControlTick=scene.Dialogues.Count==0 && field.EncountersEnabled;
             int buttons=field.Input.Buttons;
             bool blocked=field.MenuOpen || (body.Flags4&0x38)!=0;
             var axis=blocked?Vector2.Zero:new Vector2(((buttons>>13)&1)-((buttons>>15)&1),((buttons>>14)&1)-((buttons>>12)&1));
             bool running=!blocked && (buttons&0x40)!=0;
-            // fe 39: 8007b614 multiplies the pad-walk speed by the 12-bit scale 800b218c. A zero
-            // scale stops the body and a negative one walks it backwards.
-            float scale=field.PlayerSpeedScale/4096f;
-            if (scale==0) { axis=Vector2.Zero; scale=1; } else if (scale<0) { axis=-axis; scale=-scale; }
-            return scene.SetActorControlInput(actor,axis,!blocked && (field.Input.Pressed&0x80)!=0,(running?2:1)*scale,running?"run":null);
+            // fe d9: 8009f950 reads the d-pad heading from the table turned by half a turn.
+            if (field.ControlsReversed!=0) axis=-axis;
+            return scene.SetActorControlInput(actor,axis,!blocked && (field.Input.Pressed&0x80)!=0,running?2:1,running?"run":null);
         });
         return _=>prepared;
     }

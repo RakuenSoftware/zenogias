@@ -90,17 +90,17 @@ public partial class AuthoredRegisterContracts : Node, IFlowPresentation<XenoPre
             if (state.BattleEntry.Encounter!=BattleEntryMode.Encounter || state.BattleEntry.Scripted!=BattleEntryMode.Scripted) throw new Exception("A field must start with the retail entry registers.");
             Launch(3,handoff,new BattleHandoff(2,7,true,null,BattleEntryMode.Scripted)); Launch(4,handoff,new BattleHandoff(2,4,true,null,BattleEntryMode.Encounter));
             state.Variables.Write(1026,2); Run(5);
-            Launch(3,handoff,new BattleHandoff(2,7,true,null,BattleEntryMode.Spin)); Launch(4,handoff,new BattleHandoff(2,4,true,null,BattleEntryMode.Tumble));
+            Launch(3,handoff,new BattleHandoff(2,7,true,null,BattleEntryMode.Bulge)); Launch(4,handoff,new BattleHandoff(2,4,true,null,BattleEntryMode.Ripple));
             state.Variables.Write(1026,4); Run(5); _events.Start(3); _events.Drain();
-            if (handoff.Active is not { Entry:BattleEntryMode.StillTiles,KeepsFieldMusic:true,RunsPartyEntry:false }) throw new Exception("Mode 4 must keep the field's music.");
+            if (handoff.Active is not { Entry:BattleEntryMode.Fade,KeepsFieldSounds:true,RunsPartyEntry:false }) throw new Exception("Mode 4 must keep the field's sound-effect voices.");
             handoff.Finish(_events,handoff.Receipt); _events.Drain();
-            if (new BattleHandoff(2,1,true,null).RunsPartyEntry!=true || new BattleHandoff(2,1,true,null,BattleEntryMode.Scripted).KeepsFieldMusic) throw new Exception("The standard entries lost their retail differences.");
+            if (new BattleHandoff(2,1,true,null).RunsPartyEntry!=true || new BattleHandoff(2,1,true,null,BattleEntryMode.Scripted).KeepsFieldSounds) throw new Exception("The standard entries lost their retail differences.");
             state.Variables.Write(1026,6); bool rejected=false;
             try { _events.Start(5); _events.Drain(); } catch (ArgumentOutOfRangeException) { rejected=true; }
-            if (!rejected || state.BattleEntry.Scripted!=BattleEntryMode.StillTiles) throw new Exception("An unknown battle entry mode must be rejected without changing the register.");
+            if (!rejected || state.BattleEntry.Scripted!=BattleEntryMode.Fade) throw new Exception("An unknown battle entry mode must be rejected without changing the register.");
             if (_events.Status(5)!=FlowStatus.Complete) _events.Cancel(5);
             state.Variables.Write(1026,2);
-            GD.Print("XENO_AUTHORED_BATTLE_ENTRY_PASS field_defaults=0,5 scripted_register=1 encounter_register=1 bound_mode=1 still_tiles_keep_music=1 unknown_mode_rejected=1");
+            GD.Print("XENO_AUTHORED_BATTLE_ENTRY_PASS field_defaults=0,5 scripted_register=1 encounter_register=1 bound_mode=1 fade_keeps_sounds=1 unknown_mode_rejected=1");
 
             // fe bf / fe c0: the Battling launch carries six byte operands and owns its completion; the result is read-only.
             var battling=state.Battling;
