@@ -29,7 +29,7 @@ def main():
     navigation=BattleRulesCompiler.target_navigation();package['catalog'].extend(navigation['catalog']);state['battle'].update(navigation['initial_world']['battle'])
     state['battle']['items']['inventory'].update(requested=1,completed=1,count=46,order=list(range(1,47))+[0,0])
     state['battle']['items']['menu'].update(enabled=True,stage='list',actor=0)
-    state['battle'].update(phase='player',active_slot=0,controls=dict(enabled=True,menu_enabled=True,ready=False,menu=4))
+    state['battle'].update(phase='player',active_slot=0,controls=dict(enabled=True,menu_enabled=True,ready=False,menu=2))
     state['input']=dict(buttons=0,pressed=0,serial=0);state['battle_slots']=combat_world()['battle_slots'];state['inventory']={str(item):min(99,item+1) for item in range(1,48)}
     state['battle_slots']['0']['current_target']=3
     actions=dict(package['actions']);actions['input.buttons']=program['actions']['input.buttons']
@@ -75,7 +75,7 @@ def main():
         cases.append(dict(name=f'inner_target_ignores_attack_button.{button}',catalog_id='selection',world=copy.deepcopy(state),action='input.buttons',facts=dict(buttons=0x20),dispatches=[dict(action='input.buttons',facts=dict(buttons=0)),dict(action='input.buttons',facts=dict(buttons=button))],expected=[dict(path=['battle','items','menu','stage'],value='targeting'),dict(path=['battle','items','menu','commit_requested'],value=0)]))
     for disabled in (False,True):
         world=copy.deepcopy(state);world['battle']['controls']['ready']=True;world['battle']['items']['menu']['stage']='idle'
-        if disabled:world['battle_slots']['0']['commands_enabled']=0x20
+        if disabled:world['battle_slots']['0']['commands_enabled']=0x10  # MENU_ROUTES: command bit 10h disables Item (page 2)
         cases.append(dict(name=f'open.{disabled}',catalog_id='selection',world=world,action='battle.items.open.0',rejected=disabled,expected=[dict(path=['battle','items','menu','stage'],value='list'),dict(path=['battle','controls','ready'],value=False)]))
     # Target initialization and navigation have separate owned-code checks.
     # Here they are emission boundaries, so the original selector's mode
