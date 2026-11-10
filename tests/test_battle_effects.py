@@ -550,6 +550,23 @@ class BattleEffectsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,message):
                 compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
 
+    def test_indexed_vertical_velocity_reads_its_local_as_the_literal_form_reads_its_byte(self):
+        # b8 01 allocates a local, e5 00 0a randomises it, c8 a1 00 is A1 with that local as operand.
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('b801 e5000a c8a100 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        result=compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        edges=[edge for node in result['flow']['nodes'].values() for edge in node['transitions']]
+        edge=next(edge for edge in edges if any('velocity_y' in command.get('args_from',{}) for command in edge.get('commands',[])))
+        command=next(command for command in edge['commands'] if 'velocity_y' in command.get('args_from',{}))
+        self.assertEqual(command,dict(type='actor.motion',args=dict(actor=command['args']['actor'],integration='explicit'),args_from=dict(velocity_y=['battle_effects','effect','vertical_speed'])))
+        scaled=edge['effects'][-1]
+        self.assertEqual((scaled['op'],scaled['path'],scaled['value_path']),('copy',['battle_effects','effect','vertical_speed'],['battle_effects','effect','move_operand']))
+        # The literal A1 gives -value*8192*60/(65536*64) per second for its signed byte.
+        self.assertAlmostEqual(scaled['scale'],-8192*60/(65536*64))
+        self.assertEqual(edge['effects'][-2],dict(op='math',path=['battle_effects','effect','move_operand'],operator='bit_and',value=255,bits=8,signed=True))
+        self.assertEqual(compiler.world['effect']['vertical_speed'],0.0)
+
     def test_indexed_speed_requires_an_allocated_supported_local(self):
         for code in ('c8a000', 'b801 c8a001', 'b801 c8a300'):
             compiler=BattleEffectCompiler(None)
