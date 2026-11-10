@@ -1,7 +1,7 @@
 """Check field screen sprites (fe d4), texture uploads (fe 77), palette fades (fe dd)
 and the full-screen picture (fe 9d / fe 9c).
 
-Installs fields 305, 273, 655 and 394 privately from the owned disc, checks the
+Installs fields 305, 273, 655, 394 and 542 privately from the owned disc, checks the
 installed documents against the retail layout, writes the images a real VRAM
 would decode after each upload and palette scale, and runs the bound commands
 through the shared renderer on an isolated display.
@@ -18,7 +18,7 @@ from asset_pipeline import field_events
 from asset_pipeline.field_assets import FieldAssetImporter
 from asset_pipeline.xenogears_disc import XenogearsDisc
 
-FIELDS=(305,273,655,394)
+FIELDS=(305,273,655,394,542)
 
 
 def flow(name,commands,effects=()):
@@ -118,6 +118,29 @@ def main():
             importer.upload_tim(14,320,256,0xff);later=document['texture_patches']['tim.14.320.256.255'][texture]
             assert Image.open(output/assets[f'graphics/field.655.{later}']['file']).convert('RGBA').tobytes()==decode(importer,texture).tobytes()
             cases.append(dict(name='reupload-655',field=655,view=[texture],flows=faded+[flow('next',[('textures.patch',dict(patch='tim.14.320.256.255'),None)])],checks=[dict(texture=texture,bound=later)]))
+            # e1 in field 542 copies (704,var[0x404],27,16) to (704,0) and
+            # (731,var[0x406],27,20) to (731,0): two rectangles of one 8-bit
+            # page, each holding its last copy.
+            importer=FieldAssetImporter(disc,542);document=importer.export(Path(temporary)/'542');layouts=importer.texture_layouts
+            program=field_events.compile_disc_field(disc,542)
+            copies={edge['source']['pc']:command for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='textures.patch' and 'patches' in command['args']}
+            first,second=copies[0x76e],copies[0x77c]
+            assert first['args_from']==dict(sy=['vars','1028']) and second['args_from']==dict(sy=['vars','1030'])
+            assert list(first['args']['patches'])==[str(row) for row in range(0,512-16+1,16)] and list(second['args']['patches'])==[str(row) for row in range(0,512-20+1,20)]
+            texture,=({region['texture'] for regions in document['texture_regions'].values() for region in regions})
+            def copied(steps):
+                # The same copies on the VRAM words, in order.
+                importer.texture_words=clean542.copy()
+                for x,row,height in steps:importer.texture_words[0:height,x:x+27]=clean542[row:row+height,x:x+27]
+                return importer
+            clean542=importer.texture_words.copy()
+            def copy(command,row,variable):
+                return flow(f'copy-{variable}-{row}',[('textures.patch',command['args'],command['args_from'])],[dict(op='set',path=['vars',str(variable)],value=row)])
+            steps=[copy(first,48,1028),copy(second,100,1030)]
+            cases.append(dict(name='regions-542',field=542,view=[texture],flows=steps,checks=[dict(texture=texture,region=expect('542-48-100',copied([(704,48,16),(731,100,20)]),texture))]))
+            # A later copy to the first rectangle leaves the second as it was.
+            cases.append(dict(name='regions-next-542',field=542,view=[texture],flows=steps+[copy(first,112,1028)],checks=[dict(texture=texture,region=expect('542-112-100',copied([(704,112,16),(731,100,20)]),texture))]))
+            assert Image.open(output/'expected-542-48-100.png').tobytes()!=Image.open(output/'expected-542-112-100.png').tobytes()
         # fe 77 to (704,256) in field 394: eight 16-bit 320x224 frames, each
         # installed whole; word zero is black because 800a5774 sets bit 15.
         pictures=documents[394]['screen_pictures']

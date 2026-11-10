@@ -15,6 +15,7 @@ public partial class ValidateTextureEffects : Node, IFlowPresentation<XenoPresen
     private AudioDirector _audio = null!;
     private string _capture = "";
     private XenoScreenPicture? _picture;
+    private XenoTextureRegions? _regions;
     public void Present(in PresentationReceipt receipt, in XenoPresentation command)
     {
         if (command.Execute(_events.World, receipt) != Error.Ok) throw new Exception("A bound texture command failed.");
@@ -58,7 +59,7 @@ public partial class ValidateTextureEffects : Node, IFlowPresentation<XenoPresen
         var fades = XenoPaletteFades.Load(field, document, textures); var named = new Dictionary<string, Texture2D>();
         foreach (var pair in textures) named.Add(pair.Key.AsString(), (Texture2D)pair.Value.AsGodotObject());
         using var source = JsonDocument.Parse(program); var catalog = source.RootElement.GetProperty("catalog");
-        var bindings = new XenoSceneBindings(source.RootElement, field, _audio, static (_, _) => null) { PaletteFades = fades, ScreenPicture = _picture = XenoScreenPicture.Load(field, document, textures) };
+        var bindings = new XenoSceneBindings(source.RootElement, field, _audio, static (_, _) => null) { PaletteFades = fades, ScreenPicture = _picture = XenoScreenPicture.Load(field, document, textures), TextureRegions = _regions = XenoTextureRegions.Load(document, textures) };
         var programs = new FlowProgram<XenoWorld, XenoPresentation>[catalog.GetArrayLength()];
         for (int slot = 0; slot < programs.Length; slot++) programs[slot] = FlowProgram<XenoWorld, XenoPresentation>.Compile(catalog[slot], bindings, waitSignal: slot, observerSlot: slot);
         bindings.Seal(); var world = new XenoWorld(); var actor = new CharacterState(0) { Hp = 1, MaxHp = 1 }; world.Roster.AddInactive(actor); world.Roster.SetActive(new[] { 0 });
@@ -221,7 +222,7 @@ public partial class ValidateTextureEffects : Node, IFlowPresentation<XenoPresen
     private async System.Threading.Tasks.Task<(int Pictures, int Bytes)> Case(XenogearsAssets assets, JsonElement item)
     {
         string name = item.GetProperty("name").GetString()!;
-        string program = "{\"source\":{\"variable_signed\":{\"1028\":true}},\"world\":{\"vars\":{\"1028\":0}},\"catalog\":" + item.GetProperty("flows").GetRawText() + "}";
+        string program = "{\"source\":{\"variable_signed\":{\"1028\":true,\"1030\":true}},\"world\":{\"vars\":{\"1028\":0,\"1030\":0}},\"catalog\":" + item.GetProperty("flows").GetRawText() + "}";
         var (field, state, fades, textures) = Open(assets, item.GetProperty("field").GetInt32(), program);
         var original = new Dictionary<StandardMaterial3D, Texture2D?>(); foreach (var material in field.Materials) original[material] = material.AlbedoTexture;
         // Look at the geometry that samples the checked pictures, lit flat.
@@ -250,6 +251,19 @@ public partial class ValidateTextureEffects : Node, IFlowPresentation<XenoPresen
                 foreach (var material in field.Materials) if (material.AlbedoTexture == replacement) users++;
                 foreach (var entry in original) if (entry.Value == source && entry.Key.AlbedoTexture != replacement) throw new Exception(name + ": a material kept its replaced picture.");
                 if (users == 0) throw new Exception(name + ": no material shows " + bound.GetString());
+            }
+            else if (check.TryGetProperty("region", out var region))
+            {
+                // A picture several rectangles share is redrawn in place: the texture every material samples holds the copies.
+                foreach (var material in field.Materials) if (material.AlbedoTexture == source) users++;
+                if (users == 0) throw new Exception(name + ": no material shows the copied picture.");
+                using var expected = Image.LoadFromFile(region.GetString()!); expected.Convert(Image.Format.Rgba8);
+                using var live = source.GetImage(); if (live.HasMipmaps()) live.ClearMipmaps(); live.Convert(Image.Format.Rgba8);
+                var kept = _regions?.Pixels(source) ?? throw new Exception(name + ": the picture has no installed regions.");
+                byte[] wanted = expected.GetData(), shown = live.GetData(), held = kept.GetData();
+                if (wanted.Length != shown.Length || wanted.Length != held.Length) throw new Exception(name + ": copied picture size differs.");
+                for (int offset = 0; offset < wanted.Length; offset++) if (wanted[offset] != shown[offset] || wanted[offset] != held[offset]) throw new Exception($"{name}: pixel byte {offset} is {shown[offset]} (kept {held[offset]}), VRAM decodes {wanted[offset]}.");
+                bytes += wanted.Length;
             }
             else
             {

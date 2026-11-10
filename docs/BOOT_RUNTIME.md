@@ -558,12 +558,25 @@ palette upload replaced. A capture's rows that the script never scales upload
 uninitialised heap in retail; they are left unchanged. A faded texture that
 also carries animated strips is still an installation error.
 
+`e1` (US80091bbc) copies one VRAM rectangle over another and is a
+`textures.patch`. Words whose flag bit is clear are variables: the converter
+proves the values such a variable can hold (literal writes, bounded draws and
+literal steps, kept to copies inside VRAM), installs one patch per value and
+leaves the command a table that the bound values index; anything else stays an
+error. A picture written through one rectangle is replaced whole. A picture
+that several rectangles share holds the last copy to each, so its patches are
+`texture_regions` - the pixels a rectangle can change and their mask - which
+`XenoTextureRegions` draws into the live texture. Rectangles that overlap in
+one picture (field 321's variable destinations) remain an installation error.
+
 `tests/validate_texture_effects.py <owned disc> --output=<private dir>` installs
-fields 305, 273, 655 and 394, checks the sprite cells and each uploaded
+fields 305, 273, 655, 394 and 542, checks the sprite cells and each uploaded
 replacement against the disc's VRAM, and runs the bound commands on an isolated
 display: drawn sprites must reach the screen for exactly their tick, and every
 scaled picture must equal the texture decoded from the scaled palette row byte
-for byte, also after a second capture and after an upload. The screen picture's
+for byte, also after a second capture and after an upload. Field 542's two
+variable copies must leave the shared texture equal to the same copies made on
+the VRAM words, also when only one rectangle is copied again. The screen picture's
 brightness and frozen frames must follow a transcription of the retail loops
 frame by frame, and the held, lone and leaving frames must equal the installed
 picture added to the faded field.

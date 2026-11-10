@@ -1508,9 +1508,21 @@ class FieldEventCompiler:
                 # 8008f1c8 (fe 5f, running entity) and 8008f0b4 (fe 9a, actor
                 # byte@3) store one r,g,b triple by byte@2: bit 0 into +fc..fe,
                 # the sprite colour 80076214 applies on every draw (0x80 is
-                # neutral), bit 1 into +ff..101, the colour of the second pass
-                # drawn only for +134 bit 0x40 or entity kinds -0x22/-0x21.
-                # sprite.style holds one colour, so only mode 3 is expressed.
+                # neutral), bit 1 into +ff..101, the colour of a second layer.
+                # The sprite pass (80076118) draws two layers while the
+                # current animation +e8 is special animation 0x20 or 0x21
+                # (fe 4c/4d store it complemented, 8008a93c): the sprite's
+                # part mask +3d (8001e4bc, table 8004faf8) first selects the
+                # pieces of subgroup 4 alone, drawn in colour 1 sixteen
+                # ordering-table entries nearer, then those of subgroup 3
+                # alone, drawn in colour 2 at the depth of a point 300 units
+                # below the actor - the wading body under a water surface
+                # (special resource 0x5a keeps the hair in subgroup 4 and the
+                # body in subgroup 3). +134 bits 0x20/0x40 instead split one
+                # sprite at height +ee (8001e2f8 upper part in colour 1,
+                # 8001e368 lower part in colour 2). Installed frames compose
+                # every subgroup into one picture and sprite.style holds one
+                # colour, so only mode 3, which sets both, is expressed.
                 first=4 if ex==0x9a else 3;length=first+6;mode=self.code[pc+2];target=self.code[pc+3] if ex==0x9a else self.actor
                 if mode!=3:raise ValueError('A partial actor colour bank requires its original alternate drawing mode.')
                 target=self.actor if target==0xfb else self.player_actor if target==0xff else target
@@ -2259,9 +2271,20 @@ class FieldEventCompiler:
                 length = 2
                 command('actor.animation_bank_remove',dict(actor=str(self.actor),prefix='special.'))
             elif op == 0xe1:
-                length = 14
-                if self.code[pc+13]!=0xfc:raise ValueError(f'Dynamic texture animation requires conversion at {pc:#x}')
-                command('textures.patch',dict(patch=f'{pc:04x}'))
+                # 80091bbc copies VRAM (sx,sy,width,height) to (dx,dy). Bits
+                # 0x80..0x04 of byte@13 mark the six words literal in that
+                # order (8009cf78..8009d0cc); a clear bit reads the variable
+                # the word names. A variable operand selects among the patches
+                # bind_variable_patches installs for the values it can hold.
+                length = 14;flags=self.code[pc+13]
+                if flags&3:raise ValueError(f'Field{self.field} {pc:#x}: unknown texture copy flags')
+                rectangle,bindings=[],{}
+                for index,name in enumerate(('sx','sy','width','height','dx','dy')):
+                    if flags&(0x80>>index):rectangle.append(struct.unpack_from('<h',self.code,pc+1+index*2)[0])
+                    else:
+                        rectangle.append(None);bindings[name]=variable(self.word(pc+1+index*2))
+                if bindings:command('textures.patch',dict(patch=f'{pc:04x}',rectangle=rectangle),bindings=bindings)
+                else:command('textures.patch',dict(patch=f'{pc:04x}'))
             elif op==0xda:
                 length=17;parameters=struct.unpack_from('<8H',self.code,pc+1)
                 x,y,width,height,count,sx,sy,speed=parameters
@@ -3117,6 +3140,70 @@ def bind_variable_sounds(catalog, actions):
     return tables
 
 
+def bind_variable_patches(catalog, actions):
+    """Install one patch per value a variable texture copy (e1) can select.
+
+    A variable operand is installable when every write to its variable in the
+    field is a literal, a bounded random draw or a literal step; its values are
+    then the closure of those literals (and the initial zero) under the steps,
+    kept to the copies that stay inside VRAM. The command keeps its bindings
+    and gains the table the runtime indexes with the bound values; the
+    returned rectangles name the copy of every installed patch. Raises
+    ValueError naming the write, or the table size, that defeats the proof.
+    """
+    order=('sx','sy','width','height','dx','dy');limits=(1024,512,1024,512,1024,512)
+    pending=[]
+    for flow in catalog:
+        for node in flow['nodes'].values():
+            for edge in node['transitions']:
+                for command in edge.get('commands',[]):
+                    if command['type']=='textures.patch' and command.get('args_from'):pending.append(command)
+    if not pending:return {}
+    conditions=frozenset(('eq','ne','lt','lte','gt','gte','mask','mask_missing','contains','size_gte','inside_polygon'))
+    names={path[1] for command in pending for path in command['args_from'].values()}
+    literals={name:{0} for name in names};steps={name:set() for name in names}
+    operands=[catalog,actions]
+    while operands:
+        operand=operands.pop()
+        if isinstance(operand,list):operands.extend(operand)
+        elif isinstance(operand,dict):
+            operands.extend(operand.values())
+            path=operand.get('path')
+            if not isinstance(path,list) or len(path)!=2 or path[0] not in ('vars','unsigned_vars') or path[1] not in names or operand.get('op','eq') in conditions:continue
+            value=operand.get('value');literal=isinstance(value,int) and not isinstance(value,bool)
+            if operand['op']=='set' and literal and 0<=value<1024:literals[path[1]].add(value)
+            elif operand['op']=='random' and isinstance(operand.get('maximum'),int) and 0<=operand['maximum']<1024:literals[path[1]].update(range(operand['maximum']+1))
+            elif operand['op']=='add' and literal and value:steps[path[1]].add(abs(value))
+            elif operand['op']=='math' and operand.get('operator') in ('add','sub') and literal and value:steps[path[1]].add(abs(value))
+            else:raise ValueError(f"Variable texture copy operand vars/{path[1]} has an unbounded write: {operand.get('operator',operand['op'])}")
+    values={}
+    for name in names:
+        reached=set(literals[name]);frontier=list(reached)
+        while frontier:
+            value=frontier.pop()
+            for step in steps[name]:
+                for following in (value+step,value-step):
+                    if 0<=following<1024 and following not in reached:
+                        reached.add(following);frontier.append(following)
+        values[name]=sorted(reached)
+    rectangles={}
+    for command in pending:
+        args=command['args'];bound=[name for name in order if name in command['args_from']];table={}
+        if 'width' in bound or 'height' in bound:raise ValueError('A variable texture copy size has no installed patch.')
+        choices=[()]
+        for name in bound:choices=[choice+(value,) for choice in choices for value in values[command['args_from'][name][1]]]
+        for choice in choices:
+            rectangle=list(args['rectangle'])
+            for name,value in zip(bound,choice):rectangle[order.index(name)]=value
+            sx,sy,width,height,dx,dy=rectangle
+            if min(rectangle)<0 or not width or not height or max(sx,dx)+width>1024 or max(sy,dy)+height>512:continue
+            key='.'.join(map(str,choice));table[key]=args['patch']+'.'+key;rectangles[table[key]]=rectangle
+        if not table:raise ValueError(f"Variable texture copy {args['patch']} never stays inside VRAM.")
+        if len(table)>64:raise ValueError(f"Variable texture copy {args['patch']} selects among {len(table)} patches.")
+        command['args']=dict(patches=table)
+    return rectangles
+
+
 def link_party_reinitialization(catalog,requests):
     """Bind post-initialization party loads (FE1A, retail 0x8008b978) across a field's flows.
 
@@ -3578,6 +3665,11 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     except ValueError as error:
         if not tolerate_unsupported:raise ValueError(f'Field{field} translation incomplete: {error}')
         errors.append(dict(actor=None, slot=None, error=f'Field{field}: {error}'))
+    texture_patches={}
+    try:texture_patches=bind_variable_patches(catalog,actions)
+    except ValueError as error:
+        if not tolerate_unsupported:raise ValueError(f'Field{field} translation incomplete: {error}')
+        errors.append(dict(actor=None, slot=None, error=f'Field{field}: {error}'))
     if audio_resources:
         for flow in catalog:
             # Preserve bank loads that dominate a sound in this source flow.
@@ -3645,4 +3737,4 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     return dict(schema=1,presentation_hz=30,catalog=catalog,actions=actions,audio_requests=sorted(audio_requests),interactions=interactions,field_rules=field_rules,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
                 world=dict(checkpoint=checkpoint,battle_transition=dict(pending=False),screen_transition=dict(requested=0,running=0,completed=0,ticks=1),initialized_count=0,first_tick=False,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=encounters,encounters_enabled=True,vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, inventory_slots=initial['inventory_slots'], gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0,accumulated=0),**shop_world),
-                source=dict(field=field, texture_animations=texture_animations, player_actor=player_actor, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest(), variable_signed={str(offset):not bool(script[offset//16]&(1<<((offset//2)%8))) for offset in sorted(set(map(int,variables))|{0x3e,0x40,0x42}|({0} if initial_progress is not None else set()))}), errors=errors)
+                source=dict(field=field, texture_animations=texture_animations, texture_patches=texture_patches, player_actor=player_actor, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest(), variable_signed={str(offset):not bool(script[offset//16]&(1<<((offset//2)%8))) for offset in sorted(set(map(int,variables))|{0x3e,0x40,0x42}|({0} if initial_progress is not None else set()))}), errors=errors)

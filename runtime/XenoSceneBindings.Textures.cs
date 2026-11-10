@@ -52,6 +52,8 @@ public sealed partial class XenoSceneBindings
         }
         var prepared = new XenoPresentation(apply); return _ => prepared;
     }
+    /// <summary>Installed texture copy regions of the loaded field; bound before its programs compile.</summary>
+    public XenoTextureRegions? TextureRegions { get; init; }
     /// <summary>Installed screen pictures of the loaded field; bound before its programs compile.</summary>
     public XenoScreenPicture? ScreenPicture { get; init; }
     /// <summary>fe 77 to (704,256), fe 9d and fe 9c: the full-screen picture.</summary>

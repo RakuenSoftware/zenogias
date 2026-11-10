@@ -253,7 +253,6 @@ class FieldAssetImporter:
         and the picture has no transparent colour. Each 5-bit channel c is
         stored as (c<<3)|(c>>2), a round trip through c=byte>>3.
         """
-        from PIL import Image
         tim=self.disc.file(self.disc.dirs[4]+0x7fb+file-2)
         if len(tim)<20 or struct.unpack_from('<2I',tim)!=(16,2):raise ValueError('A screen picture upload is not a 16-bit TIM.')
         size,_,_,width,height=struct.unpack_from('<I4H',tim,8)
@@ -742,26 +741,30 @@ class FieldAssetImporter:
             for node in flow['nodes'].values():
                 for edge in node['transitions']:
                     for command in edge.get('commands',[]):
-                        if command['type']=='textures.patch':operations[command['args']['patch']] = bytes.fromhex(edge['source']['bytes'])
+                        if command['type']!='textures.patch':continue
+                        # A variable copy (e1) names one installed rectangle per value of its operands.
+                        if 'patches' in command['args']:operations.update({patch:program['source']['texture_patches'][patch] for patch in command['args']['patches'].values()})
+                        elif command.get('args_from'):raise ValueError('A variable texture copy has no proven operand values.')
+                        else:operations[command['args']['patch']] = bytes.fromhex(edge['source']['bytes'])
         palette_uploads = {}
         if operations:
             originals = dict(self.textures)
             words = self.texture_words.copy()
-            texture_targets = {}
+            decoded,targets = {},{}
             for patch,operation in operations.items():
                 self.texture_words = words.copy()
-                if operation[:3]==bytes((0xfe,0x77,1)):
+                if isinstance(operation,bytes) and operation[:3]==bytes((0xfe,0x77,1)):
                     # US8008a2e8/80070340: one directory-4 TIM replaces a
                     # pixel rectangle and, when it has one, a palette row.
                     target=self.upload_tim(*struct.unpack_from('<4h',operation,3))
                     palette_uploads[patch]=[row for x,y,width,height in target[1:] for row in range(y,y+height)]
                 else:
-                    sx,sy,width,height,dx,dy = struct.unpack_from('<6H',operation,1)
+                    sx,sy,width,height,dx,dy = struct.unpack_from('<6H',operation,1) if isinstance(operation,bytes) else operation
                     if sx+width>1024 or dx+width>1024 or sy+height>512 or dy+height>512:raise ValueError('Texture animation exceeds its atlas.')
                     self.texture_words[dy:dy+height,dx:dx+width] = words[sy:sy+height,sx:sx+width]
                     target=(dx,dy,width,height)
                 self.textures = {}
-                replacements = {}
+                changed = {}
                 for texture in originals:
                     if not texture.startswith('texture-'):continue
                     _,status,clut,*region = texture.split('-')
@@ -771,18 +774,43 @@ class FieldAssetImporter:
                     if patch not in palette_uploads and self.textures[texture].tobytes()==originals[texture].tobytes():continue
                     if patch in palette_uploads and self.textures[texture].convert('RGBA').tobytes()==originals[texture].convert('RGBA').tobytes():continue
                     # Particles and screen sprites are installed from this
-                    # page once; only screen-picture uploads, which the
-                    # converter rejects, overwrite it (US800a915c saves it).
+                    # page once; only screen pictures, which are installed
+                    # apart, overwrite it (US800a915c saves it).
                     if texture==atlas_key:raise ValueError('A texture upload overwrites the shared particle page.')
-                    if texture in texture_targets and texture_targets[texture]!=target:raise ValueError('Interacting texture animation regions need combined conversion.')
-                    texture_targets[texture]=target
-                    name = f'patch-{patch}-{texture}'
-                    self.textures[texture].save(destination/(name+'.png'))
-                    replacements[texture] = name
-                if patch in palette_uploads and not replacements:raise ValueError('A texture upload reaches no installed field texture.')
-                document['texture_patches'][patch] = replacements
+                    changed[texture]=self.textures[texture]
+                if patch in palette_uploads and not changed:raise ValueError('A texture upload reaches no installed field texture.')
+                decoded[patch]=changed;targets[patch]=target
+                document['texture_patches'][patch] = {}
             self.texture_words = words
             self.textures = originals
+            writers = {}
+            for patch,changed in decoded.items():
+                for texture in changed:writers.setdefault(texture,{}).setdefault(targets[patch],[]).append(patch)
+            for texture,groups in writers.items():
+                if len(groups)==1:
+                    # One written rectangle: each patch is the whole picture.
+                    for patch in next(iter(groups.values())):
+                        name = f'patch-{patch}-{texture}'
+                        decoded[patch][texture].save(destination/(name+'.png'))
+                        document['texture_patches'][patch][texture] = name
+                    continue
+                # Several rectangles of one picture change independently, so
+                # the picture holds the last copy to each: a patch is then the
+                # pixels its rectangle can change, drawn into the live picture.
+                if any(patch in palette_uploads for patches in groups.values() for patch in patches):raise ValueError('Interacting texture uploads need combined conversion.')
+                base=np.asarray(originals[texture].convert('RGBA'));masks=[]
+                for target,patches in groups.items():
+                    mask=np.zeros(base.shape[:2],dtype=bool)
+                    for patch in patches:mask|=(np.asarray(decoded[patch][texture].convert('RGBA'))!=base).any(axis=2)
+                    if any((mask&other).any() for other in masks):raise ValueError('Interacting texture animation regions need combined conversion.')
+                    masks.append(mask)
+                    rows,columns=np.nonzero(mask);left,top,right,bottom=int(columns.min()),int(rows.min()),int(columns.max())+1,int(rows.max())+1
+                    cover=np.zeros((bottom-top,right-left,4),dtype=np.uint8);cover[mask[top:bottom,left:right]]=255
+                    cover_name=f'region-mask-{len(masks)-1}-{texture}';Image.fromarray(cover,'RGBA').save(destination/(cover_name+'.png'))
+                    for patch in patches:
+                        name=f'region-{patch}-{texture}'
+                        decoded[patch][texture].convert('RGBA').crop((left,top,right,bottom)).save(destination/(name+'.png'))
+                        document.setdefault('texture_regions',{}).setdefault(patch,[]).append(dict(texture=texture,image=name,mask=cover_name,position=[left,top]))
         # US800871b0 scales captured palette rows (0,row,256,1). Each installed
         # texture reads one palette row, so a row names the textures, and their
         # uploaded replacements, whose pixels the runtime rescales.
@@ -836,7 +864,7 @@ class FieldAssetImporter:
                         if first<last:spans.append([strip,x+padding+first,y+row,last-first,relative+first,source_y,packing,False])
                         if padding and 0<=relative+w-1<width*packing:spans.append([strip,x+padding+w,y+row,padding,relative+w-1,source_y,packing,True])
                 if not spans:continue
-                if any(texture in replacements for replacements in document['texture_patches'].values()) or any(texture in names for names in document.get('palette_rows',{}).values()) or any(any(previous['texture']==texture for previous in installed['drawings']) for installed in document['texture_strips'].values()):raise ValueError('Interacting texture strips and replacements require one composed drawing.')
+                if any(texture in replacements for replacements in document['texture_patches'].values()) or any(region['texture']==texture for regions in document.get('texture_regions',{}).values() for region in regions) or any(texture in names for names in document.get('palette_rows',{}).values()) or any(any(previous['texture']==texture for previous in installed['drawings']) for installed in document['texture_strips'].values()):raise ValueError('Interacting texture strips and replacements require one composed drawing.')
                 if sx%64+width>64 or sy%256+height>256:raise ValueError('Texture strips cross their decoded source page.')
                 source_status=(status&~31)|(sx//64)|((sy//256)<<4)
                 key=self.texture(source_status,clut,((sx%64)*packing,sy%256,width*packing,height))

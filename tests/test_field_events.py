@@ -1719,6 +1719,38 @@ class FieldEventsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'never assigned a sound'):bind_variable_sounds([flow],{})
         with self.assertRaisesRegex(ValueError,'unbounded write: copy'):bind_variable_sounds([flow],{'field.tick':dict(effects=[dict(op='copy',path=['vars','1076'],scope='facts',value_path=['x'])])})
 
+    def test_variable_texture_copy_selects_among_installed_patches(self):
+        from asset_pipeline.field_events import bind_variable_patches
+        # Field 542: 35 sets var[0x404]=16, 38 steps it by 16, and e1
+        # (80091bbc, 14 bytes) copies (704,var,27,16) to (704,0); byte@13
+        # 0xbc leaves only the source row variable.
+        code=bytes.fromhex('35 0404 1000 40  38 0404 1000 40  e1 c002 0404 1b00 1000 c002 0000 bc  e1 c002 2000 1b00 1000 c002 0000 fc 00')
+        flow=FieldEventCompiler(bundle(code),field=70).compile()['flow']
+        copy=flow['nodes']['pc.000c']['transitions'][0]['commands'][0]
+        self.assertEqual(copy,dict(type='textures.patch',args=dict(patch='000c',rectangle=[704,None,27,16,704,0]),args_from=dict(sy=['vars','1028']),**{'await':False}))
+        self.assertEqual(flow['nodes']['pc.001a']['transitions'][0]['commands'],[dict(type='textures.patch',args=dict(patch='001a'),**{'await':False})])
+        rectangles=bind_variable_patches([flow],{})
+        # Zero, the literal and every 16-row step that keeps the copy in VRAM.
+        self.assertEqual(copy['args'],dict(patches={str(row):f'000c.{row}' for row in range(0,512-16+1,16)}))
+        self.assertEqual(copy['args_from'],dict(sy=['vars','1028']))
+        self.assertEqual(rectangles['000c.48'],[704,48,27,16,704,0])
+        self.assertEqual(len(rectangles),32)
+        # Field 321: both destination words are variables with literal writes only.
+        code=bytes.fromhex('35 0804 2402 40  35 0a04 a400 40  35 0804 7002 40  e1 8001 0000 0d00 5500 0804 0a04 f0 00')
+        flow=FieldEventCompiler(bundle(code),field=70).compile()['flow']
+        copy=flow['nodes']['pc.0012']['transitions'][0]['commands'][0]
+        rectangles=bind_variable_patches([flow],{})
+        self.assertEqual(copy['args']['patches'],{f'{x}.{y}':f'0012.{x}.{y}' for x in (0,548,624) for y in (0,164)})
+        self.assertEqual(rectangles['0012.624.164'],[384,0,13,85,624,164])
+        # Any other write, a variable size, or too many values defeat the proof.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('35 0404 0604 00  e1 c002 0404 1b00 1000 c002 0000 bc 00')),field=70).compile()['flow']
+        with self.assertRaisesRegex(ValueError,'vars/1028 has an unbounded write: copy'):bind_variable_patches([flow],{})
+        flow=FieldEventCompiler(bundle(bytes.fromhex('e1 c002 0000 0404 1000 c002 0000 dc 00')),field=70).compile()['flow']
+        with self.assertRaisesRegex(ValueError,'variable texture copy size'):bind_variable_patches([flow],{})
+        flow=FieldEventCompiler(bundle(bytes.fromhex('38 0404 0100 40  e1 c002 0404 1b00 1000 c002 0000 bc 00')),field=70).compile()['flow']
+        with self.assertRaisesRegex(ValueError,'selects among 497 patches'):bind_variable_patches([flow],{})
+        with self.assertRaisesRegex(ValueError,'unknown texture copy flags'):FieldEventCompiler(bundle(bytes.fromhex('e1 c002 0000 1b00 1000 c002 0000 fd 00')),field=70).compile()
+
     def test_game_clock_instructions_set_typed_clock_state(self):
         # 94 (800945d4): variable 10 = minutes@1 << 8 | seconds@3, counter 0, mode ff; length 5.
         stopped=[dict(op='set',path=['clock','ticks'],value=0),dict(op='set',path=['clock','mode'],value=0xff)]

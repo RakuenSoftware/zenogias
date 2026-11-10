@@ -366,10 +366,36 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         }
         if (type=="textures.patch")
         {
+            var scene=_scene; var palettes=PaletteFades; var regions=TextureRegions;
+            if (args.TryGetProperty("patches",out var table))
+            {
+                // e1 with variable operands: the installer proved the values each operand can hold and installed one
+                // patch per combination, keyed by the bound values in operand order.
+                foreach (var property in args.EnumerateObject()) if (property.Name!="patches") throw new ArgumentException("Unbound texture patch argument: "+property.Name);
+                if (!command.TryGetProperty("args_from",out var selectors)) throw new ArgumentException("A texture patch table needs its bound operands.");
+                var readers=new List<Func<XenoWorld,long>>();
+                foreach (string name in new[] { "sx","sy","dx","dy" }) if (selectors.TryGetProperty(name,out var path)) readers.Add(IntegerPath(path));
+                int bound=0; foreach (var property in selectors.EnumerateObject()) bound++;
+                if (readers.Count==0 || readers.Count!=bound) throw new ArgumentException("Unbound texture patch operand.");
+                var installed=new Dictionary<long,string>();
+                foreach (var entry in table.EnumerateObject())
+                {
+                    string[] parts=entry.Name.Split('.'); if (parts.Length!=readers.Count) throw new ArgumentException("A texture patch key does not match its operands.");
+                    long key=0; foreach (string part in parts) { long value=long.Parse(part,CultureInfo.InvariantCulture); if (value is <0 or >=1024) throw new ArgumentException("A texture patch operand lies outside VRAM."); key=key*1024+value; }
+                    installed.Add(key,entry.Value.GetString()!);
+                }
+                if (installed.Count==0) throw new ArgumentException("A texture patch table is empty.");
+                var selected=new XenoPresentation((XenoWorld world,in PresentationReceipt __)=>
+                {
+                    long key=0; foreach (var reader in readers) { long value=reader(world); if (value is <0 or >=1024) return Error.InvalidParameter; key=key*1024+value; }
+                    if (!installed.TryGetValue(key,out var name)) return Error.InvalidParameter;
+                    var applied=scene.ApplyTexturePatch(name);if(applied!=Error.Ok)return applied;palettes?.Uploaded(name);return regions?.Apply(name)??Error.Ok;
+                }); return _=>selected;
+            }
             foreach (var property in args.EnumerateObject()) if (property.Name!="patch") throw new ArgumentException("Unbound texture patch argument: "+property.Name);
             if (command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext()) throw new ArgumentException("Texture resource patches must bind at import.");
-            string patch=args.GetProperty("patch").GetString()!; var scene=_scene; var palettes=PaletteFades;
-            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{var applied=scene.ApplyTexturePatch(patch);if(applied==Error.Ok)palettes?.Uploaded(patch);return applied;}); return _=>prepared;
+            string patch=args.GetProperty("patch").GetString()!;
+            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{var applied=scene.ApplyTexturePatch(patch);if(applied!=Error.Ok)return applied;palettes?.Uploaded(patch);return regions?.Apply(patch)??Error.Ok;}); return _=>prepared;
         }
         if(type is "textures.strips.start" or "textures.strips.velocity")
         {
