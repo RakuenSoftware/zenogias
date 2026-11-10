@@ -18,7 +18,7 @@ public sealed partial class XenoSceneBindings
         string actor=args.GetProperty("actor").GetString()!; int index=int.Parse(actor,CultureInfo.InvariantCulture);
         if ((uint)index>=Field.Entities.Length || !_scene.Actors.ContainsKey(actor)) throw new ArgumentException("Missing source actor controller: "+actor);
         if (args.TryGetProperty("continuous",out var continuous)) continuous.GetBoolean();
-        var scene=_scene; var field=Field; var body=field.Entities[index]; scene.EventControlledInput=true;
+        var scene=_scene; var field=Field; var body=field.Entities[index]; var walkLayers=WalkLayers; scene.EventControlledInput=true;
         var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt __)=>
         {
             if (scene.PlayerId!=actor)
@@ -31,6 +31,8 @@ public sealed partial class XenoSceneBindings
             // window is open or 800b2176 is set; the menu button is only read on such a frame (80078a84).
             // The same test decides whether the pad moves the body at all (8009f9a8 stores "no direction"): the word
             // 800b2176 is -1 after 15, fe 54 and every field change and 0 after 14, fe 53 and field entry.
+            // 80084b88: the move just made selects the walkmesh layer the body stands on next (XenoWalkLayers).
+            walkLayers?.Select(scene,actor,scene.PlayerJump.Active || (body.Flags0&0x1800)!=0);
             field.ControlledEntity=index;field.PlayerControlTick=MainMenuState.OwnsFrame(scene.Dialogues.Count!=0,!field.EncountersEnabled);
             int buttons=field.Input.Buttons;
             bool blocked=field.MenuOpen || (body.Flags4&0x38)!=0 || !field.EncountersEnabled;

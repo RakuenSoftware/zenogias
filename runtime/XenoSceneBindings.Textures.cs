@@ -9,6 +9,8 @@ public sealed partial class XenoSceneBindings
 {
     /// <summary>Installed palette rows of the loaded field; bound before its programs compile.</summary>
     public XenoPaletteFades? PaletteFades { get; init; }
+    /// <summary>Source walkmesh material words for the controlled body's layer selection.</summary>
+    public XenoWalkLayers? WalkLayers { get; init; }
     /// <summary>The fe d4 screen sprite block, once a script of this field binds it. Presentation, so it stays off the typed field state.</summary>
     public XenoScreenSprites? ScreenSprites { get; private set; }
 
