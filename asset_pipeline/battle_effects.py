@@ -59,6 +59,7 @@ class BattleEffectCompiler:
         self.stored_locals={}
         self.pause_locals=set()
         self.primary_sprites={}
+        self.live_sounds=[]
 
     # Frame numbers at or above this decode from the party sprite's primary set (see op 90).
     PRIMARY_FRAME_BASE=512
@@ -206,7 +207,7 @@ class BattleEffectCompiler:
         """
         from copy import deepcopy
         probe=BattleEffectCompiler.__new__(BattleEffectCompiler);probe.__dict__.update(self.__dict__)
-        for name in ('models','actors','catalog','roots'):setattr(probe,name,[])
+        for name in ('models','actors','catalog','roots','live_sounds'):setattr(probe,name,[])
         for name in ('owner_by_actor','owner_by_identifier','target_animations','interruptions','pool_ordinals','action_roots','model_offsets','model_textures'):setattr(probe,name,{})
         for name in ('audio_requests','dynamic_controllers','cancellable_owners'):setattr(probe,name,set())
         probe.actor_pool={} if self.actor_pool is not None else None
@@ -497,9 +498,16 @@ class BattleEffectCompiler:
                 if not selector&128 or not 0<=address<len(data):raise ValueError('Untranslated indexed battle sprite sound local.')
                 sound_operand=state['external_values'].get(address,data[address])
                 if address not in state['external_values']:
-                    # A byte another drawing stores to persists in the bundle, so its read is not a constant either.
-                    if any(value!=sound_operand for value in self.stored_locals.get((bank,address),())):raise ValueError(f'A mutable shared drawing operand needs live conversion: bank={bank} address={address:#x} old={sound_operand} new={sorted(self.stored_locals[(bank,address)])} owner={identifier}.')
-                    self.constant_locals[(bank,address)]=sound_operand
+                    # A byte any drawing of this bank stores to persists in the bundle (the data window is the bank's
+                    # own bytes), so the read selects the sound by the live byte: resolve_live_sounds lists every
+                    # value the compiled drawings store there, after all of them are compiled.
+                    identity=(bank,address)
+                    if identity not in self.shared_locals:
+                        values=self.world.setdefault('_shared',dict(bytes=[]))['bytes'];self.shared_locals[identity]=len(values);values.append(data[address])
+                    # The placeholder keeps the drawing-run merge from folding this node into a clip.
+                    key=str(step);emit([dict(type='compiler.live_sound')])
+                    self.live_sounds.append(dict(identity=identity,initial=data[address],node=nodes[key],identifier=identifier,primary=sound_primary,sound=dict(context.get('sound',{})),owner=identifier))
+                    pc+=2;continue
                 pc+=2;op=0xb9
             if op==0x82 and context.get('looping_travel'):
                 if approach is not None or calls or stack_pointer!=16:raise ValueError('Unbalanced looping travel program.')
@@ -1085,17 +1093,7 @@ class BattleEffectCompiler:
 
             elif op in (0xb0,0xb9):
                 if sound_operand is None:sound_operand=data[pc];pc+=1
-                sound=dict(kind='sprite_sound') if op==0xb0 else context.get('sound',{})
-                kind=sound.get('kind')
-                if kind=='character_sound' and sound.get('character') in range(11):
-                    asset=f'character.{sound["character"]}.{sound_operand}';number=sound['character']*256+sound_operand
-                elif kind=='ability_sound':asset=f'ability.{sound["ability"]}.{sound_operand}';number=sound['ability']*256+sound_operand
-                elif kind=='sprite_sound':asset=f'battle.sprite.{sound_operand}';number=sound_operand
-                else:raise ValueError('Untranslated battle sprite sound bank.')
-                self.audio_requests.add((kind,number,'sound/'+asset))
-                parameters=dict(asset=asset,channel=7 if sound_primary else -1)
-                if not sound_primary:parameters['channels']=list(range(7))
-                emit([dict(type='sound.play',args=parameters)])
+                emit([self.sound_command(dict(kind='sprite_sound') if op==0xb0 else context.get('sound',{}),sound_operand,sound_primary)])
             elif op==0xbc:
                 kind=data[pc];pc+=1
                 if kind in (0xa4,0xa5):
@@ -1780,6 +1778,36 @@ class BattleEffectCompiler:
         if self.actor_pool is not None and parent is None:self.pool_ordinals=prior_ordinals
         return dict(actor=actor,flow=flow,enter_commands=enter_commands,request=own+['requested'])
 
+    def sound_command(self,sound,operand,primary):
+        """The sound.play command of sprite sound b0 / b9 (or c8 b9 / e8 4f) with this operand, and its audio request."""
+        kind=sound.get('kind')
+        if kind=='character_sound' and sound.get('character') in range(11):
+            asset=f'character.{sound["character"]}.{operand}';number=sound['character']*256+operand
+        elif kind=='ability_sound':asset=f'ability.{sound["ability"]}.{operand}';number=sound['ability']*256+operand
+        elif kind=='sprite_sound':asset=f'battle.sprite.{operand}';number=operand
+        else:raise ValueError('Untranslated battle sprite sound bank.')
+        self.audio_requests.add((kind,number,'sound/'+asset))
+        parameters=dict(asset=asset,channel=7 if primary else -1)
+        if not primary:parameters['channels']=list(range(7))
+        return dict(type='sound.play',args=parameters)
+
+    def resolve_live_sounds(self):
+        """Bind each indexed sound read of a shared data-window byte to the values the compiled drawings store there.
+
+        The byte starts at its bundle value and only the compiled drawings' literal stores (df, e6, and the zero
+        e6 writes after its byte) change it, so those values are every value the read can see. An addition (d6)
+        to the byte leaves it unbounded and stays rejected. One value plays its sound as a constant.
+        """
+        for read in self.live_sounds:
+            identity=read['identity'];values={read['initial'],*self.stored_locals.get(identity,())}
+            if -1 in values:raise ValueError(f'A shared drawing sound operand changed by an addition needs live conversion: bank={identity[0]} address={identity[1]:#x} owner={read["owner"]}.')
+            edge=read['node']['transitions'][0];edge['commands']=[command for command in edge['commands'] if command['type']!='compiler.live_sound']
+            if len(values)==1:edge['commands']=[self.sound_command(read['sound'],read['initial'],read['primary'])]+edge['commands'];continue
+            path=['battle_effects','_shared','bytes',str(self.shared_locals[identity])]
+            read['node']['transitions']=[dict(edge,when=dict(path=path,value=value),commands=[self.sound_command(read['sound'],value,read['primary'])]+edge['commands']) for value in sorted(values)]+[edge]
+            self.dynamic_controllers.add(read['identifier'])
+        self.live_sounds=[]
+
     def link_timelines(self):
         """Merge each finite effect tree into one native timed program.
 
@@ -1789,6 +1817,7 @@ class BattleEffectCompiler:
         preserve the value bound at each original native command boundary.
         """
         from copy import deepcopy
+        self.resolve_live_sounds()
         definitions={flow['id']:flow for flow in self.catalog}
         linked=[];linked_ids=set()
         for root in self.roots:
