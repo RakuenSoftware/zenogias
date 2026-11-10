@@ -47,9 +47,29 @@ class BattleAssetImporter(RigAssetImporter):
         from .xenogears_disc import unpack
         return halt_only_event(unpack(self.parts(self.disc.file(self.disc.dirs[32]))[self.configuration[3]*2]))
 
+    # Event commands an on-foot encounter can run without a Gear linker.
+    ON_FOOT_EVENT_COMMANDS=frozenset(('screen.color_effect','wait','camera.fit','camera.shake','music.fade','dialogue.portrait','dialogue.open','dialogue.wait','battle.field_return_mode'))
+
+    def on_foot_event(self):
+        """The formation's event program for an on-foot encounter, or None when it needs a linker that does not exist.
+
+        The program is compiled against the encounter (`combat_events`). An on-foot encounter has no Gear,
+        choreography or sprite linker, so every command of the program must be one the scene binds as it is;
+        the tournament's event 32 (halt, OP25, the opening reveal and the closing fade) is such a program.
+        """
+        if not hasattr(self,'_on_foot_event'):
+            from .battle_events import BattleEventCompiler
+            roster=getattr(self,'roster',None);party=roster.members if roster is not None and len(roster.members)==1 else None
+            try:
+                program=BattleEventCompiler.from_disc(self.disc,self.field,self.battle,compact_invocations=True,combat_events=True,party=party)
+                kinds={command['type'] for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])}
+                self._on_foot_event=program if kinds<=self.ON_FOOT_EVENT_COMMANDS else None
+            except ValueError:self._on_foot_event=None
+        return self._on_foot_event
+
     # Halted events that are still installed without their program, and why.
     EVENTLESS={(2,2):'the closing OP24 (801e7700) chains into the scripted formation 2:0, which has no installed cinematic, and the opening needs OP42/OP43',
-               (70,15):'the closing scene plays Gear action 70 on an auxiliary resource that an earlier scripted action binds'}
+               (70,15):"the closing scene plays Calamity's Gear action 22, whose bone transform track (Gear opcode 1d) has no rig command"}
 
     def rig_importers(self):
         # The Lahan nightmare formations keep the sound and auxiliary bank bindings their
@@ -649,7 +669,7 @@ class BattleAssetImporter(RigAssetImporter):
         roster=getattr(self,'roster',None)
         if self.configuration[1]&ESCORT_FLAG:raise ValueError('This formation fields party slot 0 beside two guest Gears (801e5384); guest slots are not converted.')
         scripted=bool(self.configuration[1]&0x20)
-        if roster is not None and roster.scene is None and not roster.mounted and not roster.both_forms and (not scripted or self.halts_without_script()):
+        if roster is not None and roster.scene is None and not roster.mounted and not roster.both_forms and (not scripted or self.on_foot_event() is not None):
             import shutil
             import tempfile
             from copy import deepcopy
@@ -666,10 +686,11 @@ class BattleAssetImporter(RigAssetImporter):
             with tempfile.TemporaryDirectory(prefix='xeno-battle-library-') as temporary:
                 for battle in selected:
                     importer=type(self)(self.disc,self.field,battle,roster=roster)
-                    if importer.configuration[1]&ESCORT_FLAG or importer.configuration[1]&0x20 and not importer.halts_without_script():raise ValueError('A selected formation is not a normal on-foot encounter.')
+                    events=importer.on_foot_event() if importer.configuration[1]&0x20 else None
+                    if importer.configuration[1]&ESCORT_FLAG or importer.configuration[1]&0x20 and events is None:raise ValueError('A selected formation is not a normal on-foot encounter.')
                     folder=Path(temporary)/str(battle);folder.mkdir()
                     document=importer.export(folder)
-                    combat=importer.native_combat(library)
+                    combat=importer.native_combat(library,combat_events=events is not None)
                     enemies=tuple(enemy['slot'] for enemy in combat['enemies']);party_slots=tuple(range(3));actors=party_slots+enemies
                     effects=BattleEffectCompiler(importer.disc,{str(slot):dict(height_path=['battle_frames',str(slot),'frame_height'],extent_path=['battle_frames',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) for slot in actors},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
                     required_animations={enemy['type']:{animation for decision in combat['decisions'] if decision['source']['slot']==enemy['slot'] for purpose in ('default_animation_ids','pose_animation_ids') for animation in decision['source'][purpose]} for enemy in combat['enemies']}
@@ -749,6 +770,14 @@ class BattleAssetImporter(RigAssetImporter):
                     for clip in program['battle_clips']:clip['starter']=indexes[clip['starter']]
                     for reaction in program['battle_reactions']:reaction['program']=indexes[reaction['request'][1]]
                     program['source'].pop('symbols',None)
+                    if events is not None:
+                        # The event's flows run beside the drawings: every one is a controller of the scene
+                        # and none depends on a drawing program.
+                        first=len(program['catalog']);program['catalog'].extend(events['catalog'])
+                        program['battle_dependencies'].extend([] for _ in events['catalog'])
+                        program['battle_controllers']=list(program.get('battle_controllers',[]))+list(range(first,len(program['catalog'])))
+                        presentation=events['world'].pop('presentation');program['world']['presentation'].update(presentation)
+                        program['world'].update(events['world']);program['source'].update(event=events['source'])
                     assets.update(AudioAssetImporter.install(importer.disc,folder,sorted(effects.audio_requests),cache=audio_cache))
                     document.update(presentation_hz=60,combatants=[],interface='battle.interface.'+str(importer.configuration[0]),result_interface='battle.result_interface',effect_actors=effects.actors)
                     document['characters']=[dict(id=slot,roster_slot=slot,assets={str(character):{0:'battle-fei',2:'battle-citan'}.get(character,f'battle-character-{character}') for character in library},position=document['party_slots'][slot]['position']) for slot in party_slots]+document['enemy_characters']

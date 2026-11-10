@@ -77,7 +77,7 @@ class RosterInstallTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'guest Gears'):importer(flags=0xa0|ESCORT_FLAG,roster=BattleRoster((3,),True)).install('unused')
         with self.assertRaisesRegex(ValueError,'No story party'):importer().install('unused')
         with self.assertRaisesRegex(ValueError,'No story party'):importer().rig_importers()
-        scripted=importer(flags=0xe0,roster=BattleRoster((0,)));scripted.halts_without_script=lambda:False
+        scripted=importer(flags=0xe0,roster=BattleRoster((0,)));scripted.on_foot_event=lambda:None
         with self.assertRaisesRegex(ValueError,'beyond its halt prelude'):scripted.install('unused')
         with self.assertRaisesRegex(ValueError,'normal encounter formation data'):importer(roster=BattleRoster((0,),True)).install('unused',encounters=(0,))
 

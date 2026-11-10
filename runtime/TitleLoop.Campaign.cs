@@ -122,19 +122,23 @@ public partial class TitleLoop
         }
         catch (Exception error) { FieldFailed("Native battle entry failed: "+error); }
     }
-    /// <summary>The battle starts once its entry routine has returned. 800711a0 leaves the screen under an additive
-    /// white fader and, unless battle flag 20 hands the screen to the battle's event script (800c3d48), releases it
-    /// over 14 frames.</summary>
+    /// <summary>The battle starts once its entry routine has returned. 800711a0 raises the battle fader
+    /// (800b39c0(0, 2, ff, ff, ff)) and, unless battle flag 20 hands the screen to the battle's event script (800c3d48),
+    /// releases it over 0x14 frames (800711c8). The fader's mode is the GPU blend rate its draw passes to GetTPage
+    /// (800b3918 -> 80043a1c): rate 2 subtracts the colour, so the raised fader is a black screen. An installed event
+    /// program releases it itself with OP1F (801e73d4); a formation installed without its event has no one to do so
+    /// and keeps the scene visible.</summary>
     private void BattleEntryCompleted()
     {
         _battleEntry=null;
         if (Failure!="" || NativeBattle is not { } battle || !IsInstanceValid(FieldView) || FieldView!.ScriptEvents==null) return;
-        if (DisplayServer.GetName()!="headless" && FieldView.Encounter!=null && !FieldView.BattleOwnsOpeningScreen)
+        bool scripted=FieldView.Encounter==null?FieldView.ScriptState?.Cinematic!=null:FieldView.BattleOwnsOpeningScreen && FieldView.ScriptState?.Cinematic is { EventInstalled:true };
+        if (DisplayServer.GetName()!="headless" && (scripted || FieldView.Encounter!=null && !FieldView.BattleOwnsOpeningScreen))
         {
             var field=FieldView.Field;
-            if (field.SetScreenColorEffect(new(1,1,1,1),1,CanvasItemMaterial.BlendModeEnum.Add)!=Error.Ok) throw new InvalidOperationException("Cannot present the battle's opening fader.");
+            if (field.SetScreenColorEffect(new(1,1,1,1),1,CanvasItemMaterial.BlendModeEnum.Sub)!=Error.Ok) throw new InvalidOperationException("Cannot present the battle's opening fader.");
             field.ScreenEffect.Color=new(1,1,1,1);
-            if (field.SetScreenColorEffect(new(0,0,0,1),0x14*SceneTickHz/BattleEntryTransition.SourceHz,CanvasItemMaterial.BlendModeEnum.Add,releaseWhenZero:true)!=Error.Ok) throw new InvalidOperationException("Cannot release the battle's opening fader.");
+            if (!scripted && field.SetScreenColorEffect(new(0,0,0,1),0x14*SceneTickHz/BattleEntryTransition.SourceHz,CanvasItemMaterial.BlendModeEnum.Sub,releaseWhenZero:true)!=Error.Ok) throw new InvalidOperationException("Cannot release the battle's opening fader.");
         }
         Paused=false; ApplyCampaignHandoff();
     }

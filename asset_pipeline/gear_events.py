@@ -669,8 +669,9 @@ class GearEventCompiler:
                 # damage type to zero. The introductory scripted battle has
                 # no combat damage evaluation that changes it.
                 if context.get('cinematic_without_damage_display',False):
-                    if arg!=4:raise ValueError('Unresolved cinematic Gear damage branch.')
-                    selected=False
+                    # Damage type zero is the HP/EP damage group, branch selector 0.
+                    if arg not in (0,4,5):raise ValueError('Unresolved cinematic Gear damage branch.')
+                    selected=arg==0
                 else:
                     if arg not in (0,4,5,8) or 'damage_type' not in context:raise ValueError('Unresolved Gear damage branch profile.')
                     # Retail 800acaa0 groups HP/EP damage as0, restoration/guard
