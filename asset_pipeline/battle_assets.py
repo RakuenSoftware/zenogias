@@ -593,6 +593,8 @@ class BattleAssetImporter(RigAssetImporter):
                 templates.append(template)
             menus=dict(states=[dict(batches=list(overlay[0x800c2f98-base+index*4:0x800c2f98-base+index*4+2]),layouts=list(overlay[0x800c2f98-base+index*4+2:0x800c2f98-base+index*4+4])) for index in range(26)],layouts=layouts,command_loadouts=templates[:16],alternatives=templates[16:])
             document=dict(schema=1,glyphs=glyphs,menus=menus,source=dict(font_sha256=hashlib.sha256(font).hexdigest(),texture_sha256=hashlib.sha256(sprites).hexdigest(),menu_overlay_sha256=digest))
+            # Party window columns (800742a0): HP digit columns 800c3076 (24 per slot) and the slot offsets 800c3254 per layout.
+            document['party_window']=dict(hp_columns=list(struct.unpack_from('<72h',overlay,0x800c3076-base)),offsets=list(struct.unpack_from('<9h',overlay,0x800c3254-base)))
         if include_names or result_screen:
             from .text import DialogueFontImporter
             labels={}

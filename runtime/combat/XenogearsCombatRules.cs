@@ -453,6 +453,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 }
                 if (cycle.Stage == TurnStage.Finish)
                 {
+                    var tick = TurnEndStatus(battle, participant); if (!tick.Succeeded) return tick;
                     if (!participant.Filled || participant.Hp <= 0) { participant.ReadinessReady = -1; cycle.Stage = TurnStage.Check; continue; }
                     timing.ReloadCompletedSlot = -1; timing.ReloadTarget = participant; cycle.Stage = TurnStage.Reloaded; return CommandResult.Success;
                 }

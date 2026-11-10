@@ -62,6 +62,7 @@ public partial class FieldView
             using (var source=JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[Definition.ResultInterface]))) _resultInterface=new(Field,source.RootElement,_assets.ResolvedAssets,_assets.InterfaceScaling);
             if (Field.PrepareScreenQuads("battle.menu",_battleInterface.MenuQuadCapacity)!=Error.Ok) throw new InvalidOperationException("Cannot prepare the command ring.");
             if(Field.PrepareScreenQuads("battle.items",_battleInterface.ItemQuadCapacity)!=Error.Ok)throw new InvalidOperationException("Cannot prepare the item selector.");
+            if(Field.PrepareScreenQuads("battle.party",_battleInterface.PartyQuadCapacity)!=Error.Ok)throw new InvalidOperationException("Cannot prepare the party window.");
             for (int slot=0;slot<11;slot++) if (Field.PrepareScreenQuads(_damageKeys[slot],_battleInterface.DamageQuadCapacity)!=Error.Ok) throw new InvalidOperationException("Cannot prepare native hit-number drawings.");
             for (int slot=1;slot<=8;slot++) if (Field.PrepareScreenQuads("battle.attack_name."+slot,1)!=Error.Ok) throw new InvalidOperationException("Cannot prepare the original attack label.");
             // Select immutable drawing definitions at the import boundary.
@@ -342,6 +343,8 @@ public partial class FieldView
     private void PresentBattleHits()
     {
         var state=Encounter!.State;var displays=state.Displays;var playback=state.Queue.Playback;
+        // Retail 80076418 -> 800742a0 redraws the party window every frame of the encounter.
+        if(_battleInterface!.DrawPartyWindow("battle.party",state)!=Error.Ok)throw new InvalidOperationException("Cannot draw the original party window. Reinstall this battle for its party window columns.");
         if (displays.Requested!=displays.Completed)
         {
             if (!playback.AwaitingPlayback) throw new InvalidOperationException("A hit cue has no playing native action.");

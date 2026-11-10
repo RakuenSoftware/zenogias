@@ -1026,6 +1026,25 @@ public partial class TypedSceneContracts : Node, IFlowPresentation<XenoPresentat
         }
         if(boundRibbonBytes!=0)throw new Exception("Typed ribbon start/stop allocated: "+boundRibbonBytes);
         GD.Print("XENO_TYPED_RIG_RIBBON_PASS runtime_bytes="+boundRibbonBytes+" repeat=128 released_json=1 bound_anchor=1 surviving_strips=1");
+        {
+            // Gear timed record type 3 (retail 800a0368 samples RTPS screen points; 800a2fd8 draws them unchanged):
+            // a screen-space strip keeps each sample's screen position after the camera moves.
+            if(rigScene.BindAttachmentAnchor("0","Joint",out var joint)!=Error.Ok || joint==null || boundRibbon.GetViewport().GetCamera3D() is not { } screenCamera) throw new Exception("The screen ribbon fixture has no anchor or camera.");
+            boundRibbon.Clear();var saved=screenCamera.GlobalTransform;
+            if(boundRibbon.Start(joint,Vector3.Zero,Vector3.Up,Colors.Red,Colors.Black,1,8,1,-1,0,true)!=Error.Ok || !boundRibbon.ScreenSpace) throw new Exception("The screen ribbon did not start.");
+            boundRibbon.Advance(0);joint.GlobalPosition+=new Vector3(.5f,0,0);boundRibbon.Advance(1);
+            Vector2 sampled=screenCamera.UnprojectPosition(joint.ToGlobal(Vector3.Up));
+            MeshInstance3D? drawn=null;foreach(var child in boundRibbon.GetChildren())if(child is MeshInstance3D { Visible:true } mesh)drawn=mesh;
+            if(drawn==null) throw new Exception("The screen ribbon drew no segment.");
+            var corners=(Vector3[])drawn.Mesh.SurfaceGetArrays(0)[(int)Mesh.ArrayType.Vertex];
+            boundRibbon.Stop();screenCamera.GlobalTransform=saved.Translated(new Vector3(2,1,-1)).RotatedLocal(Vector3.Up,.3f);boundRibbon.Advance(2);
+            Vector2 later=screenCamera.UnprojectPosition(boundRibbon.GlobalTransform*corners[3]);
+            screenCamera.GlobalTransform=saved;
+            if(boundRibbon.Start(joint,Vector3.Zero,Vector3.Up,Colors.Red,Colors.Black,1,8,1)!=Error.Busy) throw new Exception("A fading screen strip accepted a world-space restart.");
+            boundRibbon.Clear();boundRibbon.Advance(3);
+            if(sampled.DistanceTo(later)>.01f) throw new Exception($"The screen ribbon moved on screen with the camera: {sampled} -> {later}.");
+            GD.Print($"XENO_TYPED_SCREEN_RIBBON_PASS sampled={sampled} after_camera_move={later} mode_switch_guard=1");
+        }
         var interruptionClip=new RigAnimation { Clips=["a"],BlendTicks=4 }; var stopClip=new RigAnimation { Stop=true };
         if (rigScene.PrepareRigAnimation("0",interruptionClip)!=Error.Ok) throw new Exception("The retained interruption clip did not bind.");
         var rigResults=new System.Collections.Generic.List<(long Sequence,RigAnimationEnd End)>(8);

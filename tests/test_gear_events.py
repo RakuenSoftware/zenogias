@@ -88,7 +88,12 @@ class GearEventsTests(unittest.TestCase):
         nodes=compiler.compile()['catalog'][-1]['nodes']
         self.assertEqual(nodes['pc.0002']['transitions'][0]['effects'],[dict(op='set',path=['rig_resources','5','busy'],value=True)])
         self.assertEqual(nodes['pc.0006']['transitions'][0]['effects'],[dict(op='set',path=['rig_resources','4','busy'],value=False)])
-        compiler=self.compiler(bytes.fromhex('1fff 4800 0200'));compiler.target='5';compiler.context={'actors':{'4':dict(rig='gear',position=dict(x=0,y=0,z=0)),'5':dict(rig='gear',position=dict(x=0,y=0,z=0))}}
+        # Retail 800ace34 stores the altitude mode at +36 of the selected object; 800ac520 rebuilds its matrices.
+        compiler=self.compiler(bytes.fromhex('1fff 4801 2700 1ffd 4800 0200'));compiler.target='5';compiler.context={'actors':{'4':dict(rig='gear',position=dict(x=0,y=0,z=0)),'5':dict(rig='gear',position=dict(x=0,y=0,z=0))}}
+        nodes=compiler.compile()['catalog'][-1]['nodes']
+        self.assertEqual(nodes['pc.0002']['transitions'][0]['commands'],[dict(type='rig.terrain_follow',args=dict(actor='5',enabled=False))])
+        self.assertEqual(nodes['pc.0008']['transitions'][0]['commands'],[dict(type='rig.terrain_follow',args=dict(actor='4',enabled=True))])
+        compiler=self.compiler(bytes.fromhex('1fff 4100 0000 0000 0000 0200'));compiler.target='5';compiler.context={'actors':{'4':dict(rig='gear',position=dict(x=0,y=0,z=0)),'5':dict(rig='gear',position=dict(x=0,y=0,z=0))}}
         with self.assertRaisesRegex(ValueError,'selected foreign Gear'):compiler.compile()
 
     def test_timed_hit_cue_preserves_record_boundary_and_native_display_owner(self):
@@ -279,6 +284,19 @@ class GearEventsTests(unittest.TestCase):
         self.assertEqual(stop,dict(type='rig.ribbon',args=dict(actor='4',slot=2,enabled=False)))
         for cut in (active[:5],active[:-1]):
             with self.assertRaises(ValueError):GearEventCompiler.timed_events(cut,0,1)
+
+    def test_screen_ribbon_record_shares_the_world_layout_and_keeps_screen_points(self):
+        # Types 3 and 4 share 800ae824; type 3 samples projected points (800a0368) drawn in front (800a2fd8).
+        active=struct.pack('<h6B6B6h2B',0,3,1,1,1,1,8,64,32,223,0,0,0,-64,128,192,64,-128,-192,1,0)
+        stopped=struct.pack('<h4B',3,3,1,0,0)
+        records,end=GearEventCompiler.timed_events(active+stopped,0,2)
+        self.assertEqual(end,34)
+        rig=SimpleNamespace(data1=[b'',b'',bytes(8)],ANIMATION_RATE=30)
+        program=GearEventCompiler.timeline_program(rig,records,10,'4',sound_variant=0,identifier='ribbon.screen')
+        start=program['catalog'][0]['nodes']['record.0']['transitions'][0]['commands'][0]
+        stop=program['catalog'][0]['nodes']['record.1.emit']['transitions'][0]['commands'][0]
+        self.assertTrue(start['args']['screen_space']);self.assertEqual(start['args']['start'],[-1,-2,3])
+        self.assertEqual(stop,dict(type='rig.ribbon',args=dict(actor='4',slot=1,enabled=False)))
 
     def test_timed_records_preserve_same_frame_order_and_exact_boundaries(self):
         data=bytes.fromhex('0000 0700 1e01 0000 0501 0c02 0202 0b00 0800 000c 0c08 0901')

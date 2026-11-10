@@ -33,7 +33,10 @@ public sealed class BattleInterface : IDisposable
     private readonly bool _result;
     private readonly List<ScreenQuad> _drawings=new(512),_rasters=new(256),_fills=new(4);
     private bool _invalid;
+    private readonly int[] _partyColumns=[],_partyOffsets=[];
+    private readonly PartyWindowGlyph[] _partyGlyphs=new PartyWindowGlyph[27];
     public int MenuQuadCapacity { get; }
+    public int PartyQuadCapacity { get; }
     public int DamageQuadCapacity { get; }
     public int ItemQuadCapacity { get; }
 
@@ -97,7 +100,16 @@ public sealed class BattleInterface : IDisposable
                 var descriptors=source.GetProperty("items").GetProperty("descriptors");if (descriptors.GetArrayLength()!=48) throw new ArgumentException("Invalid original consumable descriptor count.");
                 for (int item=0;item<48;item++) _descriptors[item]=descriptors[item].GetInt32();
             }
+            if (source.TryGetProperty("party_window",out var party))
+            {
+                _partyColumns=new int[GearPartyWindow.HpColumns];_partyOffsets=new int[GearPartyWindow.LayoutOffsets];
+                var columns=party.GetProperty("hp_columns");var offsets=party.GetProperty("offsets");
+                if (columns.GetArrayLength()!=_partyColumns.Length || offsets.GetArrayLength()!=_partyOffsets.Length) throw new ArgumentException("Invalid original party window columns.");
+                for (int index=0;index<_partyColumns.Length;index++) _partyColumns[index]=columns[index].GetInt32();
+                for (int index=0;index<_partyOffsets.Length;index++) _partyOffsets[index]=offsets[index].GetInt32();
+            }
             int largestGlyph=0;foreach (var glyph in _atlas.Glyphs) if (glyph!=null) largestGlyph=Math.Max(largestGlyph,glyph.Length);
+            PartyQuadCapacity=_partyGlyphs.Length*largestGlyph;
             DamageQuadCapacity=7*largestGlyph;
             ItemQuadCapacity=34*largestGlyph+56;_drawings.EnsureCapacity(ItemQuadCapacity);
             foreach (var menu in _menus)
@@ -147,6 +159,29 @@ public sealed class BattleInterface : IDisposable
             int shade=(flags&255)/2;if (flags>0x1fff) shade=(disabled&(0x8000>>(flags&15)))!=0?0x10:(flags&0xf0)/2;
             float brightness=shade==0?1:shade/128f;
             _invalid|=_atlas.AppendGlyph(_drawings,glyph,row.Position,new(brightness,brightness,brightness,1))!=Error.Ok;
+        }
+        return Render(key,Vector2.Zero);
+    }
+    /// <summary>The mounted rows of the original party window (see <see cref="GearPartyWindow"/>); on-foot rows are not converted.</summary>
+    public Error DrawPartyWindow(string key,BattleState battle)
+    {
+        if (_result) return Error.InvalidParameter;
+        int count=0,layout=GearPartyWindow.Layout(battle);bool any=false;
+        for (int slot=0;slot<3;slot++)
+        {
+            var member=battle[slot];if (!member.Filled || !member.Mounted) continue;
+            if (_partyColumns.Length==0) return Error.FileMissingDependencies;
+            any=true;var gear=member.Character.Gear;
+            if (!GearPartyWindow.Append(_partyGlyphs,ref count,_partyColumns,_partyOffsets,layout,slot,gear.Hp,gear.MaxHp,gear.Fuel)) return Error.InvalidData;
+        }
+        if (!any) { _scene.HideScreenQuads(key);return Error.Ok; }
+        _drawings.Clear();_rasters.Clear();_fills.Clear();_invalid=false;
+        for (int index=0;index<count;index++)
+        {
+            var glyph=_partyGlyphs[index];
+            // 80072938 shades the HP prims: (80h,80h,0) at level 1, (80h,0,0) at level 2.
+            var tint=glyph.Shade switch { 1=>new Color(1,1,0,1),2=>new Color(1,0,0,1),_=>Colors.White };
+            _invalid|=_atlas.AppendGlyph(_drawings,glyph.Glyph,new(glyph.X,glyph.Y),tint)!=Error.Ok;
         }
         return Render(key,Vector2.Zero);
     }
