@@ -40,7 +40,12 @@ SCRIPTED_BATTLES=(
     # Gear dock.
     (252,3),
 )
-RANDOM_BATTLES=()
+# Random encounters of the fields whose script arms them (F7). The desert cave table (172, 173, 175: weights 8, 8,
+# 4, 2 for formations 0-3) still lacks formation 2 (Edelweiss: a Gear action references an absent pose), so a roll
+# of 2 there stops with the missing-battle error. Formation 3 of 172 and 173 is installed as a scripted launch.
+# The Gear dock (256, 257, 258: weights 1, 2, 1) lacks formation 2 (sprite effect c3 2f, 800bf730); 259's
+# formations 8-10 are not converted.
+RANDOM_BATTLES=((172,0),(172,1),(173,0),(173,1),(175,0),(175,1),(175,3),(256,0),(256,1),(257,0),(257,1),(258,0),(258,1))
 BATTLES=SCRIPTED_BATTLES+RANDOM_BATTLES
 
 
