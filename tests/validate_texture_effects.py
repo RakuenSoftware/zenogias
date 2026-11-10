@@ -18,7 +18,7 @@ from asset_pipeline import field_events
 from asset_pipeline.field_assets import FieldAssetImporter
 from asset_pipeline.xenogears_disc import XenogearsDisc
 
-FIELDS=(305,273,655,394,542,719,46)
+FIELDS=(305,273,655,394,542,719,46,573)
 
 
 def flow(name,commands,effects=()):
@@ -141,6 +141,20 @@ def main():
             # A later copy to the first rectangle leaves the second as it was.
             cases.append(dict(name='regions-next-542',field=542,view=[texture],flows=steps+[copy(first,112,1028)],checks=[dict(texture=texture,region=expect('542-112-100',copied([(704,112,16),(731,100,20)]),texture))]))
             assert Image.open(output/'expected-542-48-100.png').tobytes()!=Image.open(output/'expected-542-112-100.png').tobytes()
+            # e1 in field 573 copies (448,32,48,32) and three 16-wide
+            # rectangles into overlapping destinations at (448..480,0): the
+            # words hold the copy made last, whichever rectangle it was.
+            importer=FieldAssetImporter(disc,573);document=importer.export(Path(temporary)/'573');layouts=importer.texture_layouts
+            clean573=importer.texture_words.copy()
+            def copies573(steps):
+                importer.texture_words=clean573.copy()
+                for sx,sy,width,height,dx,dy in steps:importer.texture_words[dy:dy+height,dx:dx+width]=clean573[sy:sy+height,sx:sx+width]
+                return importer
+            patched={region['texture'] for patch in ('0103','014a','01a5') for region in document['texture_regions'][patch]}
+            for name,order in (('573-wide-then-narrow',('0103','014a','01a5')),('573-narrow-then-wide',('014a','01a5','0103'))):
+                rectangles=dict(zip(('0103','014a','01a5'),((448,32,48,32,448,0),(448,64,16,32,448,0),(464,96,16,32,464,0))))
+                cases.append(dict(name='regions-'+name,field=573,view=sorted(patched),flows=[flow(f'copy-{patch}',[('textures.patch',dict(patch=patch),None)]) for patch in order],checks=[dict(texture=texture,region=expect(f'{name}-{number}',copies573([rectangles[patch] for patch in order]),texture)) for number,texture in enumerate(sorted(patched))]))
+            assert Image.open(output/'expected-573-wide-then-narrow-0.png').tobytes()!=Image.open(output/'expected-573-narrow-then-wide-0.png').tobytes()
             def scrolled(importer,clean,animation,ticks,velocity=None):
                 # US strip animation: each tick adds the velocity to a 16-bit
                 # accumulator; the band is its source shifted left by

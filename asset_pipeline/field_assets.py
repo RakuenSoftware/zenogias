@@ -309,6 +309,30 @@ class FieldAssetImporter:
         result[(words!=0)&(result==0)]=1
         return result|(words&0x8000)
 
+    def texel_words(self, texture):
+        """VRAM word column and row each pixel of an installed texture reads.
+
+        A page texture reads (tx + u // packing, ty + v); an atlas pastes each
+        region tile with an 8-texel edge copy, whose texels read the clamped
+        edge of the tile.
+        """
+        _,status,clut,*region=texture.split('-');status=int(status,16)
+        tx,ty,depth=(status&15)*64,((status>>4)&1)*256,(status>>7)&3;packing={0:4,1:2,2:1}[depth]
+        def page(u,v,width,height):
+            x=np.arange(u,u+width,dtype=np.int32)[None,:];y=np.arange(v,v+height,dtype=np.int32)[:,None]
+            return np.broadcast_to(tx+x//packing,(height,width)),np.broadcast_to(ty+y,(height,width))
+        if region and region[0]=='atlas':
+            width,height,regions=self.texture_layouts[texture]
+            columns=np.full((height,width),-1,dtype=np.int32);rows=np.full((height,width),-1,dtype=np.int32)
+            for u,v,w,h,x,y in regions:
+                tile_columns,tile_rows=page(u,v,w,h)
+                padded_columns=np.pad(tile_columns,8,mode='edge');padded_rows=np.pad(tile_rows,8,mode='edge')
+                bottom,right=min(height,y+h+16),min(width,x+w+16)
+                columns[y:bottom,x:right]=padded_columns[:bottom-y,:right-x];rows[y:bottom,x:right]=padded_rows[:bottom-y,:right-x]
+            return columns,rows
+        u,v,width,height=tuple(map(int,region)) if region else (0,0,256,256)
+        return page(u,v,width,height)
+
     def texture(self, status, clut, rect=None, *, layout=None):
         if layout is not None:
             width,height,regions=layout
@@ -893,11 +917,34 @@ class FieldAssetImporter:
                 # pixels its rectangle can change, drawn into the live picture.
                 if any(patch in palette_uploads for patches in groups.values() for patch in patches):raise ValueError('Interacting texture uploads need combined conversion.')
                 base=np.asarray(originals[texture].convert('RGBA'));masks=[]
+                columns_of,rows_of=self.texel_words(texture)
                 for target,patches in groups.items():
                     mask=np.zeros(base.shape[:2],dtype=bool)
                     for patch in patches:mask|=(np.asarray(decoded[patch][texture].convert('RGBA'))!=base).any(axis=2)
-                    if any((mask&other).any() for other in masks):raise ValueError('Interacting texture animation regions need combined conversion.')
-                    masks.append(mask)
+                    # A copy (e1, 80091bbc) rewrites every word of its rectangle,
+                    # so where rectangles overlap the picture keeps the copy made
+                    # last: the region is then the texels read from the written
+                    # words, drawn in execution order. That holds while no copy
+                    # changes a palette (the texels outside its words) and none
+                    # reads a rectangle another copy writes.
+                    dx,dy,width,height=target
+                    footprint=(columns_of>=dx)&(columns_of<dx+width)&(rows_of>=dy)&(rows_of<dy+height)
+                    recolours=bool((mask&~footprint).any())
+                    if recolours:
+                        # A palette copy recolours texels outside its words.
+                        if any((mask&other).any() for other,_ in masks):raise ValueError('Interacting texture animation regions need combined conversion.')
+                    else:
+                        if any((footprint&other).any() for other,palette in masks if palette):raise ValueError('Interacting texture animation regions need combined conversion.')
+                        if any((footprint&other).any() for other,_ in masks):
+                            for patches_of in groups.values():
+                                for patch in patches_of:
+                                    operation=operations[patch]
+                                    if isinstance(operation,bytes) and operation[:1]!=b'\xe1':continue
+                                    sx,sy,w,h=(struct.unpack_from('<6H',operation,1) if isinstance(operation,bytes) else operation)[:4]
+                                    if any(sx<x+wd and x<sx+w and sy<y+ht and y<sy+h for x,y,wd,ht in groups):raise ValueError('A texture copy reads a rectangle another copy writes.')
+                        mask=footprint
+                    if not mask.any():continue
+                    masks.append((mask,recolours))
                     rows,columns=np.nonzero(mask);left,top,right,bottom=int(columns.min()),int(rows.min()),int(columns.max())+1,int(rows.max())+1
                     cover=np.zeros((bottom-top,right-left,4),dtype=np.uint8);cover[mask[top:bottom,left:right]]=255
                     cover_name=f'region-mask-{len(masks)-1}-{texture}';Image.fromarray(cover,'RGBA').save(destination/(cover_name+'.png'))

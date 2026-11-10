@@ -235,6 +235,19 @@ class FieldAssetTests(unittest.TestCase):
         self.assertEqual(image.getpixel((0, 0)), (255, 0, 0, 255))
         self.assertEqual(image.getpixel((1, 0)), (0, 0, 0, 0))
 
+    def test_texel_words_map_page_and_padded_atlas_pixels_to_vram(self):
+        # Overlapping e1 rectangles are drawn by the words each texel reads.
+        importer=object.__new__(FieldAssetImporter);importer.textures={}
+        importer.texture_words=np.zeros((512,1024),dtype=np.uint16)
+        columns,rows=importer.texel_words('texture-0001-0000-4-2-8-3')
+        # 4-bit page 1 (x 64): four texels share a word.
+        self.assertEqual(columns.tolist(),[[65,65,65,65,66,66,66,66]]*3);self.assertEqual(rows[:,0].tolist(),[2,3,4])
+        key=importer.texture(0x105,0,layout=(40,40,[(2,0,4,4,0,0)]))
+        columns,rows=importer.texel_words(key)
+        # 16-bit page (320,0): tile texels 8..11 read words 322..325; the edge copy clamps.
+        self.assertEqual(columns[8,:14].tolist(),[322]*9+[323,324,325,325,325])
+        self.assertEqual(rows[:14,8].tolist(),[0]*9+[1,2,3,3,3])
+
     def test_tim_upload_replaces_pixels_and_its_palette_row(self):
         # fe 77 / US80070340: pixels go to the instruction's (x,y); the palette
         # goes to (0,0xe8+row), or stays at the TIM's rectangle for row 0xff.
