@@ -287,6 +287,25 @@ class FieldAssetTests(unittest.TestCase):
         self.assertEqual(columns[8,:14].tolist(),[322]*9+[323,324,325,325,325])
         self.assertEqual(rows[:14,8].tolist(),[0]*9+[1,2,3,3,3])
 
+    def test_live_composed_pictures_decode_like_installed_textures(self):
+        # The runtime composer decodes each pixel from the word and texel its map names; with random
+        # words that must match the installed decode of 4-bit, 8-bit atlas and 16-bit atlas pictures.
+        importer=object.__new__(FieldAssetImporter);importer.textures={}
+        importer.texture_words=np.random.default_rng(7).integers(0,1<<16,(512,1024),dtype=np.uint16)
+        importer.texture_words[3,40:44]=0
+        keys=['texture-0001-00c2-4-2-24-9',importer.texture(0x88,(491<<6)|0,layout=(64,48,[(5,1,9,7,0,0),(30,40,12,6,30,20)])),importer.texture(0x115,0,layout=(40,40,[(2,0,4,4,0,0)]))]
+        importer.texture(1,0xc2,(4,2,24,9))
+        for key in keys:
+            _,status,clut,*_=key.split('-');status=int(status,16);clut=int(clut,16)
+            columns,rows,subs=importer.texel_sources(key);source=np.where(columns>=0,((rows*1024+columns)<<2)|np.maximum(subs,0),-1)
+            pixels=FieldAssetImporter.compose_picture(importer.texture_words,source,(status>>7)&3,((clut&63)*16,clut>>6))
+            self.assertTrue(np.array_equal(pixels,np.asarray(importer.textures[key].convert('RGBA'))),key)
+        # The mode-5 rectangle (320,255,320,255): only a picture reading unwritten words there waits on the old frame.
+        importer.texture_words[255:510,320:640]=0
+        found=importer.old_frame_pictures();self.assertIn(keys[2],found);self.assertNotIn(keys[0],found);self.assertNotIn(keys[1],found)
+        self.assertTrue(importer.reads(keys[1],(0,491,8,1)))
+        self.assertFalse(importer.reads(keys[1],(0,490,256,1)))
+
     def test_tim_upload_replaces_pixels_and_its_palette_row(self):
         # fe 77 / US80070340: pixels go to the instruction's (x,y); the palette
         # goes to (0,0xe8+row), or stays at the TIM's rectangle for row 0xff.

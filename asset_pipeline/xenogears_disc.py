@@ -272,6 +272,38 @@ class XenogearsDisc:
         return dict(file=destination.name,sha256=hashlib.sha256(destination.read_bytes()).hexdigest(),source=source,
                     duration=float(probe['format']['duration']),size=[320,224],audio_channels=audio.get('channels',0))
 
+    def movie_frames(self, file_number, *, first_frame, final_frame, sector_offset=0):
+        """Decode STR frames first..final as the 16-bit words a texture movie (fe 67) writes.
+
+        The decoder (801d3538 with mode 0) asks the MDEC for 15-bit output
+        without the STP bit (801d46a0), so each channel keeps its top five bits
+        and bit 15 is clear. Reading starts sector_offset sectors into the file
+        and the sector filter (801d6040) drops sectors until the first frame;
+        a frame is complete once its last sector has arrived. Returns the words
+        (frames, 224, 320) and, per frame, the sectors read up to its end.
+        """
+        import subprocess
+        import tempfile
+        import numpy as np
+        data, _ = self.movie(file_number)
+        sectors = len(data)//2352
+        if not 0 <= sector_offset < sectors:raise ValueError('Invalid movie sector offset.')
+        video = [(index, struct.unpack_from('<I', data, index*2352+32)[0]) for index in range(sectors)
+                 if data[index*2352+24:index*2352+28] == bytes.fromhex('60010180')]
+        numbers = sorted({number for _, number in video})
+        if any(number for index, number in video if index < sector_offset and number >= first_frame):raise ValueError('A texture movie reads its first frame before the sector offset.')
+        if first_frame not in numbers or final_frame not in numbers or first_frame > final_frame:raise ValueError('Texture movie range is outside the original STR stream.')
+        ends = {number: index for index, number in video}
+        with tempfile.TemporaryDirectory(prefix='xeno-str-') as temporary:
+            original = Path(temporary)/'movie.str';original.write_bytes(data)
+            raw = subprocess.run(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-i',str(original),'-map','0:v:0',
+                                  '-f','rawvideo','-pix_fmt','rgb24','-'],check=True,capture_output=True).stdout
+        frames = np.frombuffer(raw, dtype=np.uint8)
+        if frames.size % (320*224*3) or frames.size//(320*224*3) != len(numbers):raise ValueError('Decoded movie frames do not match the STR frame numbers.')
+        frames = frames.reshape(-1, 224, 320, 3)[numbers.index(first_frame):numbers.index(final_frame)+1].astype(np.uint16)
+        words = (frames[..., 0] >> 3) | ((frames[..., 1] >> 3) << 5) | ((frames[..., 2] >> 3) << 10)
+        return words.astype(np.uint16), [ends[number]+1-sector_offset for number in range(first_frame, final_frame+1)]
+
     def install_archive(self, destination):
         """Preserve every positive FAT resource and raw XA movie sectors."""
         import hashlib
