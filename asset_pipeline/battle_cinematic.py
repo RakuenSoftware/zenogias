@@ -187,6 +187,63 @@ class BattleCinematicCompiler:
             self.program['catalog'].extend(program['catalog'])
             for timeline_id,timeline in program['timelines'].items():self.timeline(actor,timeline_id,timeline)
 
+    def event_bank(self,actor,target,action,current):
+        """The auxiliary resource one event-issued Gear action starts from and leaves bound.
+
+        Gear opcode 04 binds an auxiliary resource to the Gear until another
+        04 replaces it, and opcode 05 works on whatever is bound. An event
+        plays its actions one after another (OP23 waits), so an action without
+        its own leading 04 runs on the resource the previous action of that
+        Gear left. Returns (bank to start from or None, bank left bound). A
+        resource that only such a scripted action selects is added to the rig.
+        """
+        if not hasattr(self,'_probe'):
+            field,battle,options=self._arguments
+            self._probe=BattleCinematicCompiler(self.disc,field,battle,**options);self._probed={}
+        probe=self._probe;rig=self.rigs[self.context['actors'][actor]['rig']]
+        if 32<=action<48 or action>=80:return None,current
+        def attempt(bank):
+            for _ in range(4):
+                probe.context=deepcopy({name:value for name,value in self.context.items() if name!='declare_clone'});probe.context['declare_clone']=probe.declare_clone
+                compiler=GearEventCompiler(rig,action,actor,bank,target,origin=actor,context=dict(probe.context,cinematic_without_damage_display=True),identity=f'probe.{actor}.{action}.{bank}')
+                try:compiler.compile();return compiler.bank
+                except ValueError as error:
+                    message=str(error)
+                    if not (message.startswith('Gear auxiliary resource ') and message.endswith(' was not converted.')):raise
+                    resource=int(message.split()[3]);data=self.disc.file(self.disc.dirs[42]+resource-2)
+                    if resource in rig.auxiliary_data or not data:raise
+                    rig.auxiliary_data[resource]=data
+            raise ValueError('Unresolved Gear auxiliary resource chain.')
+        try:return None,attempt(None) or current
+        except ValueError as error:
+            if current is None or str(error)!='Gear auxiliary setup has no converted resource.':return None,current
+        try:return current,attempt(current) or current
+        except ValueError:return None,current
+
+    def carry_event_banks(self):
+        """Give each event-issued Gear action the auxiliary resource the routine's previous action left bound."""
+        for flow in self.program['catalog']:
+            sites={}
+            for node in flow['nodes'].values():
+                for edge in node['transitions']:
+                    source=edge.get('source',{})
+                    if 'pc' in source and 'bytes' in source:sites.setdefault(source['pc'],[]).append(edge)
+            carried={};expected=None
+            for pc in sorted(sites):
+                raw=bytes.fromhex(sites[pc][0]['source']['bytes'])
+                # Only a straight run of instructions is known to execute in order.
+                if pc!=expected:carried={}
+                expected=pc+len(raw)
+                if raw[:1] in (b'\x00',b'\x01'):expected=None
+                for edge in sites[pc]:
+                    for command in edge.get('commands',[]):
+                        args=command['args']
+                        if command['type']!='battle.rig_action' or 'damage_type' in args or 'bank' in args:continue
+                        actor=str(args['actor']);start,left=self.event_bank(actor,str(args['target']),args['action'],carried.get(actor))
+                        if start is not None:args['bank']=start
+                        if left is not None:carried[actor]=left
+                    break
+
     def convertible(self,actor,target,action,damage_types=(0,2,4,5)):
         """Dry-run one root action with all requests it makes; installs nothing into this program."""
         if not hasattr(self,'_probe'):
@@ -210,6 +267,7 @@ class BattleCinematicCompiler:
         choreography=BattleChoreographyCompiler.from_disc(self.disc,self.choreography_bundle)
         self.program['catalog']=choreography['catalog']+self.program['catalog']
         self.program['world'].update(deepcopy(choreography['world']))
+        if not self.context.get('cinematic_without_damage_display',False):self.carry_event_banks()
         for flow in list(self.program['catalog']):
             for key,node in list(flow['nodes'].items()):
                 for edge in node['transitions']:

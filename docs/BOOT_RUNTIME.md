@@ -1135,8 +1135,10 @@ starts (OP23/OP38) are separate `.event` variants without hit displays.
 The desert duel 62:2 installs its event this way. `BattleAssetImporter.EVENTLESS` names
 the halted events still installed without their program: 2:2 (its closing OP24, 801e7700,
 chains into the scripted formation 2:0, which is not installed, and its opening uses
-OP42/OP43) and Calamity 70:15 (its closing scene plays Gear action 70 on an auxiliary
-resource bound by an earlier scripted action, which the Gear linker does not carry). `BattleEventCompiler.link_requests`
+OP42/OP43) and Calamity 70:15 (its closing scene plays Calamity's Gear action 22, whose
+bone transform track, Gear opcode 1d, has no rig command). Scripted Gear actions carry the
+auxiliary resource the routine's previous action left bound (`carry_event_banks`), which
+Weltall's action 70 in that scene needs. `BattleEventCompiler.link_requests`
 lists the `compiler.*` sprite requests that still have no linker; a program holding one
 does not install.
 

@@ -247,7 +247,16 @@ class BattleEventCompiler:
                 command('dialogue.portrait',dict(actor=str(self.actor),character=portrait))
             elif op in (0x1e,0x1f):
                 length = 3
-                command('screen.fade',dict(direction='out' if op==0x1e else 'in',ticks=immediate(1)))
+                # Retail 801e7388 (1e) and 801e73d4 (1f) call the battle fader
+                # 800b39c0(frames, 2, c, c, c) with c = ff or 0; OP28 (801e786c)
+                # is its general form. The fader's draw (800b3918) hands its
+                # mode byte to GetTPage (80043a1c) as the blend rate, and rate 2
+                # is background minus foreground: 1e darkens the screen to
+                # black and 1f lets it go. 800b39c0 doubles the frame count
+                # (800b3a14) for its step counter. Battle start leaves the
+                # fader at full strength (800711a0) for a formation with an
+                # event, which is why an opening 1f reveals the scene.
+                command('screen.color_effect',dict(color=[1.0,1.0,1.0] if op==0x1e else [0.0,0.0,0.0],opacity=1,blend='subtract',ticks=immediate(1)*2,clock='actors',**(dict(release_when_zero=True) if op==0x1f else {})))
             elif op in (0x1c,0x1d):
                 length=1
                 effects.append(dict(op='set',path=['battle_script','camera_mode'],value=2 if op==0x1c else 1))
