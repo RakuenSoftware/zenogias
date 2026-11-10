@@ -270,7 +270,19 @@ def main():
                 finish(cpu,0x8007b578);expected=struct.unpack('<H',cpu.mem_read(0xd3426,2))[0]
                 state['battle_ai']['enemies']['3']['words'].update({'1':mask,'3':0xbeef})
                 case(f'first_masked_status_{mask}_{sorted(statuses.items())}',BattleEnemyCompiler(code+bytes.fromhex('fdffffff'),0,8,3),state,[(['battle_ai','enemies','3','words','3'],expected)])
-            print('XENO_ENEMY_STORY_OPCODE_SOURCE_PASS opcodes=05,2c.2,47,58,62')
+            # The other converted words of 2c (table 8006fbdc): +4e, +7e..+8e, +34..+38. An empty mask reads
+            # the zeroed sentinel after the eleven combatants.
+            for selector,offset in ((0,0x4e),(3,0x7e),(4,0x80),(6,0x84),(11,0x8e),(21,0x34),(23,0x38)):
+                name=BattleEnemyCompiler.WORD_PROPERTIES[selector]
+                for mask in (0x20,0x408,0):
+                    code=bytes((0x2c,3,selector,1));cpu=machine(code);state=world();cpu.mem_write(0xd3422,struct.pack('<H',mask));cpu.mem_write(0xd3426,struct.pack('<H',0xbeef))
+                    for slot in range(11):
+                        value=(slot*0x1111+selector)&0xffff
+                        state['battle_slots'][str(slot)].update(filled=True,**{name:value});cpu.mem_write(0xccce8+slot*0x170+offset,struct.pack('<H',value))
+                    finish(cpu,0x8007b578);expected=struct.unpack('<H',cpu.mem_read(0xd3426,2))[0]
+                    state['battle_ai']['enemies']['3']['words'].update({'1':mask,'3':0xbeef})
+                    case(f'first_masked_word_{selector}_{mask}',BattleEnemyCompiler(code+bytes.fromhex('fdffffff'),0,8,3),state,[(['battle_ai','enemies','3','words','3'],expected)])
+            print('XENO_ENEMY_STORY_OPCODE_SOURCE_PASS opcodes=05,2c.0-11.21-23,47,58,62')
             # --- Commands that write encounter state: 28, 29, 2b, 4f, 63, 69, 74.
             # Each dispatcher table entry is a stub whose only call is the handler emulated below.
             assert [table_handler(opcode) for opcode in (0x28,0x29,0x2b,0x4f,0x50,0x63,0x69,0x74)]==[0x8007b3b0,0x8007b3e4,0x8007b4b8,0x8007cea4,0x8007cfb8,0x8007e154,0x8007e674,0x8007e934]

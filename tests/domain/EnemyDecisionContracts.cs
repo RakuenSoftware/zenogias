@@ -181,6 +181,16 @@ internal static class EnemyDecisionContracts
                 case "hidden_state":actor.HiddenState=property.Value.GetByte();break;
                 case "member":actor.Member=property.Value.GetInt32();break;
                 case "agility":if(actor.Filled)actor.Character.Agility=property.Value.GetInt32();break;
+                case "status80":if(actor.Filled)actor.Character.Status80=property.Value.GetInt32();break;
+                case "status82":if(actor.Filled)actor.Character.Status82=property.Value.GetInt32();break;
+                case "status86":if(actor.Filled)actor.Character.Status86=property.Value.GetInt32();break;
+                case "status88":if(actor.Filled)actor.Character.Status88=property.Value.GetInt32();break;
+                case "status8a":if(actor.Filled)actor.Character.Status8a=property.Value.GetInt32();break;
+                case "status8c":if(actor.Filled)actor.Character.Status8c=property.Value.GetInt32();break;
+                case "status8e":if(actor.Filled)actor.Character.Status8e=property.Value.GetInt32();break;
+                case "status34":if(actor.Filled)actor.Character.Status34=property.Value.GetInt32();break;
+                case "status36":if(actor.Filled)actor.Character.Status36=property.Value.GetInt32();break;
+                case "status38":if(actor.Filled)actor.Character.Status38=property.Value.GetInt32();break;
                 case "gear_agility":if(actor.Filled)actor.Character.Gear.Agility=property.Value.GetInt32();break;
                 case "action_modifier":actor.ActionModifier=property.Value.GetInt32();break;
                 case "ether":if(actor.Filled)actor.Character.Ether=property.Value.GetInt32();break;

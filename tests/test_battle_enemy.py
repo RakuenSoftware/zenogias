@@ -86,7 +86,11 @@ class BattleEnemyTests(unittest.TestCase):
         self.assertNotIn('when',choices[11]);self.assertEqual(choices[11]['effects'],[dict(op='set',path=output,value=0)])
         hp=self.compile('2c 03 01 01 fd ff ff ff')['nodes']['pc.0000.context.0']['transitions']
         self.assertEqual(hp[11]['effects'][0]['value_path'],['battle_slots','11','hp'])
-        for selector in (0,3,23):
+        # 8006fbdc: 0 is +4e, 4 the status word +80, 23 the status word +38; the sentinel reads zero.
+        for selector,name in ((0,'max_hp'),(4,'status80'),(11,'status8e'),(23,'status38')):
+            other=self.compile(f'2c 03 {selector:02x} 01 fd ff ff ff')['nodes']['pc.0000.context.0']['transitions']
+            self.assertEqual(other[5]['effects'][0]['value_path'],['battle_slots','5',name]);self.assertEqual(other[11]['effects'],[dict(op='set',path=output,value=0)])
+        for selector in (12,20,24):
             with self.subTest(selector=selector),self.assertRaisesRegex(ValueError,'word-property'):self.compile(f'2c 03 {selector:02x} 01 fd ff ff ff')
 
     def effects(self,flow):
@@ -119,7 +123,7 @@ class BattleEnemyTests(unittest.TestCase):
             [(actor+['agility'],10),(actor+['ether'],0x2e),(actor+['max_hp'],400),(actor+['hp'],350),(actor+['status7e'],0xffff)])
         for selector in (0,1,5,7,8,10,23,24):
             with self.subTest(byte=selector),self.assertRaisesRegex(ValueError,'byte-property'):self.compile(f'28 {selector:02x} 01 00 fd ff ff ff')
-        for selector in (2,4,12,23,24):
+        for selector in (2,6,12,20,24):
             with self.subTest(word=selector),self.assertRaisesRegex(ValueError,'word-property'):self.compile(f'29 {selector:02x} 01 00 fd ff ff ff')
 
     def test_target_byte_property_requires_a_proven_self_mask(self):

@@ -49,7 +49,9 @@ class BattleEnemyCompiler:
 
     # Entity-record fields reached through 80079ed8 (bytes) and 8007a280 (words).
     BYTE_PROPERTIES={6:'agility',9:'ether'}
-    WORD_PROPERTIES={0:'max_hp',1:'hp',3:'status7e'}
+    # Word table 8006fbdc (24 cases at 8007a2a8..8007a5e4, 0x24 bytes apart): 0 +4e, 1 +4c, 2..11 the status words
+    # +7c..+8e, 12..20 +110..+12a, 21..23 the status words +34..+38.
+    WORD_PROPERTIES={0:'max_hp',1:'hp',**{2+index:f'status{0x7c+2*index:x}' for index in range(10)},21:'status34',22:'status36',23:'status38'}
 
     def instruction(self, pc):
         if pc < self.entry or pc + 4 > self.limit or (pc-self.entry) % 4:
@@ -173,7 +175,8 @@ class BattleEnemyCompiler:
                 # word-property table 8006fbdc. Selector 0 is maximum HP +4e,
                 # 1 is current HP +4c and 3 is the status-immunity word +7e.
                 # The store is a raw halfword: no status bit changes with it.
-                if a not in self.WORD_PROPERTIES:raise ValueError(f'Unverified enemy word-property selector {a} at {pc:#x}.')
+                # Selectors 2 and 6 (+7c, +84) are written by the turn rules, not converted as raw stores here.
+                if a not in self.WORD_PROPERTIES or a in (2,6):raise ValueError(f'Unverified enemy word-property selector {a} at {pc:#x}.')
                 effects.append(set_(['battle_slots',str(self.slot),self.WORD_PROPERTIES[a]],b|(c<<8)))
             elif op==0x2b:
                 # Retail 8007b4b8: the target is the first masked entity of
@@ -248,11 +251,13 @@ class BattleEnemyCompiler:
                 # Property2 (word-property table 8006fbdc, entry 8007a2f0) is
                 # the status word +7c. An empty mask selects the zeroed
                 # sentinel entity after the eleven combatants.
-                if b not in (1,2):raise ValueError('Unverified enemy word-property selector.')
+                # The same table reads the other words: 0 maximum HP +4e, 2..11 the status words +7c..+8e and
+                # 21..23 +34..+38 (selectors 12..20, +110..+12a, are not converted).
+                if b not in self.WORD_PROPERTIES:raise ValueError(f'Unverified enemy word-property selector {b} at {pc:#x}.')
                 mask=self.variable('words',c);output=self.variable('words',a)
                 choices=[]
                 for candidate in range(12):
-                    read=[set_(output,0)] if b==2 and candidate==11 else [copy(output,['battle_slots',str(candidate),'hp' if b==1 else 'status7c']),math(output,'bit_and',65535,bits=16)]
+                    read=[set_(output,0)] if b!=1 and candidate==11 else [copy(output,['battle_slots',str(candidate),self.WORD_PROPERTIES[b]]),math(output,'bit_and',65535,bits=16)]
                     choices.append(edge((target,cursor),read,dict(path=mask,op='mask',value=1<<candidate) if candidate<11 else None))
                 self.nodes[name]=dict(transitions=choices);continue
             elif op in (0x39,0x3a):
