@@ -412,7 +412,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                         battle.RemainingAp = actor.ApPerTurn; battle.Chain = 0; battle.PlayerHitMask = 0; battle.FormationCommitted = false;
                         // Retail 80085e78/8008024c clear the Gear input state; 8009a2d4 latches the attack level.
                         battle.GearStep = 0; battle.GearTier = -1; battle.GearTurnLevel = participant.AttackLevel;
-                        if (participant.Mounted && participant.AttackLevel == 3 && battle.Rewards.AdvancedDeathblows)
+                        if (participant.Mounted && participant.AttackLevel == 3 && world.AdvancedDeathblows)
                         {
                             // 8009a6cc..8009a728 rolls for mode 4 here. Its chance needs pilot level 50 (8009a4dc).
                             if (actor.Level >= 50) return new(false, "Unconverted Gear mode-4 entry.");
