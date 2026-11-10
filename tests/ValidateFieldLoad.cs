@@ -6,8 +6,8 @@ using Wol.Engine;
 namespace Xeno.Tests;
 
 /// <summary>Load check, not a route check: each installed field is entered from an earned campaign at its entry,
-/// every actor script must initialize and the room must run idle for a few seconds without a conversion or
-/// presentation failure. No input, variables or positions are changed.
+/// every actor script must initialize and the room must run idle for a few seconds (180 original game ticks, driven
+/// one per frame) without a conversion or presentation failure. No input, variables or positions are changed.
 /// Arguments: --assets-root=, --world= (earned save), --fields=F[:entry],F[:entry]..., --capture-prefix=</summary>
 public partial class ValidateFieldLoad:Node
 {
@@ -31,7 +31,7 @@ public partial class ValidateFieldLoad:Node
             foreach(string item in fields)
             {
                 string[] parts=item.Split(':');int field=int.Parse(parts[0]),entry=parts.Length>1?int.Parse(parts[1]):0;
-                loop.ChangeField(field,entry);int idle=0;bool initialized=false;
+                loop.ChangeField(field,entry);int idle=0,ticks=0;bool initialized=false;
                 for(int tick=0;tick<3000 && idle<180;tick++)
                 {
                     if(loop.Failure!="")break;
@@ -40,6 +40,9 @@ public partial class ValidateFieldLoad:Node
                     var view=loop.FieldView;if(view?.ScriptState==null)continue;
                     if(!initialized && view.ScriptState.InitializedCount==view.ScriptState.Entities.Length)initialized=true;
                     if(initialized){idle++;if(view.Field.Dialogues.Count>0 && tick%20==0)view.Field.AdvanceDialogue();}
+                    // The loop's own physics callback is off; run exactly one original game tick per frame, as the
+                    // other validators do. Without it no source frame passes and a startup that yields never resumes.
+                    loop._PhysicsProcess(1d/loop.SceneTickHz);ticks++;
                 }
                 if(loop.Failure!="" || !initialized)
                 {
@@ -55,7 +58,7 @@ public partial class ValidateFieldLoad:Node
                             int slot=-1;for(int index=0;index<names.Count;index++)if(names[index].EndsWith($".actor.{actor}.script.0"))slot=index;
                             if(slot>=0)GD.Print($"XENO_FIELD_LOAD_WAITING field={field} actor={actor} status={events.Status(slot)} instruction={events.Instruction(slot)} suspended={events.IsSuspended(slot)}");
                         }
-                    }GD.Print($"XENO_FIELD_LOAD_FAILED field={field} entry={entry} reason={reason}");
+                    }GD.Print($"XENO_FIELD_LOAD_FAILED field={field} entry={entry} ticks={ticks} reason={reason}");
                     failed.Add(field.ToString());loop.Failure="";loop.Paused=true;continue;
                 }
                 if(prefix!="")
@@ -63,7 +66,7 @@ public partial class ValidateFieldLoad:Node
                     await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);
                     using var image=GetViewport().GetTexture().GetImage();image.SavePng($"{prefix}{field}.png");
                 }
-                GD.Print($"XENO_FIELD_LOADED field={field} entry={entry} actors={loop.FieldView!.ScriptState!.Entities.Length}");loaded++;
+                GD.Print($"XENO_FIELD_LOADED field={field} entry={entry} actors={loop.FieldView!.ScriptState!.Entities.Length} ticks={ticks}");loaded++;
             }
             if(failed.Count>0){GD.Print($"XENO_FIELD_LOAD_SUMMARY loaded={loaded} failed={string.Join(',',failed)}");GetTree().Quit(1);return;}
             GD.Print($"XENO_FIELD_LOAD_PASS fields={loaded}");GetTree().Quit();

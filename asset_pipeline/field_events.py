@@ -15,11 +15,8 @@ from .text import messages
 # Fields whose complete event scripts have been checked on the chronological route.
 VERIFIED_FIELDS=frozenset((490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 278, 280, 281, 282, 287, 288, 289, 290, 291, 292, 293, 295, 299, 301, 302, 304, 515,
     # S03 Bledavik and the tournament. Not yet: 125/130 (two-colour sprite layers, fe 5f/9a modes 1-2), 102/129 (sound
-    # 359 needs sample bank 2 under an unproven field bank 6), 101 (d8 model swivel on a rig actor), 109/110/122 (init
-    # flows stall in the runtime: 109/110 actor 13 at its op 59 steer + one-frame wait, 122 actor 16 at its awaited op 10
-    # walk, with the actors after them in the init chain never starting; those inits read no story value the
-    # progress-52 save leaves unset, so the save is not the cause).
-    103, 104, 105, 106, 107, 108, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 123, 124, 126, 127, 128, 131, 148, 149, 305, 306, 307))
+    # 359 needs sample bank 2 under an unproven field bank 6), 101 (d8 model swivel on a rig actor).
+    103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 126, 127, 128, 131, 148, 149, 305, 306, 307))
 
 # Campaign cells at [8005a39c] (0x8006d634) that field scripts share with the world-map program
 # (private FAT file 37). The map readers and writers are cited in runtime/WorldMapTravelState.cs.
@@ -3354,6 +3351,7 @@ class FieldEventCompiler:
             completed = ['requests', f'{self.actor}.{self.slot}', 'completed']
             flow = dict(id=self.id, journal_transitions=False, auto_start=True, entry=self.node_name(self.entries[self.slot]), nodes=self.nodes)
             if self.slot == 0:
+                self.run_startup_pass()
                 flow['when'] = dict(path=['entities', str(self.actor), 'initialized'], value=False)
                 # Native startAllEntityScripts runs actor initializers in order.
                 # An offline expansion (such as F7's RNG timer flow) may wait;
@@ -3447,6 +3445,63 @@ class FieldEventCompiler:
     @staticmethod
     def node_name(pc, stack=()):
         return f'pc.{pc:04x}' + ('.return.' + '.'.join(f'{p:04x}' for p in stack) if stack else '')
+
+    # Retail startup pass (US 80071768 -> 800a28d4, branch 800a2de0): each actor's script 0 is run once, in
+    # actor order, by 800a1ec8 with budget 0xffff and 800affec (the frame-yield gate) cleared (800a2f18).
+    # 800a1ec8 only stops when an op sets both 800b00c0 and 800affec (00 at 800a1b70, 800a0874, 800a0be8,
+    # 800a1954) or after 0x400 executions (800a1ef8). A per-frame yield therefore ends nothing here:
+    # 59 (8009f4cc steer step) and 5a (8009524c stop) set only 800b00c0 and advance pc; 26 (8009dd34)
+    # counts its frame counter down once per execution; 10 (80098cac) re-executes its step op 10 01
+    # until +0x102 reaches 0 and then stores the destination (80098f20..80099020). Up to the first instruction that waits for something outside the actor's own
+    # script (a camera, dialogue, another actor...), the startup therefore spends no field frame.
+    STARTUP_YIELDS = {'59': 'wait', '5a': 'wait', '26': 'wait', '10': 'actor.move'}
+    STARTUP_BUDGET = 0x400
+
+    def run_startup_pass(self):
+        """Give the self-contained prefix of an actor initializer its retail zero-frame timing."""
+        def kind(edge):
+            source = edge.get('source', {}).get('bytes', '')
+            awaited = [command for command in edge.get('commands', []) if command.get('await')]
+            if not awaited:return 'plain'
+            for prefix, command_type in self.STARTUP_YIELDS.items():
+                if source.startswith(prefix) and len(awaited) == 1 and awaited[0]['type'] == command_type:
+                    if command_type == 'wait' and 'ticks' not in awaited[0].get('args', {}):return 'external'
+                    return command_type
+            return 'external'
+        prefix, order, executions, stack = set(), [], 0, [(self.node_name(self.entries[self.slot]), ())]
+        while stack:
+            name, path = stack.pop()
+            if name in path:return  # a source loop: its length is not bounded by the startup budget
+            if name in prefix or name not in self.nodes:continue
+            prefix.add(name);order.append(name)
+            for edge in self.nodes[name]['transitions']:
+                executions += 1
+                if 'end' in edge or edge.get('to', '').endswith('.parked'):continue
+                found = kind(edge)
+                if found == 'external':continue
+                if found == 'wait':executions += edge['commands'][-1]['args']['ticks']
+                if edge.get('to'):stack.append((edge['to'], path + (name,)))
+        if executions > self.STARTUP_BUDGET:return
+        for name in order:
+            for edge in self.nodes[name]['transitions']:
+                found = kind(edge)
+                if found == 'wait':
+                    for command in edge['commands']:
+                        if command['type'] == 'wait':command['args']['ticks'] = 0
+                elif found == 'actor.move':
+                    # The walk's steps all run inside the pass. A walk onto the actor's own point keeps its
+                    # facing (80098e98: no 8004b32c call) and stores the destination; anything else keeps
+                    # the shared engine's walk.
+                    waiting = edge['to'];target = self.nodes[waiting]['transitions'][0]['to']
+                    own = ['entities', str(self.actor)];snap = name + '.startup'
+                    walk = dict(automatic=True, commands=edge.pop('commands'), to=waiting, source=edge.get('source'))
+                    edge['to'] = snap
+                    self.nodes[snap] = dict(transitions=[
+                        dict(automatic=True, when={'all': [dict(path=own + ['destination', axis], value_path=own + ['position', axis]) for axis in ('x', 'z')]},
+                             effects=[dict(op='copy', path=own + ['position', 'y'], value_path=own + ['destination', 'y'])],
+                             commands=[dict(type='actor.position', args=dict(actor=str(self.actor)), args_from=dict(position=own + ['position']), **{'await': False})],
+                             to=target, source=edge.get('source')),
+                        walk])
 
     def schedule_cycles(self):
         """Yield unblocked polling cycles to the shared engine's next logical tick.

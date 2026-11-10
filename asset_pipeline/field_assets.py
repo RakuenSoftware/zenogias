@@ -24,7 +24,7 @@ LAIR_FIELDS=(74,75,76,77,78,79,80,81,82,83,84)
 
 # Segment S03 (Bledavik, festival and tournament) fields whose scripts and assets convert and that load and run
 # idle from an earned campaign (tests/validate_field_load.tscn). See field_events.VERIFIED_FIELDS for the rest.
-S03_FIELDS=(103,104,105,106,107,108,111,112,113,114,115,116,117,118,119,120,121,123,124,126,127,128,131,148,149,305,306,307)
+S03_FIELDS=(103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,126,127,128,131,148,149,305,306,307)
 
 
 class FieldAssetImporter:
