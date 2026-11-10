@@ -56,7 +56,7 @@ class AudioInstallationReuse(unittest.TestCase):
                 reads.append(index)
                 if index==24:return bank(0)
                 if index in (3003,3004):return bank(3005-index)
-                if index in (2002,2003,2006,2106,2171,2192,2196):return resource
+                if index in (2002,2003,2006,2100,2106,2171,2192,2196):return resource
                 raise AssertionError(index)
         jobs=[]
         def render(arguments,**_):
@@ -70,11 +70,11 @@ class AudioInstallationReuse(unittest.TestCase):
             AudioAssetImporter(Disc()).render([('gear_sound',bank_index*256+7,folder/f'{bank_index}.wav') for bank_index in (5,173,194,198)])
             self.assertEqual([index for index in reads if 2000<=index<3000],[2003,2171,2192,2196])
             self.assertEqual(jobs,[(256<<16|7,[1,2])]*4)
-            # Vierge 4, Stier 8 and the second Gigafoot model 108 take the same route.
+            # Vierge 4, Stier 8 and both Gigafoot models (102, 108) take the same route.
             del reads[:],jobs[:]
-            AudioAssetImporter(Disc()).render([('gear_sound',bank_index*256+7,folder/f'{bank_index}.wav') for bank_index in (4,8,108)])
-            self.assertEqual([index for index in reads if 2000<=index<3000],[2002,2006,2106])
-            self.assertEqual(jobs,[(256<<16|7,[1,2])]*3)
+            AudioAssetImporter(Disc()).render([('gear_sound',bank_index*256+7,folder/f'{bank_index}.wav') for bank_index in (4,8,102,108)])
+            self.assertEqual([index for index in reads if 2000<=index<3000],[2002,2006,2100,2106])
+            self.assertEqual(jobs,[(256<<16|7,[1,2])]*4)
             with self.assertRaisesRegex(ValueError,'Unverified Gear sound resource'):
                 AudioAssetImporter(Disc()).render([('gear_sound',7*256+7,folder/'7.wav')])
 
