@@ -42,7 +42,7 @@ public partial class MainMenu : CanvasLayer
     /// <summary>Drops the screen without its completion, when its field retires underneath it.</summary>
     public void Abandon()
     {
-        if(!IsOpen)return;_items?.Abandon();_items=null;State.Close();Clear();_closed=null;
+        if(!IsOpen)return;_items?.Abandon();_items=null;_statusScreen?.Abandon();_statusScreen=null;State.Close();Clear();_closed=null;
     }
     private void Clear()
     {
@@ -92,6 +92,7 @@ public partial class MainMenu : CanvasLayer
     {
         if(!IsOpen)return MainMenuResult.None;
         if(_items!=null)return PressItems(input);
+        if(_statusScreen!=null)return PressStatus(input);
         var result=State.Press(input switch
         {
             "up"=>MainMenuInput.Up,"down"=>MainMenuInput.Down,"left"=>MainMenuInput.Left,"right"=>MainMenuInput.Right,
@@ -105,6 +106,12 @@ public partial class MainMenu : CanvasLayer
             if(_items.Open(State)){BuildItems();RefreshItems("");return result;}
             _items=null;
         }
+        if(result==MainMenuResult.Entered && State.Entry==MainMenuEntry.Status)
+        {
+            _statusScreen=new StatusScreenState(Catalog!.Equipment);
+            if(_statusScreen.Open(State)){BuildStatus();RefreshStatus("");return result;}
+            _statusScreen=null;
+        }
         Refresh(result switch
         {
             MainMenuResult.Refused=>"No party member has a Gear.",
@@ -113,6 +120,65 @@ public partial class MainMenu : CanvasLayer
         });
         return result;
     }
+    /// <summary>The Status screen, when it is the one shown.</summary>
+    public StatusScreenState? StatusScreen => _statusScreen;
+    private StatusScreenState? _statusScreen;
+    private Label _page=null!;
+    private readonly Label[] _options=new Label[StatusScreenState.Options];
+    private void BuildStatus()
+    {
+        Clear();_root=new Control();_root.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);AddChild(_root);
+        var backdrop=new ColorRect {Color=new Color(0.015f,0.025f,0.07f,.98f)};backdrop.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);_root.AddChild(backdrop);
+        var margin=new MarginContainer();margin.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);foreach(string side in new[]{"margin_left","margin_right","margin_top","margin_bottom"})margin.AddThemeConstantOverride(side,28);_root.AddChild(margin);
+        var layout=new VBoxContainer();margin.AddChild(layout);
+        layout.AddChild(new Label {Text=Catalog!.Labels[(int)MainMenuEntry.Status],HorizontalAlignment=HorizontalAlignment.Center});
+        var columns=new HBoxContainer {SizeFlagsVertical=Control.SizeFlags.ExpandFill};columns.AddThemeConstantOverride("separation",48);layout.AddChild(columns);
+        _page=new Label {SizeFlagsHorizontal=Control.SizeFlags.ExpandFill,SizeFlagsStretchRatio=3};columns.AddChild(_page);
+        var options=new VBoxContainer {SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};columns.AddChild(options);
+        // The original stacks the options like the main arc: Skills (cursor 2) at the top, Equip (0) at the bottom.
+        for(int option=StatusScreenState.Options-1;option>=0;option--){_options[option]=new Label {CustomMinimumSize=new Vector2(0,30)};options.AddChild(_options[option]);}
+        _status=new Label {AutowrapMode=TextServer.AutowrapMode.WordSmart};layout.AddChild(_status);
+        layout.AddChild(new Label {Text="Up/Down: option   Page Up/Down: member   Confirm: choose   Cancel: back",HorizontalAlignment=HorizontalAlignment.Center,Modulate=new Color(1,1,1,.6f)});
+    }
+    private void RefreshStatus(string status)
+    {
+        var screen=_statusScreen!;var world=State.Campaign!;var catalog=Catalog!;var member=screen.Character;var shown=screen.Shown;var weight=CharacterEquipmentCatalog.Weight(member);
+        var equipment=catalog.Equipment;
+        // Fields of the original character page (801d2ec0, page 0), in its order.
+        string text=$"{world.Names.Resolve(member.Id,catalog.Names[member.Id])}{(member.Mounted?"   (in Gear)":"")}\n"
+            +$"HP {member.Hp}/{member.MaxHp}   EP {member.Ep}/{member.MaxEp}\n"
+            +$"Level {member.Level}   Ether level {member.EtherLevel}\n"
+            +$"Exp {member.PhysicalExp} / {member.EtherExp}   Next {member.PhysicalExpRemaining} / {member.EtherExpRemaining}\n"
+            +$"Weight {weight.Whole}.{weight.Tenth} lbs.\n\n"
+            +$"Attack {shown.Attack}\nHit% {shown.Hit}\nDefense {shown.Defence}\nEvade% {shown.Evade}\nEther {shown.Ether}\nEthDef. {shown.EtherDefence}\nAgility {shown.Agility}\n\n"
+            +$"Weapon: {Named(equipment.Weapons[member.WeaponId].Name)}\n";
+        // 801d8ea4: a gun user's page lists the ammunition rows as well.
+        if(member.CommandLoadout==4)text+=$"Ammunition: {Named(equipment.Weapons[member.Ammunition[0]].Name)}, {Named(equipment.Weapons[member.Ammunition[1]].Name)}, {Named(equipment.Weapons[member.Ammunition[2]].Name)}, {Named(equipment.Weapons[member.Ammunition[3]].Name)}\n";
+        foreach(int accessory in member.Accessories)text+=$"Accessory: {Named(equipment.Accessories[accessory].Name)}\n";
+        _page.Text=text;
+        for(int option=0;option<_options.Length;option++)
+        {
+            bool cursor=screen.Cursor==option;
+            _options[option].Text=(cursor?"> ":"  ")+catalog.StatusOptions[option];_options[option].Modulate=cursor?new Color(1,.9f,.35f):Colors.White;
+        }
+        _status.Text=status;
+    }
+    private static string Named(string name) => name.Length==0?"-":name;
+    private MainMenuResult PressStatus(string input)
+    {
+        var screen=_statusScreen!;
+        int code=input switch { "right"=>0,"down"=>1,"left"=>2,"up"=>3,"accept"=>4,"cancel"=>5,"next"=>9,"previous"=>10,_=>throw new ArgumentException("Unknown Status input: "+input) };
+        var result=screen.Press(code);
+        if(result==StatusScreenResult.Closed){_statusScreen=null;Build();Refresh("");return MainMenuResult.Moved;}
+        RefreshStatus(result switch
+        {
+            StatusScreenResult.Refused=>"This character has no deathblows.",
+            StatusScreenResult.Entered=>OptionLabel(screen)+" is not converted yet.",
+            _=>""
+        });
+        return MainMenuResult.Moved;
+    }
+    private string OptionLabel(StatusScreenState screen) => Catalog!.StatusOptions[screen.Cursor];
     /// <summary>The Items screen, when it is the one shown.</summary>
     public ItemsScreenState? Items => _items;
     private ItemsScreenState? _items;
@@ -175,8 +241,8 @@ public partial class MainMenu : CanvasLayer
             if(@event.IsActionPressed(action,true))
             {
                 GetViewport().SetInputAsHandled();
-                // The shoulder codes (9 and 10) only page the Items list.
-                if(input is "next" or "previous" && _items==null)return;
+                // The shoulder codes (9 and 10) page the Items list and change the Status member.
+                if(input is "next" or "previous" && _items==null && _statusScreen==null)return;
                 Press(input);return;
             }
     }

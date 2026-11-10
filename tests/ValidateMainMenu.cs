@@ -90,13 +90,33 @@ public partial class ValidateMainMenu : Node
             await Action("ui_cancel");
             if(menu.Items!=null || !menu.IsOpen || state.Entry!=MainMenuEntry.Items)throw new Exception("Cancel did not return to the main menu.");
             await Capture(capture,"main-menu-after-items");
+            // Status: cursor 6. It opens on the first member with Skills selected and recalculates the record it shows.
+            members[0].WeaponId=0;members[0].Accessories[0]=1;members[0].Accessories[1]=90;members[0].Armour=77;members[0].AttackBonus=9;members[0].Defence=10;members[0].Agility=19;members[0].WeightBase=60;members[0].WeightExtra=1;members[0].WeightTenths=5;
+            members[2].Accessories[0]=16;members[2].Agility=30;
+            await Action("ui_up",2);await Action("ui_accept");
+            var status=menu.StatusScreen??throw new Exception("The Status entry did not open its screen.");
+            // Martial Wear adds 2 armour, Power Ring 2 attack: 21 + 2 attack, 10 + 2 defence.
+            if(status.Member!=0 || status.Option!=StatusOption.Skills || members[0].Armour!=2 || members[0].AttackBonus!=2 || status.Shown.Attack!=23 || status.Shown.Defence!=12 || status.Shown.Agility!=19)throw new Exception("Showing Fei did not rebuild and display his equipment values.");
+            if(CharacterEquipmentCatalog.Weight(members[0])!=(135,3))throw new Exception("The weight is not shown in pounds.");
+            await Capture(capture,"status-fei");
+            await Action("ui_page_down");
+            // The original shows an agility above 20 as 16.
+            if(status.Member!=1 || status.Character.Id!=2 || members[2].Armour!=1 || status.Shown.Agility!=16)throw new Exception("The next member was not recalculated and shown.");
+            await Capture(capture,"status-citan");
+            await Action("ui_page_up",2);
+            if(status.Member!=2 || status.Character.Id!=3)throw new Exception("The previous member did not wrap.");
+            await Action("ui_down");if(status.Option!=StatusOption.Abilities)throw new Exception("Down did not step from Skills to Abilities.");
+            await Action("ui_down",2);if(status.Option!=StatusOption.Skills)throw new Exception("The option cursor did not wrap.");
+            await Action("ui_cancel");
+            if(menu.StatusScreen!=null || !menu.IsOpen || state.Entry!=MainMenuEntry.Status)throw new Exception("Cancel did not return from Status.");
+            await Action("ui_down",2);
             await Action("ui_cancel");
             if(menu.IsOpen || closed!=1 || state.RememberedCursor!=(int)MainMenuEntry.Items)throw new Exception("Cancel did not leave the menu and remember its cursor.");
             // The fe 99 word preselects File and keeps the remembered cursor.
             if(menu.Present(world,1,1,()=>closed++)!=Error.Ok || state.Entry!=MainMenuEntry.File || !state.GearVariant)throw new Exception("The fe 99 word did not preselect File.");
             await Action("ui_down");await Action("ui_accept");
             if(menu.IsOpen || closed!=2 || state.RememberedCursor!=(int)MainMenuEntry.Items)throw new Exception("Exit did not leave the menu.");
-            GD.Print($"XENO_MAIN_MENU_PASS entries={catalog.Labels.Length} remembered_cursor=1 gear_refused=1 items_list=1 mark_use_swap=1 target_step=1 consume_clear=1 battle_only_inert=1 location_gate=1 drive=1 party_item=1 paging=1 closed={closed}");
+            GD.Print($"XENO_MAIN_MENU_PASS entries={catalog.Labels.Length} remembered_cursor=1 gear_refused=1 items_list=1 mark_use_swap=1 target_step=1 consume_clear=1 battle_only_inert=1 location_gate=1 drive=1 party_item=1 paging=1 status_recalculation=1 status_members=1 agility_quirk=1 closed={closed}");
             GetTree().Quit();
         }
         catch(Exception error){GD.PushError(error.ToString());GetTree().Quit(1);}

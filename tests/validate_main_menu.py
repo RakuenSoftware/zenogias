@@ -134,7 +134,28 @@ def main():
         loops.append(dict(start=cursor,gear_members=gear_members,parameter=parameter,steps=steps,remembered=peek(cpu,0x800594cc,'B')))
     assert any(step['buzz'] for case in loops for step in case['steps']) and any(case['remembered']==0x77 for case in loops)
 
-    fixture=dict(catalog=catalog,gates=gates,dispatches=dispatches,variants=variants,opens=opens,loops=loops)
+    # 801e2be4: the Status loop. Its options, drawing and resource loading are removed; member stepping (801d9704) is real.
+    statuses=[]
+    for index in range(80):
+        cpu=menu_machine();nop_calls(cpu,menu,MENU_BASE,0x801e2be4,0x801e3088,keep={0x801d9704})
+        party=generator.sample(range(11),3);party[generator.choice((1,2,3,3)):]=[];party+=[0xff]*(3-len(party))
+        for slot,member in enumerate(party):poke(cpu,PARTY+0x30+slot,'B',member)
+        poke(cpu,WORK+0x4dc,'B',generator.randrange(3));poke(cpu,WORK+0x33a,'B',3)
+        codes=[generator.choice((1,1,3,3,9,9,10,4,8,0,2,6)) for _ in range(generator.randrange(2,24))]
+        steps=[];feed=iter(codes)
+        def trace(uc,address,size,data,steps=steps,feed=feed,cpu=cpu):
+            if address==0x801e2c90:
+                code=next(feed,5);state=dict(member=uc.reg_read(UC_MIPS_REG_S1)&0xff,cursor=peek(cpu,WORK+0x338,'B'))
+                if steps:steps[-1].update(after=state)
+                poke(cpu,WORK+0x325,'B',code);steps.append(dict(code=code,before=state,shown=False,entered=-1))
+            elif address==0x801e2cb8:steps[-1]['shown']=True
+            elif address in (0x801e2e54,0x801e2eb0,0x801e2ec8):steps[-1]['entered']={0x801e2e54:0,0x801e2eb0:1,0x801e2ec8:2}[address]
+        hook=cpu.hook_add(UC_HOOK_CODE,trace,begin=0x801e2be4,end=0x801e3088)
+        assert run(cpu,0x801e2be4,set())==STOP;cpu.hook_del(hook)
+        statuses.append(dict(party=party,steps=steps))
+    assert any(step['entered']==2 for case in statuses for step in case['steps'])
+
+    fixture=dict(catalog=catalog,statuses=statuses,gates=gates,dispatches=dispatches,variants=variants,opens=opens,loops=loops)
     export=next((argument[9:] for argument in sys.argv if argument.startswith('--export=')),None)
     if export:
         Path(export).write_text(json.dumps(fixture));print(f'XENO_MAIN_MENU_EXPORTED gates={len(gates)} opens={len(opens)} loops={len(loops)}');return
@@ -143,7 +164,7 @@ def main():
         result=subprocess.run(['dotnet','run','--project','tests/domain/XenoDomainContracts.csproj','--','--main-menu-cases='+str(path)],cwd=root,capture_output=True,text=True,timeout=300)
         assert result.returncode==0 and 'XENO_NATIVE_MAIN_MENU_PASS' in result.stdout,result.stdout+result.stderr
         print(result.stdout,end='')
-    print(f'XENO_RETAIL_MAIN_MENU_PASS gates={len(gates)} dispatches={len(dispatches)} variants={len(variants)} opens={len(opens)} loops={len(loops)} steps={sum(len(case["steps"]) for case in loops)}')
+    print(f'XENO_RETAIL_MAIN_MENU_PASS gates={len(gates)} dispatches={len(dispatches)} variants={len(variants)} opens={len(opens)} loops={len(loops)} status_sessions={len(statuses)} steps={sum(len(case["steps"]) for case in loops)}')
 
 if __name__=='__main__':
     main()

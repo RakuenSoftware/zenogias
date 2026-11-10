@@ -78,6 +78,23 @@ public sealed partial class CharacterState
         writer.WriteNumber(nameof(PowerTrait0),PowerTrait0);writer.WriteNumber(nameof(PowerTrait1),PowerTrait1);writer.WriteNumber(nameof(PowerTrait2),PowerTrait2);writer.WriteNumber(nameof(PowerTrait3),PowerTrait3);
         writer.WriteNumber(nameof(WeightBase),WeightBase);
         writer.WriteNumber(nameof(WeightExtra),WeightExtra);
+        writer.WriteNumber(nameof(AttackBonus),AttackBonus);
+        writer.WriteNumber(nameof(DefenceBonus),DefenceBonus);
+        writer.WriteNumber(nameof(AgilityBonus),AgilityBonus);
+        writer.WriteNumber(nameof(EtherBonus),EtherBonus);
+        writer.WriteNumber(nameof(EtherDefenceBonus),EtherDefenceBonus);
+        writer.WriteNumber(nameof(HitBonus),HitBonus);
+        writer.WriteNumber(nameof(EvadeBonus),EvadeBonus);
+        writer.WriteNumber(nameof(Bonus30),Bonus30);
+        writer.WriteNumber(nameof(Bonus31),Bonus31);
+        writer.WriteNumber(nameof(WeaponTrait0),WeaponTrait0);
+        writer.WriteNumber(nameof(WeaponTrait2),WeaponTrait2);
+        writer.WriteNumber(nameof(WeaponTrait3),WeaponTrait3);
+        writer.WriteNumber(nameof(SecondWeaponTrait0),SecondWeaponTrait0);
+        writer.WriteNumber(nameof(SecondWeaponTrait2),SecondWeaponTrait2);
+        writer.WriteNumber(nameof(SecondWeaponTrait3),SecondWeaponTrait3);
+        writer.WriteNumber(nameof(WeightTenths),WeightTenths);
+        writer.WriteStartArray(nameof(Ammunition));foreach(int ammunition in Ammunition)writer.WriteNumberValue(ammunition);writer.WriteEndArray();
         writer.WriteNumber(nameof(Level),Level);
         writer.WriteNumber(nameof(EtherLevel),EtherLevel);
         writer.WriteNumber(nameof(Abilities0),Abilities0);
@@ -121,6 +138,8 @@ public sealed partial class CharacterState
         writer.WriteStartArray(nameof(StatusTimers)); foreach (int value in StatusTimers) writer.WriteNumberValue(value); writer.WriteEndArray();
         writer.WritePropertyName(nameof(Gear)); Gear.WriteSave(writer); writer.WriteEndObject();
     }
+    /// <summary>A save written before the menu's equipment bytes were typed holds none; the next recalculation rebuilds them.</summary>
+    private static int Optional(JsonElement source,string name) => source.TryGetProperty(name,out var value)?value.GetInt32():0;
     public static CharacterState ReadSave(JsonElement source)
     {
         int id=source.GetProperty("Id").GetInt32(); if ((uint)id>=11) throw new ArgumentException("The saved character has an invalid source identity.");
@@ -143,6 +162,22 @@ public sealed partial class CharacterState
             PowerTrait0=source.GetProperty(nameof(PowerTrait0)).GetInt32(),PowerTrait1=source.GetProperty(nameof(PowerTrait1)).GetInt32(),PowerTrait2=source.GetProperty(nameof(PowerTrait2)).GetInt32(),PowerTrait3=source.GetProperty(nameof(PowerTrait3)).GetInt32(),
             WeightBase=source.GetProperty(nameof(WeightBase)).GetInt32(),
             WeightExtra=source.GetProperty(nameof(WeightExtra)).GetInt32(),
+            AttackBonus=Optional(source,nameof(AttackBonus)),
+            DefenceBonus=Optional(source,nameof(DefenceBonus)),
+            AgilityBonus=Optional(source,nameof(AgilityBonus)),
+            EtherBonus=Optional(source,nameof(EtherBonus)),
+            EtherDefenceBonus=Optional(source,nameof(EtherDefenceBonus)),
+            HitBonus=Optional(source,nameof(HitBonus)),
+            EvadeBonus=Optional(source,nameof(EvadeBonus)),
+            Bonus30=Optional(source,nameof(Bonus30)),
+            Bonus31=Optional(source,nameof(Bonus31)),
+            WeaponTrait0=Optional(source,nameof(WeaponTrait0)),
+            WeaponTrait2=Optional(source,nameof(WeaponTrait2)),
+            WeaponTrait3=Optional(source,nameof(WeaponTrait3)),
+            SecondWeaponTrait0=Optional(source,nameof(SecondWeaponTrait0)),
+            SecondWeaponTrait2=Optional(source,nameof(SecondWeaponTrait2)),
+            SecondWeaponTrait3=Optional(source,nameof(SecondWeaponTrait3)),
+            WeightTenths=Optional(source,nameof(WeightTenths)),
             Level=source.GetProperty(nameof(Level)).GetInt32(),
             EtherLevel=source.GetProperty(nameof(EtherLevel)).GetInt32(),
             Abilities0=source.GetProperty(nameof(Abilities0)).GetInt32(),
@@ -192,6 +227,11 @@ public sealed partial class CharacterState
         var statustimers=source.GetProperty(nameof(StatusTimers));
         if (statustimers.GetArrayLength()!=13) throw new ArgumentException("The saved StatusTimers bank has the wrong source size.");
         for (int index=0;index<13;index++) character.StatusTimers[index]=statustimers[index].GetInt32();
+        if(source.TryGetProperty(nameof(Ammunition),out var ammunition))
+        {
+            if(ammunition.GetArrayLength()!=character.Ammunition.Length)throw new ArgumentException("The saved ammunition rows have an invalid shape.");
+            for(int row=0;row<character.Ammunition.Length;row++)character.Ammunition[row]=ammunition[row].GetInt32();
+        }
         character.Gear.ReadSave(source.GetProperty(nameof(Gear))); return character;
     }
 }

@@ -89,7 +89,29 @@ internal static class MainMenuContracts
             Require(parameter!=0?stored==0x77 && menu.RememberedCursor==remembered:menu.RememberedCursor==stored,"The remembered cursor differs from 801c5fe4: "+test);
             cases++;
         }
-        Console.WriteLine($"XENO_NATIVE_MAIN_MENU_PASS cases={cases} loop_steps={steps}");
+        int statusSteps=0;
+        foreach(var test in root.GetProperty("statuses").EnumerateArray())
+        {
+            int[] party=test.GetProperty("party").EnumerateArray().Select(static value=>value.GetInt32()).Where(static id=>id!=0xff).ToArray();
+            var world=World(party,0x7ff,0xffff,null);var menu=new MainMenuState();Require(menu.Open(world,0,0),"The status menu did not open.");
+            var status=new StatusScreenState(catalog.Equipment);Require(status.Open(menu),"The Status screen did not open.");int shown=0;
+            foreach(var step in test.GetProperty("steps").EnumerateArray())
+            {
+                var before=step.GetProperty("before");int code=step.GetProperty("code").GetInt32(),entered=step.GetProperty("entered").GetInt32();
+                Require(status.IsOpen && status.Member==before.GetProperty("member").GetInt32() && status.Cursor==before.GetProperty("cursor").GetInt32(),"The Status member or cursor differs from 801e2be4: "+step);
+                if(step.GetProperty("shown").GetBoolean())shown++;
+                Require(status.Recalculations==shown,"The record was recalculated at a different time than 801e2c94: "+step);
+                var result=status.Press(code);
+                Require((entered>=0)==(result is StatusScreenResult.Entered or StatusScreenResult.Refused),"The Status dispatch differs: "+step);
+                if(entered>=0)Require(status.Cursor==entered && (result==StatusScreenResult.Refused)==(entered==2 && status.Character.Id is 7 or 8),"The Status option differs: "+step);
+                // 801e2e5c / 801e2eb8: Equip and Abilities force the member to be shown again.
+                if(entered is 0 or 1)status.Returned();
+                statusSteps++;
+            }
+            Require(!status.IsOpen,"The original Status loop ended but the native screen stayed open.");
+            cases++;
+        }
+        Console.WriteLine($"XENO_NATIVE_MAIN_MENU_PASS cases={cases} loop_steps={steps} status_steps={statusSteps}");
     }
     private static XenoWorld World(int[] party,int available,int frame,int[]? gears)
     {
