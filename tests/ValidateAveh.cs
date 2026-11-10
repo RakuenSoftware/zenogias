@@ -177,7 +177,11 @@ public partial class ValidateAveh : Node
                                 if(!landing.HasValue)throw new InvalidOperationException("No walkable descent toward the original street entrance.");
                             }
                             int from=field.PlayerTriangle,to=end.Triangle;if(!end.Ok || from<0)throw new InvalidOperationException($"No walk surface for field {loop.FieldId} actor {destination} at {target}.");
-                            int[] previous=new int[surface.Triangles.Length];Array.Fill(previous,-1);previous[from]=from;var search=new System.Collections.Generic.Queue<int>();search.Enqueue(from);
+                            int[] previous=new int[surface.Triangles.Length];var search=new System.Collections.Generic.Queue<int>();
+                            // Walk on level ground: a sliding face (retail 0x400000/0x20000) carries the body back down, so it is crossed only where no level route exists.
+                            for(int pass=0;pass<2 && (pass==0 || previous[to]<0);pass++)
+                            {
+                            Array.Fill(previous,-1);previous[from]=from;search.Clear();search.Enqueue(from);
                             while(search.Count>0 && previous[to]<0)
                             {
                                 int current=search.Dequeue();foreach(int next in surface.Triangles[current].Neighbours)
@@ -192,9 +196,10 @@ public partial class ValidateAveh : Node
                                         occupied=volume.Shape==Wol.Engine.World.ActorBoundsShape.Box?Math.Abs(delta.X)<volume.Width+.2f && Math.Abs(delta.Z)<volume.Depth+.2f:new Vector2(delta.X,delta.Z).Length()<(volume.Radius??.25f)+.3f;
                                         if(occupied)break;
                                     }
-                                    if(occupied && next!=to)continue;
+                                    if((occupied || pass==0 && triangle.SlideSpeed>0) && next!=to)continue;
                                     previous[next]=current;search.Enqueue(next);
                                 }
+                            }
                             }
                             if(previous[to]<0)throw new InvalidOperationException($"No connected walk route to field {loop.FieldId} actor {destination}.");
                             var reverse=new System.Collections.Generic.List<int>();for(int at=to;at!=from;at=previous[at])reverse.Add(at);reverse.Reverse();

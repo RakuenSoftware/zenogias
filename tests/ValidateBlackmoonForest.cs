@@ -192,17 +192,22 @@ public partial class ValidateBlackmoonForest : Node
                             {
                                 var delta=points[0]-player.Position;var right=current.Camera.Basis.X;var back=current.Camera.Basis.Z;
                                 var axis=Vector2.Zero;float score=float.NegativeInfinity;
+                                // A steep face (retail 0x400000) refuses a walking step and slides a standing body back down. Climb it as a
+                                // player does: hold the direction of the higher ground and jump again on every landing until it is reached.
+                                var footing=current.WalkLayer!.Triangles[current.PlayerTriangle];var ahead=new Vector3(delta.X,0,delta.Z).Normalized();
+                                bool climb=points[0].Y-player.Position.Y>.2f && (current.PlayerJump.Active || footing.SlideSpeed>0 || new Vector2(delta.X,delta.Z).Length()<.8f ||
+                                    !current.SurfacePosition(player.Position+ahead*(current.MovementSpeed/(float)current.PresentationHz),current.PlayerTriangle,current.WalkLayer,new(Class:current.MovementClasses.Player,AllowUphill:footing.JumpUpHill)).Ok);
                                 for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)
                                 {
                                     if(x==0 && y==0)continue;
                                     var travel=right*x+back*y;travel.Y=0;travel=travel.Normalized();
-                                    var candidate=current.SurfacePosition(player.Position+travel*(current.MovementSpeed/(float)current.PresentationHz),current.PlayerTriangle,current.WalkLayer,new(Class:current.MovementClasses.Player,AllowUphill:current.WalkLayer!.Triangles[current.PlayerTriangle].JumpUpHill));
-                                    if(!candidate.Ok)continue;
+                                    var candidate=current.SurfacePosition(player.Position+travel*(current.MovementSpeed/(float)current.PresentationHz),current.PlayerTriangle,current.WalkLayer,new(Class:current.MovementClasses.Player,AllowUphill:footing.JumpUpHill));
+                                    if(!candidate.Ok && !climb)continue;
                                     float progress=travel.Dot(new Vector3(delta.X,0,delta.Z).Normalized());
                                     if(progress>score){score=progress;axis=new(x,y);}
                                 }
                                 if(axis.X!=0)Input.ActionPress(axis.X>0?"ui_right":"ui_left");if(axis.Y!=0)Input.ActionPress(axis.Y>0?"ui_down":"ui_up");
-                                if((points[0].Y-player.Position.Y>.2f && new Vector2(delta.X,delta.Z).Length()<.8f) && !current.PlayerJump.Active)Input.ActionPress("field_jump");
+                                if(climb && !current.PlayerJump.Active)Input.ActionPress("field_jump");
                                 current._PhysicsProcess(0);
                                 stationary=new Vector2(player.Position.X-last.X,player.Position.Z-last.Z).Length()<.0001f?stationary+1:0;last=player.Position;
                                 if(stationary>240)throw new InvalidOperationException($"Forest traversal stuck at {player.Position}, triangle={current.PlayerTriangle}, next={points[0]}.");

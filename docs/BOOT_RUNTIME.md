@@ -470,6 +470,10 @@ rolling tree, Elly rescue battle, camp and morning handoff. Supply the campaign
 written by the mountain qualifier's `--forest-world-out` option and matching
 installed assets. The driver uses normal movement and battle input. It steps aside
 for the rolling tree and preserves earned resources and canonical roster records.
+Steep faces (0x400000) refuse a walking step and slide a standing body down, so the
+driver holds the direction of the higher ground and jumps again on each landing;
+the Dazil driver routes over level ground and crosses a sliding face only where no
+level route exists.
 `--camp-world-out=<path>` retains the earned camp entry for focused checks;
 `--field=25` resumes that entry. The morning campaign can be checked with
 `--field=23 --entry=1`. Run these rendered checks on an isolated display.
