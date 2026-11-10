@@ -118,7 +118,7 @@ class BattleEffectCompiler:
     def party_death(self,character,actor,descriptor):
         """Play the imported held death drawing and its source-timed voice."""
         tick=descriptor.get('voice_tick');sample=descriptor.get('voice_sample');enabled=descriptor.get('voice_enabled')
-        if self.clock_path is None or character not in (0,1,2) or not 0<=actor<3 or not isinstance(tick,int) or tick<0 or not isinstance(sample,int) or sample<0 or not isinstance(enabled,bool):raise ValueError('Unverified party death playback binding.')
+        if self.clock_path is None or isinstance(character,bool) or not isinstance(character,int) or not 0<=character<11 or not 0<=actor<3 or not isinstance(tick,int) or tick<0 or not isinstance(sample,int) or sample<0 or not isinstance(enabled,bool):raise ValueError('Unverified party death playback binding.')
         identifier=f'battle.party_death.{actor}.character.{character}';own=['battle_effects',identifier]
         if identifier in self.world:raise ValueError('Duplicate party death playback binding.')
         self.world[identifier]=dict(requested=0,running=0,completed=0,deadline=0,voice_at=0)
@@ -152,7 +152,7 @@ class BattleEffectCompiler:
         death=reaction and attack==21 and damage_type==0 and isinstance(character,str) and character.startswith('enemy.') and character in self.sources
         if movement:
             if reaction or character not in self.sources or attack not in (2,3,4) or not isinstance(destination_path,(tuple,list)) or not destination_path:raise ValueError('Unverified on-foot movement program.')
-        elif custom_program is None and (damage_type not in (-1,0,4,5,6) or (reaction and (character not in self.sources or (attack not in (8,9,10,12,14,15) and not death))) or (not reaction and not ((character in (0,1,2) and 0<=attack<7) or (isinstance(character,str) and character.startswith('party.base.') and attack in (17,19,30)) or (isinstance(character,str) and character.startswith('enemy.') and character in self.sources and 29<=attack<struct.unpack_from('<H',self.sources[character])[0])))):raise ValueError(f'Unverified on-foot sprite program: bank={character!r} actor={actor} target={target} animation={attack} damage={damage_type}.')
+        elif custom_program is None and (damage_type not in (-1,0,4,5,6) or (reaction and (character not in self.sources or (attack not in (8,9,10,12,14,15) and not death))) or (not reaction and not ((not isinstance(character,(str,bool)) and character in range(11) and 0<=attack<7) or (isinstance(character,str) and character.startswith('party.base.') and attack in (17,19,30)) or (isinstance(character,str) and character.startswith('enemy.') and character in self.sources and 29<=attack<struct.unpack_from('<H',self.sources[character])[0])))):raise ValueError(f'Unverified on-foot sprite program: bank={character!r} actor={actor} target={target} animation={attack} damage={damage_type}.')
         if destination_path is not None and (not isinstance(destination_path,(tuple,list)) or not destination_path):raise ValueError('Invalid original battle destination binding.')
         if self.clock_path is None:raise ValueError('Basic attack playback requires the actor clock.')
         self.world.setdefault('_voices',dict(enabled=True,seen=0))
@@ -161,8 +161,15 @@ class BattleEffectCompiler:
         action_key=(bank,actor,attack,damage_type,profile,tuple(destination_path or ()),dynamic_target,custom_program,grapple)
         if shared_target and action_key in self.action_roots:return self.action_roots[action_key]
         if bank not in self.sources:
-            raw=self.disc.file(self.disc.dirs[45]+(16 if character==0 else 19))
-            self.sources[bank]=Rig.parts(raw)[0];self.sprites[bank]=CharacterAssetImporter(raw,motion_hz=60,view_axis='x')
+            if isinstance(character,str):raise ValueError('Battle sprite bank is not installed: '+character)
+            # Each party member's basic attack programs are its own bundle: the battle sprite's file
+            # number +15 in directory 2D (battleSpriteLoader.cpp), with its one sequence and sample bank.
+            # Elly's own bundle (file 17) draws with effect render mode 14, which is not converted. The
+            # forest was qualified with Citan's programs under her sprite, and keeps them until it is.
+            from .battle_assets import BattleAssetImporter
+            raw=self.disc.file(self.disc.dirs[45]+(19 if character==1 else BattleAssetImporter.PARTY_SPRITE_FILES[character]+15));resources=Rig.parts(raw)
+            if len(resources)!=5 or resources[3][:4]!=b'seds' or resources[4][:4]!=b'wds ' or struct.unpack_from('<H',resources[0])[0]&63<7:raise ValueError('Unverified party attack program bundle.')
+            self.sources[bank]=resources[0];self.sprites[bank]=CharacterAssetImporter(raw,motion_hz=60,view_axis='x')
         data=self.sources[bank];header=struct.unpack_from('<H',data,2+attack*2)[0]
         script_bank=bank
         if custom_program is not None:
@@ -753,7 +760,7 @@ class BattleEffectCompiler:
                 if sound_operand is None:sound_operand=data[pc];pc+=1
                 sound=dict(kind='sprite_sound') if op==0xb0 else context.get('sound',{})
                 kind=sound.get('kind')
-                if kind=='character_sound' and sound.get('character') in (0,1,2):
+                if kind=='character_sound' and sound.get('character') in range(11):
                     asset=f'character.{sound["character"]}.{sound_operand}';number=sound['character']*256+sound_operand
                 elif kind=='ability_sound':asset=f'ability.{sound["ability"]}.{sound_operand}';number=sound['ability']*256+sound_operand
                 elif kind=='sprite_sound':asset=f'battle.sprite.{sound_operand}';number=sound_operand

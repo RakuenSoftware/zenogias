@@ -147,6 +147,25 @@ renderer completions before resuming the caller:
 freshly converted field sprites. These runs use an isolated display. The exporter
 checks source asset hashes; roster changes do not rewrite installed content.
 
+Who fights is decided when a battle loads, never by its formation. The retail
+loader (801e53dc) packs the party slots that pass the available and party-frame
+words, copies each fighter's live record and the Gear that record names, and
+mounts battle slot n when the field's fe 41 byte for party slot n is set
+(801e40d4). `XenoWorld.BattlePartyMember` and `BattleParticipant.Mounted` do the
+same from `world.roster.active`. The installer therefore only declares which
+bodies can stand in the party slots: `asset_pipeline/battle_parties.py` holds one
+`BattleRoster` per launching field and formation. On foot it is a library (every
+slot receives every member's drawings and the live roster selects); mounted it
+is the party in slot order, because Gear action programs are linked against the
+other slots' rigs. `BattleAssetImporter(disc, field, battle, roster=...)` links
+any other roster for a focused check. The formation's own data picks the linker:
+no event or a halt-only event (one actor, OP20) gives a normal on-foot encounter,
+a mounted roster the Gear encounter, a member with both bodies the live-scripted
+encounter. Formation flag 0x10 (party slot 0 beside two guest Gears, 801e5384)
+and on-foot battles whose event carries scripted routines are refused. A battle
+scene refuses a live party its install has no drawings for and hides the Gear of
+an empty party slot.
+
 `tests/validate_battle_turn_cycle.py disc1.bin` checks native turn arithmetic and
 input lifecycle, then runs original drawing programs through the real renderer
 for source delays, attack names, return receipts and simultaneous death cleanup.

@@ -96,7 +96,7 @@ class AudioAssetImporter:
                         from .battle_assets import BattleAssetImporter
                         from .rig_assets import RigAssetImporter
                         character,sound_id=divmod(identifier,256)
-                        if character not in (0,1,2):raise ValueError('Unverified character attack sound resource.')
+                        if not 0<=character<len(BattleAssetImporter.PARTY_SPRITE_FILES):raise ValueError('Unverified character attack sound resource.')
                         # Basic attack fragments use the character sprite's file
                         # number +17, in directory2D (battleSpriteLoader.cpp).
                         bundle=self.disc.file(self.disc.dirs[45]+BattleAssetImporter.PARTY_SPRITE_FILES[character]+15)
@@ -157,7 +157,8 @@ class AudioAssetImporter:
                 elif kind=='gear_sound':
                     from .rig_assets import RigAssetImporter
                     auxiliary,sound_id=divmod(identifier,256)
-                    if auxiliary not in (2,6,166,167,220):raise ValueError('Unverified Gear sound resource.')
+                    # 2, 5 and 6 are the basic attack banks of Weltall, Heimdal and Brigandier (800c3530).
+                    if auxiliary not in (2,5,6,166,167,220):raise ValueError('Unverified Gear sound resource.')
                     resource=RigAssetImporter.parts(self.disc.file(self.disc.dirs[42]+auxiliary-2))
                     sequence=RigAssetImporter.parts(resource[1])[1]
                     bank=self.disc.file(24)
