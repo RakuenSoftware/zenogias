@@ -15,6 +15,7 @@ namespace Xeno;
 public partial class FieldView : Node3D, IScenePresentation
 {
     public FieldScene Field = null!;
+    public FieldCompass? Compass { get; private set; }
     private readonly Dictionary<string, CharacterAsset> _characterAssets = new();
     public FieldDefinition Definition { get; protected set; } = null!;
     public readonly Dictionary<int, string> PartyActors = new();
@@ -37,6 +38,7 @@ public partial class FieldView : Node3D, IScenePresentation
         using var content = _assets.FieldContent(identifier); if (content.Count == 0) { _loop.FieldFailed("Missing installed field " + _loop.FieldId); return; }
         using var Document = content["document"].AsGodotDictionary(); using var Textures = content["textures"].AsGodotDictionary(); Definition=new(Document); Field = new FieldScene { AdditiveHighlightLimit = 4 }; AddChild(Field);
         var result = Field.LoadField(Document, Textures); if (result != Error.Ok) { _loop.FieldFailed("Cannot construct installed field: " + result); return; } Field.ControlEnabled = !battle;
+        if (!battle) { if (Field.ScreenLayer==null) Field.CreateScreenLayer(); Compass=FieldCompass.Install(Field,Document,Textures); }
         if (!battle && (_loop.FieldId == 1 || _loop.FieldId is >= 5 and <= 14) && SetRoundedArchitecture(true) != Error.Ok) { _loop.FieldFailed("Cannot prepare rounded Lahan architecture."); return; }
         var lighting = Document.GetValueOrDefault("lighting", new GDictionary()).AsGodotDictionary();
         bool linearLighting = lighting.GetValueOrDefault("color_space", "").AsString() == "linear";

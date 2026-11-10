@@ -26,6 +26,37 @@ class FieldAssetTests(unittest.TestCase):
         self.assertEqual(picture.getpixel((31,31)),(0,255,0,255))
         self.assertEqual(group['uv'],[[8.5/32,8.5/32],[23.5/32,8.5/32],[8.5/32,23.5/32],[23.5/32,23.5/32],[8.5/32,23.5/32],[23.5/32,8.5/32]])
 
+    def test_compass_artwork_is_decoded_with_each_shared_image_own_palette(self):
+        import tempfile
+        from pathlib import Path
+        from PIL import Image
+        def tim(bits,words,height,fill):
+            colors=1<<bits
+            palette=struct.pack(f'<I4H{colors}H',12+2*colors,0,0,colors,1,0,*[0x8000|index for index in range(1,colors)])
+            return struct.pack('<2I',16,8|(1 if bits==8 else 0))+palette+struct.pack(f'<I4H{words*height}H',12+2*words*height,0,0,words,height,*[fill]*(words*height))
+        # Dial pixels use palette 3, letters 2, the unrelated second image 0 and the shadow 1.
+        images=[tim(8,32,64,0x0303),tim(4,8,8,0),tim(4,4,64,0x2222),tim(4,8,32,0x1111)]
+        offsets=[4+4*len(images)];[offsets.append(offsets[-1]+len(image)) for image in images[:-1]]
+        common=struct.pack(f'<{1+len(images)}I',len(images),*offsets)+b''.join(images)
+        class Disc:
+            dirs=[0]*5
+            def file(self,index):return common
+        importer=FieldAssetImporter.__new__(FieldAssetImporter);importer.disc=Disc()
+        with tempfile.TemporaryDirectory() as folder:
+            compass=importer.export_compass(Path(folder))
+            sizes={};pixels={}
+            for name in ('dial','letters','pointer','shadow'):
+                with Image.open(Path(folder)/(compass[name]+'.png')) as picture:sizes[name]=picture.size;pixels[name]=picture.getpixel((picture.width-1,picture.height-1))
+            dial,letter=pixels['dial'],pixels['letters']
+        self.assertEqual(sizes,dict(dial=(64,64),letters=(16,40),pointer=(16,24),shadow=(32,32)))
+        self.assertEqual((dial,letter),((24,0,0,255),(16,0,0,255)))
+        # 80074108: GTE offset (266,166), H=128, the plane 0x80+0x1000 from the eye; 80073988 turns 0x40 a tick.
+        self.assertEqual((compass['center'],compass['projection'],compass['distance'],compass['turn_step'],compass['startup_ticks']),([266,166],128,0x1080,0x40/4096,4))
+        self.assertEqual((compass['dial_radius'],compass['letter_radius'],compass['letter_size'],compass['pointer_half_width'],compass['pointer_length'],compass['shadow_radius']),(1024,1280,[16,10],256,768,1536))
+        importer.disc.file=lambda index:common[:offsets[2]]+struct.pack('<2I',16,0)+common[offsets[2]+8:]
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(ValueError,'Invalid shared compass TIM'):importer.export_compass(Path(folder))
+
     def test_padded_regions_keep_large_models_batched_below_surface_limit(self):
         count=300;raw=bytearray(0xa0+count*16)
         struct.pack_into('<I',raw,0,1)
