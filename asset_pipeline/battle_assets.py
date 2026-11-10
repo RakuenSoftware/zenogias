@@ -24,9 +24,9 @@ class BattleAssetImporter(RigAssetImporter):
     # takes animation 0x17 when the battle loads.
     PARTY_POSES=dict(victory=0x18,escape=5,escape_frames=0x28,opening=0x17,opening_entry_mode=0,down=0x15)
     # The on-foot party sprite's animations a battle installs: stand, walk, the end poses and death. The opening
-    # animation 0x17 is not among them: its script (a shared subroutine placing the sprite at an offset from the
-    # destination it records with sprite op bc d8, then a jump toward it with op 89) is not converted, so the party
-    # stands at its home from the start.
+    # animation 0x17 is a drawing program instead (BattleEffectCompiler.party_opening, clip kind 'opening'): its
+    # script records its own position as the destination (sprite op bc d8), moves up and back from it and jumps
+    # down onto it (op 89).
     PARTY_SPRITE_ANIMATIONS=(0,1,PARTY_POSES['escape'],21,PARTY_POSES['victory'])
 
     @classmethod
@@ -795,6 +795,8 @@ class BattleAssetImporter(RigAssetImporter):
                                 clip=effects.on_foot_action(bank,actor,target,animation,0,movement=True,destination_path=['battle','movement_goal'],profile=profile if actor<3 else None)
                                 clips.append(dict(actor=actor,character=profile,animation=animation,damage=0,kind='movement',request=clip['request']))
                             if actor<3:
+                                clip=effects.party_opening(profile,actor,self.PARTY_POSES['opening'])
+                                clips.append(dict(actor=actor,character=profile,animation=self.PARTY_POSES['opening'],damage=-1,kind='opening',request=clip['request']))
                                 for animation,kind in ((17,'item_prepare'),(19,'item_cast')):
                                     clip=effects.on_foot_action(bank,actor,target,animation,0,profile=profile)
                                     clips.append(dict(actor=actor,character=profile,animation=animation,damage=0,kind=kind,request=clip['request']))
@@ -850,7 +852,9 @@ class BattleAssetImporter(RigAssetImporter):
                     program['battle_camera']['args']['allow_empty']=True
                     effects.finalize(program,stable_identifiers=True)
                     indexes={flow['id']:index for index,flow in enumerate(program['catalog'])}
-                    for clip in program['battle_clips']:clip['starter']=indexes[clip['starter']]
+                    for clip in program['battle_clips']:
+                        clip['starter']=indexes[clip['starter']]
+                        if clip['kind']=='opening':clip['program']=indexes[clip['request'][1]]
                     for reaction in program['battle_reactions']:reaction['program']=indexes[reaction['request'][1]]
                     program['source'].pop('symbols',None)
                     if events is not None:
@@ -1011,6 +1015,8 @@ class BattleAssetImporter(RigAssetImporter):
                     reactions.append(dict(actor=actor,character=profile,gear=-1,animation=animation,origin=-1,request=clip['request'],generation=['battle_effects','_pool','reaction.'+str(actor),'generation']))
                 descriptor=assets['character.'+self.party_sprite_identifier(profile)]['source']['death'];clip=effects.party_death(profile,actor,descriptor)
                 clips.append(dict(actor=actor,character=profile,gear=-1,animation=21,damage=0,kind='death',request=clip['request']))
+                opening=effects.party_opening(profile,actor,self.PARTY_POSES['opening'])
+                clips.append(dict(actor=actor,character=profile,gear=-1,animation=self.PARTY_POSES['opening'],damage=-1,kind='opening',request=opening['request']))
                 preparation=effects.on_foot_action(bank,actor,target,17,0,profile=profile)
                 clips.append(dict(actor=actor,character=profile,gear=-1,animation=17,damage=0,kind='item_prepare',request=preparation['request']))
                 techniques={ability['animation']:ability for kit in combat['party_attacks'] if kit['character']==profile and kit['gear']<0 for ability in kit['techniques']}
@@ -1070,7 +1076,9 @@ class BattleAssetImporter(RigAssetImporter):
                 # levels deep; one serial pool keeps ~700 actors instead of ~27k.
                 effects=BattleEffectCompiler(self.disc,cinematic.context['actors'],asset_namespace=f'{self.field}.{self.battle}',clock_path=['presentation','actor_tick'],serial_actor_pool=True)
             program=cinematic.compile(effects=effects);clips=program['battle_clips'];reactions=program['battle_reactions'];indexes={flow['id']:index for index,flow in enumerate(program['catalog'])}
-            for clip in clips:clip['starter']=indexes[clip['starter']]
+            for clip in clips:
+                clip['starter']=indexes[clip['starter']]
+                if clip['kind']=='opening':clip['program']=indexes[clip['request'][1]]
             for reaction in reactions:reaction['program']=indexes[reaction.get('program',reaction['request'][1])]
             if interactive:program['party_poses']=self.party_pose_program()
             program.update(battle_clips=clips,battle_controllers=list(range(len(program['catalog']))),battle_reactions=reactions,interactions={},embedded_deaths=[int(actor) for actor,record in cinematic.context['actors'].items() if record.get('rig') and 3<=int(actor)<11],battle_heights=[[int(actor),int(record['height']*64)] for actor,record in cinematic.context['actors'].items() if int(actor)<11])

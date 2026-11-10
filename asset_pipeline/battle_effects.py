@@ -139,7 +139,18 @@ class BattleEffectCompiler:
         self.catalog.append(flow);self.roots.append(identifier);self.dynamic_controllers.add(identifier)
         return dict(flow=flow,request=own+['requested'])
 
-    def on_foot_action(self,character,actor,target,attack,damage_type,*,reaction=False,movement=False,destination_path=None,profile=None,dynamic_target=False,custom_program=None,grapple=None):
+    def party_opening(self,character,actor,animation):
+        """Compile the party sprite's opening animation (disc file 2615 801e6bdc..801e6c48).
+
+        With entry mode 0 the battle loader grounds every party sprite (800ba8f4), stores its own position as
+        the destination (+a0/+a2/+a4) and sets the animation (800245d8). All three run at once, so each slot
+        has its own pool. The script itself records the destination again (sprite op bc d8) before it moves.
+        """
+        bank=f'party.base.{character}'
+        if isinstance(character,bool) or not isinstance(character,int) or not 0<=character<11 or not 0<=actor<3 or bank not in self.sources:raise ValueError('Unverified party opening binding.')
+        return self.on_foot_action(bank,actor,actor,animation,-1,profile=character,opening=True)
+
+    def on_foot_action(self,character,actor,target,attack,damage_type,*,reaction=False,movement=False,destination_path=None,profile=None,dynamic_target=False,custom_program=None,grapple=None,opening=False):
         """Compile an on-foot attack, reaction, enemy death or travel pose.
 
         The serial actor pool must finish before another attack starts. This
@@ -150,14 +161,15 @@ class BattleEffectCompiler:
         Interruptible reaction programs keep their own request envelopes.
         """
         death=reaction and attack==21 and damage_type==0 and isinstance(character,str) and character.startswith('enemy.') and character in self.sources
+        if opening and (reaction or movement or custom_program is not None or destination_path is not None or damage_type!=-1 or not isinstance(character,str) or not character.startswith('party.base.') or attack!=23):raise ValueError('Unverified party opening program.')
         if movement:
             if reaction or character not in self.sources or attack not in (2,3,4) or not isinstance(destination_path,(tuple,list)) or not destination_path:raise ValueError('Unverified on-foot movement program.')
-        elif custom_program is None and (damage_type not in (-1,0,4,5,6) or (reaction and (character not in self.sources or (attack not in (8,9,10,12,14,15) and not death))) or (not reaction and not ((not isinstance(character,(str,bool)) and character in range(11) and 0<=attack<7) or (isinstance(character,str) and character.startswith('party.base.') and attack in (17,19,30)) or (isinstance(character,str) and character.startswith('enemy.') and character in self.sources and 29<=attack<struct.unpack_from('<H',self.sources[character])[0])))):raise ValueError(f'Unverified on-foot sprite program: bank={character!r} actor={actor} target={target} animation={attack} damage={damage_type}.')
+        elif custom_program is None and (damage_type not in (-1,0,4,5,6) or (reaction and (character not in self.sources or (attack not in (8,9,10,12,14,15) and not death))) or (not reaction and not ((not isinstance(character,(str,bool)) and character in range(11) and 0<=attack<7) or (isinstance(character,str) and character.startswith('party.base.') and attack in ((23,) if opening else (17,19,30))) or (isinstance(character,str) and character.startswith('enemy.') and character in self.sources and 29<=attack<struct.unpack_from('<H',self.sources[character])[0])))):raise ValueError(f'Unverified on-foot sprite program: bank={character!r} actor={actor} target={target} animation={attack} damage={damage_type}.')
         if destination_path is not None and (not isinstance(destination_path,(tuple,list)) or not destination_path):raise ValueError('Invalid original battle destination binding.')
         if self.clock_path is None:raise ValueError('Basic attack playback requires the actor clock.')
         self.world.setdefault('_voices',dict(enabled=True,seen=0))
         actor,target=str(actor),str(target);bank=character if reaction or isinstance(character,str) else f'character.{character}'
-        shared_target=self.actor_pool is not None and (not reaction or dynamic_target)
+        shared_target=self.actor_pool is not None and (not reaction or dynamic_target) and not opening
         action_key=(bank,actor,attack,damage_type,profile,tuple(destination_path or ()),dynamic_target,custom_program,grapple)
         if shared_target and action_key in self.action_roots:return self.action_roots[action_key]
         if bank not in self.sources:
@@ -173,16 +185,16 @@ class BattleEffectCompiler:
         if custom_program is not None:
             script_bank,header=custom_program
             if not reaction or not bank.startswith(('party.base.','enemy.')) or script_bank not in self.sources or not 0<=header<len(self.sources[script_bank])-4:raise ValueError('Invalid installed target drawing program.')
-        identifier=f'battle.{"movement" if movement else "reaction" if reaction else "playback"}.{actor}.{"target" if shared_target else target}.{attack}.{damage_type}'
+        identifier=f'battle.{"movement" if movement else "reaction" if reaction else "opening" if opening else "playback"}.{actor}.{"target" if shared_target else target}.{attack}.{damage_type}'
         if profile is not None:identifier+=f'.character.{profile}'
         if custom_program is not None:identifier+=f'.script.{script_bank}.{header}'+('.grapple.'+'.'.join(map(str,grapple)) if grapple is not None else '')
-        root=self.controller(identifier,script_bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(**(dict(drawing_bank=bank) if custom_program is not None else {}),pool_group='reaction.'+actor if reaction else 'movement' if movement else 'attack',camera_mode='fit',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,one_cycle=isinstance(character,str) and character.startswith('party.base.') and attack==17,recipient_iteration=shared_target and not reaction,looping_travel=movement and attack==2,source_scale_path=self.geometry.get(actor,{}).get('source_scale_path'),voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,context=dict(target=target,origin=actor),terrain_contact=True,**(dict(target_slot_path=['battle','attack_origin_slot' if reaction else 'attack_drawing_target'],target_path=['battle','attack_origin_actor' if reaction else 'attack_target_actor'],target_extent_path=['battle','attack_origin_extent' if reaction else 'attack_target_extent'],target_height_path=['battle','attack_origin_height' if reaction else 'attack_target_height'],target_camera_path=['battle','attack_origin_camera_actors' if reaction else 'attack_camera_actors']) if shared_target else {})))
+        root=self.controller(identifier,script_bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(**(dict(drawing_bank=bank) if custom_program is not None else {}),pool_group='reaction.'+actor if reaction else 'opening.'+actor if opening else 'movement' if movement else 'attack',camera_mode='fit',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,one_cycle=isinstance(character,str) and character.startswith('party.base.') and attack==17,recipient_iteration=shared_target and not reaction,looping_travel=movement and attack==2,source_scale_path=self.geometry.get(actor,{}).get('source_scale_path'),voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,context=dict(target=target,origin=actor),terrain_contact=True,**(dict(target_slot_path=['battle','attack_origin_slot' if reaction else 'attack_drawing_target'],target_path=['battle','attack_origin_actor' if reaction else 'attack_target_actor'],target_extent_path=['battle','attack_origin_extent' if reaction else 'attack_target_extent'],target_height_path=['battle','attack_origin_height' if reaction else 'attack_target_height'],target_camera_path=['battle','attack_origin_camera_actors' if reaction else 'attack_camera_actors']) if shared_target else {})))
         if shared_target and not reaction:root['flow']['enter'].append(dict(op='copy',path=['battle','attack_drawing_target'],value_path=['battle','attack_initial_target']))
         source_scale_path=self.geometry.get(actor,{}).get('source_scale_path')
         if source_scale_path:
             root['flow']['enter'].append(dict(op='set',path=list(source_scale_path),value=8192))
             root['flow']['on_end'].append(dict(op='set',path=list(source_scale_path),value=8192))
-        if not reaction and not movement:root['flow']['enter'].append(dict(op='set',path=['battle_effects','_voices','seen'],value=0))
+        if not reaction and not movement and not opening:root['flow']['enter'].append(dict(op='set',path=['battle_effects','_voices','seen'],value=0))
         if reaction:
             group=['battle_effects','_pool','reaction.'+actor]
             self.world.setdefault('_pool',{}).setdefault('reaction.'+actor,{}).setdefault('generation',0)
@@ -825,6 +837,12 @@ class BattleEffectCompiler:
                     # Retail8002076c averages the current action's target-core
                     # positions in signed 16.16, then stores signed integers.
                     emit([dict(type='actor.position',args=dict(actor=actor),args_from=dict(position=['battle','attack_target_center']))])
+                    continue
+                if kind==0xd8:
+                    # Kernel 800202f4 sends kind&0x3f=0x18 (table 800185a8) to 80020428, which reads the
+                    # sprite's own integer position words (+2/+6/+0a) without a transform; bit 0x40 then
+                    # stores them as its destination (80020a74: +a0/+a2/+a4) and leaves the sprite in place.
+                    emit([dict(type='actor.motion',args=dict(actor=actor,destination_from_actor=actor,capture_destination=True,position_quantum=1/64))])
                     continue
                 if kind in (0x80,0x81,0xc0,0xc1):
                     origin_position=kind in (0x81,0xc1);destination_position=bool(kind&0x40)

@@ -130,12 +130,29 @@ public partial class ValidateBattleExit : Node
             GD.Print($"XENO_BATTLE_EXIT_MUSIC_PASS field_music={fieldMusic} battle_music={loop.Audio.MusicKey} suspended={loop.Audio.MusicSuspended} field_position={fieldPosition:0.00} formation={battle.Formation} walked={walked}");
             // 3. Fight with pad input only.
             int inputs=0,turns=0;string endPose="";BattlePhase last=BattlePhase.Initializing;bool sawFader=false,titleStarted=false,returned=false,musicFaded=false;
+            // Opening (2615 801e6bdc, entry mode 0): the first party sprite leaves its home, comes down onto it, and the
+            // battle waits for that landing (801e6c80) before anyone can act.
+            int battleTicks=0,landed=-1,firstAct=-1,defeatTicks=-1;float peak=0,landingError=-1;ulong? endCamera=null;int expectedCamera=-1;bool cameraSeen=false;
             for(int fight=0;fight<200000;fight++,tick++)
             {
                 int buttons=0;
                 if(IsInstanceValid(loop.FieldView) && loop.FieldView!.Encounter is { } encounter && !loop.Paused)
                 {
-                    var state=encounter.State;last=state.Phase;
+                    var state=encounter.State;last=state.Phase;battleTicks++;
+                    if(state[0].Filled && !state[0].Mounted && landed<0)
+                    {
+                        var body=loop.FieldView.Field.Actors[state[0].ActorId].Position;var home=state[0].Home;
+                        peak=Math.Max(peak,body.Y-home.Y);
+                        if(peak>3 && Math.Abs(body.Y-home.Y)<=1f/64){landed=battleTicks;landingError=new Vector2(body.X-home.X,body.Z-home.Z).Length();}
+                    }
+                    if(encounter.PlayerCanAct && firstAct<0)firstAct=battleTicks;
+                    if(loop.FieldView.BattleReturnToTitle && defeatTicks<0)defeatTicks=0;
+                    // 800bc404 ahead of the end poses: every combatant on a victory, none on an escape.
+                    if(!cameraSeen && state.Phase is BattlePhase.Victory or BattlePhase.Escaped && endPose!="")
+                    {
+                        cameraSeen=true;endCamera=loop.FieldView.Field.CameraFit?.SelectionMask;expectedCamera=0;
+                        if(state.Phase==BattlePhase.Victory)for(int slot=0;slot<BattleState.SlotCount;slot++)if(state[slot].Filled && !state[slot].Hidden)expectedCamera|=1<<slot;
+                    }
                     if(encounter.PlayerCanAct && (fight&1)==0)
                     {
                         var actor=state[state.Cycle.Slot];
@@ -150,12 +167,21 @@ public partial class ValidateBattleExit : Node
                     if(fight%3000==0)GD.Print($"XENO_BATTLE_EXIT_FIGHT phase={state.Phase} party_hp={state[0].Hp}/{(state[1].Filled?state[1].Hp:-1)} enemy_hp={(state[3].Filled?state[3].Hp:-1)} inputs={inputs} music={loop.Audio.MusicKey}");
                 }
                 if(!await Step(buttons,tick))continue;
+                if(defeatTicks>=0 && loop.Title==null)defeatTicks++;
                 if(outcome=="defeat" && loop.Title!=null && loop.Campaign==null){titleStarted=true;break;}
                 if(outcome!="defeat" && loop.NativeBattle==null && ReferenceEquals(loop.FieldView,retained) && !loop.Paused){returned=true;break;}
             }
             Hold(0);
+            if(battle.RunsPartyEntry)
+            {
+                if(landed<0 || peak<5 || landingError>1f/64)throw new InvalidOperationException($"The opening animation did not bring the party down onto its home (peak={peak:0.00} landed={landed} error={landingError:0.000}).");
+                if(firstAct<landed)throw new InvalidOperationException($"The battle let the party act at tick {firstAct}, before the opening landed at {landed} (801e6c80).");
+                GD.Print($"XENO_BATTLE_EXIT_OPENING_PASS entry={battle.Entry} peak={peak:0.00} landed_tick={landed} first_command_tick={firstAct} home_error={landingError:0.000}");
+            }
             if(outcome=="defeat")
             {
+                // Counted from the tick after the one that starts the fade, up to the tick the title takes over.
+                if(defeatTicks!=FieldView.DefeatFrames*2)throw new InvalidOperationException($"The lost battle's music faded for {defeatTicks} ticks before the title, not the result program's {FieldView.DefeatFrames} frames (801e211c).");
                 if(!titleStarted || last!=BattlePhase.Defeat)throw new InvalidOperationException($"The battle did not end in a defeat that reaches the title (phase={last}).");
                 // 8001b6c4: end byte 0x81 selects field 490 (the title field) with result 1; 8007908c gives it music 14.
                 if(loop.FieldId>=0 || loop.Audio.MusicKey!=TitleLoop.GameOverMusic || loop.Audio.MusicSuspended)throw new InvalidOperationException($"The defeat reached field {loop.FieldId} with music {loop.Audio.MusicKey} (suspended={loop.Audio.MusicSuspended}).");
@@ -166,7 +192,7 @@ public partial class ValidateBattleExit : Node
                     if(loop.Audio.MusicKey==""){stopped=title;break;}
                 }
                 if(stopped<0)throw new InvalidOperationException("The title never stopped the music of the lost battle.");
-                GD.Print($"XENO_BATTLE_EXIT_DEFEAT_PASS title_field=490 title_music={TitleLoop.GameOverMusic} battle_music_faded={(musicFaded?1:0)} stopped_after={stopped} inputs={inputs} game_over_screen=0");
+                GD.Print($"XENO_BATTLE_EXIT_DEFEAT_PASS title_field=490 title_music={TitleLoop.GameOverMusic} battle_music_faded={(musicFaded?1:0)} stopped_after={stopped} fade_ticks_before_title={defeatTicks} inputs={inputs} game_over_screen=0");
                 GetTree().Quit(0);return;
             }
             if(!returned)throw new InvalidOperationException($"The battle did not hand the field back (phase={last}).");
@@ -174,6 +200,7 @@ public partial class ValidateBattleExit : Node
             if(outcome=="win" && last!=BattlePhase.Victory)throw new InvalidOperationException($"The battle ended in {last}, not a victory.");
             string wantedPose=outcome=="win"?"animation.24":"animation.5";
             if(endPose!=wantedPose)throw new InvalidOperationException($"The party ended the battle in pose '{endPose}', not {wantedPose} (800b853c).");
+            if(!cameraSeen || endCamera!=(ulong)expectedCamera)throw new InvalidOperationException($"The battle ended with camera selection {endCamera}, not {expectedCamera} (800bc404).");
             // 4. The field is the retained one, unchanged, and its piece resumes.
             if(retained.ScriptEvents!=events || !ReferenceEquals(loop.Campaign,campaign) || campaign.Battle!=null)throw new InvalidOperationException("The return replaced the campaign or the retained field program.");
             if(fieldState.BattlePending || fieldState.Encounters.Requested!=fieldState.Encounters.Completed)throw new InvalidOperationException("The field still holds its encounter request.");
@@ -191,7 +218,7 @@ public partial class ValidateBattleExit : Node
             }
             if(risen<0)throw new InvalidOperationException("The resumed field piece never reached full volume.");
             var overlay=loop.FieldReturn;
-            GD.Print($"XENO_BATTLE_EXIT_{outcome.ToUpperInvariant()}_PASS phase={last} field_music={fieldMusic} resumed_at={resumedAt:0.00} suspended_at={fieldPosition:0.00} start_volume={volume:0.00} full_after_ticks={risen} retained_field=1 position=1 gold={gold}->{campaign.Gold} escape_fader={(sawFader?1:0)} end_pose={endPose} inputs={inputs} rendered={(DisplayServer.GetName()=="headless"?0:1)}");
+            GD.Print($"XENO_BATTLE_EXIT_{outcome.ToUpperInvariant()}_PASS phase={last} field_music={fieldMusic} resumed_at={resumedAt:0.00} suspended_at={fieldPosition:0.00} start_volume={volume:0.00} full_after_ticks={risen} retained_field=1 position=1 gold={gold}->{campaign.Gold} escape_fader={(sawFader?1:0)} end_pose={endPose} end_camera={expectedCamera:x} inputs={inputs} rendered={(DisplayServer.GetName()=="headless"?0:1)}");
             GetTree().Quit(0);
         }
         catch(Exception error){GD.PushError("XENO_BATTLE_EXIT_FAIL "+error);GetTree().Quit(1);}
