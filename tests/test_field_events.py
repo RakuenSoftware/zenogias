@@ -67,6 +67,18 @@ class FieldEventsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Unresolved hidden actor'):
             FieldEventCompiler(bundle(bytes.fromhex('fec4 05 00')),field=15).compile()
 
+    def test_surface_flags_select_standing_and_turning(self):
+        # f8 mode 2/6 sets/clears low flags4 bits; 0x80 is the standable model
+        # surface (80084158) and 0x40 arms the 800828d0 turn of its rider.
+        for mode,mask,args in ((2,0x80,dict(enabled=True)),(6,0x80,dict(enabled=False)),(2,0xc0,dict(enabled=True,carry=True)),
+                               (6,0xc0,dict(enabled=False,carry=False)),(2,0x40,dict(carry=True)),(6,0x40,dict(carry=False))):
+            edge=FieldEventCompiler(bundle(bytes((0xf8,mode,mask,0,0))),field=15).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+            self.assertEqual(edge['to'],'pc.0004')
+            self.assertEqual(edge['effects'],[dict(op='math',path=['entities','0','flags4'],operator='bit_and' if mode&4 else 'bit_or',value=~mask if mode&4 else mask,bits=32,signed=False)])
+            self.assertEqual(edge['commands'],[dict(type='actor.collision_surface',args=dict(actor='0',**args),**{'await':False})])
+        with self.assertRaisesRegex(ValueError,'Untranslated field flag behavior flags4/0xc1'):
+            FieldEventCompiler(bundle(bytes.fromhex('f802 c100 00')),field=15).compile()
+
     def test_gear_release_stops_drawing_the_model(self):
         # fe ca (800a0ee8): both phases clear flags4 0x2000; length 3.
         for phase in (0,1):

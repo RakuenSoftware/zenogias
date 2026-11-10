@@ -225,6 +225,21 @@ e7 / fe 3f colour bytes. `screen.clip` (fe 9e) blacks out everything outside the
 source rectangle, which is checked on rendered pixels. Retail leaves the previous
 frame-buffer contents outside the rectangle; the fields that use it wipe open from
 an empty rectangle, so that retained image is not reproduced.
+
+`tests/field_surface_carry_contracts.tscn` covers source flags4 0x80 and 0x40
+(opcode f8), converted as `actor.collision_surface` with `enabled` and `carry`.
+Retail 0x80084158 probes a 0x80 entity's model under the moving body: a body above
+its top, or up to 16 source units below it, stands on that top; a top clearing the
+body's head is passed under; anything else stops the body. The stood-on entity is
+kept at body +0x74 while the walkmesh lies at least 10 units below the top, and the
+body takes that entity's own step. 0x800828d0 then turns a controlled body about a
+supporter whose flags4 has both bits by its change of Y rotation, at the distance
+measured while the body is not sliding. The shared `FieldScene.MoveActor` owns all
+of this for the controlled body (`PlayerSupport`, `ActorCarrySurfaces`); the scene
+checks stepping on, the edge stop, passing under, jump landing, turning with the
+model, surface travel, the flush case and zero managed allocation. The engine's
+own `FIELD_SURFACE_CARRY_CONTRACT_OK` contract mirrors it but cannot run from the
+pinned copy.
 Collision policies are prepared once and shared as immutable configuration.
 Whole-style and whole-position assignments bind concrete structs on their owners.
 The shared record-binding contract verifies released JSON, component notifications,

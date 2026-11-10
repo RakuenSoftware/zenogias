@@ -913,7 +913,21 @@ class FieldEventCompiler:
                 value=mask<<(16 if mode&1 else 0)
                 effects.append(dict(op='math',path=['entities',str(self.actor),bank],operator='bit_and' if mode&4 else 'bit_or',value=~value if mode&4 else value,bits=32,signed=False))
                 if bank=='flags0' and value==0x2000:command('actor.bounds',dict(actor=str(self.actor),shape='capsule' if mode&4 else 'box'))
-                elif bank=='flags4' and value==0x80:command('actor.collision_surface',dict(actor=str(self.actor),enabled=not bool(mode&4)))
+                elif bank=='flags4' and value in (0x40,0x80,0xc0):
+                    # 80084158 probes a flags4 0x80 entity's model (80083288)
+                    # under each moving body: a body above its top or within 16
+                    # units below it stands on that top (80084520 stores the
+                    # entity at body +0x74 and its step in +0x40..48; 80084a40
+                    # takes the top as the ground and drops +0x74 again unless
+                    # the walkmesh lies 10 units below). 800828d0 then turns a
+                    # controlled body about a supporter whose flags4 has 0xc0
+                    # by that supporter's change of Y rotation (record +0x52),
+                    # at the distance 800825ac measures while the body is not
+                    # sliding. Bit 0x40 alone only arms that turn.
+                    surface=dict(actor=str(self.actor))
+                    if value&0x80:surface['enabled']=not bool(mode&4)
+                    if value&0x40:surface['carry']=not bool(mode&4)
+                    command('actor.collision_surface',surface)
                 elif bank=='flags4' and value==0x40000:pass  # The live flag owns the original box-facing constraint.
                 else:raise ValueError(f'Untranslated field flag behavior {bank}/{value:#x} at {pc:#x}')
             elif op in (0xcd,0xce):
