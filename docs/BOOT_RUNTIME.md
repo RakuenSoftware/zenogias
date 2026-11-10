@@ -667,13 +667,22 @@ tables, which are published once as read-only typed sequences. Fields without an
 authored fe 98 keep the shared renderer's tuned ambience radius, which preserves Lahan's local
 windmill. Opcode CA stores the original `ratan2` (8004b32c): it lowers to the
 shared engine's table-driven `angle` effect, and the converter publishes the
-owned executable's octant at `80057030` only for programs that use it. Fields 68
-and 73 convert completely; field 70's remaining operations are still being
-converted. These fields are not yet installed or route-qualified.
+owned executable's octant at `80057030` only for programs that use it.
+Field 70 adds two point operations. fe 72 (800988b8) steps a 12-bit angle
+toward a target by a fixed amount the shorter way round and stops on the target
+(80073930); it lowers to ordinary wrapping integer effects on three typed
+per-actor scratch registers, reading every operand before its destination,
+which field 70 aliases to the current angle. fe 76 (80098738) stores the
+distance between two operand points through the same Square0/SquareRoot0
+routine (80099a04) as opcode 89 and reuses its lowering. Fields 68, 70 and 73
+now convert completely and join the cave's installed fields and encounters
+(`CAVE_FIELDS`); they are not yet route-qualified.
 
 ```sh
 .venv/bin/python tests/validate_ratan2.py disc1.bin --export-cases=.cache/typed-rules/ratan2.json
 dotnet run --project tests/domain/XenoDomainContracts.csproj -- --angle-cases=.cache/typed-rules/ratan2.json
+.venv/bin/python tests/validate_angle_step.py disc1.bin --export-cases=.cache/typed-rules/angle-step.json
+dotnet run --project tests/domain/XenoDomainContracts.csproj -- --angle-step-cases=.cache/typed-rules/angle-step.json
 ```
 
 The oracle executes the retail routine for edge and random operands; the

@@ -81,6 +81,9 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
                 Integer(prefix+"query_coordinate",_=>field.Entities[id].QueryCoordinate,(_,value)=>field.Entities[id].QueryCoordinate=checked((int)value));
                 Integer(prefix+"query_target_coordinate",_=>field.Entities[id].QueryTargetCoordinate,(_,value)=>field.Entities[id].QueryTargetCoordinate=checked((int)value));
                 Integer(prefix+"query_value",_=>field.Entities[id].QueryValue,(_,value)=>field.Entities[id].QueryValue=checked((int)value));
+                Integer(prefix+"turn_angle",_=>field.Entities[id].TurnAngle,(_,value)=>field.Entities[id].TurnAngle=checked((int)value));
+                Integer(prefix+"turn_direction",_=>field.Entities[id].TurnDirection,(_,value)=>field.Entities[id].TurnDirection=checked((int)value));
+                Integer(prefix+"turn_clamp",_=>field.Entities[id].TurnClamp,(_,value)=>field.Entities[id].TurnClamp=checked((int)value));
                 ReadOnlyInteger(prefix+"query_root",_=>field.SquareRoot(field.Entities[id].QueryValue));
                 ReadDependency(prefix+"query_root",prefix+"query_value");
                 Boolean(prefix + "enabled", _ => field.Entities[id].Enabled, (_, value) => field.Entities[id].Enabled = value);

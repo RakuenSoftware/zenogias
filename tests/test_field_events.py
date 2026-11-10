@@ -23,6 +23,31 @@ class FieldEventsTests(unittest.TestCase):
             flow=FieldEventCompiler(bundle(bytes((opcode,0xfb,0))),field=69).compile()['flow']
             self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args'],dict(actor='0',visible=visible))
 
+    def test_angle_step_reads_operands_before_its_aliased_destination(self):
+        # fe 72: var[0x400] = step angle var[0x400] toward var[0x402] by 0x20.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('fe 72 0004 0004 0204 2000 10 00')),field=70).compile()['flow']
+        edge=flow['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['to'],'pc.000b')
+        effects=edge['effects']
+        self.assertEqual(effects[0],dict(op='copy',path=['entities','0','turn_angle'],value_path=['vars','1024']))
+        self.assertEqual({key:effects[-1][key] for key in ('op','path','value_path')},dict(op='copy',path=['vars','1024'],value_path=['entities','0','turn_angle']))
+        self.assertFalse(any(effect['path']==['vars','1024'] for effect in effects[:-1]))
+        self.assertIn(dict(op='math',path=['entities','0','turn_clamp'],operator='mul',bits=32,signed=True,value=0x20),effects)
+
+    def test_point_distance_pairs_operands_like_the_source_handler(self):
+        # fe 76: var[0x430] = |(D,E,F)-(A,B,C)|; flags 0x48 make A, E and F
+        # immediates (0x08 covers both E and F in the source handler).
+        code=bytes.fromhex('fe 76 3004 0500 2804 2a04 1604 1804 f9ff 48 00')
+        flow=FieldEventCompiler(bundle(code),field=70).compile()['flow']
+        edge=flow['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['to'],'pc.0011')
+        own=['entities','0'];coordinate=own+['query_coordinate']
+        differences=[(edge['effects'][index],edge['effects'][index+1]) for index in (1,5,9)]
+        self.assertEqual([(end.get('value',end.get('value_path')),start.get('value',start.get('value_path'))) for end,start in differences],
+            [(['vars','1046'],5),(0x418,['vars','1064']),(-7,['vars','1066'])])
+        self.assertTrue(all(start['op']=='math' and start['operator']=='sub' and start['bits']==16 and start['path']==coordinate for _,start in differences))
+        self.assertEqual({key:edge['effects'][-1][key] for key in ('op','path','value_path')},dict(op='copy',path=['vars','1072'],value_path=own+['query_root']))
+
     def test_scripted_party_follow_mode_uses_shared_commands(self):
         for opcode,immediate in ((0x43,True),(0x44,False)):
             flow=FieldEventCompiler(bundle(bytes((0xfe,opcode,0))),field=69).compile()['flow']

@@ -12,7 +12,7 @@ from .xenogears_disc import XenogearsDisc,unpack
 
 
 # Fields whose complete event scripts have been checked on the chronological route.
-VERIFIED_FIELDS=frozenset((490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 69, 71, 72, 278, 280, 281, 287, 515))
+VERIFIED_FIELDS=frozenset((490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 278, 280, 281, 287, 515))
 
 class FieldEventCompiler:
     @classmethod
@@ -441,6 +441,57 @@ class FieldEventCompiler:
                 set_value(['battle_transition','pending'],True)
                 command('battle.play',dict(resume=True,**(dict(asset=value&0x7fff) if value&0x8000 else {})),True,bindings=None if value&0x8000 else dict(asset=variable(value)))
                 completion_mutations.append(dict(op='set',path=['battle_transition','pending'],value=False))
+            elif op == 0xfe and ex == 0x72:
+                # 800988b8: var[word@2] = 80073930(current@4, target@6, step@8):
+                # step a 12-bit angle toward its target by the shorter way,
+                # stopping on the target instead of overshooting. Flag bits
+                # 0x40/0x20/0x10 of byte@10 select signed immediates.
+                length=11;flags=self.code[pc+10];own=['entities',str(self.actor)]
+                turn,direction,clamp=own+['turn_angle'],own+['turn_direction'],own+['turn_clamp']
+                def operand(offset,mask):
+                    if flags&mask:return dict(value=struct.unpack_from('<h',self.code,pc+offset)[0])
+                    return dict(value_path=variable(self.word(pc+offset)))
+                def load(path,source):
+                    return dict(op='set',path=path,value=source['value']) if 'value' in source else dict(op='copy',path=path,value_path=source['value_path'])
+                def arithmetic(path,operator,source):return dict(op='math',path=path,operator=operator,bits=32,signed=True,**source)
+                current,target,step=operand(4,0x40),operand(6,0x20),operand(8,0x10)
+                effects.extend([
+                    # Inputs are read before the destination may alias one of them.
+                    load(turn,current),
+                    # Turn upward (1) when (current-target)&0xfff >= 0x800.
+                    dict(op='copy',path=direction,value_path=turn),arithmetic(direction,'sub',target),
+                    arithmetic(direction,'bit_and',dict(value=0xfff)),arithmetic(direction,'shift_right',dict(value=11)),
+                    # turn = current - step + 2*direction*step
+                    dict(op='copy',path=clamp,value_path=direction),arithmetic(clamp,'mul',step),arithmetic(clamp,'mul',dict(value=2)),
+                    arithmetic(turn,'sub',step),arithmetic(turn,'add',dict(value_path=clamp)),
+                    # Overshoot leaves the target on the turning side: clamp to it.
+                    dict(op='copy',path=clamp,value_path=turn),arithmetic(clamp,'sub',target),
+                    arithmetic(clamp,'bit_and',dict(value=0xfff)),arithmetic(clamp,'shift_right',dict(value=11)),
+                    arithmetic(clamp,'bit_xor',dict(value_path=direction)),
+                    load(direction,target),arithmetic(direction,'sub',dict(value_path=turn)),arithmetic(direction,'mul',dict(value_path=clamp)),
+                    arithmetic(turn,'add',dict(value_path=direction)),arithmetic(turn,'bit_and',dict(value=0xfff)),
+                    dict(op='copy',path=variable(self.word(pc+2)),value_path=turn),
+                ])
+            elif op == 0xfe and ex == 0x76:
+                # 80098738: var[word@2] = 80099a04(D-A, F-C, E-B), the same
+                # Square0/SquareRoot0 distance as opcode 89, between points
+                # (A,B,C)@4/6/8 and (D,E,F)@10/12/14. Byte@16 selects signed
+                # immediates: 0x40 A, 0x20 B and C, 0x10 D, 0x08 E and F.
+                length=17;flags=self.code[pc+16];own=['entities',str(self.actor)]
+                coordinate,target,total=own+['query_coordinate'],own+['query_target_coordinate'],own+['query_value']
+                def operand(offset,mask):
+                    if flags&mask:return dict(value=struct.unpack_from('<h',self.code,pc+offset)[0])
+                    return dict(value_path=variable(self.word(pc+offset)))
+                effects.append(dict(op='set',path=total,value=0))
+                for (first,first_mask),(second,second_mask) in (((4,0x40),(10,0x10)),((6,0x20),(12,0x08)),((8,0x20),(14,0x08))):
+                    start,end=operand(first,first_mask),operand(second,second_mask)
+                    effects.extend([
+                        dict(op='set',path=coordinate,value=end['value']) if 'value' in end else dict(op='copy',path=coordinate,value_path=end['value_path'],bits=16,signed=True),
+                        dict(op='math',path=coordinate,operator='sub',bits=16,signed=True,**start),
+                        dict(op='math',path=coordinate,operator='mul',value_path=coordinate,bits=32,signed=True),
+                        dict(op='math',path=total,operator='add',value_path=coordinate,bits=32,signed=True),
+                    ])
+                effects.append(dict(op='copy',path=variable(self.word(pc+2)),value_path=own+['query_root']))
             elif op == 0xfe and ex == 0x7f:
                 length=2
                 command('wait',dict(ticks=1),True)

@@ -57,6 +57,8 @@ public sealed class ScriptEntityState : ActorPhysicsState
     public Vector3 QueryColor;
     public int QueryMaterial;
     public int QueryCoordinate, QueryTargetCoordinate, QueryValue;
+    /// <summary>Scratch registers for the original turn-toward-angle step (fe 72).</summary>
+    public int TurnAngle, TurnDirection, TurnClamp;
     private uint _flags0;
     public uint Flags0
     {
