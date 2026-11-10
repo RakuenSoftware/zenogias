@@ -32,6 +32,7 @@ internal static class XenoDomainContracts
         foreach (string argument in args.Where(static item => item.StartsWith("--damage-cases=", StringComparison.Ordinal))) { using var cases=JsonDocument.Parse(File.ReadAllText(argument[15..]));Xeno.Tests.DamageDisplayContracts.Run(cases.RootElement); }
         foreach (string argument in args.Where(static item => item.StartsWith("--menu-cases=", StringComparison.Ordinal))) MenuContracts.Run(argument[13..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--gear-combat-cases=", StringComparison.Ordinal))) GearCombatContracts.Run(argument[20..]);
+        foreach (string argument in args.Where(static item => item.StartsWith("--foot-deathblow-cases=", StringComparison.Ordinal))) FootDeathblowContracts.Run(argument[23..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--gear-simulation=", StringComparison.Ordinal))) GearCombatContracts.Simulate(argument[18..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--gear-hud-cases=", StringComparison.Ordinal))) GearCombatContracts.RunHud(argument[17..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--main-menu-cases=", StringComparison.Ordinal))) MainMenuContracts.Run(argument[18..]);

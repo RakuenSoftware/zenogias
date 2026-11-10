@@ -50,7 +50,7 @@ public sealed partial class BattleEncounter
                         bool returnsHome=false;
                         foreach(ref var action in queue.Playback.Preparation)
                             returnsHome|=action.Kind is BattleActionKind.Attack or BattleActionKind.Approach or BattleActionKind.Relocate;
-                        bool continues=queue.ExpectedProgram==BattleProgram.PlayerAttack && State.RemainingAp>0 && actor.Hp>0 && (uint)State.SelectedTarget<11 && State[State.SelectedTarget].Hp>0 && !ReactionEndsTurn(actor);
+                        bool continues=queue.ExpectedProgram==BattleProgram.PlayerAttack && State.RemainingAp>0 && actor.Hp>0 && (uint)State.SelectedTarget<11 && State[State.SelectedTarget].Hp>0 && !InputEndsTurn(actor);
                         if (returnsHome && queue.ExpectedProgram!=BattleProgram.PlayerApproach && queue.ExpectedProgram!=BattleProgram.PlayerReturn && !continues)
                             queue.Playback.AppendPrepared(new BattleAction(BattleActionKind.Return) { Home=actor.Home,Target=actor.CurrentTarget });
                     }
@@ -61,7 +61,7 @@ public sealed partial class BattleEncounter
                     // Player AP choices own the remaining turn. Completing an animation does not end it.
                     if (cycle.Stage==TurnStage.Active && cycle.Slot<3)
                     {
-                        if (queue.Program is BattleProgram.PlayerReturn or BattleProgram.PlayerItem or BattleProgram.PlayerTechnique || queue.Program==BattleProgram.PlayerAttack && (State.RemainingAp<=0 || State[cycle.Slot].Hp<=0 || (uint)State.SelectedTarget>=11 || State[State.SelectedTarget].Hp<=0 || ReactionEndsTurn(State[cycle.Slot]))) cycle.Completed=cycle.Requested;
+                        if (queue.Program is BattleProgram.PlayerReturn or BattleProgram.PlayerItem or BattleProgram.PlayerTechnique || queue.Program==BattleProgram.PlayerAttack && (State.RemainingAp<=0 || State[cycle.Slot].Hp<=0 || (uint)State.SelectedTarget>=11 || State[State.SelectedTarget].Hp<=0 || InputEndsTurn(State[cycle.Slot]))) cycle.Completed=cycle.Requested;
                         return result;
                     }
                     break;
@@ -78,5 +78,7 @@ public sealed partial class BattleEncounter
     /// handler reads it: the Gear (80083f00) and auto-controlled (80080fec) callers drop the value.
     /// </summary>
     private bool ReactionEndsTurn(BattleParticipant actor)=>actor.Slot<3 && !actor.Mounted && State.Decisions.ReactionEndsTurn;
+    /// <summary>80087af0 also returns 1 for a Deathblow (chain row+8 with its row learned): the same +2e5 path ends the input.</summary>
+    private bool InputEndsTurn(BattleParticipant actor)=>ReactionEndsTurn(actor) || actor.Slot<3 && !actor.Mounted && State.Chain>=8;
     public bool CompletePlayback(long receipt)=>ReferenceEquals(World.Battle,State) && State.Queue.Playback.Acknowledge(receipt);
 }

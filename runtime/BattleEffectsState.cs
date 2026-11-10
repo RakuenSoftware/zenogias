@@ -24,7 +24,7 @@ public class BattleEffectMotion
     public long[] ColorBytes=[];
     public double[] DisplayColor=[];
     public Vector3 Position,Rotation;
-    public double Heading,Pitch,Radius,MotionSpeed,AttachmentY;
+    public double Heading,Pitch,Radius,MotionSpeed,VelocityScale,AttachmentY;
     public long Random,Scratch,MoveSpeed,MoveOperand,AttachmentExtent,AttachmentHeight,CameraRatio;
 }
 public sealed class BattleEffectInvocation : BattleEffectMotion

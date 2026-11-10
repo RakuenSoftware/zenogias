@@ -96,6 +96,19 @@ class BattleAssetImporter(RigAssetImporter):
         if not roster.mounted and roster.both_forms and roster.both_forms!=roster.members:raise ValueError('A party that boards during the battle beside on-foot members is not converted.')
         return tuple((slot,character,self.assigned_gear(character)) for slot,character in enumerate(roster.members if roster.mounted else roster.both_forms))
 
+    @staticmethod
+    def install_foot_deathblows(effects,combat,profile,actor,target):
+        """Mark the on-foot Deathblow rows whose record and every result drawing (0, 4, 5) convert as installed."""
+        for kit in combat['party_attacks']:
+            if kit['character']!=profile or kit['gear']>=0:continue
+            for entry in kit.get('foot_deathblows',[]):
+                # Decided once, against the first target drawn; the encounter's later targets compile strictly.
+                if 'probed' in entry or kit['records'][entry['record']] is None:continue
+                entry['probed']=True
+                # Installs compile basics, then the installed rows in order: probe against that same history.
+                earlier=[*range(7),*(other['animation'] for other in kit['foot_deathblows'] if other['installed'])]
+                entry['installed']=effects.foot_action_convertible(profile,actor,target,entry['animation'],(0,4,5),preceding=earlier,profile=profile,destination_path=['battle','movement_goal'])
+
     def on_foot_technique_drawing(self,character,animation):
         """The effect resource and casting pose of an on-foot technique, from its record's animation byte.
 
@@ -314,7 +327,17 @@ class BattleAssetImporter(RigAssetImporter):
                 # Retail 80094230 sends every mounted attacker to the Gear driver
                 # (8009c198), whose own result table (800c34dc) decodes the kind byte.
                 decoded=[BattleRulesCompiler.attack_record(records[index*40:(index+1)*40],mounted=gear>=0) if index<(18 if gear>=0 else 7) else None for index in range((22 if gear>=0 else 23) if character in (0,3) else 18 if gear>=0 else 7)]
-                techniques=[]
+                techniques=[];foot_deathblows=None
+                if gear<0:
+                    # On-foot Deathblow rows 0..6 are attack records 7..13 (80087af0 queues chain-1 for chain row+8, and
+                    # 801e1ac8 reads their AP at +17h); the queued action and drawing number is the same index. A record
+                    # whose rule does not convert stays out of the table, and its row is never installed.
+                    decoded+=[None]*(14-len(decoded))
+                    foot_deathblows=[]
+                    for row in range(7):
+                        try:decoded[7+row]=BattleRulesCompiler.attack_record(records[(7+row)*40:(8+row)*40])
+                        except ValueError:decoded[7+row]=None
+                        foot_deathblows.append(dict(row=row,record=7+row,animation=7+row,installed=False))
                 if character==0:
                     index=21 if gear>=0 else 22;record=records[index*40:(index+1)*40]
                     if struct.unpack_from('<H',record)[0]!=0x1000 or record[0x13]!=2 or record[2]!=(48 if gear>=0 else 30):raise ValueError('Unverified initial Fei Ether definition.')
@@ -328,8 +351,8 @@ class BattleAssetImporter(RigAssetImporter):
                     if struct.unpack_from('<H',record)[0]!=0x3000 or record[0x13]!=2 or record[2]!=48 or record[0x16]!=1:raise ValueError('Unverified initial Bart Gear Ether definition.')
                     decoded[index]=BattleRulesCompiler.attack_record(record,mounted=True)
                     techniques.append(dict(ability=0,record=index,animation=record[2],cost=record[0x13],descriptor=struct.unpack_from('<H',record)[0],effect=6,prepare=-1))
-                elif character==3:decoded=decoded[:7]
-                party_attacks.append(dict(character=character,gear=gear,records=decoded,techniques=techniques,
+                elif character==3:decoded=decoded[:14]
+                party_attacks.append(dict(character=character,gear=gear,records=decoded,techniques=techniques,**(dict(foot_deathblows=foot_deathblows) if foot_deathblows is not None else {}),
                     descriptors=[BattleRulesCompiler.attack_descriptor(records[index*40:(index+1)*40]) if record is not None else None for index,record in enumerate(decoded)]))
                 chain=BattleRulesCompiler.basic_chain(self.disc)
                 party_attacks[-1]['inputs']=[[dict(record=(input if gear>=0 else chain[step*3+input]-1),animation=(records[input*40+2] if gear>=0 else chain[step*3+input]-1),action_points=(-1 if step==0 else 0) if gear>=0 else input+1,fuel=struct.unpack_from('<H',records,input*40+36)[0] if gear>=0 else 0,next_chain=0 if gear>=0 else chain[step*3+input],relocate=gear<0) for input in range(3)] for step in range(8)]
@@ -349,7 +372,7 @@ class BattleAssetImporter(RigAssetImporter):
             positions=[layout['positions'][str(row)] for row in range(4)],gear_positions=[layout['gear_positions'][str(row)] for row in range(8)],
             routes=[[layout['routes'][str(origin)][str(target)] for target in range(4)] for origin in range(4)],
             accessible=[[layout['accessible'][str(origin)][str(target)] for target in range(4)] for origin in range(4)],
-            decisions=decisions['catalog'],enemy_attacks=enemy_attacks,enemy_attack_descriptors=descriptors(enemy_attacks),**(dict(enemy_gear_attacks=enemy_gear_attacks,enemy_gear_attack_descriptors=descriptors(enemy_gear_attacks)) if enemy_gear_attacks else {}),party_attacks=party_attacks,attack_chain=BattleRulesCompiler.basic_chain(self.disc),
+            decisions=decisions['catalog'],enemy_attacks=enemy_attacks,enemy_attack_descriptors=descriptors(enemy_attacks),**(dict(enemy_gear_attacks=enemy_gear_attacks,enemy_gear_attack_descriptors=descriptors(enemy_gear_attacks)) if enemy_gear_attacks else {}),party_attacks=party_attacks,attack_chain=BattleRulesCompiler.basic_chain(self.disc),deathblow_patterns=BattleRulesCompiler.foot_deathblow_combos(self.disc),
             controls=controls,items=[list(unpack(banks[2])[index*16:(index+1)*16]) for index in range(48)],results=results,source=dict(decisions['source'],event_enabled=bool(self.configuration[1]&0x20),**event_source))
 
     def battle_state(self,party,*,mounted_party=()):
@@ -810,7 +833,8 @@ class BattleAssetImporter(RigAssetImporter):
                                 clip=effects.party_death(profile,actor,descriptor)
                             else:clip=effects.on_foot_action(bank,actor,target,21,0,reaction=True,dynamic_target=True)
                             clips.append(dict(actor=actor,character=profile,animation=21,damage=0,kind='death',request=clip['request']))
-                            animations=tuple(range(7))+tuple(ability['animation'] for kit in combat['party_attacks'] if kit['character']==profile and kit['gear']<0 for ability in kit.get('techniques',[])) if actor<3 else sorted({operation['value'] for decision in combat['decisions'] if decision['source']['slot']==actor for node in decision['nodes'].values() for edge in node['transitions'] for operation in edge.get('effects',[]) if operation.get('op')=='set' and operation.get('path',[])[:2]==['battle_ai','contexts'] and operation['path'][-1]=='2'})
+                            if actor<3:self.install_foot_deathblows(effects,combat,profile,actor,target)
+                            animations=tuple(range(7))+tuple(entry['animation'] for kit in combat['party_attacks'] if kit['character']==profile and kit['gear']<0 for entry in kit.get('foot_deathblows',[]) if entry['installed'])+tuple(ability['animation'] for kit in combat['party_attacks'] if kit['character']==profile and kit['gear']<0 for ability in kit.get('techniques',[])) if actor<3 else sorted({operation['value'] for decision in combat['decisions'] if decision['source']['slot']==actor for node in decision['nodes'].values() for edge in node['transitions'] for operation in edge.get('effects',[]) if operation.get('op')=='set' and operation.get('path',[])[:2]==['battle_ai','contexts'] and operation['path'][-1]=='2'})
                             if not animations:raise ValueError('No original enemy attack drawing is referenced.')
                             for animation in animations:
                                 for damage in (0,4,5) if actor<3 else (-1,0,4,5,6):
@@ -1018,7 +1042,9 @@ class BattleAssetImporter(RigAssetImporter):
                 preparation=effects.on_foot_action(bank,actor,target,17,0,profile=profile)
                 clips.append(dict(actor=actor,character=profile,gear=-1,animation=17,damage=0,kind='item_prepare',request=preparation['request']))
                 techniques={ability['animation']:ability for kit in combat['party_attacks'] if kit['character']==profile and kit['gear']<0 for ability in kit['techniques']}
-                for animation in (*range(7),*techniques):
+                self.install_foot_deathblows(effects,combat,profile,actor,target)
+                deathblows=[entry['animation'] for kit in combat['party_attacks'] if kit['character']==profile and kit['gear']<0 for entry in kit.get('foot_deathblows',[]) if entry['installed']]
+                for animation in (*range(7),*deathblows,*techniques):
                     for damage in (0,4,5):
                         if animation in techniques:
                             identifier=f'battle.technique.{actor}.{target}.{animation}.{damage}.character.{profile}'
