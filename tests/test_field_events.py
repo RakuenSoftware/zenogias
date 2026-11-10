@@ -1760,3 +1760,20 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(self.edge(bytes.fromhex('febd 0180 0080 0080'))['commands'][0]['args'],dict(actor='0',range_mode='circle'))
         edge=self.edge(bytes.fromhex('febd 0a80 0080 0080'))
         self.assertEqual((edge['commands'],edge['effects'],edge['to']),([],[],'pc.0008'))
+
+    def test_point_distance_measures_variables_or_signed_immediates(self):
+        # fe 73 (8009861c): destination@2, points (a@4,b@6) and (c@8,d@10), immediate flags@12.
+        edge=self.edge(bytes.fromhex('fe73 1204 0804 f6ff 0c04 1400 28'))
+        own=['entities','0'];coordinate=own+['query_coordinate'];target=own+['query_target_coordinate'];total=own+['query_value']
+        steps=[dict(op='math',path=coordinate,operator='sub',value_path=target,bits=32,signed=True),dict(op='math',path=coordinate,operator='mul',value_path=coordinate,bits=32,signed=True),dict(op='math',path=total,operator='add',value_path=coordinate,bits=32,signed=True)]
+        self.assertEqual(edge['effects'],[dict(op='set',path=total,value=0),
+            dict(op='copy',path=coordinate,value_path=['vars','1036']),dict(op='copy',path=target,value_path=['vars','1032']),*steps,
+            dict(op='set',path=coordinate,value=20),dict(op='set',path=target,value=-10),*steps,
+            dict(op='copy',path=['vars','1042'],value_path=own+['query_root'],rounding='floor',bits=16,signed=True)])
+        self.assertEqual(edge['to'],'pc.000d')
+
+    def test_sprite_owner_flag_set_keeps_only_the_live_flag(self):
+        # f8 mode 0 with flags0 0x100: set by every sprite initialiser, tested by nothing but scripts.
+        edge=self.edge(bytes.fromhex('f8 00 0001'))
+        self.assertEqual((edge['commands'],edge['effects']),([],[dict(op='math',path=['entities','0','flags0'],operator='bit_or',value=0x100,bits=32,signed=False)]))
+        with self.assertRaisesRegex(ValueError,'Untranslated field flag behavior flags0/0x100'):self.edge(bytes.fromhex('f8 04 0001'))

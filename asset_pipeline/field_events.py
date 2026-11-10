@@ -331,6 +331,24 @@ class FieldEventCompiler:
                 self.nodes[decision]=dict(transitions=[dict(automatic=True,when=condition,to=self.node_name(target,stack)) for target,condition in targets])
                 queue.extend((target,stack) for target,condition in targets)
                 continue
+            elif op==0xfe and ex==0x73:
+                # 8009861c: var[word@2] = 80099a4c(c-a, d-b), the same
+                # Square0/SquareRoot0 distance, between the points (a@4, b@6)
+                # and (c@8, d@10). Byte@12 bits 0x40, 0x20, 0x10 and 0x08 make
+                # each a signed immediate instead of a variable.
+                length=13;flags=self.code[pc+12];own=['entities',str(self.actor)];coordinate=own+['query_coordinate'];target=own+['query_target_coordinate'];total=own+['query_value']
+                destination=variable(self.word(pc+2))
+                def load(path,index):
+                    operand=self.word(pc+4+index*2)
+                    if flags&(0x40>>index):return dict(op='set',path=path,value=struct.unpack('<h',struct.pack('<H',operand))[0])
+                    return dict(op='copy',path=path,value_path=variable(operand))
+                effects.append(dict(op='set',path=total,value=0))
+                for first,second in ((0,2),(1,3)):
+                    effects.extend([load(coordinate,second),load(target,first),
+                        dict(op='math',path=coordinate,operator='sub',value_path=target,bits=32,signed=True),
+                        dict(op='math',path=coordinate,operator='mul',value_path=coordinate,bits=32,signed=True),
+                        dict(op='math',path=total,operator='add',value_path=coordinate,bits=32,signed=True)])
+                effects.append(dict(op='copy',path=destination,value_path=own+['query_root'],rounding='floor',bits=16,signed=not bool(self.source[int(destination[1])//16]&(1<<((int(destination[1])//2)%8)))))
             elif op==0xfe and ex==0x38:
                 # 8008e1b4: var[word@2] = 80099a4c(dx,dz), opcode 89's
                 # Square0/SquareRoot0 distance without height, between the
@@ -929,6 +947,11 @@ class FieldEventCompiler:
                 if bank=='flags0' and value==0x2000:command('actor.bounds',dict(actor=str(self.actor),shape='capsule' if mode&4 else 'box'))
                 elif bank=='flags4' and value==0x80:command('actor.collision_surface',dict(actor=str(self.actor),enabled=not bool(mode&4)))
                 elif bank=='flags4' and value==0x40000:pass  # The live flag owns the original box-facing constraint.
+                elif bank=='flags0' and value==0x100 and not mode&4:
+                    # Every sprite and model initialiser sets this bit (800a07e0,
+                    # 800a0da0, 800a141c, 800a15b0, 800a16c8) and nothing in the
+                    # field overlay tests it; script flag tests read the live flag.
+                    pass
                 else:raise ValueError(f'Untranslated field flag behavior {bank}/{value:#x} at {pc:#x}')
             elif op in (0xcd,0xce):
                 length=1
