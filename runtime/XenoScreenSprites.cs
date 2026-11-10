@@ -4,6 +4,14 @@ using Wol.Engine.World;
 
 namespace Xeno;
 
+// The drawings are scene nodes, so the field's reference to them is declared beside them: the
+// scene-free field state compiles without Godot in the domain contracts.
+public sealed partial class XenoFieldState
+{
+    /// <summary>The fe d4 screen sprite block, once a script of this field uses it.</summary>
+    public XenoScreenSprites? ScreenSprites;
+}
+
 /// <summary>The field's 33 script-drawn screen sprites (fe d4): one pointer and 32 markers.
 /// A sprite is on screen only for the source tick whose script drew it.</summary>
 public sealed class XenoScreenSprites
