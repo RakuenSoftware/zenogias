@@ -280,6 +280,42 @@ class FieldEventCompiler:
                 self.nodes[decision]=dict(transitions=[dict(automatic=True,when=condition,to=self.node_name(target,stack)) for target,condition in targets])
                 queue.extend((target,stack) for target,condition in targets)
                 continue
+            elif op==0xfe and ex==0x38:
+                # 8008e1b4: var[word@2] = 80099a4c(dx,dz), opcode 89's
+                # Square0/SquareRoot0 distance without height, between the
+                # actors selected by bytes @4 and @5 (8009cdb4: fb self,
+                # ff/fe/fd party slots 0..2). An empty party slot stores zero.
+                length=6;own=['entities',str(self.actor)];coordinate=own+['query_coordinate'];target=own+['query_target_coordinate'];total=own+['query_value']
+                destination=variable(self.word(pc+2))
+                stored=dict(rounding='floor',bits=16,signed=not bool(self.source[int(destination[1])//16]&(1<<((int(destination[1])//2)%8))))
+                selectors=list(self.code[pc+4:pc+6])
+                dynamic=[index for index,selector in enumerate(selectors) if selector in (0xfd,0xfe)]
+                if len(dynamic)>1:raise ValueError(f'Field{self.field} {pc:#x}: distance between two party followers needs paired actor branches')
+                for index,selector in enumerate(selectors):
+                    if index in dynamic:continue
+                    selectors[index]=self.actor if selector==0xfb else self.player_actor if selector==0xff else selector
+                    if selectors[index]>=self.actors:raise ValueError('Unbound distance actor.')
+                def measure(first,second):
+                    result=[dict(op='set',path=total,value=0)]
+                    for axis in ('x','z'):
+                        result.extend([
+                            dict(op='copy',path=coordinate,value_path=['entities',str(first),'position',axis],scale=64,rounding='floor',bits=16,signed=True),
+                            dict(op='copy',path=target,value_path=['entities',str(second),'position',axis],scale=64,rounding='floor',bits=16,signed=True),
+                            dict(op='math',path=coordinate,operator='sub',value_path=target,bits=16,signed=True),
+                            dict(op='math',path=coordinate,operator='mul',value_path=coordinate,bits=32,signed=True),
+                            dict(op='math',path=total,operator='add',value_path=coordinate,bits=32,signed=True),
+                        ])
+                    return result+[dict(op='copy',path=destination,value_path=own+['query_root'],**stored)]
+                if not dynamic:effects.extend(measure(*selectors))
+                else:
+                    following=self.node_name(pc+length,stack);slot=str(0xff-selectors[dynamic[0]])
+                    source=dict(field=self.field,actor=self.actor,pc=pc,callers=list(stack),bytes=self.code[pc:pc+length].hex())
+                    edges=[]
+                    for candidate in range(self.actors):
+                        pair=list(selectors);pair[dynamic[0]]=candidate
+                        edges.append(dict(automatic=True,when=dict(path=['party_actors',slot],value=candidate),effects=measure(*pair),to=following,source=source))
+                    self.nodes[key]=dict(transitions=edges+[dict(automatic=True,effects=[dict(op='set',path=destination,value=0)],to=following,source=source)])
+                    queue.append((pc+length,stack));continue
             elif op==0xfe and ex==0x06:
                 length=7
                 actor=self.code[pc+2]
@@ -336,9 +372,21 @@ class FieldEventCompiler:
                 if operand&0x8000:command('actor.rotation',dict(**args,radians=(operand&0x7fff)*scale))
                 else:command('actor.rotation',dict(**args,radians_scale=scale),bindings=dict(radians=variable(operand)))
             elif op==0xf9:
+                # 8008de64 stores the 8009cdb4 selector's actor at entity+0x75,
+                # the parent whose matrix 80074c18 composes; an empty party slot
+                # (0xff) leaves the parent unchanged.
                 length=2;target=self.code[pc+1]
+                if target in (0xfd,0xfe,0xff):
+                    following=self.node_name(pc+length,stack)
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=['party_actors',str(0xff-target)],value=candidate),commands=[dict(type='actor.parent',args=dict(actor=str(self.actor),target=str(candidate)),**{'await':False})],to=following) for candidate in range(self.actors) if candidate!=self.actor]+[dict(automatic=True,to=following)])
+                    queue.append((pc+length,stack));continue
                 if target>=self.actors:raise ValueError('Unresolved field parent actor selector.')
                 command('actor.parent',dict(actor=str(self.actor),target=str(target)))
+            elif op==0xfe and ex==0x49:
+                # 8008dafc stores 0xff at entity+0x75: opcode F9's parent is
+                # cleared (80074c74 and 800834a8 skip the composition for 0xff).
+                length=2
+                command('actor.parent',dict(actor=str(self.actor),target=''))
             elif op in (0xd7,0xd9):
                 # Source swivel is absolute and composes with the authored
                 # model matrix; it does not move the actor or its collision.
@@ -496,6 +544,24 @@ class FieldEventCompiler:
                         dict(op='math',path=total,operator='add',value_path=coordinate,bits=32,signed=True),
                     ])
                 effects.append(dict(op='copy',path=variable(self.word(pc+2)),value_path=own+['query_root']))
+            elif op == 0xfe and ex == 0xd3:
+                # 80087420: var[word@14] = (((E<<16)/C)*A)>>16 and
+                # var[word@16] = (((F<<16)/D)*B)>>16 in 32-bit signed
+                # arithmetic, A..F being the 800acdec operands @2..@12
+                # (15-bit literal or variable). All six are read first.
+                length=18;own=['entities',str(self.actor)]
+                def operand(offset):
+                    value=self.word(pc+offset)
+                    return dict(value=value&0x7fff) if value&0x8000 else dict(value_path=variable(value))
+                for scratch,factor,divisor,numerator in ((own+['query_value'],2,6,10),(own+['query_coordinate'],4,8,12)):
+                    divide=operand(divisor)
+                    # A zero divisor leaves the R3000 quotient to its
+                    # undefined-division result; only literal divisors occur.
+                    if not divide.get('value'):raise ValueError(f'Field{self.field} {pc:#x}: unverified scale divisor')
+                    start=operand(numerator)
+                    effects.append(dict(op='set',path=scratch,value=start['value']) if 'value' in start else dict(op='copy',path=scratch,value_path=start['value_path']))
+                    effects.extend(dict(op='math',path=scratch,operator=operator,bits=32,signed=True,**right) for operator,right in (('shift_left',dict(value=16)),('div',divide),('mul',operand(factor)),('shift_right',dict(value=16))))
+                effects.extend([dict(op='copy',path=variable(self.word(pc+14)),value_path=own+['query_value']),dict(op='copy',path=variable(self.word(pc+16)),value_path=own+['query_coordinate'])])
             elif op == 0xfe and ex == 0x8b:
                 # 80089b54: var[word@2] = the first party slot (8005a444[0..2])
                 # holding the running entity, or 0xff when it is not a member.
@@ -544,13 +610,16 @@ class FieldEventCompiler:
                 branches=[(pc+length,dict(path=['battle_transition','pending'],value=False)),(pc,{})]
             elif op == 0xfe and ex == 0x84:
                 length = 10
-                destination=immediate(6)
+                # 800933f8 reads the formation @2 through 800acdec: a 15-bit
+                # literal, or the variable selected by a clear bit 15.
+                formation=self.word(pc+2);destination=immediate(6)
+                args=dict(asset=formation&0x7fff) if formation&0x8000 else {};bound=None if formation&0x8000 else dict(asset=variable(formation))
                 if destination==32767:
                     # OPX84 leaves the current field intact for this sentinel
                     # and resumes at its advanced script PC after combat.
-                    command('battle.play',dict(asset=immediate(2),resume=True),True)
+                    command('battle.play',dict(args,resume=True),True,bound)
                 else:
-                    command('battle.play',dict(asset=immediate(2),return_field=destination,entry=immediate(8)),True)
+                    command('battle.play',dict(args,return_field=destination,entry=immediate(8)),True,bound)
                     terminal = True
             elif op == 0xa0:
                 length = 7
@@ -685,10 +754,18 @@ class FieldEventCompiler:
                 command('actor.mecha_suppression',dict(actor=str(self.actor),suppressed=enabled))
             elif op==0xfe and ex in (0x34,0x35,0x36,0x37):
                 length=7;actor=self.code[pc+4]
-                actor=self.actor if actor==0xfb else self.player_actor if actor==0xff else actor
-                if actor>=self.actors:raise ValueError('Invalid field flag actor.')
                 mask=self.word(pc+2)<<(16 if ex&1 else 0)
                 bank='flags0' if ex<0x36 else 'flags4'
+                if actor in (0xfd,0xfe):
+                    # 8008e298 resolves fe/fd through 8009cdb4 to party slot
+                    # 1/2's actor and tests its flags with no empty-slot
+                    # guard; an unoccupied slot is left without a branch.
+                    if bank=='flags4' and mask&0x4000:raise ValueError('A party follower surface-contact test needs its probe actor.')
+                    selected=['party_actors',str(0xff-actor)];taken=self.node_name(pc+length,stack);skipped=self.node_name(self.word(pc+5),stack)
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,when={'all':[dict(path=selected,value=candidate),dict(path=['entities',str(candidate),bank],op='mask',value=mask)]},to=taken) for candidate in range(self.actors)]+[dict(automatic=True,when=dict(path=selected,value=candidate),to=skipped) for candidate in range(self.actors)])
+                    queue.extend([(pc+length,stack),(self.word(pc+5),stack)]);continue
+                actor=self.actor if actor==0xfb else self.player_actor if actor==0xff else actor
+                if actor>=self.actors:raise ValueError('Invalid field flag actor.')
                 if bank=='flags4' and mask&0x4000:
                     wait_key=key+'.surface';check=key+'.surface_flags';selected=['entities',str(actor),'surface_contact'];flags_path=['entities',str(actor),'flags4']
                     self.nodes[key]=dict(transitions=[dict(automatic=True,commands=[dict(type='actor.surface_probe',args=dict(actor=str(actor),target=str(self.player_actor)),**{'await':True})],to=wait_key)])
@@ -1107,6 +1184,13 @@ class FieldEventCompiler:
                 if not destination&0x8000:
                     if selector==0xfc:set_value(variable(destination),0xff)
                     else:effects.extend([dict(op='copy',path=variable(destination),value_path=['assigned_gears',str(selector)]),dict(op='math',path=variable(destination),operator='bit_and',value=0xff,bits=16,signed=False)])
+            elif op==0xfe and ex==0xde:
+                # 80087148 ORs operand@4 into the halfword at
+                # [8005a39c]+0x16da+0x20*operand@2: that character's Gear
+                # command flags, which the battle command menu reads.
+                length=6;character=immediate(2);operand=self.word(pc+4)
+                if character>10:raise ValueError(f'Field{self.field} {pc:#x}: Gear command flags outside the character records')
+                effects.append(dict(op='math',path=['character_stats',str(character),'gear_command_flags'],operator='bit_or',bits=16,signed=False,**(dict(value=operand&0x7fff) if operand&0x8000 else dict(value_path=variable(operand)))))
             elif op==0xfe and ex in (0xb9,0xbb):
                 count=4 if ex==0xb9 else 1;length=2+2*count
                 for index in range(count):
@@ -1190,6 +1274,14 @@ class FieldEventCompiler:
             elif op == 0xfe and ex==0x3f:
                 length = 8
                 command('screen.background',dict(color=[immediate(i)/255 for i in (2,4,6)]))
+            elif op == 0xfe and ex==0xce:
+                # 800a0dc0 stores operand@2 at 800b234a (0x40 on field entry).
+                # Its only reader, 80077b08, passes it to 801e738c -> 801df5f4
+                # as the capacity of the mecha overlay's 20-byte list-node
+                # pool. Installed rigs are not drawn from a fixed pool, so a
+                # larger budget has no state or presentation consumer.
+                length=4
+                if immediate(2)<0x40:raise ValueError('Unverified reduced mecha node pool.')
             elif op == 0xfe and ex==0x5d:
                 length = 8
                 command('sound.play',dict(asset=immediate(2),pan=(immediate(4)-64)/64,volume=immediate(6)/127,channel=3))
@@ -1333,6 +1425,10 @@ class FieldEventCompiler:
                 if a>3 or b>3:raise ValueError(f'Invalid camera point selector at {pc:#x}')
                 effects.append(dict(op='copy',path=['presentation','camera',*slots[b]],value_path=['presentation','camera',*slots[a]]))
                 commands.append(dict(type='camera.point',args=dict(component=slots[b][0],role=slots[b][1]),args_from=dict(position=['presentation','camera',*slots[b]])))
+            elif op == 0xfe and ex == 0xd2:
+                # 8008752c only advances the script past its two operand
+                # bytes: the retail handler reads and stores nothing.
+                length = 4
             elif op == 0xf3:
                 length = 7
                 command('camera.measure_orbit',{},True)
@@ -1569,6 +1665,26 @@ class FieldEventCompiler:
                     # The source clamps before its u16 store; retain that order
                     # for negative operands and arithmetic wrap as well.
                     self.nodes[node+'.clamp']=dict(transitions=[dict(automatic=True,when=dict(path=path,op='lte',value=0),effects=[dict(op='set',path=path,value=1)],to=following),dict(automatic=True,effects=[dict(op='math',path=path,operator='bit_and',value=65535,bits=32,signed=False)],to=following)])
+                queue.append((pc+length,stack))
+                continue
+            elif op == 0xfe and ex == 0xac:
+                # 8008dd6c is opcode 7B for Gears: operand@2 (signed immediate
+                # when byte@4 has 0x80, else a variable) is subtracted from the
+                # u32 Gear HP (record +0x60) of the party slots chosen by masks
+                # {7,1,2,4}[byte@4&3], never leaving it below 1 (8008dbf0).
+                # A member whose Gear byte is 0xff is skipped.
+                length=5;flags=self.code[pc+4]
+                amount=dict(value=struct.unpack_from('<h',self.code,pc+2)[0]) if flags&0x80 else dict(value_path=variable(self.word(pc+2)))
+                destination=self.node_name(pc+length,stack)
+                source=dict(field=self.field,actor=self.actor,pc=pc,callers=list(stack),bytes=self.code[pc:pc+length].hex())
+                self.nodes[key]=dict(transitions=[dict(automatic=True,to=key+'.gear_hp.0',source=source)])
+                for character in range(11):
+                    node=key+'.gear_hp.'+str(character)
+                    following=key+'.gear_hp.'+str(character+1) if character<10 else destination
+                    path=['character_stats',str(character),'gear_hp'];gear=['assigned_gears',str(character)]
+                    selected=dict(path=['party'],op='contains',value=character) if flags&3==0 else dict(path=['party',str((flags&3)-1)],value=character)
+                    self.nodes[node]=dict(transitions=[dict(automatic=True,when={'all':[selected,dict(path=gear,op='gte',value=0),dict(path=gear,op='ne',value=255)]},effects=[dict(op='math',path=path,operator='sub',bits=32,signed=True,**amount)],to=node+'.clamp'),dict(automatic=True,to=following)])
+                    self.nodes[node+'.clamp']=dict(transitions=[dict(automatic=True,when=dict(path=path,op='lte',value=0),effects=[dict(op='set',path=path,value=1)],to=following),dict(automatic=True,to=following)])
                 queue.append((pc+length,stack))
                 continue
             elif op == 0x9a:
