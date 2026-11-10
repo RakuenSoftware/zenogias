@@ -1404,7 +1404,9 @@ class BattleRulesCompiler:
         if attack[0x16]==0:
             if flags&0x100 and (attack[0x1a]!=1 or attack[0x1b]!=1):raise ValueError('Unconverted ether power or defence selector.')
             if not flags&0x100 and (attack[0x1a]==1 or attack[0x1b] or attack[0x22] and not mounted):raise ValueError('Unverified physical stat or element selector.')
-            if flags&~0x9d01 or attack[0x10]&~0xf0 or attack[0x1a] not in (0,1,2) or attack[0x1b] not in (0,1) or attack[0x22]&~0x3f:
+            # Flag 2000h is read only by the counterattack step 800968c0 (8009693c: no counter, as for an ether
+            # record), which never changes this record's own result; the physical handler ignores it.
+            if flags&~0xbd01 or attack[0x10]&~0xf0 or attack[0x1a] not in (0,1,2) or attack[0x1b] not in (0,1) or attack[0x22]&~0x3f:
                 raise ValueError('Physical record requires another weapon, element or damage handler.')
             return dict(operation='physical',power=attack[0x11],hit_modifier=struct.unpack_from('<b',attack,0x15)[0],
                         **(dict(attack_flags=flags) if flags else {}),**(dict(power_components=attack[0x10]) if attack[0x10] else {}),
@@ -1415,8 +1417,10 @@ class BattleRulesCompiler:
             if chance_mode not in (0,1) or mode not in (0,1,2,3,5):
                 raise ValueError('Unverified drain accuracy/stat selector.')
             return dict(operation='drain',power=attack[0x11],accuracy=attack[0x1c],accuracy_mode=chance_mode,stat_selector=mode)
-        if attack[0x16]==2 and attack[0x1d]==0 and struct.unpack_from('<H',attack,0x1e)[0]==0x400 and not flags:
-            return dict(operation='status',power=attack[0x11],accuracy=attack[0x1c],group=0,mask=0x400)
+        # Result kind 2 (80095a78): 80097964 rolls accuracy +1c and applies group +1d / mask +1e; 800995a0 then
+        # stores power +11 as the timer. Flag 4000h (fixed duration 5, no miss notice) is not converted.
+        if attack[0x16]==2 and (attack[0x1d],struct.unpack_from('<H',attack,0x1e)[0]) in ((0,0x400),(5,0x8000),(5,0x4000)) and not flags:
+            return dict(operation='status',power=attack[0x11],accuracy=attack[0x1c],group=attack[0x1d],mask=struct.unpack_from('<H',attack,0x1e)[0])
         if attack[0x16]==1:
             return dict(operation='healing',power=attack[0x11])
         if attack[0x16]==6 and not flags:
