@@ -21,7 +21,7 @@ class WorldMapAssetImporter(FieldAssetImporter):
         self.vram=[0]*(1024*512)
         self.textures={}
 
-    def install(self,destination,configuration=0):
+    def install(self,destination,configuration=0,*,audio_cache=None,battles=True):
         if configuration not in (0,1):raise ValueError('Only verified Lahan and Blackmoon world-map configurations are enabled.')
         destination=Path(destination)
         assets={}
@@ -130,7 +130,12 @@ class WorldMapAssetImporter(FieldAssetImporter):
         catalog=[dict(id='worldmap.init',auto_start=True,entry='done',enter_commands=commands,nodes={'done':dict(transitions=[dict(automatic=True,end='ready')])})]
         catalog.append(dict(id='worldmap.source_tick',auto_start=True,entry='wait',nodes={
             'wait':dict(transitions=[dict(automatic=True,commands=[dict(type='wait',args=dict(ticks=1),**{'await':True})],to='update')]),
-            'update':dict(transitions=[dict(automatic=True,commands=[dict(type='actor.update',args=dict(actor='1',continuous=True))],to='wait')])}))
+            'update':dict(transitions=[dict(automatic=True,commands=[dict(type='actor.update',args=dict(actor='1',continuous=True)),dict(type='worldmap.step',args={})],to='wait')])}))
+        # 80071774..80071858: the map loop starts the battle the encounter owner chose, with entry mode 0
+        # (8005954c), and the map resumes at the same place afterwards (arrival mode bit 0x8000).
+        catalog.append(dict(id='worldmap.encounter',auto_start=True,repeatable=True,when=dict(path=['world_map_encounter','formation'],op='gte',value=0),entry='battle',nodes={
+            'battle':dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=['battle_entry','selected'],value=0)],commands=[dict(type='battle.play',args=dict(resume=True),args_from=dict(asset=['world_map_encounter','formation'],source=['world_map_encounter','source']),**{'await':True})],to='returned')]),
+            'returned':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending','worldmap.encounter']),commands=[dict(type='worldmap.returned',args={})],end='complete')])}))
         for index,exit in enumerate(exits):
             inside={'all':[dict(path=['entities','1','position','x'],op='gte',value=exit['x']),dict(path=['entities','1','position','x'],op='lte',value=exit['x']+exit['width']),dict(path=['entities','1','position','z'],op='gte',value=exit['z']),dict(path=['entities','1','position','z'],op='lte',value=exit['z']+exit['depth'])]}
             title=package.names[exit['mode']]
@@ -140,10 +145,41 @@ class WorldMapAssetImporter(FieldAssetImporter):
             mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'],inventory=initial['inventory'],inventory_slots=initial['inventory_slots'],gold=initial['gold'],random_seed=0,
             entities={'1':entity},initialized_count=1,requests={},input=dict(buttons=0,accumulated=0,pressed=0,serial=0))
         program=dict(schema=1,presentation_hz=30,catalog=catalog,world=world,source=dict(field=1024,worldmap=configuration,variable_signed={'0':True,'2':True}),errors=[])
+        installed,missing=([],[]) if not battles else self.install_battles(destination,package,assets,audio_cache)
+        # Encounters are armed only when every formation the map can select here is installed; a partial
+        # table would either stop the scene or change the retail odds.
+        program['worldmap_encounters']=dict(package=f'worldmap.{configuration}.package',armed=bool(battles and installed and not missing),installed=installed,missing=missing)
+
         for key,filename,value in [('field.1024'+suffix,prefix+'.json',document),('field.1024.events'+suffix,prefix+'-events.json',program)]:
             raw=(json.dumps(value,separators=(',',':'))+'\n').encode();(destination/filename).write_bytes(raw);assets[key]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest(),source=document['source'])
         assets.update(package.install(destination))
         return assets
+
+    @staticmethod
+    def selectable_formations(package):
+        """(region, formation) pairs a party on foot can meet while this map is the selected one."""
+        rules=package.rules;thresholds=rules.progress_thresholds;configuration=package.configuration
+        first=thresholds[configuration-1] if configuration else 0;last=(thresholds[configuration] if configuration<8 else 0x7fff)-1
+        rows=sorted({rules.encounter_row(progress) for progress in (first,last,*(stage for stage in rules.encounter_stages if first<=stage<=last))})
+        return [(region,formation) for region in package.foot_regions() for formation in range(16) if any(package.regions[region]['weights'][row][formation] for row in rows)]
+
+    def install_battles(self,destination,package,assets,audio_cache):
+        """Install the map's battles through the normal encounter importer, one source per region."""
+        import tempfile
+        from .battle_assets import BattleAssetImporter
+        from .worldmap_package import WORLD_MAP_ENCOUNTER_SOURCE
+        installed=[];missing=[];regions={}
+        for region,formation in self.selectable_formations(package):regions.setdefault(region,[]).append(formation)
+        for region,formations in sorted(regions.items()):
+            source=WORLD_MAP_ENCOUNTER_SOURCE+package.configuration*16+region;usable=[]
+            with tempfile.TemporaryDirectory(prefix='xeno-worldmap-battle-') as temporary:
+                for formation in formations:
+                    try:BattleAssetImporter(self.disc,source,formation).install(Path(temporary)/str(formation),audio_cache=audio_cache,encounters=(formation,));usable.append(formation)
+                    # Any conversion failure leaves the formation out and the map unarmed; the reason is installed with it.
+                    except Exception as error:missing.append(dict(source=source,region=region,formation=formation,error=(type(error).__name__+': '+str(error)).splitlines()[0]))
+            if usable:assets.update(BattleAssetImporter(self.disc,source,usable[0]).install(destination,audio_cache=audio_cache,encounters=tuple(usable)))
+            installed.extend(dict(source=source,region=region,formation=formation) for formation in usable)
+        return installed,missing
 
     @staticmethod
     def install_packages(disc,destination):

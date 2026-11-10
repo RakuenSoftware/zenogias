@@ -29,6 +29,18 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         PrepareRigAssets(program);
         var bindings = new XenoSceneBindings(program, Field, _loop.Audio, _assets.AudioAsset, _assets.PortraitAsset, BindCharacter, BindRig,checkpoint,PartyActors,campaign,GearSlotActors) { PaletteFades=PaletteFades };
         if(Encounter==null)bindings.Field.GearGraphics=_loop.FieldGearGraphics;
+        if(program.TryGetProperty("worldmap_encounters",out var mapEncounters))
+        {
+            // The map's typed tables and its encounter owner; the program names the installed package.
+            string packageKey=mapEncounters.GetProperty("package").GetString()!;
+            if(!_assets.ResolvedAssets.TryGetValue(packageKey,out string? packagePath))throw new InvalidOperationException("Missing installed world-map package: "+packageKey);
+            using var packageDocument=JsonDocument.Parse(FileAccess.GetFileAsBytes(packagePath));
+            string cellsKey=packageDocument.RootElement.GetProperty("cells").GetProperty("asset").GetString()!;
+            if(!_assets.ResolvedAssets.TryGetValue(cellsKey,out string? cellsPath))throw new InvalidOperationException("Missing installed world-map cells: "+cellsKey);
+            var package=WorldMapPackage.Load(packageDocument.RootElement,FileAccess.GetFileAsBytes(cellsPath));
+            if(package.Configuration!=program.GetProperty("source").GetProperty("worldmap").GetInt32())throw new InvalidOperationException("The installed world-map package belongs to another map.");
+            bindings.BindWorldMap(new WorldMapEncounters(package,mapEncounters.GetProperty("armed").GetBoolean()));
+        }
         var catalog = program.GetProperty("catalog"); var programs = new FlowProgram<XenoWorld, XenoPresentation>[programSlots.IsEmpty?catalog.GetArrayLength():programSlots.Length]; int slot = 0;
         _scriptProgramNames=new string[programs.Length];
         while(slot<programs.Length)

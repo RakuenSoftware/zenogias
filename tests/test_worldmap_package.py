@@ -153,5 +153,22 @@ class WorldMapPackageTests(unittest.TestCase):
         self.assertEqual(document['passability'][1],[1,0,0,1,1,0,0,0])
         self.assertEqual(EXIT_KINDS,('confirm','contact','dock','progress','message'))
 
+    def test_selectable_formations_follow_the_weight_rows_of_the_map_progress_range(self):
+        from asset_pipeline.worldmap_assets import WorldMapAssetImporter
+        weights={0:((1,1,1),(0,0,0,5),(0,0,0,0,7),(0,0,0,0,0,9)),1:((4,),)}
+        # The default terrain is walkable region 0 everywhere, so region 1 is never under the party.
+        self.assertEqual(WorldMapAssetImporter.selectable_formations(package(weights=weights)),[(0,0),(0,1),(0,2)])
+        self.assertEqual(WorldMapAssetImporter.selectable_formations(package(weights=weights,configuration=1)),[(0,0),(0,1),(0,2)])
+        self.assertEqual(WorldMapAssetImporter.selectable_formations(package(weights=weights,configuration=2)),[(0,3)])
+        # Configuration 6 spans progress 198..203, which crosses the stage threshold 201.
+        self.assertEqual(WorldMapAssetImporter.selectable_formations(package(weights=weights,configuration=6)),[(0,3),(0,4)])
+        self.assertEqual(WorldMapAssetImporter.selectable_formations(package(weights=weights,configuration=8)),[(0,4),(0,5)])
+
+    def test_map_battles_read_the_encounter_region_block(self):
+        from asset_pipeline.battle_assets import BattleAssetImporter
+        with patch.object(WorldMapPackage,'region_block',return_value=b'block') as region:
+            self.assertEqual(BattleAssetImporter.encounter_block('disc',WORLD_MAP_ENCOUNTER_SOURCE+16+3),b'block')
+        region.assert_called_once_with('disc',1,3)
+
 
 if __name__=='__main__':unittest.main()

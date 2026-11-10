@@ -220,6 +220,8 @@ public sealed class XenoFieldState
     public readonly FieldTransitionState Transition = new();
     public readonly FieldMovieState Movie = new();
     public WorldMapArrival? WorldMapArrival { get; internal set; }
+    /// <summary>The map scene's random encounters, when this field is an installed world map.</summary>
+    public WorldMapEncounters? WorldMap { get; internal set; }
     public readonly BattleHandoffState BattleHandoff = new();
     public BattleEffectsState Effects { get; } = new();
     public BattleCinematicState? Cinematic { get; internal set; }

@@ -240,6 +240,8 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         if (type is "field.change" or "field.exit") return BindFieldTransition(command);
         if (type == "player.approach") return BindPlayerApproach(command);
         if (type == "worldmap.enter") return BindWorldMapTransition(command);
+        if (type == "worldmap.step") return BindWorldMapStep(command);
+        if (type == "worldmap.returned") return BindWorldMapReturned(command);
         if (type=="actor.mecha_suppression")
         {
             foreach (var property in args.EnumerateObject()) if (property.Name is not ("actor" or "suppressed")) throw new ArgumentException("Unbound Gear suppression argument: "+property.Name);
