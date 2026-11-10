@@ -699,6 +699,37 @@ class BattleEffectCompiler:
                         effects += [dict(op='math',path=own+['move_operand'],operator='bit_and',value=255,bits=8,signed=True),dict(op='copy',path=own+['vertical_speed'],value_path=own+['move_operand'],scale=-8192*60/(65536*64))]
                         emit([dict(type='actor.motion',args=dict(actor=actor,integration='explicit'),args_from=dict(velocity_y=own+['vertical_speed']))],effects)
                         continue
+                    if operation in (0xe9,0xea):
+                        # C8 passes the resolved local's address as the operand pointer (800c1fc8 -> 8001fbe4).
+                        # Kernel e9/ea (80021374/800213a8) read the halfword there (low byte, then the next byte
+                        # sign-extended as the high byte) and add twice it to the transform's 16-bit x/y scale.
+                        if mode==9:continue
+                        address=stack_pointer+selector
+                        if selector&128 or not 0<=address<15 or stack_values[address] is None or stack_values[address+1] is None:raise ValueError('Untranslated indexed sprite axis scale operand.')
+                        axis=0 if operation==0xe9 else 1
+                        if state['axes_scale'][axis] is None:raise ValueError('A live sprite axis scale needs live conversion.')
+                        low,high=stack_values[address],stack_values[address+1]
+                        previous=int(round(state['axes_scale'][axis]*4096))
+                        if 'value' in low and 'value' in high:
+                            value=(low['value']&255)|((((high['value']&255)^128)-128)<<8)
+                            scale=(previous+value*2)&65535;scale=scale-65536 if scale>=32768 else scale
+                            state['axes_scale'][axis]=scale/4096
+                            emit([dict(type='sprite.style',args=dict(actor=actor,**{'scale_x_delta' if axis==0 else 'scale_y_delta':scale/4096-previous/4096}))])
+                            continue
+                        operand=own+['move_operand'];delta=own+['axis_scale_delta']
+                        self.world[identifier].setdefault('axis_scale_delta',0.0)
+                        effects=[dict(op='copy' if 'value_path' in high else 'set',path=operand,**high),
+                                 dict(op='math',path=operand,operator='bit_and',value=255,bits=8,signed=True),
+                                 dict(op='math',path=operand,operator='mul',value=256,bits=32,signed=True),
+                                 dict(op='math',path=operand,operator='add',**({'value_path':low['value_path']} if 'value_path' in low else {'value':low['value']&255}),bits=32,signed=True),
+                                 dict(op='math',path=operand,operator='mul',value=2,bits=32,signed=True),
+                                 dict(op='math',path=operand,operator='add',value=previous,bits=16,signed=True),
+                                 dict(op='copy',path=delta,value_path=operand,scale=1/4096,offset=-previous/4096)]
+                        # The new scale is only known at run time; a later relative write to this axis needs it.
+                        state['axes_scale'][axis]=None
+                        emit([dict(type='sprite.style',args=dict(actor=actor),args_from={'scale_x_delta' if axis==0 else 'scale_y_delta':delta})],effects)
+                        self.dynamic_controllers.add(identifier)
+                        continue
                     if operation not in (0xa0,0xa5,0xae,0xc5):raise ValueError(f'Untranslated indexed battle effect operation {operation:#x} at {start:#x}: owner={identifier}.')
                 else:
                     effects=[dict(op='set',path=own+['move_operand'],value=data[pc])];pc+=1
@@ -1013,6 +1044,7 @@ class BattleEffectCompiler:
                 value=struct.unpack_from('<h',data,pc)[0];pc+=2
                 if mode==9:continue
                 axis=0 if op==0xe9 else 1
+                if state['axes_scale'][axis] is None:raise ValueError('A live sprite axis scale needs live conversion.')
                 scale=(int(round(state['axes_scale'][axis]*4096))+value*2)&65535
                 scale=scale-65536 if scale>=32768 else scale
                 delta=scale/4096-state['axes_scale'][axis]

@@ -522,6 +522,25 @@ class BattleEffectsTests(unittest.TestCase):
         self.assertEqual(stored[-2:],[dict(op='set',path=['battle_effects','_shared','bytes','0'],value=7),dict(op='set',path=['battle_effects','_shared','bytes','1'],value=0)])
         with self.assertRaisesRegex(ValueError,'Missing shared sprite local window'):effects('cc2000 e68107 8e',34)
 
+    def test_indexed_axis_scale_reads_a_halfword_local_and_adds_twice_it_at_run_time(self):
+        # c8 e9 passes the local's address (800c1fc8); 80021374 reads its halfword and adds twice it to the x scale.
+        def compile(code):
+            compiler=BattleEffectCompiler(None)
+            compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex(code)
+            compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+            compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+            return compiler
+        compiler=compile('b803 e60010 c8e900 8e')
+        edge=next(edge for node in compiler.catalog[0]['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if 'scale_x_delta' in command.get('args_from',{}))
+        own=['battle_effects','effect']
+        self.assertEqual(edge['effects'][0],dict(op='set',path=own+['move_operand'],value=0))
+        self.assertIn(dict(op='math',path=own+['move_operand'],operator='add',value_path=own+['locals','13'],bits=32,signed=True),edge['effects'])
+        self.assertIn(dict(op='math',path=own+['move_operand'],operator='add',value=2*4096,bits=16,signed=True),edge['effects'])
+        self.assertEqual(edge['effects'][-1],dict(op='copy',path=own+['axis_scale_delta'],value_path=own+['move_operand'],scale=1/4096,offset=-2.0))
+        with self.assertRaisesRegex(ValueError,'live sprite axis scale'):compile('b803 e60010 c8e900 e90400 8e')
+        compile('b803 e60010 c8e900 b502 e90400 8e')
+        with self.assertRaisesRegex(ValueError,'indexed sprite axis scale operand'):compile('b802 df0010 c8e900 8e')
+
     def test_calls_do_not_reuse_the_callers_stack_local(self):
         compiler=BattleEffectCompiler(None)
         compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('b801 e20400 8e c8a000 85')
