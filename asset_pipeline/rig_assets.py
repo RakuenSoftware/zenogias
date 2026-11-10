@@ -214,6 +214,23 @@ class RigAssetImporter(FieldAssetImporter):
             deltas.append(point)
         return dict(deltas=deltas,ticks_per_sample=getattr(self,'PRESENTATION_RATE',60)//getattr(self,'ANIMATION_RATE',30),loop=loop,heading_offset=getattr(self,"model_yaw",math.pi))
 
+    def root_rotations(self,root_samples):
+        """Root node quaternions: the model yaw, then the source root record's
+        rotation in the bones' convention. Heading-only roots keep the exact
+        yaw quaternion."""
+        values=[]
+        for point in root_samples:
+            yaw=self.model_yaw+point[1]
+            if not (point[2] or point[3]):values.append([0,math.sin(yaw/2),0,math.cos(yaw/2)]);continue
+            units=4096/math.tau
+            x,y,z,w=self.rotation([point[2]*units,point[1]*units,point[3]*units])
+            half=self.model_yaw/2;sy,cy=math.sin(half),math.cos(half)
+            # q_yaw(model) * q_root, quaternions as [x,y,z,w].
+            values.append([cy*x+sy*z,cy*y+sy*w,cy*z-sy*x,cy*w-sy*y])
+        for index in range(1,len(values)):
+            if sum(a*b for a,b in zip(values[index-1],values[index]))<0:values[index]=[-value for value in values[index]]
+        return values
+
     def animation(self,name,samples,visibility=None,*,rotation_bones=None,root_samples=None):
         duration = max(1,len(samples)-1)/self.ANIMATION_RATE
         times = [i/self.ANIMATION_RATE for i in range(len(samples))] if len(samples)>1 else [0.0]
@@ -235,7 +252,7 @@ class RigAssetImporter(FieldAssetImporter):
         if root_samples is not None:
             for path,values,kind in (
                 ('translation',[[0,-point[0]/64,0] for point in root_samples],'VEC3'),
-                ('rotation',[[0,math.sin((self.model_yaw+point[1])/2),0,math.cos((self.model_yaw+point[1])/2)] for point in root_samples],'VEC4')):
+                ('rotation',self.root_rotations(root_samples),'VEC4')):
                 animation['samplers'].append(dict(input=time_accessor,output=self.accessor(values,kind),interpolation='LINEAR'))
                 animation['channels'].append(dict(sampler=len(animation['samplers'])-1,target=dict(node=0,path=path)))
         self.native.setdefault('animations',[]).append(animation)
@@ -304,6 +321,8 @@ class RigAssetImporter(FieldAssetImporter):
             clips,loop = [],False
             pending=None;pending_loop=False;dirty=True;procedural=None;pose_goal=None;pose_steps=[];pose_targets=[];has_live_pose=False
             root_y=0;root_angle=0;root_height=False;root_velocity=np.zeros(3,dtype=np.int32);root_acceleration=np.zeros(3,dtype=np.int32);root_turn=None;ground_branch=None;root_authored=False
+            # Root X/Z rotation (radians) and its timed track; Y stays root_angle.
+            root_tilt=[0.0,0.0];root_tilt_turn=None;root_group=None
             while pc<len(code):
                 instruction = struct.unpack_from('<H',code,pc)[0]
                 op,arg = instruction&255,instruction>>8
@@ -311,6 +330,7 @@ class RigAssetImporter(FieldAssetImporter):
                 if op==0:
                     advance=max(0,len(pending)-1) if pending is not None else 0
                     if root_turn is not None:advance=max(advance,root_turn[2]-root_turn[3])
+                    if root_tilt_turn is not None:advance=max(advance,root_tilt_turn[2]-root_tilt_turn[3])
                     terminal=True;loop=pending_loop
                 elif op==1:
                     # Field mechaOverlay case 1 uses counter > operand. The
@@ -363,9 +383,11 @@ class RigAssetImporter(FieldAssetImporter):
                         # through its +0x54 rotation, so a root track is a timed
                         # root turn from the live root angle (selector 20) or
                         # by an offset from it (selector 60).
-                        if selector not in (0x20,0x60) or mode or repeat or any(start) or not ticks or target[0] or target[2]:raise ValueError(f'Unconverted procedural Gear root track: resource={self.resource} animation={identifier} pc={pc-20:#x}.')
-                        root_target=target[1]*math.tau/4096+(root_angle if selector==0x60 else 0)
-                        root_turn=[root_angle,root_target,ticks,0];root_authored=True
+                        if selector not in (0x20,0x60) or mode or repeat or any(start) or not ticks:raise ValueError(f'Unconverted procedural Gear root track: resource={self.resource} animation={identifier} pc={pc-20:#x}.')
+                        relative=selector==0x60
+                        root_turn=[root_angle,target[1]*math.tau/4096+(root_angle if relative else 0),ticks,0]
+                        tilt=[target[0]*math.tau/4096+(root_tilt[0] if relative else 0),target[2]*math.tau/4096+(root_tilt[1] if relative else 0)]
+                        root_tilt_turn=[list(root_tilt),tilt,ticks,0];root_group=group;root_authored=True
                         continue
                     if selector not in (0x20,0x60) or mode or repeat or any(start) or not ticks or not 1<=arg<=len(r) or pending is not None:raise ValueError(f'Unconverted procedural Gear bone track: resource={self.resource} animation={identifier} pc={pc-20:#x} selector={selector:#x} mode={mode} repeat={repeat} start={start} ticks={ticks} bone={arg} pending={pending is not None} clips={len(clips)}.')
                     if selector==0x60 and (sum(value!=0 for value in target)>1 or any(abs(value)>2048 for value in target)):raise ValueError('Relative Gear tracks need preserved multi-axis source offsets.')
@@ -378,7 +400,12 @@ class RigAssetImporter(FieldAssetImporter):
                     if procedural is not None:
                         if arg!=procedural['group']:raise ValueError('Unconverted procedural Gear wait group.')
                         advance=1
-                    else:advance=max(0,len(pending)-1) if pending is not None else 0
+                    else:
+                        advance=max(0,len(pending)-1) if pending is not None else 0
+                        # A wait on the root track's group holds until that turn ends.
+                        if root_group is not None and arg==root_group:
+                            for turn in (root_turn,root_tilt_turn):
+                                if turn is not None:advance=max(advance,turn[2]-turn[3])
                     # An unconditional completion wait on a looping track
                     # remains there until another authored program replaces it.
                     if pending_loop and arg==0:terminal=True;loop=True
@@ -404,13 +431,16 @@ class RigAssetImporter(FieldAssetImporter):
                         else:
                             period=max(1,len(pending)-1)
                             samples=[pending[t%period] if pending_loop and t>=len(pending) else pending[min(t,len(pending)-1)] for t in range(advance+1)]
-                        root_samples=[(root_y,root_angle)]
+                        root_samples=[(root_y,root_angle,*root_tilt)]
                         for tick in range(1,advance+1):
                             root_velocity=(root_velocity+root_acceleration+32768)%65536-32768
                             if root_height:root_y+=math.floor(int(root_velocity[1])*self.scale)
                             if root_turn is not None:
                                 root_turn[3]+=1;root_angle=root_turn[0]+(root_turn[1]-root_turn[0])*min(1,root_turn[3]/root_turn[2])
-                            root_samples.append((root_y,root_angle))
+                            if root_tilt_turn is not None:
+                                root_tilt_turn[3]+=1;progress=min(1,root_tilt_turn[3]/root_tilt_turn[2])
+                                root_tilt=[a+(b-a)*progress for a,b in zip(root_tilt_turn[0],root_tilt_turn[1])]
+                            root_samples.append((root_y,root_angle,*root_tilt))
                             if root_height and root_y>0 and ground_branch is not None:
                                 pc=ground_branch;ground_branch=None;terminal=False;advance=tick;samples=samples[:tick+1];break
                         name=f'{identifier}_{len(clips)}'

@@ -39,9 +39,20 @@ class RigAssetsTests(unittest.TestCase):
                 rig.export(Path(folder))
             return animation.call_args.kwargs['root_samples']
         samples=export((0,1024,0))
-        self.assertEqual([y for y,_ in samples],[0]*5)
-        np.testing.assert_allclose([angle for _,angle in samples],[0,np.pi/8,np.pi/4,3*np.pi/8,np.pi/2])
-        with self.assertRaisesRegex(ValueError,'Unconverted procedural Gear root track'):export((256,1024,0))
+        self.assertEqual([sample[0] for sample in samples],[0]*5)
+        np.testing.assert_allclose([sample[1] for sample in samples],[0,np.pi/8,np.pi/4,3*np.pi/8,np.pi/2])
+        self.assertTrue(all(sample[2:]==(0,0) for sample in samples))
+        # Field 70's machine rolls its root by +/-512 units on Z.
+        rolled=export((0,0,512))
+        np.testing.assert_allclose([sample[3] for sample in rolled],[0,np.pi/16,np.pi/8,3*np.pi/16,np.pi/4])
+        rig=RigAssetImporter.__new__(RigAssetImporter);rig.model_yaw=np.pi
+        quaternion=rig.root_rotations([rolled[-1]])[0]
+        # Model yaw about Y, then the root roll in the bones' convention.
+        roll=RigAssetImporter.rotation([0,0,512])
+        expected=[np.cos(np.pi/2)*roll[0]+np.sin(np.pi/2)*roll[2],np.cos(np.pi/2)*roll[1]+np.sin(np.pi/2)*roll[3],np.cos(np.pi/2)*roll[2]-np.sin(np.pi/2)*roll[0],np.cos(np.pi/2)*roll[3]-np.sin(np.pi/2)*roll[1]]
+        np.testing.assert_allclose(quaternion,expected,atol=1e-9)
+        np.testing.assert_allclose(np.linalg.norm(quaternion),1,atol=1e-9)
+        self.assertEqual(rig.root_rotations([(0,0.5,0,0)])[0],[0,np.sin((np.pi+0.5)/2),0,np.cos((np.pi+0.5)/2)])
 
     def test_relative_track_retains_the_interrupted_live_blend_as_its_origin(self):
         poses=[]
