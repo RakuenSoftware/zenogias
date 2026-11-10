@@ -24,7 +24,6 @@ public partial class TitleScreen : Control
         ((ShaderMaterial)GetNode<CanvasItem>("BackdropMaterialHolder").Material).SetShaderParameter("linear_input", GetViewport().UseHdr2D); Picture.Texture = _assets.TitleTexture;
         Menu.GetNode<Button>("NewGame").Pressed += OnNewGamePressed; Menu.GetNode<Button>("Continue").Pressed += OnContinuePressed; Menu.GetNode<Button>("Sound").Pressed += OnSoundPressed; Menu.GetNode<Button>("Settings").Pressed += OnSettingsPressed;
         GetNode<ItemList>("Settings/Scroll/Options/Packs").MultiSelected += OnPackSelection; GetNode<Button>("Settings/Scroll/Options/PackOrder/Up").Pressed += () => MovePack(-1); GetNode<Button>("Settings/Scroll/Options/PackOrder/Down").Pressed += () => MovePack(1); GetNode<Button>("Settings/Scroll/Options/PackOrder/Install").Pressed += () => GetNode<FileDialog>("PackPicker").PopupCenteredRatio(.75f); GetNode<FileDialog>("PackPicker").FileSelected += InstallPack;
-        GetNode<CheckButton>("Settings/Scroll/Options/EnhancedSprites").Toggled += value => _assets.EnhanceSprites = value;
         Settings.Confirmed += OnSettingsClosed; Settings.Canceled += OnSettingsClosed; GetNode<Godot.Range>("Settings/Scroll/Options/Volume").ValueChanged += OnVolumeChanged;
         Menu.AddToGroup("wol_ui"); Menu.TextureFilter = GetNode<DisplaySettings>("/root/DisplaySettings").SmoothUi ? TextureFilterEnum.Linear : TextureFilterEnum.Nearest;
         foreach (var child in Menu.GetChildren()) ((Button)child).FocusEntered += OnMenuFocusChanged;
@@ -44,7 +43,6 @@ public partial class TitleScreen : Control
     private void OnSoundClosed() { _loop.Paused = false; _loop.MenuActivity(); Menu.GetNode<Button>("Sound").GrabFocus(); }
     private void OnSettingsPressed()
     {
-        GetNode<CheckButton>("Settings/Scroll/Options/EnhancedSprites").SetPressedNoSignal(_assets.EnhanceSprites);
         _loop.MenuActivity(); GetNode<Godot.Range>("Settings/Scroll/Options/Volume").SetValueNoSignal(_loop.Volume * 100); GetNode<GraphicsSettings>("Settings/Scroll/Options/Graphics").Refresh(); RefreshPacks(); Settings.PopupCenteredClamped(new Vector2I(820, 600), .9f); _loop.Paused = true; GetNode<Control>("Settings/Scroll/Options/Graphics/Fullscreen").GrabFocus();
     }
     private void OnVolumeChanged(double value) { _loop.Volume = (float)value / 100; _loop.ApplyAudio(); }

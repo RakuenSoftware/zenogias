@@ -29,9 +29,16 @@ public partial class ValidateFrontend : Node
                 var button = title.Menu.GetChild<Button>(index); if (Math.Abs(button.Position.X / scale.X - 64) > 6) throw new InvalidOperationException("Choice left the shared visual path."); if (index > 0 && !Mathf.IsEqualApprox((button.Position.Y - title.Menu.GetChild<Button>(index - 1).Position.Y) / scale.Y, 20)) throw new InvalidOperationException("Menu vertical rhythm changed.");
             }
             title.Menu.GetNode<Button>("Settings").EmitSignal(BaseButton.SignalName.Pressed); if (!title.Settings.Visible || !loop.Paused) throw new InvalidOperationException("Settings did not pause events.");
-            var sprites = title.GetNode<CheckButton>("Settings/Scroll/Options/EnhancedSprites"); sprites.SetPressedNoSignal(false); sprites.EmitSignal(BaseButton.SignalName.Toggled, false);
-            if (assets.EnhanceSprites) throw new InvalidOperationException("Sprite enhancement toggle did not apply.");
-            var graphics = title.GetNode<GraphicsSettings>("Settings/Scroll/Options/Graphics"); var rates = graphics.GetNode<OptionButton>("FrameLimit");
+            var graphics = title.GetNode<GraphicsSettings>("Settings/Scroll/Options/Graphics");
+            var artToggle = graphics.GetNode<CheckButton>("EnhanceSprites"); var textToggle = graphics.GetNode<CheckButton>("EnhanceText");
+            artToggle.SetPressedNoSignal(false); artToggle.EmitSignal(BaseButton.SignalName.Toggled, false);
+            if (assets.SpriteScaling.Enlarges || !assets.TextScaling.Enlarges || !graphics.GetNode<OptionButton>("SpriteScale").Disabled) throw new InvalidOperationException("Enhanced 2D art toggle did not apply independently.");
+            textToggle.SetPressedNoSignal(false); textToggle.EmitSignal(BaseButton.SignalName.Toggled, false);
+            if (assets.TextScaling.Enlarges || assets.SpriteScaling.Enlarges) throw new InvalidOperationException("Enhanced text toggle did not apply.");
+            artToggle.EmitSignal(BaseButton.SignalName.Toggled, true);
+            if (!assets.SpriteScaling.Enlarges || assets.TextScaling.Enlarges) throw new InvalidOperationException("Enhanced 2D art re-enabled text.");
+            textToggle.EmitSignal(BaseButton.SignalName.Toggled, true);
+            if (assets.SpriteScaling != new TextureScaling(2, false) || assets.TextScaling != new TextureScaling(4, true)) throw new InvalidOperationException("Enhanced defaults are not 2x art and 4x text."); var rates = graphics.GetNode<OptionButton>("FrameLimit");
             if (graphics.HasNode("PaperWhite") || graphics.HasNode("Peak") || graphics.GetNode<CheckButton>("HDR").Text != "Automatic") throw new InvalidOperationException("Xeno still exposes manual HDR luminance controls.");
             foreach (var test in new[] { (60d, new[] { 0, 30, 60 }), (120d, new[] { 0, 30, 60, 120 }), (240d, new[] { 0, 30, 60, 120, 240 }), (59.94, new[] { 0, 30, 60 }), (-1d, new[] { 0 }) })
             {
@@ -60,7 +67,7 @@ public partial class ValidateFrontend : Node
                 }
             controls.GetNode<Button>("Reset").EmitSignal(BaseButton.SignalName.Pressed); if (!HasKey("field_jump", Key.X) || HasKey("field_jump", Key.J)) throw new InvalidOperationException("Reset did not restore Jump.");
             title.GetNode<Godot.Range>("Settings/Scroll/Options/Volume").Value = 35; if (!Mathf.IsEqualApprox(loop.Volume, .35f)) throw new InvalidOperationException("Volume did not apply."); title.Settings.EmitSignal(AcceptDialog.SignalName.Confirmed);
-            using (var config = new ConfigFile()) { if (config.Load(TitleLoop.Preferences) != Error.Ok || config.GetValue("graphics", "interpolate_frames", true).AsBool() || config.GetValue("xeno", "enhance_sprites", true).AsBool() || config.GetValue("graphics", "msaa").AsInt32() != 3 || config.GetValue("display", "resolution").AsVector2I() != display.WindowResolution) throw new InvalidOperationException("Preferences did not persist."); }
+            using (var config = new ConfigFile()) { if (config.Load(TitleLoop.Preferences) != Error.Ok || config.GetValue("graphics", "interpolate_frames", true).AsBool() || config.HasSectionKey("xeno", "enhance_sprites") || !config.GetValue("graphics", "enhance_sprites", false).AsBool() || !config.GetValue("graphics", "enhance_text", false).AsBool() || config.GetValue("graphics", "sprite_scale").AsInt32() != 2 || config.GetValue("graphics", "font_scale").AsInt32() != 4 || config.GetValue("graphics", "msaa").AsInt32() != 3 || config.GetValue("display", "resolution").AsVector2I() != display.WindowResolution) throw new InvalidOperationException("Preferences did not persist."); }
             await GetNode<SceneManager>("/root/SceneManager").RetireRenderedNode(title); loop.Paused = true;
             foreach (var dimensions in new[] { new Vector2I(3840, 2160), new(1920, 1200), new(3440, 1440), new(900, 1200), new(1237, 811) })
             {
