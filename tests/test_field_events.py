@@ -1733,6 +1733,11 @@ class FieldEventsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'outside the menu text'):save_prompt_text(text,1)
         with self.assertRaisesRegex(ValueError,'two answers'):save_prompt_text(block(['Save?',' ','Yes']),0)
 
+    def test_texture_movie_controls_and_gear_record_copies_stay_rejected_with_their_owner(self):
+        for code in ('fecb 00','fecc 00'):
+            with self.assertRaisesRegex(ValueError,'movie decoded into field textures'):FieldEventCompiler(bundle(bytes.fromhex(code)),field=71).compile()
+        with self.assertRaisesRegex(ValueError,'Gear record bank'):FieldEventCompiler(bundle(bytes.fromhex('fee1 1080 0b80 00')),field=71).compile()
+
     def test_the_title_program_is_not_a_field_room(self):
         from asset_pipeline.field_events import compile_disc_field
         with self.assertRaisesRegex(ValueError,'compile_disc_title'):compile_disc_field(None,490)

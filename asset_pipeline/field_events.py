@@ -789,6 +789,24 @@ class FieldEventCompiler:
                 # 801d37cc) lies outside the field overlay; its frame pacing
                 # and a movie texture target are not converted.
                 raise ValueError(f'Field{self.field} {pc:#x}: a movie decoded into field textures is not converted')
+            elif op == 0xfe and ex in (0xcb,0xcc):
+                # Both belong to fe 67's texture movie (2 bytes each). fe cb
+                # (800a0eb0) adds 1 to 800adb84 and yields; the movie loop
+                # 800a7c58 clears it on entry and, in movie state 2, leaves
+                # when it is nonzero (800a7fb8, 800a8074): a stop request.
+                # fe cc (800a0e54) repeats (pc-1) while movie state 800adb74
+                # is nonzero and yields, then continues at pc+2: a wait for
+                # that movie's end. Disc 1 compiles them only in field 665,
+                # in the slots that drive its fe 67, which is not converted.
+                raise ValueError(f'Field{self.field} {pc:#x}: fe {ex:02x} stops or awaits a movie decoded into field textures (fe 67), which is not converted')
+            elif op == 0xfe and ex == 0xe1:
+                # 80087580: operands@2 (source) and @4 (destination) through
+                # 800acdec; copies the 0xa4-byte Gear record at
+                # [8005a39c]+0x978+0xa4*source over the destination's, then
+                # pc+6. Field 618 copies Gears 0x10, 4, 5, 6 over 0x0b..0x0e.
+                # The roster keeps one Gear per pilot (CharacterState.Gear);
+                # records of Gears no pilot holds have no typed owner.
+                raise ValueError(f'Field{self.field} {pc:#x}: a Gear record copy needs the Gear record bank, which has no typed owner')
             elif op == 0xfe and ex == 0xdf:
                 # 80086e1c, one 800acdec operand, 4 bytes. Mode 0 clears all of
                 # VRAM (ClearImage 0,0,1280,512) and rebuilds both draw and
