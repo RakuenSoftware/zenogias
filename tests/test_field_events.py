@@ -783,6 +783,29 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(nodes[edge['to']]['transitions'][0]['to'],'pc.000a')
         self.assertEqual(nodes['pc.000a']['transitions'][0]['effects'][0],dict(op='set',path=['vars','0'],value=1))
 
+    def test_battling_launch_carries_six_operands_and_resumes_behind_the_module_wait(self):
+        # Field 221's first tournament bout: fe bf 0,0,0,5,3,1 then fe 7f.
+        source=bytes.fromhex('febf 0080 0080 0080 0580 0380 0180 fe7f 870180 00')
+        nodes=FieldEventCompiler(bundle(source),field=22).compile()['flow']['nodes']
+        edge=nodes['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='battling.play',args=dict(launch=0,rule=0,player_gear=0,opponent_gear=5,rounds=3,level=1),**{'await':True})])
+        self.assertNotIn('end',edge)
+        self.assertEqual(nodes[edge['to']]['transitions'][0]['to'],'pc.000e')
+        self.assertEqual(nodes['pc.000e']['transitions'][0]['commands'],[dict(type='wait',args=dict(ticks=1),**{'await':True})])
+        # Field 222 binds both Gears and the level to variables 0x402/0x404/0x406.
+        edge=FieldEventCompiler(bundle(bytes.fromhex('febf 0080 0080 0204 0404 0180 0604 fe7f 00')),field=22).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='battling.play',args=dict(launch=0,rule=0,rounds=1),
+            args_from=dict(player_gear=['vars','1026'],opponent_gear=['vars','1028'],level=['vars','1030']),**{'await':True})])
+        for unknown in ('febf 0380 0080 0080 0080 0080 0080 00','febf 0080 0380 0080 0080 0080 0080 00'):
+            with self.assertRaisesRegex(ValueError,'unknown Battling launch kind or rule'):
+                FieldEventCompiler(bundle(bytes.fromhex(unknown)),field=22).compile()
+
+    def test_battling_result_is_copied_to_the_named_variable(self):
+        nodes=FieldEventCompiler(bundle(bytes.fromhex('fec0 0404 00')),field=22).compile()['flow']['nodes']
+        edge=nodes['pc.0000']['transitions'][0]
+        self.assertEqual(edge['effects'],[dict(op='copy',path=['vars','1028'],value_path=['battling','result'],bits=16,signed=True,rounding='floor')])
+        self.assertEqual(edge['to'],'pc.0004')
+
     def test_explicit_battle_binds_a_variable_formation(self):
         # fe 84 with a clear bit 15 reads the formation from var[0x400].
         nodes=FieldEventCompiler(bundle(bytes.fromhex('fe84 0004 0380 ffff 0080 00')),field=22).compile()['flow']['nodes']

@@ -55,6 +55,12 @@ public partial class TitleLoop
             _=_scenes.ChangeScene("res://scenes/field/field.tscn",0,mode:request.Resume?SceneManager.SceneChangeMode.Suspend:SceneManager.SceneChangeMode.Replace);
             return;
         }
+        if (state.Battling.Active is { } battling)
+        {
+            // The Battling program (kernel module 4) has no native owner yet; see BATTLING_SPEC milestones.
+            FieldFailed($"Battling is not implemented: launch={battling.Launch}, rule={battling.Rule}, Gears {battling.PlayerGear} vs {battling.OpponentGear}, rounds={battling.Rounds}, level={battling.Level}.");
+            return;
+        }
         if (state.Shop is { IsOpen:true })
         {
             if (!Shop.IsOpen && Shop.Open(view)!=Error.Ok) throw new InvalidOperationException("Cannot present the original merchant invocation.");

@@ -739,6 +739,41 @@ class FieldEventCompiler:
                 else:
                     command('battle.play',dict(args,return_field=destination,entry=immediate(8)),True,bound)
                     terminal = True
+            elif op == 0xfe and ex == 0xbf:
+                # 80087848 launches the Battling program (kernel module 4, disc
+                # file 35 at 8006faf0). It holds the script (pc-1, yield) until
+                # the field is idle (800adbdc/800adbe4 set, 800adb2c clear,
+                # 8004f308 loaded), then stores the low byte of six 800acdec
+                # operands at 8005061c..80050621, raises the module handoff
+                # (800adb88=1) and selects exit 2 (800adbe8=0): 80078648 saves
+                # the field snapshot (800a3f4c) and 80079634 enters module 4,
+                # so the script resumes behind the following fe 7f.
+                # Battling reads them at 80085654..800856dc: @2 the launch kind
+                # (0 one bout that returns to the field, 1 the program's own
+                # menu, 2 a bout with the scripted-event flag 800928c4), @4 the
+                # rule (0 bout, 1 practice -> 800928c8=4, 2 tutorial ->
+                # 800928c8=5), @6/@8 the Gear ids of player 1 and player 2
+                # (80092798/8009279c, loaded by 8008509c), @10 the number of
+                # round wins that decides the bout (80099d9f, compared with
+                # both win counters at 80085d70; 0 never decides it, as the
+                # practice launches use) and @12 the computer level 0..2
+                # (80099d98, read at 80090e48).
+                length=14;args,bound={},{}
+                for offset,name in ((2,'launch'),(4,'rule'),(6,'player_gear'),(8,'opponent_gear'),(10,'rounds'),(12,'level')):
+                    operand=self.word(pc+offset)
+                    if operand&0x8000:args[name]=operand&0xff
+                    else:bound[name]=variable(operand)
+                if 'launch' in args and args['launch']>2 or 'rule' in args and args['rule']>2:
+                    raise ValueError(f'Field{self.field} {pc:#x}: unknown Battling launch kind or rule')
+                command('battling.play',args,True,bound or None)
+            elif op == 0xfe and ex == 0xc0:
+                # 80087800 writes the Battling result byte 80050622 to the
+                # variable named by the raw word @2 (800acdb8 -> 800a3074).
+                # Battling clears it when a bout starts (80079c04), 80075060
+                # sets 1..3 for a player-1 win and 0x81..0x88 for a loss, and
+                # giving up stores 0x7f (800724c0).
+                length=4
+                effects.append(dict(op='copy',path=variable(self.word(pc+2)),value_path=['battling','result'],bits=16,signed=True))
             elif op == 0xa0:
                 length = 7
                 if all(self.word(pc+offset)&0x8000 for offset in (1,3,5)):

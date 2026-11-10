@@ -273,6 +273,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         if (type == "game.menu") return BindFieldMenu(command);
         if (type == "movie.play") return BindMovie(command);
         if (type == "battle.play") return BindBattleHandoff(command);
+        if (type == "battling.play") return BindBattlingHandoff(command);
         if(type=="battle.return_destination")
         {
             var cinematic=Field.Cinematic??throw new ArgumentException("A battle destination needs its cinematic owner.");

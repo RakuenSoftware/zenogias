@@ -774,6 +774,26 @@ dotnet run --project tests/domain/XenoDomainContracts.csproj -- --angle-step-cas
 The oracle executes the retail routine for edge and random operands; the
 contract replays every 16-bit case through the compiled field binding.
 
+The Battling lobby's launch and result instructions lower to typed state; the minigame itself has
+no native owner yet, so a launch stops the scene with an explicit error. fe bf (80087848) stores
+six byte operands at 8005061c..80050621 and hands off to the Battling program (kernel module 4,
+disc file 35 at 8006faf0, entry 80088e90) through the same snapshot-and-resume exit as a resumed
+scripted battle; it lowers to the awaited `battling.play` command carrying `launch`, `rule`,
+`player_gear`, `opponent_gear`, `rounds` and `level`, bound to `BattlingHandoffState`. fe c0
+(80087800) copies the program's result byte 80050622 to a script variable and lowers to a copy
+from `battling/result`. `BattlingRules.RoundResult` is the program's result classification
+(80075060 with its HP-fraction helper 8008f4f4): 1..3 for a player-1 round win by remaining HP
+and 0x81..0x88 for a loss.
+
+```sh
+.venv/bin/python tests/validate_battling_result.py disc1.bin --export-cases=.cache/typed-rules/battling-result.json
+dotnet run --project tests/domain/XenoDomainContracts.csproj -- --battling-result-cases=.cache/typed-rules/battling-result.json
+```
+
+The oracle executes both retail routines on the original overlay for edge and random fighter
+records; the contract replays them through the typed rule and reads the result register through
+the compiled fe c0 effect.
+
 Five more field instructions lower to typed state and commands; none is route-qualified.
 fe 6a (8008a604) stores the ordering-table boundary N at 800b21d4: the frame links only slots
 N..0 and hangs the panorama on slot N, and the model renderer sorts by view depth / 16 (AVSZ
