@@ -28,6 +28,8 @@
     <Compile Include="BattlingContracts.cs" />
     <Compile Include="BattlingMathContracts.cs" />
     <Compile Include="BattlingFighterContracts.cs" />
+    <Compile Include="BattlingOpponentContracts.cs" />
+    <Compile Include="BattlingMatchContracts.cs" />
     <Compile Include="BattlingCameraContracts.cs" />
     <Compile Include="../../runtime/BattleCinematicState.cs" />
     <Compile Include="../../runtime/BattleEffectsState.cs" />

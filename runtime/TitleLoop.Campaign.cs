@@ -66,8 +66,19 @@ public partial class TitleLoop
         }
         if (state.Battling.Active is { } battling)
         {
-            // The Battling program (kernel module 4) has no native owner yet; see BATTLING_SPEC milestones.
-            FieldFailed($"Battling is not implemented: launch={battling.Launch}, rule={battling.Rule}, Gears {battling.PlayerGear} vs {battling.OpponentGear}, rounds={battling.Rounds}, level={battling.Level}.");
+            if (ActiveBattling!=null) return;
+            // The Battling program (kernel module 4) owns field bouts (launch 0, rule 0); its own menu, practice,
+            // tutorial and the scripted bout are milestone 7 (BATTLING_SPEC).
+            if (battling.Launch!=BattlingLaunch.Bout || battling.Rule!=BattlingRule.Bout)
+            {
+                FieldFailed($"Battling launch={battling.Launch}, rule={battling.Rule} is not implemented (only field bouts are): Gears {battling.PlayerGear} vs {battling.OpponentGear}, rounds={battling.Rounds}, level={battling.Level}.");
+                return;
+            }
+            if (NativeBattle!=null || _nativeSuspendedField!=null) throw new InvalidOperationException("A Battling bout cannot start while a battle is active.");
+            // 80079634: the field snapshot is kept and the program runs in its place; the script resumes behind fe 7f.
+            _battlingSuspendedField=(view,FieldId,FieldEntry,SceneTickHz,SceneTickAccumulator);
+            ActiveBattling=battling; FieldView=null; Paused=true; SceneTickAccumulator=0;
+            _=EnterBattling();
             return;
         }
         if (state.Shop is { IsOpen:true })
@@ -133,6 +144,42 @@ public partial class TitleLoop
         if (_fieldChange is { } overlay && IsInstanceValid(overlay)) overlay.QueueFree();
         _fieldChange=null;
     }
+    /// <summary>The field bout the Battling program runs (fe bf), while it runs.</summary>
+    public BattlingRequest? ActiveBattling { get; private set; }
+    private (FieldView View,int Field,int Entry,int Hz,double Accumulator)? _battlingSuspendedField;
+
+    private async System.Threading.Tasks.Task EnterBattling()
+    {
+        try { await _scenes.ChangeScene("res://scenes/battling/battling.tscn",0,mode:SceneManager.SceneChangeMode.Suspend); }
+        catch (Exception error) { FieldFailed("Battling entry failed: "+error); }
+    }
+
+    /// <summary>The Battling program left (80085d44 -> 800851d4): the field resumes behind its fe 7f with the result byte
+    /// 80050622 for fe c0.</summary>
+    public void FinishBattling(BattlingMode mode, byte result)
+    {
+        if (ActiveBattling==null || _battlingSuspendedField is not { } saved) throw new InvalidOperationException("No Battling bout is active.");
+        _=ResumeFromBattling(saved,result);
+    }
+
+    private async System.Threading.Tasks.Task ResumeFromBattling((FieldView View,int Field,int Entry,int Hz,double Accumulator) saved, byte result)
+    {
+        try
+        {
+            while (_scenes.IsTransitioning) await ToSignal(_scenes,SceneManager.SignalName.TransitionFinished);
+            FieldView=saved.View; FieldId=saved.Field; FieldEntry=saved.Entry; SceneTickHz=saved.Hz; SceneTickAccumulator=saved.Accumulator;
+            ActiveBattling=null; _battlingSuspendedField=null; Audio.PresentationHz=SceneTickHz;
+            var events=saved.View.ScriptEvents??throw new InvalidOperationException("The retained field lost its native program.");
+            var handoff=saved.View.ScriptState!.Battling;
+            if (!handoff.Finish(events,handoff.Receipt,result)) throw new InvalidOperationException("The retained field rejected the Battling result.");
+            await _scenes.ChangeScene("",0,mode:SceneManager.SceneChangeMode.Resume);
+            _scenes.RestorePresentationPoses(); events.Drain();
+            if (Failure!="") return;
+            Paused=false; ApplyCampaignHandoff();
+        }
+        catch (Exception error) { FieldFailed("Battling return failed: "+error); }
+    }
+
     private BattleEntryOverlay? _battleEntry;
     /// <summary>Runs the battle program's entry routine (800b8098) over the scene change. The routine draws the screen
     /// the field last showed, so that frame is read back first; a headless run has no frame and changes scene at once.</summary>
