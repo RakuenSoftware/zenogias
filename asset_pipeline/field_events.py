@@ -749,6 +749,29 @@ class FieldEventCompiler:
                 elif phase==2:length=3
                 else:raise ValueError(f'Field{self.field} {pc:#x}: unknown texture upload phase')
                 command('wait',dict(ticks=1),True)
+            elif op == 0xfe and ex == 0x67:
+                # 8008ee14 (20 bytes, nine 800acdec operands): movie file@2,
+                # sector offset@4, first frame@6, last frame@8, mode@10 (low
+                # nibble kept, bit 0x40 to 800adb80, 0xfe sets 800c3a3a),
+                # VRAM x@12, y@14, width@16, height@18. It sets movie state
+                # 800adb74 to 2 and the request 800adb70 without ending the
+                # frame: the stream is decoded into that VRAM rectangle while
+                # the field runs (fields 243 and 665 use (320,256) and (320,0),
+                # 320x224), fe cc (800a0e54) waits for state 0 and fe cb
+                # (800a0eb0) counts in 800adb84. The decoder (801d3538 /
+                # 801d37cc) lies outside the field overlay; its frame pacing
+                # and a movie texture target are not converted.
+                raise ValueError(f'Field{self.field} {pc:#x}: a movie decoded into field textures is not converted')
+            elif op == 0xfe and ex == 0xdf:
+                # 80086e1c, one 800acdec operand, 4 bytes. Mode 0 clears all of
+                # VRAM (ClearImage 0,0,1280,512) and rebuilds both draw and
+                # display environments 640x224 at (0,0) and (0,256); mode 1
+                # sets and mode 2 clears 800adb54; while it is set the frame loop
+                # (800abec8) links five prepared primitives over the 8-bit
+                # 640x224 picture fe 77 uploads to (640,0) with palette row
+                # 0xe8 (field 41, file 0x56, faded through fe dd). The setup
+                # of those primitives was not found, so the mode is rejected.
+                raise ValueError(f'Field{self.field} {pc:#x}: the 640-wide picture display mode is not converted')
             elif op == 0xfe and ex in (0x9c,0x9d):
                 # 8008efa0 (fe 9c) / 8008f070 (fe 9d) store the 800acdec
                 # duration in 800adb3c and mode 2 / 3 in 800adb38, and return.
@@ -2274,6 +2297,13 @@ class FieldEventCompiler:
                     wait = True
                 else:raise ValueError(f'Unjoined ballistic movement at {pc:#x}')
             elif op==0xfe and ex==0xb0:
+                # 8008aacc: phase 0 frees the bank in slot@3 (table 80062518)
+                # and starts reading the bank file named by resource@5, both
+                # 800acdec operands; phase 1 registers the read file. A
+                # resource below 0x80 is file resource+2 of directory 0x1c.
+                # Bit 0x80 selects file (resource&0x7f)+0x1f of directory 0x2c,
+                # or file 4 of directory 0x1c while 8004f370 is 1; that family
+                # (fields 321 and 725, through a variable) is not installed.
                 mode=self.code[pc+2]
                 if mode==0:
                     length=7;slot=immediate(3);resource=immediate(5)

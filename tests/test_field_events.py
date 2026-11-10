@@ -1777,6 +1777,12 @@ class FieldEventsTests(unittest.TestCase):
         for source in ('fe 3e 0400 0008 0008 0008 f0','fe 3d 0400 0008 0008 0008 f0'):
             with self.assertRaisesRegex(ValueError,'Invalid light matrix row'):self.edge(bytes.fromhex(source))
 
+    def test_movie_texture_and_wide_display_stay_rejected_by_name(self):
+        # fe 67 (8008ee14) decodes a movie into VRAM while the field runs;
+        # fe df (80086e1c) switches to the 640-wide picture display.
+        with self.assertRaisesRegex(ValueError,'movie decoded into field textures'):self.edge(bytes.fromhex('fe 67 0f80 0080 0180 8780 0080 4081 0081 4081 e080'))
+        with self.assertRaisesRegex(ValueError,'640-wide picture display mode'):self.edge(bytes.fromhex('fe df 0080'))
+
     def test_game_clock_instructions_set_typed_clock_state(self):
         # 94 (800945d4): variable 10 = minutes@1 << 8 | seconds@3, counter 0, mode ff; length 5.
         stopped=[dict(op='set',path=['clock','ticks'],value=0),dict(op='set',path=['clock','mode'],value=0xff)]
