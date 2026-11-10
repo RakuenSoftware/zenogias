@@ -12,6 +12,8 @@ public partial class FieldView
     public BattleEncounter? Encounter { get; private set; }
     public bool BattleReturned { get; private set; }
     public bool BattleReturnToTitle { get; private set; }
+    /// <summary>Battle flag 20 (801e5044 sets 800c3d48): the battle's event script, not the battle program, releases the opening fader.</summary>
+    public bool BattleOwnsOpeningScreen { get; private set; }
     private BattleInterface? _battleInterface,_resultInterface;
     private XenoPresentation? _battleCameraCommand;
     private BattleDrawings? _battleDrawings;
@@ -21,7 +23,7 @@ public partial class FieldView
     private readonly string[] _damageKeys=["battle.damage.0","battle.damage.1","battle.damage.2","battle.damage.3","battle.damage.4","battle.damage.5","battle.damage.6","battle.damage.7","battle.damage.8","battle.damage.9","battle.damage.10"];
     private readonly string[] _summaryKeys=["battle.result.summary.0","battle.result.summary.1","battle.result.summary.2"];
     private long _battlePlaybackSeen,_battleDeadline;
-    private int _battleRouteIndex,_battleDeathCursor,_battleResultStage,_battleResultSlot,_battleNotice;
+    private int _battleLeaveTicks,_battleRouteIndex,_battleDeathCursor,_battleResultStage,_battleResultSlot,_battleNotice;
     private ushort _battleDeadShown,_battlePopupMask;
     private bool _battleTravelFinal,_battleClipWaiting,_battleDrawingStarted,_battleImpactDisplayed;
 
@@ -30,6 +32,7 @@ public partial class FieldView
     {
         if (Encounter!=null || ScriptEvents!=null) throw new InvalidOperationException("This scene already owns an encounter.");
         Encounter=new(campaign,combat,new(new XenogearsCombatRules()));
+        BattleOwnsOpeningScreen=program.GetProperty("source").TryGetProperty("initial_event_halted",out var halted) && halted.GetBoolean();
         try
         {
             _battleDrawings=new(program,Encounter.State);
@@ -164,6 +167,13 @@ public partial class FieldView
                     if (_resultInterface!.DrawRewards("battle.result.rewards",state.Rewards.Items,state.Rewards.Gold,encounter.World.Gold)!=Error.Ok) throw new InvalidOperationException("Cannot draw the original rewards.");
                     _battleResultStage=3;return;
                 }
+            }
+            if(state.Phase==BattlePhase.Escaped)
+            {
+                // 800b85f4: an escape raises an additive white fader over 0x28 frames and steps 0x28 frames before the
+                // battle is torn down; a battle tick is half a frame.
+                if(_battleLeaveTicks==0 && Field.SetScreenColorEffect(new(1,1,1,1),0x28*2,CanvasItemMaterial.BlendModeEnum.Add)!=Error.Ok)throw new InvalidOperationException("Cannot present the escape fader.");
+                if(_battleLeaveTicks++<0x28*2)return;
             }
             var finalized=encounter.FinalizeResults();if (!finalized.Succeeded) throw new InvalidOperationException(finalized.Error);
             BattleReturnToTitle=state.Phase==BattlePhase.Defeat;BattleReturned=true;return;

@@ -39,7 +39,7 @@ public partial class TitleLoop : Node
     private SceneManager _scenes = null!;
     public void FieldFailed(string detail)
     {
-        Failure = detail; Paused = true; if (IsInstanceValid(FieldView)) FieldView!.Field.SetPhysicsProcess(false); GD.PushError(detail);
+        Failure = detail; Paused = true; DropBattleEntry(); if (IsInstanceValid(FieldView)) FieldView!.Field.SetPhysicsProcess(false); GD.PushError(detail);
         if (DisplayServer.GetName() == "headless") return;
         if (FailureDialog == null)
         {
@@ -52,7 +52,7 @@ public partial class TitleLoop : Node
         CloseSaveSlots(); _loadedCheckpoint = null; RetireTitle();
         if (IsInstanceValid(FieldView)) FieldView!.RetireTypedEvents();
         if (_nativeSuspendedField is { } suspended && IsInstanceValid(suspended.View)) suspended.View.RetireTypedEvents();
-        _nativeSuspendedField=null; Campaign=null; NativeBattle=null; _nativeMovieOwner=null; _nativeMovieReceipt=null;
+        _nativeSuspendedField=null; Campaign=null; NativeBattle=null; _nativeMovieOwner=null; _nativeMovieReceipt=null; DropBattleEntry(); _fieldMusic=null;
 
         for (int channel = 0; channel < 8; channel++) Audio.StopSound(channel);
         Audio.StopMusic();
@@ -65,7 +65,7 @@ public partial class TitleLoop : Node
         RetireTitle();
         if (IsInstanceValid(FieldView)) FieldView!.RetireTypedEvents();
         if(_nativeSuspendedField is { } retained) {retained.View.RetireTypedEvents();_nativeSuspendedField=null;}
-        _worldMapArrival=worldMap; NativeBattle=null; FieldGearGraphics=(id&0xc000)!=0; FieldId=id&0x3fff; FieldEntry=entry; FieldView=null; PresentationPrepared=false;
+        DropBattleEntry(); _worldMapArrival=worldMap; NativeBattle=null; FieldGearGraphics=(id&0xc000)!=0; FieldId=id&0x3fff; FieldEntry=entry; FieldView=null; PresentationPrepared=false;
         SceneTickAccumulator=0; Paused=true;
         _ = _scenes.ChangeScene("res://scenes/field/field.tscn",0);
     }
@@ -107,7 +107,8 @@ public partial class TitleLoop : Node
                 scene.SnapCamera(Wol.Engine.World.CameraPart.Target,target+new Vector3(0,.5f,0));
                 _worldMapArrival=null;
             }
-            Paused=false; ApplyCampaignHandoff();
+            // A battle stays halted under its entry routine, which resumes it (800b8098 returns before the battle runs).
+            if (NativeBattle==null) { Paused=false; ApplyCampaignHandoff(); }
         }
         catch (Exception error) { FieldFailed($"Cannot enter installed native scene {FieldId}: "+error); }
     }
@@ -160,7 +161,7 @@ public partial class TitleLoop : Node
             while (SceneTickAccumulator>=1-.000001 && !Paused && !GetTree().Paused && IsInstanceValid(FieldView) && FieldView!.ScriptEvents!=null)
             {
                 SceneTickAccumulator-=1;
-                FieldView.SetSourceInput(SourceButtons()); Audio.AdvancePresentation(); FieldView.AdvanceSourceTick();
+                FieldView.SetSourceInput(SourceButtons()); Audio.AdvancePresentation(); AdvanceBattleEntryPhase(); FieldView.AdvanceSourceTick();
                 ApplyCampaignHandoff();
             }
         }

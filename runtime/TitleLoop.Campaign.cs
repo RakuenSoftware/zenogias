@@ -52,7 +52,7 @@ public partial class TitleLoop
             if (request.Resume) _nativeSuspendedField=(view,FieldId,FieldEntry,SceneTickHz,SceneTickAccumulator);
             else view.RetireTypedEvents();
             NativeBattle=request; FieldView=null; PresentationPrepared=false; SceneTickAccumulator=0; Paused=true;
-            _=_scenes.ChangeScene("res://scenes/field/field.tscn",0,mode:request.Resume?SceneManager.SceneChangeMode.Suspend:SceneManager.SceneChangeMode.Replace);
+            _=EnterBattle(request);
             return;
         }
         if (state.Battling.Active is { } battling)
@@ -94,6 +94,59 @@ public partial class TitleLoop
             ChangeField(destination.WorldMap.HasValue?destination.Field&0x3fff:destination.Field,destination.Entry,destination.WorldMap);
         }
     }
+    private BattleEntryOverlay? _battleEntry;
+    private (AudioStream Stream,string Key,float Volume)? _fieldMusic;
+    private int _fieldMusicStopTicks;
+    private bool _battleStoppedMusic;
+    /// <summary>The field's last music command, so a battle that stopped it can start it again on return.</summary>
+    public void FieldMusicChanged(AudioStream? stream,string key,float volume) { if (NativeBattle==null) _fieldMusic=stream==null?null:(stream,key,volume); }
+    /// <summary>Runs the battle program's entry routine (800b8098) over the scene change. The routine draws the screen
+    /// the field last showed, so that frame is read back first; a headless run has no frame and changes scene at once.</summary>
+    private async System.Threading.Tasks.Task EnterBattle(BattleHandoff request)
+    {
+        try
+        {
+            _battleStoppedMusic=false; _fieldMusicStopTicks=0;
+            if (DisplayServer.GetName()!="headless")
+            {
+                await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);
+                if (NativeBattle!=request || Failure!="") return;
+                using var image=GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb();
+                _battleEntry=new(new(request.Entry,Campaign?.RandomSeed??0),ImageTexture.CreateFromImage(image)); _battleEntry.Completed+=BattleEntryCompleted; AddChild(_battleEntry);
+            }
+            await _scenes.ChangeScene("res://scenes/field/field.tscn",0,mode:request.Resume?SceneManager.SceneChangeMode.Suspend:SceneManager.SceneChangeMode.Replace);
+            if (_battleEntry!=null) _battleEntry.Loaded=true; else BattleEntryCompleted();
+        }
+        catch (Exception error) { FieldFailed("Native battle entry failed: "+error); }
+    }
+    /// <summary>The battle starts once its entry routine has returned. 800711a0 leaves the screen under an additive
+    /// white fader and, unless the battle's flag 20 hands the screen to its event script (800c3d48), releases it over
+    /// 14 frames. The field's music is stopped when the entry phase ends, 10 frames later (801e6d34, 800712a4),
+    /// except after entry mode 4.</summary>
+    private void BattleEntryCompleted()
+    {
+        _battleEntry=null;
+        if (Failure!="" || NativeBattle is not { } battle || !IsInstanceValid(FieldView) || FieldView!.ScriptEvents==null) return;
+        if (DisplayServer.GetName()!="headless" && FieldView.Encounter!=null && !FieldView.BattleOwnsOpeningScreen)
+        {
+            var field=FieldView.Field;
+            if (field.SetScreenColorEffect(new(1,1,1,1),1,CanvasItemMaterial.BlendModeEnum.Add)!=Error.Ok) throw new InvalidOperationException("Cannot present the battle's opening fader.");
+            field.ScreenEffect.Color=new(1,1,1,1);
+            if (field.SetScreenColorEffect(new(0,0,0,1),0x14*SceneTickHz/BattleEntryTransition.SourceHz,CanvasItemMaterial.BlendModeEnum.Add,releaseWhenZero:true)!=Error.Ok) throw new InvalidOperationException("Cannot release the battle's opening fader.");
+        }
+        if (!battle.KeepsFieldMusic) _fieldMusicStopTicks=0x10*SceneTickHz/BattleEntryTransition.SourceHz;
+        Paused=false; ApplyCampaignHandoff();
+    }
+    private void AdvanceBattleEntryPhase()
+    {
+        if (_fieldMusicStopTicks==0 || NativeBattle==null || --_fieldMusicStopTicks!=0) return;
+        Audio.StopMusic(); _battleStoppedMusic=true;
+    }
+    private void DropBattleEntry()
+    {
+        if (_battleEntry is { } entry && IsInstanceValid(entry)) { entry.Completed-=BattleEntryCompleted; entry.QueueFree(); }
+        _battleEntry=null; _fieldMusicStopTicks=0; _battleStoppedMusic=false;
+    }
     private async System.Threading.Tasks.Task ResumeCampaignField()
     {
         try
@@ -104,6 +157,10 @@ public partial class TitleLoop
             battle.RetireTypedEvents();
             FieldView=saved.View; FieldId=saved.Field; FieldEntry=saved.Entry; SceneTickHz=saved.Hz; SceneTickAccumulator=saved.Accumulator;
             NativeBattle=null; _nativeSuspendedField=null; Audio.PresentationHz=SceneTickHz;
+            // The field's music was stopped with its sound bank (800712a4); the returning field starts it again.
+            _fieldMusicStopTicks=0;
+            if (_battleStoppedMusic && _fieldMusic is { } music && Audio.PlayMusic(music.Stream,music.Key,music.Volume)!=Error.Ok) throw new InvalidOperationException("The retained field lost its music.");
+            _battleStoppedMusic=false;
             var events=saved.View.ScriptEvents??throw new InvalidOperationException("The retained field lost its native program.");
             var handoff=saved.View.ScriptState!.BattleHandoff;
             if (!handoff.Finish(events,handoff.Receipt)) throw new InvalidOperationException("The retained field rejected its battle return.");
