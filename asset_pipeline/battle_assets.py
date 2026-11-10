@@ -96,6 +96,11 @@ class BattleAssetImporter(RigAssetImporter):
         if not roster.mounted and roster.both_forms and roster.both_forms!=roster.members:raise ValueError('A party that boards during the battle beside on-foot members is not converted.')
         return tuple((slot,character,self.assigned_gear(character)) for slot,character in enumerate(roster.members if roster.mounted else roster.both_forms))
 
+    # (character, row) of on-foot Deathblows whose converted drawing has been rendered and checked
+    # (tests/validate_native_attack.py --deathblows captures: actors framed, camera outside the terrain).
+    # A row that converts but is not listed stays uninstalled, so its X input is refused.
+    RENDER_VERIFIED_DEATHBLOWS=frozenset()
+
     @staticmethod
     def install_foot_deathblows(effects,combat,profile,actor,target):
         """Mark the on-foot Deathblow rows whose record and every result drawing (0, 4, 5) convert as installed."""
@@ -103,7 +108,7 @@ class BattleAssetImporter(RigAssetImporter):
             if kit['character']!=profile or kit['gear']>=0:continue
             for entry in kit.get('foot_deathblows',[]):
                 # Decided once, against the first target drawn; the encounter's later targets compile strictly.
-                if 'probed' in entry or kit['records'][entry['record']] is None:continue
+                if 'probed' in entry or kit['records'][entry['record']] is None or (profile,entry['row']) not in BattleAssetImporter.RENDER_VERIFIED_DEATHBLOWS:continue
                 entry['probed']=True
                 # Installs compile basics, then the installed rows in order: probe against that same history.
                 earlier=[*range(7),*(other['animation'] for other in kit['foot_deathblows'] if other['installed'])]

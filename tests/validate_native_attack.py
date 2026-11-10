@@ -38,7 +38,7 @@ def main():
         if args.movement or args.death or args.party_death:
             reactions=[]
         elif args.enemy_kind is None:
-            reactions=[dict(actor=3,origin=-1 if args.dynamic_reactions else origin,animation=animation,request=effects.on_foot_action(f"enemy.1.{enemy}",3,origin,animation,0,reaction=True,dynamic_target=args.dynamic_reactions)["request"]) for origin in origins for animation in ((8,9,10,12,14) if args.deathblows else (8,9,10,12))]
+            reactions=[dict(actor=3,origin=-1 if args.dynamic_reactions else origin,animation=animation,request=effects.on_foot_action(f"enemy.1.{enemy}",3,origin,animation,0,reaction=True,dynamic_target=args.dynamic_reactions)["request"]) for origin in origins for animation in ((8,9,10,12,14,15) if args.deathblows else (8,9,10,12))]
         else:
             reactions=[dict(actor=actor,origin=-1 if args.dynamic_reactions else 3,animation=animation,request=effects.on_foot_action(f'party.base.{character}',actor,3,animation,0,reaction=True,profile=character,dynamic_target=args.dynamic_reactions)["request"]) for character,actor in ((0,0),(2,1)) for animation in (8,9,10,12,15)]
         cases=[]
@@ -88,7 +88,14 @@ def main():
         effects.link_timelines();assets.update(effects.install(folder))
         assets.update(AudioAssetImporter.install(disc,folder,sorted(effects.audio_requests)))
         source_world=dict(vars={},entities={},requests={},battle_drawing=[0,1,3],battle_effects=effects.world,presentation=dict(effects_active=0))
-        starters=[dict(id=f'native.attack.request.{index}',repeatable=True,entry='start',nodes=dict(start=dict(transitions=[dict(automatic=True,effects=[dict(op='add',path=case['request'],value=1)],end='complete')])) ) for index,case in enumerate(cases)]
+        # A Deathblow's camera holds the target the encounter framed for the player's command (FieldView: the
+        # battle camera fit to the actor and its target, snapped); give each Deathblow case that same shot.
+        from asset_pipeline.battle_rules import BattleRulesCompiler
+        def framing(case):
+            if not args.deathblows:return []
+            fit=dict(type='camera.fit',args=dict(BattleRulesCompiler.CAMERA_FIT_COMMAND['args'],actors=[str(case['actor']),str(case['target'])],snap=True))
+            return [fit]
+        starters=[dict(id=f'native.attack.request.{index}',repeatable=True,entry='start',nodes=dict(start=dict(transitions=[dict(automatic=True,commands=framing(case),effects=[dict(op='add',path=case['request'],value=1)],end='complete')])) ) for index,case in enumerate(cases)]
         for index,case in enumerate(cases):case['starter']=starters[index]['id']
         for reaction in reactions:reaction['generation']=['battle_effects','_pool','reaction.'+str(reaction['actor']),'generation']
         program=dict(cases=cases,battle_reactions=reactions,world=source_world,catalog=effects.catalog+starters,source=dict(native_combat=True,battle=0,variable_signed={}),interactions={})

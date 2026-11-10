@@ -110,7 +110,7 @@ public partial class ValidateNativeEffectValues:Node3D,IFlowPresentation<XenoPre
                 if(test.TryGetProperty("expected_camera_eye",out var cameraEye))
                 {
                     var required=new Vector3(cameraEye[0].GetSingle(),cameraEye[1].GetSingle(),cameraEye[2].GetSingle());
-                    if(scene.CameraEye.DistanceTo(required)>1f/64)throw new Exception($"{test.GetProperty("name")}: radial camera {scene.CameraEye}, native {required}.");assertions+=3;
+                    if(scene.CameraEye.DistanceTo(required)>(test.TryGetProperty("camera_tolerance",out var tolerance)?tolerance.GetSingle():1f/64))throw new Exception($"{test.GetProperty("name")}: radial camera {scene.CameraEye}, native {required}.");assertions+=3;
                 }
                 if(test.TryGetProperty("expected_captured_speed",out var capturedSpeed))
                 {
