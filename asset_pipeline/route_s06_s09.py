@@ -6,22 +6,16 @@ script-selected rigs and their programs, audio resolution, movie ranges). The fi
 the first thing that still blocks them.
 """
 
-# S06 Two-front operation (progress 87-99). Not yet: 180 (sprite bank 2 at x=960 selects pages past VRAM
-# x=1024), 184 (rig 15 animation 6: absolute OP1D tracks on four bones with their own clocks, interrupted
-# by shorter waits and repeated by OP32 while one is still running), 187 (texture strips cross their decoded
-# source page).
-S06_FIELDS=(172,173,174,175,176,177,178,179,181,182,183,185,186,188,189,190,191,192,193,275,276,277,284,517)
-# S07 Kislev (progress 99-135). Not yet: 243 (a movie decoded into field textures; sprite instruction f1),
-# 250 (sprite bank 2 past VRAM x=1024).
-S07_FIELDS=tuple(field for field in range(194,260) if field not in (243,250))
-# S08 Goliath Factory (progress 135-138). Not yet: 260 (sprite bank 2 past VRAM x=1024), 269 (rig 10
-# animation 4, a relative kind-2 track).
-S08_FIELDS=(261,262,263,264,265,266,267,268,270,271,279)
+# S06 Two-front operation (progress 87-99). Not yet: 180 (sprite bank 2 selects a sheet page past VRAM x=1024
+# that no actor page table places).
+S06_FIELDS=(172,173,174,175,176,177,178,179,181,182,183,184,185,186,187,188,189,190,191,192,193,275,276,277,284,517)
+# S07 Kislev (progress 99-135). Not yet: 250 (sprite bank 2 page past VRAM x=1024, as 180).
+S07_FIELDS=tuple(field for field in range(194,260) if field!=250)
+# S08 Goliath Factory (progress 135-138). Not yet: 260 (sprite bank 2 page past VRAM x=1024, as 180).
+S08_FIELDS=(261,262,263,264,265,266,267,268,269,270,271,279)
 # S09 Adrift and the Thames (progress 138-148). Not yet: 296 (rig 18 OP64 stores a word at mecha +3e whose
-# readers are not traced; rig 36 OP1A copies a VRAM rectangle, 8004495c), 311 (rig 30 animation 7, an OP1D
-# track with selector 40h), 321 (card game: a variable texture upload operand and interacting texture
-# animation regions).
-S09_FIELDS=(286,297,298,308,309,310,312,313,314,315,316,317,318,319,320,322,323,324,325)
+# readers are not traced; rig 36 OP1A copies a VRAM rectangle, 8004495c).
+S09_FIELDS=(286,297,298,308,309,310,311,312,313,314,315,316,317,318,319,320,321,322,323,324,325)
 FIELDS=S06_FIELDS+S07_FIELDS+S08_FIELDS+S09_FIELDS
 
 # Formations whose complete install converts, as (field, formation): the asset key is the launching field's, so a
