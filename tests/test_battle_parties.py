@@ -224,3 +224,21 @@ class PartyCharacterTests(unittest.TestCase):
         self.assertEqual([(c,r['scaled_gear']) for c,r in routines.items() if r['scaled_gear']>=0],[(7,7)])
         tables=BattleRulesCompiler.result_tables(bytes(range(256))*16,tuple(range(11)))
         self.assertEqual(sorted(tables['unlock_profiles'],key=int),[str(c) for c in range(11)])
+
+
+class OnFootEventLinkTests(unittest.TestCase):
+    @staticmethod
+    def program(*commands):
+        return dict(catalog=[dict(id='e',nodes={'a':dict(transitions=[dict(automatic=True,commands=[dict(type='battle.character_animation',args=dict(character=c,animation=a),**{'await':False}) for c,a in commands])])})],source={})
+
+    def test_op3a_resolves_the_participant_like_801e5a98(self):
+        program=self.program((0,1),(5,6),(0x10,2),(0x12,4))
+        BattleAssetImporter.link_on_foot_event(program,(0,))
+        commands=program['catalog'][0]['nodes']['a']['transitions'][0]['commands']
+        # A lone party member holds slot 0, and 801e5a98 falls back to slot 0 for an absent character.
+        self.assertEqual([(c['type'],c['args']) for c in commands],[('actor.animation',dict(actor='0',animation=1)),('actor.animation',dict(actor='0',animation=6)),('actor.animation',dict(actor='3',animation=2)),('actor.animation',dict(actor='5',animation=4))])
+        self.assertEqual(program['source']['event_drawings'],{'0':[1,6],'3':[2],'5':[4]})
+
+    def test_op3a_rejects_live_party_order_attack_banks_and_absent_slots(self):
+        for commands,party,message in ((((0,1),),(0,2),'live party order'),(((0,1),),None,'live party order'),(((0,-1),),(0,),'attack-bank'),(((0x1e,1),),(0,),'participant')):
+            with self.assertRaisesRegex(ValueError,message):BattleAssetImporter.link_on_foot_event(self.program(*commands),party)
