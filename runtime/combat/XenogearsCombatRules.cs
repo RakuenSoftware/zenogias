@@ -89,7 +89,9 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 var actor = participant.Character; int character = actor.Id;
                 if ((uint)character >= results.UnlockProfiles.Length || results.UnlockProfiles[character] is not { } profile) continue;
                 ref var notice = ref results.Unlocks[slot]; int level = actor.Level, physical = actor.Abilities0, ether = actor.Abilities1;
-                for (int candidate = 0; candidate < 13; candidate++)
+                var routines = profile.Routines;
+                // Retail 801e3a78..801e3ba8 chooses the routines by the fighter's character byte.
+                for (int candidate = 0; routines.Primary && candidate < 13; candidate++)
                 {
                     if (candidate == 7 && !world.AdvancedDeathblows) break;
                     int mask = 0x8000 >> candidate; if ((physical & mask) != 0) continue;
@@ -102,7 +104,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                         results.Notices.Add(new(slot, 0, candidate, character)); break;
                     }
                 }
-                for (int candidate = 0; candidate < 12; candidate++)
+                for (int candidate = 0; routines.Secondary && candidate < 12; candidate++)
                 {
                     int required = profile.Secondary[candidate]; if (required == 255) break;
                     int mask = 0x8000 >> candidate;
@@ -114,6 +116,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 }
                 for (int category = 0; category < 2; category++)
                 {
+                    if (!(category == 0 ? routines.DerivedPhysical : routines.DerivedEther)) continue;
                     var mappings = category == 0 ? profile.DerivedPhysical : profile.DerivedEther;
                     int flags = category == 0 ? actor.Abilities2 : actor.Abilities3;
                     for (int index = 0; index < mappings.Length; index++)
@@ -122,6 +125,29 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                         if (((category == 0 ? physical : ether) & (0x8000 >> ((mapping - 1) & 31))) != 0) flags |= 0x8000 >> (index + (category == 0 ? 3 : 0));
                     }
                     if (category == 0) actor.Abilities2 = flags & 0xffff; else actor.Abilities3 = flags & 0xffff;
+                }
+                if (routines.GearDeathblowLevels)
+                {
+                    // 801e3ea4: each level byte of the derived physical table (until ffh) teaches bit 1000h>>i
+                    // of ability word 2, every row in one pass and without a notice.
+                    int flags = actor.Abilities2;
+                    for (int index = 0; index < 9; index++)
+                    {
+                        int required = profile.DerivedPhysical[index]; if (required == 255) break;
+                        if (level >= required) flags |= 0x1000 >> index;
+                    }
+                    actor.Abilities2 = flags & 0xffff;
+                }
+                if (routines.ScaledGear >= 0)
+                {
+                    // 801e3fb0 rebuilds that Gear record from the fighter: max HP 200x, engine output attack/5+1,
+                    // armour and ether defence 10x max HP. The record belongs to the roster member who holds it.
+                    GearState? gear = null;
+                    foreach (var member in world.Roster.Active) if (member.Gear.Id == routines.ScaledGear) gear = member.Gear;
+                    foreach (var member in world.Roster.Inactive) if (member.Gear.Id == routines.ScaledGear) gear = member.Gear;
+                    if (gear is null) return new(false, "The scaled Result Gear record has no holder.");
+                    gear.MaxHp = 200L * actor.MaxHp; gear.EngineOutput = (actor.Attack / 5 + 1) & 255;
+                    gear.Armour = gear.EtherDefence = (int)((10 * actor.MaxHp) & 0xffff);
                 }
             }
             foreach (int slot in battle.Cycle.Party)

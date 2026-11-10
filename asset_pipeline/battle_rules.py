@@ -677,15 +677,31 @@ class BattleRulesCompiler:
         ap={str(character):[resource[character*0x110+offset] for offset in (0xcc,0xcd,0xce)]+[50] for character in range(11)}
         unlocks={}
         for character in character_library:
-            # Result 801e3a18 (disc file 2596 at 801de000) runs the same four unlock routines for characters
-            # 0 to 6: 801e3be0 (primary), 801e3d54 (secondary), 801e3e14 and 801e3f28 (derived), each indexed by
-            # the character's own 0x110 record. Chu-Chu (7) and Maria (8) skip the primary routine and take
-            # 801e3fb0 / 801e3ea4 instead, 9 skips 801e3f28 and 10 runs the primary routine alone
-            # (801e3a78..801e3ba8); those four paths are not converted.
-            if isinstance(character,bool) or not isinstance(character,int) or not 0<=character<7:raise ValueError('The Result unlock path of characters 7 to 10 is not converted.')
+            if isinstance(character,bool) or not isinstance(character,int) or not 0<=character<11:raise ValueError('Result unlock character outside the original roster.')
             base=character*0x110
             unlocks[str(character)]=dict(primary=[[struct.unpack_from('<H',resource,base+candidate*14+i*2)[0] for i in range(7)] for candidate in range(13)],
-                levels=list(resource[base+0x100:base+0x10d]),secondary=list(resource[base+0xf0:base+0xfc]),derived_physical=list(resource[base+0xd0:base+0xd9]),derived_ether=list(resource[base+0xe0:base+0xed]))
+                levels=list(resource[base+0x100:base+0x10d]),secondary=list(resource[base+0xf0:base+0xfc]),derived_physical=list(resource[base+0xd0:base+0xd9]),derived_ether=list(resource[base+0xe0:base+0xed]),
+                routines=BattleRulesCompiler.result_unlock_routines(character))
+        return dict(growth_profiles=growth,thresholds=thresholds,ap_thresholds=ap,unlock_profiles=unlocks)
+
+    @staticmethod
+    def result_unlock_routines(character):
+        """Which unlock routines Result 801e3a18 (disc file 2596 at 801de000) runs for a character.
+
+        The dispatcher tests the fighter's character byte (entity +56h) before each routine:
+        * 801e3a78..801e3a88: primary 801e3be0 unless 7 <= character < 9 (Chu-Chu, Maria);
+        * 801e3acc: secondary 801e3d54 unless character == 10;
+        * 801e3b14..801e3b28: derived physical 801e3e14 when character < 7 or character == 9;
+        * 801e3b4c..801e3b58: derived ether 801e3f28 when character < 8;
+        * 801e3b78: character 8 runs 801e3ea4: for each byte i of her own table at +0d0h (801e44e8+950h)
+          until ffh, campaign level (state record +62h) >= that byte sets bit 1000h>>i of ability word 2
+          (state+16c4h+8*20h, her Gear Deathblows), every row, no notice;
+        * 801e3b9c: character 7 runs 801e3fb0, which rebuilds Gear record 7 (state+978h+7*0a4h) from the
+          fighter: max HP (+64h) = 200 * max HP (+4eh), engine output (+3ch) = attack (+58h) / 5 + 1,
+          armour (+70h) and ether defence (+72h) = 10 * max HP.
+        """
+        return dict(primary=not 7<=character<9,secondary=character!=10,derived_physical=character<7 or character==9,
+            derived_ether=character<8,gear_deathblow_levels=character==8,scaled_gear=7 if character==7 else -1)
         return dict(growth_profiles=growth,thresholds=thresholds,ap_thresholds=ap,unlock_profiles=unlocks)
 
     @staticmethod
@@ -729,7 +745,7 @@ class BattleRulesCompiler:
 
     @staticmethod
     def result_unlocks(resource, character_library=(0,2), party_slots=range(3)):
-        """Restore the verified Fei/Citan Result unlock paths (801e3a18).
+        """Restore the Result unlock paths of every character (801e3a18).
 
         Requirements and derived mappings come from each original growth record.
         The secondary routine tests Physical Level +62, not Ether Level +63.

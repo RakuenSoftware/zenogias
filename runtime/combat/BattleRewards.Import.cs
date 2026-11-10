@@ -37,7 +37,9 @@ public sealed partial class BattleRewards
             var secondary=record.GetProperty("secondary").Deserialize<int[]>()!;var physical=record.GetProperty("derived_physical").Deserialize<int[]>()!;var ether=record.GetProperty("derived_ether").Deserialize<int[]>()!;
             if (primary.Length!=13 || required.Length!=13 || secondary.Length!=12 || physical.Length!=9 || ether.Length!=13) throw new ArgumentException("Invalid original unlock table lengths.");
             foreach (var row in primary) if (row.Length!=7) throw new ArgumentException("Invalid proficiency requirement count.");
-            unlocks[id]=new() { Primary=primary,Levels=required,Secondary=secondary,DerivedPhysical=physical,DerivedEther=ether };
+            var paths=record.GetProperty("routines");int scaled=paths.GetProperty("scaled_gear").GetInt32();if (scaled is < -1 or >= 20) throw new ArgumentException("Invalid original scaled Gear record.");
+            var routines=new UnlockRoutines { Primary=paths.GetProperty("primary").GetBoolean(),Secondary=paths.GetProperty("secondary").GetBoolean(),DerivedPhysical=paths.GetProperty("derived_physical").GetBoolean(),DerivedEther=paths.GetProperty("derived_ether").GetBoolean(),GearDeathblowLevels=paths.GetProperty("gear_deathblow_levels").GetBoolean(),ScaledGear=scaled };
+            unlocks[id]=new() { Primary=primary,Levels=required,Secondary=secondary,DerivedPhysical=physical,DerivedEther=ether,Routines=routines };
         }
         return new() { GrowthProfiles=growth,Thresholds=thresholds,ApThresholds=ap,UnlockProfiles=unlocks,ResultCode=1,StandardProgression=source.GetProperty("standard_progression").GetBoolean(),SilentResult=source.GetProperty("silent_result").GetBoolean() };
     }
