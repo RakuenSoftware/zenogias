@@ -1024,6 +1024,59 @@ class FieldEventsTests(unittest.TestCase):
         self.assertIn(dict(path=['requests','0.4','requested'],value_path=['requests','0.4','completed']),accepted['when']['all'])
         self.assertNotIn('effects', skipped)
 
+    def test_variable_party_join_places_or_marks_available_and_skips_the_load(self):
+        flow = FieldEventCompiler(bundle(bytes.fromhex('fe c6 42 04 fe 1a 00')),field=4).compile()['flow']
+        edges = flow['nodes']['pc.0000']['transitions']
+        self.assertEqual(len(edges),23)
+        self.assertEqual((edges[0]['when'],edges[0]['to']),(dict(path=['vars','1090'],value=255),'pc.0006'))
+        self.assertNotIn('effects',edges[0])
+        kept,placed = edges[7],edges[8]
+        self.assertEqual(kept['when'],{'all':[dict(path=['vars','1090'],value=3),{'any':[dict(path=['party'],op='contains',value=3),dict(path=['party'],op='size_gte',value=3)]}]})
+        self.assertEqual((kept['to'],kept['effects'][0]),('pc.0006',dict(op='array_add',path=['available_party'],value=3,unique=True)))
+        self.assertEqual((placed['when'],placed['to']),(dict(path=['vars','1090'],value=3),'pc.0004'))
+        self.assertEqual(placed['effects'][:2],[dict(op='array_add',path=['party'],value=3,unique=True,maximum_count=3),dict(op='array_add',path=['available_party'],value=3,unique=True)])
+        self.assertIn(dict(op='copy',path=['vars','64'],value_path=['party'],index_path=['entities','0','party_slot_index'],default=255),placed['effects'])
+        self.assertIn('pc.0004',flow['nodes']);self.assertIn('pc.0006',flow['nodes'])
+        literal = FieldEventCompiler(bundle(bytes.fromhex('fe c6 03 80 fe 1a 00')),field=4).compile()['flow']['nodes']['pc.0000']['transitions']
+        self.assertEqual([edge['to'] for edge in literal],['pc.0006','pc.0004'])
+        self.assertEqual(literal[1]['effects'][0],dict(op='array_add',path=['party'],value=3,unique=True,maximum_count=3))
+        nobody = FieldEventCompiler(bundle(bytes.fromhex('fe c6 ff 80 fe 1a 00')),field=4).compile()['flow']['nodes']['pc.0000']['transitions']
+        self.assertEqual([(edge['to'],'effects' in edge) for edge in nobody],[('pc.0006',False)])
+        with self.assertRaisesRegex(ValueError,'Invalid staged party character'):
+            FieldEventCompiler(bundle(bytes.fromhex('fe c6 0b 80 fe 1a 00')),field=4).compile()
+
+    def test_availability_branch_tests_the_roster_availability_set(self):
+        flow = FieldEventCompiler(bundle(bytes.fromhex('b9 09 05 00 00 00')),field=4).compile()['flow']
+        available,unavailable = flow['nodes']['pc.0000']['transitions']
+        self.assertEqual((available['when'],available['to']),(dict(path=['available_party'],op='contains',value=9),'pc.0004'))
+        self.assertEqual((unavailable['when'],unavailable['to']),({},'pc.0005'))
+        with self.assertRaisesRegex(ValueError,'availability bit'):
+            FieldEventCompiler(bundle(bytes.fromhex('b9 0b 05 00 00 00')),field=4).compile()
+
+    def test_out_of_table_party_identities_always_take_the_absent_path(self):
+        for code in ('16 0e 80 00','16 fc 80 00','fe 21 0e 80 00'):
+            flow = FieldEventCompiler(bundle(bytes.fromhex(code)),field=69).compile()['flow']
+            edges = flow['nodes']['pc.0000']['transitions']
+            self.assertEqual(len(edges),1)
+            self.assertEqual(edges[0]['end'],'absent_party')
+            self.assertNotIn('when',edges[0])
+        with self.assertRaisesRegex(ValueError,'Unresolved party character selector'):
+            FieldEventCompiler(bundle(bytes.fromhex('16 0b 80 00')),field=69).compile()
+
+    def test_actor_state_and_position_queries_resolve_follower_party_slots(self):
+        for opcode,enabled in ((0x27,False),(0x28,True),(0x29,False)):
+            for operand,slot in ((0xfe,'1'),(0xfd,'2')):
+                edges = FieldEventCompiler(bundle(bytes((opcode,operand,0))),field=69).compile()['flow']['nodes']['pc.0000']['transitions']
+                self.assertEqual(edges[0]['when'],dict(path=['party_actors',slot],value=0))
+                self.assertEqual(edges[0]['effects'],[dict(op='set',path=['entities','0','enabled'],value=enabled)])
+                self.assertEqual(edges[0].get('commands'),[dict(type='actor.visible',args=dict(actor='0',visible=False),**{'await':False})] if opcode==0x29 else None)
+                self.assertEqual(edges[-1],dict(automatic=True,to='pc.0002'))
+        for operand,slot in ((0xfe,'1'),(0xfd,'2')):
+            edges = FieldEventCompiler(bundle(bytes((0x2d,operand,0x18,0x05,0x1a,0x05,0x28,0x05,0))),field=69).compile()['flow']['nodes']['pc.0000']['transitions']
+            self.assertEqual(edges[0]['when'],dict(path=['party_actors',slot],value=0))
+            self.assertEqual(edges[0]['effects'],[dict(op='copy',path=['vars',str(variable)],value_path=['entities','0','position',axis],scale=scale) for variable,axis,scale in ((0x518,'x',64),(0x51a,'z',64),(0x528,'y',-64))])
+            self.assertEqual(edges[-1],dict(automatic=True,to='pc.0008'))
+
     def test_bit_commands_are_not_misread_as_multiplication(self):
         flow = FieldEventCompiler(bundle(bytes.fromhex('3a 00 04 03 00 40 3b 00 04 01 00 40 00')),field=4).compile()['flow']
         for pc,operator,value in [('pc.0000','set_bit',3),('pc.0006','clear_bit',1)]:

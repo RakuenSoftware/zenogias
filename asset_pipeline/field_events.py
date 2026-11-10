@@ -174,6 +174,13 @@ class FieldEventCompiler:
             elif op==0x91:
                 length=4;character=self.code[pc+1]
                 branches=[(pc+length,dict(path=['party'],op='contains',value=character)),(self.word(pc+2),{})]
+            elif op==0xb9:
+                # Retail 0x80096534 tests bit (byte@1) of the availability mask at
+                # game state +0x1d30 (the one BA/BB set and clear): set continues
+                # at pc+4, clear jumps to the u16 at pc+2.
+                length=4;character=self.code[pc+1]&31
+                if character>=11:raise ValueError('An availability bit has no installed character record.')
+                branches=[(pc+length,dict(path=['available_party'],op='contains',value=character)),(self.word(pc+2),{})]
             elif op==0xfe and ex in (0x0a,0x0b):
                 length=4
                 packed=self.word(pc+2)
@@ -579,7 +586,14 @@ class FieldEventCompiler:
                 if character in (0xfd,0xfe,0xff):
                     slot = character-0xfd
                     selected=['party',str(slot)];character=None
-                if character is not None and character not in (*range(11),255):raise ValueError(f'Unresolved party character selector at {pc:#x}')
+                # Retail 0x8008cf3c maps fd/fe/ff to the three party slots, fc to
+                # "nobody" and passes every other value through; 0x8009fa00 then
+                # searches the party table for it. The per-character sprite table
+                # at 0x800ae294 has twelve entries (the opcode table starts at
+                # 0x800ae2a0), so identities 12..0xfb can never be party members
+                # and, like fc, always take the absent path.
+                never_present = character is not None and 12<=character<=0xfc
+                if character is not None and not never_present and character not in (*range(11),255):raise ValueError(f'Unresolved party character selector at {pc:#x}')
                 # Absent party members terminate their actor's initialization.
                 # Variable selectors are read when this native flow executes.
                 source = dict(field=self.field, actor=self.actor, pc=pc, callers=list(stack), bytes=self.code[pc:pc + length].hex())
@@ -597,7 +611,7 @@ class FieldEventCompiler:
                     self.nodes[key]['transitions'][0].pop('commands')
                     self.nodes[key]['transitions'][0]['to']=selection
                     self.nodes[selection]=dict(transitions=[dict(automatic=True,when=dict(path=selected,value=identity),commands=[dict(type='actor.character',args=dict(actor=str(self.actor),asset=identity))],to=self.node_name(pc+length,stack),source=source) for identity in range(11)])
-                if self.field in (490,4,2,14,13,1,5,6,7,8,9,10,11,12) and character is not None and self.party is not None and character not in self.party:
+                if never_present or (self.field in (490,4,2,14,13,1,5,6,7,8,9,10,11,12) and character is not None and self.party is not None and character not in self.party):
                     self.nodes[key]['transitions'] = [self.nodes[key]['transitions'][1]]
                 else:queue.append((pc + length, stack))
                 continue
@@ -738,6 +752,12 @@ class FieldEventCompiler:
             elif op in (0x27,0x28,0x29):
                 length = 2
                 actor = self.code[pc+1]
+                if actor in (0xfd,0xfe):
+                    # Retail 0x8009cdb4 resolves fe/fd to the second and third
+                    # party actors; an empty slot (0xff) skips the instruction.
+                    following=self.node_name(pc+length,stack)
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=['party_actors',str(0xff-actor)],value=target),effects=[dict(op='set',path=['entities',str(target),'enabled'],value=op==0x28)],**(dict(commands=[dict(type='actor.visible',args=dict(actor=str(target),visible=False),**{'await':False})]) if op==0x29 else {}),to=following) for target in range(self.actors)]+[dict(automatic=True,to=following)])
+                    queue.append((pc+length,stack));continue
                 actor = self.actor if actor == 0xfb else self.player_actor if actor == 0xff else actor
                 if actor >= self.actors:raise ValueError(f'Unresolved actor at {pc:#x}')
                 set_value(['entities',str(actor),'enabled'],op == 0x28)
@@ -1313,6 +1333,38 @@ class FieldEventCompiler:
                         selector=['entities',str(self.actor),'party_slot_index']
                         edge['effects'].extend([dict(op='set',path=selector,value=slot),dict(op='copy',path=variable(0x3e+slot*2),value_path=['party'],index_path=selector,default=255)])
                 queue.extend([(pc+3,stack),(pc+5,stack)]);continue
+            elif op==0xfe and ex==0xc6:
+                # Retail 0x8008bc80 is FE18 with a 0x800acdec operand (u16 at
+                # pc+2: literal when bit 15 is set, otherwise a variable read).
+                # 0xff adds nobody. A character that is not yet in the party and
+                # finds a free slot (0x8008a790) is placed and its resources
+                # requested; execution continues at pc+4, the FE1A that binds
+                # them. Otherwise only its availability bit (+0x1d30) is set. Both
+                # non-placing exits advance to pc+6, over that two-byte FE1A.
+                length=4;operand=self.word(pc+2)
+                placed=self.node_name(pc+4,stack);skipped=self.node_name(pc+6,stack)
+                source=dict(field=self.field,actor=self.actor,pc=pc,callers=list(stack),bytes=self.code[pc:pc+length].hex())
+                selector=['entities',str(self.actor),'party_slot_index']
+                def roster_edges(character,selected):
+                    edges=[dict(automatic=True,when={'any':[dict(path=['party'],op='contains',value=character),dict(path=['party'],op='size_gte',value=3)]},effects=[dict(op='array_add',path=['available_party'],value=character,unique=True)],to=skipped,source=source),
+                           dict(automatic=True,effects=[dict(op='array_add',path=['party'],value=character,unique=True,maximum_count=3),dict(op='array_add',path=['available_party'],value=character,unique=True)],to=placed,source=source)]
+                    for edge in edges:
+                        if selected is not None:edge['when']={'all':[selected,edge['when']]} if 'when' in edge else selected
+                        for slot in range(3):edge['effects'].extend([dict(op='set',path=selector,value=slot),dict(op='copy',path=variable(0x3e+slot*2),value_path=['party'],index_path=selector,default=255)])
+                    return edges
+                if operand&0x8000:
+                    character=operand&0x7fff
+                    if character==0xff:transitions=[dict(automatic=True,to=skipped,source=source)]
+                    elif character>10:raise ValueError('Invalid staged party character.')
+                    else:transitions=roster_edges(character,None)
+                else:
+                    # Only the installed records 0..10 can join; any other
+                    # variable value leaves the script waiting here.
+                    chosen=variable(operand)
+                    transitions=[dict(automatic=True,when=dict(path=chosen,value=0xff),to=skipped,source=source)]
+                    for character in range(11):transitions.extend(roster_edges(character,dict(path=chosen,value=character)))
+                self.nodes[key]=dict(transitions=transitions)
+                queue.extend([(pc+4,stack),(pc+6,stack)]);continue
             elif op == 0xfe and ex==0x19:
                 length = 3
                 selected=self.code[pc+2]
@@ -1432,6 +1484,14 @@ class FieldEventCompiler:
             elif op == 0x2d:
                 length = 8
                 actor = self.code[pc+1]
+                if actor in (0xfd,0xfe):
+                    # Retail 0x8009a024 resolves fe/fd through 0x8009cdb4 to the
+                    # second and third party actors and writes nothing when that
+                    # slot is empty (0xff).
+                    following=self.node_name(pc+length,stack)
+                    targets=[variable(self.word(pc+offset)) for offset in (2,4,6)]
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=['party_actors',str(0xff-actor)],value=target),effects=[dict(op='copy',path=path,value_path=['entities',str(target),'position',axis],scale=scale) for path,(axis,scale) in zip(targets,(('x',64),('z',64),('y',-64)))],to=following) for target in range(self.actors)]+[dict(automatic=True,to=following)])
+                    queue.append((pc+length,stack));continue
                 actor = self.actor if actor==0xfb else self.player_actor if actor==0xff else actor
                 if actor>=self.actors:raise ValueError(f'Invalid actor position selector at {pc:#x}')
                 for offset,axis,scale in [(2,'x',64),(4,'z',64),(6,'y',-64)]:effects.append(dict(op='copy',path=variable(self.word(pc+offset)),value_path=['entities',str(actor),'position',axis],scale=scale))
