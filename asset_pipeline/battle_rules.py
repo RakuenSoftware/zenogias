@@ -1423,7 +1423,9 @@ class BattleRulesCompiler:
             return dict(operation='recovery',power=attack[0x11])
         if attack[0x16]==7 and not flags:
             return dict(operation='gear_repair',power=attack[0x11])
-        if attack[0x16]==4 and attack[0x1a] in (0,6) and attack[0x18] in (0,1) and (attack[0x1a]==6 or attack[0x11]>0):
+        if attack[0x16]==4 and attack[0x1a]<8 and attack[0x18] in (0,1) and (attack[0x1a]!=0 or attack[0x11]>0):
+            # Retail 80096018: accuracy mode 0 reads the attacker's +60, 1 the record's +1c (any other mode
+            # leaves the caller's register as the threshold); selectors 0-7 are the jump table at 800703a0.
             return dict(operation='resource_damage',power=attack[0x11],stat_selector=attack[0x1a],accuracy=attack[0x1c],accuracy_mode=attack[0x18])
         if attack[0x16]==5 and not flags:
             # Retail 80095bac (result table 800c348c + 5*4): one rand()%100 draw;

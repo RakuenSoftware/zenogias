@@ -845,17 +845,35 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             }
             else
             {
-                // Retail 80096018: selector0 divides the current resource;
-                // selector6 publishes the maximum before capping it to 9999.
+                // Retail 80096018 (selector table 800703a0). "Mounted" is the entity flag +15a bit 80;
+                // the Gear record is 800d2d6c (attacker) / 800d2dc8 (target). Amounts are unsigned words.
+                //  0 current HP / power   1 current HP - 1   2 attacker's missing HP   3 pilot EP * 10
+                //  4 one                  5 pilot HP         6 maximum HP, then capped to 9999
+                //  7 on foot: set bit 1 of +7c and +80 (amount stays 0); mounted: miss (type 6).
                 int accuracy=arguments.AccuracyMode==0?a.SpecialAccuracy:arguments.Accuracy;
                 uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;
                 if((int)((seed>>16)&32767)%100>accuracy)packet.Type=6;
                 else
                 {
                     if(arguments.StatSelector==0 && arguments.Power<=0)return new(false,"Resource damage requires a positive divisor.");
-                    if(arguments.StatSelector is not (0 or 6))return new(false,"Unsupported resource damage selector.");
-                    packet.Type=0;packet.Amount=arguments.StatSelector==0?unchecked((int)(target.Hp/(uint)arguments.Power)):unchecked((int)target.MaxHp);
-                    if(arguments.StatSelector==6){if(target.Mounted)t.Gear.MaxHp=Math.Min(t.Gear.MaxHp,9999);else t.MaxHp=Math.Min(t.MaxHp,9999);}
+                    if(arguments.StatSelector is < 0 or > 7)return new(false,"Unsupported resource damage selector.");
+                    packet.Type=0;
+                    switch(arguments.StatSelector)
+                    {
+                        case 0:packet.Amount=target.Mounted?(long)(unchecked((uint)t.Gear.Hp)/(uint)arguments.Power):unchecked((ushort)t.Hp)/arguments.Power;break;
+                        case 1:packet.Amount=unchecked((uint)((target.Mounted?(uint)t.Gear.Hp:(ushort)t.Hp)-1u));break;
+                        case 2:packet.Amount=attacker.Mounted?unchecked((uint)a.Gear.MaxHp-(uint)a.Gear.Hp):unchecked((uint)((ushort)a.MaxHp-(ushort)a.Hp));break;
+                        case 3:packet.Amount=unchecked((ushort)t.Ep)*10;break;
+                        case 4:packet.Amount=1;break;
+                        case 5:packet.Amount=unchecked((ushort)t.Hp);break;
+                        case 6:
+                            packet.Amount=target.Mounted?unchecked((uint)t.Gear.MaxHp):unchecked((ushort)t.MaxHp);
+                            if(target.Mounted)t.Gear.MaxHp=Math.Min(t.Gear.MaxHp,9999);else t.MaxHp=Math.Min(t.MaxHp,9999);
+                            break;
+                        default:
+                            if(target.Mounted)packet.Type=6;else{t.Status7c|=1;t.Status80|=1;}
+                            break;
+                    }
                 }
             }
             return CommandResult.Success;
