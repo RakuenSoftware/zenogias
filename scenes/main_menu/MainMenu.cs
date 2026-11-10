@@ -42,7 +42,7 @@ public partial class MainMenu : CanvasLayer
     /// <summary>Drops the screen without its completion, when its field retires underneath it.</summary>
     public void Abandon()
     {
-        if(!IsOpen)return;_equip?.Abandon();_equip=null;_abilities?.Abandon();_abilities=null;_skills?.Abandon();_skills=null;_items?.Abandon();_items=null;_statusScreen?.Abandon();_statusScreen=null;State.Close();Clear();_closed=null;
+        if(!IsOpen)return;_gearEquip?.Abandon();_gearEquip=null;_gearAbilities?.Abandon();_gearAbilities=null;_gearScreen?.Abandon();_gearScreen=null;_equip?.Abandon();_equip=null;_abilities?.Abandon();_abilities=null;_skills?.Abandon();_skills=null;_items?.Abandon();_items=null;_statusScreen?.Abandon();_statusScreen=null;State.Close();Clear();_closed=null;
     }
     private void Clear()
     {
@@ -91,6 +91,9 @@ public partial class MainMenu : CanvasLayer
     public MainMenuResult Press(string input)
     {
         if(!IsOpen)return MainMenuResult.None;
+        if(_gearEquip!=null)return PressGearEquip(input);
+        if(_gearAbilities!=null)return PressGearAbilities(input);
+        if(_gearScreen!=null)return PressGear(input);
         if(_equip!=null)return PressEquip(input);
         if(_abilities!=null)return PressAbilities(input);
         if(_skills!=null)return PressSkills(input);
@@ -114,6 +117,12 @@ public partial class MainMenu : CanvasLayer
         {
             if(OpenAbilities(State.Member))return result;
             Refresh(NoAbilityTables);return result;
+        }
+        // 801c53d0: the Gear entry.
+        if(result==MainMenuResult.Entered && State.Entry==MainMenuEntry.Gear)
+        {
+            if(OpenGear(out string refusal))return result;
+            Refresh(refusal);return result;
         }
         // 801c5410: Equip opens on the menu's member (work+0x4dc).
         if(result==MainMenuResult.Entered && State.Entry==MainMenuEntry.Equip && OpenEquip(State.Member))return result;
@@ -258,7 +267,7 @@ public partial class MainMenu : CanvasLayer
             {
                 GetViewport().SetInputAsHandled();
                 // The shoulder codes (9 and 10) page the Items list and change the Status, Equip, Abilities or Skills member.
-                if(input is "next" or "previous" && _items==null && _statusScreen==null && _equip==null && _abilities==null)return;
+                if(input is "next" or "previous" && _items==null && _statusScreen==null && _equip==null && _abilities==null && _gearScreen==null)return;
                 Press(input);return;
             }
     }

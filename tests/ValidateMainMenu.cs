@@ -245,9 +245,58 @@ public partial class ValidateMainMenu : Node
             if(equip.ListOpen || members[4].Ammunition[0]!=53 || weapons[4].Quantity!=1 || world.AmmunitionCounters[3]!=100 || equip.Shown.Attack!=(catalog.Equipment.Weapons[53].Power+catalog.Equipment.Weapons[57].Power)*6/10)throw new Exception("The ammunition was not loaded.");
             await Action("ui_cancel");
             if(menu.Equip!=null || state.Entry!=MainMenuEntry.Equip)throw new Exception("Cancel did not return from Equip.");
+            // Gear: Fei holds Weltall (Gear 0) with its New Game parts; banks 3 and 4 hold Gear weapons and accessories.
+            var gearTables=catalog.Gear??throw new Exception("The catalogue has no Gear tables.");var fei=members[0];
+            fei.Gear.Id=0;fei.Gear.Hp=1000;fei.Gear.MaxHp=3000;fei.Gear.Fuel=500;fei.Gear.MaxFuel=1200;fei.Abilities3=0xc000;fei.GearCommandFlags=0;
+            var gearWeapons=new ItemStack[100];var gearParts=new ItemStack[150];gearParts[0]=new() {Item=90,Quantity=1};gearParts[1]=new() {Item=2,Quantity=2};
+            world.Inventory.Categories=[bank,weapons,accessories,gearWeapons,gearParts];
+            await Action("ui_cancel");
+            if(menu.Present(world,0,1,()=>closed++)!=Error.Ok || state.GearMembers!=1 || state.Entry!=MainMenuEntry.File)throw new Exception("The menu did not reopen with Fei's Gear.");
+            await Action("ui_up");await Action("ui_accept");
+            var gear=menu.GearScreen??throw new Exception("The Gear entry did not open its screen.");
+            var parts=gearTables.Equipment.Accessories;
+            // 801e3ecc rebuilt the accessory sums of the New Game parts (Extra Ar twice, part 41); 801e3c2c shows defence and agility with them.
+            if(gear.Member!=0 || gear.Option!=GearOption.Equip || fei.Gear.Accessories[0]!=1 || fei.Gear.ArmourBonus!=parts[1].Defence*2+parts[41].Defence || gear.Shown.Defence!=((fei.Gear.Armour+fei.Gear.ArmourBonus)&0xffff) || world.SpareGears[1] is null || world.SpareGears[1]!.Accessories[2]!=41)
+                throw new Exception("The Gear page did not recalculate Weltall and mirror it into Gear 1.");
+            await Capture(capture,"gear-page");
+            await Action("ui_accept");
+            var gearEquip=menu.GearEquip??throw new Exception("Gear Equip did not open.");
+            await Action("ui_down");await Action("ui_accept");
+            // The accessory list: the blank row, then the bank's compatible stacks; Frame HP10 is previewed.
+            if(!gearEquip.ListOpen || gearEquip.Row!=1 || gearEquip.Count!=3 || gearEquip.Candidate(1)!=90 || gearEquip.Candidate(2)!=2)throw new Exception("The Gear accessory list is not the blank row and bank 4.");
+            await Action("ui_down");
+            if(fei.Gear.Accessories[0]!=90 || fei.Gear.SpecialOptions!=1)throw new Exception("Moving over Frame HP10 did not preview it.");
+            await Capture(capture,"gear-equip");
+            await Action("ui_accept");
+            if(gearEquip.ListOpen || fei.Gear.Accessories[0]!=90 || gearParts[0].Item!=0 || gearParts[2].Item!=1 || gearParts[2].Quantity!=1 || (fei.GearCommandFlags&0x8000)==0)throw new Exception("Frame HP10 was not exchanged with bank 4.");
+            await Action("ui_cancel");
+            if(menu.GearEquip!=null || menu.GearScreen!=gear)throw new Exception("Cancel did not return to the Gear page.");
+            // Gear Option: Fix Frame HP is listed once the Special Options bit is set; it costs (3000/10*2/9)/10*10 = 60 fuel.
+            await Action("ui_up",2);await Action("ui_accept");
+            var option=menu.GearAbilities??throw new Exception("Gear Option did not open.");
+            if(option.Mode!=2 || option.Flag(0)!=(AbilityRules.Shown|AbilityRules.Enabled) || option.Cost(0)!=60 || option.Entry(0).Name!="Fix Frame HP")throw new Exception("Fix Frame HP is not usable for 60 fuel.");
+            await Action("ui_accept");await Action("ui_accept");
+            if(fei.Gear.Hp!=1300 || fei.Gear.Fuel!=440 || menu.Status!="Used Fix Frame HP.")throw new Exception("Fix Frame HP did not repair a tenth of the Gear's HP for 60 fuel.");
+            await Capture(capture,"gear-option");
+            await Action("ui_cancel");await Action("ui_cancel");
+            if(menu.GearAbilities!=null || menu.GearScreen!=gear)throw new Exception("Cancel did not return from Gear Option.");
+            await Action("ui_down");await Action("ui_accept");
+            var etherList=menu.GearAbilities??throw new Exception("Gear Abilities did not open.");
+            if(etherList.Mode!=1 || etherList.Flag(0)!=AbilityRules.Shown || etherList.Flag(1)!=AbilityRules.Shown || etherList.Flag(2)!=0 || etherList.Entry(0).Name!="Guided Shot")throw new Exception("The Gear ether list is not Weltall's learned ethers, view only.");
+            await Capture(capture,"gear-abilities");
+            await Action("ui_accept");if(etherList.Targeting)throw new Exception("A Gear ether was usable from the menu.");
+            await Action("ui_cancel");
+            // Get ON - OFF writes only the mounted state.
+            await Action("ui_up",2);await Action("ui_accept");
+            if(gear.Option!=GearOption.Boarding || !fei.Mounted || !gear.Mounted)throw new Exception("Get on did not board Fei.");
+            await Capture(capture,"gear-boarding");
+            await Action("ui_accept");if(fei.Mounted)throw new Exception("Get off did not unboard Fei.");
+            await Action("ui_cancel");
+            if(menu.GearScreen!=null || state.Entry!=MainMenuEntry.Gear)throw new Exception("Cancel did not return from the Gear entry.");
+            await Action("ui_up",3);
             await Action("ui_down",5);await Action("ui_accept");
-            if(menu.IsOpen || closed!=3 || state.RememberedCursor!=(int)MainMenuEntry.Items)throw new Exception("Exit did not leave the menu.");
-            GD.Print($"XENO_MAIN_MENU_PASS entries={catalog.Labels.Length} remembered_cursor=1 gear_refused=1 items_list=1 mark_use_swap=1 target_step=1 consume_clear=1 battle_only_inert=1 location_gate=1 drive=1 party_item=1 paging=1 status_recalculation=1 status_members=1 agility_quirk=1 equip_rows=1 equip_candidates=1 equip_preview=1 equip_exchange=1 equip_cancel=1 equip_full_stack_quirk=1 equip_exclusive_group=1 equip_member=1 equip_from_status=1 equip_ammunition=1 abilities_list=1 ability_use=1 ability_refusal=1 ability_ep_short=1 abilities_from_status=1 skills_list=1 closed={closed}");
+            if(menu.IsOpen || closed!=4 || state.RememberedCursor!=(int)MainMenuEntry.Items)throw new Exception("Exit did not leave the menu.");
+            GD.Print($"XENO_MAIN_MENU_PASS entries={catalog.Labels.Length} remembered_cursor=1 gear_refused=1 items_list=1 mark_use_swap=1 target_step=1 consume_clear=1 battle_only_inert=1 location_gate=1 drive=1 party_item=1 paging=1 status_recalculation=1 status_members=1 agility_quirk=1 equip_rows=1 equip_candidates=1 equip_preview=1 equip_exchange=1 equip_cancel=1 equip_full_stack_quirk=1 equip_exclusive_group=1 equip_member=1 equip_from_status=1 equip_ammunition=1 abilities_list=1 ability_use=1 ability_refusal=1 ability_ep_short=1 abilities_from_status=1 skills_list=1 gear_page=1 gear_mirror=1 gear_equip=1 gear_option=1 gear_abilities=1 gear_boarding=1 closed={closed}");
             GetTree().Quit();
         }
         catch(Exception error){GD.PushError(error.ToString());GetTree().Quit(1);}

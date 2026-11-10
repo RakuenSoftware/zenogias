@@ -37,8 +37,10 @@ public sealed class GearAbilitiesScreenState
     public CharacterState Character => _world!.Roster.Get(_party[Member]);
     public GearState Gear => Character.Gear;
     /// <summary>The cell's entry: mode 1 Gear ether cell, mode 2 option cell/2 (odd cells are empty).</summary>
-    public GearAbility Entry(int cell) => Mode==1?_catalog.Ethers[Gear.Id][cell]:(cell&1)==0?_catalog.Rows[Gear.Id][cell/2]:default;
-    /// <summary>The cost shown: mode 1 EP (+0x13), mode 2 fuel (+0x24 as the loader left it).</summary>
+    /// <remarks>Cells 8 and 10 of mode 2 (bits 0x0800 and 0x0400 of +0x1a) read past the block's four option rows: the original
+    /// names them from the next Gear's rows and takes the fuel from whatever follows the block, so they are not converted.</remarks>
+    public GearAbility Entry(int cell) => Mode==1?_catalog.Ethers[Gear.Id][cell]:(cell&1)!=0?default:cell/2<GearMenuCatalog.OptionRows?_catalog.Rows[Gear.Id][cell/2]:new("(not converted)","",-1,false);
+    /// <summary>The cost shown: mode 1 EP (+0x13), mode 2 fuel (+0x24 as the loader left it); -1 where it is not converted.</summary>
     public int Cost(int cell) => Mode==1?Entry(cell).Cost:(cell&1)==0?(cell==0?_fuel[Member]:Entry(cell).Cost):0;
     /// <summary>801dc3d8 modes 1 and 2.</summary>
     public int Flag(int cell)
@@ -98,7 +100,7 @@ public sealed class GearAbilitiesScreenState
     /// <summary>801dd790 mode 2: the target is the list's slot, or every slot for a row with flag bit 0.</summary>
     private int Mask()
     {
-        if(!_catalog.Rows[Gear.Id][Cursor/2].Party)return 1<<Member;
+        if(!Entry(Cursor).Party)return 1<<Member;
         int mask=0;for(int slot=0;slot<_party.Length;slot++)if(_party[slot]>=0)mask|=1<<slot;
         return mask;
     }
