@@ -19,7 +19,7 @@ public sealed partial class XenoSceneBindings
             var facingActors=_partyActors??throw new ArgumentException("Party facing needs the character actor index.");
             for(int index=0;index<Field.Entities.Length;index++)
                 if(facingScene.PrepareActorAim(index.ToString(System.Globalization.CultureInfo.InvariantCulture))!=Error.Ok)throw new ArgumentException("A party-facing body is missing.");
-            var facingPresentation=new XenoPresentation((XenoWorld world,in PresentationReceipt __)=>slot<world.Roster.Active.Count && facingActors.TryGetValue(world.Roster.Active[slot].Id,out var target)?facingScene.AimActor(actor,new(ActorAimKind.Actor,default,target),new(null,1,0,0,0,away)):Error.Ok);
+            var facingPresentation=new XenoPresentation((XenoWorld world,in PresentationReceipt __)=>facingActors.TryGetValue(world.PartyIdentity(slot),out var target)?facingScene.AimActor(actor,new(ActorAimKind.Actor,default,target),new(null,1,0,0,0,away)):Error.Ok);
             return _=>facingPresentation;
         }
         if ((uint)slot>=3 || !command.TryGetProperty("await",out var wait) || !wait.GetBoolean()) throw new ArgumentException("Party travel needs a valid slot and an owned completion.");
@@ -48,13 +48,12 @@ public sealed partial class XenoSceneBindings
         ActorTravelCompletion completed=(in PresentationReceipt receipt,ActorTravelEnd _) => state.Events?.Complete(receipt);
         var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt receipt)=>
         {
-            var party=world.Roster.Active;
-            if (slot>=party.Count) return state.Events?.Complete(receipt)==true?Error.Ok:Error.InvalidData;
-            if (!actors.TryGetValue(party[slot].Id,out string? actor)) return Error.DoesNotExist;
+            if (slot>=world.PartyCount) return state.Events?.Complete(receipt)==true?Error.Ok:Error.InvalidData;
+            if (!actors.TryGetValue(world.PartyIdentity(slot),out string? actor)) return Error.DoesNotExist;
             Vector3 target;
             if (gather)
             {
-                if (party.Count==0 || !actors.TryGetValue(party[0].Id,out string? leader) || !scene.Actors.TryGetValue(leader,out var body)) return Error.DoesNotExist;
+                if (!actors.TryGetValue(world.PartyIdentity(0),out string? leader) || !scene.Actors.TryGetValue(leader,out var body)) return Error.DoesNotExist;
                 target=body.Position;
             }
             else target=new((float)(x!(world)*scale),0,(float)(z!(world)*scale));

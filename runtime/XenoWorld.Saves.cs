@@ -16,9 +16,11 @@ public sealed partial class XenoWorld
         writer.WriteNumberValue(GeometryRegisters.At21A6); writer.WriteNumberValue(GeometryRegisters.At21AA); writer.WriteNumberValue(GeometryRegisters.At21A8); writer.WriteEndArray();
         writer.WriteStartArray("script_registers"); foreach (ushort register in ScriptRegisters) writer.WriteNumberValue(register); writer.WriteEndArray();
         writer.WriteStartArray("marker_registers"); foreach (ushort register in MarkerRegisters) writer.WriteNumberValue(register); writer.WriteEndArray();
-        writer.WriteNumber("record_overwrites",RecordOverwrites);
+        writer.WriteNumber("record_overwrites",RecordOverwrites); writer.WriteBoolean("advanced_deathblows",AdvancedDeathblows);
         writer.WriteStartArray("ammunition_counters"); foreach (int counter in AmmunitionCounters) writer.WriteNumberValue(counter); writer.WriteEndArray();
         writer.WriteStartArray("active"); foreach (var member in Roster.Active) writer.WriteNumberValue(member.Id); writer.WriteEndArray();
+        // The field guest holds a slot and a recruited bit but no character record.
+        writer.WriteStartObject("guest"); writer.WriteBoolean("recruited",GuestRecruited); writer.WriteNumber("slot",GuestSlot); writer.WriteEndObject();
         writer.WriteStartArray("characters"); foreach (var member in Roster.Active) member.WriteSave(writer); foreach (var member in Roster.Inactive) member.WriteSave(writer); writer.WriteEndArray();
         writer.WritePropertyName("names"); Names.WriteSave(writer);
         writer.WritePropertyName("inventory"); Inventory.WriteSave(writer); writer.WriteEndObject();
@@ -48,6 +50,7 @@ public sealed partial class XenoWorld
             if(counters.GetArrayLength()!=world.AmmunitionCounters.Length)throw new ArgumentException("A save has the wrong ammunition counter count.");
             int counter=0;foreach(var value in counters.EnumerateArray()){int amount=value.GetInt32();if(amount is <0 or >255)throw new ArgumentException("A save has an invalid ammunition counter.");world.AmmunitionCounters[counter++]=amount;}
         }
+        if(source.TryGetProperty("advanced_deathblows",out var deathblows))world.AdvancedDeathblows=deathblows.GetBoolean();
         if(source.TryGetProperty("names",out var names))world.Names.ReadSave(names);
         var variables=source.GetProperty("variables");
         if (variables.GetArrayLength()!=world.Variables.Words.Length) throw new ArgumentException("A save has the wrong campaign word count.");
@@ -58,7 +61,9 @@ public sealed partial class XenoWorld
         var active=source.GetProperty("active");
         if (active.GetArrayLength() is <1 or >3) throw new ArgumentException("The saved active party has an invalid size.");
         Span<int> membership=stackalloc int[3]; int count=0; foreach (var member in active.EnumerateArray()) membership[count++]=member.GetInt32();
-        world.Roster.SetActive(membership[..count]); world.Inventory.ReadSave(source.GetProperty("inventory")); return world;
+        world.Roster.SetActive(membership[..count]);
+        if (source.TryGetProperty("guest",out var guest)) world.RestoreGuest(guest.GetProperty("recruited").GetBoolean(),guest.GetProperty("slot").GetInt32());
+        world.Inventory.ReadSave(source.GetProperty("inventory")); return world;
     }
 }
 

@@ -44,6 +44,7 @@
     <Compile Include="MainMenuContracts.cs" />
     <Compile Include="FieldItemContracts.cs" />
     <Compile Include="FieldMenuContracts.cs" />
+    <Compile Include="PartyGuestContracts.cs" />
     <Compile Include="GearEquipmentContracts.cs" />
     <Compile Include="../../runtime/combat/BattleState.cs" />
     <Compile Include="../../runtime/combat/BattleDrawings.cs" />
@@ -64,6 +65,7 @@
     <Compile Include="BattleContracts.cs" />
     <Compile Include="DamageContracts.cs" />
     <Compile Include="EntryContracts.cs" />
+    <Compile Include="BattleClosingContracts.cs" />
     <Compile Include="EnemyDecisionContracts.cs" />
     <Compile Include="EncounterContracts.cs" />
     <Compile Include="MixedEncounterContracts.cs" />

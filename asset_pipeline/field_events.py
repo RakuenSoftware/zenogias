@@ -192,7 +192,9 @@ class FieldEventCompiler:
                 # game state +0x1d30 (the one BA/BB set and clear): set continues
                 # at pc+4, clear jumps to the u16 at pc+2.
                 length=4;character=self.code[pc+1]&31
-                if character>=11:raise ValueError('An availability bit has no installed character record.')
+                # Bit 11 is the field guest's recruited bit, which FE18 0B sets;
+                # bits 12..15 belong to no identity.
+                if character>11:raise ValueError('An availability bit has no installed character record.')
                 branches=[(pc+length,dict(path=['available_party'],op='contains',value=character)),(self.word(pc+2),{})]
             elif op==0xfe and ex in (0x0a,0x0b):
                 length=4
@@ -819,11 +821,16 @@ class FieldEventCompiler:
                 for resource in ('hp','ep'):
                     effects.append(dict(op='copy',path=['character_stats',str(character),resource],value_path=['character_stats',str(character),'max_'+resource]))
             elif op == 0xfe and ex == 0x25:
-                # 8008d5c8 stores byte@2 at 800b21cd. 80072ad4 then sets the
-                # follow camera's height from the actor every tick when nonzero
-                # instead of fixing it once; the shared follow camera already tracks.
+                # 8008d5c8 stores byte@2 at 800b21cd (zero on field entry,
+                # 80070760). The follow camera's target (80072a38) is the
+                # followed body lifted 32 units while the walk over the camera
+                # layer reaches it (8007cd80). When that walk is stopped the
+                # target keeps the stopped point and, with the byte zero, the
+                # body's ground height (entity+72) of the tick it was first
+                # stopped (latch 800adba8, cleared when the walk is free again);
+                # a nonzero byte keeps following the lifted body height.
                 length=3
-                if self.code[pc+2]==0:raise ValueError('Unverified fixed follow-camera height.')
+                set_value(['presentation','camera','follow','track_height'],self.code[pc+2])
             elif op == 0xfe and ex == 0x5e:
                 # 8008f2d8 -> 80023290 selects the actor sprite's semi-transparency
                 # mode (bits 5..7 of +3c), the same mapping as battle effect BA.
@@ -960,11 +967,12 @@ class FieldEventCompiler:
                 # party slot, 0x8008a7dc loads her drawing from directory 4 file
                 # 11+5 like any member, and 0x800a31e8 stores her identity in the
                 # kernel party bytes. The kernel holds eleven 0xa4-byte character
-                # records (0x26c..0x977); an index of 11 would address Gear record
-                # 0. She therefore needs a field-only guest membership in the
-                # roster before her actors and joins can be converted.
-                if character==11:raise ValueError(f'Unresolved party character selector at {pc:#x}: identity 11 is the field guest Margie, who has no roster record.')
-                if character is not None and not never_present and character not in (*range(11),255):raise ValueError(f'Unresolved party character selector at {pc:#x}')
+                # records (0x26c..0x977), so she has none: battle setup
+                # (0x801e5384) and the party menus (0x801c6b54, 0x801c55f0) mask
+                # the recruited and frame words with 0x7ff before admitting a
+                # slot. The party owner holds her slot as guest membership; this
+                # handler only searches the slots and binds the drawing.
+                if character is not None and not never_present and character not in (*range(12),255):raise ValueError(f'Unresolved party character selector at {pc:#x}')
                 # Absent party members terminate their actor's initialization.
                 # Variable selectors are read when this native flow executes.
                 source = dict(field=self.field, actor=self.actor, pc=pc, callers=list(stack), bytes=self.code[pc:pc + length].hex())
@@ -981,7 +989,7 @@ class FieldEventCompiler:
                     selection=key+'.character'
                     self.nodes[key]['transitions'][0].pop('commands')
                     self.nodes[key]['transitions'][0]['to']=selection
-                    self.nodes[selection]=dict(transitions=[dict(automatic=True,when=dict(path=selected,value=identity),commands=[dict(type='actor.character',args=dict(actor=str(self.actor),asset=identity))],to=self.node_name(pc+length,stack),source=source) for identity in range(11)])
+                    self.nodes[selection]=dict(transitions=[dict(automatic=True,when=dict(path=selected,value=identity),commands=[dict(type='actor.character',args=dict(actor=str(self.actor),asset=identity))],to=self.node_name(pc+length,stack),source=source) for identity in range(12)])
                 if never_present or (self.field in (490,4,2,14,13,1,5,6,7,8,9,10,11,12) and character is not None and self.party is not None and character not in self.party):
                     self.nodes[key]['transitions'] = [self.nodes[key]['transitions'][1]]
                 else:queue.append((pc + length, stack))
@@ -1095,6 +1103,18 @@ class FieldEventCompiler:
                     # 800a0da0, 800a141c, 800a15b0, 800a16c8) and nothing in the
                     # field overlay tests it; script flag tests read the live flag.
                     pass
+                elif bank=='flags0' and value&~0x700==0 and value&0x600:
+                    # Bits 0x100/0x200/0x400 are the body's movement classes:
+                    # the walkmesh walk tests (flags0>>8)&7 against material
+                    # bits 5..7 (8007c298, 8007c9d4) and (flags0>>9)&3 against
+                    # the jump-blocking bits 3..4 (8007c9c0, 80081f5c). OP16
+                    # gives a party body 0x400 (on foot) or 0x200 (Gear).
+                    # 0x400 is also read by the sprite pass (800768ec), which
+                    # draws the body at a quarter scale in a Gear-graphics
+                    # field (800b2268), and the 0x600 bits by the field
+                    # snapshot restore (800a3e7c), which the kept scene has no
+                    # use for. The body's class follows the live flag.
+                    command('actor.physics',dict(actor=str(self.actor)),False,dict(movement_class=['entities',str(self.actor),'movement_class']))
                 else:raise ValueError(f'Untranslated field flag behavior {bank}/{value:#x} at {pc:#x}')
             elif op in (0xcd,0xce):
                 length=1
@@ -1862,7 +1882,11 @@ class FieldEventCompiler:
                 length=4;selected=immediate(2)
                 if selected in (0xfd,0xfe,0xff):
                     slot=selected-0xfd;selected=self.party[slot] if self.party is not None and slot<len(self.party) else 255
-                if selected not in (*range(11),255):raise ValueError('Invalid party-frame character selector.')
+                # Retail 0x8008ced0/0x8008ce64 set or clear bit `identity` of the
+                # 16-bit frame word (+0x1d32) for any identity but 0xff. Margie's
+                # actors clear bit 11; its readers (0x801e5384, 0x801c6b54,
+                # 0x801c55f0) keep only bits 0..10, so the bit has no consumer.
+                if selected not in (*range(12),255):raise ValueError('Invalid party-frame character selector.')
                 if selected!=255:effects.append(dict(op='math',path=['party_frame_mask'],operator='set_bit' if ex==0x3a else 'clear_bit',value=selected,bits=16,signed=False))
             elif op==0xfe and ex==0x9f:
                 length=5;selected=immediate(3)
@@ -1924,12 +1948,16 @@ class FieldEventCompiler:
                     # load: select the staged character when this executes.
                     # With no staged load the script parks here, as in retail.
                     source=dict(field=self.field,actor=self.actor,pc=pc,callers=list(stack),bytes=self.code[pc:pc+length].hex())
-                    self.nodes[key]=dict(transitions=[edge for character in range(11) for edge in self.party_load_edges(key,character,self.node_name(pc+length,stack),source,dict(path=staged,value=character))])
+                    self.nodes[key]=dict(transitions=[edge for character in range(12) for edge in self.party_load_edges(key,character,self.node_name(pc+length,stack),source,dict(path=staged,value=character))])
                     queue.append((pc+length,stack));continue
             elif op==0xfe and ex==0x18:
+                # Retail 0x8008bdd8 takes any identity byte: a free slot
+                # (0x8008a790) receives it and its mounted byte (+0x22b1) is
+                # cleared, otherwise bit `character` of the recruited word
+                # (+0x1d30) is set. Identities 0..10 are character records and
+                # 11 is the field guest; no drawing exists for a higher one.
                 length=3;character=self.code[pc+2]
-                if character==11:raise ValueError('Invalid staged party character: identity 11 is the field guest Margie, who has no roster record.')
-                if character>10:raise ValueError('Invalid staged party character.')
+                if character>11:raise ValueError('Invalid staged party character.')
                 present=self.node_name(pc+5,stack);added=self.node_name(pc+3,stack)
                 # A placed character continues at pc+3, the FE1A that binds it.
                 # After initialization that FE1A reinitializes the character's
@@ -1971,15 +1999,15 @@ class FieldEventCompiler:
                 if operand&0x8000:
                     character=operand&0x7fff
                     if character==0xff:transitions=[dict(automatic=True,to=skipped,source=source)]
-                    elif character==11:raise ValueError('Invalid staged party character: identity 11 is the field guest Margie, who has no roster record.')
-                    elif character>10:raise ValueError('Invalid staged party character.')
+                    elif character>11:raise ValueError('Invalid staged party character.')
                     else:transitions=roster_edges(character,None)
                 else:
-                    # Only the installed records 0..10 can join; any other
-                    # variable value leaves the script waiting here.
+                    # Only the installed records 0..10 and the field guest (11)
+                    # can join; any other variable value leaves the script
+                    # waiting here.
                     chosen=variable(operand)
                     transitions=[dict(automatic=True,when=dict(path=chosen,value=0xff),to=skipped,source=source)]
-                    for character in range(11):transitions.extend(roster_edges(character,dict(path=chosen,value=character)))
+                    for character in range(12):transitions.extend(roster_edges(character,dict(path=chosen,value=character)))
                 self.nodes[key]=dict(transitions=transitions)
                 queue.extend([(pc+6,stack)] if loads else [(pc+4,stack),(pc+6,stack)]);continue
             elif op == 0xfe and ex==0x19:
@@ -1993,7 +2021,8 @@ class FieldEventCompiler:
             elif op in (0xba,0xbb):
                 length = 2
                 character=self.code[pc+1]&31
-                if character>=11:raise ValueError('An availability bit has no installed character record.')
+                # Bit 11 is the field guest's recruited bit, which FE18 0B sets.
+                if character>11:raise ValueError('An availability bit has no installed character record.')
                 effects.append(dict(op='array_add',path=['available_party'],value=character,unique=True) if op==0xba else dict(op='array_remove',path=['available_party'],value=character))
             elif op == 0xee:
                 length = 3
@@ -2526,7 +2555,7 @@ class FieldEventCompiler:
                         portrait_args=dict(actor=str(self.actor))
                         if self.sprite_bank_count is not None:
                             from .text import DialoguePortraitImporter
-                            portrait_args['characters']=list(range(11 if operand in (0x3e,0x40,0x42) else len(DialoguePortraitImporter.mapping)))
+                            portrait_args['characters']=list(range(12 if operand in (0x3e,0x40,0x42) else len(DialoguePortraitImporter.mapping)))
                         command('dialogue.portrait',portrait_args,bindings=dict(character=variable(operand)))
                         portrait = None
                     else:portrait = operand&0x7fff
@@ -2883,13 +2912,69 @@ class FieldEventCompiler:
                 actor=self.actor if selector==0xfb else selector
                 if actor>=self.actors:raise ValueError(f'Unresolved walkmesh-layer actor {actor:#x} at {pc:#x}')
                 branches=[(pc+length,layer(actor)),(jump,{})]
-            elif op==0xfe and ex==0x39:
-                # 8008d230 stores the 800acdec operand@2 as the 12-bit fixed
-                # scale 800b218c (0x1000 on field entry, 800709ec). Its only
-                # reader 8007b614 multiplies the pad-walk speed of the
-                # controlled body (800826cc) by it.
-                length=4;operand=self.word(pc+2);path=['presentation','player_speed_scale']
+            elif op==0xfe and ex==0x39 or op==0x7f:
+                # Both registers belong to the surface push of 80082620: a
+                # body on a walkmesh triangle whose material has bit 0x8000
+                # (grounded) or 0x4000 (jumping) is carried at the speed and
+                # direction its material selects (800826cc -> 8007b614).
+                # fe 39 (8008d230) stores the 800acdec operand@2 as the signed
+                # 12-bit fixed speed scale 800b218c (0x1000 on field entry,
+                # 800709ec; 8007b614 is its only reader). 7f (80095300) stores
+                # the 800acdec operand@1 at 800b2178 (zero on field entry,
+                # 80070ad0), which 800826b4 adds to the material's 12-bit
+                # direction. Neither touches pad walking.
+                length,offset,name=(4,2,'scale') if op==0xfe else (3,1,'heading')
+                operand=self.word(pc+offset);path=['presentation','surface_push',name]
                 effects.append(dict(op='set',path=path,value=operand&0x7fff) if operand&0x8000 else dict(op='copy',path=path,value_path=variable(operand)))
+            elif op==0xfe and ex==0xd9:
+                # 80087a7c stores byte@2 at 800b2354 (zero on field entry,
+                # 800708f0). While it is nonzero the pad controller 8009f914
+                # reads its walk heading from the table at 800adf88 instead of
+                # 800adf68: the same sixteen d-pad entries turned by 0x800, so
+                # the controlled body walks away from every pressed direction.
+                length=3
+                set_value(['input','reversed'],self.code[pc+2])
+            elif op==0xfe and ex==0xb6:
+                # 80087e98 hands pad control to the actor selected by byte@2
+                # (8009cdb4: ff/fe/fd the party slots' actors, fb the running
+                # actor; an empty slot does nothing). It stores the actor at
+                # 800b226c (controlled body) and 800b233e (followed by the
+                # camera), clears flags0 0x01004000 of every actor and sets
+                # 0x4000 on the new one. 800b234e (target is not party slot
+                # 0's actor) is only written in the field program.
+                length=3;selector=self.code[pc+2]
+                control=lambda target:[dict(type='actor.control',args=dict(actor=str(target)),**{'await':False})]
+                if selector in (0xfd,0xfe,0xff):
+                    following=self.node_name(pc+length,stack)
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=['party_actors',str(0xff-selector)],value=target),commands=control(target),to=following) for target in range(self.actors)]+[dict(automatic=True,to=following)])
+                    queue.append((pc+length,stack));continue
+                target=self.actor if selector==0xfb else selector
+                if target>=self.actors:raise ValueError(f'Unresolved controlled actor {target:#x} at {pc:#x}')
+                commands.extend(control(target))
+            elif op==0xfe and ex==0xd1:
+                # 8008754c sets bit 0x4000 of [8005a39c]+22b6 (clear in the New
+                # Game image). The Result routines read it: 801e403c lets AP
+                # per turn pass 6 and the deathblow unlock walk go past its
+                # seventh entry only while it is set.
+                length=2
+                set_value(['advanced_deathblows'],True)
+            elif op==0xfe and ex==0xae:
+                # 80096af4 stores three 800acdec operands: enable@2 at
+                # 800b2344, animation@4 at 800b2346 (3 on field entry,
+                # 8007067c) and ticks@6 at 800b2340, and clears the counter
+                # 800b2342; length 8. Enabled, the pad controller (8009f848)
+                # starts a jump on each press of 0x80 once the counter is zero,
+                # without the airborne (flags0 0x1800) and steep-surface tests
+                # of the ordinary jump, sets entity+e8 to 0xff so the pose
+                # restarts, and reloads the counter with `ticks`; the mover
+                # (80083034) poses the jumping body with `animation` instead
+                # of 3 and skips the jump speed selection, and 800821f4 keeps
+                # flags0 0x800 only while that animation is set. Every field
+                # that issues it (496-500, 503: 1, 4, 16) is a Gear field
+                # (fe 1e, 5c bodies): 800821f4 maps animation 4 through
+                # 800adfb8 to rig animation 0 (801e8330). The rig's own jump
+                # motion is not converted, so the instruction stays rejected.
+                raise ValueError(f'Field{self.field} {pc:#x}: the Gear boost jump (fe ae) needs the rig body jump')
             elif op==0xfe and ex==0xaf:
                 # 8008800c: flag byte@12 marks literal operands (0x80 slot@2,
                 # 0x40 bone@4, 0x20/0x10/0x08 x@6/y@8/z@10). 801e72cc copies

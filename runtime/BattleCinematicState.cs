@@ -8,9 +8,31 @@ namespace Xeno;
 public sealed class BattleCinematicState
 {
     public readonly short[] Variables=new short[512];
-    public bool CombatActive=true;
+    private bool _combatActive=true;
+    /// <summary>False while the event program owns the frame. The battle loop only asks for a run of the event
+    /// (80071e14, 80072110, 80079db0, and an enemy decision's variable write before them); the interpreter refuses
+    /// one while the event is halted (801e87d0), so a halted event stays out of combat until battle end.</summary>
+    public bool CombatActive { get=>_combatActive; set { if(value || !Halted)_combatActive=value; } }
+    /// <summary>OP20/OP21 halt byte (event state +0x800); battle end clears it before the closing run (800714e8).</summary>
+    public bool Halted { get; private set; }
+    /// <summary>800c3d44: an OP20 halted this event at some point of the battle.</summary>
+    public bool HaltedByScript { get; private set; }
+    /// <summary>800c3d5c (OP25): a defeat returns result 3 to the field instead of ending the game.</summary>
+    public bool ScriptedDefeat;
+    /// <summary>800d2fc4 (OP21): the event ended the battle; the result program awards and shows nothing.</summary>
+    public bool EndRequested { get; private set; }
+    public BattleClosing Closing;
+    /// <summary>The formation's event program is installed with the encounter (`battle_script`). An encounter
+    /// installed without it has nothing to run at battle end.</summary>
+    public bool EventInstalled;
+    public void Halt() { Halted=true;HaltedByScript=true; }
+    public void RequestEnd() { EndRequested=true;Halted=true; }
+    /// <summary>Battle end 800714e8: clear the halt and hand the frame to the event until its next OP22.</summary>
+    public void BeginClosingRun() { Halted=false;_combatActive=false;Closing=BattleClosing.Running; }
     public int CameraMode=1;
     public FieldDestination? ReturnDestination;
+    /// <summary>Event OP49 (801e7424): the field return byte 8005942c.</summary>
+    public BattleReturnMode FieldReturn;
     public CinematicActorState[] Actors = [];
     public long Tick, Phase = -1, Quotient, GearTicket;
     public long[] ActorSteps = [], ChoreographyRequests = [];
@@ -37,6 +59,8 @@ public sealed class BattleCinematicState
         ReturnReceipt=null; ReturnToTitle=false; return true;
     }
 }
+/// <summary>The event's last run at battle end (80071498..80071558).</summary>
+public enum BattleClosing : byte { Pending, Running, Finished }
 public enum CinematicOutcome : byte { None, Success, Defeat, Escape }
 public readonly record struct CinematicResult(CinematicOutcome Outcome);
 public readonly record struct CinematicResultPresentation(bool Silent);

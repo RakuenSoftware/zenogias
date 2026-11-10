@@ -44,8 +44,10 @@ public sealed class PartyOrganizationState
     {
         if(IsOpen || !Installed || !receipt.Awaited || world.Battle!=null)return false;
         int members=0;Array.Fill(_party,-1);Array.Fill(_reserve,-1);
-        for(int slot=0;slot<world.Roster.Active.Count && slot<PartySlots;slot++)
-            if(Selectable(world,world.Roster.Active[slot])){_party[slot]=world.Roster.Active[slot].Id;members++;}
+        // 801c5670: a slot whose identity is not listed stays empty. The list mask (801c5618) keeps bits 0..10,
+        // so the field guest's slot is one of them.
+        for(int slot=0;slot<PartySlots;slot++)
+            if(world.PartyRecord(slot) is { } listed && Selectable(world,listed)){_party[slot]=listed.Id;members++;}
         // The original leaves an unlisted member's slot empty and would save an empty party; the campaign requires a leader.
         if(members==0)return false;
         int row=0;
@@ -97,6 +99,8 @@ public sealed class PartyOrganizationState
             world.Roster.SetActive(order[..count]);
             foreach(var member in world.Roster.Active)if(!stayed[member.Id])member.Mounted=false;
         }
+        // 801cb038 stores the screen's three slots over the party bytes: the unlisted guest leaves the party.
+        if(world.LeaveParty(XenoWorld.FieldGuest))same=false;
         Changed=!same;
         if(!events.Complete(receipt))return false;
         Receipt=null;Campaign=null;Picked=false;return true;

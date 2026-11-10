@@ -40,6 +40,7 @@ def main():
     parser.add_argument('--near-level-up',action='store_true')
     parser.add_argument('--seed',type=int,default=0)
     parser.add_argument('--field-assets',type=Path,action='append',default=[],help='Supplement the owned installation with a local asset manifest.')
+    parser.add_argument('--assets-root',type=Path,help='Owned installation to run against instead of the project default.')
     parser.add_argument('--capture',type=Path)
     args=parser.parse_args()
     if args.escape and args.defeat:parser.error('Choose escape or defeat for one qualification run.')
@@ -86,6 +87,7 @@ def main():
                     combat=json.loads((folder/assets[f'battle.15.{formation}.combat']['file']).read_text());combat['results']['silent_result']=True
                     silent=folder/f'qualification-silent-{formation}.json';silent.write_text(json.dumps(combat))
                     command.append(f'--event=battle.15.{formation}.combat={silent}')
+                if args.assets_root:command.append('--assets-root='+str(args.assets_root.resolve()))
                 for extra in args.field_assets:command.append('--assets='+str(extra.resolve()))
                 if args.escape:command.append('--escape')
                 if args.defeat:command.append('--defeat')
