@@ -747,22 +747,26 @@ class FieldAssetImporter:
                         elif command.get('args_from'):raise ValueError('A variable texture copy has no proven operand values.')
                         else:operations[command['args']['patch']] = bytes.fromhex(edge['source']['bytes'])
         palette_uploads = {}
+        targets = {}
+        clean_words = self.texture_words
+        def write(patch):
+            """Apply one patch to a copy of the installed VRAM words; return what it wrote."""
+            operation=operations[patch];self.texture_words = clean_words.copy()
+            if isinstance(operation,bytes) and operation[:3]==bytes((0xfe,0x77,1)):
+                # US8008a2e8/80070340: one directory-4 TIM replaces a
+                # pixel rectangle and, when it has one, a palette row.
+                return self.upload_tim(*struct.unpack_from('<4h',operation,3))
+            sx,sy,width,height,dx,dy = struct.unpack_from('<6H',operation,1) if isinstance(operation,bytes) else operation
+            if sx+width>1024 or dx+width>1024 or sy+height>512 or dy+height>512:raise ValueError('Texture animation exceeds its atlas.')
+            self.texture_words[dy:dy+height,dx:dx+width] = clean_words[sy:sy+height,sx:sx+width]
+            return (dx,dy,width,height)
         if operations:
             originals = dict(self.textures)
             words = self.texture_words.copy()
-            decoded,targets = {},{}
+            decoded = {}
             for patch,operation in operations.items():
-                self.texture_words = words.copy()
-                if isinstance(operation,bytes) and operation[:3]==bytes((0xfe,0x77,1)):
-                    # US8008a2e8/80070340: one directory-4 TIM replaces a
-                    # pixel rectangle and, when it has one, a palette row.
-                    target=self.upload_tim(*struct.unpack_from('<4h',operation,3))
-                    palette_uploads[patch]=[row for x,y,width,height in target[1:] for row in range(y,y+height)]
-                else:
-                    sx,sy,width,height,dx,dy = struct.unpack_from('<6H',operation,1) if isinstance(operation,bytes) else operation
-                    if sx+width>1024 or dx+width>1024 or sy+height>512 or dy+height>512:raise ValueError('Texture animation exceeds its atlas.')
-                    self.texture_words[dy:dy+height,dx:dx+width] = words[sy:sy+height,sx:sx+width]
-                    target=(dx,dy,width,height)
+                target=write(patch)
+                if isinstance(target[0],tuple):palette_uploads[patch]=[row for x,y,width,height in target[1:] for row in range(y,y+height)]
                 self.textures = {}
                 changed = {}
                 for texture in originals:
@@ -864,13 +868,28 @@ class FieldAssetImporter:
                         if first<last:spans.append([strip,x+padding+first,y+row,last-first,relative+first,source_y,packing,False])
                         if padding and 0<=relative+w-1<width*packing:spans.append([strip,x+padding+w,y+row,padding,relative+w-1,source_y,packing,True])
                 if not spans:continue
-                if any(texture in replacements for replacements in document['texture_patches'].values()) or any(region['texture']==texture for regions in document.get('texture_regions',{}).values() for region in regions) or any(texture in names for names in document.get('palette_rows',{}).values()) or any(any(previous['texture']==texture for previous in installed['drawings']) for installed in document['texture_strips'].values()):raise ValueError('Interacting texture strips and replacements require one composed drawing.')
+                # The scene composes every animation of a picture into one
+                # drawing and a palette fade scales what it composed; a
+                # replaced or copied picture would need those pixels as well.
+                if any(texture in replacements for replacements in document['texture_patches'].values()) or any(region['texture']==texture for regions in document.get('texture_regions',{}).values() for region in regions):raise ValueError('Interacting texture strips and replacements require one composed drawing.')
                 if sx%64+width>64 or sy%256+height>256:raise ValueError('Texture strips cross their decoded source page.')
                 source_status=(status&~31)|(sx//64)|((sy//256)<<4)
                 key=self.texture(source_status,clut,((sx%64)*packing,sy%256,width*packing,height))
                 source=f'strip-{number}-{status:04x}-{clut:04x}'
                 self.textures[source]=self.textures[key];self.textures[source].save(destination/(source+'.png'))
                 drawings.append(dict(texture=texture,source=source,spans=spans))
+                # A copy (e1) over the scrolled picture changes what the
+                # animation draws from then on; a patch that covers it wholly
+                # installs the picture the animation scrolls after it.
+                for patch,target in targets.items():
+                    rectangles=target if isinstance(target[0],tuple) else (target,)
+                    if not any(x<sx+width and x+w>sx and y<sy+height and y+h>sy for x,y,w,h in rectangles):continue
+                    if isinstance(target[0],tuple) or not (target[0]<=sx and target[1]<=sy and target[0]+target[2]>=sx+width and target[1]+target[3]>=sy+height):raise ValueError('A texture write into part of an animated strip source needs composed conversion.')
+                    write(patch);kept=self.textures.pop(key)
+                    replaced=source+'-patch-'+patch;self.textures[replaced]=self.textures[self.texture(source_status,clut,((sx%64)*packing,sy%256,width*packing,height))]
+                    self.textures[key]=kept;self.texture_words=clean_words
+                    self.textures[replaced].save(destination/(replaced+'.png'))
+                    document.setdefault('texture_strip_sources',{}).setdefault(patch,[]).append(dict(animation=str(number),texture=texture,source=replaced))
             document['texture_strips'][str(number)]=dict(width_words=width,strips=count,shift=4,velocity=(velocity+128)%256-128,drawings=drawings)
         (destination / 'field.json').write_text(json.dumps(document, separators=(',', ':')) + '\n')
         return document

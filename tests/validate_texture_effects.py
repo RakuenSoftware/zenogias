@@ -1,7 +1,7 @@
 """Check field screen sprites (fe d4), texture uploads (fe 77), palette fades (fe dd)
 and the full-screen picture (fe 9d / fe 9c).
 
-Installs fields 305, 273, 655, 394 and 542 privately from the owned disc, checks the
+Installs fields 305, 273, 655, 394, 542, 719 and 46 privately from the owned disc, checks the
 installed documents against the retail layout, writes the images a real VRAM
 would decode after each upload and palette scale, and runs the bound commands
 through the shared renderer on an isolated display.
@@ -18,7 +18,7 @@ from asset_pipeline import field_events
 from asset_pipeline.field_assets import FieldAssetImporter
 from asset_pipeline.xenogears_disc import XenogearsDisc
 
-FIELDS=(305,273,655,394,542)
+FIELDS=(305,273,655,394,542,719,46)
 
 
 def flow(name,commands,effects=()):
@@ -141,6 +141,44 @@ def main():
             # A later copy to the first rectangle leaves the second as it was.
             cases.append(dict(name='regions-next-542',field=542,view=[texture],flows=steps+[copy(first,112,1028)],checks=[dict(texture=texture,region=expect('542-112-100',copied([(704,112,16),(731,100,20)]),texture))]))
             assert Image.open(output/'expected-542-48-100.png').tobytes()!=Image.open(output/'expected-542-112-100.png').tobytes()
+            def scrolled(importer,clean,animation,ticks,velocity=None):
+                # US strip animation: each tick adds the velocity to a 16-bit
+                # accumulator; the band is its source shifted left by
+                # (accumulator>>4) mod width words.
+                sx,sy,width,height,count,dx,dy,speed=animation
+                if count!=1:raise ValueError('The check scrolls single-band animations.')
+                offset=((((speed+128)%256-128 if velocity is None else velocity)*ticks)&0xffff)>>4
+                importer.texture_words[dy:dy+height,dx:dx+width]=np.roll(clean[sy:sy+height,sx:sx+width],-(offset%width),axis=1)
+            # Field 719: one strip animation scrolls (320,64,32,64) into
+            # (320,0) of two pictures whose palette row 480 fe dd fades, and e1
+            # copies another picture over what it scrolls.
+            importer=FieldAssetImporter(disc,719);document=importer.export(Path(temporary)/'719');layouts=importer.texture_layouts
+            program=field_events.compile_disc_field(disc,719);animation=program['source']['texture_animations'][0]['parameters']
+            assert animation==[320,64,32,64,1,320,0,65520] and document['texture_strips']['0']['velocity']==-16
+            faded=document['palette_rows']['480'];assert faded==[drawing['texture'] for drawing in document['texture_strips']['0']['drawings']] and len(faded)==2
+            assert [entry['texture'] for entry in document['texture_strip_sources']['0265'] if entry['animation']=='0']==faded and document['texture_patches']['0265']=={}
+            clean=importer.texture_words.copy();ticks=40
+            importer.texture_words=clean.copy();importer.texture_words[64:128,320:352]=clean[0:64,352:384];swapped=importer.texture_words.copy()
+            scrolled(importer,swapped,animation,ticks)
+            importer.texture_words[480,:256]=FieldAssetImporter.scale_palette(importer.texture_words[480,:256],13)
+            run=[flow('start',[('textures.strips.start',dict(animation='0'),None)]),flow('fade',[('textures.palette.capture',dict(row=480,rows=1),None),('textures.palette.fade',dict(row=0,factor=13),None)]),flow('swap',[('textures.patch',dict(patch='0265'),None)])]
+            cases.append(dict(name='strips-fade-719',field=719,view=faded,flows=run,ticks=ticks,checks=[dict(texture=texture,expected=expect(f'719-{number}',importer,texture)) for number,texture in enumerate(faded)]))
+            # Field 46: sixteen animations write into one page; fe 40 selects
+            # the bank through a variable.
+            importer=FieldAssetImporter(disc,46);document=importer.export(Path(temporary)/'46');layouts=importer.texture_layouts
+            program=field_events.compile_disc_field(disc,46);animations=[animation['parameters'] for animation in program['source']['texture_animations']]
+            assert len(animations)==16 and any(command['type']=='textures.strips.velocity' and command.get('args_from')==dict(animation=['vars','1036']) for flow_ in program['catalog'] for node in flow_['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]))
+            banks=(0,1,4)
+            shared=sorted({drawing['texture'] for number in banks for drawing in document['texture_strips'][str(number)]['drawings']})
+            # Animations 0 and 4 write into the same picture.
+            assert any(sum(texture in [drawing['texture'] for drawing in document['texture_strips'][str(number)]['drawings']] for number in banks)>1 for texture in shared)
+            clean=importer.texture_words.copy();importer.texture_words=clean.copy();ticks=5
+            for number,velocity in ((0,16),(1,0),(4,-32)):scrolled(importer,clean,animations[number],ticks,velocity)
+            run=[flow('start',[('textures.strips.start',dict(animation=str(number)),None) for number in banks])]
+            run+=[flow(f'velocity-{bank}',[('textures.strips.velocity',dict(strip=0,velocity=velocity),dict(animation=['vars','1028']))],[dict(op='set',path=['vars','1028'],value=bank)]) for bank,velocity in ((0,16),(4,-32))]
+            # A strip the bank does not have is skipped, as retail compares it with the bank's count.
+            run.append(flow('skipped',[('textures.strips.velocity',dict(animation='1',velocity=64),dict(strip=['vars','1030']))],[dict(op='set',path=['vars','1030'],value=1)]))
+            cases.append(dict(name='strips-46',field=46,view=shared,flows=run,ticks=ticks,checks=[dict(texture=texture,strips=expect(f'46-{number}',importer,texture)) for number,texture in enumerate(shared)]))
         # fe 77 to (704,256) in field 394: eight 16-bit 320x224 frames, each
         # installed whole; word zero is black because 800a5774 sets bit 15.
         pictures=documents[394]['screen_pictures']

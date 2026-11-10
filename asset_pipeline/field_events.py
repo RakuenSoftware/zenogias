@@ -2293,9 +2293,24 @@ class FieldEventCompiler:
                 self.texture_animations.append(dict(actor=self.actor,pc=pc,parameters=list(parameters)))
                 command('textures.strips.start',dict(animation=str(identifier)))
             elif op==0xfe and ex==0x40:
-                length=8;bank=immediate(2);index=immediate(4);velocity=(self.word(pc+6)+128)%256-128
-                if bank>=len(self.texture_animations) or index>=self.texture_animations[bank]['parameters'][4]:raise ValueError('Unbound texture strip velocity write.')
-                command('textures.strips.velocity',dict(animation=str(bank),strip=index,velocity=velocity))
+                # 80092148: bank@2 and strip@4 are 800acdec operands, the
+                # velocity the raw byte@6. The byte is stored only when the
+                # strip is below the bank's strip count (800affac); a variable
+                # bank or strip is resolved among the installed animations.
+                length=8;velocity=(self.word(pc+6)+128)%256-128
+                if self.word(pc+2)&0x8000 and self.word(pc+4)&0x8000:
+                    bank=immediate(2);index=immediate(4)
+                    if bank>=len(self.texture_animations) or index>=self.texture_animations[bank]['parameters'][4]:raise ValueError('Unbound texture strip velocity write.')
+                    command('textures.strips.velocity',dict(animation=str(bank),strip=index,velocity=velocity))
+                else:
+                    args,bindings=dict(velocity=velocity),{}
+                    for name,offset in (('animation',2),('strip',4)):
+                        operand=self.word(pc+offset)
+                        if not operand&0x8000:bindings[name]=variable(operand)
+                        elif name=='animation':args[name]=str(operand&0x7fff)
+                        else:args[name]=operand&0x7fff
+                    if args.get('strip',0)>=32:raise ValueError('Unbound texture strip velocity write.')
+                    command('textures.strips.velocity',args,bindings=bindings)
             elif op == 0xc7:
                 length = 3
                 command('camera.orbit_by',dict(radians=3.141592653589793/4,ticks=immediate(1)))

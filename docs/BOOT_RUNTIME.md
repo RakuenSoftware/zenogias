@@ -555,8 +555,19 @@ Each installed texture reads one palette row, so `palette_rows` in the field
 document names the textures of each faded row and `XenoPaletteFades` applies
 the same per-colour function to their decoded pixels, including textures a
 palette upload replaced. A capture's rows that the script never scales upload
-uninitialised heap in retail; they are left unchanged. A faded texture that
-also carries animated strips is still an installation error.
+uninitialised heap in retail; they are left unchanged.
+
+The shared scene composes strip animations per drawn texture: every animation
+that writes into one texture shares its pixels and the texture is uploaded once
+a tick. `FieldScene.TextureStripFilter` maps those composed pixels before the
+upload, which is how a palette fade scales a texture that also scrolls, and
+`SetTextureStripSource` replaces the picture an animation scrolls, which the
+installer provides as `texture_strip_sources` for each `e1` copy that covers a
+strip's source rectangle. `fe 40` (US80092148) with a variable bank or strip
+resolves among the installed animations and, as retail does, skips a strip the
+bank does not have. A strip texture that a patch also replaces or draws into,
+a copy over part of a strip source, and a strip source that crosses a 64-word
+page (field 718) remain installation errors.
 
 `e1` (US80091bbc) copies one VRAM rectangle over another and is a
 `textures.patch`. Words whose flag bit is clear are variables: the converter
@@ -570,13 +581,16 @@ that several rectangles share holds the last copy to each, so its patches are
 one picture (field 321's variable destinations) remain an installation error.
 
 `tests/validate_texture_effects.py <owned disc> --output=<private dir>` installs
-fields 305, 273, 655, 394 and 542, checks the sprite cells and each uploaded
+fields 305, 273, 655, 394, 542, 719 and 46, checks the sprite cells and each uploaded
 replacement against the disc's VRAM, and runs the bound commands on an isolated
 display: drawn sprites must reach the screen for exactly their tick, and every
 scaled picture must equal the texture decoded from the scaled palette row byte
 for byte, also after a second capture and after an upload. Field 542's two
 variable copies must leave the shared texture equal to the same copies made on
-the VRAM words, also when only one rectangle is copied again. The screen picture's
+the VRAM words, also when only one rectangle is copied again. Field 719's
+scrolled, faded and re-sourced pictures and field 46's pictures shared by two
+animations, with a variable `fe 40` bank, must equal the texture decoded from
+VRAM words scrolled, copied and scaled the same way. The screen picture's
 brightness and frozen frames must follow a transcription of the retail loops
 frame by frame, and the held, lone and leaving frames must equal the installed
 picture added to the faded field.

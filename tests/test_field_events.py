@@ -1751,6 +1751,16 @@ class FieldEventsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'selects among 497 patches'):bind_variable_patches([flow],{})
         with self.assertRaisesRegex(ValueError,'unknown texture copy flags'):FieldEventCompiler(bundle(bytes.fromhex('e1 c002 0000 1b00 1000 c002 0000 fd 00')),field=70).compile()
 
+    def test_strip_velocity_with_a_variable_bank_binds_its_operands(self):
+        # fe 40 (80092148, 8 bytes): bank@2 and strip@4 are 800acdec operands,
+        # the velocity the raw byte@6. Field 46 steps the bank in var[0x40c].
+        edge=self.edge(bytes.fromhex('fe 40 0c04 0180 ff00'))
+        self.assertEqual((edge['to'],edge['commands']),('pc.0008',[dict(type='textures.strips.velocity',args=dict(velocity=-1,strip=1),args_from=dict(animation=['vars','1036']),**{'await':False})]))
+        edge=self.edge(bytes.fromhex('fe 40 0380 0c04 0400'))
+        self.assertEqual(edge['commands'],[dict(type='textures.strips.velocity',args=dict(velocity=4,animation='3'),args_from=dict(strip=['vars','1036']),**{'await':False})])
+        with self.assertRaisesRegex(ValueError,'Unbound texture strip velocity write'):self.edge(bytes.fromhex('fe 40 0c04 2080 0400'))
+        with self.assertRaisesRegex(ValueError,'Unbound texture strip velocity write'):self.edge(bytes.fromhex('fe 40 0080 0080 0400'))
+
     def test_game_clock_instructions_set_typed_clock_state(self):
         # 94 (800945d4): variable 10 = minutes@1 << 8 | seconds@3, counter 0, mode ff; length 5.
         stopped=[dict(op='set',path=['clock','ticks'],value=0),dict(op='set',path=['clock','mode'],value=0xff)]

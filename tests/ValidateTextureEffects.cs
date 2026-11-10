@@ -59,7 +59,7 @@ public partial class ValidateTextureEffects : Node, IFlowPresentation<XenoPresen
         var fades = XenoPaletteFades.Load(field, document, textures); var named = new Dictionary<string, Texture2D>();
         foreach (var pair in textures) named.Add(pair.Key.AsString(), (Texture2D)pair.Value.AsGodotObject());
         using var source = JsonDocument.Parse(program); var catalog = source.RootElement.GetProperty("catalog");
-        var bindings = new XenoSceneBindings(source.RootElement, field, _audio, static (_, _) => null) { PaletteFades = fades, ScreenPicture = _picture = XenoScreenPicture.Load(field, document, textures), TextureRegions = _regions = XenoTextureRegions.Load(document, textures) };
+        var bindings = new XenoSceneBindings(source.RootElement, field, _audio, static (_, _) => null) { PaletteFades = fades, ScreenPicture = _picture = XenoScreenPicture.Load(field, document, textures), TextureRegions = _regions = XenoTextureRegions.Load(field, document, textures) };
         var programs = new FlowProgram<XenoWorld, XenoPresentation>[catalog.GetArrayLength()];
         for (int slot = 0; slot < programs.Length; slot++) programs[slot] = FlowProgram<XenoWorld, XenoPresentation>.Compile(catalog[slot], bindings, waitSignal: slot, observerSlot: slot);
         bindings.Seal(); var world = new XenoWorld(); var actor = new CharacterState(0) { Hp = 1, MaxHp = 1 }; world.Roster.AddInactive(actor); world.Roster.SetActive(new[] { 0 });
@@ -226,7 +226,7 @@ public partial class ValidateTextureEffects : Node, IFlowPresentation<XenoPresen
         var (field, state, fades, textures) = Open(assets, item.GetProperty("field").GetInt32(), program);
         var original = new Dictionary<StandardMaterial3D, Texture2D?>(); foreach (var material in field.Materials) original[material] = material.AlbedoTexture;
         // Look at the geometry that samples the checked pictures, lit flat.
-        var watched = new HashSet<Texture2D>(); foreach (var view in item.GetProperty("view").EnumerateArray()) watched.Add(textures[view.GetString()!]);
+        var watched = new HashSet<Texture2D>(); foreach (var view in item.GetProperty("view").EnumerateArray()) { watched.Add(textures[view.GetString()!]); if (field.TextureStripTexture(view.GetString()!) is { } strip) watched.Add(strip); }
         field.PrepareEnvironment(); if (field.SetAmbientLight(Colors.White) != Error.Ok) throw new Exception("Cannot light the checked field.");
         Aabb? bounds = null;
         foreach (var node in field.FindChildren("*", "MeshInstance3D", true, false))
@@ -241,6 +241,8 @@ public partial class ValidateTextureEffects : Node, IFlowPresentation<XenoPresen
         field.Camera.Far = reach * 4 + 100; field.Camera.LookAtFromPosition(target.GetCenter() + normal * reach, target.GetCenter(), normal == Vector3.Up ? Vector3.Back : Vector3.Up);
         var before = await Frame(name + "-before");
         for (int slot = 0; slot < _events.ProgramCount; slot++) { _events.Start(slot); _events.Drain(); Tick(state); Tick(state); }
+        // Strip animations advance with the presentation clock.
+        if (item.TryGetProperty("ticks", out var presented)) for (int tick = presented.GetInt32(); tick > 0; tick--) field.AdvancePresentation();
         int pictures = 0, bytes = 0;
         foreach (var check in item.GetProperty("checks").EnumerateArray())
         {
@@ -263,6 +265,19 @@ public partial class ValidateTextureEffects : Node, IFlowPresentation<XenoPresen
                 byte[] wanted = expected.GetData(), shown = live.GetData(), held = kept.GetData();
                 if (wanted.Length != shown.Length || wanted.Length != held.Length) throw new Exception(name + ": copied picture size differs.");
                 for (int offset = 0; offset < wanted.Length; offset++) if (wanted[offset] != shown[offset] || wanted[offset] != held[offset]) throw new Exception($"{name}: pixel byte {offset} is {shown[offset]} (kept {held[offset]}), VRAM decodes {wanted[offset]}.");
+                bytes += wanted.Length;
+            }
+            else if (check.TryGetProperty("strips", out var strips))
+            {
+                // Every animation that writes into this picture draws into the one texture its materials sample.
+                var drawn = field.TextureStripTexture(check.GetProperty("texture").GetString()!) ?? throw new Exception(name + ": the scene draws no strips into " + check.GetProperty("texture").GetString());
+                foreach (var material in field.Materials) if (material.AlbedoTexture == drawn) users++;
+                if (users == 0) throw new Exception(name + ": no material shows the strip picture.");
+                using var expected = Image.LoadFromFile(strips.GetString()!); expected.Convert(Image.Format.Rgba8);
+                using var actual = drawn.GetImage(); actual.Convert(Image.Format.Rgba8);
+                byte[] wanted = expected.GetData(), shown = actual.GetData();
+                if (wanted.Length != shown.Length) throw new Exception(name + ": strip picture size differs.");
+                for (int offset = 0; offset < wanted.Length; offset++) if (wanted[offset] != shown[offset]) throw new Exception($"{name}: strip pixel byte {offset} is {shown[offset]}, VRAM decodes {wanted[offset]}.");
                 bytes += wanted.Length;
             }
             else

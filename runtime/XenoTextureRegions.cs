@@ -5,21 +5,44 @@ using GDictionary = Godot.Collections.Dictionary;
 
 namespace Xeno;
 
-/// <summary>Texture copies (e1) into a picture that several independently written VRAM rectangles share.
-/// Such a picture holds the last copy made to each rectangle, so a patch is the pixels its rectangle can
-/// change and is drawn into the live picture, which every material already samples.</summary>
+/// <summary>Texture copies (e1) that are not one whole replaced picture.
+/// A picture that several independently written VRAM rectangles share holds the last copy made to each
+/// rectangle, so a patch is the pixels its rectangle can change and is drawn into the live picture, which
+/// every material already samples. A copy over the picture a strip animation scrolls replaces what that
+/// animation draws from.</summary>
 public sealed class XenoTextureRegions
 {
     private sealed class Picture { public required ImageTexture Texture; public required Image Pixels; public Image.Format Format; public bool Mipmaps, Changed; }
     private readonly record struct Region(Picture Target, Image Source, Image Cover, Vector2I Position);
     private readonly Dictionary<string, Region[]> _patches = new();
     private readonly Dictionary<Texture2D, Picture> _pictures = new();
-    private XenoTextureRegions() { }
-    /// <summary>Bind the installed regions of a field to its loaded pictures.</summary>
-    public static XenoTextureRegions? Load(GDictionary document, GDictionary textures)
+    private readonly record struct StripSource(string Animation, string Texture, Texture2D Source);
+    private readonly Dictionary<string, StripSource[]> _strips = new();
+    private readonly Wol.Engine.World.FieldScene _scene;
+    private XenoTextureRegions(Wol.Engine.World.FieldScene scene) { _scene = scene; }
+    /// <summary>Bind the installed regions and strip pictures of a field to its loaded pictures.</summary>
+    public static XenoTextureRegions? Load(Wol.Engine.World.FieldScene scene, GDictionary document, GDictionary textures)
     {
-        if (!document.TryGetValue("texture_regions", out var source)) return null;
-        var regions = new XenoTextureRegions(); using var patches = source.AsGodotDictionary(); var images = new Dictionary<string, Image>();
+        bool drawn = document.TryGetValue("texture_regions", out var source), scrolled = document.TryGetValue("texture_strip_sources", out var stripSource);
+        if (!drawn && !scrolled) return null;
+        var regions = new XenoTextureRegions(scene); var images = new Dictionary<string, Image>();
+        if (scrolled)
+        {
+            using var sources = stripSource.AsGodotDictionary();
+            foreach (var patch in sources)
+            {
+                using var list = patch.Value.AsGodotArray(); var bound = new StripSource[list.Count];
+                for (int index = 0; index < bound.Length; index++)
+                {
+                    using var entry = list[index].AsGodotDictionary(); string texture = entry["texture"].AsString();
+                    if (scene.TextureStripTexture(texture) == null || !textures.TryGetValue(entry["source"], out var resource) || resource.AsGodotObject() is not Texture2D picture) throw new ArgumentException("A strip picture names a missing texture: " + entry["source"].AsString());
+                    bound[index] = new(entry["animation"].AsString(), texture, picture);
+                }
+                regions._strips.Add(patch.Key.AsString(), bound);
+            }
+        }
+        if (!drawn) return regions;
+        using var patches = source.AsGodotDictionary();
         Image Pixels(Variant name)
         {
             string key = name.AsString(); if (images.TryGetValue(key, out var known)) return known;
@@ -49,6 +72,8 @@ public sealed class XenoTextureRegions
     /// <summary>Draw the regions of one patch; a patch without regions changes nothing here.</summary>
     public Error Apply(string patch)
     {
+        if (_strips.TryGetValue(patch, out var sources))
+            foreach (var strip in sources) { var replaced = _scene.SetTextureStripSource(strip.Animation, strip.Texture, strip.Source); if (replaced != Error.Ok) return replaced; }
         if (!_patches.TryGetValue(patch, out var regions)) return Error.Ok;
         foreach (var region in regions)
         {

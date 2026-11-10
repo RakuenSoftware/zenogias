@@ -400,8 +400,25 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         if(type is "textures.strips.start" or "textures.strips.velocity")
         {
             foreach(var property in args.EnumerateObject())if(property.Name!="animation" && (type!="textures.strips.velocity" || property.Name is not ("strip" or "velocity")))throw new ArgumentException("Unbound texture strip argument.");
-            if(command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext())throw new ArgumentException("Texture strip operands require installed selectors.");
-            string animation=args.GetProperty("animation").GetString()!;var scene=_scene;
+            var scene=_scene;
+            if(command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext())
+            {
+                // fe 40 with a variable bank or strip (80092148): the byte is stored only for a strip the bank has.
+                if(type!="textures.strips.velocity")throw new ArgumentException("A texture strip start has no bound operand.");
+                static Func<XenoWorld,long> Constant(long value)=>_=>value;
+                foreach(var property in operands.EnumerateObject())if(property.Name is not ("animation" or "strip"))throw new ArgumentException("Unbound texture strip operand: "+property.Name);
+                Func<XenoWorld,long> bank=operands.TryGetProperty("animation",out var path)?IntegerPath(path):Constant(long.Parse(args.GetProperty("animation").GetString()!,CultureInfo.InvariantCulture));
+                Func<XenoWorld,long> index=operands.TryGetProperty("strip",out path)?IntegerPath(path):Constant(args.GetProperty("strip").GetInt32());
+                int speed=args.GetProperty("velocity").GetInt32();if(speed is < -128 or >127)throw new ArgumentException("Invalid texture strip velocity.");
+                var names=new string[32];for(int number=0;number<names.Length;number++)names[number]=number.ToString(CultureInfo.InvariantCulture);
+                var bound=new XenoPresentation((XenoWorld world,in PresentationReceipt __)=>
+                {
+                    long selected=bank(world),target=index(world);if(selected is <0 or >=32 || target<0)return Error.InvalidParameter;
+                    // Retail compares the strip with the bank's count and skips the write; a bank that was never built is unproven.
+                    var applied=scene.SetTextureStripVelocity(names[selected],(int)Math.Min(target,int.MaxValue),speed);return applied==Error.InvalidParameter?Error.Ok:applied;
+                });return _=>bound;
+            }
+            string animation=args.GetProperty("animation").GetString()!;
             int strip=type=="textures.strips.velocity"?args.GetProperty("strip").GetInt32():0,velocity=type=="textures.strips.velocity"?args.GetProperty("velocity").GetInt32():0;
             var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>type=="textures.strips.start"?scene.StartTextureStripAnimation(animation):scene.SetTextureStripVelocity(animation,strip,velocity));return _=>prepared;
         }

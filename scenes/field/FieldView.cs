@@ -45,7 +45,7 @@ public partial class FieldView : Node3D, IScenePresentation
         if (!battle) { if (Field.ScreenLayer==null) Field.CreateScreenLayer(); Compass=FieldCompass.Install(Field,Document,Textures); }
         PaletteFades = XenoPaletteFades.Load(Field, Document, Textures);
         ScreenPicture = XenoScreenPicture.Load(Field, Document, Textures);
-        TextureRegions = XenoTextureRegions.Load(Document, Textures);
+        TextureRegions = XenoTextureRegions.Load(Field, Document, Textures);
         if (!battle && (_loop.FieldId == 1 || _loop.FieldId is >= 5 and <= 14) && SetRoundedArchitecture(true) != Error.Ok) { _loop.FieldFailed("Cannot prepare rounded Lahan architecture."); return; }
         var lighting = Document.GetValueOrDefault("lighting", new GDictionary()).AsGodotDictionary();
         bool linearLighting = lighting.GetValueOrDefault("color_space", "").AsString() == "linear";
