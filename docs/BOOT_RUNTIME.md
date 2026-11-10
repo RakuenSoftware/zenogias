@@ -521,6 +521,9 @@ shared engine's `ModelInstance` applies the step on the actor clock, holds it
 during actor-clock pauses and stops it on retirement, instead of the event runtime
 dispatching scale and rotation commands every iteration.
 
+All encounters staged in arena 18 (field 2, battles 1–3) take place in burning
+Lahan and receive the same native smoke reconstruction and filled panorama.
+
 This focused check supplies a successful-hit presentation context and suppresses
 combat damage-display dispatch. It does not qualify player controls, fuel use,
 calculated damage, complete encounters or pixel-identical PlayStation blending.
