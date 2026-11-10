@@ -762,8 +762,40 @@ leaves the command a table that the bound values index; anything else stays an
 error. A picture written through one rectangle is replaced whole. A picture
 that several rectangles share holds the last copy to each, so its patches are
 `texture_regions` - the pixels a rectangle can change and their mask - which
-`XenoTextureRegions` draws into the live texture. Rectangles that overlap in
-one picture (field 321's variable destinations) remain an installation error.
+`XenoTextureRegions` draws into the live texture.
+
+Some pictures depend on VRAM writes made while the field runs, so no installed
+picture can hold them: copies whose rectangles read each other (field 321's
+variable destinations), copies out of a draw buffer ((0,0) or (0,256), field
+155's `e1 (0,0,320,256) -> (320,256)`), the mode-5 field change's old frame
+(800a62a4 moves `(704,256,320,255)` to `(320,255)` after the new field loads;
+fields 131-154 change into 155 so) and the `fe 67` texture movie. For such a
+field the installer writes `vram.gz` - the field's 1024x512 words and, per
+picture that reads a written word or palette entry, the word and texel every
+pixel reads - and lists `document.vram` (pictures, every `e1` copy, the copies
+that read a draw buffer, `old_frame`, movies). `XenoVramPictures` applies each
+copy, frame and movie frame to its words in execution order and decodes the
+pictures that read them again, as the GPU samples the page (4/8-bit through the
+palette row with a zero colour transparent, 16-bit with a zero word
+transparent). A draw-buffer copy first writes the displayed frame into the
+buffer; a mode-5 change hands the captured old frame over before the new
+field's first frame. A picture is composed for the old frame only when every
+word it reads there is unwritten in the installed VRAM.
+
+`fe 67` (8008ee14) asks the movie loop (800a7c58, state 2) to decode an STR
+range into a VRAM rectangle while the field keeps running. Its frames are
+installed as 15-bit words (MDEC mode 0 at 801d46a0: no STP bit, so black is
+transparent) with the field frame each becomes complete: reading starts at the
+sector offset, the sector filter (801d6040) drops sectors before the first frame,
+and the drive reads five sectors a field frame. The loop leaves after the last
+frame and keeps it in VRAM. `fe cb` raises the stop request, `fe cc` waits for
+state 0 and `fe 61` right after `fe 67` waits for the stream (800adb7c).
+Operands read from variables (field 665, whose sectors are disc 2's stream) and
+the XA audio mode bit 0x40 remain conversion errors.
+`tests/validate_vram_pictures.py <owned disc> --output=<private dir>` installs
+fields 321, 155 and 243 and compares every composed picture, read back from its
+texture, with a simulation of the same VRAM writes, pixel for pixel, and checks
+the movie's frame schedule, its waits and the stop request.
 
 `fe 3d` / `fe 3e` (US8008aec8/8008afd8) index the light and colour matrices by
 an unchecked row. Row 3 of `fe 3e` is light 0's green and blue words, so

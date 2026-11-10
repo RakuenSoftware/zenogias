@@ -497,10 +497,13 @@ class FieldAssetImporter:
         palette=None if depth==2 else ((clut&63)*16,clut>>6,16 if depth==0 else 256)
         return columns[inside],rows[inside],palette
 
-    def reads(self, texture, rectangle):
-        x,y,width,height=rectangle;columns,rows,palette=self.picture_footprint(texture)
-        if ((columns>=x)&(columns<x+width)&(rows>=y)&(rows<y+height)).any():return True
-        return palette is not None and y<=palette[1]<y+height and palette[0]<x+width and x<palette[0]+palette[2]
+    def reads(self, texture, rectangles):
+        """Whether an installed texture reads a pixel or palette word of any of the rectangles."""
+        columns,rows,palette=self.picture_footprint(texture)
+        if not len(columns):return False
+        read=np.zeros((512,1024),dtype=bool);read[rows,columns]=True
+        if palette is not None:read[palette[1],palette[0]:palette[0]+palette[2]]=True
+        return any(read[y:y+height,x:x+width].any() for x,y,width,height in rectangles)
 
     @staticmethod
     def compose_picture(words, source, depth, palette):
@@ -568,7 +571,7 @@ class FieldAssetImporter:
             movies[movie['movie']]=dict(data=name,rectangle=movie['rectangle'],frames=len(ends),ticks=[(end+4)//5 for end in ends])
         rectangles=[(dx,dy,width,height) for _,_,width,height,dx,dy in copies.values()]+[tuple(movie['rectangle']) for movie in movies.values()]
         old_frame=self.old_frame_pictures()
-        pictures=sorted(set(old_frame)|{texture for texture in self.textures if texture.startswith('texture-') and any(self.reads(texture,rectangle) for rectangle in rectangles)})
+        pictures=sorted(set(old_frame)|{texture for texture in self.textures if texture.startswith('texture-') and self.reads(texture,rectangles)})
         if atlas_key in pictures:raise ValueError('A live-composed texture write reaches the shared particle page.')
         for texture in pictures:
             if any(texture in replacements for replacements in document['texture_patches'].values()):raise ValueError('A texture upload changes a live-composed picture.')
