@@ -93,6 +93,7 @@ def retail_physical(overlay,record,state,attacker,target,*,post=False,handler=No
         for offset,key in ((0x4e,'max_hp'),(0x80,'status80'),(0x7c,'status7c'),(0x7a,'commands_enabled'),(0x3a,'kill_tracker'),(0x84,'status84')):
             result['battle_slots'][str(slot)][key]=struct.unpack('<H',read(0x800ccce8+slot*0x170+offset,2))[0]
         result['battle_slots'][str(slot)]['gear_status7c']=struct.unpack('<H',read(0x800ccce8+slot*0x170+0xa4+0x7c,2))[0]
+        result['battle_slots'][str(slot)]['gear_status80']=struct.unpack('<H',read(0x800ccce8+slot*0x170+0xa4+0x80,2))[0]
         result['battle_slots'][str(slot)]['gear_defence_loss']=read(0x800ccce8+slot*0x170+0xa4+0x99,1)[0]
         result['battle_slots'][str(slot)]['status_timers']={str(timer):read(0x800ccce8+slot*0x170+0x15d+timer,1)[0] for timer in range(13)}
         result['battle_slots'][str(slot)]['gear_max_hp']=struct.unpack('<I',read(0x800ccce8+slot*0x170+0xa4+0x64,4))[0]
@@ -242,7 +243,7 @@ def main():
             catalog=[dict(id=f'battle.rules.physical.{actor}.{target}.{index}',parameters=parameters)]
             if post:catalog.append(dict(id=f'battle.rules.post.{actor}.{target}.{index}',parameters=dict(party=actor<3,distinct=True)))
             add(name,record,state,expected,actor=actor,target=target,index=index,catalog=catalog,post=False)
-            cases[-1]['expected'] += [dict(path=['battle_slots',str(slot),field],value=expected['battle_slots'][str(slot)][field]) for slot in (actor,target) for field in ('status84','gear_status7c','gear_defence_loss')]
+            cases[-1]['expected'] += [dict(path=['battle_slots',str(slot),field],value=expected['battle_slots'][str(slot)][field]) for slot in (actor,target) for field in ('status84','gear_status7c','gear_status80','gear_defence_loss')]
             cases[-1]['expected'] += [dict(path=['battle_slots',str(target),'status_timers',str(timer)],value=expected['battle_slots'][str(target)]['status_timers'][str(timer)]) for timer in range(13)]
             cases[-1]['expected'].append(dict(path=['battle_slots',str(target),'fuel'],value=apply_reference(expected)['battle_slots'][str(target)]['fuel']))
         gear_variants=(('plain',{}),('blind',{'a.gear_status7c':0x10}),('exposed',{'t.gear_status7c':0x10}),('stalled',{'t.gear_status7c':0x400}),('guard',{'t.entity_flags':1}),
@@ -316,6 +317,16 @@ def main():
                     for label,changes in (('plain',{}),('held',{'t.gear_defence_loss':50}),('high',{'t.gear_defence_loss':95}),('immune',{'t.gear_status7e':0x50}),('foot',None)):
                         state=gear_state(seed,changes or {},3,target,18,17,target_mounted=changes is not None)
                         gear_case(f'gear_driver_status_{index}_{target}_{label}_{seed}',record,state,3,target,index,post=seed%2==1)
+        # Group 0 conditions of 8009dbfc: record 69 (Rankar Dragon, mask 20h) and the same record with each
+        # other timed mask; 20h against a boosting Gear only cancels the Booster.
+        for mask in (0x20,0x80,0x100,0x200,0x10):
+            record=bytearray(records[69*40:70*40]);struct.pack_into('<H',record,0x1e,mask);record=bytes(record)
+            for target in (0,1):
+                for seed in (0,2,5):
+                    for label,changes in (('plain',{}),('boosting',{'t.gear_status80':0x8000,'t.status84':0x8000}),('immune',{'t.gear_status7e':mask}),('held',{'t.gear_status7c':mask}),('foot',None)):
+                        state=gear_state(seed,changes or {},3,target,18,17,target_mounted=changes is not None)
+                        gear_case(f'gear_driver_condition_{mask:x}_{target}_{label}_{seed}',record,state,3,target,69,post=seed%2==1)
+                        cases[-1]['expected'].append(dict(path=['battle_slots',str(target),'status7c'],value=retail_physical(overlay,record,state,3,target,post=seed%2==1)['battle_slots'][str(target)]['status7c']))
         for loss in (1,20,99):
             for seed in (0,7):
                 gear_case(f'gear_driver_loss_fei_{loss}_{seed}',fei_gear[2*40:3*40],gear_state(seed,{'t.gear_defence_loss':loss},0,3,90,0),0,3,2,post=False)

@@ -1364,8 +1364,12 @@ class BattleRulesCompiler:
         flags=struct.unpack_from('<H',attack,10)[0]
         if mounted and attack[0x16]==1:
             group,mask=attack[0x1d],struct.unpack_from('<H',attack,0x1e)[0]
-            # Group 0 mask 10h is the timed hit-rate condition; group 0bh adds its byte to the armour-loss percentage (+99h).
-            if flags&~0x8101 or (group,mask)!=(0,0x10) and not (group==0x0b and 0<mask<256):raise ValueError('Unconverted Gear status selector.')
+            # 8009dbfc, group 0: masks 10h, 20h, 80h, 100h and 200h each store the record's power as that
+            # condition's timer (entity +161h, +160h, +15fh, +15eh, +15dh) and set the bit in the Gear's
+            # condition word; 20h first cancels a Booster instead (Gear +80h bit 8000h), and marks the pilot
+            # (+7ch bit 1000h). Masks 400h and 1000h also rewrite other conditions and stay rejected.
+            # Group 0bh adds its byte to the armour-loss percentage (+99h).
+            if flags&~0x8101 or not (group==0 and mask in (0x10,0x20,0x80,0x100,0x200)) and not (group==0x0b and 0<mask<256):raise ValueError('Unconverted Gear status selector.')
             return dict(operation='gear_status',power=attack[0x11],accuracy=struct.unpack_from('<b',attack,0x1c)[0],group=group,mask=mask)
         if mounted and attack[0x16]==4 and not flags:
             return dict(operation='gear_repair',power=attack[0x11]) # 8009e2ec: the same Gear-maximum fraction as on-foot kind7.

@@ -75,9 +75,16 @@ class BattleRulesTests(unittest.TestCase):
         import struct
         status=bytearray(40);status[0x11]=10;status[0x16]=1;status[0x1c]=100;struct.pack_into('<H',status,0x1e,0x10);struct.pack_into('<H',status,10,0x8101)
         self.assertEqual(BattleRulesCompiler.attack_record(bytes(status),mounted=True),dict(operation='gear_status',power=10,accuracy=100,group=0,mask=0x10))
+        for mask in (0x20,0x80,0x100,0x200):
+            struct.pack_into('<H',status,0x1e,mask)
+            self.assertEqual(BattleRulesCompiler.attack_record(bytes(status),mounted=True)['mask'],mask)
+        for mask in (0x400,0x1000):
+            struct.pack_into('<H',status,0x1e,mask)
+            with self.assertRaisesRegex(ValueError,'Unconverted Gear status selector'):BattleRulesCompiler.attack_record(bytes(status),mounted=True)
+        struct.pack_into('<H',status,0x1e,0x10)
         plain=bytearray(status);struct.pack_into('<H',plain,10,0)
         self.assertEqual(BattleRulesCompiler.attack_record(bytes(plain))['operation'],'healing')
-        for offset,value in ((0x1d,1),(0x1e,0x20)):
+        for offset,value in ((0x1d,1),(0x1e,0x40)):
             record=bytearray(status);record[offset]=value
             with self.assertRaisesRegex(ValueError,'Gear status selector'):BattleRulesCompiler.attack_record(bytes(record),mounted=True)
         record=bytearray(40);record[0x16]=2

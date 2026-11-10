@@ -158,9 +158,19 @@ public sealed partial class XenogearsCombatRules
             if((gear.Status7e&0x40)==0)target.GearDefenceLoss=Math.Min(99,(target.GearDefenceLoss+mask)&255);
             return true;
         }
-        if(group!=0 || mask is not (0 or 0x10)){error="Unconverted Gear status selector.";return false;}
+        if(group!=0 || mask is not (0 or 0x10 or 0x20 or 0x80 or 0x100 or 0x200)){error="Unconverted Gear status selector.";return false;}
+        // 8009dd2c..8009dd74: mask 20h against a boosting Gear only ends the Booster (Gear +80h and pilot +84h bit 8000h).
+        if(mask==0x20 && (gear.Status80&0x8000)!=0){gear.Status80&=0x7fff;target.Character.Status84&=0x7fff;return true;}
         if((gear.Status7e&mask)!=0)return false;
-        if(mask==0x10)target.Character.StatusTimers[4]=duration&255;
+        // 8009de00..8009df0c: the record's power is the condition's timer; 20h also marks the pilot (+7ch bit 1000h).
+        switch(mask)
+        {
+            case 0x10:target.Character.StatusTimers[4]=duration&255;break;
+            case 0x20:target.Character.StatusTimers[3]=duration&255;target.Character.Status7c|=0x1000;break;
+            case 0x80:target.Character.StatusTimers[2]=duration&255;break;
+            case 0x100:target.Character.StatusTimers[1]=duration&255;break;
+            case 0x200:target.Character.StatusTimers[0]=duration&255;break;
+        }
         gear.Status7c=(gear.Status7c|mask)&0xffff;return true;
     }
 
