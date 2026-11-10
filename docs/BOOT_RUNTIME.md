@@ -828,6 +828,48 @@ boundary to remove only the far box, then checks the entry registers through rea
 handoffs, the transposition against a tempo change, the marker registers and a complete
 record overwrite through a save.
 
+### Battle events around native combat
+
+A formation with flag 0x20 keeps its event program (disc file 3087, interpreter 801e879c).
+Battle code calls it before combat (800712e4), from the battle loop (80071e14, 80072110,
+80079db0) and at battle end (80071548); each call runs whole actor passes until an OP22,
+and returns at once while the halt byte (event state +0x800) is set. `BattleCinematicState`
+owns that state: `CombatActive` is false while the event has the frame, `Halted` /
+`HaltedByScript` are OP20 (801e746c), `ScriptedDefeat` is OP25 (801e775c) and
+`EndRequested` is OP21 (801e74b8). A halted event ignores an enemy decision's request for
+a slice, so decision OP70 (8007e7c0) only writes its variable. `BattleEncounter.AdvanceClosing`
+is retail 800713d4..80071558: an escape returns 2 and a defeat 1 without the event; a
+victory (0) or an OP25 defeat (3, end byte rewritten to 1) stores 0xff in variable 0, the
+party's knock-out bits in variables 16..18, clears the halt and lets the event run to its
+next OP22 before the result program. OP21 in that run cancels the awards (801e2624), and
+result 3 awards nothing (801e2644). `BattleExit` is the byte 800594d0, which the field
+publishes as script variable 0x46 (800a3148); `TitleLoop` writes it when a battle returns.
+OP49's field return byte (8005942c) is `BattleReturnMode` on the returning field's
+`BattleHandoffState.ReturnMode` and `TitleLoop.BattleReturnMode`; its presentation belongs
+to the field return transition. OP48 plays one clip of a voice set (800b838c, table
+800c35dc, directory 0x2d) from the `battle_voice` audio family. Gear actions that an event
+starts (OP23/OP38) are separate `.event` variants without hit displays.
+
+The desert duel 62:2 installs its event this way. `BattleAssetImporter.EVENTLESS` names
+the halted events still installed without their program: 2:2 (its closing OP24, 801e7700,
+chains into the scripted formation 2:0, which is not installed, and its opening uses
+OP42/OP43) and Calamity 70:15 (its closing scene plays Gear action 70 on an auxiliary
+resource bound by an earlier scripted action, which the Gear linker does not carry). `BattleEventCompiler.link_requests`
+lists the `compiler.*` sprite requests that still have no linker; a program holding one
+does not install.
+
+```sh
+.venv/bin/python tests/validate_battle_events.py disc1.bin --entry=<entry.json>
+gamescope --backend headless -w 960 -h 672 -W 960 -H 672 -- addons/wol_engine/.dependencies/godot-api/editor/Godot_v4.7.2-stable_mono_linux.x86_64 --display-driver x11 --audio-driver Dummy --rendering-method gl_compatibility --path . res://tests/validate_battle_events.tscn -- --assets-root=<install> --world=<earned launch world> --field=62 --battle=62:2 --capture-prefix=<path>
+```
+
+`validate_battle_events.tscn` enters the field whose script launches the battle (or, with
+`--entry`, field 15 as host for a new campaign), confirms dialogues, commands the party with
+pad input and requires the opening before combat, no event slice while a halted event is in
+combat, the closing run with variable 0 = 0xff, the award policy and the field's result
+variable. `BattleClosingContracts` in the domain project covers every exit, including the
+OP25 defeat, without a scene.
+
 `python tests/validate_field_gears.py disc1.bin --installation=... --field-assets=...`
 checks boarding and dismounting with installed art, beginning both on foot and
 already mounted. It requires distinct pilot/Gear drawings through repeated

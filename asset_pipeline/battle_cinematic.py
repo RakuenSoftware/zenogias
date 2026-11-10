@@ -13,7 +13,7 @@ from .gear_events import GearEventCompiler
 
 
 class BattleCinematicCompiler:
-    def __init__(self,disc,field=2,battle=1,*,compact_identifiers=True,native_encounter=False,transition=0,actors=None,combat_events=False):
+    def __init__(self,disc,field=2,battle=1,*,compact_identifiers=True,native_encounter=False,transition=0,actors=None,combat_events=False,party=None):
         self.disc=disc
         self.compact_identifiers=compact_identifiers
         self.arena=BattleAssetImporter(disc,field,battle)
@@ -28,7 +28,7 @@ class BattleCinematicCompiler:
                 body.update(height_path=['battle_frames',actor,'frame_height'],extent_path=['battle_frames',actor,'frame_extent'])
         self.context['cinematic_without_damage_display']=not native_encounter
         self.context['transition']=transition
-        self.program=BattleEventCompiler.from_disc(disc,field,battle,compact_invocations=True,native_encounter=native_encounter,combat_events=combat_events)
+        self.program=BattleEventCompiler.from_disc(disc,field,battle,compact_invocations=True,native_encounter=native_encounter,combat_events=combat_events,party=party)
         bundles={command['args']['asset'] for flow in self.program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='battle.choreography_bind'}
         if len(bundles)>1:raise ValueError('Unconverted choreography bank replacement.')
         self.choreography_bundle=next(iter(bundles),0)
@@ -47,7 +47,11 @@ class BattleCinematicCompiler:
             world['gear_home'][actor]=deepcopy(geometry['position'])
             if geometry.get('rig'):world['gear_timelines'][actor]=dict(key='',serial=0,active=False,hit_type=0,volume=1.0)
 
-    def variant(self,actor,origin,target,action,damage_type=None,bank=None,ability=None,script_actor=None):
+    def variant(self,actor,origin,target,action,damage_type=None,bank=None,ability=None,script_actor=None,event=False):
+        # An event's OP23/OP38 prepare the Gear through setupMechaForEvent,
+        # which zeroes the target's damage type and evaluates no attack: such
+        # an action and everything it requests has no hit display, also
+        # inside an encounter. It is a separate variant of the action.
         actor,origin,target=str(actor),str(origin),str(target)
         selected_bank=bank
         bank=bank if bank is not None else 226 if action==85 else self.rigs[self.context['actors'][actor]['rig']].basic_attack_bank if 32<=action<48 else None
@@ -60,9 +64,9 @@ class BattleCinematicCompiler:
             if len(candidates)!=1:raise ValueError('Gear auxiliary action has no unambiguous installed resource.')
             bank=candidates[0]
         if damage_type is not None and damage_type not in (-1,0,1,2,3,4,5,6,7):raise ValueError('Invalid native Gear damage result.')
-        identity=f'gear.{actor}.from.{origin}.to.{target}.action.{action}'+('' if damage_type is None else f'.damage.{damage_type}')+('' if selected_bank is None else f'.bank.{selected_bank}')+('' if ability is None else f'.ability.{ability}')+('' if script_actor is None else f'.source.{script_actor}')
+        identity=f'gear.{actor}.from.{origin}.to.{target}.action.{action}'+('' if damage_type is None else f'.damage.{damage_type}')+('' if selected_bank is None else f'.bank.{selected_bank}')+('' if ability is None else f'.ability.{ability}')+('' if script_actor is None else f'.source.{script_actor}')+('.event' if event else '')
         if identity not in self.variants:
-            self.variants[identity]=(actor,origin,target,action,bank,damage_type,ability,script_actor)
+            self.variants[identity]=(actor,origin,target,action,bank,damage_type,ability,script_actor,event)
             self.pending.append(identity)
         return identity
 
@@ -71,7 +75,8 @@ class BattleCinematicCompiler:
         nodes=flow['nodes']
         actor=str(args['actor'])
         path=['rig_resources',actor]
-        identity=self.variant(actor,args.get('origin',actor),args.get('attack_target',args['target']),args.get('action',args.get('animation')),args.get('damage_type',flow.get('source',{}).get('damage_type')),args.get('bank'),args.get('ability'),args.get('script_actor'))
+        event=bool(args.get('event',flow.get('source',{}).get('event_action',False)))
+        identity=self.variant(actor,args.get('origin',actor),args.get('attack_target',args['target']),args.get('action',args.get('animation')),None if event else args.get('damage_type',flow.get('source',{}).get('damage_type')),args.get('bank'),args.get('ability'),args.get('script_actor'),event)
         tail=bool(args.get('tail',False))
         prefix=key+f'.invoke.{index}'
         suffix=prefix+'.continue'
@@ -141,20 +146,23 @@ class BattleCinematicCompiler:
                 for edge in node['transitions']:
                     for index,command in enumerate(edge.get('commands',[])):
                         if command['type'] in ('battle.rig_action','battle.rig_animation'):
-                            self.request(flow,key,edge,index,command['args'],command.get('await',False))
+                            scripted='damage_type' not in command['args'] and not self.context.get('cinematic_without_damage_display',False)
+                            self.request(flow,key,edge,index,dict(command['args'],event=True) if scripted else command['args'],command.get('await',False))
                             break
             self.link_flow(flow)
         for actor in self.context['actors']:
             if self.context['actors'][actor].get('rig') and not any(variant[0]==actor for variant in self.variants.values()):self.variant(actor,actor,'0',10,0)
         while self.pending:
             identity=self.pending.pop(0)
-            actor,origin,target,action,bank,damage_type,ability,script_actor=self.variants[identity]
+            actor,origin,target,action,bank,damage_type,ability,script_actor,event=self.variants[identity]
             rig=self.rigs[self.context['actors'][actor]['rig']]
             try:
-                program=GearEventCompiler(rig,action,actor,bank,target,origin=origin,script_rig=self.rigs[self.context['actors'][script_actor]['rig']] if script_actor is not None else None,context=dict(self.context,**(dict(ability_resource=ability) if ability is not None else {}),**(dict(damage_type=damage_type) if damage_type is not None else {})),identity=identity).compile()
+                program=GearEventCompiler(rig,action,actor,bank,target,origin=origin,script_rig=self.rigs[self.context['actors'][script_actor]['rig']] if script_actor is not None else None,context=dict(self.context,**(dict(ability_resource=ability) if ability is not None else {}),**(dict(damage_type=damage_type) if damage_type is not None else {}),**(dict(cinematic_without_damage_display=True) if event else {})),identity=identity).compile()
             except ValueError as error:
                 raise ValueError(f'{identity}: {error}') from error
             self.audio_requests.update(program['audio_requests'])
+            if event:
+                for produced in (*program['catalog'],*(flow for timeline in program['timelines'].values() for flow in timeline['catalog'])):produced.setdefault('source',{})['event_action']=True
             resource=['rig_resources',actor]
             own=['gear_instances',identity]
             self.program['world']['gear_instances'][identity]=program['world']['gear_instances'][identity]
@@ -461,6 +469,9 @@ class BattleCinematicCompiler:
                     elif kind in ('battle.combat_result','battle.result_presentation'):
                         edge.setdefault('effects',[]).append(dict(op='set',path=['battle_result' if kind=='battle.combat_result' else 'battle_result_presentation'],value=args))
                         edge['commands'].remove(command)
+                    elif kind=='sound.play' and args.get('bank')=='battle_voice':
+                        # Event OP48: one clip of a character's voice set.
+                        args.pop('bank');self.audio_requests.add(('battle_voice',args.pop('voice_set')*256+args.pop('clip'),'sound/'+args['asset']))
                     elif kind in ('sound.play','sound.volume') and args.get('bank') in ('battle','battle_event'):
                         sound=int(args['asset'])
                         family='battle_sound' if args.pop('bank')=='battle_event' else 'sound'

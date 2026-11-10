@@ -12,6 +12,8 @@ public partial class FieldView
     public BattleEncounter? Encounter { get; private set; }
     public bool BattleReturned { get; private set; }
     public bool BattleReturnToTitle { get; private set; }
+    /// <summary>The finished encounter's result byte for the field (800594d0).</summary>
+    public BattleExit BattleExit { get; private set; }
     private BattleInterface? _battleInterface,_resultInterface;
     private XenoPresentation? _battleCameraCommand;
     private BattleDrawings? _battleDrawings;
@@ -104,7 +106,10 @@ public partial class FieldView
         if (state.Cycle.Stage==TurnStage.Finished && !playback.AwaitingPlayback && ScriptState!.Effects.Active==0)
         {
             Field.HideScreenQuads("battle.menu");Field.HideScreenQuads("battle.items");
-            if(state.Phase==BattlePhase.Victory && state.Rewards.SilentResult)
+            // The event's closing run (80071548) precedes the result program (80071690).
+            if(!encounter.AdvanceClosing())return;
+            if(state.Phase==BattlePhase.Victory && state.Rewards.Cancelled) {} // 801e2624: an event that ended the battle awards nothing.
+            else if(state.Phase==BattlePhase.Victory && state.Rewards.SilentResult)
             {
                 var prepared=encounter.PrepareResults();if(!prepared.Succeeded)throw new InvalidOperationException(prepared.Error);
                 var delivery=encounter.DeliverResults();if(!delivery.Succeeded)throw new InvalidOperationException(delivery.Error);
@@ -159,7 +164,7 @@ public partial class FieldView
                 }
             }
             var finalized=encounter.FinalizeResults();if (!finalized.Succeeded) throw new InvalidOperationException(finalized.Error);
-            BattleReturnToTitle=state.Phase==BattlePhase.Defeat;BattleReturned=true;return;
+            BattleExit=encounter.Exit;BattleReturnToTitle=BattleExit==BattleExit.GameOver;BattleReturned=true;return;
         }
         var progressed=encounter.AdvanceTick();if (!progressed.Succeeded) throw new InvalidOperationException(progressed.Error);
         if (playback.AwaitingPlayback)

@@ -19,6 +19,11 @@ public sealed class BattleEntryRegisters
     public static BattleEntryMode Mode(long value)=>value is >=0 and <=5?(BattleEntryMode)value:throw new System.ArgumentOutOfRangeException(nameof(value),"Unknown battle entry mode: "+value);
 }
 
+/// <summary>The byte a battle event's OP49 leaves for the field's return (8005942c; battle entry clears it at 801e409c).
+/// Reveal is the field's usual return. BrightnessRamp replaces its reveal step (80078ec8) with a brightness level that
+/// 800a5600 receives falling from 0x80 to 0 in steps of 4 per frame (80078f44..80078fd4).</summary>
+public enum BattleReturnMode : byte { Reveal=0, BrightnessRamp=1 }
+
 public readonly record struct BattleHandoff(int Field, int Formation, bool Resume, FieldDestination? Return, BattleEntryMode Entry=BattleEntryMode.Encounter)
 {
     /// <summary>Every entry but StillTiles stops the field's music once the battle has loaded (80071290).</summary>
@@ -32,15 +37,17 @@ public sealed class BattleHandoffState
 {
     public BattleHandoff? Active { get; private set; }
     public PresentationReceipt Receipt { get; private set; }
+    /// <summary>How the battle that last returned to this field asked the field to come back (event OP49).</summary>
+    public BattleReturnMode ReturnMode { get; private set; }
     public bool Request(in BattleHandoff battle, in PresentationReceipt receipt)
     {
         if (Active.HasValue || !receipt.Awaited) return false;
         Active=battle; Receipt=receipt; return true;
     }
-    public bool Finish(IFlowControl<XenoWorld> events, in PresentationReceipt receipt)
+    public bool Finish(IFlowControl<XenoWorld> events, in PresentationReceipt receipt,BattleReturnMode mode=BattleReturnMode.Reveal)
     {
         if (Active is not { Resume:true } || Receipt!=receipt || !events.Complete(receipt)) return false;
-        Active=null; Receipt=default; return true;
+        Active=null; Receipt=default; ReturnMode=mode; return true;
     }
     public bool Cancel(in PresentationReceipt receipt)
     {

@@ -22,6 +22,10 @@ class BattleAssetImporter(RigAssetImporter):
     PARTY_SPRITE_FILES=(1,2,4,3,5,6,7,8,9,10,11)
     BATTLE_VOICE_FILES=tuple({9:2,10:6,8:15}.get(character,character)+0x52 for character in range(17))
 
+    # Halted events that are still installed without their program, and why.
+    EVENTLESS={(2,2):'the closing OP24 (801e7700) chains into the scripted formation 2:0, which has no installed cinematic, and the opening needs OP42/OP43',
+               (70,15):'the closing scene plays Gear action 70 on an auxiliary resource that an earlier scripted action binds'}
+
     def rig_importers(self):
         campaign=(self.field,self.battle) in ((24,15),(54,0),(55,1),(62,2),(70,15)) or self.field in CAVE_FIELDS and 1<=self.battle<=5
         if not campaign and (self.field!=2 or self.battle not in (1,2,3)):raise ValueError('This Gear roster is outside the verified campaign route.')
@@ -762,10 +766,13 @@ class BattleAssetImporter(RigAssetImporter):
             from .battle_effects import BattleEffectCompiler
             interactive=(self.field,self.battle)==(24,15)
             destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
-            document=self.export(destination);combat=self.native_combat(self.party_characters,mounted_party=() if interactive else self.party_characters,both_forms=(0,) if interactive else (),combat_events=interactive)
+            # A formation with an event (flag 0x20) keeps it: the opening runs to its OP22 before
+            # combat and battle end runs it once more (800712e4, 80071548).
+            scripted=interactive or bool(self.configuration[1]&0x20) and (self.field,self.battle) not in self.EVENTLESS
+            document=self.export(destination);combat=self.native_combat(self.party_characters,mounted_party=() if interactive else self.party_characters,both_forms=(0,) if interactive else (),combat_events=scripted)
             context=self.event_context(self.rig_importers())
             document['combatants']=[dict(id=int(actor),rig=record['rig'],position=list(record['position'].values())) for actor,record in context['actors'].items() if record.get('rig')]
-            cinematic=BattleCinematicCompiler(self.disc,self.field,self.battle,compact_identifiers=False,native_encounter=not interactive,combat_events=interactive)
+            cinematic=BattleCinematicCompiler(self.disc,self.field,self.battle,compact_identifiers=False,native_encounter=not scripted,combat_events=scripted,party=self.party_characters)
             cinematic.context['cinematic_without_damage_display']=False
             if interactive:cinematic.context['actors']['0']['mixed']=True
             cinematic.program['source']['native_combat']=True
