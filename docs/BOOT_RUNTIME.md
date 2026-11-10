@@ -1010,6 +1010,30 @@ The oracle executes both retail routines on the original overlay for edge and ra
 records; the contract replays them through the typed rule and reads the result register through
 the compiled fe c0 effect.
 
+The installer exports the Battling assets (`asset_pipeline/battling_export.py`) under
+`battling/` of the installed content; the manifest names every file as `battling/<path>`.
+`catalog.json` holds the 49 Gears (names, rule record, parameter block fields with a reader,
+combo records, the 48 animation slots with their motion, blend length, rate byte and event lists,
+the skeleton and the motion index) and the program's combo tree (80091178), animation types
+(80091130) and projectile types (800910f4). Event records are typed by the walker 80074678:
+hit or shot, sounds, effect, snap, hide part (record 4 sets the bit the drawer skips at 8008aa18)
+and show part (record 5); their points are resolved to bone-space offsets as 80073b7c reads them.
+Each `gear-NN/` holds `rig.gltf` (one node per bone, root scale = parameter +0x20 / 4096 as
+800731f8 applies it, one animation per distinct motion with one key per retail frame), its
+textures, `rig.environment.json` for the environment-mapped Gears 21 and 22, the icon, name plate
+and portrait, and `motions.bin`: per motion, per frame, six little-endian s16 channels per bone
+(rotation x, y, z, translation x, y, z). The rules read those integers; the glTF is
+presentation. `arena/` holds the terrain cells, a gutter-padded tile atlas of common TIMs 17..20
+and the terrain mesh built as the renderer 80072d18 draws it (corner table 80091934), the
+backdrop texture and the sky colours of 80081ecc; `ui/` and `effects/` hold the font with glyph
+table 80091230 and the other common TIMs with their VRAM positions.
+
+```sh
+.venv/bin/python tests/validate_battling_gears.py disc1.bin
+.venv/bin/python tests/validate_battling_motion.py disc1.bin
+.venv/bin/python tests/validate_battling_export.py disc1.bin --output .cache/battling-export --render .cache/battling-export-check
+```
+
 Five more field instructions lower to typed state and commands; none is route-qualified.
 fe 6a (8008a604) stores the ordering-table boundary N at 800b21d4: the frame links only slots
 N..0 and hangs the panorama on slot N, and the model renderer sorts by view depth / 16 (AVSZ

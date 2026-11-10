@@ -3,7 +3,7 @@ import struct
 import unittest
 
 from asset_pipeline import battling_assets
-from asset_pipeline.battling_assets import battling_gears, decode_motion, gear_container, gear_model_file
+from asset_pipeline.battling_assets import battling_gears, decode_motion, gear_container, gear_environment_map, gear_model_file
 
 
 def pack(data):
@@ -89,6 +89,15 @@ class BattlingAssetTests(unittest.TestCase):
             decode_motion(struct.pack('<4h', 1, 0, 0, 1) + struct.pack('<BBH', 9, 0, 12) + b'\0', 0)
         with self.assertRaisesRegex(ValueError, 'Truncated Battling motion track'):
             decode_motion(struct.pack('<4h', 2, 0, 0, 1) + struct.pack('<BBH', 3, 0, 12) + b'\x01', 0)
+
+    def test_environment_map_scale_follows_the_screen_matrix_and_root_scale(self):
+        # 320x218 fight screen: x = 4096 * 218 / 320, y = (218 << 12) / 240 * 218 / 320, halved by the shift of 1.
+        mapping = gear_environment_map(0x1000)
+        self.assertEqual((mapping['shift'], mapping['offset'], mapping['aspect']), ([1, 1], [64, 64], [2790, 2534]))
+        self.assertEqual(mapping['texels_per_normal'], [1395.0, 1267.0])
+        self.assertEqual(gear_environment_map(0x800, (640, 218))['texels_per_normal'], [2790 / 4, 1267 / 4])
+        with self.assertRaisesRegex(ValueError, 'environment-map parameters'):
+            gear_environment_map(0)
 
     def test_gear_container_types_its_skeleton_and_motion_slots(self):
         bones = struct.pack('<I', 1) + struct.pack('<8h', -1, 0, 0, 0x400, 0, 1, 2, 3)

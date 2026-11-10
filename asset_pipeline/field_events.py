@@ -2431,18 +2431,6 @@ class FieldEventCompiler:
                 identifier=len(self.texture_animations)
                 self.texture_animations.append(dict(actor=self.actor,pc=pc,parameters=list(parameters)))
                 command('textures.strips.start',dict(animation=str(identifier)))
-            elif op==0xfe and ex==0x40 and not self.word(pc+2)&0x8000:
-                # 80092148 reads the bank@2 and the strip@4 through 800acdec and
-                # stores the raw byte@6 only while the strip is below the bank's
-                # count (the 32 halfwords at 800affac); otherwise it writes
-                # nothing. Field 46 walks a variable over the banks, so each
-                # installed bank holding that strip gets its own edge and every
-                # other value passes through.
-                length=8;index=immediate(4);velocity=(self.word(pc+6)+128)%256-128;selector=variable(self.word(pc+2))
-                following=self.node_name(pc+length,stack);source=dict(field=self.field,actor=self.actor,pc=pc,callers=list(stack),bytes=self.code[pc:pc+length].hex())
-                if len(self.texture_animations)>32:raise ValueError('Texture strip banks exceed the original table.')
-                self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=selector,value=bank),effects=[],commands=[dict(type='textures.strips.velocity',args=dict(animation=str(bank),strip=index,velocity=velocity),**{'await':False})],to=following,source=source) for bank,animation in enumerate(self.texture_animations) if index<animation['parameters'][4]]+[dict(automatic=True,effects=[],commands=[],to=following,source=source)])
-                queue.append((pc+length,stack));continue
             elif op==0xfe and ex==0x40:
                 # 80092148: bank@2 and strip@4 are 800acdec operands, the
                 # velocity the raw byte@6. The byte is stored only when the

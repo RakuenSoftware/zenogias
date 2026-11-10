@@ -1528,16 +1528,6 @@ class FieldEventsTests(unittest.TestCase):
         edge=FieldEventCompiler(bundle(bytes.fromhex('47 00 0580 0280')),field=15).compile()['flow']['nodes']['pc.0000']['transitions'][0]
         self.assertEqual(edge['commands'],[dict(type='field.exit',args=dict(actor='0',field=5,entry=2),**{'await':True})])
 
-    def test_strip_velocity_dispatches_a_variable_bank(self):
-        # fe 40 (80092148): bank@2 variable; only banks holding the strip write.
-        animations=[dict(actor=0,pc=0,parameters=[0,0,16,16,1,0,0,1]),dict(actor=0,pc=0,parameters=[0,0,16,32,2,0,0,1])]
-        nodes=FieldEventCompiler(bundle(bytes.fromhex('fe40 0c04 0180 ff00 00')),field=15,texture_animations=animations).compile()['flow']['nodes']
-        edges=nodes['pc.0000']['transitions']
-        self.assertEqual(len(edges),2)
-        self.assertEqual(edges[0]['when'],dict(path=['vars','1036'],value=1))
-        self.assertEqual(edges[0]['commands'],[dict(type='textures.strips.velocity',args=dict(animation='1',strip=1,velocity=-1),**{'await':False})])
-        self.assertEqual((edges[1]['commands'],edges[1]['to']),([],'pc.0008'))
-
     def test_movie_sector_offset_is_unsigned(self):
         # fe a0: 800a7290 reads 800c3a2a with lhu.
         edge=FieldEventCompiler(bundle(bytes.fromhex('fea0 0600 a08c 110e 9411 0000 f8 00')),field=15).compile()['flow']['nodes']['pc.0000']['transitions'][0]
