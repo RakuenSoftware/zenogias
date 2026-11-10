@@ -340,11 +340,14 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         }
         if (type == "actor.collision_surface")
         {
-            foreach (var property in args.EnumerateObject()) if (property.Name is not ("actor" or "enabled")) throw new ArgumentException("Unbound collision surface argument: " + property.Name);
+            foreach (var property in args.EnumerateObject()) if (property.Name is not ("actor" or "enabled" or "carry")) throw new ArgumentException("Unbound collision surface argument: " + property.Name);
             if (command.TryGetProperty("args_from", out var operands) && operands.EnumerateObject().MoveNext()) throw new ArgumentException("Collision surfaces need a prepared policy.");
-            string actor = args.GetProperty("actor").GetString()!; bool enabled = !args.TryGetProperty("enabled", out var value) || value.GetBoolean(); var scene = _scene;
+            string actor = args.GetProperty("actor").GetString()!; var scene = _scene;
+            // Source flags4 0x40 makes the surface turn the body standing on it; a write of either bit leaves the other.
+            bool? carry = args.TryGetProperty("carry", out var turning) ? turning.GetBoolean() : null;
+            bool? enabled = args.TryGetProperty("enabled", out var value) ? value.GetBoolean() : carry.HasValue ? null : true;
             if (scene.PrepareSurfaceProbe(actor) != Error.Ok) throw new ArgumentException("No installed collision surface actor: " + actor);
-            var prepared = new XenoPresentation((XenoWorld _, in PresentationReceipt _) => scene.SetActorCollisionSurface(actor, enabled)); return _ => prepared;
+            var prepared = new XenoPresentation((XenoWorld _, in PresentationReceipt _) => scene.SetActorCollisionSurface(actor, enabled, carry)); return _ => prepared;
         }
         if (type is "lighting.directional" or "lighting.distance" or "environment.ambient" or "environment.fog" or "camera.shake" or "presentation.pause") return BindEnvironment(command);
         if (type is "camera.orbit_control" or "camera.orbit_stops") return BindCameraOrbitControl(command);
