@@ -97,7 +97,7 @@ public partial class ValidateGearEncounter:Node
                     for(int shot=pendingShots.Count-1;shot>=0;shot--)if(tick>=pendingShots[shot].Tick && tick%4==0)
                     {
                         int animation=pendingShots[shot].Action;pendingShots.RemoveAt(shot);await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);
-                        using var image=GetViewport().GetTexture().GetImage();image.SavePng($"{capturePrefix}-action{animation}.png");GD.Print($"GEAR_DEATHBLOW_CAPTURE action={animation} file={capturePrefix}-action{animation}.png");
+                        using var image=GetViewport().GetTexture().GetImage();image.SavePng($"{capturePrefix}-action{animation}.png");GD.Print($"GEAR_ACTION_CAPTURE action={animation} file={capturePrefix}-action{animation}.png");
                     }
                     int buttons=0;
                     if(booster && boosterStage<2 && (tick&1)==0 && encounter.PlayerCanAct && final.Cycle.Slot==1 && final[1].Mounted)
@@ -124,7 +124,7 @@ public partial class ValidateGearEncounter:Node
                             int actor=final.Queue.Actor!.Slot,target=playback.Current.Target;if(actor<3) {partyAttacked|=1<<actor;if(playback.Current.Impact[target].Amount>0)partyLanded|=1<<actor;}
                             if(final[actor].Mounted!=final[target].Mounted)crossFormHits|=1<<actor;
                             GD.Print($"BATTLE_STRIKE actor={final.Queue.Actor!.Slot} target={playback.Current.Target} damage={playback.Current.Impact[playback.Current.Target].Amount} kind={playback.Current.Impact[playback.Current.Target].Type} record={playback.Current.DamageRecord} action={playback.Current.Animation}");
-                            // Deathblows (Gear records 3..14) are captured mid-drawing, once per action.
+                            // Party Gear actions past the basic attacks (Deathblows, Wild Smile) are captured mid-drawing, once per action.
                             if(capturePrefix!="" && actor<3 && final[actor].Mounted && playback.Current.Animation>=35 && !deathblowShots.Contains(playback.Current.Animation)){deathblowShots.Add(playback.Current.Animation);pendingShots.Add((tick+deathblowDelay,playback.Current.Animation));}
                             if((struckTerms&(1<<actor))==0 && final[actor].Mounted && final[target].Mounted)
                             {
