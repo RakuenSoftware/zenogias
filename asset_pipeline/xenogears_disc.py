@@ -72,6 +72,8 @@ class XenogearsDisc:
         'gear_secondary_weapon_id':(0x5,'B'),
         'gear_tertiary_weapon_id':(0x7,'B'),
         'gear_armour_id':(0x8,'B'),
+        # The second gun of Gears 5 and 13 and the attack term the menu's Gear page multiplies by (801e3c2c).
+        'gear_second_gun_id':(0xf,'B'),'gear_attribute74':(0x74,'B'),
         'gear_weapon_id':(0xc,'B'),
         'gear_engine_scale':(0x3d,'B'),
         'gear_engine_response':(0x3e,'B'),

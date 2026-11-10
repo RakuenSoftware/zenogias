@@ -209,6 +209,12 @@ public sealed partial class GearState
     public int WeaponStatusChance2;
     public int[] Accessories { get; } = new int[3];
     public int[] StatusDurations { get; } = new int[16];
+    /// <summary>Gear +0xf: the second gun of a two-gun Gear (5 and 13). The Gear Equip screen pairs ammunition row 3 with it
+    /// (801deb98) and the menu recalculation copies it into the linked record (801e40cc). -1: a save made before it was typed.</summary>
+    public int SecondGunId=-1;
+    /// <summary>Gear +0x74: the attack multiplier's own term (801e3c2c: +0x3c * (+0x74 + +0x56)). No menu or shop routine
+    /// writes it. -1: a save made before it was typed.</summary>
+    public int Attribute74=-1;
 
     public long Hp, MaxHp, Fuel, MaxFuel;
     public int Agility;

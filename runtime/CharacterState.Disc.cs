@@ -20,6 +20,8 @@ public sealed partial class CharacterState
                         case "gear_primary_weapon_id": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.PrimaryWeaponId,(world,value)=>resolve(world).Gear.PrimaryWeaponId=checked((int)value));break;
                         case "gear_secondary_weapon_id": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.SecondaryWeaponId,(world,value)=>resolve(world).Gear.SecondaryWeaponId=checked((int)value));break;
                         case "gear_tertiary_weapon_id": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.TertiaryWeaponId,(world,value)=>resolve(world).Gear.TertiaryWeaponId=checked((int)value));break;
+                        case "gear_second_gun_id": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.SecondGunId,(world,value)=>resolve(world).Gear.SecondGunId=checked((int)value));break;
+                        case "gear_attribute74": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.Attribute74,(world,value)=>resolve(world).Gear.Attribute74=checked((int)value));break;
                         case "gear_armour_id": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.ArmourId,(world,value)=>resolve(world).Gear.ArmourId=checked((int)value));break;
                         case "gear_weapon_id": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.WeaponId,(world,value)=>resolve(world).Gear.WeaponId=checked((int)value));break;
                         case "gear_engine_scale": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.EngineScale,(world,value)=>resolve(world).Gear.EngineScale=checked((int)value));break;

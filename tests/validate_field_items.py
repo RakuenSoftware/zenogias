@@ -4,8 +4,8 @@ Runs the original effect routine 801e31c0 for every item id on crafted character
 records, and the whole Items screen 801dbe54 (scroll limit 801dbdb4, list
 normalisation 801da5bc, swap 801dbd4c, use 801db920, target step 801d9704)
 on scripted input codes. Only presentation callees are stubbed and the pad read
-801c7bf4 is replaced by the script. The two debug items are left out: they are
-not converted.
+801c7bf4 is replaced by the script. The two debug items are left out here:
+tests/validate_debug_items.py compares them with all the state they reach.
 """
 import json
 from pathlib import Path

@@ -42,7 +42,7 @@ public partial class MainMenu : CanvasLayer
     /// <summary>Drops the screen without its completion, when its field retires underneath it.</summary>
     public void Abandon()
     {
-        if(!IsOpen)return;_equip?.Abandon();_equip=null;_abilities?.Abandon();_abilities=null;_skills?.Abandon();_skills=null;_items?.Abandon();_items=null;_statusScreen?.Abandon();_statusScreen=null;State.Close();Clear();_closed=null;
+        if(!IsOpen)return;_file=null;FileOperation=null;_gearEquip?.Abandon();_gearEquip=null;_gearAbilities?.Abandon();_gearAbilities=null;_gearScreen?.Abandon();_gearScreen=null;_equip?.Abandon();_equip=null;_abilities?.Abandon();_abilities=null;_skills?.Abandon();_skills=null;_items?.Abandon();_items=null;_statusScreen?.Abandon();_statusScreen=null;State.Close();Clear();_closed=null;
     }
     private void Clear()
     {
@@ -58,8 +58,8 @@ public partial class MainMenu : CanvasLayer
         var columns=new HBoxContainer {SizeFlagsVertical=Control.SizeFlags.ExpandFill};columns.AddThemeConstantOverride("separation",48);layout.AddChild(columns);
         var party=new VBoxContainer {SizeFlagsHorizontal=Control.SizeFlags.ExpandFill,SizeFlagsStretchRatio=2};columns.AddChild(party);
         party.AddChild(new Label {Text="Party"});party.AddChild(new HSeparator());
-        for(int slot=0;slot<_party.Length;slot++){_party[slot]=new Label {CustomMinimumSize=new Vector2(0,64)};party.AddChild(_party[slot]);}
-        _gold=new Label();party.AddChild(_gold);
+        for(int slot=0;slot<_party.Length;slot++){_party[slot]=new Label {CustomMinimumSize=new Vector2(0,84)};party.AddChild(_party[slot]);}
+        _gold=new Label();party.AddChild(_gold);_time=new Label();party.AddChild(_time);
         var entries=new VBoxContainer {SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};columns.AddChild(entries);
         entries.AddChild(new Label {Text=State.GearVariant?"In Gear":"On foot"});entries.AddChild(new HSeparator());
         // The original arc runs from Status at the top to Exit at the bottom (orb glyphs 271..265).
@@ -75,10 +75,12 @@ public partial class MainMenu : CanvasLayer
             int id=state.Party[slot];
             if(id<0){_party[slot].Text="-";_party[slot].Modulate=new Color(1,1,1,.4f);continue;}
             var member=world.Roster.Get(id);
-            _party[slot].Text=$"{world.Names.Resolve(id,catalog.Names[id])}   Lv {member.Level}\nHP {member.Hp}/{member.MaxHp}   EP {member.Ep}/{member.MaxEp}";
+            // 801d5a50: name, HP, EP, the experience to the next level and ether level (801d55b4) and both levels.
+            var (next,ether)=MainMenuPanel.ExperienceToNext(member);
+            _party[slot].Text=$"{world.Names.Resolve(id,catalog.Names[id])}   Lv {member.Level}\nHP {member.Hp}/{member.MaxHp}   EP {member.Ep}/{member.MaxEp}\nNext {next} / {ether}";
             _party[slot].Modulate=Colors.White;
         }
-        _gold.Text=$"G {world.Gold}";
+        _gold.Text=$"G {world.Gold}";RefreshTime();
         for(int entry=0;entry<_entries.Length;entry++)
         {
             bool cursor=state.Cursor==entry,disabled=entry==(int)MainMenuEntry.Gear && state.GearMembers==0;
@@ -91,6 +93,10 @@ public partial class MainMenu : CanvasLayer
     public MainMenuResult Press(string input)
     {
         if(!IsOpen)return MainMenuResult.None;
+        if(_file!=null)return PressFile(input);
+        if(_gearEquip!=null)return PressGearEquip(input);
+        if(_gearAbilities!=null)return PressGearAbilities(input);
+        if(_gearScreen!=null)return PressGear(input);
         if(_equip!=null)return PressEquip(input);
         if(_abilities!=null)return PressAbilities(input);
         if(_skills!=null)return PressSkills(input);
@@ -114,6 +120,14 @@ public partial class MainMenu : CanvasLayer
         {
             if(OpenAbilities(State.Member))return result;
             Refresh(NoAbilityTables);return result;
+        }
+        // 801c53b8: File (801d9f98) works on the native save slots.
+        if(result==MainMenuResult.Entered && State.Entry==MainMenuEntry.File && SaveSlots!=null && OpenFile())return result;
+        // 801c53d0: the Gear entry.
+        if(result==MainMenuResult.Entered && State.Entry==MainMenuEntry.Gear)
+        {
+            if(OpenGear(out string refusal))return result;
+            Refresh(refusal);return result;
         }
         // 801c5410: Equip opens on the menu's member (work+0x4dc).
         if(result==MainMenuResult.Entered && State.Entry==MainMenuEntry.Equip && OpenEquip(State.Member))return result;
@@ -258,7 +272,7 @@ public partial class MainMenu : CanvasLayer
             {
                 GetViewport().SetInputAsHandled();
                 // The shoulder codes (9 and 10) page the Items list and change the Status, Equip, Abilities or Skills member.
-                if(input is "next" or "previous" && _items==null && _statusScreen==null && _equip==null && _abilities==null)return;
+                if(input is "next" or "previous" && _items==null && _statusScreen==null && _equip==null && _abilities==null && _gearScreen==null)return;
                 Press(input);return;
             }
     }
