@@ -75,6 +75,19 @@ public partial class RenderFieldAssets : FieldView
             var target = focus != "" ? field.Actors[focus].Position : field.HasBounds ? field.Bounds.GetCenter() : Vector3.Zero;
             field.SnapCamera(CameraPart.Target, target); field.SnapCamera(CameraPart.Eye, target + eyeOffset);
             int captured = 0;
+            foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--patches=", StringComparison.Ordinal))
+            {
+                // Texture copies applied in command order, as the field's events would; each step saves the pictures drawn into.
+                var regions = XenoTextureRegions.Load(field, document, textures) ?? throw new InvalidOperationException("The field has no texture regions.");
+                int step = 0;
+                foreach (string patch in arg[10..].Split(','))
+                {
+                    if (regions.Apply(patch) != Error.Ok) throw new InvalidOperationException("Texture patch " + patch + " failed.");
+                    step++;
+                    if (capture == "") continue;
+                    foreach (var pair in textures) if (pair.Value.AsGodotObject() is Texture2D texture && regions.Pixels(texture) is { } pixels) { pixels.SavePng($"{capture}-patch{step:00}-{pair.Key.AsString()}.png"); captured++; }
+                }
+            }
             for (int tick = 0; tick <= ticks; tick++)
             {
                 if (tick > 0) field.AdvancePresentation();
