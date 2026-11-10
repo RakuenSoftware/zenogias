@@ -68,6 +68,7 @@ internal static class EntryContracts
                     var actor=state[int.Parse(path[1].GetString()!)].Character;string raw=path[2].GetString()!;
                     if(raw.StartsWith("accessory_",StringComparison.Ordinal))actual=actor.Accessories[int.Parse(raw[10..])];
                     else if(raw.StartsWith("proficiency_",StringComparison.Ordinal))actual=actor.Proficiency[int.Parse(raw[12..])];
+                    else if(raw.StartsWith("ammunition_",StringComparison.Ordinal))actual=actor.Ammunition[int.Parse(raw[11..])];
                     else if(raw.StartsWith("gear_accessory_",StringComparison.Ordinal) && int.TryParse(raw[15..],out int gearAccessory))actual=actor.Gear.Accessories[gearAccessory];
                     else if(raw.StartsWith("gear_status_duration_",StringComparison.Ordinal))actual=actor.Gear.StatusDurations[int.Parse(raw[21..])];
                     else if(raw=="gear_command_flags")actual=actor.GearCommandFlags;
