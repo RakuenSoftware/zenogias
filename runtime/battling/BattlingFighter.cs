@@ -534,7 +534,7 @@ public sealed class BattlingMatchState
     /// 0 here.</summary>
     public int RecordFrame;
     /// <summary>The unnormalised plane Y of the last ground query (80078d20) and of the last projectile height query (80073644).</summary>
-    public int GroundPlaneY, ShotPlaneY;
+    public int GroundPlaneY, PreviousGroundPlaneY, ShotPlaneY;
     /// <summary>The stack word the camera's wall routine reads (BattlingMatch.CameraStaleY).</summary>
     public int StaleWord;
     /// <summary>[800928e8]: the main loop's frame counter, one a frame (80088f4c). Volumes keep its low byte.</summary>

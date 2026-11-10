@@ -635,6 +635,7 @@ def main():
         args.export_cases.parent.mkdir(parents=True, exist_ok=True)
         args.export_cases.write_text(json.dumps(dict(schema=1, terrain=list(struct.unpack_from('<16384I', terrain_file, 0)), bouts=bouts), separators=(',', ':')))
     if args.coverage:
+        (args.export_cases.with_suffix('.executed')).write_text(' '.join(f'{a:x}' for a in sorted(executed)))
         routines = {'projectiles': (0x80073644, 0x80073b7c), 'spawn': (0x80073424, 0x80073644), 'point': (0x80073b7c, 0x80073ca4), 'volumes': (0x80073ca4, 0x80073de4),
                     'record': (0x800740e4, 0x80074678), 'events': (0x80074678, 0x80074998), 'parts': (0x80074998, 0x80074ab4), 'clock': (0x80074ba4, 0x80075060),
                     'result': (0x80075060, 0x800751c8), 'round': (0x800751c8, 0x8007570c), 'segment': (0x80075750, 0x80075888), 'segment_hit': (0x80075888, 0x80075a4c),

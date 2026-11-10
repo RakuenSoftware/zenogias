@@ -585,7 +585,7 @@ public static class BattlingFighterRules
     {
         BattlingTerrain terrain=match.Terrain;
         fighter.GroundHeight=terrain.Height(in fighter.Position,true,out int planeY);
-        match.GroundPlaneY=planeY; match.StaleWord=planeY;
+        match.PreviousGroundPlaneY=match.GroundPlaneY; match.GroundPlaneY=planeY; match.StaleWord=planeY;
         int surface=terrain.SurfaceClass(fighter.Position.X,fighter.Position.Z);
         fighter.Flags=fighter.Flags&~F.SurfaceMask|(F)((uint)surface<<29);
         if (surface==3) fighter.SurfaceTimer=15;

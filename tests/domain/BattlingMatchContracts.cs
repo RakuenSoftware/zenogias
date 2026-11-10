@@ -156,7 +156,7 @@ public static class BattlingMatchContracts
         var cells=new uint[BattlingTerrain.CellCount]; int cellIndex=0;
         foreach (var word in root.GetProperty("terrain").EnumerateArray()) cells[cellIndex++]=word.GetUInt32();
         var terrain=new BattlingTerrain(cells);
-        var staleSources=new Dictionary<string,int>(); int roundInits=0, staleOpen=0, staleChecked=0, bouts=0, frames=0, stages=0, compared=0, hits=0, shots=0, volumes=0, decided=0;
+        var staleSources=new Dictionary<string,int>(); int roundInits=0, staleOpen=0, staleUnused=0, staleUsed=0, staleChecked=0, bouts=0, frames=0, stages=0, compared=0, hits=0, shots=0, volumes=0, decided=0;
         var stageCounts=new Dictionary<string,int>();
         foreach (var bout in root.GetProperty("bouts").EnumerateArray())
         {
@@ -206,10 +206,27 @@ public static class BattlingMatchContracts
                             if (stale.GetArrayLength()!=1) throw new Exception("The camera calls its wall routine once.");
                             int word=stale[0].GetInt32();
                             // Once a hit record ran, the stale word is the walker's frame that 800740e4 saved (State.RecordFrame).
-                            // The first frame of a round (countdown 0x59 after it) reads a word the round's own setup left; open.
-                            if (match.Countdown==0x59) { staleOpen++; }
-                            else if (word!=match.State.StaleWord) throw new Exception($"Camera stale word {word}, port {match.State.StaleWord} (bout {bouts} frame {frameIndex}).");
-                            else staleChecked++;
+                            // The word only matters when the eye's step leaves the 0x3a00 circle. Run the camera with the
+                            // port's word on a copy and require the same result; count the frames where the word was used.
+                            var camera=match.Camera; var saved=(camera.Eye,camera.Reference,camera.Side,camera.Mirrored,camera.Divisor,camera.Bearing,camera.DistanceXZ);
+                            byte divisor=match.State.CameraDivisor, side=match.State.CameraSide; int bearing=match.State.Bearing, distance=match.State.DistanceXZ;
+                            match.UseRecordFrame=true; match.UpdateCamera(); var port=(camera.Eye,camera.Side);
+                            (camera.Eye,camera.Reference,camera.Side,camera.Mirrored,camera.Divisor,camera.Bearing,camera.DistanceXZ)=saved;
+                            match.State.CameraDivisor=divisor; match.State.CameraSide=side; match.State.Bearing=bearing; match.State.DistanceXZ=distance;
+                            match.UseRecordFrame=false; match.CameraStaleY=word+1; match.UpdateCamera(); bool used=camera.Eye.X!=port.Eye.X || camera.Eye.Y!=port.Eye.Y || camera.Eye.Z!=port.Eye.Z;
+                            (camera.Eye,camera.Reference,camera.Side,camera.Mirrored,camera.Divisor,camera.Bearing,camera.DistanceXZ)=saved;
+                            match.State.CameraDivisor=divisor; match.State.CameraSide=side; match.State.Bearing=bearing; match.State.DistanceXZ=distance;
+                            if (word==match.State.StaleWord) staleChecked++;
+                            else if (match.Countdown==0x59) staleOpen++;
+                            else
+                            {
+                                match.UseRecordFrame=false; match.CameraStaleY=word; match.UpdateCamera(); var retail=camera.Eye;
+                                (camera.Eye,camera.Reference,camera.Side,camera.Mirrored,camera.Divisor,camera.Bearing,camera.DistanceXZ)=saved;
+                                match.State.CameraDivisor=divisor; match.State.CameraSide=side; match.State.Bearing=bearing; match.State.DistanceXZ=distance;
+                                if (retail.X!=port.Eye.X || retail.Y!=port.Eye.Y || retail.Z!=port.Eye.Z) throw new Exception($"Camera stale word {word}, port {match.State.StaleWord}, and the eye differs (bout {bouts} frame {frameIndex}; grounds {match.State.PreviousGroundPlaneY}/{match.State.GroundPlaneY} shot {match.State.ShotPlaneY} record {match.State.RecordFrame}).");
+                                staleUnused++;
+                            }
+                            if (used) staleUsed++;
                             match.UseRecordFrame=false; match.CameraStaleY=word; match.UpdateCamera();
                         }
                     }
@@ -230,7 +247,7 @@ public static class BattlingMatchContracts
             if (match.Decided!=0) decided++;
             bouts++;
         }
-        Console.WriteLine($"XENO_TYPED_BATTLING_MATCH_PASS bouts={bouts} round_inits={roundInits} frames={frames} stages={stages} values_compared={compared} hit_ticks={hits} live_shot_ticks={shots} live_volume_ticks={volumes} decided={decided} camera_stale_words={staleChecked} round_first_frames_open={staleOpen}");
+        Console.WriteLine($"XENO_TYPED_BATTLING_MATCH_PASS bouts={bouts} round_inits={roundInits} frames={frames} stages={stages} values_compared={compared} hit_ticks={hits} live_shot_ticks={shots} live_volume_ticks={volumes} decided={decided} camera_stale_words_equal={staleChecked} differing_but_unused={staleUnused} round_first_frames_open={staleOpen} frames_where_the_word_mattered={staleUsed}");
     }
 
     static void Check(BattlingMatch match, Accessor[] accessors, JsonElement names, long[] expected, int bout, int frame, string stage)
