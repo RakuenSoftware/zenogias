@@ -429,8 +429,8 @@ class BattleEventCompiler:
                 voice,clip=operand(1),operand(3)
                 if voice>10 or voice==8 and clip:raise ValueError(f'Unverified scripted battle voice set at {pc:#x}')
                 idle=all(self.code[address] in (0,0x1b) for (actor,slot),routine in self.facts['routines'].items() if actor!=self.actor and slot<2 for address in routine['reached'])
-                joined=all(self.code[address] not in (3,4) for routine in self.facts['routines'].values() for address in routine['reached'])
-                if not self.facts['complete'] or not idle or not joined:raise ValueError(f'Unverified event activity during a blocking battle voice at {pc:#x}')
+                only_joining=all(self.code[address] not in (3,4) for routine in self.facts['routines'].values() for address in routine['reached'])
+                if not self.facts['complete'] or not idle or not only_joining:raise ValueError(f'Unverified event activity during a blocking battle voice at {pc:#x}')
                 command('sound.play',dict(asset=f'battle.voice.{voice}.{clip}',bank='battle_voice',voice_set=voice,clip=clip,volume=1.0,pan=0.0,channel=7))
                 command('sound.wait',dict(channels=[7]),True)
             elif op==0x49:

@@ -174,6 +174,8 @@ class BattleEventsTests(unittest.TestCase):
             dict(type='sound.play',args=dict(asset='battle.voice.3.4',bank='battle_voice',voice_set=3,clip=4,volume=1.0,pan=0.0,channel=7),**{'await':False}),
             dict(type='sound.wait',args=dict(channels=[7]),**{'await':True})])
         self.assertEqual(BattleEventCompiler.link_requests(flow),[])
+        # The voice waits on its own receipt; no node of the routine is gated on a constant condition.
+        self.assertFalse(any(edge.get('when') is True for node in flow['nodes'].values() for edge in node['transitions']))
         for code in ('48 08 80 01 80 00','48 0b 80 00 80 00'):
             with self.assertRaisesRegex(ValueError,'voice set'):BattleEventCompiler(self.routine(bytes.fromhex(code)),79,0,0,2).compile()
         # A request that does not join (OP03) can leave another routine running through the voice.
