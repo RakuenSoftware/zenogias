@@ -3030,13 +3030,14 @@ class FieldEventCompiler:
                 # 8008ea58 stores five signed immediates (8009cf78.. with byte@12's
                 # 0x80..0x08) at 800c3a20/2a/2c/2e/38. 800a7290 reads the sector
                 # offset 800c3a2a back unsigned (lhu), so field 42's 36000..60000
-                # are ordinary offsets. The fifth value is not fe 60's mode
-                # (800c3a30): 80085788 loads sound file 0x115+n and 80085678 plays
-                # cue list n of the table at 800ae060 against the movie frame.
-                # No runtime consumer reads it yet.
-                resource,offset,first,final,mode=struct.unpack_from('<hH3h',self.code,pc+2)
-                if resource<0 or first<1 or final<first or mode<0:raise ValueError('Invalid movie frame range.')
-                command('movie.play',dict(asset=f'fmv/{resource+2}.{first}-{final}',file_number=resource+2,sector_offset=offset,first_frame=first,frames=final,mode=mode,skippable=False),True)
+                # are ordinary offsets. The fifth value (800c3a38) is not fe 60's
+                # mode (800c3a30): unless it is 0xff, 80085788 loads sound set
+                # index 0x115+n of directory 0x1c and 80085678 plays cue list n
+                # of the table at 800ae060 against the movie frame; the catalog
+                # pass (bind_movie_cues) installs that list.
+                resource,offset,first,final,cue_list=struct.unpack_from('<hH3h',self.code,pc+2)
+                if resource<0 or first<1 or final<first or not 0<=cue_list<=0xff:raise ValueError('Invalid movie frame range.')
+                command('movie.play',dict(asset=f'fmv/{resource+2}.{first}-{final}',file_number=resource+2,sector_offset=offset,first_frame=first,frames=final,**(dict(cue_list=cue_list) if cue_list!=0xff else {}),skippable=False),True)
             elif op == 0xfe and ex == 0x60:
                 length = 10
                 values = [self.word(pc + i) for i in (2, 4, 6, 8)]
@@ -3418,6 +3419,43 @@ def bind_variable_sounds(catalog, actions):
         for command in commands:command['args']['assets']=dict(table)
         tables[path]=table
     return tables
+
+
+MOVIE_CUE_VOLUME=0x6000/0x7f00
+
+
+def bind_movie_cues(disc, catalog):
+    """Replace each fe a0 cue list number with the sounds 80085678 plays.
+
+    800ae060 holds {frame, sound} halfword pairs, lists closed by frame 0xffff
+    and the table opening with one; 80085788 starts list n after the (n+1)th
+    close. Every movie frame 80085678 plays the next sounds whose frame plus the
+    movie's first frame (800c3a2c) has been reached, through 80039ec4: sound
+    byte 0 of the set, on driver channel ((sound >> 7) & 0xe) ^ 8 - the slot
+    2c a script sound on channel c uses (8003a20c) for c = (sound >> 8) ^ 4 -
+    at driver volume 0x6000 where scripts play at 0x7f00 (80039f18).
+    Returns the audio requests for the installed sounds.
+    """
+    commands=[command for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='movie.play' and 'cue_list' in command['args']]
+    if not commands:return set()
+    overlay=unpack(disc.file(36));base=0x8006faf0;start=0x800ae060-base
+    if struct.unpack_from('<H',overlay,start)[0]!=0xffff:raise ValueError('The movie cue table does not open with a closed list.')
+    requests=set()
+    for command in commands:
+        args=command['args'];number=args.pop('cue_list');cursor=start;closed=0
+        while closed<number+1:
+            if cursor>=len(overlay):raise ValueError('Movie cue list beyond the original table.')
+            if struct.unpack_from('<H',overlay,cursor)[0]==0xffff:closed+=1
+            cursor+=4
+        cues=[]
+        while True:
+            frame,sound=struct.unpack_from('<2H',overlay,cursor);cursor+=4
+            if frame==0xffff:break
+            if sound>>8>7:raise ValueError('A movie cue names a channel beyond the driver slots.')
+            alias=f'movie-cue-{number}.{sound&0xff}'
+            cues.append([frame,alias,(sound>>8)^4]);requests.add(('movie_sound',(number<<16)|(sound&0xff),'sound/'+alias))
+        args['cues']=cues;args['cue_volume']=MOVIE_CUE_VOLUME
+    return requests
 
 
 def bind_variable_banks(catalog, actions):
@@ -3973,6 +4011,10 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
         return {effect['value']}
     audio_resources=sorted({value for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[]) if effect.get('path')==['audio_bank'] for value in bank_selection(effect)})
     audio_requests=set()
+    try:audio_requests.update(bind_movie_cues(disc,catalog))
+    except ValueError as error:
+        if not tolerate_unsupported:raise ValueError(f'Field{field} translation incomplete: {error}')
+        errors.append(dict(actor=None, slot=None, error=f'Field{field}: {error}'))
     try:bind_variable_sounds(catalog,actions)
     except ValueError as error:
         if not tolerate_unsupported:raise ValueError(f'Field{field} translation incomplete: {error}')

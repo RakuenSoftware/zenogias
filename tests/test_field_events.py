@@ -1086,6 +1086,24 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(command['args']['sector_offset'],9800)
         self.assertFalse(command['args']['skippable'])
 
+    def test_movie_cue_list_installs_the_sounds_80085678_plays(self):
+        # fe a0's fifth value 8 names cue list 8 of 800ae060; 0xff names none.
+        command=FieldEventCompiler(bundle(bytes.fromhex('fea0 0600 4826 d503 4704 0800 f8 00')),field=20).compile()['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command['args']['cue_list'],8);self.assertNotIn('mode',command['args'])
+        command=FieldEventCompiler(bundle(bytes.fromhex('fea0 0600 4826 d503 4704 ff00 f8 00')),field=20).compile()['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertNotIn('cue_list',command['args'])
+        from unittest.mock import patch
+        from asset_pipeline.field_events import bind_movie_cues,MOVIE_CUE_VOLUME
+        overlay=bytearray(0x800ae060-0x8006faf0)+struct.pack('<12H',0xffff,0,0,0,0xffff,0,1,0x0301,60,0x0404,0xffff,0)
+        class Disc:
+            def file(self,number):
+                self.assertEqual(number,36) if False else None;return bytes(overlay)
+        catalog=[dict(nodes=dict(a=dict(transitions=[dict(commands=[dict(type='movie.play',args=dict(cue_list=1))])])))]
+        with patch('asset_pipeline.field_events.unpack',side_effect=lambda data:data):requests=bind_movie_cues(Disc(),catalog)
+        args=catalog[0]['nodes']['a']['transitions'][0]['commands'][0]['args']
+        self.assertEqual(args,dict(cues=[[1,'movie-cue-1.1',7],[60,'movie-cue-1.4',0]],cue_volume=MOVIE_CUE_VOLUME))
+        self.assertEqual(requests,{('movie_sound',(1<<16)|1,'sound/movie-cue-1.1'),('movie_sound',(1<<16)|4,'sound/movie-cue-1.4')})
+
     def test_temporary_upload_release_and_debug_print_preserve_the_visible_actor(self):
         flow=FieldEventCompiler(bundle(bytes.fromhex('fe16 fe743e00 00')),field=16).compile()['flow']
         for key,target in (('pc.0000','pc.0002'),('pc.0002','pc.0006')):

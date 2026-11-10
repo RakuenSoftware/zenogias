@@ -1394,6 +1394,26 @@ public partial class TypedSceneContracts : Node, IFlowPresentation<XenoPresentat
         }
         if (movieBytes!=0) throw new Exception("Native movie requests or frame completion allocate: "+movieBytes);
         GD.Print("XENO_TYPED_FIELD_MOVIE_PASS runtime_bytes=",movieBytes," repeat=1024 installed_plan=1 source_frames=1 exact_complete=1 exact_cancel=1 stale_decoder_rejected=1 released_json=1");
+        // fe a0 cue lists (80085678): each sound plays once, in list order, when first frame + cue frame is reached.
+        using (var source=JsonDocument.Parse("""
+            {"source":{},"world":{"entities":{}},"catalog":[{"id":"cued-movie","entry":"start","nodes":{
+             "start":{"transitions":[{"automatic":true,"commands":[{"type":"movie.play","args":{"asset":"movie.cued","first_frame":100,"frames":200,"file_number":8,"sector_offset":0,"skippable":false,"cues":[[0,"cue.a",7],[0,"cue.b",6],[60,"cue.c",0]],"cue_volume":0.7559055},"await":true}],"end":"complete"}]}}}]}
+            """))
+        {
+            var tone=new AudioStreamWav { Data=new byte[64], Format=AudioStreamWav.FormatEnum.Format16Bits, MixRate=44100 };
+            var bindings=new XenoSceneBindings(source.RootElement,field,_audio,(family,id)=>family=="sound" && id.StartsWith("cue.")?tone:null);
+            var compiled=FlowProgram<XenoWorld,XenoPresentation>.Compile(source.RootElement.GetProperty("catalog")[0],bindings);
+            bindings.Seal(); _events=new(world,new[] { compiled },this,bindings.ClockObservers); var cuedState=bindings.Field; cuedState.Events=_events; var cued=cuedState.Movie;
+            _events.Start(0); _events.Drain(); var receipt=cued.Receipt;
+            var taken=new System.Collections.Generic.List<(int Frame,int Channel)>();
+            void Take() { while (cued.TakeCue(receipt,out var cue)) { if (cue.Sound!=tone || Math.Abs(cue.Volume-0x6000/(float)0x7f00)>1e-4f) throw new Exception("A movie cue lost its installed sound or driver volume."); taken.Add((cued.Frame,cue.Channel)); } }
+            Take(); cued.SetFrame(receipt,159); Take();
+            if (taken.Count!=2 || taken[0]!=(100,7) || taken[1]!=(100,6)) throw new Exception("Movie cues at frame 0 did not play at the first frame in list order.");
+            cued.SetFrame(receipt,160); Take(); cued.SetFrame(receipt,200); Take();
+            if (taken.Count!=3 || taken[2]!=(160,0)) throw new Exception("A movie cue did not play exactly once when its frame was reached.");
+            cued.Finish(_events,receipt); _events.Drain();
+        }
+        GD.Print("XENO_TYPED_FIELD_MOVIE_CUES_PASS cues=3 order=1 once=1 volume=1");
         movieState.Events=null; _movie=null;
         XenoFieldState menuField;
         using (var source=JsonDocument.Parse("""

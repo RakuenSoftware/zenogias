@@ -61,18 +61,27 @@ class AudioAssetImporter:
             folder = Path(temporary)
             jobs,provenance = [],[]
             for request_index,(kind,identifier,destination) in enumerate(requests):
-                if kind not in ('music','sound','field_sound','gear_sound','gear_base_sound','party_gear_sound','battle_sound','battle_voice','character_sound','sprite_sound','ability_sound'):raise ValueError('Unknown audio asset family.')
+                if kind not in ('music','sound','field_sound','movie_sound','gear_sound','gear_base_sound','party_gear_sound','battle_sound','battle_voice','character_sound','sprite_sound','ability_sound'):raise ValueError('Unknown audio asset family.')
                 sound_id=identifier;additional_banks=[]
-                if kind in ('sound','field_sound'):
+                if kind in ('sound','field_sound','movie_sound'):
                     bank = self.disc.file(24)
                     sequence = self.disc.file(self.disc.dirs[4]+0xa8-2)
+                    if kind=='movie_sound':
+                        # 80085788: fe a0 cue list n reads sound set index 0x115+n of
+                        # directory 0x1c; 80085678 plays its sounds against the movie.
+                        cue_list,sound_id=divmod(identifier,65536)
+                        if not 0<=cue_list<0xff:raise ValueError('Invalid original movie cue list.')
+                        sequence=self.disc.file(self.disc.dirs[28]+0x115+cue_list-2)
+                        if sequence[:4]!=b'seds' or len(sequence)<24:raise ValueError('Movie cue list has no original sound set.')
+                        # 80085678 names a sound by the set's identifier (handle +0x14) in the high half.
+                        sound_id|=struct.unpack_from('<H',sequence,20)[0]<<16
                     # The field's common sequences also select resident bank1
                     # (night insects, sound273); file26 is the same bank1 used
                     # by the original battle loader's directory2C/file6.
                     common=self.disc.file(26)
                     if common[:4]!=b'wds ' or struct.unpack_from('<H',common,32)[0]!=1:raise ValueError('Missing original common field sample bank1.')
                     additional_banks=[common]
-                    if kind=='sound':
+                    if kind in ('sound','movie_sound'):
                         # The boot loader also keeps directory0/file5 resident.
                         # Field explosions (for example sound148) select bank2.
                         resident=self.disc.file(27)
