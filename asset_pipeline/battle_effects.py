@@ -583,7 +583,10 @@ class BattleEffectCompiler:
                     stack_maximum[stack_pointer:stack_pointer+3]=[None]*3
                 destination=start+struct.unpack_from('<h',data,pc)[0]
                 if op==0xe1 and approach is not None and 'entry' not in approach and destination in pc_nodes:
-                    if calls:raise ValueError('Untranslated approach callback inside a sprite call.')
+                    # Retail jumps to the callback inside the same task, so a loop armed inside a subroutine keeps
+                    # that frame: the callback later returns (85) to the caller, as it does here. The loop must be
+                    # balanced: the same frames and locals as when FB armed the callback.
+                    if approach.get('frames')!=(len(calls),stack_pointer):raise ValueError('Untranslated approach callback inside a sprite call.')
                     key=str(step);emit();nodes[key]['transitions'][0]['to']=pc_nodes[destination]
                     approach['watched']=[key for key in nodes if int(key.split('.')[0])>=approach['first']]
                     approach['entry']=str(step);pc=approach['callback']
@@ -599,7 +602,7 @@ class BattleEffectCompiler:
                 if not 0<=callback<len(data):raise ValueError('Battle approach callback exceeds its bundle.')
                 monitor=identifier+'.approach'
                 emit(effects=[dict(op='set',path=own+['approach_watch'],value=1),dict(op='set',path=own+['approach_interrupt'],value=0)])
-                approach=dict(callback=callback,first=step,monitor=monitor,radius=radius);self.interruptions[identifier]=approach
+                approach=dict(callback=callback,first=step,monitor=monitor,radius=radius,frames=(len(calls),stack_pointer));self.interruptions[identifier]=approach
             elif op==0xf8:
                 damage=context.get('damage_type');kind=data[pc+2]&127
                 if kind==7:
@@ -676,7 +679,7 @@ class BattleEffectCompiler:
                             if stack_maximum[stack_pointer+selector] is None or stack_maximum[stack_pointer+selector]>=128:raise ValueError('Untranslated indexed global battle sprite pause.')
                             emit(effects=effects,ticks_from=own+['move_operand'])
                         continue
-                    if operation==0xf1:
+                    if operation in (0xf1,0xf2):
                         if selector&128:
                             if address+2>=len(data):raise ValueError('Truncated external sprite color window.')
                             operands=[]
@@ -695,7 +698,13 @@ class BattleEffectCompiler:
                         effects=[]
                         for index,value in enumerate(operands):
                             path=own+['color_bytes',str(index)]
-                            effects.append(dict(op='copy' if 'value_path' in value else 'set',path=path,**value))
+                            if operation==0xf2:
+                                # Kernel F2 reads the three operand bytes signed and adds each, saturated, to its
+                                # channel, exactly as the literal form; C8 only supplies the operand address.
+                                delta=own+['move_operand']
+                                effects += [dict(op='copy' if 'value_path' in value else 'set',path=delta,**value),dict(op='math',path=delta,operator='bit_and',value=255,bits=8,signed=True),
+                                            dict(op='math',path=path,operator='add',value_path=delta,minimum=0,maximum=255,bits=8,signed=False)]
+                            else:effects.append(dict(op='copy' if 'value_path' in value else 'set',path=path,**value))
                             effects.append(dict(op='copy',path=own+['display_color',str(index)],value_path=path,scale=1/(255 if mode==9 or state.get('motion_line') else 128)))
                         emit([dict(type='sprite.style',args=dict(actor=actor,opacity=state['opacity']),args_from={name:own+['display_color',str(index)] for index,name in enumerate(('red','green','blue'))})],effects)
                         continue
