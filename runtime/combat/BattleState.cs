@@ -165,6 +165,9 @@ public sealed class BattleState
     public Vector3[,] GearPositions { get; } = new Vector3[8,2];
     public BattleWaypoint[][][] Routes { get; set; } = [];
     public int RemainingAp, Chain, PlayerHitMask, SelectedTarget = -1;
+    /// <summary>Retail [800c3eac]+2cch/+2d6h: this turn's on-foot input codes (0 = X, 2 = 1-AP, 3 = 2-AP input), cleared at turn start (80085e78).</summary>
+    public readonly byte[] InputCodes = new byte[FootDeathblowPatterns.Width];
+    public int InputCount;
     /// <summary>Retail Gear attack input: completed inputs this turn ([800c3eac]+2e7h), the opened Deathblow tier (+2cch, -1 when closed) and the level latched at turn start (800d2c34).</summary>
     public int GearStep, GearTier = -1, GearTurnLevel;
     public bool FormationCommitted;

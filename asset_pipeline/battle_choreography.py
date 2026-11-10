@@ -21,11 +21,11 @@ class BattleChoreographyCompiler:
         flags,relative = struct.unpack_from('<2H',self.animation,offset)
         return ((flags>>8)&7)+(8 if flags&0x4000 else 0),offset+2+relative
 
-    def controller(self,header,*,linked_effects=False):
+    def controller(self,header,*,linked_effects=False,damage_type=None,combo=None):
         mode,pc = self.header(header)
         if mode not in (4,10,11):raise ValueError('Untranslated choreography controller type.')
         component = 'eye' if mode==10 else 'target'
-        commands,goal,speed,moving,timeout,branch,radius = [],None,0,False,0,None,0;loops=[];climb=0
+        commands,goal,speed,moving,timeout,branch,radius = [],None,0,False,0,None,0;loops=[];climb=0;calls=[]
         for instruction in range(512):
             if not 0<=pc<len(self.animation):raise ValueError('Choreography controller exceeds its resource.')
             op = self.animation[pc]
@@ -50,12 +50,34 @@ class BattleChoreographyCompiler:
                 loops[-1][1]-=1
                 if loops[-1][1]:pc=target
                 else:loops.pop();pc+=3
-            elif linked_effects and op in (0x99,0x9a,0x9b,0x9c,0xce,0xe7):
+            elif linked_effects and op in (0x99,0x9a,0x9b,0x9c,0xcd,0xce,0xe7):
                 commands.append(dict(type='compiler.camera_instruction',args=dict(pc=pc)))
-                pc+=3 if op in (0xce,0xe7) else 1
-            elif linked_effects and op in (0xe0,0xbc,0xca):
+                pc+=3 if op in (0xcd,0xce,0xe7) else 1
+            elif linked_effects and op==0xf8:
+                # Battle 800c1960: branch to op+s16 on the drawing's result kind, as the linked effect controller
+                # evaluates it (battle_effects.py op f8): 4 also matches 7, 8 is the Combo flag 800c4928, bit 7 inverts.
+                kind=self.animation[pc+3]&127
+                if not isinstance(damage_type,int) or kind not in (0,1,2,3,4,5,6,8) or kind==8 and not isinstance(combo,bool):raise ValueError('Untranslated camera controller result branch.')
+                selected=combo if kind==8 else damage_type in (4,7) if kind==4 else damage_type==kind
+                if self.animation[pc+3]&128:selected=not selected
+                pc=pc+struct.unpack_from('<h',self.animation,pc+1)[0] if selected else pc+4
+            elif linked_effects and op in (0xe1,0xe2,0x85):
+                # Kernel e2 pushes a three-byte return address and jumps to op+s16, e1 jumps, 85 returns. The
+                # linked effect controller replays each to keep its own local stack; this pass follows the flow.
                 commands.append(dict(type='compiler.camera_instruction',args=dict(pc=pc)))
-                pc+=3 if op in (0xe0,0xca) else 2
+                if op==0x85:
+                    if not calls:raise ValueError('Camera controller return stack underflow.')
+                    pc=calls.pop()
+                else:
+                    if op==0xe2:
+                        if len(calls)>=32:raise ValueError('Camera controller call stack overflow.')
+                        calls.append(pc+3)
+                    pc+=struct.unpack_from('<h',self.animation,pc+1)[0]
+            elif linked_effects and op in (0xe0,0xbc,0xca,0xcc):
+                # cc (kernel 8001fd2c) only stores the local-data window +88h = program base + s16; the linked
+                # effect controller owns that window (battle_effects.py, op cc).
+                commands.append(dict(type='compiler.camera_instruction',args=dict(pc=pc)))
+                pc+=3 if op in (0xe0,0xca,0xcc) else 2
             elif op==0xf9 and self.animation[pc+1] in (0x2d,0x2e):
                 offset = pc+2+struct.unpack_from('<h',self.animation,pc+2)[0]
                 point = struct.unpack_from('<3h',self.animation,offset)

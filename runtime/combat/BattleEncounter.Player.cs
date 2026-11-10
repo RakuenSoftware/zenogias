@@ -28,11 +28,27 @@ public sealed partial class BattleEncounter
         ref readonly var input=ref _playerAttacks[actor.Slot,actor.Mounted?1:0,State.Chain,cost-1];
         int points=input.ActionPoints<0?actor.Character.ApPerTurn:input.ActionPoints;
         if(points<=0 || State.RemainingAp<points || actor.Character.Gear.Fuel<input.Fuel || (actor.Character.CommandsEnabled&(0x8000>>(cost-1)))!=0)return false;
-        actor.Character.Gear.Fuel-=input.Fuel;State.Chain=input.NextChain;State.RemainingAp=(State.RemainingAp-points)&255;
+        int row=FootDeathblowRow(actor,cost);
+        if(row>=0 && (row>=7 || _footDeathblows[actor.Slot] is not { } deathblows || !deathblows[row].Installed))return false;
+        if(!actor.Mounted && State.InputCount>=State.InputCodes.Length)throw new InvalidOperationException("The turn's on-foot input codes exceed their original seven bytes.");
+        actor.Character.Gear.Fuel-=input.Fuel;State.Chain=row>=0?8+row:input.NextChain;State.RemainingAp=(State.RemainingAp-points)&255;
+        // 800861d0 appends every accepted on-foot input's code after the trigger test.
+        if(!actor.Mounted)State.InputCodes[State.InputCount++]=FootDeathblowPatterns.InputCode(cost);
         State.SelectedTarget=target;actor.CurrentTarget=target;State.PlayerHitMask=1<<target;State.Controls.TargetMask=0;
         if(input.Relocate && !State.FormationCommitted) {State.PlayerPlan.Add(new(BattleActionKind.Relocate,TargetMask:1<<target));State.FormationCommitted=true;}
-        State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:input.DamageRecord,Animation:input.Animation,TargetMask:1<<target));
+        if(row>=0)State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:_footDeathblows[actor.Slot]![row].DamageRecord,Animation:_footDeathblows[actor.Slot]![row].Animation,TargetMask:1<<target));
+        else State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:input.DamageRecord,Animation:input.Animation,TargetMask:1<<target));
         var queue=State.Queue;queue.ExpectedActor=State[State.Cycle.Slot];queue.ExpectedProgram=BattleProgram.PlayerAttack;queue.Requested=checked(queue.Requested+1);return true;
+    }
+    /// <summary>
+    /// The on-foot Deathblow row an input would trigger now, or -1. Retail 80081e14: only an X input (kind 4) is tested,
+    /// with the turn's earlier codes (80085eb4) and at least three AP left (80081e3c); the row's learned bit is ability
+    /// word 0 of the character (8006ecf4+id*20h).
+    /// </summary>
+    public int FootDeathblowRow(BattleParticipant actor,int cost)
+    {
+        if(actor.Mounted || cost!=3 || _footPatterns==null || State.RemainingAp<3)return -1;
+        return _footPatterns.Row(State.InputCodes.AsSpan(0,State.InputCount),actor.Character.Abilities0);
     }
     /// <summary>The Gear attack table the current mounted player uses, or empty.</summary>
     public ReadOnlySpan<BattleGearAttack> GearAttacks=>State.Cycle.Slot is >=0 and <3 && State[State.Cycle.Slot].Mounted && _gearAttacks[State.Cycle.Slot] is { } table?table:ReadOnlySpan<BattleGearAttack>.Empty;

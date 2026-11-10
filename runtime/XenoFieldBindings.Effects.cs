@@ -99,6 +99,7 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
                         }
                         Record(prefix+"offset_vector",_=>registers.OffsetVector,(_,value)=>registers.OffsetVector=value,static value=>new Vector3(value.GetProperty("x").GetSingle(),value.GetProperty("y").GetSingle(),value.GetProperty("z").GetSingle()),prefix+"offset_vector/x",prefix+"offset_vector/y",prefix+"offset_vector/z");break;
                     case "motion_speed":registers.MotionSpeed=field.Value.GetDouble();Number(prefix+"motion_speed",_=>registers.MotionSpeed,(_,value)=>registers.MotionSpeed=value);break;
+                    case "velocity_scale":registers.VelocityScale=field.Value.GetDouble();Number(prefix+"velocity_scale",_=>registers.VelocityScale,(_,value)=>registers.VelocityScale=value);break;
                     case "position":
                         registers.Position=new(field.Value.GetProperty("x").GetSingle(),field.Value.GetProperty("y").GetSingle(),field.Value.GetProperty("z").GetSingle());
                         for (int index=0;index<3;index++)

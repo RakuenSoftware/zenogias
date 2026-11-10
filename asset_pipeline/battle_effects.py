@@ -56,6 +56,7 @@ class BattleEffectCompiler:
         self.action_roots={}
         self.shared_locals={}
         self.constant_locals={}
+        self.stored_locals={}
         self.pause_locals=set()
 
     def source(self,bank):
@@ -161,6 +162,29 @@ class BattleEffectCompiler:
         if isinstance(character,bool) or not isinstance(character,int) or not 0<=character<11 or not 0<=actor<3 or bank not in self.sources:raise ValueError('Unverified party opening binding.')
         return self.on_foot_action(bank,actor,actor,animation,-1,profile=character,opening=True)
 
+    def foot_action_convertible(self,character,actor,target,attack,damage_types,*,preceding=(),**options):
+        """Dry-run on-foot actions on a scratch compiler that shares only the decoded source caches.
+
+        The cross-program state a later compile checks against (shared data-window bytes, constant sound
+        operands, pause operands) is copied, so a drawing that would conflict with installed ones fails here too.
+        Nothing is registered on this compiler; decoded sprite frames may be cached on the shared sprites.
+        """
+        from copy import deepcopy
+        probe=BattleEffectCompiler.__new__(BattleEffectCompiler);probe.__dict__.update(self.__dict__)
+        for name in ('models','actors','catalog','roots'):setattr(probe,name,[])
+        for name in ('owner_by_actor','owner_by_identifier','target_animations','interruptions','pool_ordinals','action_roots','model_offsets','model_textures'):setattr(probe,name,{})
+        for name in ('audio_requests','dynamic_controllers','cancellable_owners'):setattr(probe,name,set())
+        probe.actor_pool={} if self.actor_pool is not None else None
+        probe.world={name:deepcopy(self.world[name]) for name in ('_shared','_voices') if name in self.world}
+        for name in ('frame_styles','frame_view_counts','directional_banks','shared_locals','constant_locals','pause_locals','stored_locals'):setattr(probe,name,deepcopy(getattr(self,name)))
+        try:
+            # The drawings an install compiles before this one, so shared-byte conflicts appear in install order.
+            for earlier in preceding:
+                for damage_type in damage_types:probe.on_foot_action(character,actor,target,earlier,damage_type,**options)
+            for damage_type in damage_types:probe.on_foot_action(character,actor,target,attack,damage_type,**options)
+        except ValueError:return False
+        return True
+
     def on_foot_action(self,character,actor,target,attack,damage_type,*,reaction=False,movement=False,destination_path=None,profile=None,dynamic_target=False,custom_program=None,grapple=None,opening=False):
         """Compile an on-foot attack, reaction, enemy death or travel pose.
 
@@ -181,7 +205,7 @@ class BattleEffectCompiler:
         # Reaction poses are the party/enemy bank programs a hit or an A4 (target animation) selects. Pose 7
         # of the party bank is selected by an A4 in an enemy attack of world-map region 2 (configuration
         # 1, region 2); it compiles through the same strict opcode set as the hit poses.
-        elif custom_program is None and (damage_type not in (-1,0,4,5,6) or (reaction and (character not in self.sources or (attack not in (7,8,9,10,12,14,15) and not death))) or (not reaction and not ((not isinstance(character,(str,bool)) and character in range(11) and 0<=attack<7) or (isinstance(character,str) and character.startswith('party.base.') and attack in ((23,) if opening else (17,19,30))) or (isinstance(character,str) and character.startswith('enemy.') and character in self.sources and 0<=attack<struct.unpack_from('<H',self.sources[character])[0])))):raise ValueError(f'Unverified on-foot sprite program: bank={character!r} actor={actor} target={target} animation={attack} damage={damage_type}.')
+        elif custom_program is None and (damage_type not in (-1,0,4,5,6) or (reaction and (character not in self.sources or (attack not in (7,8,9,10,12,14,15) and not death))) or (not reaction and not ((not isinstance(character,(str,bool)) and character in range(11) and 0<=attack<14) or (isinstance(character,str) and character.startswith('party.base.') and attack in ((23,) if opening else (17,19,30))) or (isinstance(character,str) and character.startswith('enemy.') and character in self.sources and 0<=attack<struct.unpack_from('<H',self.sources[character])[0])))):raise ValueError(f'Unverified on-foot sprite program: bank={character!r} actor={actor} target={target} animation={attack} damage={damage_type}.')
         if destination_path is not None and (not isinstance(destination_path,(tuple,list)) or not destination_path):raise ValueError('Invalid original battle destination binding.')
         if self.clock_path is None:raise ValueError('Basic attack playback requires the actor clock.')
         self.world.setdefault('_voices',dict(enabled=True,seen=0))
@@ -205,7 +229,7 @@ class BattleEffectCompiler:
         identifier=f'battle.{"movement" if movement else "reaction" if reaction else "opening" if opening else "playback"}.{actor}.{"target" if shared_target else target}.{attack}.{damage_type}'
         if profile is not None:identifier+=f'.character.{profile}'
         if custom_program is not None:identifier+=f'.script.{script_bank}.{header}'+('.grapple.'+'.'.join(map(str,grapple)) if grapple is not None else '')
-        root=self.controller(identifier,script_bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(**(dict(drawing_bank=bank) if custom_program is not None else {}),pool_group='reaction.'+actor if reaction else 'opening.'+actor if opening else 'movement' if movement else 'attack',camera_mode='fit',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,one_cycle=isinstance(character,str) and character.startswith('party.base.') and attack==17,recipient_iteration=shared_target and not reaction,looping_travel=movement and attack==2,source_scale_path=self.geometry.get(actor,{}).get('source_scale_path'),voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,context=dict(target=target,origin=actor),terrain_contact=True,**(dict(target_slot_path=['battle','attack_origin_slot' if reaction else 'attack_drawing_target'],target_path=['battle','attack_origin_actor' if reaction else 'attack_target_actor'],target_extent_path=['battle','attack_origin_extent' if reaction else 'attack_target_extent'],target_height_path=['battle','attack_origin_height' if reaction else 'attack_target_height'],target_camera_path=['battle','attack_origin_camera_actors' if reaction else 'attack_camera_actors']) if shared_target else {})))
+        root=self.controller(identifier,script_bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(**(dict(drawing_bank=bank) if custom_program is not None else {}),pool_group='reaction.'+actor if reaction else 'opening.'+actor if opening else 'movement' if movement else 'attack',camera_mode='fit',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,one_cycle=isinstance(character,str) and character.startswith('party.base.') and attack==17,recipient_iteration=shared_target and not reaction,looping_travel=movement and attack==2,source_scale_path=self.geometry.get(actor,{}).get('source_scale_path'),voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,**(dict(combo=False) if not reaction and not movement and not isinstance(character,(str,bool)) and character in range(11) else {}),context=dict(target=target,origin=actor),terrain_contact=True,**(dict(target_slot_path=['battle','attack_origin_slot' if reaction else 'attack_drawing_target'],target_path=['battle','attack_origin_actor' if reaction else 'attack_target_actor'],target_extent_path=['battle','attack_origin_extent' if reaction else 'attack_target_extent'],target_height_path=['battle','attack_origin_height' if reaction else 'attack_target_height'],target_camera_path=['battle','attack_origin_camera_actors' if reaction else 'attack_camera_actors']) if shared_target else {})))
         if shared_target and not reaction:root['flow']['enter'].append(dict(op='copy',path=['battle','attack_drawing_target'],value_path=['battle','attack_initial_target']))
         source_scale_path=self.geometry.get(actor,{}).get('source_scale_path')
         if source_scale_path:
@@ -257,7 +281,7 @@ class BattleEffectCompiler:
         camera_commands=None
         if mode in (10,11):
             from .battle_choreography import BattleChoreographyCompiler
-            _,camera_commands=BattleChoreographyCompiler(None,animation=data).controller(header,linked_effects=True)
+            _,camera_commands=BattleChoreographyCompiler(None,animation=data).controller(header,linked_effects=True,damage_type=context.get('damage_type'),combo=context.get('combo'))
             self.dynamic_controllers.add(identifier)
         # Mode 14 is an ordinary sprite task: 80023468 (table 80018664) gives it the sprite task layout of
         # mode 0 on the creator's own bank, 80024730 (table 800186a4) runs no mode setup and 80025224
@@ -395,7 +419,7 @@ class BattleEffectCompiler:
             start=pc
             pc_nodes.setdefault(start,str(step))
             pc+=1
-            if camera_commands is not None and op in (0x99,0x9a,0x9b,0x9c,0xce,0xe7):
+            if camera_commands is not None and op in (0x99,0x9a,0x9b,0x9c,0xcd,0xce,0xe7):
                 if mode!=10:raise ValueError('Radial target-camera controllers require their original origin policy.')
                 live=['presentation','camera','live']
                 if op==0x9b:emit(effects=[dict(op='copy',path=own+['camera_ratio'],value_path=live+['ratio'])])
@@ -403,11 +427,12 @@ class BattleEffectCompiler:
                 elif op==0xe7:
                     value=struct.unpack_from('<h',data,pc)[0]
                     emit(effects=[dict(op='math',path=own+['camera_ratio'],operator='add',value=value*2,bits=16,signed=True)])
-                elif op==0xce:
+                elif op in (0xcd,0xce):
+                    # Kernel cd (8001ff0c) adds to rotation x and ce (8001ffc0) to rotation y, 8 units per step.
                     packed=struct.unpack_from('<H',data,pc)[0]
                     if packed&0x1e00:raise ValueError('Radial camera rotation needs a relative whole-root turn.')
                     value=packed&511;value=value-512 if value&256 else value
-                    emit(effects=[dict(op='add',path=own+['rotation','y'],value=value*math.tau/512)])
+                    emit(effects=[dict(op='add',path=own+['rotation','x' if op==0xcd else 'y'],value=value*math.tau/512)])
                 else:
                     updates=[dict(op='copy',path=own+['radius'],value_path=live+['distance'])]
                     if op==0x9c:updates=[dict(op='copy',path=own+['radius'],value_path=live+['projection']),dict(op='math',path=own+['radius'],operator='mul',value=4096,bits=32,signed=True),dict(op='math',path=own+['radius'],operator='div',value_path=own+['camera_ratio'],bits=32,signed=True)]
@@ -425,7 +450,10 @@ class BattleEffectCompiler:
                 address=state.get('data_window',-len(data)-128)+(selector&127)
                 if not selector&128 or not 0<=address<len(data):raise ValueError('Untranslated indexed battle sprite sound local.')
                 sound_operand=state['external_values'].get(address,data[address])
-                if address not in state['external_values']:self.constant_locals[(bank,address)]=sound_operand
+                if address not in state['external_values']:
+                    # A byte another drawing stores to persists in the bundle, so its read is not a constant either.
+                    if any(value!=sound_operand for value in self.stored_locals.get((bank,address),())):raise ValueError(f'A mutable shared drawing operand needs live conversion: bank={bank} address={address:#x} old={sound_operand} new={sorted(self.stored_locals[(bank,address)])} owner={identifier}.')
+                    self.constant_locals[(bank,address)]=sound_operand
                 pc+=2;op=0xb9
             if op==0x82 and context.get('looping_travel'):
                 if approach is not None or calls or stack_pointer!=16:raise ValueError('Unbalanced looping travel program.')
@@ -643,7 +671,16 @@ class BattleEffectCompiler:
                     nodes[key]['transitions']=[dict(automatic=True,when=dict(path=['battle','attack_next_target'],op='gte',value=0),effects=[dict(op='copy',path=['battle','attack_drawing_target'],value_path=['battle','attack_next_target'])],to=pc_nodes[destination]),dict(automatic=True,effects=[dict(op='copy',path=['battle','attack_drawing_target'],value_path=['battle','attack_initial_target'])],to=str(step))]
                     self.dynamic_controllers.add(identifier)
                     continue
-                if not isinstance(damage,int) or kind not in (0,4,5):raise ValueError(f'Untranslated battle sprite result branch: controller={identifier} bank={bank} pc={start:#x} kind={kind} damage={damage}.')
+                if kind==8:
+                    # Retail 800c199c: kind 8 tests 800c4928, which only the Combo handler 8008c4a8 sets (8008c570) and
+                    # the end of the command phase clears (80080ac0). A drawing played outside Combo sees it clear.
+                    if not isinstance(context.get('combo'),bool):raise ValueError('A Combo drawing branch needs its known Combo state.')
+                    selected=context['combo']
+                    if data[pc+2]&128:selected=not selected
+                    pc=start+struct.unpack_from('<h',data,pc)[0] if selected else pc+3
+                    continue
+                # Retail 800c19c8..800c1a20 (table 80070e04): kinds 0..3, 5 and 6 test the result byte for equality.
+                if not isinstance(damage,int) or kind not in (0,1,2,3,4,5,6):raise ValueError(f'Untranslated battle sprite result branch: controller={identifier} bank={bank} pc={start:#x} kind={kind} damage={damage}.')
                 # Retail800c19f4 groups damage kinds4 and7 in the same branch.
                 # The source's high bit inverts the selected predicate.
                 selected=damage in (4,7) if kind==4 else damage==kind
@@ -923,13 +960,13 @@ class BattleEffectCompiler:
                     if identity is None and op!=0xd6:stack_maximum[address]=value
                     if op==0xd6:
                         if identity in self.constant_locals or identity in self.pause_locals:raise ValueError('Mutable indexed byte requires a live operand.')
-                        if identity is not None:state['external_values'].pop(address,None)
+                        if identity is not None:state['external_values'].pop(address,None);self.stored_locals.setdefault(identity,set()).add(-1)
                         emit(effects=[dict(op='math',path=path,operator='add',value=value,bits=8,signed=False)])
                         self.dynamic_controllers.add(identifier)
                         continue
                     if identity in self.constant_locals and self.constant_locals[identity]!=value:raise ValueError(f'A mutable shared drawing operand needs live conversion: bank={bank} address={address:#x} old={self.constant_locals[identity]} new={value} owner={identifier}.')
                     if identity in self.pause_locals and value>=128:raise ValueError('A mutable shared global-pause operand needs live conversion.')
-                    if identity is not None:state['external_values'][address]=value
+                    if identity is not None:state['external_values'][address]=value;self.stored_locals.setdefault(identity,set()).add(value)
                     emit(effects=[dict(op='set',path=path,value=value)])
                     if op==0xe6:
                         # 80020ddc clears the byte after the one 8001fba4 resolved, in the same
@@ -939,6 +976,7 @@ class BattleEffectCompiler:
                             if not following<len(data):raise ValueError('Missing shared sprite local window.')
                             successor=(bank,following)
                             if successor in self.constant_locals and self.constant_locals[successor]!=0:raise ValueError(f'A mutable shared drawing operand needs live conversion: bank={bank} address={following:#x} old={self.constant_locals[successor]} new=0 owner={identifier}.')
+                            self.stored_locals.setdefault(successor,set()).add(0)
                             if successor not in self.shared_locals:
                                 values=self.world.setdefault('_shared',dict(bytes=[]))['bytes'];self.shared_locals[successor]=len(values);values.append(data[following])
                             state['external_values'][following]=0
@@ -1282,11 +1320,43 @@ class BattleEffectCompiler:
                     if not 0<=address<16 or stack_values[address] is None:raise ValueError('Missing angle stack operand.')
                     operand=stack_values[address]
                 emit([dict(type='sprite.style',args=dict(actor=actor),args_from=dict(angle_delta=own+['rotation','z']))],effects=[dict(op='copy' if 'value_path' in operand else 'set',path=own+['move_operand'],**operand),dict(op='math',path=own+['move_operand'],operator='bit_and',value=255,bits=8,signed=True),dict(op='copy',path=own+['rotation','z'],value_path=own+['move_operand'],scale=-math.tau/4096)])
+            elif op==0xc3 and data[pc]==0x68:
+                # Battle 800b3fa8 selects the alternate set (+4c) when the signed byte +af is negative, else the primary
+                # (+48). Every Battle store to +af writes a pose below 80h (800b93f8, 800b946c, 800b99ec: 11h/1ch,
+                # 800bfe14: status icons, 800c1448: 3fh) and the word stores to +ac (800b4540, 800b4b30, 800b5998,
+                # 800b90dc, 800bb508, 800bf838, 800c002c, 800c1c74) change only its low bits, so the primary set is
+                # selected; with the primary current, 800222bc changes no frames (see c3 69 below).
+                if state.get('alternate_frames'):raise ValueError('Untranslated alternate sprite frame set.')
+                pc+=1
+            elif op==0xc3 and data[pc]==0x69:
+                # Battle 800b3f88 reselects the frame set its +b0 bit 400h names: the alternate (+4c) when set, else
+                # the primary (+48) through 800222bc, which rebuilds frames only when the set differs from the current
+                # one (+44). Only 800210f0 (op 90), c3 68 and c3 69 itself set that bit, and none of them is converted,
+                # so the drawing is on its primary set and nothing changes; 800222bc's VRAM origin reset (800591ad) has
+                # no consumer because frames are decoded from the bundle's own tile data.
+                if state.get('alternate_frames'):raise ValueError('Untranslated alternate sprite frame set.')
+                pc+=1
             elif op==0xc3 and data[pc]==4:
                 pc+=1;state.pop('grapple',None);key=str(step);emit();transitions=[]
                 for candidate,roots in state.pop('grapple_roots',{}).items():
                     transitions.append(dict(automatic=True,when=dict(path=list(context['target_path']),value=candidate),commands=[dict(type='actor.detach',args=dict(actor=root)) for root in sorted(roots)],to=str(step)))
                 transitions.append(dict(automatic=True,to=str(step)));nodes[key]['transitions']=transitions;self.dynamic_controllers.add(identifier)
+            elif op==0xe8 and data[pc]==0x17:
+                # Battle 800c136c: e8 runs c3 sub-operation 17h (800b4988) on the byte 8001fba4 resolves from the
+                # selected local: the velocity is multiplied by that signed byte over 64, as ec 17 does immediately.
+                selector=data[pc+1];pc+=2
+                if selector&128:
+                    address=state.get('data_window',-len(data)-128)+(selector&127);identity=(bank,address)
+                    if not 0<=address<len(data):raise ValueError('Missing velocity scale operand window.')
+                    if identity not in self.shared_locals:
+                        values=self.world.setdefault('_shared',dict(bytes=[]))['bytes'];self.shared_locals[identity]=len(values);values.append(data[address])
+                    operand=dict(value_path=['battle_effects','_shared','bytes',str(self.shared_locals[identity])])
+                else:
+                    address=stack_pointer+selector
+                    if not 0<=address<16 or stack_values[address] is None:raise ValueError('Missing velocity scale stack operand.')
+                    operand=stack_values[address]
+                self.world[identifier].setdefault('velocity_scale',0.0)
+                emit([dict(type='actor.motion',args=dict(actor=actor),args_from=dict(velocity_scale=own+['velocity_scale']))],effects=[dict(op='copy' if 'value_path' in operand else 'set',path=own+['move_operand'],**operand),dict(op='math',path=own+['move_operand'],operator='bit_and',value=255,bits=8,signed=True),dict(op='copy',path=own+['velocity_scale'],value_path=own+['move_operand'],scale=1/64)])
             elif op==0xec and data[pc]==0x17:
                 value=struct.unpack_from('<b',data,pc+1)[0];pc+=2
                 emit([dict(type='actor.motion',args=dict(actor=actor,velocity_scale=value/64))])

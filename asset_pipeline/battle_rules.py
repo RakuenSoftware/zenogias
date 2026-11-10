@@ -1386,6 +1386,36 @@ class BattleRulesCompiler:
         return list(overlay[0x800c34b4-0x8006faf0:0x800c34b4-0x8006faf0+24])
 
     @staticmethod
+    def foot_deathblow_combos(disc):
+        """The on-foot Deathblow input patterns and the deathblow row each one selects.
+
+        Retail 80085eb4 (an X input, the 3-AP button, kind 4) compares the turn's input codes
+        ([800c3eac]+2cch, seven bytes, ffh after the [+2d6h] codes; 0 = X, 2 = 1-AP, 3 = 2-AP input)
+        with the thirteen seven-byte patterns of 800c3160. Pattern i selects byte i of the
+        command-loadout table 800c31ac[+56h] (jump tables 80070280 and 800702b8 subtract i from 12
+        and read table[12-(12-i)]), and fires when that deathblow row is learned. 800861d0 then
+        sets the chain to row+8, and 80087af0 queues attack record row+7.
+        """
+        import hashlib
+        import struct
+        from .xenogears_disc import unpack
+        overlay=unpack(disc.file(disc.dirs[1]+14))
+        if hashlib.sha256(overlay).hexdigest()!='1830b4ef1fe37129972fc310dfad534f8161d6c0b123e74254c3711334a3e291':
+            raise ValueError('Unverified retail deathblow pattern tables.')
+        base=0x8006faf0;word=lambda address:struct.unpack_from('<I',overlay,address-base)[0]
+        for table,ladder in ((0x80070280,0x80085f6c),(0x800702b8,0x80086464)):
+            if [word(table+4*index) for index in range(13)]!=[ladder+4*index for index in range(13)]:raise ValueError('Unverified deathblow pattern dispatch.')
+        patterns=[list(overlay[word(0x800c3160+4*index)-base:word(0x800c3160+4*index)-base+7]) for index in range(13)]
+        for pattern in patterns:
+            length=pattern.index(255) if 255 in pattern else 7
+            if not 1<=length<=4 or any(code not in (0,2,3) for code in pattern[:length]) or any(code!=255 for code in pattern[length:]):raise ValueError('Unverified deathblow input pattern.')
+        tables={word(0x800c31ac+4*loadout) for loadout in range(12)}
+        if len(tables)!=1:raise ValueError('Command loadouts select different deathblow rows.')
+        rows=list(overlay[tables.pop()-base:][:13])
+        if sorted(rows)!=list(range(13)):raise ValueError('Unverified deathblow row table.')
+        return dict(patterns=patterns,rows=rows)
+
+    @staticmethod
     def attack_descriptor(attack):
         """Bytes 20h..23h of a 40-byte attack record.
 

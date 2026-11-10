@@ -20,6 +20,8 @@ public sealed partial class BattleEncounter
     private readonly BattleItem[] _items=new BattleItem[48];
     private readonly BattlePlayerAttack[,,,] _playerAttacks=new BattlePlayerAttack[3,2,8,3];
     private readonly BattleGearAttack[]?[] _gearAttacks=new BattleGearAttack[]?[3];
+    private readonly BattleFootDeathblow[]?[] _footDeathblows=new BattleFootDeathblow[]?[3];
+    private readonly FootDeathblowPatterns? _footPatterns;
     private readonly BattleTechnique?[][][] _techniques=[[new BattleTechnique?[16],new BattleTechnique?[16]],[new BattleTechnique?[16],new BattleTechnique?[16]],[new BattleTechnique?[16],new BattleTechnique?[16]]];
     private readonly GearSpecialOption?[]?[] _specialOptions=new GearSpecialOption?[]?[3];
     private readonly CombatCommand[] _calculate=new CombatCommand[BattleState.SlotCount];
@@ -57,6 +59,7 @@ public sealed partial class BattleEncounter
                 _menuRoutes[page,direction]=new(destination,mask,alternate,alternateMask);
             }
         }
+        if(source.TryGetProperty("deathblow_patterns",out var footPatterns))_footPatterns=FootDeathblowPatterns.Import(footPatterns);
         var items=source.GetProperty("items");if (items.GetArrayLength()!=48) throw new ArgumentException("Invalid original consumable table.");
         for (int index=0;index<48;index++)
         {
@@ -219,6 +222,18 @@ public sealed partial class BattleEncounter
                                 _gearAttacks[slot]=table;
                             }
                             if(gear>=0 && profile.TryGetProperty("special_options",out var specialOptions))LoadSpecialOptions(slot,actor,profile.GetProperty("records"),specialOptions);
+                            if(gear<0 && profile.TryGetProperty("foot_deathblows",out var footDeathblows))
+                            {
+                                if(footDeathblows.GetArrayLength()!=7 || _footPatterns==null)throw new ArgumentException("Invalid original on-foot Deathblow table.");
+                                var table=new BattleFootDeathblow[7];
+                                for(int row=0;row<7;row++)
+                                {
+                                    var entry=footDeathblows[row];int entryRecord=entry.GetProperty("record").GetInt32(),entryAnimation=entry.GetProperty("animation").GetInt32();bool installed=entry.GetProperty("installed").GetBoolean();
+                                    if(entryRecord!=7+row || entryAnimation!=7+row || installed && (entryRecord>=profile.GetProperty("records").GetArrayLength() || profile.GetProperty("records")[entryRecord].ValueKind==JsonValueKind.Null))throw new ArgumentException("Invalid original on-foot Deathblow definition.");
+                                    table[row]=new(entryRecord,entryAnimation,installed);
+                                }
+                                _footDeathblows[slot]=table;
+                            }
                             var inputs=profile.GetProperty("inputs");if(inputs.GetArrayLength()!=8)throw new ArgumentException("Missing original attack input choices.");
                             for(int step=0;step<8;step++)
                             {
