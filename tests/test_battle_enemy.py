@@ -93,6 +93,15 @@ class BattleEnemyTests(unittest.TestCase):
         for selector in (12,20,24):
             with self.subTest(selector=selector),self.assertRaisesRegex(ValueError,'word-property'):self.compile(f'2c 03 {selector:02x} 01 fd ff ff ff')
 
+    def test_other_row_ally_filters_row_and_body(self):
+        # 44 (8007c33c): the 4b loop for an unmounted enemy in another row than the acting enemy's.
+        flow=self.compile('44 02 00 00 fd ff ff ff')
+        conditions=[edge['when'] for node,body in flow['nodes'].items() if '.count.' in node for edge in body['transitions'] if 'when' in edge]
+        self.assertTrue(conditions)
+        for condition in conditions:
+            self.assertIn(dict(path=condition['all'][0]['path'][:2]+['row'],op='ne',value_path=['battle_slots','3','row']),condition['all'])
+            self.assertIn(dict(path=condition['all'][0]['path'][:2]+['mounted'],value=False),condition['all'])
+
     def effects(self,flow):
         return [effect for _,edge in self.edges(flow) for effect in edge.get('effects',[])]
 

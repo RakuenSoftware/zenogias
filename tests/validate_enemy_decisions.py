@@ -487,6 +487,24 @@ def main():
                         finish(cpu,0x8007cb20);selected=struct.unpack('<H',cpu.mem_read(0xd3424,2))[0];after=struct.unpack('<I',cpu.mem_read(0x8005a1fc&0x1fffffff,4))[0]
                         state['battle_ai']['enemies']['3']['words']['2']=0xbeef;code+=bytes.fromhex('fdffffff');choices+=1
                         case(f'mounted_ally_{seed}_{mounted}_{hidden}_{sorted(statuses.items())}_{protected}_{allow}',BattleEnemyCompiler(code,0,len(code),3),state,[(['random_seed'],after),(['battle_ai','enemies','3','words','2'],selected)])
+            # Other-row ally 44 (8007c33c): the 4b loop for unmounted enemies whose row byte (800c3eb4) differs
+            # from the acting enemy's (slot 3).
+            assert table_handler(0x44)==0x8007c33c
+            others=0
+            for seed in (0,1,2,77,0x12345678):
+                for rows,mounted,hidden,statuses,protected in (({},(),(),{},()),({4:1},(),(),{},()),({4:1,5:1,8:2},(),(),{},()),({4:1,5:1,8:2},(5,),(),{},()),({4:1,5:1,8:2},(),(4,),{},()),
+                        ({4:1,5:1,8:2},(),(),{5:2,8:0x4000},()),({4:1,5:1,8:2},(),(),{},(4,8)),({0:1,1:1,4:1},(),(),{},()),({4:0,5:3,8:3},(),(),{},())):
+                    for allow in (0,1):
+                        code=bytes((0x44,2,allow,0));cpu=kislev(code);state=world(seed);cpu.mem_write(0x8005a1fc&0x1fffffff,struct.pack('<I',seed));cpu.mem_write(0xd3424,struct.pack('<H',0xbeef))
+                        for slot in range(11):
+                            filled=slot in (0,1,3,4,5,8);row=rows.get(slot,0)
+                            state['battle_slots'][str(slot)].update(filled=filled,row=row,hidden=slot in hidden,mounted=slot in mounted and filled,status7c=statuses.get(slot,0) if filled else 0,status84=32 if slot in protected and filled else 0)
+                            cpu.mem_write(0xd2dcc+slot,bytes([int(filled)]));cpu.mem_write(0xc3eb7+slot*0x1c,bytes([128 if slot in hidden else 0]));cpu.mem_write(0xc3eb4+slot*0x1c,bytes([row]));cpu.mem_write(0xccd64+slot*0x170,struct.pack('<H',statuses.get(slot,0)))
+                            cpu.mem_write(0xccd6c+slot*0x170,struct.pack('<H',32 if slot in protected else 0));cpu.mem_write(0xd32a1+slot*8,bytes([int(slot in mounted and filled)]))
+                        finish(cpu,0x8007c33c);selected=struct.unpack('<H',cpu.mem_read(0xd3424,2))[0];after=struct.unpack('<I',cpu.mem_read(0x8005a1fc&0x1fffffff,4))[0]
+                        state['battle_ai']['enemies']['3']['words']['2']=0xbeef;code+=bytes.fromhex('fdffffff');others+=1
+                        case(f'other_row_ally_{seed}_{sorted(rows.items())}_{mounted}_{hidden}_{sorted(statuses.items())}_{protected}_{allow}',BattleEnemyCompiler(code,0,len(code),3),state,[(['random_seed'],after),(['battle_ai','enemies','3','words','2'],selected)])
+            print(f'XENO_ENEMY_OTHER_ROW_ALLY_SOURCE_PASS opcode=44 cases={others}')
             # Forced turn 73 (8007e8e0): 800d2dc0 = first masked slot + 1; the selector's use of it is checked
             # against 800723e0 by validate_battle_readiness.py.
             for mask in (1,8,0x18,0x400,0x7ff,0):

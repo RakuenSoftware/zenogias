@@ -372,7 +372,10 @@ class BattleEnemyCompiler:
                 if b==1:
                     mask=self.variable('words',c);output=self.base+['fixed',str(a)]
                     self.nodes[name]=dict(transitions=[edge((target,cursor),[copy(output,['battle_slots',str(candidate),'gear_hp'])] if candidate<11 else [set_(output,0)],dict(path=mask,op='mask',value=1<<candidate) if candidate<11 else None) for candidate in range(12)]);continue
-            elif op==0x4b:
+            elif op in (0x4b,0x44):
+                # Retail 8007c33c (44) is the same loop with two other filters: the candidate's row byte
+                # (800c3eb4 + slot*0x1c) differs from the acting enemy's own, and it is not mounted
+                # (800d32a1 + slot*8 zero). The acting enemy always fails the row test.
                 # Retail 8007cb20 clears word[a], collects the enemy slots 3..10
                 # that pass 8007a628 (filled 800d2dcc, visibility byte 800c3eb7
                 # zero, status +7c without c002 and, when b is zero, +84
@@ -384,7 +387,8 @@ class BattleEnemyCompiler:
                 output=self.variable('words',a);remaining=self.scratch+['quotient'];done=key(target,cursor)
                 def candidate(slot):
                     actor=['battle_slots',str(slot)]
-                    return {'all':[dict(path=actor+['filled'],value=True),dict(path=actor+['hidden'],value=False),{'not':dict(path=actor+['entity_status7c'],op='mask',value=0xc002)}]+([dict(path=actor+['protected'],value=False)] if b==0 else [])+[dict(path=actor+['mounted'],value=True)]}
+                    placement=[dict(path=actor+['mounted'],value=True)] if op==0x4b else [dict(path=actor+['row'],op='ne',value_path=['battle_slots',str(self.slot),'row']),dict(path=actor+['mounted'],value=False)]
+                    return {'all':[dict(path=actor+['filled'],value=True),dict(path=actor+['hidden'],value=False),{'not':dict(path=actor+['entity_status7c'],op='mask',value=0xc002)}]+([dict(path=actor+['protected'],value=False)] if b==0 else [])+placement}
                 self.nodes[name]=dict(transitions=[dict(automatic=True,effects=[set_(output,0)],to=name+'.count.3')])
                 for slot in range(3,11):
                     following=name+f'.count.{slot+1}' if slot<10 else name+'.draw'
