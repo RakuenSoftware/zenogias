@@ -39,6 +39,6 @@ public sealed partial class BattleRewards
             foreach (var row in primary) if (row.Length!=7) throw new ArgumentException("Invalid proficiency requirement count.");
             unlocks[id]=new() { Primary=primary,Levels=required,Secondary=secondary,DerivedPhysical=physical,DerivedEther=ether };
         }
-        return new() { GrowthProfiles=growth,Thresholds=thresholds,ApThresholds=ap,UnlockProfiles=unlocks,ResultCode=1,StandardProgression=source.GetProperty("standard_progression").GetBoolean(),AdvancedDeathblows=source.GetProperty("advanced_deathblows").GetBoolean(),SilentResult=source.GetProperty("silent_result").GetBoolean() };
+        return new() { GrowthProfiles=growth,Thresholds=thresholds,ApThresholds=ap,UnlockProfiles=unlocks,ResultCode=1,StandardProgression=source.GetProperty("standard_progression").GetBoolean(),SilentResult=source.GetProperty("silent_result").GetBoolean() };
     }
 }

@@ -108,7 +108,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         ReadDependency("presentation/actor_tick","_event_clock");
         ReadOnlyText("encounters/controlled_actor",_=>scene.ControlEnabled?scene.PlayerId:"");
         ReadDependency("encounters/controlled_actor","_event_clock");
-        RegisterCameraState(program);RegisterBattleDrawingState(program,campaign);
+        RegisterCameraState(program);RegisterBattleDrawingState(program,campaign);RegisterPlayerControlState();
         if (field.Cinematic!=null)
             foreach (string resource in new[]{"gear_positions","gear_home"})
             {
@@ -166,6 +166,9 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             // fe 05 compares the body's current walkmesh layer (entity +0x10), which the renderer owns.
             ReadOnlyInteger("entities/"+actorId+"/walkmesh_layer",_=>scene.ActorWalkmeshes.GetValueOrDefault(actorId));
             ReadDependency("entities/"+actorId+"/walkmesh_layer","_event_clock");
+            // Movement classes are flags0 bits 0x100/0x200/0x400 (8007c298: (flags0>>8)&7 against the material's blocked classes).
+            ReadOnlyInteger("entities/"+actorId+"/movement_class",_=>(body.Flags0>>8)&7);
+            ReadDependency("entities/"+actorId+"/movement_class","entities/"+actorId+"/flags0");
             ReadOnlyBoolean("encounters/dialogues/"+actorId,_=>scene.Dialogues.ContainsKey(actorId));
             ReadDependency("encounters/dialogues/"+actorId,"_event_clock");
             // Source script coordinates address the actual actor root. No script-position bank is copied each tick.
@@ -486,6 +489,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         }
         if (type is "camera.point" or "camera.capture" or "camera.script" or "camera.frustum_offset" or "camera.view_rotation" or "camera.hold" or "camera.follow" or "camera.geometry") return BindCamera(command);
         if (type is "actor.motion" or "actor.motion_reset" or "actor.motion_step" or "actor.motion_steer") return BindActorMotion(command);
+        if (type == "actor.control") return BindControlTransfer(command);
         if (type is "actor.move" or "actor.jump" or "actor.follow" or "actor.walk_heading" or "actor.stop") return BindActorTravel(command);
         if (type is "party.move" or "party.face") return BindPartyTravel(command);
         if (type is "actor.reinitialize" or "party.regroup") return BindPartyReinitialization(command);

@@ -16,7 +16,7 @@ public sealed partial class XenoWorld
         writer.WriteNumberValue(GeometryRegisters.At21A6); writer.WriteNumberValue(GeometryRegisters.At21AA); writer.WriteNumberValue(GeometryRegisters.At21A8); writer.WriteEndArray();
         writer.WriteStartArray("script_registers"); foreach (ushort register in ScriptRegisters) writer.WriteNumberValue(register); writer.WriteEndArray();
         writer.WriteStartArray("marker_registers"); foreach (ushort register in MarkerRegisters) writer.WriteNumberValue(register); writer.WriteEndArray();
-        writer.WriteNumber("record_overwrites",RecordOverwrites);
+        writer.WriteNumber("record_overwrites",RecordOverwrites); writer.WriteBoolean("advanced_deathblows",AdvancedDeathblows);
         writer.WriteStartArray("active"); foreach (var member in Roster.Active) writer.WriteNumberValue(member.Id); writer.WriteEndArray();
         writer.WriteStartArray("characters"); foreach (var member in Roster.Active) member.WriteSave(writer); foreach (var member in Roster.Inactive) member.WriteSave(writer); writer.WriteEndArray();
         writer.WritePropertyName("names"); Names.WriteSave(writer);
@@ -41,6 +41,7 @@ public sealed partial class XenoWorld
             world.RecordOverwrites=overwrites.GetUInt16();
             if((world.RecordOverwrites&~0x3000)!=0)throw new ArgumentException("A save has unknown character record overwrite flags.");
         }
+        if(source.TryGetProperty("advanced_deathblows",out var deathblows))world.AdvancedDeathblows=deathblows.GetBoolean();
         if(source.TryGetProperty("names",out var names))world.Names.ReadSave(names);
         var variables=source.GetProperty("variables");
         if (variables.GetArrayLength()!=world.Variables.Words.Length) throw new ArgumentException("A save has the wrong campaign word count.");

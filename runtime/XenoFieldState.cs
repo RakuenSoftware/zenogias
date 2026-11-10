@@ -169,8 +169,14 @@ public sealed class XenoFieldState
     public int MenuOverride = 0xff;
     /// <summary>fe b5 request counter (800b2348): while nonzero fe 23 / fe 24 place party members instead of walking them.</summary>
     public int PartyMoveInstant;
-    /// <summary>fe 39 pad-walk speed scale (800b218c), 12-bit fixed; 0x1000 on field entry.</summary>
-    public int PlayerSpeedScale = 0x1000;
+    /// <summary>fe 39 surface-push speed scale (800b218c), signed 12-bit fixed; 0x1000 on field entry.</summary>
+    public int SurfacePushScale = 0x1000;
+    /// <summary>7f surface-push heading offset (800b2178), a 12-bit angle added to each pushing material's direction.</summary>
+    public int SurfacePushHeading;
+    /// <summary>fe d9 byte (800b2354): nonzero turns every d-pad walk heading by half a turn.</summary>
+    public int ControlsReversed;
+    /// <summary>fe 25 byte (800b21cd): zero holds the follow camera's height while its target is stopped by the camera layer.</summary>
+    public int CameraTrackHeight;
     /// <summary>fe 9e draw-environment clip rectangle in source pixels; the whole 320x224 frame on field entry.</summary>
     public int ClipX, ClipY, ClipWidth = 320, ClipHeight = 224;
     /// <summary>Positional-sound attenuation radius in source units once a script issues fe 98.

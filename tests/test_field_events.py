@@ -1794,12 +1794,65 @@ class FieldEventsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Unresolved walkmesh-layer actor'):
             FieldEventCompiler(bundle(bytes.fromhex('fe05 05 0180 0800 00 00')),field=21).compile()
 
-    def test_player_speed_scale_is_typed_field_state(self):
-        # fe 39 (8008d230): 12-bit fixed operand@2 stored at 800b218c; length 4.
-        path=['presentation','player_speed_scale']
+    def test_surface_push_scale_and_heading_are_typed_field_state(self):
+        # fe 39 (8008d230): signed 12-bit fixed operand@2 stored at 800b218c; length 4.
+        # 7f (80095300): operand@1 stored at 800b2178, added to the material direction at 800826b4; length 3.
+        path=['presentation','surface_push','scale']
         edge=self.edge(bytes.fromhex('fe39 0088'))
         self.assertEqual((edge['to'],edge['effects'],edge['commands']),('pc.0004',[dict(op='set',path=path,value=0x800)],[]))
         self.assertEqual(self.edge(bytes.fromhex('fe39 0204'))['effects'],[dict(op='copy',path=path,value_path=['vars','1026'])])
+        path=['presentation','surface_push','heading']
+        edge=self.edge(bytes.fromhex('7f c281'))
+        self.assertEqual((edge['to'],edge['effects'],edge['commands']),('pc.0003',[dict(op='set',path=path,value=0x1c2)],[]))
+        self.assertEqual(self.edge(bytes.fromhex('7f 0204'))['effects'],[dict(op='copy',path=path,value_path=['vars','1026'])])
+
+    def test_reversed_controls_store_their_byte(self):
+        # fe d9 (80087a7c): byte@2 stored at 800b2354; length 3.
+        for value in (1,0):
+            edge=self.edge(bytes((0xfe,0xd9,value)))
+            self.assertEqual((edge['to'],edge['effects'],edge['commands']),('pc.0003',[dict(op='set',path=['input','reversed'],value=value)],[]))
+
+    def test_control_transfer_selects_party_slots_and_actors(self):
+        # fe b6 (80087e98): actor selector byte@2 through 8009cdb4; length 3.
+        control=lambda actor:[dict(type='actor.control',args=dict(actor=actor),**{'await':False})]
+        for selector,slot in ((0xff,'0'),(0xfe,'1'),(0xfd,'2')):
+            edges=FieldEventCompiler(bundle(bytes((0xfe,0xb6,selector,0))),field=69).compile()['flow']['nodes']['pc.0000']['transitions']
+            self.assertEqual(edges[0],dict(automatic=True,when=dict(path=['party_actors',slot],value=0),commands=control('0'),to='pc.0003'))
+            # An empty party slot leaves control where it is.
+            self.assertEqual(edges[-1],dict(automatic=True,to='pc.0003'))
+        for selector in (0xfb,0x00):
+            edge=self.edge(bytes((0xfe,0xb6,selector)))
+            self.assertEqual((edge['to'],edge['effects'],edge['commands']),('pc.0003',[],control('0')))
+        with self.assertRaisesRegex(ValueError,'Unresolved controlled actor'):
+            self.edge(bytes((0xfe,0xb6,5)))
+
+    def test_advanced_deathblows_are_campaign_state(self):
+        # fe d1 (8008754c): sets bit 0x4000 of [8005a39c]+22b6; length 2.
+        edge=self.edge(bytes.fromhex('fed1'))
+        self.assertEqual((edge['to'],edge['effects'],edge['commands']),('pc.0002',[dict(op='set',path=['advanced_deathblows'],value=True)],[]))
+
+    def test_follow_camera_height_mode_is_typed_field_state(self):
+        # fe 25 (8008d5c8): byte@2 stored at 800b21cd; zero is the field-entry state; length 3.
+        for value in (0,1):
+            edge=self.edge(bytes((0xfe,0x25,value)))
+            self.assertEqual((edge['to'],edge['effects'],edge['commands']),('pc.0003',[dict(op='set',path=['presentation','camera','follow','track_height'],value=value)],[]))
+
+    def test_movement_class_flags_reach_the_body(self):
+        # f8 on flags0 bits 0x200/0x400 changes the classes the walkmesh tests (8007c298, 8007c9c0).
+        physics=[dict(type='actor.physics',args=dict(actor='0'),args_from=dict(movement_class=['entities','0','movement_class']),**{'await':False})]
+        for code,operator,value in (('f8 04 0004','bit_and',~0x400),('f8 00 0002','bit_or',0x200),('f8 04 0006','bit_and',~0x600)):
+            edge=self.edge(bytes.fromhex(code))
+            self.assertEqual(edge['effects'],[dict(op='math',path=['entities','0','flags0'],operator=operator,value=value,bits=32,signed=False)])
+            self.assertEqual((edge['to'],edge['commands']),('pc.0004',physics))
+        # The initialisers' own class bit keeps its flag-only form; other bits stay rejected.
+        self.assertEqual(self.edge(bytes.fromhex('f8 00 0001'))['commands'],[])
+        with self.assertRaisesRegex(ValueError,'Untranslated field flag behavior flags0/0x1400'):
+            self.edge(bytes.fromhex('f8 04 0014'))
+
+    def test_gear_boost_jump_stays_rejected(self):
+        # fe ae (80096af4): enable@2, animation@4, ticks@6; its Gear-body jump has no converted owner.
+        with self.assertRaisesRegex(ValueError,'Gear boost jump'):
+            self.edge(bytes.fromhex('feae 0180 0480 1080'))
 
     def test_rig_bone_point_completes_with_source_coordinates(self):
         # fe af (8008800c): slot@2, bone@4, x/y/z@6/8/10, flags@12, outputs @13/15/17; length 19.

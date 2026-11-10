@@ -12,6 +12,9 @@ public sealed partial class XenoWorld
     /// <summary>Bits 0x2000 and 0x1000 of [8005a39c]+22b6: field fe d0 (8008764c) sets them when it overwrites
     /// character record 9 or 10. The word's other bits are installed battle rules, not campaign state.</summary>
     public ushort RecordOverwrites;
+    /// <summary>Bit 0x4000 of [8005a39c]+22b6, clear in the New Game image and set by field fe d1 (8008754c). The
+    /// Result rules read it: AP per turn may pass 6 and the deathblow unlock walk may go past its seventh entry.</summary>
+    public bool AdvancedDeathblows;
 
     /// <summary>Field fe d0: one authored overwrite of a character record by another. The destination keeps its
     /// identity, roster bank and availability; nothing links the two records afterwards.</summary>

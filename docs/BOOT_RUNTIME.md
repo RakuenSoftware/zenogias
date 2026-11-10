@@ -240,8 +240,7 @@ scripts waiting on the word wake. Every 31st frame an unstopped clock (mode bit
 when mode bit 0x04 is set. Battles and the world map do not step it, and the mode
 is not saved. Retail draws no timer for it; the fields only compare the word with
 zero. The same scene checks the instant party placement requested by fe b5, the
-fe 05 walkmesh-layer branch, the fe 39 pad-walk scale, fe af bone points and bound
-e7 / fe 3f colour bytes. `screen.clip` (fe 9e) blacks out everything outside the
+fe 05 walkmesh-layer branch, fe af bone points and bound e7 / fe 3f colour bytes. `screen.clip` (fe 9e) blacks out everything outside the
 source rectangle, which is checked on rendered pixels. Retail leaves the previous
 frame-buffer contents outside the rectangle; the fields that use it wipe open from
 an empty rectangle, so that retained image is not reproduced.
@@ -311,6 +310,34 @@ sound chosen by a variable binds a table over every value its variable is
 proven to hold. `tests/field_register_contracts.tscn` checks these against the
 shared scene and audio owners on an isolated display, with zero managed bytes
 on the repeated path.
+
+`tests/player_control_contracts.tscn` covers the registers of the pad controller and
+the bodies it moves. Retail 80082620 carries a body over a pushing walkmesh
+triangle: material bit 0x8000 pushes a grounded body and 0x4000 a jumping one,
+bits 9..10 select 4, 8, 16 or 32 source units per frame and bits 11..13 one of
+eight directions. The walkmesh converter emits this as `surface_push` on the
+triangle and the shared scene applies it to the body it moves. fe 39 is the
+signed 12-bit speed scale of that push (800b218c) and 7f a 12-bit angle added to
+its direction (800b2178), `presentation/surface_push/scale` and `/heading`;
+neither scales pad walking. Bodies that are not moved through the controlled
+body's movement step are not pushed, and a body standing on another actor is
+not exempted as in retail. `input/reversed` (fe d9, 800b2354) turns every pad
+heading by half a turn. `actor.control` (fe b6) hands the pad and the follow
+camera to another actor and moves flags0 0x4000; party selectors still resolve
+to the party slots' actors. flags0 bits 0x100/0x200/0x400 are the movement
+classes the walkmesh tests, so f8 on 0x200/0x400 binds the body's class to the
+live flag (`entities/<n>/movement_class`); the quarter-scale drawing of 0x400
+bodies in Gear-graphics fields (800768ec) is not reproduced.
+`presentation/camera/follow/track_height` is fe 25's byte (800b21cd, zero on
+field entry): while the camera layer stops the follow target and the byte is
+zero, the target keeps the ground height the followed body had when it was
+first stopped; a nonzero byte follows the lifted body height. Every field now
+starts in the retail holding mode. `advanced_deathblows` is bit 0x4000 of
+[8005a39c]+22b6, set by fe d1: it is saved campaign state on `XenoWorld`, read
+by the Result rules for the seventh AP point and the later deathblow unlocks,
+and no longer baked into the installed battle rules. fe ae (the Gear boost
+jump of fields 496-500 and 503) stays an explicit conversion error until the
+Gear rig body has a jump.
 
 Dialogue messages and box styles are typed data. Reopening a prepared layout
 reuses its native controls and shaped pages; choice navigation does not modify

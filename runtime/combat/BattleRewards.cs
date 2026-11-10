@@ -28,7 +28,7 @@ public sealed partial class BattleRewards
 {
     public uint Exp, Gold, GoldAfter, AdjustedExp, ActiveShare, BenchShare;
     public int EnemyMask, Adjustment, Survivors, QuarterStep, ResultCode, ExitMode, DropRoll, DropQuotient;
-    public bool Cancelled, SilentResult, StandardProgression, AdvancedDeathblows, TraderCard;
+    public bool Cancelled, SilentResult, StandardProgression, TraderCard;
     public bool Ready, NoticesReady, DropsReady, GoldCommitted, Delivered, Finalized, LevelsApplied, ApLevelsApplied, UnlocksApplied;
     public BattleGrowthDelta[] Growth { get; } = new BattleGrowthDelta[11];
     public ExperienceAward[] Gains { get; } = new ExperienceAward[11];

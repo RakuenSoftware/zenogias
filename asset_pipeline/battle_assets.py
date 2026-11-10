@@ -236,7 +236,7 @@ class BattleAssetImporter(RigAssetImporter):
         layout=original['battle_layout']
         result_resource=unpack(RigAssetImporter.parts(self.disc.file(self.disc.dirs[18]))[0])
         result_flags=struct.unpack_from('<H',self.disc.file(self.disc.dirs[16]+1),0x22b6)[0]
-        results=dict(BattleRulesCompiler.result_tables(result_resource,character_library),standard_progression=bool(result_flags&0x8000),advanced_deathblows=bool(result_flags&0x4000),silent_result=bool(self.configuration[1]&8),categories=list(self.disc.DROP_CATEGORIES))
+        results=dict(BattleRulesCompiler.result_tables(result_resource,character_library),standard_progression=bool(result_flags&0x8000),silent_result=bool(self.configuration[1]&8),categories=list(self.disc.DROP_CATEGORIES))
         controls=BattleRulesCompiler.control_tables(self.disc)
         boot=self.disc.executable();boot_load=struct.unpack_from('<I',boot,24)[0]
         controls['marker_colors']=[min(255,((struct.unpack_from('<h',boot,2048+0x800523f0-boot_load+phase*64*4)[0]+4096)>>6)+128) for phase in range(64)]
