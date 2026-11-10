@@ -259,6 +259,28 @@ class FieldEventsTests(unittest.TestCase):
         for source in ('fe 9d 0400 00','fe 9c 0080 00'):
             with self.assertRaisesRegex(ValueError,'unimplemented variable command operand'):FieldEventCompiler(bundle(bytes.fromhex(source)),field=70).compile()
 
+    def test_field_change_transition_keeps_its_original_mode_and_duration(self):
+        # Opcode 12 (80093200, 9 bytes) stores the mode and the duration that
+        # 800a5c40 styles the change with; 98 leaves the defaults (2, 0x20).
+        catalog=FieldEventCompiler(bundle(bytes.fromhex('12 8580 0180 0180 1080 00')),field=70).compile()
+        edge=catalog['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'][0]['args'],dict(field=133,entry=1,mode=1,ticks=16))
+        catalog=FieldEventCompiler(bundle(bytes.fromhex('12 8580 0180 0680 0080 00')),field=70).compile()
+        self.assertEqual(catalog['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]['args'],dict(field=133,entry=1,mode=6,ticks=0))
+        for source,message in (('12 8580 0180 0780 1080 00','outside the original table'),('12 8580 0180 0280 0080 00','has no duration')):
+            with self.assertRaisesRegex(ValueError,message):FieldEventCompiler(bundle(bytes.fromhex(source)),field=70).compile()
+
+    def test_displayed_frame_dissolve_requests_screen_picture_mode_one(self):
+        # fe 9b (8008ef5c, 4 bytes) stores mode 1 and the duration for
+        # 800a5924, which copies the displayed frame to the picture and then
+        # serves it as fe 9c's dissolve; it neither waits nor pauses scripts.
+        catalog=FieldEventCompiler(bundle(bytes.fromhex('fe 9b 1e80 00')),field=70).compile()
+        edge=catalog['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='screen.picture',args=dict(mode='dissolve',ticks=30),**{'await':False})])
+        self.assertEqual(edge.get('effects',[]),[])
+        for source in ('fe 9b 0400 00','fe 9b 0080 00'):
+            with self.assertRaisesRegex(ValueError,'unimplemented variable command operand'):FieldEventCompiler(bundle(bytes.fromhex(source)),field=70).compile()
+
     def test_palette_row_fade_captures_scales_and_releases(self):
         # fe dd (800871b0): capture and scale are 7 bytes, release and the
         # bare frame end 3; only the scale continues within the frame.
@@ -593,6 +615,24 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(program['audio_requests'],[('field_sound',(4<<16)|300,'sound/field-bank-4.300')])
         sounds=[c['args']['asset'] for f in program['catalog'] for n in f['nodes'].values() for e in n['transitions'] for c in e.get('commands',[]) if c['type']=='sound.play']
         self.assertEqual(set(sounds),{'field-bank-4.300'})
+
+    def test_variable_bank_load_installs_each_literal_the_variable_receives(self):
+        # Fields 321/725: 35 stores a literal bank in a variable that fe b0
+        # (8008aacc) then names; 0x83 is index 3+0x1f of directory 0x2d.
+        from unittest.mock import patch
+        from asset_pipeline.field_events import compile_disc_field
+        script=bundle(bytes.fromhex('35 b404 8300 40  feb0 00 0380 b404 feb0 01 74 2c81 00'))
+        raw=bytearray(0x160)
+        for offset,value in ((0x144,len(raw)),(0x14c,len(raw)+len(script)),(0x150,len(raw)+len(script))):struct.pack_into('<I',raw,offset,value)
+        raw.extend(script)
+        class Disc:
+            def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0,inventory={},inventory_slots={},ammunition_counters=[100]*96)
+            def field(self,number):return bytes(raw)
+        with patch('asset_pipeline.field_events.unpack',side_effect=lambda data:data),patch('asset_pipeline.text.messages',return_value=[]):program=compile_disc_field(Disc(),23,party=[0],reachable_only=True)
+        # The literal stored before the load is the only bank this sound plays from.
+        self.assertEqual(sorted(program['audio_requests']),[('field_sound',(0x83<<16)|300,'sound/field-bank-131.300')])
+        loads=[e for f in program['catalog'] for n in f['nodes'].values() for t in n['transitions'] for e in t.get('effects',[]) if e.get('path')==['audio_bank']]
+        self.assertEqual(loads,[dict(op='copy',path=['audio_bank'],value_path=['vars','1204'])])
 
     def test_field_colour_bytes_narrow_before_normalized_tint_conversion(self):
         edge=FieldEventCompiler(bundle(bytes.fromhex('fe9a 03 00 0404 2880 2880 00')),field=25).compile()['flow']['nodes']['pc.0000']['transitions'][0]
@@ -1051,6 +1091,24 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(command['args']['frames'],1095)
         self.assertEqual(command['args']['sector_offset'],9800)
         self.assertFalse(command['args']['skippable'])
+
+    def test_movie_cue_list_installs_the_sounds_80085678_plays(self):
+        # fe a0's fifth value 8 names cue list 8 of 800ae060; 0xff names none.
+        command=FieldEventCompiler(bundle(bytes.fromhex('fea0 0600 4826 d503 4704 0800 f8 00')),field=20).compile()['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command['args']['cue_list'],8);self.assertNotIn('mode',command['args'])
+        command=FieldEventCompiler(bundle(bytes.fromhex('fea0 0600 4826 d503 4704 ff00 f8 00')),field=20).compile()['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertNotIn('cue_list',command['args'])
+        from unittest.mock import patch
+        from asset_pipeline.field_events import bind_movie_cues,MOVIE_CUE_VOLUME
+        overlay=bytearray(0x800ae060-0x8006faf0)+struct.pack('<12H',0xffff,0,0,0,0xffff,0,1,0x0301,60,0x0404,0xffff,0)
+        class Disc:
+            def file(self,number):
+                self.assertEqual(number,36) if False else None;return bytes(overlay)
+        catalog=[dict(nodes=dict(a=dict(transitions=[dict(commands=[dict(type='movie.play',args=dict(cue_list=1))])])))]
+        with patch('asset_pipeline.field_events.unpack',side_effect=lambda data:data):requests=bind_movie_cues(Disc(),catalog)
+        args=catalog[0]['nodes']['a']['transitions'][0]['commands'][0]['args']
+        self.assertEqual(args,dict(cues=[[1,'movie-cue-1.1',7],[60,'movie-cue-1.4',0]],cue_volume=MOVIE_CUE_VOLUME))
+        self.assertEqual(requests,{('movie_sound',(1<<16)|1,'sound/movie-cue-1.1'),('movie_sound',(1<<16)|4,'sound/movie-cue-1.4')})
 
     def test_temporary_upload_release_and_debug_print_preserve_the_visible_actor(self):
         flow=FieldEventCompiler(bundle(bytes.fromhex('fe16 fe743e00 00')),field=16).compile()['flow']

@@ -359,22 +359,29 @@ class FieldAssetImporter:
         for piece in pieces:joined.paste(piece.convert('RGBA'),(offset,0));offset+=piece.width
         return joined
 
-    def footprint(self, texture, rectangle):
-        """The pixels of an installed texture that sample VRAM words inside `rectangle` (x, y, width, height)."""
-        x,y,width,height=rectangle
-        _,status,_,*tail=texture.split('-');status=int(status,16)
-        tx,ty,depth=(status&15)*64,((status>>4)&1)*256,(status>>7)&3
-        packing=4>>depth
-        def tile(u,v,w,h):
-            columns=tx+(u+np.arange(w))//packing;rows=ty+v+np.arange(h)
-            return ((rows>=y)&(rows<y+height))[:,None]&((columns>=x)&(columns<x+width))[None,:]
-        if tail and tail[0]=='atlas':
-            atlas_width,atlas_height,regions=self.texture_layouts[texture]
-            mask=np.zeros((atlas_height,atlas_width),dtype=bool)
-            for u,v,w,h,left,top in regions:
-                mask[top:top+h+16,left:left+w+16]=np.pad(tile(u,v,w,h),8,mode='edge')
-            return mask
-        return tile(*(map(int,tail) if tail else (0,0,256,256)))
+    def texel_words(self, texture):
+        """VRAM word column and row each pixel of an installed texture reads.
+
+        A page texture reads (tx + u // packing, ty + v); an atlas pastes each
+        region tile with an 8-texel edge copy, whose texels read the clamped
+        edge of the tile.
+        """
+        _,status,clut,*region=texture.split('-');status=int(status,16)
+        tx,ty,depth=(status&15)*64,((status>>4)&1)*256,(status>>7)&3;packing={0:4,1:2,2:1}[depth]
+        def page(u,v,width,height):
+            x=np.arange(u,u+width,dtype=np.int32)[None,:];y=np.arange(v,v+height,dtype=np.int32)[:,None]
+            return np.broadcast_to(tx+x//packing,(height,width)),np.broadcast_to(ty+y,(height,width))
+        if region and region[0]=='atlas':
+            width,height,regions=self.texture_layouts[texture]
+            columns=np.full((height,width),-1,dtype=np.int32);rows=np.full((height,width),-1,dtype=np.int32)
+            for u,v,w,h,x,y in regions:
+                tile_columns,tile_rows=page(u,v,w,h)
+                padded_columns=np.pad(tile_columns,8,mode='edge');padded_rows=np.pad(tile_rows,8,mode='edge')
+                bottom,right=min(height,y+h+16),min(width,x+w+16)
+                columns[y:bottom,x:right]=padded_columns[:bottom-y,:right-x];rows[y:bottom,x:right]=padded_rows[:bottom-y,:right-x]
+            return columns,rows
+        u,v,width,height=tuple(map(int,region)) if region else (0,0,256,256)
+        return page(u,v,width,height)
 
     def texture(self, status, clut, rect=None, *, layout=None):
         if layout is not None:
@@ -885,7 +892,10 @@ class FieldAssetImporter:
             document['particle_shapes'][str(index)] = dict(texture=name,size=[width/2,height/2],offset=[dx/4,-dy/4],filter='linear')
         # FE77 uploads to (704,256) are whole screen pictures for FE9D/FE9C.
         pictures=sorted({command['args']['picture'] for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='screen.picture.load'})
-        if pictures:
+        # FE9B copies the displayed frame into the picture instead (800a4748).
+        captured=any(command['type']=='screen.picture' and command['args'].get('mode')=='dissolve' for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]))
+        if captured:document['screen_capture']=True
+        if pictures or captured:
             document['screen_pictures']={}
             for picture in pictures:
                 name='picture-'+picture.replace('.','-');self.textures[name]=self.screen_picture(int(picture.split('.')[1]))
@@ -958,29 +968,34 @@ class FieldAssetImporter:
                 # pixels its rectangle can change, drawn into the live picture.
                 if any(patch in palette_uploads for patches in groups.values() for patch in patches):raise ValueError('Interacting texture uploads need combined conversion.')
                 base=np.asarray(originals[texture].convert('RGBA'));masks=[]
-                changes={}
+                columns_of,rows_of=self.texel_words(texture)
                 for target,patches in groups.items():
                     mask=np.zeros(base.shape[:2],dtype=bool)
                     for patch in patches:mask|=(np.asarray(decoded[patch][texture].convert('RGBA'))!=base).any(axis=2)
-                    changes[target]=mask
-                overlapping=any((changes[a]&changes[b]).any() for index,a in enumerate(groups) for b in list(groups)[index+1:])
-                if overlapping:
-                    # Overlapping copies (525: 12 and 24 words wide at one origin; 321: x 548..560 and 560..572)
-                    # leave each VRAM word holding the last copy that wrote it. Drawing every pixel a rectangle
-                    # feeds, in command order, reproduces that, provided no copy reads a rectangle another copy
-                    # of this picture writes and none of them writes the picture's palette.
-                    for target,patches in groups.items():
-                        for patch in patches:
-                            operation=operations[patch]
-                            sx,sy,width,height=(struct.unpack_from('<4H',operation,1) if isinstance(operation,bytes) else operation[:4])
-                            if any(x<sx+width and sx<x+w and y<sy+height and sy<y+h for x,y,w,h in groups):raise ValueError('Overlapping texture copies read each other and need ordered conversion.')
-                    status,clut=(int(value,16) for value in texture.split('-')[1:3]);depth=(status>>7)&3
-                    if depth<2 and any(y<=clut>>6<y+h and x<(clut&63)*16+(16 if depth==0 else 256) and (clut&63)*16<x+w for x,y,w,h in groups):raise ValueError('A texture copy writes the palette of the picture it changes.')
-                    changes={target:self.footprint(texture,target) for target in groups}
-                for target,patches in groups.items():
-                    mask=changes[target]
-                    if not overlapping and any((mask&other).any() for other in masks):raise ValueError('Interacting texture animation regions need combined conversion.')
-                    masks.append(mask)
+                    # A copy (e1, 80091bbc) rewrites every word of its rectangle,
+                    # so where rectangles overlap the picture keeps the copy made
+                    # last: the region is then the texels read from the written
+                    # words, drawn in execution order. That holds while no copy
+                    # changes a palette (the texels outside its words) and none
+                    # reads a rectangle another copy writes.
+                    dx,dy,width,height=target
+                    footprint=(columns_of>=dx)&(columns_of<dx+width)&(rows_of>=dy)&(rows_of<dy+height)
+                    recolours=bool((mask&~footprint).any())
+                    if recolours:
+                        # A palette copy recolours texels outside its words.
+                        if any((mask&other).any() for other,_ in masks):raise ValueError('Interacting texture animation regions need combined conversion.')
+                    else:
+                        if any((footprint&other).any() for other,palette in masks if palette):raise ValueError('Interacting texture animation regions need combined conversion.')
+                        if any((footprint&other).any() for other,_ in masks):
+                            for patches_of in groups.values():
+                                for patch in patches_of:
+                                    operation=operations[patch]
+                                    if isinstance(operation,bytes) and operation[:1]!=b'\xe1':continue
+                                    sx,sy,w,h=(struct.unpack_from('<6H',operation,1) if isinstance(operation,bytes) else operation)[:4]
+                                    if any(sx<x+wd and x<sx+w and sy<y+ht and y<sy+h for x,y,wd,ht in groups):raise ValueError('A texture copy reads a rectangle another copy writes.')
+                        mask=footprint
+                    if not mask.any():continue
+                    masks.append((mask,recolours))
                     rows,columns=np.nonzero(mask);left,top,right,bottom=int(columns.min()),int(rows.min()),int(columns.max())+1,int(rows.max())+1
                     cover=np.zeros((bottom-top,right-left,4),dtype=np.uint8);cover[mask[top:bottom,left:right]]=255
                     cover_name=f'region-mask-{len(masks)-1}-{texture}';Image.fromarray(cover,'RGBA').save(destination/(cover_name+'.png'))

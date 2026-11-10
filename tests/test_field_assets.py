@@ -82,14 +82,17 @@ class FieldAssetTests(unittest.TestCase):
     def test_copy_footprint_names_every_pixel_its_vram_words_feed(self):
         # Overlapping e1 copies (fields 525, 573) are drawn as the whole footprint of each rectangle, in order.
         importer=FieldAssetImporter.__new__(FieldAssetImporter)
+        def footprint(texture,rectangle):
+            x,y,width,height=rectangle;columns,rows=importer.texel_words(texture)
+            return (columns>=x)&(columns<x+width)&(rows>=y)&(rows<y+height)
         # 4-bit page at x=576 (status 9): word 576+n feeds pixels 4n..4n+3.
-        mask=importer.footprint('texture-0009-7b80-0-0-64-32',(577,10,2,3))
+        mask=footprint('texture-0009-7b80-0-0-64-32',(577,10,2,3))
         self.assertEqual(mask.shape,(32,64))
         self.assertEqual(sorted({int(column) for column in np.nonzero(mask)[1]}),list(range(4,12)))
         self.assertEqual(sorted({int(row) for row in np.nonzero(mask)[0]}),[10,11,12])
         # 8-bit atlas tile from u=4: word 578 feeds u 4..5, the tile edge, so it also feeds the 8-pixel padding.
         importer.texture_layouts={'texture-0089-7b80-atlas-x':(40,40,[(4,0,8,4,0,0)])}
-        mask=importer.footprint('texture-0089-7b80-atlas-x',(578,0,1,1))
+        mask=footprint('texture-0089-7b80-atlas-x',(578,0,1,1))
         rows,columns=np.nonzero(mask)
         self.assertEqual((int(rows.min()),int(rows.max())),(0,8))
         self.assertEqual((int(columns.min()),int(columns.max())),(0,9))
@@ -270,6 +273,19 @@ class FieldAssetTests(unittest.TestCase):
         image = importer.textures[key].convert('RGBA')
         self.assertEqual(image.getpixel((0, 0)), (255, 0, 0, 255))
         self.assertEqual(image.getpixel((1, 0)), (0, 0, 0, 0))
+
+    def test_texel_words_map_page_and_padded_atlas_pixels_to_vram(self):
+        # Overlapping e1 rectangles are drawn by the words each texel reads.
+        importer=object.__new__(FieldAssetImporter);importer.textures={}
+        importer.texture_words=np.zeros((512,1024),dtype=np.uint16)
+        columns,rows=importer.texel_words('texture-0001-0000-4-2-8-3')
+        # 4-bit page 1 (x 64): four texels share a word.
+        self.assertEqual(columns.tolist(),[[65,65,65,65,66,66,66,66]]*3);self.assertEqual(rows[:,0].tolist(),[2,3,4])
+        key=importer.texture(0x105,0,layout=(40,40,[(2,0,4,4,0,0)]))
+        columns,rows=importer.texel_words(key)
+        # 16-bit page (320,0): tile texels 8..11 read words 322..325; the edge copy clamps.
+        self.assertEqual(columns[8,:14].tolist(),[322]*9+[323,324,325,325,325])
+        self.assertEqual(rows[:14,8].tolist(),[0]*9+[1,2,3,3,3])
 
     def test_tim_upload_replaces_pixels_and_its_palette_row(self):
         # fe 77 / US80070340: pixels go to the instruction's (x,y); the palette

@@ -44,6 +44,9 @@ public partial class MovieView : Control
             int frame=movie.FirstFrame+(int)Math.Floor(Player.StreamPosition*15);
             if (movie.FinalFrame>0) frame=Math.Min(frame,movie.FinalFrame);
             _fieldMovie.SetFrame(receipt,frame);
+            // 80085678 plays every cue the frame has reached, in list order.
+            while (_fieldMovie.TakeCue(receipt,out var cue))
+                if (_loop.Audio.PlaySound(cue.Sound,cue.Channel,default,cue.Volume)!=Error.Ok) { _loop.FieldFailed("Cannot play a movie cue sound."); return; }
         }
         if (FrameLimit>0 && Player.StreamPosition*15>=FrameLimit) OnFinished();
     }
