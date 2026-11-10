@@ -821,6 +821,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             return CommandResult.Success;
         }
         if (arguments.Operation == CombatOperation.GearStatus) return ExecuteGearStatus(world, battle, arguments);
+        if (arguments.Operation == CombatOperation.GearFuel) return ExecuteGearFuel(battle, arguments);
         if (arguments.Operation == CombatOperation.Physical)
         {
             var attacker = arguments.Attacker; var target = arguments.Target;

@@ -27,6 +27,8 @@ public sealed class BattleParticipant
     public int Readiness, ReadinessSaved, ReadinessHalf, ReadinessReady, ActionModifier;
     /// <summary>Retail entity+148h/149h/54h: a party Gear's attack level, its learned ceiling and Hyper gauge. They exist only for this encounter.</summary>
     public int AttackLevel, MaxAttackLevel, HyperGauge;
+    /// <summary>Retail Gear byte +99h in the encounter record: the percentage of armour removed by Gear status group 0bh.</summary>
+    public int GearDefenceLoss;
     private Vector3 _position;
     public Func<Vector3>? ReadPosition;
     public Action<Vector3>? WritePosition;
@@ -182,7 +184,7 @@ public sealed class BattleState
     }
 }
 
-public enum CombatOperation : byte { Physical, Healing, ResourceDamage, Drain, Status, PostAttack, ApplyDamage, StatusDuration, ExpireStatus, TickReadiness, SelectReady, ReloadReadiness, InitializeReadiness, BeginDecision, AppendAction, ChooseTarget, ChooseHiddenEnemy, ChooseMatchingLoadout, SelectPartyRow, CountRow, NavigateTarget, PrioritizeTargets, BeginSequence, AdvanceSequence, FinishSequence, CalculatePlan, AdvanceTurn, AwardResults, PublishNotices, CommitRewardGold, RollDrops, DeliverResults, FinalizeResults, ApplyLevels, ApplyApLevels, ApplyUnlocks, AttemptEscape, ItemEffect, ConsumeItem, SelectAbilityTargets, BuildItemInventory, ItemTransaction, Recovery, GearRepair, GearStatus }
+public enum CombatOperation : byte { Physical, Healing, ResourceDamage, Drain, Status, PostAttack, ApplyDamage, StatusDuration, ExpireStatus, TickReadiness, SelectReady, ReloadReadiness, InitializeReadiness, BeginDecision, AppendAction, ChooseTarget, ChooseHiddenEnemy, ChooseMatchingLoadout, SelectPartyRow, CountRow, NavigateTarget, PrioritizeTargets, BeginSequence, AdvanceSequence, FinishSequence, CalculatePlan, AdvanceTurn, AwardResults, PublishNotices, CommitRewardGold, RollDrops, DeliverResults, FinalizeResults, ApplyLevels, ApplyApLevels, ApplyUnlocks, AttemptEscape, ItemEffect, ConsumeItem, SelectAbilityTargets, BuildItemInventory, ItemTransaction, Recovery, GearRepair, GearStatus, GearFuel }
 
 /// <summary>Concrete, load-bound request parameters; participant references never contain stat copies.</summary>
 public readonly record struct CombatCommand(

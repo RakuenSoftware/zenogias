@@ -162,7 +162,23 @@ class BattleAssetImporter(RigAssetImporter):
         banks=RigAssetImporter.parts(self.disc.file(self.disc.dirs[12]+1))
         common=unpack(banks[3]);attack_ids=sorted({index for flow in decisions['catalog'] for index in flow['source']['attack_ids']})
         if any(index>=len(common)//40 for index in attack_ids):raise ValueError('Enemy attack index exceeds the original common bank.')
-        enemy_attacks=[BattleRulesCompiler.attack_record(common[index*40:(index+1)*40]) if index in attack_ids else None for index in range(max(11,max(attack_ids,default=-1)+1))]
+        # A mounted attacker's records decode through the Gear result table (retail 80094230 -> 8009c198),
+        # and its basic records 0..2 become 15..17 against a recipient on foot (8009ca90).
+        source_enemies=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2)
+        mounted_slots={enemy['slot'] for enemy in enemies if enemy['mounted']}
+        for enemy in enemies:
+            base=0x32+enemy['type']*0x170+0xa4
+            if enemy['mounted'] and (source_enemies[base+0x99] or source_enemies[base+4]):raise ValueError('Unconverted enemy Gear armour-loss or ammunition byte.')
+        gear_ids={index for flow in decisions['catalog'] if flow['source']['slot'] in mounted_slots for index in flow['source']['attack_ids']}
+        foot_ids={index for flow in decisions['catalog'] if flow['source']['slot'] not in mounted_slots for index in flow['source']['attack_ids']}
+        def decode(index,mounted,required):
+            try:return BattleRulesCompiler.attack_record(common[index*40:(index+1)*40],mounted=mounted)
+            except ValueError:
+                if required:raise
+                return None
+        enemy_attacks=[decode(index,False,index in foot_ids) if index in attack_ids else None for index in range(max(11,max(attack_ids,default=-1)+1))]
+        swapped={index+15 for index in gear_ids if index<3 and (index+16)*40<=len(common)}
+        enemy_gear_attacks=[decode(index,True,index in gear_ids) if index in gear_ids|swapped else None for index in range(max(gear_ids|swapped,default=-1)+1)]
         party_attacks=[]
         for character in character_library:
             for mounted in (False,True) if character in both_forms else (character in mounted_party,):
@@ -204,7 +220,7 @@ class BattleAssetImporter(RigAssetImporter):
             positions=[layout['positions'][str(row)] for row in range(4)],gear_positions=[layout['gear_positions'][str(row)] for row in range(8)],
             routes=[[layout['routes'][str(origin)][str(target)] for target in range(4)] for origin in range(4)],
             accessible=[[layout['accessible'][str(origin)][str(target)] for target in range(4)] for origin in range(4)],
-            decisions=decisions['catalog'],enemy_attacks=enemy_attacks,party_attacks=party_attacks,attack_chain=BattleRulesCompiler.basic_chain(self.disc),
+            decisions=decisions['catalog'],enemy_attacks=enemy_attacks,**(dict(enemy_gear_attacks=enemy_gear_attacks) if enemy_gear_attacks else {}),party_attacks=party_attacks,attack_chain=BattleRulesCompiler.basic_chain(self.disc),
             controls=controls,items=[list(unpack(banks[2])[index*16:(index+1)*16]) for index in range(48)],results=results,source=dict(decisions['source'],**event_source))
 
     def battle_state(self,party,*,mounted_party=()):
@@ -856,10 +872,13 @@ class BattleAssetImporter(RigAssetImporter):
                         entry['installed']=entry['record']<3 or 3<=entry['record']<12 and all(cinematic.convertible(actor,target,entry['animation']) for target in targets)
                         if 3<=entry['record']<12 and entry['installed']:deathblows.append(entry['animation'])
                     animations=[entry['animation'] for entry in profile['inputs'][0]]+deathblows+[entry['animation'] for entry in profile.get('techniques',[])]
+                    # A Gear status record publishes no damage result when applied (FFh) and result 6 otherwise.
+                    status_animations={entry['animation'] for entry in profile.get('techniques',[]) if profile['records'][entry['record']]['operation']=='gear_status'}
                 else:
                     if not context['actors'][str(actor)].get('rig'):continue
                     animations=sorted({animation for flow in combat['decisions'] if flow['source']['slot']==actor for animation in flow['source']['animation_ids']})
                     targets=[int(target) for target,body in context['actors'].items() if body.get('rig') or body.get('reaction_animations')]
+                    status_animations=set()
                 preloaded={ability for flow in combat['decisions'] if flow['source']['slot']==actor for ability in flow['source'].get('ability_ids',())}
                 if len(preloaded)>1 or any(ability>=512 for ability in preloaded):raise ValueError('Multiple queued ability resources need explicit original preparation branches.')
                 ability=next(iter(preloaded),None)
@@ -871,7 +890,7 @@ class BattleAssetImporter(RigAssetImporter):
                     if animations:
                         drawing(actor,target,2,0,'approach');drawing(actor,target,4,0,'return')
                     for animation in animations:
-                        for damage in (0,2,4,5) if actor<3 else (-1,0,2,4,5,6):drawing(actor,target,animation,damage,'attack',ability=ability)
+                        for damage in (-1,6) if animation in status_animations else (0,2,4,5) if actor<3 else (-1,0,2,4,5,6):drawing(actor,target,animation,damage,'attack',ability=ability)
             cinematic.program.update(battle_clips=clips,battle_reactions=reactions)
             if effects is None and (self.field,self.battle)==(70,15):
                 # Each Calamity attack variant nests its falling-debris drawings six

@@ -119,13 +119,13 @@ def main():
         machine=Retail(overlay,records[character],slot,character);gear=bytearray(kernel[0x978+gears[character]*0xa4:0x978+(gears[character]+1)*0xa4])
         for learned in (0,0x1000,0x1800,0x0400,0x0200,0x0080,0x0040,0x0010,0x1c00|0x380|0x70,0x8008,0xe000):
             for bonus in (0,3):
-                gear[0x40:0x42]=struct.pack('<H',4+bonus);gear[0x42:0x44]=struct.pack('<H',bonus);gear[0x4c]=5*bonus;gear[0x4d]=10+bonus;gear[0x54]=bonus;gear[0x56]=bonus
+                gear[0x9c]=bonus*2;gear[0x40:0x42]=struct.pack('<H',4+bonus);gear[0x42:0x44]=struct.pack('<H',bonus);gear[0x4c]=5*bonus;gear[0x4d]=10+bonus;gear[0x54]=bonus;gear[0x56]=bonus
                 machine.reset(bytes(gear),learned=learned,level=3,maximum=3,fuel=500,disabled=0)
                 machine.number(ENTITY+slot*0x170+0x4e,160,'H');machine.number(ENTITY+slot*0x170+0x52,20,'H')
                 machine.call(0x80097d5c);base=ENTITY+slot*0x170
                 entries.append(dict(name=f'entry_{slot}_{learned:04x}_{bonus}',slot=slot,learned=learned,
                     gear=dict(armour=struct.unpack_from('<H',gear,0x70)[0],armour_bonus=4+bonus,ether_defence=struct.unpack_from('<H',gear,0x72)[0],ether_defence_bonus=bonus,accuracy_bonus=5*bonus,power_bonus=10+bonus,
-                              frame_attribute9e=gear[0x9e],frame_attribute9f=gear[0x9f],attribute54=bonus,attribute56=bonus,power_scale=gear[0x74]),
+                              frame_attribute9c=gear[0x9c],frame_attribute9e=gear[0x9e],frame_attribute9f=gear[0x9f],attribute54=bonus,attribute56=bonus,power_scale=gear[0x74]),
                     level=machine.byte(base+0x148),maximum=machine.byte(base+0x149),armour=machine.half(base+0xa4+0x70),ether_defence=machine.half(base+0xa4+0x72),
                     graze_guard=machine.byte(base+0xa4+0x9c),aim=struct.unpack('<b',bytes([machine.byte(base+0xa4+0x9f)]))[0],amplifier=machine.byte(base+0xa4+0x9e),power_scale=machine.byte(base+0xa4+0x3f)))
     sequences=[sequence for length in (1,2,3) for sequence in itertools.product((1,2,3,'cancel'),repeat=length)]

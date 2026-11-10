@@ -96,7 +96,7 @@ internal static class GearCombatContracts
             int slot=test.GetProperty("slot").GetInt32(),learned=test.GetProperty("learned").GetInt32();
             var world=Campaign(slot==0?learned:0,slot==1?learned:0,out var fei,out var bart);var gear=(slot==0?fei:bart).Gear;var source=test.GetProperty("gear");
             gear.Armour=source.GetProperty("armour").GetInt32();gear.ArmourBonus=source.GetProperty("armour_bonus").GetInt32();gear.EtherDefence=source.GetProperty("ether_defence").GetInt32();gear.EtherDefenceBonus=source.GetProperty("ether_defence_bonus").GetInt32();
-            gear.AccuracyBonus=source.GetProperty("accuracy_bonus").GetInt32();gear.PowerBonus=source.GetProperty("power_bonus").GetInt32();gear.FrameAttribute9e=source.GetProperty("frame_attribute9e").GetInt32();gear.FrameAttribute9f=source.GetProperty("frame_attribute9f").GetInt32();
+            gear.AccuracyBonus=source.GetProperty("accuracy_bonus").GetInt32();gear.PowerBonus=source.GetProperty("power_bonus").GetInt32();gear.FrameAttribute9c=source.GetProperty("frame_attribute9c").GetInt32();gear.FrameAttribute9e=source.GetProperty("frame_attribute9e").GetInt32();gear.FrameAttribute9f=source.GetProperty("frame_attribute9f").GetInt32();
             gear.Attribute54=source.GetProperty("attribute54").GetInt32();gear.Attribute56=source.GetProperty("attribute56").GetInt32();gear.PowerScale=source.GetProperty("power_scale").GetInt32();
             var encounter=new BattleEncounter(world,root.GetProperty("encounter"),new(new XenogearsCombatRules()));var actor=encounter.State[slot];
             string name=test.GetProperty("name").GetString()!;

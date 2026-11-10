@@ -209,7 +209,7 @@ public sealed partial class BattleEncounter
                     }
                     if (!supported) throw new ArgumentException($"The active character has no imported attack records: character={actor.Character.Id}, mounted={actor.Mounted}, gear={actor.Character.Gear.Id}.");
                 }
-                else profiles=[AttackProfile.Import(source.GetProperty("enemy_attacks"),actor,recipients)];
+                else profiles=[AttackProfile.Import(actor.Mounted && source.TryGetProperty("enemy_gear_attacks",out var gearRecords)?gearRecords:source.GetProperty("enemy_attacks"),actor,recipients)];
                 _calculate[slot]=new(CombatOperation.CalculatePlan,actor,Targets:recipients,Profiles:profiles);
                 _opponents[slot]=slot<3?enemies:party;
             }

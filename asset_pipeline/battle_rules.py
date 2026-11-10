@@ -1363,8 +1363,15 @@ class BattleRulesCompiler:
             raise ValueError('Invalid original attack record length.')
         flags=struct.unpack_from('<H',attack,10)[0]
         if mounted and attack[0x16]==1:
-            if flags&~0x8101 or attack[0x1d]!=0 or struct.unpack_from('<H',attack,0x1e)[0]!=0x10:raise ValueError('Unconverted Gear status selector.')
-            return dict(operation='gear_status',power=attack[0x11],accuracy=struct.unpack_from('<b',attack,0x1c)[0],group=attack[0x1d],mask=struct.unpack_from('<H',attack,0x1e)[0])
+            group,mask=attack[0x1d],struct.unpack_from('<H',attack,0x1e)[0]
+            # Group 0 mask 10h is the timed hit-rate condition; group 0bh adds its byte to the armour-loss percentage (+99h).
+            if flags&~0x8101 or (group,mask)!=(0,0x10) and not (group==0x0b and 0<mask<256):raise ValueError('Unconverted Gear status selector.')
+            return dict(operation='gear_status',power=attack[0x11],accuracy=struct.unpack_from('<b',attack,0x1c)[0],group=group,mask=mask)
+        if mounted and attack[0x16]==4 and not flags:
+            return dict(operation='gear_repair',power=attack[0x11]) # 8009e2ec: the same Gear-maximum fraction as on-foot kind7.
+        if mounted and attack[0x16] in (6,7) and not flags:
+            # 8009e410 / 8009e48c: result 0ah removes, 0bh restores power/20 of the recipient's fuel capacity.
+            return dict(operation='gear_fuel',power=attack[0x11],stat_selector=10 if attack[0x16]==6 else 11)
         if mounted and attack[0x16]!=0:raise ValueError(f'Unconverted Gear attack result kind {attack[0x16]}.')
         if flags&0x100 and attack[0x16]!=0:raise ValueError('Unconverted ether result kind.')
         if attack[0x16]==0:

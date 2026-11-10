@@ -259,6 +259,7 @@ internal static class XenoDomainContracts
                     actor.Gear.Status7c = source.GetProperty("gear_status7c").GetInt32(); actor.Gear.Fuel = source.GetProperty("fuel").GetInt64(); actor.Gear.MaxFuel = source.GetProperty("max_fuel").GetInt64();
                     if (slot < 3) state.Roster.AddInactive(actor); else if (source.GetProperty("filled").GetBoolean()) encounter[slot].SetEnemy(actor);
                     encounter[slot].Hidden = source.GetProperty("hidden").GetBoolean();
+                    if (source.TryGetProperty("gear_defence_loss", out var defenceLoss)) encounter[slot].GearDefenceLoss = defenceLoss.GetInt32();
                     encounter[slot].Row = source.GetProperty("row").GetInt32(); encounter[slot].Member = source.GetProperty("member").GetInt32();
                     var packet = sourceBattle.GetProperty("damage").GetProperty(entry.Name);
                     encounter.Damage[slot] = new() { Type = packet.GetProperty("type").GetInt32(), Amount = packet.GetProperty("amount").GetInt64() };
@@ -303,11 +304,12 @@ internal static class XenoDomainContracts
                     else if (section == "battle_slots")
                     {
                         var participant = encounter[int.Parse(path[1].GetString()!)];
-                        if (!participant.Filled) actual = input.GetProperty("battle_slots").GetProperty(path[1].GetString()!).GetProperty(path[2].GetString()!).GetInt64();
+                        if (path[2].GetString() == "gear_defence_loss") actual = participant.GearDefenceLoss;
+                        else if (!participant.Filled) actual = input.GetProperty("battle_slots").GetProperty(path[1].GetString()!).GetProperty(path[2].GetString()!).GetInt64();
                         else
                         {
                             var actor = participant.Character;
-                            actual = path[2].GetString() switch { "max_hp"=>actor.MaxHp,"gear_max_hp"=>actor.Gear.MaxHp,"gear_hp"=>actor.Gear.Hp, "hp" => actor.Hp, "status7c" => actor.Status7c, "status80" => actor.Status80,"status84"=>actor.Status84,"status88"=>actor.Status88,"status8c"=>actor.Status8c, "commands_enabled" => actor.CommandsEnabled, "kill_tracker" => actor.KillTracker,"gear_status7c"=>actor.Gear.Status7c,"status_timers"=>actor.StatusTimers[int.Parse(path[3].GetString()!)], _ => throw new Exception("Unhandled arithmetic assertion.") };
+                            actual = path[2].GetString() switch { "max_hp"=>actor.MaxHp,"gear_max_hp"=>actor.Gear.MaxHp,"gear_hp"=>actor.Gear.Hp, "hp" => actor.Hp, "status7c" => actor.Status7c, "status80" => actor.Status80,"status84"=>actor.Status84,"status88"=>actor.Status88,"status8c"=>actor.Status8c, "commands_enabled" => actor.CommandsEnabled, "kill_tracker" => actor.KillTracker,"gear_status7c"=>actor.Gear.Status7c,"fuel"=>actor.Gear.Fuel,"status_timers"=>actor.StatusTimers[int.Parse(path[3].GetString()!)], _ => throw new Exception("Unhandled arithmetic assertion.") };
                         }
                     }
                     else if (section == "battle" && path[1].GetString() == "damage")

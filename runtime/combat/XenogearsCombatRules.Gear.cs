@@ -15,7 +15,7 @@ public sealed partial class XenogearsCombatRules
     internal static int GearEtherDefence(BattleParticipant actor)=>actor.Slot<3?unchecked((ushort)(actor.Character.Gear.EtherDefence+actor.Character.Gear.EtherDefenceBonus)):actor.Character.Gear.EtherDefence;
     internal static int GearPowerScale(BattleParticipant actor)=>actor.Slot<3?unchecked((byte)(actor.Character.Gear.PowerScale+actor.Character.Gear.Attribute56)):actor.Character.Gear.PowerScale;
     internal static int GearAim(BattleParticipant actor)=>unchecked((sbyte)(actor.Slot<3?actor.Character.Gear.FrameAttribute9f+actor.Character.Gear.PowerBonus:actor.Character.Gear.FrameAttribute9f));
-    internal static int GearGrazeGuard(BattleParticipant actor)=>actor.Slot<3?unchecked((byte)actor.Character.Gear.AccuracyBonus):0;
+    internal static int GearGrazeGuard(BattleParticipant actor)=>actor.Slot<3?unchecked((byte)(actor.Character.Gear.FrameAttribute9c+actor.Character.Gear.AccuracyBonus)):actor.Character.Gear.FrameAttribute9c;
     internal static int GearEtherAmplifier(BattleParticipant actor)=>actor.Slot<3?unchecked((byte)(actor.Character.Gear.FrameAttribute9e+actor.Character.Gear.Attribute54)):actor.Character.Gear.FrameAttribute9e;
 
     /// <summary>Retail 80096fbc: the attack term shared by the on-foot and Gear result handlers.</summary>
@@ -151,8 +151,15 @@ public sealed partial class XenogearsCombatRules
     {
         error=null;if(!target.Mounted)return false;
         if(accuracy<Roll(world)%100)return false;
+        var gear=target.Character.Gear;
+        if(group==0x0b)
+        {
+            // 8009e074..8009e0cc: an unprotected Gear loses that percentage of armour, capped at 99; the result is "applied" either way.
+            if((gear.Status7e&0x40)==0)target.GearDefenceLoss=Math.Min(99,(target.GearDefenceLoss+mask)&255);
+            return true;
+        }
         if(group!=0 || mask is not (0 or 0x10)){error="Unconverted Gear status selector.";return false;}
-        var gear=target.Character.Gear;if((gear.Status7e&mask)!=0)return false;
+        if((gear.Status7e&mask)!=0)return false;
         if(mask==0x10)target.Character.StatusTimers[4]=duration&255;
         gear.Status7c=(gear.Status7c|mask)&0xffff;return true;
     }
@@ -166,6 +173,16 @@ public sealed partial class XenogearsCombatRules
         bool applied=GearStatus(world,target,arguments.Accuracy,arguments.Group,arguments.Mask,arguments.Power,out var error);
         if(error!=null)return new(false,error);
         if(!applied)battle.Damage[target.Slot].Type=6;
+        return CommandResult.Success;
+    }
+
+    /// <summary>Retail 8009e410 (result 0ah) and 8009e48c (result 0bh): power/20 of the recipient Gear's fuel capacity.</summary>
+    private CommandResult ExecuteGearFuel(BattleState battle,in CombatCommand arguments)
+    {
+        var attacker=arguments.Attacker;var target=arguments.Target;
+        if(attacker==null || target==null || !ReferenceEquals(battle[attacker.Slot],attacker) || !ReferenceEquals(battle[target.Slot],target) || !attacker.Filled || !target.Filled || arguments.StatSelector is not (10 or 11))return new(false,"Invalid combat participant.");
+        foreach(ref var damage in battle.Damage.AsSpan()){damage.Type=-1;damage.Amount=0;}
+        ref var packet=ref battle.Damage[target.Slot];packet.Type=arguments.StatSelector;packet.Amount=unchecked((ushort)target.Character.Gear.MaxFuel)*arguments.Power/20;
         return CommandResult.Success;
     }
 
@@ -186,12 +203,15 @@ public sealed partial class XenogearsCombatRules
             if(((aGear.Status80|aGear.Status82)&0x40)!=0)offence+=unchecked((ushort)offence)>>1;
         }
         offence=unchecked((ushort)offence);
-        int defence=Defence(battle,arguments,target);
+        int defence=Defence(battle,arguments,target),loss=target.GearDefenceLoss;
         if(ether)
         {
-            if(target.Mounted)defence+=GearEtherDefence(target);
+            // 8009da34..8009daf4: only the Gear's own Ether defence loses the armour-loss percentage.
+            int gearDefence=GearEtherDefence(target);if(loss!=0 && gearDefence!=0)gearDefence=gearDefence*(100-loss)/100;
+            if(target.Mounted)defence+=gearDefence;
             if(((tGear.Status80|tGear.Status82)&0x20)!=0)defence+=unchecked((ushort)defence)>>1;
         }
+        else if(loss!=0)defence=unchecked((ushort)defence)*(100-loss)/100;
         defence=unchecked((ushort)defence);
         ElementModifier(arguments,attacker,target,ref offence,ref defence,ref hit);
         int aPower=aGear.Status80|aGear.Status82,tPower=tGear.Status80|tGear.Status82;
