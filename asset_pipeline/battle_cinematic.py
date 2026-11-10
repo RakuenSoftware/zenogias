@@ -122,7 +122,8 @@ class BattleCinematicCompiler:
         for actor,body in self.context['actors'].items():
             if body.get('clone_of')==(parent,bone):return actor
         if not 0<bone<50 or not 0<=int(parent)<11:raise ValueError('Unverified detached Gear part.')
-        actor=str(300+int(parent)*50+bone);source=self.context['actors'][parent]
+        # Runtime Gear tables index actors below 256; slots end at 10.
+        actor=str(32+sum('clone_of' in body for body in self.context['actors'].values()));source=self.context['actors'][parent]
         if not source.get('rig') or source.get('mixed') or actor in self.context['actors']:raise ValueError('A detached Gear part needs its own installed model.')
         self.context['actors'][actor]=dict(deepcopy(source),clone_of=(parent,bone))
         world=self.program['world']

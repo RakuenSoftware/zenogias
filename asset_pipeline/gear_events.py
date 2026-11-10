@@ -234,6 +234,15 @@ class GearEventCompiler:
         context=getattr(self,'context',{})
         origin=getattr(self,'origin',self.actor)
         geometry=context.get('actors',{})
+        def literal(value):
+            # Retail 800aefd4: FC selects byte +21, the Gear a detached part
+            # was copied from; other literals are battle slots.
+            if value==0xfc:
+                source=geometry.get(self.actor,{}).get('clone_of')
+                if source is None:raise ValueError('Gear selector FC outside a detached part.')
+                return source[0]
+            if value>=13:raise ValueError(f'Unverified Gear actor selector {value:#x}.')
+            return str(value)
         def pose(index,hold=False,loop=False):
             if index>=0xfe:
                 if getattr(self.rig,'default_pose_dynamic',False):raise ValueError('Untranslated context-dependent Gear idle pose.')
@@ -380,12 +389,12 @@ class GearEventCompiler:
                 length=10
                 packed=struct.unpack_from('<H',self.code,pc+2)[0];selector=packed&255;bone=packed>>8
                 if arg&~2:raise ValueError('Unconverted relative Gear attachment placement.')
-                child=self.target if selector==0xff else origin if selector==0xfe else self.actor if selector==0xfd else str(selector)
+                child=self.target if selector==0xff else origin if selector==0xfe else self.actor if selector==0xfd else literal(selector)
                 if child is None or child not in geometry:raise ValueError('Unresolved Gear attachment actor.')
                 x,y,z=struct.unpack_from('<3h',self.code,pc+4)
                 commands.append(dict(type='actor.attach',args=dict(actor=child,target=self.actor,node='Bone'+str(bone-1) if bone else 'Gear',offset=[x/64,-y/64,z/64],follow=True,inherit_heading=bool(arg&2))))
             elif op==0x26:
-                child=self.target if arg==0xff else origin if arg==0xfe else self.actor if arg==0xfd else str(arg)
+                child=self.target if arg==0xff else origin if arg==0xfe else self.actor if arg==0xfd else literal(arg)
                 if child not in geometry:raise ValueError('Unresolved Gear detachment actor.')
                 commands.append(dict(type='actor.detach',args=dict(actor=child)))
             elif op==0x49:
@@ -412,7 +421,7 @@ class GearEventCompiler:
                             parent=struct.unpack_from('<h',links,(child-1)*4+2)[0]
                             if parent>=0 and parent+1==selected:pending_bones.append(child)
             elif op in (0x58,0x51):
-                selected=self.target if arg==0xff else origin if arg==0xfe else self.actor if arg in (0xfd,0xf9) else str(arg)
+                selected=self.target if arg==0xff else origin if arg==0xfe else self.actor if arg in (0xfd,0xf9) else literal(arg)
                 if selected is None:raise ValueError('Unresolved Gear target binding.')
                 effects.append(dict(op='set',path=resource+['anchor_actor'],value=selected if op==0x58 else ''))
                 if geometry:
@@ -442,7 +451,7 @@ class GearEventCompiler:
                 if angles[0] or angles[2]:raise ValueError('Untranslated pitched Gear root placement.')
                 commands.append(dict(type='actor.turn',args=dict(actor=self.actor,radians=angles[1]*math.tau/4096)))
             elif op==0x1f:
-                controlled=self.target if arg==0xff else origin if arg==0xfe else self.actor if arg==0xfd else str(arg)
+                controlled=self.target if arg==0xff else origin if arg==0xfe else self.actor if arg==0xfd else literal(arg)
                 if controlled not in geometry or not geometry[controlled].get('rig'):raise ValueError('A selected Gear has no installed model.')
             elif op==0x40:
                 length=8;angles=struct.unpack_from('<3h',self.code,pc+2)
@@ -459,7 +468,7 @@ class GearEventCompiler:
                 if arg==0xfb:
                     commands.append(dict(type='actor.position',args=dict(actor=self.actor,epsilon=1/64),args_from=dict(anchor=resource+['anchor'],radius=resource+['step'])))
                 else:
-                    selected=self.actor if arg==0xfd else origin if arg==0xfe else self.target if arg==0xff else str(arg)
+                    selected=self.actor if arg==0xfd else origin if arg==0xfe else self.target if arg==0xff else literal(arg)
                     commands.append(dict(type='actor.position',args=dict(actor=self.actor),args_from=dict(position=['gear_home',selected])))
             elif op in (0x54,0x57):
                 if op==0x54:
@@ -467,7 +476,7 @@ class GearEventCompiler:
                     value=struct.unpack_from('<h',self.code,pc+2)[0]*self.rig.scale/64
                     effects.append(dict(op='set',path=resource+['step'],value=value))
                 else:
-                    selected=self.target if arg==0xff else origin if arg==0xfe else self.actor if arg in (0xfd,0xf9) else str(arg)
+                    selected=self.target if arg==0xff else origin if arg==0xfe else self.actor if arg in (0xfd,0xf9) else literal(arg)
                     if selected not in geometry:raise ValueError('A Gear radius requires original battle dimensions.')
                     effects.append(dict(op='add',path=resource+['step'],value=geometry[selected]['radius']))
             elif op==0x53:
@@ -550,7 +559,7 @@ class GearEventCompiler:
             elif op==0x14:
                 length=4
                 packed=struct.unpack_from('<H',self.code,pc+2)[0]
-                destination=self.actor if arg==0xfd else self.target if arg==0xff else origin if arg==0xfe else str(arg)
+                destination=self.actor if arg==0xfd else self.target if arg==0xff else origin if arg==0xfe else literal(arg)
                 selector=packed&255
                 # Retail800ab778 resolves the target separately from the
                 # recipient. SelectorFF is special here: each requested body
