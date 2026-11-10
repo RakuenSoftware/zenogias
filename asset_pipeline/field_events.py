@@ -668,6 +668,14 @@ class FieldEventCompiler:
                         if axis=='y':effect['operator']='sub'
                     effects.extend([effect,dict(op='copy',path=destination+[axis],value_path=temporary,scale=1/64)])
                 command('actor.move',dict(actor=str(self.actor),follow_surface=op in (0x4e,0x4f),**(dict(has_height=True) if op in (0x50,0x51) else {}),**(dict(max_ticks=immediate(6 if op==0x4f else 8)) if op in (0x4f,0x51) else {})),True,bindings=dict(destination=destination))
+            elif op==0xca:
+                # 8009a824: var[word@1] = ratan2(op@3, op@5) via 8004b32c; flag
+                # bits 0x40/0x20 of byte@7 select signed immediates.
+                length=8;flags=self.code[pc+7];angle=dict(op='angle',path=variable(self.word(pc+1)),table_path=['angle_table'])
+                for name,offset,mask in (('y',3,0x40),('x',5,0x20)):
+                    if flags&mask:angle[name]=struct.unpack_from('<h',self.code,pc+offset)[0]
+                    else:angle[name+'_path']=variable(self.word(pc+offset))
+                effects.append(angle)
             elif op==0x49:
                 # 80093d48: var[word@3] = halfword at script byte word@1 +
                 # index@5 (immediate or variable), signed when byte@7 is set.
@@ -1822,6 +1830,7 @@ class FieldEventCompiler:
                     value = int(effect['value'])&65535
                     effect['value'] = value-65536 if signed and value>=32768 else value
                 elif effect['op']=='copy':effect.update(rounding='floor',bits=16,signed=signed)
+                elif effect['op']=='angle':effect.update(bits=16,signed=signed)
                 elif effect['op'] in ('add','bit_and'):effect.update(operator=effect['op'],op='math',bits=16,signed=signed)
             if self.constant_progress:
                 for effect in effects:
@@ -2395,6 +2404,10 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     script_tables={effect['value_path'][1]:None for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[]) if effect.get('op')=='copy' and effect.get('value_path',[None])[0]=='script_tables'}
     for key in script_tables:base=int(key,16);script_tables[key]=[struct.unpack_from('<H',code,offset)[0] for offset in range(base,len(code)-1)]
     if script_tables:shop_world=dict(shop_world,script_tables=script_tables)
+    if any(effect.get('op')=='angle' for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[])):
+        # PsyQ ratan2's octant table at 80057030 in the owned executable.
+        executable=disc.executable();load=struct.unpack_from('<I',executable,24)[0]
+        shop_world=dict(shop_world,angle_table=list(struct.unpack_from('<1025h',executable,2048+0x80057030-load)))
     return dict(schema=1,presentation_hz=30,catalog=catalog,actions=actions,audio_requests=sorted(audio_requests),interactions=interactions,field_rules=field_rules,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
                 world=dict(checkpoint=checkpoint,battle_transition=dict(pending=False),screen_transition=dict(requested=0,running=0,completed=0,ticks=1),initialized_count=0,first_tick=False,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=encounters,encounters_enabled=True,vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, inventory_slots=initial['inventory_slots'], gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0,accumulated=0),**shop_world),

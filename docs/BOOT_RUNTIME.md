@@ -651,9 +651,19 @@ at `[8005a39c]+182c..1834` (fe ba/bc store, fe b9/bb load; saved as
 `script_registers`), a character's Gear query (fe c7) and opcode 49 script-data
 tables, which are published once as read-only typed sequences. Fields without an
 authored fe 98 keep the shared renderer's tuned ambience radius, which preserves Lahan's local
-windmill. Fields 68 and 73 convert completely. Field 70 still needs opcode CA
-(the PsyQ `ratan2` table at `80057030`), which requires a shared flow operator;
-these fields are not yet installed or route-qualified.
+windmill. Opcode CA stores the original `ratan2` (8004b32c): it lowers to the
+shared engine's table-driven `angle` effect, and the converter publishes the
+owned executable's octant at `80057030` only for programs that use it. Fields 68
+and 73 convert completely; field 70's remaining operations are still being
+converted. These fields are not yet installed or route-qualified.
+
+```sh
+.venv/bin/python tests/validate_ratan2.py disc1.bin --export-cases=.cache/typed-rules/ratan2.json
+dotnet run --project tests/domain/XenoDomainContracts.csproj -- --angle-cases=.cache/typed-rules/ratan2.json
+```
+
+The oracle executes the retail routine for edge and random operands; the
+contract replays every 16-bit case through the compiled field binding.
 
 `python tests/validate_field_gears.py disc1.bin --installation=... --field-assets=...`
 checks boarding and dismounting with installed art, beginning both on foot and

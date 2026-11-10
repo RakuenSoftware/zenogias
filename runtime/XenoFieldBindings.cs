@@ -90,6 +90,12 @@ public partial class XenoFieldBindings<TPresentation> : FlowStateSchema<XenoWorl
                 var words=new ushort[table.Value.GetArrayLength()];int offset=0;foreach(var word in table.Value.EnumerateArray())words[offset++]=word.GetUInt16();
                 IntegerSequence("script_tables/"+table.Name,_=>words.Length,(_,index)=>words[index]);
             }
+        if (program.GetProperty("world").TryGetProperty("angle_table",out var angleTable))
+        {
+            // The owned executable's ratan2 octant, bound once as an immutable typed sequence.
+            var octant=new short[angleTable.GetArrayLength()];int entry=0;foreach(var value in angleTable.EnumerateArray())octant[entry++]=value.GetInt16();
+            IntegerSequence("angle_table",_=>octant.Length,(_,index)=>octant[index]);
+        }
         if (program.GetProperty("world").TryGetProperty("assigned_gears",out var gearAssignments))
             foreach (var assignment in gearAssignments.EnumerateObject())
             {

@@ -124,6 +124,11 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(self.edge(bytes.fromhex('fec703800480'))['effects'],[])
         with self.assertRaisesRegex(ValueError,'Gear query character'):self.edge(bytes.fromhex('fec7ff800004'))
 
+    def test_opcode_ca_stores_the_source_octant_angle(self):
+        self.assertEqual(self.edge(bytes.fromhex('ca00040204040400'))['effects'],
+                         [dict(op='angle',path=['vars','1024'],table_path=['angle_table'],y_path=['vars','1026'],x_path=['vars','1028'],bits=16,signed=True)])
+        self.assertEqual(self.edge(bytes.fromhex('ca0004fdff050060'))['effects'],[dict(op='angle',path=['vars','1024'],table_path=['angle_table'],y=-3,x=5,bits=16,signed=True)])
+
     def test_script_tables_read_constant_or_indexed_source_halfwords(self):
         table=b'\0\0'+struct.pack('<hh',-2,7)  # terminator, padding, then the table at 0x0a
         self.assertEqual(self.edge(bytes.fromhex('490a000004028001')+table)['effects'],[dict(op='set',path=['vars','1024'],value=7)])
