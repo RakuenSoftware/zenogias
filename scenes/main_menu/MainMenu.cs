@@ -58,8 +58,8 @@ public partial class MainMenu : CanvasLayer
         var columns=new HBoxContainer {SizeFlagsVertical=Control.SizeFlags.ExpandFill};columns.AddThemeConstantOverride("separation",48);layout.AddChild(columns);
         var party=new VBoxContainer {SizeFlagsHorizontal=Control.SizeFlags.ExpandFill,SizeFlagsStretchRatio=2};columns.AddChild(party);
         party.AddChild(new Label {Text="Party"});party.AddChild(new HSeparator());
-        for(int slot=0;slot<_party.Length;slot++){_party[slot]=new Label {CustomMinimumSize=new Vector2(0,64)};party.AddChild(_party[slot]);}
-        _gold=new Label();party.AddChild(_gold);
+        for(int slot=0;slot<_party.Length;slot++){_party[slot]=new Label {CustomMinimumSize=new Vector2(0,84)};party.AddChild(_party[slot]);}
+        _gold=new Label();party.AddChild(_gold);_time=new Label();party.AddChild(_time);
         var entries=new VBoxContainer {SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};columns.AddChild(entries);
         entries.AddChild(new Label {Text=State.GearVariant?"In Gear":"On foot"});entries.AddChild(new HSeparator());
         // The original arc runs from Status at the top to Exit at the bottom (orb glyphs 271..265).
@@ -75,10 +75,12 @@ public partial class MainMenu : CanvasLayer
             int id=state.Party[slot];
             if(id<0){_party[slot].Text="-";_party[slot].Modulate=new Color(1,1,1,.4f);continue;}
             var member=world.Roster.Get(id);
-            _party[slot].Text=$"{world.Names.Resolve(id,catalog.Names[id])}   Lv {member.Level}\nHP {member.Hp}/{member.MaxHp}   EP {member.Ep}/{member.MaxEp}";
+            // 801d5a50: name, HP, EP, the experience to the next level and ether level (801d55b4) and both levels.
+            var (next,ether)=MainMenuPanel.ExperienceToNext(member);
+            _party[slot].Text=$"{world.Names.Resolve(id,catalog.Names[id])}   Lv {member.Level}\nHP {member.Hp}/{member.MaxHp}   EP {member.Ep}/{member.MaxEp}\nNext {next} / {ether}";
             _party[slot].Modulate=Colors.White;
         }
-        _gold.Text=$"G {world.Gold}";
+        _gold.Text=$"G {world.Gold}";RefreshTime();
         for(int entry=0;entry<_entries.Length;entry++)
         {
             bool cursor=state.Cursor==entry,disabled=entry==(int)MainMenuEntry.Gear && state.GearMembers==0;

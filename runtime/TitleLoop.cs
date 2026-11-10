@@ -155,6 +155,7 @@ public partial class TitleLoop : Node
     }
     public override void _PhysicsProcess(double delta)
     {
+        AdvancePlayTime(delta);
         if (Paused || Failure != "" || GetTree().Paused) return;
         if (Title != null && FieldId < 0)
         {

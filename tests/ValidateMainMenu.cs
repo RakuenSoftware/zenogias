@@ -46,7 +46,13 @@ public partial class ValidateMainMenu : Node
             accessories[0]=new() {Item=92,Quantity=1};accessories[1]=new() {Item=2,Quantity=1};accessories[2]=new() {Item=16,Quantity=2};accessories[5]=new() {Item=90,Quantity=99};
             world.Inventory.Categories=[bank,weapons,accessories];
             int closed=0;
+            // 12:34:56 of play in 1/60 s, and Fei's experience to the next levels (801d55b4 draws seven digits of each word).
+            world.PlayTime=(12*3600+34*60+56)*60;members[0].PhysicalExpRemaining=1234;members[0].EtherExpRemaining=56;
             if(menu.Present(world,0,0,()=>closed++)!=Error.Ok)throw new Exception("The main menu did not open.");
+            if(!menu.PartyText(0).EndsWith("Next 1234 / 56",StringComparison.Ordinal))throw new Exception("The party panel does not show the experience to the next levels: "+menu.PartyText(0));
+            if(menu.TimeText!="Time 012:34:56")throw new Exception("The play-time window does not show the counter: "+menu.TimeText);
+            world.PlayTime+=60*61;await Frames(2);
+            if(menu.TimeText!="Time 012:35:57")throw new Exception("The play-time window is not redrawn every frame: "+menu.TimeText);
             var state=menu.State;
             // 800594cc starts at zero: the first opening rests on Exit.
             if(state.Cursor!=0 || state.Members!=3 || state.GearMembers!=0 || menu.Present(world,0,0,()=>{})==Error.Ok)throw new Exception("The first opening is not the original one.");
@@ -296,7 +302,7 @@ public partial class ValidateMainMenu : Node
             await Action("ui_up",3);
             await Action("ui_down",5);await Action("ui_accept");
             if(menu.IsOpen || closed!=4 || state.RememberedCursor!=(int)MainMenuEntry.Items)throw new Exception("Exit did not leave the menu.");
-            GD.Print($"XENO_MAIN_MENU_PASS entries={catalog.Labels.Length} remembered_cursor=1 gear_refused=1 items_list=1 mark_use_swap=1 target_step=1 consume_clear=1 battle_only_inert=1 location_gate=1 drive=1 party_item=1 paging=1 status_recalculation=1 status_members=1 agility_quirk=1 equip_rows=1 equip_candidates=1 equip_preview=1 equip_exchange=1 equip_cancel=1 equip_full_stack_quirk=1 equip_exclusive_group=1 equip_member=1 equip_from_status=1 equip_ammunition=1 abilities_list=1 ability_use=1 ability_refusal=1 ability_ep_short=1 abilities_from_status=1 skills_list=1 gear_page=1 gear_mirror=1 gear_equip=1 gear_option=1 gear_abilities=1 gear_boarding=1 closed={closed}");
+            GD.Print($"XENO_MAIN_MENU_PASS entries={catalog.Labels.Length} remembered_cursor=1 gear_refused=1 items_list=1 mark_use_swap=1 target_step=1 consume_clear=1 battle_only_inert=1 location_gate=1 drive=1 party_item=1 paging=1 status_recalculation=1 status_members=1 agility_quirk=1 equip_rows=1 equip_candidates=1 equip_preview=1 equip_exchange=1 equip_cancel=1 equip_full_stack_quirk=1 equip_exclusive_group=1 equip_member=1 equip_from_status=1 equip_ammunition=1 abilities_list=1 ability_use=1 ability_refusal=1 ability_ep_short=1 abilities_from_status=1 skills_list=1 play_time=1 experience_to_next=1 gear_page=1 gear_mirror=1 gear_equip=1 gear_option=1 gear_abilities=1 gear_boarding=1 closed={closed}");
             GetTree().Quit();
         }
         catch(Exception error){GD.PushError(error.ToString());GetTree().Quit(1);}
