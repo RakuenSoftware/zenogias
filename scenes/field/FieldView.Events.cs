@@ -29,7 +29,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         _sceneManager=GetNode<Wol.Engine.SceneManager>("/root/SceneManager"); _interactionPrograms.Clear();
         PrepareRigAssets(program);
         var bindings = new XenoSceneBindings(program, Field, _loop.Audio, _assets.AudioAsset, _assets.PortraitAsset, BindCharacter, BindRig,checkpoint,PartyActors,campaign,GearSlotActors) { PaletteFades=PaletteFades };
-        if(Encounter==null){bindings.Field.GearGraphics=_loop.FieldGearGraphics;bindings.MusicChanged=_loop.FieldMusicChanged;}
+        if(Encounter==null)bindings.Field.GearGraphics=_loop.FieldGearGraphics;
         var catalog = program.GetProperty("catalog"); var programs = new FlowProgram<XenoWorld, XenoPresentation>[programSlots.IsEmpty?catalog.GetArrayLength():programSlots.Length]; int slot = 0;
         _scriptProgramNames=new string[programs.Length];
         while(slot<programs.Length)

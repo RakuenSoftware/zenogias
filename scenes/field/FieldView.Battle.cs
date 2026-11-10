@@ -14,6 +14,8 @@ public partial class FieldView
     public bool BattleReturnToTitle { get; private set; }
     /// <summary>Battle flag 20 (801e5044 sets 800c3d48): the battle's event script, not the battle program, releases the opening fader.</summary>
     public bool BattleOwnsOpeningScreen { get; private set; }
+    /// <summary>The finished encounter's result byte for the field (800594d0).</summary>
+    public BattleExit BattleExit { get; private set; }
     private BattleInterface? _battleInterface,_resultInterface;
     private XenoPresentation? _battleCameraCommand;
     private BattleDrawings? _battleDrawings;
@@ -32,7 +34,9 @@ public partial class FieldView
     {
         if (Encounter!=null || ScriptEvents!=null) throw new InvalidOperationException("This scene already owns an encounter.");
         Encounter=new(campaign,combat,new(new XenogearsCombatRules()));
-        BattleOwnsOpeningScreen=program.GetProperty("source").TryGetProperty("initial_event_halted",out var halted) && halted.GetBoolean();
+        // The combat package records the flag itself; packages older than that field record it only as the halted prelude.
+        var combatSource=combat.GetProperty("source");
+        BattleOwnsOpeningScreen=combatSource.TryGetProperty("event_enabled",out var enabled)?enabled.GetBoolean():combatSource.TryGetProperty("initial_event_halted",out var halted) && halted.GetBoolean();
         try
         {
             _battleDrawings=new(program,Encounter.State);
@@ -114,7 +118,10 @@ public partial class FieldView
         if (state.Cycle.Stage==TurnStage.Finished && !playback.AwaitingPlayback && ScriptState!.Effects.Active==0)
         {
             Field.HideScreenQuads("battle.menu");Field.HideScreenQuads("battle.items");
-            if(state.Phase==BattlePhase.Victory && state.Rewards.SilentResult)
+            // The event's closing run (80071548) precedes the result program (80071690).
+            if(!encounter.AdvanceClosing())return;
+            if(state.Phase==BattlePhase.Victory && state.Rewards.Cancelled) {} // 801e2624: an event that ended the battle awards nothing.
+            else if(state.Phase==BattlePhase.Victory && state.Rewards.SilentResult)
             {
                 var prepared=encounter.PrepareResults();if(!prepared.Succeeded)throw new InvalidOperationException(prepared.Error);
                 var delivery=encounter.DeliverResults();if(!delivery.Succeeded)throw new InvalidOperationException(delivery.Error);
@@ -176,7 +183,7 @@ public partial class FieldView
                 if(_battleLeaveTicks++<0x28*2)return;
             }
             var finalized=encounter.FinalizeResults();if (!finalized.Succeeded) throw new InvalidOperationException(finalized.Error);
-            BattleReturnToTitle=state.Phase==BattlePhase.Defeat;BattleReturned=true;return;
+            BattleExit=encounter.Exit;BattleReturnToTitle=BattleExit==BattleExit.GameOver;BattleReturned=true;return;
         }
         var progressed=encounter.AdvanceTick();if (!progressed.Succeeded) throw new InvalidOperationException(progressed.Error);
         if (playback.AwaitingPlayback)

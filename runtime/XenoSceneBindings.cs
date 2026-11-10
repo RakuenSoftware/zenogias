@@ -14,8 +14,6 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
 {
     private readonly FieldScene _scene;
     private readonly AudioDirector _audio;
-    /// <summary>Reports each music command this scene issues: the stream, its key and volume, or null when it stops.</summary>
-    public Action<AudioStream?,string,float>? MusicChanged;
     private readonly Func<string, string, AudioStream?> _loadAudio;
     private readonly Func<int, bool, Texture2D?>? _loadPortrait;
     private readonly Func<JsonElement, XenoPresentation>? _bindCharacter, _bindRig;
@@ -37,7 +35,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         for(int slot=0;slot<3;slot++)
         {
             int selected=slot;string address="party_actors/"+slot;
-            ReadOnlyInteger(address,world=>selected<world.Roster.Active.Count && partyActors!=null && partyActors.TryGetValue(world.Roster.Active[selected].Id,out string? actor)?int.Parse(actor,CultureInfo.InvariantCulture):255);
+            ReadOnlyInteger(address,world=>partyActors!=null && partyActors.TryGetValue(world.PartyIdentity(selected),out string? actor)?int.Parse(actor,CultureInfo.InvariantCulture):255);
             ReadDependency(address,"party");ReadDependency(address,"_event_clock");
         }
 
@@ -287,6 +285,13 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             if((uint)field>65535 || (uint)entry>65535 || (uint)mode>65535 || (uint)yaw>65535)throw new ArgumentException("Invalid original battle destination.");
             var destination=new FieldDestination(field,entry,mode,WorldMap:(field&0x4000)!=0?new WorldMapArrival(yaw,mode):null);
             var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{cinematic.ReturnDestination=destination;return Error.Ok;});return _=>prepared;
+        }
+        if(type=="battle.field_return_mode")
+        {
+            var cinematic=Field.Cinematic??throw new ArgumentException("A field return mode needs its battle event owner.");
+            foreach(var property in args.EnumerateObject())if(property.Name!="mode")throw new ArgumentException("Unbound field return argument: "+property.Name);
+            var mode=args.GetProperty("mode").GetInt32() switch {0=>BattleReturnMode.Reveal,1=>BattleReturnMode.BrightnessRamp,_=>throw new ArgumentException("Unknown field return mode.")};
+            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{cinematic.FieldReturn=mode;return Error.Ok;});return _=>prepared;
         }
         if(type=="light.point")
         {
@@ -729,7 +734,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                         double length=stream.GetLength(); if (!double.IsFinite(length) || length<0) throw new ArgumentException("Invalid installed audio duration: "+id);
                         _streams.Add((family, id), stream);
                     }
-                    if (type == "music.play") { string key = args.TryGetProperty("key", out var explicitKey) ? explicitKey.GetString()! : id; apply = (XenoWorld world, in PresentationReceipt _) => { float level=checked((float)volume(world)); var result=audio.PlayMusic(stream, key, level); if (result==Error.Ok) MusicChanged?.Invoke(stream,key,level); return result; }; }
+                    if (type == "music.play") { string key = args.TryGetProperty("key", out var explicitKey) ? explicitKey.GetString()! : id; apply = (XenoWorld world, in PresentationReceipt _) => audio.PlayMusic(stream, key, checked((float)volume(world))); }
                     else if(type=="sound.stop"){if(args.TryGetProperty("channel",out _))throw new ArgumentException("A sound stop selects a channel or an asset.");apply=(XenoWorld _,in PresentationReceipt _)=>audio.StopSound(stream);}
                     else if(type=="sound.volume")apply=(XenoWorld world,in PresentationReceipt _)=>audio.FadeSound(stream,(float)volume(world),checked((int)ticks(world)));
                     else
@@ -764,7 +769,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                         };
                     }
                     break;
-                case "music.stop": apply = (XenoWorld _, in PresentationReceipt _) => { audio.StopMusic(); MusicChanged?.Invoke(null,"",0); return Error.Ok; }; break;
+                case "music.stop": apply = (XenoWorld _, in PresentationReceipt _) => { audio.StopMusic(); return Error.Ok; }; break;
                 case "music.fade": apply = (XenoWorld world, in PresentationReceipt _) => audio.FadeMusic((float)volume(world), checked((int)ticks(world))); break;
                 case "music.tempo": apply = (XenoWorld world, in PresentationReceipt _) => audio.SetMusicTempo((float)scale(world), checked((int)ticks(world))); break;
                 case "sound.stop": apply = (XenoWorld world, in PresentationReceipt _) => audio.StopSound(checked((int)channel(world))); break;

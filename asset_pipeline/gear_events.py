@@ -122,6 +122,10 @@ class GearEventCompiler:
                     commands.append(dict(type='actor.attach',args=dict(actor=light,target=actor,node='Bone'+str(record['bone']-1) if record['bone'] else 'Gear',offset=[record['offset'][0]/64,-record['offset'][1]/64,record['offset'][2]/64],follow=True)))
                 commands.append(dict(type='light.point',args=dict(actor=light,enabled=record['enabled'],color=[v/255 for v in record.get('color',[0,0,0])],radius=record.get('radius',0)/64)))
             elif record['type']==6:
+                # An event's action evaluated no attack (see opcode 3f): it has no hit display.
+                if context is not None and context.get('cinematic_without_damage_display',False):
+                    nodes[key]=dict(transitions=[dict(automatic=True,to=following)])
+                    continue
                 if context is None or 'damage_type' not in context:raise ValueError('Unresolved timed Gear hit display.')
                 nodes[key]=dict(transitions=[dict(automatic=True,effects=[dict(op='add',path=['battle','display','requested'],value=1)],to=following)])
                 continue
@@ -322,7 +326,7 @@ class GearEventCompiler:
                 if ability>=512:raise ValueError('Invalid Gear ability resource.')
             elif op==0x73:
                 if ability is None:raise ValueError('A Gear ability needs its original resource binding.')
-                commands.append(dict(type='compiler.gear_effect',args=dict(actor=self.actor,ability=ability,context=dict(origin=origin,target=self.target,**(dict(damage_type=context['damage_type']) if 'damage_type' in context else {})))))
+                commands.append(dict(type='compiler.gear_effect',args=dict(actor=self.actor,ability=ability,context=dict(origin=origin,target=self.target,**(dict(damage_type=context['damage_type']) if 'damage_type' in context else {}),**(dict(cinematic_without_damage_display=True) if context.get('cinematic_without_damage_display',False) else {})))))
             elif op==6:
                 effects = [dict(op='set',path=['rig_resources',self.actor,'bank'],value=None),dict(op='set',path=['rig_resources',self.actor,'ready'],value=False)]
             elif op in (8,0x0a):
@@ -363,7 +367,7 @@ class GearEventCompiler:
                         timeline_bank=bank if index>=64 else None
                         timeline_id=f'{self.id}.pose.{timeline_bank}.{index}.{int(wait_looping)}'
                         if timeline_id not in timelines:
-                            timeline=self.pose_program(self.rig,index,self.actor,timeline_bank,wait_looping,sound_variant=0,context=dict(origin=origin,target=self.target,**(dict(damage_type=context['damage_type']) if 'damage_type' in context else {})))
+                            timeline=self.pose_program(self.rig,index,self.actor,timeline_bank,wait_looping,sound_variant=0,context=dict(origin=origin,target=self.target,**(dict(damage_type=context['damage_type']) if 'damage_type' in context else {}),**(dict(cinematic_without_damage_display=True) if context.get('cinematic_without_damage_display',False) else {})))
                             timeline['catalog'][0].pop('enter_commands',None)
                             timelines[timeline_id]=timeline
                         commands.append(dict(type='compiler.gear_timeline',args=dict(actor=self.actor,timeline=timeline_id)))
@@ -781,7 +785,7 @@ class GearEventCompiler:
                 records,end=self.timed_events(self.code,pc+4,arg)
                 if end!=destination or destination<=pc:raise ValueError('Invalid inline Gear timed-stream boundary.')
                 timeline_id=f'{self.id}.inline.{pc}'
-                timelines[timeline_id]=self.timeline_program(self.rig,records,max([record['frame'] for record in records]+[0])+1,self.actor,bank,sound_variant=0,context=dict(origin=origin,target=self.target,**(dict(damage_type=context['damage_type']) if 'damage_type' in context else {})),identifier=timeline_id)
+                timelines[timeline_id]=self.timeline_program(self.rig,records,max([record['frame'] for record in records]+[0])+1,self.actor,bank,sound_variant=0,context=dict(origin=origin,target=self.target,**(dict(damage_type=context['damage_type']) if 'damage_type' in context else {}),**(dict(cinematic_without_damage_display=True) if context.get('cinematic_without_damage_display',False) else {})),identifier=timeline_id)
                 commands.append(dict(type='compiler.gear_timeline',args=dict(actor=self.actor,timeline=timeline_id)))
                 branches=[(destination,{},False)]
             elif op in (0x32,0x70):

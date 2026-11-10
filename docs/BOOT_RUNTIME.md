@@ -284,9 +284,38 @@ converts field 625 unmodified, requests its original party-change script
 canonical roster. It selects the field's initializers, that script and the
 joining actors' update scripts; pass `--whole-field` to run every controller.
 The Gear-mode branch and a parked initializer's restart have conversion tests
-only. Party identity 11 is Margie as a field guest (directory 4 file 16); the
-kernel has no twelfth character record, so her joins and `16 0b` actors stay
-explicit conversion errors until the roster has a field-only guest membership.
+only.
+
+Party identity 11 is Margie as a field guest. Retail `fe 18 0b` (0x8008bdd8)
+stores her identity in the first free party slot word (0x80062590..) or, with
+no free slot, only sets bit 11 of the recruited word ([0x8005a39c]+0x1d30);
+0x800a31e8 mirrors the slots to +0x1d34 and 0x8008a7dc/0x8001ad4c load her
+drawing from directory 4 at identity+5 like any member. Her `16 0b` actors find
+her with the ordinary slot search (0x8009fa00) and clear frame bit 11 with
+`fe 3b 0b`. The kernel holds eleven 0xa4-byte character records
+(+0x26c..+0x977), so she has none: battle setup (overlay `dirs[12]+2`, base
+0x801e4000, 0x801e5384) admits a party slot only when its bit survives
+`recruited & frame & 0x7ff` and closes the remaining slots up; the main menu
+(0x801c6b54) and party organisation (0x801c55f0) apply the same mask, and
+organisation stores its three listed slots over the party bytes on exit
+(0x801cb038), which removes her.
+
+`XenoWorld` therefore owns her as membership only (`GuestSlot`,
+`GuestRecruited`; `runtime/XenoWorld.Party.cs`): `party`, `party/<slot>`,
+`party_actors/<slot>` and `available_party` are views over the active roster
+records plus her slot, the roster still holds exactly eleven records, and an
+actor bound to her has a `PartyIdentity` but no `Character`. Battle seats are
+taken from the active roster, so she never has one. Saves carry a `guest`
+object; a save without it has no guest. Her drawing bank installs as
+`party-11`. A Gear actor registered for her slot (`5c`) fails explicitly: retail
+would read a twelfth character record. Instructions that dispatch on a party
+slot's character record enumerate records 0..10 only; none reads a record for
+identity 11.
+`tests/validate_party_reinitialization.py disc1.bin --installation=<owned install> --field=167 --request=initial --progress=72 --initial-party=0,3 --party=0,3,11 --joined=3,11 --follows=3,11`
+enters field 167 unmodified at story progress 72, where its own initializer
+removes and re-adds Bart and Margie, and checks her actor, drawing, slot and
+follow spacing; `PartyGuestContracts` covers the owner, battle seats,
+organisation and saves.
 The owned-field qualifier also accepts `--field-program=<converted-program>`.
 Its ready-state idle fixture validates original source waits independently of
 the unconverted render initializers; it is not a village-completion claim.
@@ -948,6 +977,48 @@ boundary to remove only the far box, then checks the entry registers through rea
 handoffs, the transposition against a tempo change, the marker registers and a complete
 record overwrite through a save.
 
+### Battle events around native combat
+
+A formation with flag 0x20 keeps its event program (disc file 3087, interpreter 801e879c).
+Battle code calls it before combat (800712e4), from the battle loop (80071e14, 80072110,
+80079db0) and at battle end (80071548); each call runs whole actor passes until an OP22,
+and returns at once while the halt byte (event state +0x800) is set. `BattleCinematicState`
+owns that state: `CombatActive` is false while the event has the frame, `Halted` /
+`HaltedByScript` are OP20 (801e746c), `ScriptedDefeat` is OP25 (801e775c) and
+`EndRequested` is OP21 (801e74b8). A halted event ignores an enemy decision's request for
+a slice, so decision OP70 (8007e7c0) only writes its variable. `BattleEncounter.AdvanceClosing`
+is retail 800713d4..80071558: an escape returns 2 and a defeat 1 without the event; a
+victory (0) or an OP25 defeat (3, end byte rewritten to 1) stores 0xff in variable 0, the
+party's knock-out bits in variables 16..18, clears the halt and lets the event run to its
+next OP22 before the result program. OP21 in that run cancels the awards (801e2624), and
+result 3 awards nothing (801e2644). `BattleExit` is the byte 800594d0, which the field
+publishes as script variable 0x46 (800a3148); `TitleLoop` writes it when a battle returns.
+OP49's field return byte (8005942c) is `BattleReturnMode` on the returning field's
+`BattleHandoffState.ReturnMode` and `TitleLoop.BattleReturnMode`; its presentation belongs
+to the field return transition. OP48 plays one clip of a voice set (800b838c, table
+800c35dc, directory 0x2d) from the `battle_voice` audio family. Gear actions that an event
+starts (OP23/OP38) are separate `.event` variants without hit displays.
+
+The desert duel 62:2 installs its event this way. `BattleAssetImporter.EVENTLESS` names
+the halted events still installed without their program: 2:2 (its closing OP24, 801e7700,
+chains into the scripted formation 2:0, which is not installed, and its opening uses
+OP42/OP43) and Calamity 70:15 (its closing scene plays Gear action 70 on an auxiliary
+resource bound by an earlier scripted action, which the Gear linker does not carry). `BattleEventCompiler.link_requests`
+lists the `compiler.*` sprite requests that still have no linker; a program holding one
+does not install.
+
+```sh
+.venv/bin/python tests/validate_battle_events.py disc1.bin --entry=<entry.json>
+gamescope --backend headless -w 960 -h 672 -W 960 -H 672 -- addons/wol_engine/.dependencies/godot-api/editor/Godot_v4.7.2-stable_mono_linux.x86_64 --display-driver x11 --audio-driver Dummy --rendering-method gl_compatibility --path . res://tests/validate_battle_events.tscn -- --assets-root=<install> --world=<earned launch world> --field=62 --battle=62:2 --capture-prefix=<path>
+```
+
+`validate_battle_events.tscn` enters the field whose script launches the battle (or, with
+`--entry`, field 15 as host for a new campaign), confirms dialogues, commands the party with
+pad input and requires the opening before combat, no event slice while a halted event is in
+combat, the closing run with variable 0 = 0xff, the award policy and the field's result
+variable. `BattleClosingContracts` in the domain project covers every exit, including the
+OP25 defeat, without a scene.
+
 `python tests/validate_field_gears.py disc1.bin --installation=... --field-assets=...`
 checks boarding and dismounting with installed art, beginning both on foot and
 already mounted. It requires distinct pilot/Gear drawings through repeated
@@ -1060,12 +1131,24 @@ fraction instead of rounding to console pixels. A headless run has no frame to c
 changes scene at once.
 
 After the routine, 800711a0 puts the screen under an additive white fader and releases it over
-0x14 frames unless battle flag 0x20 (800c3d48, `initial_event_halted` in the installed package)
-leaves the screen to the battle's event script; the runtime presents the release for battles
-without that flag. The field's music is stopped when the battle's entry phase ends, 0x10 frames
-later (801e6d34, 800712a4), except after mode 4, and a resumed field starts its last music
-command again. Battle music itself (800711d4, started when the field set 800594f8) is not
-presented.
+0x14 frames unless battle flag 0x20 (configuration byte 1, copied to 800c3d48 at 801e5058)
+leaves the screen to the battle's event script. The combat package publishes that flag as
+`source.event_enabled`, and the runtime presents the release for battles without it. In a
+flagged battle the event overlay (disc file 3087, load base 801e5000) owns the screen: its
+opcodes 0x1e (801e7388) and 0x1f (801e73d4) raise and release the same additive white fader
+over the operand's frames, and the six-byte opcode at 801e786c sets any fader mode and colour.
+
+When the entry phase ends, 0x10 frames after the routine (801e6d34, flag 800ccc58), the battle
+program frees the sound-effect set it was handed (800595d0; 8003852c checks its "seds" magic)
+and, in every mode but 4, first silences the voices playing from it (80071290, 8003a094). That
+is the only audio difference of mode 4; the music handle (80062528, copied to 800c3e54) is not
+touched there, so the runtime leaves the music playing in every mode. The battle program
+itself starts music only at 800711d4, when 800594f8 is set: every field launch clears it
+(800794e8, 800934cc, 80093628) and the battle exit sets it when no scripted formation is
+pending (8001b828), so that path serves launches that do not come from a field. A flagged
+battle's event script starts music with 801e7cd0 (file index + 4 of the current directory,
+loaded to 80062648). Which code starts the battle theme of an ordinary field encounter is not
+established, and no battle theme is presented.
 
 Mode 0 also starts action 0x17 on each party actor after saving its position (801e6be0); the
 action scripts branch on the mode with opcode 0x33 (800ac818), which the Gear compiler resolves
@@ -1092,7 +1175,8 @@ second replays those cases against `BattleEntryTransition` and requires equal pi
 angles and shades, equal wave depths and shades, and the matching projection. The third enters
 an installed field from an earned save, writes the mode to the fe b8 encounter register, lets
 the field's own encounter check launch the battle, captures the routine, and checks its frame
-count, that the battle did not advance beneath it, and the field music afterwards.
+count, that the battle did not advance beneath it, the opening fader and that the music is
+left playing.
 
 ## Display and graphics
 
