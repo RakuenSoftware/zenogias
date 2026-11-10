@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using Wol.Engine.Combat;
 using Xeno.Combat;
@@ -79,6 +80,23 @@ internal static class GearCombatContracts
             world.EndBattle();
         }
         Console.WriteLine($"XENO_GEAR_SIMULATION_SUMMARY runs={runs} victories={wins}");
+    }
+    /// <summary>Native party window rows against retail 800742a0 draws.</summary>
+    public static void RunHud(string file)
+    {
+        using var fixture=JsonDocument.Parse(File.ReadAllText(file));var root=fixture.RootElement;
+        int[] columns=root.GetProperty("columns").EnumerateArray().Select(static value=>value.GetInt32()).ToArray(),offsets=root.GetProperty("offsets").EnumerateArray().Select(static value=>value.GetInt32()).ToArray();
+        var glyphs=new PartyWindowGlyph[27];int cases=0,drawn=0;
+        foreach(var test in root.GetProperty("cases").EnumerateArray())
+        {
+            int count=0,slot=test.GetProperty("slot").GetInt32();
+            if(!GearPartyWindow.Append(glyphs,ref count,columns,offsets,test.GetProperty("size").GetInt32()-1,slot,test.GetProperty("hp").GetInt64(),test.GetProperty("max_hp").GetInt64(),test.GetProperty("fuel").GetInt64()))throw new Exception("Native party window rejected a retail case: "+test);
+            var expected=test.GetProperty("glyphs").EnumerateArray().Select(static row=>new PartyWindowGlyph(row[0].GetInt32(),row[1].GetInt32(),row[2].GetInt32(),row[3].GetInt32())).OrderBy(static glyph=>glyph.Y).ThenBy(static glyph=>glyph.X).ToArray();
+            var native=glyphs.AsSpan(0,count).ToArray().OrderBy(static glyph=>glyph.Y).ThenBy(static glyph=>glyph.X).ToArray();
+            if(!expected.SequenceEqual(native))throw new Exception($"Native party window differs from retail 800742a0: {test} native=[{string.Join(",",native)}]");
+            cases++;drawn+=count;
+        }
+        Console.WriteLine($"XENO_NATIVE_GEAR_HUD_PASS cases={cases} glyphs={drawn}");
     }
     public static void Run(string file)
     {
