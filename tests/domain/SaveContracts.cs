@@ -8,6 +8,11 @@ namespace Xeno.Tests.Domain;
 
 internal static class SaveContracts
 {
+    private static bool SameTravel(WorldMapTravelState left,WorldMapTravelState right)
+    {
+        foreach (var field in typeof(WorldMapTravelState).GetFields(BindingFlags.Public|BindingFlags.Instance)) if (!Equals(field.GetValue(left),field.GetValue(right))) return false;
+        return true;
+    }
     public static void Run()
     {
         var original=new XenoWorld { Gold=12345,RandomSeed=0xfedcba98,PartyFrameMask=0xfffd,GeometryRegisters=new(-1,2,-3,4,-5,6) };
@@ -48,12 +53,13 @@ internal static class SaveContracts
             character.Gear.Hp=10; character.Gear.Fuel=20; original.Roster.AddInactive(character);
         }
         original.Roster.SetActive(new[] {2,0,10});
-        for (int register=0;register<original.ScriptRegisters.Length;register++) original.ScriptRegisters[register]=(ushort)(0x8001+register*0x1111);
+        var travel=original.WorldMap; ushort cell=0x8001;
+        foreach (var field in typeof(WorldMapTravelState).GetFields(BindingFlags.Public|BindingFlags.Instance)) { if (field.FieldType!=typeof(ushort)) throw new Exception("An untested world-map travel field was introduced: "+field.Name); field.SetValue(travel,cell); cell+=0x0111; }
         using var bytes=new MemoryStream(); using (var writer=new Utf8JsonWriter(bytes)) original.WriteSave(writer);
         using var json=JsonDocument.Parse(bytes.GetBuffer().AsMemory(0,(int)bytes.Length));
         var restored=XenoWorld.ReadSave(json.RootElement);
         if (restored.Roster.Active.Count!=3 || restored.Roster.Active[0].Id!=2 || restored.Roster.Active[1].Id!=0 || restored.Roster.Active[2].Id!=10 || restored.Roster.Inactive.Count!=8 || restored.Battle!=null) throw new Exception("Save restoration lost roster order or revived an encounter.");
-        if (restored.PartyFrameMask!=original.PartyFrameMask || restored.Gold!=original.Gold || restored.RandomSeed!=original.RandomSeed || restored.GeometryRegisters!=original.GeometryRegisters || !restored.ScriptRegisters.AsSpan().SequenceEqual(original.ScriptRegisters) || !restored.Variables.Words.SequenceEqual(original.Variables.Words)) throw new Exception("Save restoration lost campaign scalars or source words.");
+        if (restored.PartyFrameMask!=original.PartyFrameMask || restored.Gold!=original.Gold || restored.RandomSeed!=original.RandomSeed || restored.GeometryRegisters!=original.GeometryRegisters || !SameTravel(restored.WorldMap,original.WorldMap) || !restored.Variables.Words.SequenceEqual(original.Variables.Words)) throw new Exception("Save restoration lost campaign scalars or source words.");
         foreach (var member in restored.Roster.Active)
         {
             if (!ReferenceEquals(member,restored.Roster.Get(member.Id))) throw new Exception("The restored active roster has a shadow record.");
@@ -82,11 +88,25 @@ internal static class SaveContracts
         damaged["active"]![1]=2;
         bool duplicateRejected=false; try { using var malformed=JsonDocument.Parse(damaged.ToJsonString()); XenoWorld.ReadSave(malformed.RootElement); } catch (ArgumentException) { duplicateRejected=true; }
         if (!duplicateRejected || original.Roster.Active[1].Id!=0 || original.Roster.Get(0).Hp!=7) throw new Exception("Invalid roster save changed the live campaign or accepted repeated membership.");
-        var older=JsonNode.Parse(json.RootElement.GetRawText())!.AsObject(); older.Remove("script_registers");
-        using (var olderSave=JsonDocument.Parse(older.ToJsonString())) if (XenoWorld.ReadSave(olderSave.RootElement).ScriptRegisters.AsSpan().ContainsAnyExcept((ushort)0)) throw new Exception("A save without script registers did not start them cleared.");
-        damaged=JsonNode.Parse(json.RootElement.GetRawText())!; damaged["script_registers"]=new JsonArray(1,2,3);
+        var older=JsonNode.Parse(json.RootElement.GetRawText())!.AsObject(); older.Remove("world_map");
+        using (var olderSave=JsonDocument.Parse(older.ToJsonString())) if (!SameTravel(XenoWorld.ReadSave(olderSave.RootElement).WorldMap,new())) throw new Exception("A save without world-map travel state did not start it cleared.");
+        // Saves written before the cells were named carried them as two register arrays.
+        older["script_registers"]=new JsonArray(0x5600,0xff00,0x3200,0x0400,0x6001); older["marker_registers"]=new JsonArray(11,12,13,14,15,16,17);
+        using (var olderSave=JsonDocument.Parse(older.ToJsonString()))
+        {
+            var legacy=XenoWorld.ReadSave(olderSave.RootElement).WorldMap;
+            if (legacy.YggdrasilX!=0x5600 || legacy.YggdrasilY!=0xff00 || legacy.YggdrasilZ!=0x3200 || legacy.YggdrasilHeading!=0x0400 || legacy.Flags!=0x6001 || legacy.YggdrasilType!=1 || !legacy.Aboard || !legacy.ArrivesAtSavedPosition
+                || legacy.ThamesX!=11 || legacy.ThamesZ!=12 || legacy.DriftX!=13 || legacy.DriftLowZ!=14 || legacy.DriftZ!=15 || legacy.DriftPlaced!=16 || legacy.DriftScriptMark!=17 || legacy.ThamesRoute!=0 || legacy.ThamesPlaced!=0 || legacy.DriftLowX!=0) throw new Exception("An older save's register arrays did not reach the named world-map cells.");
+        }
+        damaged=JsonNode.Parse(older.ToJsonString())!; damaged["script_registers"]=new JsonArray(1,2,3);
         bool registersRejected=false; try { using var malformed=JsonDocument.Parse(damaged.ToJsonString()); XenoWorld.ReadSave(malformed.RootElement); } catch (ArgumentException) { registersRejected=true; }
         if (!registersRejected) throw new Exception("A save with the wrong script register count was accepted.");
+        damaged=JsonNode.Parse(json.RootElement.GetRawText())!; damaged["world_map"]!["drift"]=new JsonArray(1,2,3);
+        registersRejected=false; try { using var malformed=JsonDocument.Parse(damaged.ToJsonString()); XenoWorld.ReadSave(malformed.RootElement); } catch (ArgumentException) { registersRejected=true; }
+        if (!registersRejected) throw new Exception("A save with the wrong world-map word count was accepted.");
+        damaged=JsonNode.Parse(json.RootElement.GetRawText())!; damaged["script_registers"]=new JsonArray(1,2,3,4,5);
+        registersRejected=false; try { using var malformed=JsonDocument.Parse(damaged.ToJsonString()); XenoWorld.ReadSave(malformed.RootElement); } catch (ArgumentException) { registersRejected=true; }
+        if (!registersRejected) throw new Exception("A save naming its world-map travel state twice was accepted.");
         damaged=JsonNode.Parse(json.RootElement.GetRawText())!; damaged["inventory"]![0]![1]=new JsonArray(61,4);
         bool inventoryRejected=false; try { using var malformed=JsonDocument.Parse(damaged.ToJsonString()); XenoWorld.ReadSave(malformed.RootElement); } catch (ArgumentException) { inventoryRejected=true; }
         if (!inventoryRejected || original.Inventory.Quantity(61)!=3) throw new Exception("A duplicate saved stack was accepted or changed the live inventory.");
@@ -102,6 +122,6 @@ internal static class SaveContracts
         bool encounterRejected=false; try { using var stream=new MemoryStream(); using var writer=new Utf8JsonWriter(stream); restored.WriteSave(writer); } catch (InvalidOperationException) { encounterRejected=true; }
         if (!encounterRejected) throw new Exception("An in-progress encounter was serialized as persistent campaign state.");
         restored.EndBattle();
-        Console.WriteLine("XENO_TYPED_SAVE_PASS characters=11 all_public_fields=1 status=1 gear=1 equipment=1 learning=1 ordered_inventory=1 source_words=1 script_registers=1 active_order=1 canonical_restored_encounter=1 malformed_preserves_live_state=1 no_save_dto=1");
+        Console.WriteLine("XENO_TYPED_SAVE_PASS characters=11 all_public_fields=1 status=1 gear=1 equipment=1 learning=1 ordered_inventory=1 source_words=1 world_map_travel=1 legacy_registers=1 active_order=1 canonical_restored_encounter=1 malformed_preserves_live_state=1 no_save_dto=1");
     }
 }

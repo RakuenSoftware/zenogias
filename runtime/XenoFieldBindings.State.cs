@@ -17,8 +17,6 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
         Integer("clock/ticks",static world=>world.ClockTicks,static (world,value)=>world.ClockTicks=unchecked((int)value));
         Integer("presentation/menu_override",_=>field.MenuOverride,(_,value)=>field.MenuOverride=unchecked((short)value));
         Integer("presentation/sound_listener",_=>field.SoundListener,(_,value)=>field.SoundListener=value is >=0 and <=2?(int)value:throw new ArgumentOutOfRangeException(nameof(value),"Unknown sound listener."));
-        IntegerSequence("script_registers",world=>world.ScriptRegisters.Length,(world,index)=>world.ScriptRegisters[index],(world,index,value)=>world.ScriptRegisters[index]=unchecked((ushort)value));
-        for(int register=0;register<5;register++)IntegerElement("script_registers/"+register.ToString(CultureInfo.InvariantCulture),"script_registers",register);
         Integer("audio_bank",_=>field.AudioBank,(_,value)=>field.AudioBank=checked((int)value));
         ReadOnlyInteger("_event_clock", _ => field.Events?.Tick ?? 0, advancesWithEventClock: true);
         Integer("party_load/character",_=>field.StagedPartyCharacter,(_,value)=>field.StagedPartyCharacter=value is >=0 and <11 or 0xff?(int)value:throw new ArgumentOutOfRangeException(nameof(value),"Invalid staged party character."));

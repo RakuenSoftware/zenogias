@@ -343,12 +343,12 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(edge['effects'],[dict(op='copy',path=['entities','0','query_color','g'],value_path=['vars','1108'],scale=1/127)])
         self.assertEqual(edge['commands'],[dict(type='sound.play',args=dict(asset=0xc5,pan=0.0,channel=0,actor='0'),args_from=dict(volume=['entities','0','query_color','g']),**{'await':False})])
 
-    def test_script_registers_store_immediates_or_variables_and_load_back(self):
+    def test_yggdrasil_position_and_travel_flags_store_immediates_or_variables_and_load_back(self):
         stored=self.edge(bytes.fromhex('feba0056000400320000b0'))['effects']
-        self.assertEqual(stored,[dict(op='set',path=['script_registers','0'],value=0x5600),dict(op='copy',path=['script_registers','1'],value_path=['vars','1024'],bits=16,signed=False),
-                                 dict(op='set',path=['script_registers','2'],value=0x3200),dict(op='set',path=['script_registers','3'],value=0)])
-        self.assertEqual(self.edge(bytes.fromhex('febc016080'))['effects'],[dict(op='set',path=['script_registers','4'],value=0x6001)])
-        self.assertEqual(self.edge(bytes.fromhex('febb0004'))['effects'],[dict(op='copy',path=['vars','1024'],value_path=['script_registers','4'],rounding='floor',bits=16,signed=True)])
+        self.assertEqual(stored,[dict(op='set',path=['world_map','yggdrasil','x'],value=0x5600),dict(op='copy',path=['world_map','yggdrasil','y'],value_path=['vars','1024'],bits=16,signed=False),
+                                 dict(op='set',path=['world_map','yggdrasil','z'],value=0x3200),dict(op='set',path=['world_map','yggdrasil','heading'],value=0)])
+        self.assertEqual(self.edge(bytes.fromhex('febc016080'))['effects'],[dict(op='set',path=['world_map','flags'],value=0x6001)])
+        self.assertEqual(self.edge(bytes.fromhex('febb0004'))['effects'],[dict(op='copy',path=['vars','1024'],value_path=['world_map','flags'],rounding='floor',bits=16,signed=True)])
         self.assertEqual([e['path'] for e in self.edge(bytes.fromhex('feb90004020404040604'))['effects']],[['vars',str(v)] for v in (0x400,0x402,0x404,0x406)])
 
     def test_gear_query_reads_the_character_assignment(self):
@@ -408,14 +408,14 @@ class FieldEventsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'unimplemented variable command operand'):self.edge(bytes.fromhex('fe0f0004010040'))
         with self.assertRaisesRegex(ValueError,'unsupported music transposition'):self.edge(bytes.fromhex('fe0f31000100c0'))
 
-    def test_marker_registers_load_into_variables_and_store_with_trailing_flags(self):
+    def test_thames_and_drift_cells_load_into_variables_and_store_with_trailing_flags(self):
         loads=lambda code:[(e['path'],e['value_path']) for e in self.edge(bytes.fromhex(code))['effects']]
-        self.assertEqual(loads('fed528042a04'),[(['vars','1064'],['marker_registers','0']),(['vars','1066'],['marker_registers','1'])])
-        self.assertEqual(loads('fed63e044004'),[(['vars','1086'],['marker_registers','2']),(['vars','1088'],['marker_registers','4'])])
+        self.assertEqual(loads('fed528042a04'),[(['vars','1064'],['world_map','thames','x']),(['vars','1066'],['world_map','thames','z'])])
+        self.assertEqual(loads('fed63e044004'),[(['vars','1086'],['world_map','drift','x']),(['vars','1088'],['world_map','drift','z'])])
         # The flags byte is read three bytes past the seven-byte instruction.
         stored=self.edge(bytes.fromhex('fed7341200040000000080'))['effects']
-        self.assertEqual(stored,[dict(op='set',path=['marker_registers','2'],value=0x1234),dict(op='copy',path=['marker_registers','4'],value_path=['vars','1024'],bits=16,signed=False),
-                                 dict(op='set',path=['marker_registers','3'],value=0),dict(op='set',path=['marker_registers','5'],value=0),dict(op='set',path=['marker_registers','6'],value=1)])
+        self.assertEqual(stored,[dict(op='set',path=['world_map','drift','x'],value=0x1234),dict(op='copy',path=['world_map','drift','z'],value_path=['vars','1024'],bits=16,signed=False),
+                                 dict(op='set',path=['world_map','drift','low_z'],value=0),dict(op='set',path=['world_map','drift','placed'],value=0),dict(op='set',path=['world_map','drift','script_mark'],value=1)])
         with self.assertRaisesRegex(ValueError,'truncated operand'):self.edge(bytes.fromhex('fed734120004c0'))
 
     def test_character_record_copy_is_one_roster_overwrite(self):

@@ -14,6 +14,15 @@ from .xenogears_disc import XenogearsDisc,unpack
 # Fields whose complete event scripts have been checked on the chronological route.
 VERIFIED_FIELDS=frozenset((490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 278, 280, 281, 287, 515))
 
+# Campaign cells at [8005a39c] (0x8006d634) that field scripts share with the world-map program
+# (private FAT file 37). The map readers and writers are cited in runtime/WorldMapTravelState.cs.
+WORLD_MAP_STATE={
+    0x182c:['world_map','yggdrasil','x'],0x182e:['world_map','yggdrasil','y'],0x1830:['world_map','yggdrasil','z'],0x1832:['world_map','yggdrasil','heading'],
+    0x1834:['world_map','flags'],
+    0x1844:['world_map','thames','x'],0x1846:['world_map','thames','z'],
+    0x184e:['world_map','drift','x'],0x1850:['world_map','drift','low_z'],0x1852:['world_map','drift','z'],0x1854:['world_map','drift','placed'],0x1856:['world_map','drift','script_mark'],
+}
+
 class FieldEventCompiler:
     @classmethod
     def encounter_rules(cls,weights,actor_count=256):
@@ -1561,11 +1570,15 @@ class FieldEventCompiler:
                 if operand&0x8000:set_value(['presentation','sound_listener'],operand&0x7fff)
                 else:effects.append(dict(op='copy',path=['presentation','sound_listener'],value_path=variable(operand)))
             elif op==0xfe and ex in (0xba,0xbc):
-                # 80087c34/80087d80 store script registers at
-                # [8005a39c]+182c..1834; only fe b9/bb read them back.
+                # 80087c34 stores the saved Yggdrasil position x, y, z and heading at
+                # [8005a39c]+182c..1832; 80087d80 stores the travel flags at +1834
+                # (low 13 bits Yggdrasil type, 0x2000 arrive at the saved position,
+                # 0x4000 party aboard). The world-map program reads and writes the
+                # same cells: 8008dff4/8008e034 (position), 80073300 and 80073448
+                # (flags), 80075248 (encounter period).
                 count=4 if ex==0xba else 1;flags=self.code[pc+2+2*count];length=3+2*count
                 for index in range(count):
-                    register=['script_registers',str(index if ex==0xba else 4)];operand=self.word(pc+2+2*index)
+                    register=list(WORLD_MAP_STATE[0x182c+2*index if ex==0xba else 0x1834]);operand=self.word(pc+2+2*index)
                     if flags&(0x80>>index):set_value(register,operand)
                     else:effects.append(dict(op='copy',path=register,value_path=variable(operand),bits=16,signed=False))
             elif op==0xfe and ex==0xc7:
@@ -1588,9 +1601,11 @@ class FieldEventCompiler:
                 if character>10:raise ValueError(f'Field{self.field} {pc:#x}: Gear command flags outside the character records')
                 effects.append(dict(op='math',path=['character_stats',str(character),'gear_command_flags'],operator='bit_or',bits=16,signed=False,**(dict(value=operand&0x7fff) if operand&0x8000 else dict(value_path=variable(operand)))))
             elif op==0xfe and ex in (0xb9,0xbb):
+                # 80087b5c/80087d30 load the saved Yggdrasil position and heading
+                # ([8005a39c]+182c..1832) or the travel flags (+1834) into variables.
                 count=4 if ex==0xb9 else 1;length=2+2*count
                 for index in range(count):
-                    effects.append(dict(op='copy',path=variable(self.word(pc+2+2*index)),value_path=['script_registers',str(index if ex==0xb9 else 4)]))
+                    effects.append(dict(op='copy',path=variable(self.word(pc+2+2*index)),value_path=list(WORLD_MAP_STATE[0x182c+2*index if ex==0xb9 else 0x1834])))
             elif op == 0xfe and ex == 0x0c:
                 length = 14
                 # These six globals have no read references in the retail field
@@ -1747,26 +1762,29 @@ class FieldEventCompiler:
                 if ticks<0 or not -48<=semitones<=48:raise ValueError(f'Field{self.field} {pc:#x}: unsupported music transposition {semitones} over {ticks}')
                 command('music.transpose',dict(semitones=semitones,ticks=math.ceil(ticks/8)))
             elif op==0xfe and ex in (0xd5,0xd6):
-                # 80087960/800879d0 load two campaign marker registers into
-                # variables: fe d5 reads [8005a39c]+1844 and +1846, fe d6
-                # reads +184e and +1852 (the pair fe d7 stores).
+                # 80087960 loads the Thames position x, z ([8005a39c]+1844, +1846,
+                # written by the world map at 800884ec/80088500) into variables;
+                # 800879d0 loads the second drifting object's x, z (+184e, +1852,
+                # written at 80088654/80088674 and by fe d7).
                 length=6
-                for index,register in enumerate((0,1) if ex==0xd5 else (2,4)):
-                    effects.append(dict(op='copy',path=variable(self.word(pc+2+2*index)),value_path=['marker_registers',str(register)]))
+                for index,cell in enumerate((0x1844,0x1846) if ex==0xd5 else (0x184e,0x1852)):
+                    effects.append(dict(op='copy',path=variable(self.word(pc+2+2*index)),value_path=list(WORLD_MAP_STATE[cell])))
             elif op==0xfe and ex==0xd7:
-                # 80087ab8 stores two operands at [8005a39c]+184e and +1852,
-                # clears +1850 and +1854 and sets +1856 to 1. It advances
+                # 80087ab8 stores the drifting object's x and z at [8005a39c]+184e
+                # and +1852, clears +1850 (the low word of z) and +1854 (the flag
+                # the world map sets once it has placed the object, 80088594) and
+                # sets +1856 to 1. It advances
                 # seven bytes but reads its immediate flags (0x80, 0x40) at
                 # byte 10, as the eleven-byte fe ba does: retail takes them
                 # from whatever follows the instruction.
                 length=7
                 if pc+10>=len(self.code):raise ValueError(f'Field{self.field}: truncated operand at {pc:#x}')
                 flags=self.code[pc+10]
-                for index,register in enumerate((2,4)):
+                for index,cell in enumerate((0x184e,0x1852)):
                     operand=self.word(pc+2+2*index)
-                    if flags&(0x80>>index):set_value(['marker_registers',str(register)],operand)
-                    else:effects.append(dict(op='copy',path=['marker_registers',str(register)],value_path=variable(operand),bits=16,signed=False))
-                for register,value in ((3,0),(5,0),(6,1)):set_value(['marker_registers',str(register)],value)
+                    if flags&(0x80>>index):set_value(list(WORLD_MAP_STATE[cell]),operand)
+                    else:effects.append(dict(op='copy',path=list(WORLD_MAP_STATE[cell]),value_path=variable(operand),bits=16,signed=False))
+                for cell,value in ((0x1850,0),(0x1854,0),(0x1856,1)):set_value(list(WORLD_MAP_STATE[cell]),value)
             elif op==0xfe and ex==0xd0:
                 # 8008764c copies character record a over record b: the
                 # 0xa4-byte record at [8005a39c]+26c and the 0x20-byte

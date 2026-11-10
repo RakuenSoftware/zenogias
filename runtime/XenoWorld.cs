@@ -33,8 +33,6 @@ public sealed partial class XenoWorld
     public uint RandomSeed;
     public uint PartyFrameMask=65535;
     public FieldGeometryRegisters GeometryRegisters;
-    /// <summary>Script registers written by field fe ba/bc and read by fe b9/bb ([8005a39c]+182c..1834).</summary>
-    public readonly ushort[] ScriptRegisters=new ushort[5];
     public uint Gold;
     public InventoryState Inventory { get; } = new();
     public BattleState? Battle { get; private set; }
