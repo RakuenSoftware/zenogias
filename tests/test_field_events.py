@@ -23,6 +23,92 @@ class FieldEventsTests(unittest.TestCase):
             flow=FieldEventCompiler(bundle(bytes((opcode,0xfb,0))),field=69).compile()['flow']
             self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args'],dict(actor='0',visible=visible))
 
+    def test_own_flag_tests_share_the_selected_actor_branches(self):
+        # fe 30..33 (8008e3e8..8008e46c -> 8008e148): mask@2, jump@4, length 6.
+        for ex,bank,shift in ((0x30,'flags0',0),(0x31,'flags0',16),(0x33,'flags4',16)):
+            flow=FieldEventCompiler(bundle(bytes((0xfe,ex))+bytes.fromhex('0200 0700 00 00')),field=15).compile()['flow']
+            edges=flow['nodes']['pc.0000']['transitions']
+            self.assertEqual(edges[0]['when'],dict(path=['entities','0',bank],op='mask',value=2<<shift))
+            self.assertEqual([edge['to'] for edge in edges],['pc.0006','pc.0007'])
+        # fe 32 with flags4 0x4000 probes the standing surface like fe 36.
+        nodes=FieldEventCompiler(bundle(bytes.fromhex('fe32 0040 0700 00 00')),field=15).compile()['flow']['nodes']
+        self.assertEqual(nodes['pc.0000']['transitions'][0]['commands'],[dict(type='actor.surface_probe',args=dict(actor='0',target='1'),**{'await':True})])
+        branch=nodes['pc.0000.surface_flags.branch']['transitions']
+        self.assertEqual(branch[0]['when'],dict(path=['entities','0','flags4'],op='mask',value=0x4000))
+        self.assertEqual([edge['to'] for edge in branch],['pc.0006','pc.0007'])
+        # The selected-actor form keeps its seven-byte layout.
+        edges=FieldEventCompiler(bundle(bytes.fromhex('fe36 8000 fb 0800 00 00')),field=15).compile()['flow']['nodes']['pc.0000']['transitions']
+        self.assertEqual([edge['to'] for edge in edges],['pc.0007','pc.0008'])
+
+    def test_own_colour_bank_uses_the_selected_actor_tint(self):
+        # fe 5f (8008f1c8): mode@2, r/g/b@3/5/7, length 9.
+        edge=FieldEventCompiler(bundle(bytes.fromhex('fe5f 03 2880 1480 0404 00')),field=25).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['to'],'pc.0009')
+        self.assertEqual(edge['commands'][0]['type'],'sprite.style')
+        self.assertEqual(edge['commands'][0]['args'],dict(actor='0',red=40/128,green=20/128))
+        self.assertEqual(edge['commands'][0]['args_from'],dict(blue=['entities','0','query_color','b']))
+        self.assertEqual(edge['effects'][0],dict(op='copy',path=['entities','0','query_coordinate'],value_path=['vars','1028'],bits=8,signed=False))
+        for mode in (1,2):
+            with self.assertRaisesRegex(ValueError,'partial actor colour bank'):
+                FieldEventCompiler(bundle(bytes((0xfe,0x5f,mode))+bytes.fromhex('4080 4080 4080 00')),field=25).compile()
+
+    def test_flag_02000800_hides_the_sprite_and_suppresses_the_gear(self):
+        hidden=lambda actor:[dict(type='actor.mecha_suppression',args=dict(actor=actor,suppressed=True),**{'await':False}),dict(type='actor.visible',args=dict(actor=actor,visible=False),**{'await':False})]
+        flag=[dict(op='math',path=['entities','0','flags4'],operator='bit_or',value=0x02000800,bits=32,signed=False)]
+        for code,following in (('fec3 00','pc.0002'),('fec4 fb 00','pc.0003'),('fec4 00 00','pc.0003')):
+            edge=FieldEventCompiler(bundle(bytes.fromhex(code)),field=15).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+            self.assertEqual((edge['to'],edge['effects'],edge['commands']),(following,flag,hidden('0')))
+        # 8009cdb4: ff/fe/fd select the party slots' actors; an empty slot is skipped.
+        for operand,slot in ((0xff,'0'),(0xfe,'1'),(0xfd,'2')):
+            edges=FieldEventCompiler(bundle(bytes((0xfe,0xc4,operand,0))),field=15).compile()['flow']['nodes']['pc.0000']['transitions']
+            self.assertEqual(edges[0]['when'],dict(path=['party_actors',slot],value=0))
+            self.assertEqual((edges[0]['effects'],edges[0]['commands']),(flag,hidden('0')))
+            self.assertEqual(edges[-1],dict(automatic=True,to='pc.0003'))
+        with self.assertRaisesRegex(ValueError,'Unresolved hidden actor'):
+            FieldEventCompiler(bundle(bytes.fromhex('fec4 05 00')),field=15).compile()
+
+    def test_gear_release_stops_drawing_the_model(self):
+        # fe ca (800a0ee8): both phases clear flags4 0x2000; length 3.
+        for phase in (0,1):
+            edge=FieldEventCompiler(bundle(bytes((0xfe,0xca,phase,0))),field=15).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+            self.assertEqual(edge['to'],'pc.0003')
+            self.assertEqual(edge['effects'],[dict(op='math',path=['entities','0','flags4'],operator='bit_and',value=-0x2001,bits=32,signed=False)])
+            self.assertEqual(edge['commands'],[dict(type='actor.rig_visible',args=dict(actor='0',visible=False),**{'await':False})])
+        with self.assertRaisesRegex(ValueError,'gear release phase'):
+            FieldEventCompiler(bundle(bytes.fromhex('feca 02 00')),field=15).compile()
+
+    def test_single_character_recovery_refills_hp_and_ep(self):
+        # fe db (80097200): record index@2, length 4.
+        edge=FieldEventCompiler(bundle(bytes.fromhex('fedb 0980 00')),field=15).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['to'],'pc.0004')
+        self.assertEqual(edge['effects'],[dict(op='copy',path=['character_stats','9',resource],value_path=['character_stats','9','max_'+resource]) for resource in ('hp','ep')])
+        with self.assertRaisesRegex(ValueError,'Invalid restored character'):
+            FieldEventCompiler(bundle(bytes.fromhex('fedb 0b80 00')),field=15).compile()
+        with self.assertRaisesRegex(ValueError,'unimplemented variable command operand'):
+            FieldEventCompiler(bundle(bytes.fromhex('fedb 0404 00')),field=15).compile()
+
+    def test_weight_query_resolves_a_variable_character_at_execution(self):
+        # fe 69 (8008a6e0): var[0x40c] = weight of the character in var[0x42].
+        flow=FieldEventCompiler(bundle(bytes.fromhex('fe69 0c04 4200 00')),field=15).compile()['flow']
+        edges=flow['nodes']['pc.0000']['transitions']
+        weigh=lambda character:[dict(op='copy',path=['vars','1036'],value_path=['character_stats',character,'weight_base']),dict(op='math',path=['vars','1036'],operator='add',value_path=['character_stats',character,'weight_extra'],bits=16,signed=False)]
+        self.assertEqual(edges[3],dict(automatic=True,when=dict(path=['vars','66'],value=3),effects=weigh('3'),to='pc.0006'))
+        # 8008cf3c: ff is the third party slot's character.
+        self.assertEqual(edges[11+22+5],dict(automatic=True,when={'all':[dict(path=['vars','66'],value=0xff),dict(path=['party','2'],value=5)]},effects=weigh('5'),to='pc.0006'))
+        # fc and empty party slots select no record and store zero.
+        self.assertEqual([edge['when'] for edge in edges[44:48]],[dict(path=['vars','66'],value=value) for value in (0xfc,0xfd,0xfe,0xff)])
+        self.assertTrue(all(edge['effects']==[dict(op='set',path=['vars','1036'],value=0)] for edge in edges[44:48]))
+        self.assertEqual(edges[-1]['end'],'invalid_weight_character')
+        self.assertEqual(len(edges),49)
+
+    def test_sound_volume_slide_binds_variable_operands(self):
+        # fe 8c (8008f3d0): volume@2, channel pair@4, ticks@6.
+        edge=FieldEventCompiler(bundle(bytes.fromhex('fe8c 1004 0080 0080 00')),field=15).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['effects'],[dict(op='copy',path=['entities','0','query_color','r'],value_path=['vars','1040'],scale=1/127)])
+        self.assertEqual(edge['commands'],[dict(type='sound.volume',args=dict(channel=0,ticks=0),args_from=dict(volume=['entities','0','query_color','r']),**{'await':False})])
+        edge=FieldEventCompiler(bundle(bytes.fromhex('fe8c 7f80 0404 0604 00')),field=15).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='sound.volume',args=dict(volume=1.0),args_from=dict(channel=['vars','1028'],ticks=['vars','1030']),**{'await':False})])
+
     def test_angle_step_reads_operands_before_its_aliased_destination(self):
         # fe 72: var[0x400] = step angle var[0x400] toward var[0x402] by 0x20.
         flow=FieldEventCompiler(bundle(bytes.fromhex('fe 72 0004 0004 0204 2000 10 00')),field=70).compile()['flow']
