@@ -293,10 +293,17 @@ class FieldEventCompiler:
                 queue.extend((target,stack) for target,condition in targets)
                 continue
             elif op==0x44:
+                # 80098184 reads the duration@3 through 800acdec, like the heading@1.
                 length = 5
-                args = dict(actor=str(self.actor),ticks=immediate(3))
-                if self.word(pc+1)&0x8000:args['radians'] = immediate(1)*math.tau/4096+math.pi/2;command('actor.walk_heading',args,True)
-                else:commands.append(dict(type='actor.walk_heading',args=dict(**args,angle_scale=math.tau/4096,heading_offset=math.pi/2),args_from=dict(radians=variable(self.word(pc+1))),**{'await':True}));wait=True
+                args,bindings = dict(actor=str(self.actor)),{}
+                heading,ticks = self.word(pc+1),self.word(pc+3)
+                if ticks&0x8000:args['ticks'] = ticks&0x7fff
+                else:bindings['ticks'] = variable(ticks)
+                if heading&0x8000:args['radians'] = (heading&0x7fff)*math.tau/4096+math.pi/2
+                else:
+                    args.update(angle_scale=math.tau/4096,heading_offset=math.pi/2)
+                    bindings['radians'] = variable(heading)
+                command('actor.walk_heading',args,True,bindings or None)
             elif op==0x8a or op==0xfe and ex==2:
                 length = 4 if op==0x8a else 5
                 actor = self.code[pc+length-3]
@@ -335,15 +342,20 @@ class FieldEventCompiler:
                 length=2;target=self.code[pc+1]
                 if target>=self.actors:raise ValueError('Unresolved field parent actor selector.')
                 command('actor.parent',dict(actor=str(self.actor),target=str(target)))
-            elif op in (0xd7,0xd9):
+            elif op in (0xd7,0xd8,0xd9):
                 # Source swivel is absolute and composes with the authored
                 # model matrix; it does not move the actor or its collision.
+                # 800946bc/80094710/80094764 store mode 1/2/3 in the low bits
+                # of entity +0x12c and the angle in +0x70; 80074afc builds the
+                # model rotation (angle,0,0), (0,angle,0) or (0,0,angle) from
+                # them. The source Y axis points down, so only Y keeps its sign.
                 length = 3
                 operand = self.word(pc+1)
-                args = dict(actor=str(self.actor),axis='x' if op==0xd7 else 'z')
-                if operand&0x8000:command('actor.model_rotation',dict(**args,radians=(operand&0x7fff)*-math.tau/4096))
+                args = dict(actor=str(self.actor),axis={0xd7:'x',0xd8:'y',0xd9:'z'}[op])
+                scale = (1 if op==0xd8 else -1)*math.tau/4096
+                if operand&0x8000:command('actor.model_rotation',dict(**args,radians=(operand&0x7fff)*scale))
                 else:
-                    command('actor.model_rotation',dict(**args,radians_scale=-math.tau/4096),bindings=dict(radians=variable(operand)))
+                    command('actor.model_rotation',dict(**args,radians_scale=scale),bindings=dict(radians=variable(operand)))
             elif op==0xfa:
                 # US800947b0: change the selected entity's authored 3D rotation.
                 length=5;mode=self.code[pc+1];target=self.code[pc+2]
@@ -433,9 +445,28 @@ class FieldEventCompiler:
                 length = 3
                 set_value(variable(0), immediate(1))
             elif op == 0x98:
+                # 800932d0 reads the field@1 and the entry@3 through 800acdec.
                 length = 5
-                command('field.change', dict(field=immediate(1), entry=immediate(3)), True)
+                args,bindings = {},{}
+                for name,offset in (('field',1),('entry',3)):
+                    operand = self.word(pc+offset)
+                    if operand&0x8000:args[name] = operand&0x7fff
+                    else:bindings[name] = variable(operand)
+                command('field.change', args, True, bindings or None)
                 terminal = True
+            elif op == 0x88:
+                # 800967e8: var[word@1] = var[0], the story progress.
+                length = 3
+                effects.append(dict(op='copy',path=variable(self.word(pc+1)),value_path=variable(0)))
+            elif op == 0x2f:
+                # 80099ef8: var[word@1] = the running entity's halfword +0xe4,
+                # the character 800a08b8 (opcode 16) gave it, or 0xff for an
+                # entity that is not a party character. A present character's
+                # entity is the one registered for its party slot (8005a444).
+                length=3;following=self.node_name(pc+length,stack);destination=variable(self.word(pc+1))
+                signed=not bool(self.source[int(destination[1])//16]&(1<<((int(destination[1])//2)%8)))
+                self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=['party_actors',str(slot)],value=self.actor),effects=[dict(op='copy',path=destination,value_path=['party',str(slot)],rounding='floor',bits=16,signed=signed)],to=following) for slot in range(3)]+[dict(automatic=True,effects=[dict(op='set',path=destination,value=0xff)],to=following)])
+                queue.append((pc+length,stack));continue
             elif op == 0x71:
                 length=3;value=self.word(pc+1)
                 set_value(['battle_transition','pending'],True)
@@ -655,6 +686,23 @@ class FieldEventCompiler:
                 value = self.code[pc + 1] if op == 0x5f else immediate(1)
                 angle = [0,4,6,2,7,1,5,3][value & 7] if op==0x5f else ((value & 7)+4)%8
                 command('actor.face',dict(actor=str(self.actor),angle=angle,relative_camera=op==0x6a))
+            elif op==0x68:
+                # 8009ac34: like 67, the actor selected by byte@1 faces the
+                # eight-way table entry (800aea34) chosen by the 800acdec
+                # operand@2, but first subtracts the camera yaw (800af98c) as
+                # aa does. 8009cdb4 resolves ff/fe/fd to the party slots'
+                # actors and skips the write when the slot is empty.
+                length=4;operand=self.word(pc+2);target=self.code[pc+1]
+                if not operand&0x8000:raise ValueError(f'Field{self.field} {pc:#x}: unimplemented variable command operand')
+                if operand&0x7fff>=16:raise ValueError(f'Camera-relative facing outside the source direction table at {pc:#x}')
+                face=lambda actor:dict(type='actor.face',args=dict(actor=str(actor),angle=((operand&0x7fff)+4)%8,relative_camera=True),**{'await':False})
+                if target in (0xfd,0xfe,0xff):
+                    following=self.node_name(pc+length,stack)
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=['party_actors',str(0xff-target)],value=actor),commands=[face(actor)],to=following) for actor in range(self.actors)]+[dict(automatic=True,to=following)])
+                    queue.append((pc+length,stack));continue
+                target=self.actor if target==0xfb else target
+                if target>=self.actors:raise ValueError(f'Unresolved camera-relative facing actor {target:#x} at {pc:#x}')
+                commands.append(face(target))
             elif op in (0x67,0xaa):
                 length = 4 if op==0x67 else 2
                 target = self.code[pc+1] if op==0x67 else self.actor
@@ -919,7 +967,18 @@ class FieldEventCompiler:
                 effects.append(dict(op='add',path=variable(self.word(pc+1)),value=-1))
             elif op in (0x43,0xa8):
                 length = 3 if op==0x43 else 5
-                effects.append(dict(op='random',path=variable(self.word(pc+1)),maximum=32767 if op==0x43 else immediate(3),seed_path=['random_seed']))
+                if op==0xa8 and not self.word(pc+3)&0x8000:
+                    # 8009d1f0: var[word@1] = (rand() * (limit+1)) >> 15, with
+                    # the limit@3 read through 800acdec after the draw.
+                    draw,span=['entities',str(self.actor),'query_coordinate'],['entities',str(self.actor),'query_target_coordinate']
+                    effects.extend([
+                        dict(op='random',path=draw,maximum=32767,seed_path=['random_seed']),
+                        dict(op='copy',path=span,value_path=variable(self.word(pc+3)),offset=1),
+                        dict(op='math',path=draw,operator='mul',value_path=span,bits=32,signed=True),
+                        dict(op='math',path=draw,operator='shift_right',value=15,bits=32,signed=True),
+                        dict(op='copy',path=variable(self.word(pc+1)),value_path=draw),
+                    ])
+                else:effects.append(dict(op='random',path=variable(self.word(pc+1)),maximum=32767 if op==0x43 else immediate(3),seed_path=['random_seed']))
             elif op == 0x74:
                 length = 3
                 command('sound.play',dict(asset=immediate(1),volume=1.0,pan=0.0,channel=3))
@@ -1418,8 +1477,15 @@ class FieldEventCompiler:
                         dict(automatic=True,commands=[unlock],to=target,source=source)])
                     queue.append((pc+length,stack));continue
             elif op == 0x12:
+                # 80093200 runs 98's handler, then reads the transition
+                # mode@5 and its duration@7 through 800acdec as well.
                 length = 9
-                command('field.change',dict(field=immediate(1),entry=immediate(3),mode=immediate(5),ticks=immediate(7)),True)
+                args,bindings = {},{}
+                for name,offset in (('field',1),('entry',3),('mode',5),('ticks',7)):
+                    operand = self.word(pc+offset)
+                    if operand&0x8000:args[name] = operand&0x7fff
+                    else:bindings[name] = variable(operand)
+                command('field.change',args,True,bindings or None)
                 terminal = True
             elif op == 0x47:
                 length = 6
