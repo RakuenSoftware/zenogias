@@ -18,7 +18,9 @@ public partial class TitleLoop : Node
     public int SoundMode, FieldId = -1, FieldEntry, SceneTickHz = 60;
     public bool FieldGearGraphics { get; private set; }
     // Retail world-map configuration changes when the exile scene sets progress24.
-    public int WorldMapConfiguration => (Campaign?.Variables.Read(0,false)??0)>=24 ? 1 : 0;
+    /// <summary>0x80071b9c: the story map for arrival modes below 8 is chosen by progress against 0x8009b566.</summary>
+    private static readonly int[] WorldMapThresholds=[24,54,135,149,186,198,204,237];
+    public int WorldMapConfiguration { get { int progress=Campaign?.Variables.Read(0,false)??0,configuration=0; foreach(int threshold in WorldMapThresholds) if(progress>=threshold) configuration++; return configuration; } }
     public float Volume = 1;
     public bool Stereo => SoundMode != 2;
     public readonly AudioEffectStereoEnhance SoundWidth = new();

@@ -23,7 +23,6 @@ EXIT_GROUPS=('foot','gear','yggdrasil','progress')
 # Metadata sections in header order (count word 0x1a, 26 offsets, end offset).
 SECTIONS=('tables','models','collision','placements','section_14','section_18','names','section_20','section_24','section_28')
 UNCONVERTED={
-    'collision':'per-model collision meshes (+0x0c): layout known only from Noah, no retail reader traced',
     'section_14':'+0x14 (0x6800 bytes, read at 0x80085f5c/0x800862d8): content not identified',
     'section_18':'+0x18 (0xa800 bytes, read by 0x80088f70..0x80089754): content not identified',
     'section_20':'+0x20 (read at 0x80074e5c): content not identified',
@@ -39,7 +38,12 @@ class WorldMapRules:
     @classmethod
     def load(cls,disc):
         key=id(disc)
-        if key not in cls._cache:cls._cache[key]=cls(unpack(disc.file(PROGRAM_FILE)))
+        if key not in cls._cache:
+            rules=cls(unpack(disc.file(PROGRAM_FILE)))
+            # The kernel ratan2 octant (8004b32c reads 80057030, 1025 halfwords) that 800941c4 aims the Yggdrasil with.
+            executable=disc.executable();load=struct.unpack_from('<I',executable,24)[0]
+            rules.yggdrasil['arctangent']=list(struct.unpack_from('<1025h',executable,2048+0x80057030-load))
+            cls._cache[key]=rules
         return cls._cache[key]
 
     def __init__(self,program):
@@ -85,6 +89,42 @@ class WorldMapRules:
         # pitch -0x260 (0x8009bd38, 4096 per turn); 0x80072bd8 SetGeomScreen(0x100).
         if (code(0x80091ba4),code(0x80091bb0),code(0x80072bd8))!=(0x3c020046,0x2402fda0,0x24040100):raise ValueError('Unverified world-map camera.')
         self.camera_distance,self.camera_pitch,self.projection=0x460,0x260,0x100
+        # 0x80084d38..0x80084d44: the landmark collision search (0x80084d00, called by the mover 0x80095414 at
+        # 0x800955f4) only tests a placement whose instance flags (+4, copied from placement +2 at 0x80084698) have
+        # bit 0 set. Run-time writers of those flags only clear them (0x8007956c, 0x8007a464, 0x8007cd74, ...).
+        if (code(0x80084d38),code(0x80084d40),code(0x800955f4))!=(0x96220004,0x30420001,0x0c021340):raise ValueError('Unverified landmark collision gate.')
+        self.landmark_collision_flag=1
+        # Minimap. 80073e30 builds the background POLY_FT4: screen (0xd0,0x78)..(0x137,0xd7), uv (0,0x80)..(0x7f,0xff),
+        # grey 0x80, 4-bit page (0x380,0x100) with abr 0, clut (0x100,0x1fe), semi-transparent (80043bfc). 80073fd4: eight
+        # POLY_G3 of the radar (code 0x30, semi-transparent) red (0xff,0x40,0x40) at the first corner and black at the
+        # others, drawn after a DR_TPAGE with abr 1 (80073fa8); 80074040: 64 TILEs 2x2 (code 0x60), colour (0x80,0x80,0x10).
+        # 800740b8 draws them: the radar from the shape 8009a340 (four triangles of three SVECTORs) turned by the camera
+        # heading 8009bd3a and placed at the party's map x/315 + 0x30 and z/341 + 0x78 with t.z 0x100 = H (80072bc8)
+        # under the geometry offset (0xa0, 8009be0c) of 8007199c; points of interest are bits of the field variable
+        # word pair 254/255 (+0x1b2c): bit 24 the saved Yggdrasil (+0x182c), 25 the drifting object (+0x184e), 26 the
+        # Thames (+0x1844) at x/315 + 0xcf, z/341 + 0x77, every other bit the table 8009b6f4 + (0xd0, 0x78).
+        immediate=lambda address,opcode=9:(lambda value:value&0xffff if value>>26==opcode else None)(code(address))
+        if [immediate(address) for address in (0x80073e50,0x80073e5c,0x80073e60,0x80073e74,0x80073e88,0x80073e9c,0x80073eb0,0x80073e3c,0x80073f30,0x80073f44)]!=[0xd0,0x78,0x137,0xd7,0x80,0x7f,0xff,0x380,0x100,0x1fe]:raise ValueError('Unverified minimap background.')
+        if [immediate(address) for address in (0x80073fe4,0x80073fe8,0x80073fec,0x80073fac,0x80074048,0x8007404c,0x80074050,0x80074054)]!=[0x30,0xff,0x40,1,0x60,0x80,0x10,2]:raise ValueError('Unverified minimap radar and points.')
+        if (code(0x8007414c),code(0x80074154),code(0x80074160),code(0x8007416c),immediate(0x80074190),immediate(0x800741b4),immediate(0x800743b0),immediate(0x800743dc),immediate(0x80074488),immediate(0x80074498),immediate(0x800740cc),immediate(0x800742dc),code(0x80072bc8))!=(0x3c02d00d,0x344200d1,0x3c06300c,0x34c60301,0x30,0x78,0xcf,0x77,0xd0,0x78,0xa340,0xb6f4,0x24020100):raise ValueError('Unverified minimap placement.')
+        # Yggdrasil task (init 8008e190, update 8008e76c). Speed +4a by type through the table 800709f8: type 0 keeps
+        # none, 1 and 2 take 0xc (8008e23c), 3 and 4 take 0x20 (8008e244). Arrival mode 3 (8008e4bc) starts state 0x28
+        # with waypoint index +7c = 0 (8008e4cc). State 0x28 (8008fc8c) aims at waypoint {x, z} of 8009b1ac (8 bytes,
+        # 8008fcc8/8008fcec) through 800941c4 (heading = ratan2(dz, dx) + 0x400, direction (rsin, -rcos)), counts the
+        # index and enters 0x29; at index 4 (8008fd44) it enters 0x2a with the timer +22 = 0x40 (8008fd58). State 0x29
+        # moves through 8008bec8 (each axis steps direction * (speed / 2) until it is within 5 units, 8008bef8/8008bf58)
+        # and returns to 0x28 when both are. Every state turns the drawn heading toward the aim by 0x10 a frame once
+        # they differ by more than 0x10 (8008fda0..8008fe20, the difference wrapped beyond 0x800). State 0x2a counts
+        # the timer below zero (8008fee0), then names field 0x50 entry 1 with the camera heading as the field arrival
+        # (8008fef8..8008ff38) and disables encounters. 800905e8..8009066c stores position >> 12 and heading in the
+        # campaign's saved Yggdrasil cells every frame.
+        if [code(address) for address in (0x8008e4c0,0x8008fcc8,0x8008fcec,0x8008fd44,0x8008fd58,0x8008fef8,0x8008ff0c,0x8008fe0c,0x8008fe1c,0x8008fdc0,0x8008fdec,0x8008bef8,0x8008bf58,0x8008e240,0x8008e244)]!=[0x24020028,0x8422b1ac,0x8422b1b0,0x24020004,0x24030040,0x24020050,0x24020001,0x2442fff0,0x24420010,0x28420801,0x28420011,0x28420005,0x28420005,0x2402000c,0x24020020]:raise ValueError('Unverified Yggdrasil departure.')
+        speeds={0x8008e234:None,0x8008e23c:0xc,0x8008e244:0x20};types=struct.unpack_from('<5I',program,0x800709f8-PROGRAM_BASE)
+        self.yggdrasil=dict(speeds=[speeds[target] for target in types],arrive=5,turn=0x10,departures={'3':dict(waypoints=[list(half(0x8009b1ac+index*8,1)+half(0x8009b1b0+index*8,1)) for index in range(4)],wait=0x40,field=0x50,entry=1)})
+        shape=half(0x8009a340,48)
+        self.minimap=dict(rect=[0xd0,0x78,0x137-0xd0+1,0xd7-0x78+1],texture=dict(page=0x1e,clut=(0x1fe<<6)|(0x100>>4),uv=[0,0x80,0x80,0x80]),grey=0x80,
+            radar=dict(triangles=[[[shape[triangle*12+corner*4],shape[triangle*12+corner*4+1]] for corner in range(3)] for triangle in range(4)],origin=[0xd0,0x78],divisors=[315,341],color=[0xff,0x40,0x40]),
+            points=dict(variable=254,origin=[0xd0,0x78],moving_origin=[0xcf,0x77],moving={'24':'yggdrasil','25':'drift','26':'thames'},table=[list(half(0x8009b6f4+index*4,2)) for index in range(32)],size=2,color=[0x80,0x80,0x10]))
 
     def configuration(self,progress):
         """0x80071b9c for arrival modes below 8."""
@@ -112,7 +152,7 @@ class WorldMapPackage:
         self.rules,self.configuration,self.metadata=rules,configuration,metadata
         self.base=rules.configurations[configuration][0]
         self.sections=self._sections(metadata)
-        self._tables();self._regions();self._terrain(terrain)
+        self._tables();self._regions();self._landmarks();self._terrain(terrain)
 
     @staticmethod
     def _sections(metadata):
@@ -161,6 +201,18 @@ class WorldMapPackage:
         # Kind 3 re-resolves in group 3 by progress (0x80094364). Disc 1 has no such record, so its layout is unproven.
         if self.exit_groups[3] or any(exit['kind']=='progress' for exits in self.exit_groups for exit in exits):
             raise ValueError('World-map progress exits (group 3, kind 3) have no established layout.')
+
+    def _landmarks(self):
+        """Placements (+0x10, 16 bytes {model, flags, x, y, z, rx, ry, rz} after a count halfword) and the per-model
+        collision meshes (+0x0c). The party can only stand on a landmark mesh placed with flag bit 0
+        (rules.landmark_collision_flag); no story map of disc 1 has one, so every map moves over the terrain alone
+        (0x800951a8). A placement with the flag needs the walk-on-mesh path 0x80095748, which is not converted."""
+        start,end=self.sections['placements'];count=struct.unpack_from('<H',self.metadata,start)[0]
+        if start+2+count*16>end:raise ValueError('Truncated world-map placement table.')
+        self.placements=[struct.unpack_from('<2H6h',self.metadata,start+2+index*16) for index in range(count)]
+        enabled=[index for index,placement in enumerate(self.placements) if placement[1]&self.rules.landmark_collision_flag]
+        if enabled:raise ValueError(f'World-map placements {enabled} enable landmark collision (+0x0c); the walk-on-mesh path 0x80095748 is not converted.')
+        self.landmark_collision=dict(enabled_placements=[],gate='0x80084d38',meshes_unused=True)
 
     def _regions(self):
         self.regions=[]
@@ -266,7 +318,7 @@ class WorldMapPackage:
             passability=[list(row) for row in rules.passability],
             encounters=dict(foot_period=rules.foot_period,aboard_period=rules.aboard_period,stages=list(rules.encounter_stages),fade_frames=rules.fade_frames,
                 remapped_terrain=rules.remapped_terrain,region_remap=list(rules.region_remap),regions=regions),
-            unconverted_sections=sorted(UNCONVERTED))
+            yggdrasil=getattr(self.rules,'yggdrasil',None),landmark_collision=self.landmark_collision,unconverted_sections=sorted(UNCONVERTED))
 
     def install(self,destination):
         destination=Path(destination);assets={}

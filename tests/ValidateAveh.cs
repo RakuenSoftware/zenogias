@@ -37,7 +37,7 @@ public partial class ValidateAveh : Node
             var world=loop.Campaign;var fei=world.Roster.Get(0);var citan=world.Roster.Get(2);
             if(world.Variables.Read(0,false)!=(resumeTown?38:37) || world.Roster.Active.Count!=2 || world.Roster.Active[0]!=fei || world.Roster.Active[1]!=citan || fei.Mounted)throw new InvalidOperationException("The next route requires the earned forest exit and its actual Fei/Citan party.");
             loop.ChangeField(resumeTown?35:1024,resumeTown?16:5);var goals=new System.Collections.Generic.Queue<Vector3>(new[]{new Vector3(430,0,-194),new Vector3(422,0,-188.3f)});
-            int stationary=0,mapTicks=0,townTicks=0,settled=0;Vector3 last=default;bool entered=false,completed=false;int phase=resumeTown && desert?8:0,lastField=-1,phaseTicks=0,navigationLayer=-1;string navigationActor="";var path=new System.Collections.Generic.Queue<Vector3>();
+            int stationary=0,mapTicks=0,townTicks=0,settled=0;Vector3 last=default;bool entered=false,completed=false;int phase=resumeTown && desert?8:0,lastField=-1,phaseTicks=0,navigationLayer=-1;string navigationActor="";var path=new System.Collections.Generic.Queue<Vector3>();var mapBattles=new MapBattlePlayer();
             for(int tick=0;tick<18000;tick++)
             {
                 foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right","ui_accept","field_jump"})Input.ActionRelease(action);
@@ -72,6 +72,9 @@ public partial class ValidateAveh : Node
                 {await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);tick--;continue;}
                 var view=loop.FieldView;var field=view.Field;field.SetPhysicsProcess(false);field.AdvanceDialogue();
                 if(!ReferenceEquals(loop.Campaign,world) || !ReferenceEquals(world.Roster.Get(0),fei) || !ReferenceEquals(world.Roster.Get(2),citan))throw new InvalidOperationException("The Aveh continuation replaced its campaign or character records.");
+                // Random battles of the armed map are answered through the battle's command ring like a player (MapBattlePlayer).
+                if(mapBattles.Drive(loop,tick,"aveh")){loop._PhysicsProcess(1d/60);if((tick&7)==0)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);continue;}
+                if(loop.FieldId<0)throw new InvalidOperationException("A map battle defeated the party.");
                 if(loop.FieldId==1024)
                 {
                     if(phase==11)
@@ -108,7 +111,7 @@ public partial class ValidateAveh : Node
                 else if(loop.FieldId is 35 or 45 or 39 or 36 or 53)
                 {
                     if(lastField!=loop.FieldId){lastField=loop.FieldId;phaseTicks=0;settled=0;path.Clear();navigationActor="";GD.Print($"AVEH_FIELD field={loop.FieldId} entry={loop.FieldEntry} phase={phase} flags={world.Variables.Read(228,false)}");}
-                    if(!entered && loop.FieldId==35){entered=true;GD.Print($"XENO_DAZIL_ENTER original_worldmap_exit=3 entry={loop.FieldEntry} canonical_campaign=1");}
+                    if(!entered && loop.FieldId==35){entered=true;GD.Print($"XENO_DAZIL_ENTER original_worldmap_exit=3 entry={loop.FieldEntry} canonical_campaign=1 map_battles={mapBattles.Battles} victories={mapBattles.Victories} escapes={mapBattles.Escapes}");}
                     townTicks++;phaseTicks++;
                     settled=field.ControlEnabled && field.Dialogues.Count==0 && (!view.PartyActors.TryGetValue(2,out var follower) || !field.ActorJobs.ContainsKey(follower)) && view.ScriptState!.InitializedCount==view.ScriptState.Entities.Length?settled+1:0;
                     if(phase==0 && townTicks>120 && settled>120)
@@ -133,7 +136,7 @@ public partial class ValidateAveh : Node
                         phase=10;phaseTicks=0;path.Clear();navigationActor="";GD.Print("XENO_DAZIL_BUGGY_PASS source_progress=39 canonical_citan_inactive=1");
                     }
                     if(phase==10 && loop.FieldId==35 && settled>120){phase=11;phaseTicks=0;path.Clear();navigationActor="";}
-                    if(phase==12 && loop.FieldId==53 && settled>120){completed=true;GD.Print($"XENO_AVEH_DESERT_ARRIVAL_PASS source_progress={world.Variables.Read(0,false)} field=53 original_worldmap_exit=1 canonical_campaign=1");break;}
+                    if(phase==12 && loop.FieldId==53 && settled>120){completed=true;GD.Print($"XENO_AVEH_DESERT_ARRIVAL_PASS source_progress={world.Variables.Read(0,false)} field=53 original_worldmap_exit=1 canonical_campaign=1 map_battles={mapBattles.Battles} victories={mapBattles.Victories} escapes={mapBattles.Escapes}");break;}
                     string destination=(loop.FieldId,phase) switch {(35,1)=>"18",(35,2)=>"27",(35,3)=>"35",(45,4)=>(world.Variables.Read(228,false)&1024)==0?"13":"",(45,5)=>"20",(35,6)=>"29",(39,7)=>"",(35,8)=>"52",(36,9)=>world.Variables.Read(0,false)==38?"13":"",(36,10)=>"16",(35,11)=>"55",_=>""};
                     if(destination!="" && field.ControlEnabled && field.Dialogues.Count==0 && phaseTicks>120)
                     {
