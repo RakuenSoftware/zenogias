@@ -150,20 +150,27 @@ class FieldEventCompiler:
                 length = 8
                 control = self.code[pc + 5]
                 comparator = {0:'eq',1:'ne',2:'gt',3:'lt',4:'gte',5:'lte',6:'mask',7:'ne',9:'mask',10:'mask_missing'}.get(control & 15)
-                if comparator is None or control & 0xf0 not in (0, 0x40, 0x80):
+                if comparator is None or control & 0xf0 not in (0, 0x40, 0x80, 0xc0):
                     raise ValueError(f'Unsupported field comparison at {pc:#x}')
                 left, right = self.word(pc + 1), self.word(pc + 3)
-                if control & 0x80:
+                if control & 0xf0 == 0xc0:
+                    # 800a1d1c: both operands are signed immediates (800acd7c), so
+                    # the test is a constant and only one side is reachable.
+                    first,second=(struct.unpack('<h',struct.pack('<H',value))[0] for value in (left,right))
+                    holds={'eq':first==second,'ne':first!=second,'gt':first>second,'lt':first<second,'gte':first>=second,'lte':first<=second,'mask':bool(first&second),'mask_missing':bool(~first&second)}[comparator]
+                    branches = [(pc + length if holds else self.word(pc + 6), {})]
+                elif control & 0x80:
                     if comparator in ('mask_missing',):raise ValueError(f'Unsupported reversed mask at {pc:#x}')
                     comparator = {'gt':'lt','lt':'gt','gte':'lte','lte':'gte'}.get(comparator,comparator)
                     left, right = right, left
-                condition = dict(path=variable(left), op=comparator)
-                if control & 0xc0:
-                    unsigned = bool(self.source[(left // 2) // 8] & (1 << ((left // 2) % 8)))
-                    condition['value'] = right if unsigned or comparator.startswith('mask') else struct.unpack('<h',struct.pack('<H',right))[0]
-                else:
-                    condition['value_path'] = variable(right)
-                branches = [(pc + length, condition), (self.word(pc + 6), {})]
+                if control & 0xf0 != 0xc0:
+                    condition = dict(path=variable(left), op=comparator)
+                    if control & 0xc0:
+                        unsigned = bool(self.source[(left // 2) // 8] & (1 << ((left // 2) % 8)))
+                        condition['value'] = right if unsigned or comparator.startswith('mask') else struct.unpack('<h',struct.pack('<H',right))[0]
+                    else:
+                        condition['value_path'] = variable(right)
+                    branches = [(pc + length, condition), (self.word(pc + 6), {})]
             elif op==0xfb:
                 length=5
                 packed=self.word(pc+1)
@@ -363,12 +370,19 @@ class FieldEventCompiler:
             elif op==0xfe and ex==0x06:
                 length=7
                 actor=self.code[pc+2]
-                actor=self.actor if actor==0xfb else self.player_actor if actor==0xff else actor
-                if actor>=self.actors:raise ValueError('Unbound surface-material actor.')
                 selected=['entities',str(self.actor),'query_material']
                 waiting=key+'.waiting';decision=key+'.branch'
-                query=dict(type='actor.surface_material',args=dict(actor=str(actor)),**{'await':True})
-                self.nodes[key]=dict(transitions=[dict(automatic=True,commands=[query],to=waiting,source=dict(field=self.field,actor=self.actor,pc=pc,bytes=self.code[pc:pc+length].hex()))])
+                query=lambda target:dict(type='actor.surface_material',args=dict(actor=str(target)),**{'await':True})
+                source=dict(field=self.field,actor=self.actor,pc=pc,bytes=self.code[pc:pc+length].hex())
+                if actor in (0xfd,0xfe):
+                    # 80095d6c resolves fe/fd to the second and third party
+                    # slots' actors (8009cdb4) and jumps to word@5 when the slot
+                    # is empty.
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=['party_actors',str(0xff-actor)],value=candidate),commands=[query(candidate)],to=waiting,source=source) for candidate in range(self.actors)]+[dict(automatic=True,to=self.node_name(self.word(pc+5),stack),source=source)])
+                else:
+                    actor=self.actor if actor==0xfb else self.player_actor if actor==0xff else actor
+                    if actor>=self.actors:raise ValueError('Unbound surface-material actor.')
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,commands=[query(actor)],to=waiting,source=source)])
                 self.nodes[waiting]=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',self.id]),effects=[dict(op='copy',path=selected,scope='facts',value_path=['material'])],to=decision)])
                 operand=self.word(pc+3)
                 condition=dict(path=selected,op='eq',**(dict(value=operand&0x7fff) if operand&0x8000 else dict(value_path=variable(operand))))
@@ -523,7 +537,9 @@ class FieldEventCompiler:
                 command('particles.angle', dict(actor=str(self.actor), speed_scale=immediate(2), blend=['add','subtract','add','mix'][immediate(4)&3], angle=immediate(6) * 6.283185307179586 / 4096))
             elif op == 0xfe and ex == 0xbd:
                 length = 8
-                command('particles.range_mode', dict(actor=str(self.actor), range_mode={0:'random',1:'circle',2:'line'}[immediate(2)]))
+                # 80088b68 ORs 0x80 (1) or 0x40 (2) into the bank flags +0x2f6;
+                # any other selector ORs zero and changes nothing.
+                if immediate(2)<3:command('particles.range_mode', dict(actor=str(self.actor), range_mode={0:'random',1:'circle',2:'line'}[immediate(2)]))
             elif op in (0x84, 0x85, 0x86):
                 length = 5
                 comparator = {0x84: 'lt', 0x85: 'gt', 0x86: 'eq'}[op]
@@ -1965,6 +1981,26 @@ class FieldEventCompiler:
                     else:effects.append(dict(op='copy',path=path+[axis],value_path=variable(self.word(pc+offset)),scale=scale))
                 commands.append(dict(type='actor.move',args=dict(actor=str(self.actor),speed=1.875,has_height=True,follow_surface=False,**(dict(max_ticks=immediate(11)) if op==0x11 else {})),args_from=dict(destination=path),**{'await':True}))
                 wait = True
+            elif op==0xe0:
+                # 80091e98 is DD (80091e00) for the actor selected by byte@1
+                # (8009cdb4): bits 5-6 of +0x134 from the side@2 and the clip
+                # ordinate +0xee from the height@4, with the flags at byte@6. An
+                # empty party slot (ff) skips both stores.
+                length=7;flags=self.code[pc+6];args={};bindings={}
+                for name,offset,mask in (('side',2,0x80),('height',4,0x40)):
+                    if flags&mask:
+                        args[name]=self.word(pc+offset) if name=='side' else struct.unpack_from('<h',self.code,pc+offset)[0]
+                        if name=='side' and args[name]&3==3:raise ValueError('Combined sprite clipping colors require conversion.')
+                    else:bindings[name]=variable(self.word(pc+offset))
+                clip=lambda actor:dict(type='sprite.clip',args=dict(actor=str(actor),**args),**({'args_from':bindings} if bindings else {}),**{'await':False})
+                target=self.code[pc+1]
+                if target in (0xfd,0xfe,0xff):
+                    following=self.node_name(pc+length,stack)
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=['party_actors',str(0xff-target)],value=actor),commands=[clip(actor)],to=following) for actor in range(self.actors)]+[dict(automatic=True,to=following)])
+                    queue.append((pc+length,stack));continue
+                target=self.actor if target==0xfb else target
+                if target>=self.actors:raise ValueError(f'Unresolved sprite clip actor {target:#x} at {pc:#x}')
+                commands.append(clip(target))
             elif op==0xdd:
                 length=6;flags=self.code[pc+5];args=dict(actor=str(self.actor));bindings={}
                 for name,offset,mask in (('side',1,0x80),('height',3,0x40)):
@@ -2106,6 +2142,17 @@ class FieldEventCompiler:
                     self.nodes[node+'.clamp']=dict(transitions=[dict(automatic=True,when=dict(path=path,op='lte',value=0),effects=[dict(op='set',path=path,value=1)],to=following),dict(automatic=True,to=following)])
                 queue.append((pc+length,stack))
                 continue
+            elif op==0xfe and ex in (0xad,0xb4):
+                # 80096b58 (fe ad) stores the u16 at +0x2b8 (HP), 80096c40
+                # (fe b4) the one at +0x2bc (EP), of the character in party
+                # slot byte@4 (80062590) into variable word@2; an empty slot
+                # (ff) stores nothing.
+                length=5;slot=self.code[pc+4]
+                if slot>2:raise ValueError(f'Party resource query outside the three party slots at {pc:#x}')
+                destination=variable(self.word(pc+2));following=self.node_name(pc+length,stack)
+                source=dict(field=self.field,actor=self.actor,pc=pc,callers=list(stack),bytes=self.code[pc:pc+length].hex())
+                self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=['party',str(slot)],value=character),effects=[dict(op='copy',path=destination,value_path=['character_stats',str(character),'hp' if ex==0xad else 'ep'])],to=following,source=source) for character in range(11)]+[dict(automatic=True,to=following,source=source)])
+                queue.append((pc+length,stack));continue
             elif op in (0x7c,0x7e):
                 # 80096f18 (7C) and 80097108 (7E) are the same routine: for the
                 # slots of mask {7,1,2,4}[byte@3&3] they call 80096920, which adds
@@ -2304,7 +2351,10 @@ class FieldEventCompiler:
                 elif op == 0x35:
                     effects.append(dict(op='copy', path=dest, value_path=variable(value)))
                 else:
-                    raise ValueError(f'Variable bitmask not implemented at {pc:#x}')
+                    # 8009d5b8 ANDs the destination with the 8009cfbc operand: a
+                    # variable when byte@5 bit 0x40 is clear.
+                    target=self.word(pc+1)
+                    effects.append(dict(op='math',path=dest,operator='bit_and',value_path=variable(value),bits=16,signed=not bool(self.source[target//16] & (1<<((target//2)%8)))))
             elif op==0x33:
                 length=1
                 set_value(['input','accumulated'],0)

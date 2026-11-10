@@ -1714,3 +1714,49 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(take[2],dict(automatic=True,when={'all':[dict(path=count,value=1),dict(path=item,op='gte',value=256),dict(path=item,op='lt',value=512)]},effects=decrement+[dict(op='array_find',path=cursor,value_path=['inventory_slots','1'],needle_path=item)],to='pc.0000.bank.1'))
         self.assertEqual(take[-1],dict(automatic=True,to='pc.0003'))
         self.assertEqual(nodes['pc.0000.bank.1']['transitions'],[dict(automatic=True,when=dict(path=cursor,op='gte',value=0),effects=[dict(op='array_set',path=['inventory_slots','1'],index_path=cursor,value=-1)],to='pc.0003'),dict(automatic=True,to='pc.0003')])
+
+    def test_immediate_comparison_keeps_only_its_constant_branch(self):
+        # 02 with control 0xc0 (800a1d1c): two signed immediates.
+        for code,target in (('02 fe00 fe00 c0 0900 00 00','pc.0008'),('02 fe00 ff00 c0 0900 00 00','pc.0009'),('02 ffff 0100 c3 0900 00 00','pc.0008'),('02 0400 0600 c9 0900 00 00','pc.0008'),('02 0400 0600 ca 0900 00 00','pc.0008'),('02 0600 0600 ca 0900 00 00','pc.0009')):
+            edges=FieldEventCompiler(bundle(bytes.fromhex(code)),field=69).compile()['flow']['nodes']['pc.0000']['transitions']
+            self.assertEqual([(edge['to'],edge.get('when') or None) for edge in edges],[(target,None)])
+
+    def test_variable_mask_ands_the_destination_word(self):
+        # 3e (8009d5b8): byte@5 bit 0x40 clear reads the mask from a variable.
+        self.assertEqual(self.edge(bytes.fromhex('3e 0805 0a05 00'))['effects'],[dict(op='math',path=['vars','1288'],operator='bit_and',value_path=['vars','1290'],bits=16,signed=True)])
+
+    def test_selected_actor_sprite_clip_matches_the_own_actor_form(self):
+        # e0 (80091e98): actor@1, side@2, height@4, flags@6.
+        code=bytearray(0x84+2*0x40);struct.pack_into('<I',code,0x80,2)
+        compiled=lambda text:FieldEventCompiler(bytes(code)+bytes.fromhex(text),field=69).compile()['flow']['nodes']['pc.0000']['transitions']
+        self.assertEqual(compiled('e0 01 0100 3200 c0 00')[0]['commands'],[dict(type='sprite.clip',args=dict(actor='1',side=1,height=50),**{'await':False})])
+        self.assertEqual(compiled('e0 fb 0100 8204 80 00')[0]['commands'],[dict(type='sprite.clip',args=dict(actor='0',side=1),args_from=dict(height=['vars','1154']),**{'await':False})])
+        edges=compiled('e0 fe 0200 ceff c0 00')
+        self.assertEqual([(edge.get('when'),edge['to']) for edge in edges],[(dict(path=['party_actors','1'],value=0),'pc.0007'),(dict(path=['party_actors','1'],value=1),'pc.0007'),(None,'pc.0007')])
+        self.assertEqual(edges[1]['commands'],[dict(type='sprite.clip',args=dict(actor='1',side=2,height=-50),**{'await':False})])
+        with self.assertRaisesRegex(ValueError,'Unresolved sprite clip actor'):compiled('e0 07 0100 3200 c0 00')
+
+    def test_party_slot_resources_load_into_variables(self):
+        # fe ad (80096b58) reads HP, fe b4 (80096c40) EP: variable@2, slot@4.
+        for ex,resource in (('ad','hp'),('b4','ep')):
+            edges=FieldEventCompiler(bundle(bytes.fromhex('fe'+ex+' 1e04 01 00')),field=69).compile()['flow']['nodes']['pc.0000']['transitions']
+            self.assertEqual(len(edges),12)
+            self.assertEqual((edges[2]['when'],edges[2]['to']),(dict(path=['party','1'],value=2),'pc.0005'))
+            self.assertEqual(edges[2]['effects'][0]['path'],['vars','1054']);self.assertEqual(edges[2]['effects'][0]['value_path'],['character_stats','2',resource])
+            self.assertEqual((edges[-1].get('when'),edges[-1].get('effects'),edges[-1]['to']),(None,None,'pc.0005'))
+        with self.assertRaisesRegex(ValueError,'outside the three party slots'):FieldEventCompiler(bundle(bytes.fromhex('fead 1e04 03 00')),field=69).compile()
+
+    def test_surface_material_test_resolves_later_party_slots(self):
+        # fe 06 (80095d6c): fe/fd select the second and third party slots; empty jumps to word@5.
+        code=bytearray(0x84+2*0x40);struct.pack_into('<I',code,0x80,2)
+        nodes=FieldEventCompiler(bytes(code)+bytes.fromhex('fe06 fe 9880 0800 00 00'),field=69).compile()['flow']['nodes']
+        edges=nodes['pc.0000']['transitions']
+        self.assertEqual([(edge.get('when'),edge['to']) for edge in edges],[(dict(path=['party_actors','1'],value=0),'pc.0000.waiting'),(dict(path=['party_actors','1'],value=1),'pc.0000.waiting'),(None,'pc.0008')])
+        self.assertEqual(edges[1]['commands'],[dict(type='actor.surface_material',args=dict(actor='1'),**{'await':True})])
+        self.assertEqual([edge['to'] for edge in nodes['pc.0000.branch']['transitions']],['pc.0007','pc.0008'])
+
+    def test_particle_range_selector_outside_its_modes_changes_nothing(self):
+        # fe bd (80088b68) ORs 0x80 for 1, 0x40 for 2 and zero otherwise.
+        self.assertEqual(self.edge(bytes.fromhex('febd 0180 0080 0080'))['commands'][0]['args'],dict(actor='0',range_mode='circle'))
+        edge=self.edge(bytes.fromhex('febd 0a80 0080 0080'))
+        self.assertEqual((edge['commands'],edge['effects'],edge['to']),([],[],'pc.0008'))
