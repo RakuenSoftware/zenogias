@@ -358,6 +358,15 @@ class RigAssetImporter(FieldAssetImporter):
                     start=struct.unpack_from('<3h',code,pc+4)
                     target=struct.unpack_from('<3h',code,pc+10)
                     ticks=struct.unpack_from('<H',code,pc+16)[0];pc+=18
+                    if arg==0:
+                        # Record 0 is the model root that OP41 (801e4fe4) turns
+                        # through its +0x54 rotation, so a root track is a timed
+                        # root turn from the live root angle (selector 20) or
+                        # by an offset from it (selector 60).
+                        if selector not in (0x20,0x60) or mode or repeat or any(start) or not ticks or target[0] or target[2]:raise ValueError(f'Unconverted procedural Gear root track: resource={self.resource} animation={identifier} pc={pc-20:#x}.')
+                        root_target=target[1]*math.tau/4096+(root_angle if selector==0x60 else 0)
+                        root_turn=[root_angle,root_target,ticks,0];root_authored=True
+                        continue
                     if selector not in (0x20,0x60) or mode or repeat or any(start) or not ticks or not 1<=arg<=len(r) or pending is not None:raise ValueError(f'Unconverted procedural Gear bone track: resource={self.resource} animation={identifier} pc={pc-20:#x} selector={selector:#x} mode={mode} repeat={repeat} start={start} ticks={ticks} bone={arg} pending={pending is not None} clips={len(clips)}.')
                     if selector==0x60 and (sum(value!=0 for value in target)>1 or any(abs(value)>2048 for value in target)):raise ValueError('Relative Gear tracks need preserved multi-axis source offsets.')
                     if procedural is None:procedural=dict(ticks=ticks,bones=set(),group=group,relative=selector==0x60)

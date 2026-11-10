@@ -25,6 +25,24 @@ class RigAssetsTests(unittest.TestCase):
         quaternion=np.frombuffer(rig.binary,dtype='<f4',count=4,offset=view['byteOffset'])
         np.testing.assert_allclose(quaternion,[0,0,2**-.5,2**-.5],atol=1e-6)
 
+    def test_procedural_root_track_is_a_timed_root_turn(self):
+        # OP1D on record 0 turns the model root, as OP41 does: from the live
+        # root angle to the absolute target (selector 20) over its ticks.
+        pose=bytearray(36);struct.pack_into('<4H',pose,0,1,1,0,1);struct.pack_into('<2H',pose,12,1,1)
+        def export(target):
+            code=bytes.fromhex('0c00 1d00 2000 0100')+struct.pack('<7h',0,0,0,*target,4)+bytes.fromhex('0000')
+            rig=RigAssetImporter.__new__(RigAssetImporter)
+            rig.data1=[b'',b'',struct.pack('<2h',-1,-1)];rig.data2=[b'animation',b'']
+            rig.resource=12;rig.scale=1;rig.model_yaw=0;rig.poses_only=False;rig.animation_ids=(0,);rig.textures={};rig.binary=bytearray();rig.PRESENTATION_RATE=30
+            rig.native=dict(nodes=[],meshes=[],materials=[],textures=[],images=[],samplers=[],accessors=[],bufferViews=[])
+            with tempfile.TemporaryDirectory() as folder,patch.object(rig,'load_textures'),patch.object(rig,'model',return_value=dict(blocks=[])),patch.object(rig,'parts',side_effect=lambda data:[b'poses',code] if data==b'animation' else [bytes(pose)]),patch.object(rig,'animation',wraps=rig.animation) as animation:
+                rig.export(Path(folder))
+            return animation.call_args.kwargs['root_samples']
+        samples=export((0,1024,0))
+        self.assertEqual([y for y,_ in samples],[0]*5)
+        np.testing.assert_allclose([angle for _,angle in samples],[0,np.pi/8,np.pi/4,3*np.pi/8,np.pi/2])
+        with self.assertRaisesRegex(ValueError,'Unconverted procedural Gear root track'):export((256,1024,0))
+
     def test_relative_track_retains_the_interrupted_live_blend_as_its_origin(self):
         poses=[]
         for angle in (0,512):
