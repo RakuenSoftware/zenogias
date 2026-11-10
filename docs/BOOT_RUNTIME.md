@@ -284,9 +284,38 @@ converts field 625 unmodified, requests its original party-change script
 canonical roster. It selects the field's initializers, that script and the
 joining actors' update scripts; pass `--whole-field` to run every controller.
 The Gear-mode branch and a parked initializer's restart have conversion tests
-only. Party identity 11 is Margie as a field guest (directory 4 file 16); the
-kernel has no twelfth character record, so her joins and `16 0b` actors stay
-explicit conversion errors until the roster has a field-only guest membership.
+only.
+
+Party identity 11 is Margie as a field guest. Retail `fe 18 0b` (0x8008bdd8)
+stores her identity in the first free party slot word (0x80062590..) or, with
+no free slot, only sets bit 11 of the recruited word ([0x8005a39c]+0x1d30);
+0x800a31e8 mirrors the slots to +0x1d34 and 0x8008a7dc/0x8001ad4c load her
+drawing from directory 4 at identity+5 like any member. Her `16 0b` actors find
+her with the ordinary slot search (0x8009fa00) and clear frame bit 11 with
+`fe 3b 0b`. The kernel holds eleven 0xa4-byte character records
+(+0x26c..+0x977), so she has none: battle setup (overlay `dirs[12]+2`, base
+0x801e4000, 0x801e5384) admits a party slot only when its bit survives
+`recruited & frame & 0x7ff` and closes the remaining slots up; the main menu
+(0x801c6b54) and party organisation (0x801c55f0) apply the same mask, and
+organisation stores its three listed slots over the party bytes on exit
+(0x801cb038), which removes her.
+
+`XenoWorld` therefore owns her as membership only (`GuestSlot`,
+`GuestRecruited`; `runtime/XenoWorld.Party.cs`): `party`, `party/<slot>`,
+`party_actors/<slot>` and `available_party` are views over the active roster
+records plus her slot, the roster still holds exactly eleven records, and an
+actor bound to her has a `PartyIdentity` but no `Character`. Battle seats are
+taken from the active roster, so she never has one. Saves carry a `guest`
+object; a save without it has no guest. Her drawing bank installs as
+`party-11`. A Gear actor registered for her slot (`5c`) fails explicitly: retail
+would read a twelfth character record. Instructions that dispatch on a party
+slot's character record enumerate records 0..10 only; none reads a record for
+identity 11.
+`tests/validate_party_reinitialization.py disc1.bin --installation=<owned install> --field=167 --request=initial --progress=72 --initial-party=0,3 --party=0,3,11 --joined=3,11 --follows=3,11`
+enters field 167 unmodified at story progress 72, where its own initializer
+removes and re-adds Bart and Margie, and checks her actor, drawing, slot and
+follow spacing; `PartyGuestContracts` covers the owner, battle seats,
+organisation and saves.
 The owned-field qualifier also accepts `--field-program=<converted-program>`.
 Its ready-state idle fixture validates original source waits independently of
 the unconverted render initializers; it is not a village-completion claim.

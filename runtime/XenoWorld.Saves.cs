@@ -18,6 +18,8 @@ public sealed partial class XenoWorld
         writer.WriteStartArray("marker_registers"); foreach (ushort register in MarkerRegisters) writer.WriteNumberValue(register); writer.WriteEndArray();
         writer.WriteNumber("record_overwrites",RecordOverwrites); writer.WriteBoolean("advanced_deathblows",AdvancedDeathblows);
         writer.WriteStartArray("active"); foreach (var member in Roster.Active) writer.WriteNumberValue(member.Id); writer.WriteEndArray();
+        // The field guest holds a slot and a recruited bit but no character record.
+        writer.WriteStartObject("guest"); writer.WriteBoolean("recruited",GuestRecruited); writer.WriteNumber("slot",GuestSlot); writer.WriteEndObject();
         writer.WriteStartArray("characters"); foreach (var member in Roster.Active) member.WriteSave(writer); foreach (var member in Roster.Inactive) member.WriteSave(writer); writer.WriteEndArray();
         writer.WritePropertyName("names"); Names.WriteSave(writer);
         writer.WritePropertyName("inventory"); Inventory.WriteSave(writer); writer.WriteEndObject();
@@ -52,7 +54,9 @@ public sealed partial class XenoWorld
         var active=source.GetProperty("active");
         if (active.GetArrayLength() is <1 or >3) throw new ArgumentException("The saved active party has an invalid size.");
         Span<int> membership=stackalloc int[3]; int count=0; foreach (var member in active.EnumerateArray()) membership[count++]=member.GetInt32();
-        world.Roster.SetActive(membership[..count]); world.Inventory.ReadSave(source.GetProperty("inventory")); return world;
+        world.Roster.SetActive(membership[..count]);
+        if (source.TryGetProperty("guest",out var guest)) world.RestoreGuest(guest.GetProperty("recruited").GetBoolean(),guest.GetProperty("slot").GetInt32());
+        world.Inventory.ReadSave(source.GetProperty("inventory")); return world;
     }
 }
 

@@ -41,6 +41,7 @@ internal static class XenoDomainContracts
         }
         SaveContracts.Run();
         FieldMenuContracts.Run();
+        PartyGuestContracts.Run();
         ShopContracts.Run();
         foreach (string argument in args.Where(static item => item.StartsWith("--title-program=", StringComparison.Ordinal))) Xeno.Tests.TitleSequenceContracts.Run(argument[16..]);
         {
