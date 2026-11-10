@@ -25,7 +25,7 @@ class BattleChoreographyCompiler:
         mode,pc = self.header(header)
         if mode not in (4,10,11):raise ValueError('Untranslated choreography controller type.')
         component = 'eye' if mode==10 else 'target'
-        commands,goal,speed,moving,timeout,branch,radius = [],None,0,False,0,None,0;loops=[];calls=[]
+        commands,goal,speed,moving,timeout,branch,radius = [],None,0,False,0,None,0;loops=[];climb=0;calls=[]
         for instruction in range(512):
             if not 0<=pc<len(self.animation):raise ValueError('Choreography controller exceeds its resource.')
             op = self.animation[pc]
@@ -39,6 +39,7 @@ class BattleChoreographyCompiler:
                 ticks = ((op&15)+1 if op<0x40 else 1) if op<0x80 else self.animation[pc+1]+2
                 if op==0xa7 and self.animation[pc+1]&0x80:raise ValueError('Untranslated global sprite cadence change.')
                 if moving:timeout+=ticks
+                elif climb:commands.append(dict(type='compiler.camera_velocity',args=dict(component=component,velocity=climb,ticks=ticks)))
                 else:commands.append(dict(type='wait',args=dict(ticks=ticks),**{'await':True}))
                 pc+=2 if op==0xa7 else 1
             elif linked_effects and op==0xb4:
@@ -110,7 +111,13 @@ class BattleChoreographyCompiler:
                 else:commands.append(dict(type='camera.hold',args=dict(component=component)))
                 moving=False
                 pc+=1
-            elif op==0xa1 and self.animation[pc+1]==0:pc+=2
+            elif op==0xa1 and self.animation[pc+1]==0:climb=0;pc+=2
+            elif op==0xa1 and linked_effects:
+                # Kernel A1 (800219ac) replaces the controller's vertical velocity (signed byte, 1/8 source unit per
+                # frame, as the sprite form in battle_effects); the controller's position is the camera component,
+                # so each following wait moves that component by velocity*ticks. 8A clears only XZ.
+                if moving:raise ValueError('A camera controller combines a goal motion with vertical velocity.')
+                climb=struct.unpack_from('<b',self.animation,pc+1)[0];pc+=2
             elif op==0xcb:
                 # US800c13e4 ->800b3658 ramps alternating camera amplitude.
                 offset=pc+1+struct.unpack_from('<h',self.animation,pc+1)[0]

@@ -394,13 +394,65 @@ class BattleEffectsTests(unittest.TestCase):
         compiler.roots=['effect'];compiler.link_timelines()
         self.assertEqual({flow['id'] for flow in compiler.catalog},{'effect','effect.approach'})
         root=next(flow for flow in compiler.catalog if flow['id']=='effect')
-        callback=compiler.interruptions['effect']['entry']
+        callback=compiler.interruptions['effect'][0]['entry']
         self.assertTrue(root['cancel_wait_on_end'])
         self.assertEqual(len(root['interrupts']),1)
         self.assertEqual(root['interrupts'][0]['to'],callback)
         self.assertFalse(any('cancel_wait' in edge for node in root['nodes'].values() for edge in node['transitions']))
         monitor=next(flow for flow in compiler.catalog if flow['id']=='effect.approach')
         self.assertEqual(monitor['nodes']['wait']['transitions'][0]['commands'][0]['args']['radius'],.25)
+
+    def test_a_spent_approach_callback_can_arm_the_next_one(self):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('bcc0 fb080008 31 e1ffff fb080010 31 e1ffff 8b8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target='0'),damage_display_path=['battle','display','requested']))
+        compiler.roots=['effect'];compiler.link_timelines()
+        self.assertEqual({flow['id'] for flow in compiler.catalog},{'effect','effect.approach','effect.approach.2'})
+        root=next(flow for flow in compiler.catalog if flow['id']=='effect')
+        first,second=compiler.interruptions['effect']
+        self.assertEqual([edge['to'] for edge in root['interrupts']],[first['entry'],second['entry']])
+        self.assertEqual([edge['when']['all'][0]['value'] for edge in root['interrupts']],[1,2])
+        monitor=next(flow for flow in compiler.catalog if flow['id']=='effect.approach.2')
+        self.assertEqual(monitor['when']['all'][0]['value'],2)
+        self.assertEqual(monitor['nodes']['wait']['transitions'][0]['commands'][0]['args']['radius'],.5)
+
+    def test_a_loop_counted_by_a_random_local_is_unrolled_to_its_largest_count(self):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
+        # b8 01: one local; e5 00 03: random 0..2 into it; c8 b4 00: push it; 31 / e4: count the body down.
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('b801 e50003 c8b400 31 e4ffff 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target='0')))
+        flow=next(flow for flow in compiler.catalog if flow['id']=='effect')
+        counter=['battle_effects','effect','locals','14']
+        exits=[edge for node in flow['nodes'].values() for edge in node['transitions'] if edge.get('when')==dict(path=counter,value=0)]
+        self.assertEqual(len(exits),2)
+        self.assertEqual(len({edge['to'] for edge in exits}),1)
+        self.assertEqual(flow['nodes'][exits[0]['to']]['transitions'][0]['end'],'complete')
+        self.assertTrue(any(effect==dict(op='copy',path=counter,value_path=['battle_effects','effect','scratch']) for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[])))
+
+    def test_a_random_local_scales_the_sprite_at_run_time(self):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
+        # e5 00 c8: random 0..199 into local 15; c8 e7 00: scale += (local | wait-counter byte 0 << 8) * 2.
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('b801 e500c8 c8e700 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target='0')))
+        flow=next(flow for flow in compiler.catalog if flow['id']=='effect')
+        own=['battle_effects','effect']
+        edge=next(edge for node in flow['nodes'].values() for edge in node['transitions'] if any(command.get('args_from',{}).get('scale') for command in edge.get('commands',[])))
+        self.assertEqual(edge['commands'][0]['args_from'],dict(scale=own+['display_scale']))
+        self.assertIn(dict(op='set',path=own+['scale_word'],value=8192),edge['effects'])
+        self.assertIn(dict(op='math',path=own+['scale_word'],operator='add',value_path=own+['move_operand'],bits=16,signed=True),edge['effects'])
+
+    def test_target_drawing_subgroups_place_and_aim_a_sprite(self):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('bc88 bcc9 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target='3',origin='0')))
+        flow=next(flow for flow in compiler.catalog if flow['id']=='effect')
+        commands=[command for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type'] in ('actor.attach','actor.motion')]
+        self.assertEqual((commands[0]['type'],commands[0]['args']['target'],commands[0]['args']['target_drawing_anchor']),('actor.attach','3',2))
+        self.assertEqual((commands[1]['type'],commands[1]['args']['destination_from_actor'],commands[1]['args']['destination_drawing_anchor']),('actor.motion','3',1))
 
     def test_looping_travel_restarts_drawings_until_planar_overshoot(self):
         compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
@@ -413,7 +465,7 @@ class BattleEffectsTests(unittest.TestCase):
         self.assertEqual((args['axes'],args['radius'],args['comparison'],args['or_increasing']),('xz',0,'lt',True))
         flow=next(flow for flow in compiler.catalog if flow['id']=='travel')
         self.assertIn(dict(op='set',path=['battle_effects','travel','approach_watch'],value=1),flow['enter'])
-        interruption=compiler.interruptions['travel']
+        interruption=compiler.interruptions['travel'][0]
         self.assertEqual(flow['nodes'][interruption['entry']]['transitions'][0]['end'],'complete')
         self.assertTrue(any(edge.get('to')=='1' for node in flow['nodes'].values() for edge in node['transitions']))
         self.assertEqual(flow['interrupts'][0]['to'],interruption['entry'])
@@ -537,7 +589,7 @@ class BattleEffectsTests(unittest.TestCase):
         self.assertIn(dict(op='math',path=own+['move_operand'],operator='add',value_path=own+['locals','13'],bits=32,signed=True),edge['effects'])
         self.assertIn(dict(op='math',path=own+['move_operand'],operator='add',value=2*4096,bits=16,signed=True),edge['effects'])
         self.assertEqual(edge['effects'][-1],dict(op='copy',path=own+['axis_scale_delta'],value_path=own+['move_operand'],scale=1/4096,offset=-2.0))
-        with self.assertRaisesRegex(ValueError,'live sprite axis scale'):compile('b803 e60010 c8e900 e90400 8e')
+        with self.assertRaisesRegex(ValueError,'live sprite axis scale|read as a fixed scale'):compile('b803 e60010 c8e900 e90400 8e')
         compile('b803 e60010 c8e900 b502 e90400 8e')
         with self.assertRaisesRegex(ValueError,'indexed sprite axis scale operand'):compile('b802 df0010 c8e900 8e')
 
@@ -712,3 +764,16 @@ class BattleEffectsTests(unittest.TestCase):
         compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
         with self.assertRaisesRegex(ValueError,'opcode ff'):
             compiler.controller('unknown',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+
+
+class CameraClimbTests(unittest.TestCase):
+    def test_linked_camera_target_vertical_velocity_moves_by_velocity_times_ticks(self):
+        from asset_pipeline.battle_choreography import BattleChoreographyCompiler
+        # Mode 11 header: (flags>>8)&7 = 3, plus 8 for bit 4000h; the program follows at relative 0.
+        program=struct.pack('<2H',0x4300,0)+bytes.fromhex('a1a0 a71c a170 a712 8a a100 3f 988e')
+        mode,commands=BattleChoreographyCompiler(None,animation=program).controller(0,linked_effects=True)
+        self.assertEqual(mode,11)
+        climbs=[command['args'] for command in commands if command['type']=='compiler.camera_velocity']
+        self.assertEqual(climbs,[dict(component='target',velocity=-96,ticks=30),dict(component='target',velocity=112,ticks=20)])
+        self.assertEqual(commands[-2],dict(type='wait',args=dict(ticks=16),**{'await':True}))
+        with self.assertRaises(ValueError):BattleChoreographyCompiler(None,animation=program).controller(0)

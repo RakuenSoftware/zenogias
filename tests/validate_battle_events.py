@@ -16,9 +16,10 @@ from asset_pipeline.xenogears_disc import XenogearsDisc
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('disc',type=Path);parser.add_argument('--entry',required=True,type=Path)
     parser.add_argument('--on-foot',action='store_true',help='Leave the party on foot instead of mounting slot 0.')
+    parser.add_argument('--progress',type=int,default=8,help='Story progress of the earned --world the scene will load (default: a new campaign).')
     args=parser.parse_args()
     with XenogearsDisc(args.disc) as disc:
-        entry=compile_disc_field(disc,15,initial_progress=8,party=[0],reachable_only=True)
+        entry=compile_disc_field(disc,15,initial_progress=args.progress,party=[0],reachable_only=True)
     effects=[] if args.on_foot else [dict(op='set',path=['party_state','0','mounted'],value=True)]
     entry['catalog'].append(dict(id='test.battle.entry',entry='start',nodes=dict(
         start=dict(transitions=[dict(automatic=True,effects=effects,commands=[dict(type='battle.play',args=dict(asset=0,resume=True),**{'await':True})],to='returned')]),

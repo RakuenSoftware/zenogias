@@ -40,7 +40,7 @@ public sealed partial class XenoSceneBindings
                 "velocity_x" or "velocity_y" or "velocity_z" or "acceleration_x" or "acceleration_y" or "acceleration_z" or
                 "angular_velocity_x" or "angular_velocity_y" or "angular_velocity_z" or "angular_acceleration_x" or "angular_acceleration_y" or "angular_acceleration_z" or
                 "velocity_from_actor" or "velocity_rotation" or "local" or "integration" or "heading_offset" or "destination" or "destination_from_actor" or
-                "destination_y" or "destination_offset_y" or "destination_offset" or "mirror_destination_x" or "capture_destination" or "speed_toward_destination" or "ticks" or "ballistic" or "position_quantum" or "ground_destination" or "initial_vertical_step"))
+                "destination_y" or "destination_offset_y" or "destination_offset" or "destination_drawing_anchor" or "mirror_destination_x" or "capture_destination" or "speed_toward_destination" or "ticks" or "ballistic" or "position_quantum" or "ground_destination" or "initial_vertical_step"))
                 throw new ArgumentException("Unbound actor motion argument: " + property.Name);
         if (bound) foreach (var property in operands.EnumerateObject())
             if (property.Name is not ("velocity_scale" or "velocity_delta" or "acceleration_delta" or "velocity" or "acceleration" or "angular_velocity" or "angular_acceleration" or
@@ -113,10 +113,19 @@ public sealed partial class XenoSceneBindings
             ballistic = args.TryGetProperty("ballistic", out flag) && flag.GetBoolean(),
             ground = args.TryGetProperty("ground_destination", out flag) && flag.GetBoolean(),
             initialStep = args.TryGetProperty("initial_vertical_step", out flag) && flag.GetBoolean();
+        // A battle sprite placed on a subgroup of its target's current drawing (kernel 80020620..80020728).
+        int drawingAnchor = args.TryGetProperty("destination_drawing_anchor", out var anchorValue) ? anchorValue.GetInt32() : -1;
+        if (drawingAnchor is < -1 or > 7 || drawingAnchor >= 0 && targetActor == null && dynamicTarget == null) throw new ArgumentException("A destination drawing anchor needs its target actor.");
         if (scene.PrepareActorMotion(actor) != Error.Ok) throw new ArgumentException("Missing installed motion actor: " + actor);
         var prepared = new XenoPresentation((XenoWorld world, in PresentationReceipt _) =>
         {
             var angles = rotation(world); var point = destination(world); var delta = offset(world);
+            if (drawingAnchor >= 0)
+            {
+                string anchored = dynamicTarget == null ? targetActor! : dynamicTarget(world);
+                if (!scene.TryGetDrawingAnchor(anchored, drawingAnchor, out var anchorOffset)) return Error.DoesNotExist;
+                delta = new(anchorOffset.X + (delta.X ?? 0), anchorOffset.Y + (delta.Y ?? 0), anchorOffset.Z + (delta.Z ?? 0));
+            }
             var update = new ActorMotionUpdate(velocity(world), acceleration(world), angularVelocity(world), angularAcceleration(world),
                 dynamicSource==null?sourceActor:dynamicSource(world), angles.X.HasValue ? new Vector3(angles.X.Value, angles.Y!.Value, angles.Z!.Value) : null,
                 local, integration, headingOffset == null ? null : (float)headingOffset(world),

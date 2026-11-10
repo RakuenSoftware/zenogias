@@ -1461,7 +1461,9 @@ class BattleRulesCompiler:
         if attack[0x16]==0:
             if flags&0x100 and (attack[0x1a]!=1 or attack[0x1b]!=1):raise ValueError('Unconverted ether power or defence selector.')
             if not flags&0x100 and (attack[0x1a]==1 or attack[0x1b] or attack[0x22] and not mounted):raise ValueError('Unverified physical stat or element selector.')
-            if flags&~0x9d01 or attack[0x10]&~0xf0 or attack[0x1a] not in (0,1,2) or attack[0x1b] not in (0,1) or attack[0x22]&~0x3f:
+            # Flag 2000h is read only by the counterattack step 800968c0 (8009693c: no counter, as for an ether
+            # record), which never changes this record's own result; the physical handler ignores it.
+            if flags&~0xbd01 or attack[0x10]&~0xf0 or attack[0x1a] not in (0,1,2) or attack[0x1b] not in (0,1) or attack[0x22]&~0x3f:
                 raise ValueError('Physical record requires another weapon, element or damage handler.')
             return dict(operation='physical',power=attack[0x11],hit_modifier=struct.unpack_from('<b',attack,0x15)[0],
                         **(dict(attack_flags=flags) if flags else {}),**(dict(power_components=attack[0x10]) if attack[0x10] else {}),
@@ -1472,15 +1474,19 @@ class BattleRulesCompiler:
             if chance_mode not in (0,1) or mode not in (0,1,2,3,5):
                 raise ValueError('Unverified drain accuracy/stat selector.')
             return dict(operation='drain',power=attack[0x11],accuracy=attack[0x1c],accuracy_mode=chance_mode,stat_selector=mode)
-        if attack[0x16]==2 and attack[0x1d]==0 and struct.unpack_from('<H',attack,0x1e)[0]==0x400 and not flags:
-            return dict(operation='status',power=attack[0x11],accuracy=attack[0x1c],group=0,mask=0x400)
+        if attack[0x16]==2 and not flags&~0x4000:
+            # Retail 80095a78: 80097964(accuracy +1c, group +1d, mask +1e) on the target, then 800995a0 stores
+            # duration 5 (flag 4000h) or the power byte; without the flag a selector that fails is a miss (type 6).
+            return dict(operation='status',power=attack[0x11],accuracy=attack[0x1c],group=attack[0x1d],mask=struct.unpack_from('<H',attack,0x1e)[0],**(dict(attack_flags=flags) if flags else {}))
         if attack[0x16]==1:
             return dict(operation='healing',power=attack[0x11])
         if attack[0x16]==6 and not flags:
             return dict(operation='recovery',power=attack[0x11])
         if attack[0x16]==7 and not flags:
             return dict(operation='gear_repair',power=attack[0x11])
-        if attack[0x16]==4 and attack[0x1a] in (0,6) and attack[0x18] in (0,1) and (attack[0x1a]==6 or attack[0x11]>0):
+        if attack[0x16]==4 and attack[0x1a]<8 and attack[0x18] in (0,1) and (attack[0x1a]!=0 or attack[0x11]>0):
+            # Retail 80096018: accuracy mode 0 reads the attacker's +60, 1 the record's +1c (any other mode
+            # leaves the caller's register as the threshold); selectors 0-7 are the jump table at 800703a0.
             return dict(operation='resource_damage',power=attack[0x11],stat_selector=attack[0x1a],accuracy=attack[0x1c],accuracy_mode=attack[0x18])
         if attack[0x16]==5 and not flags:
             # Retail 80095bac (result table 800c348c + 5*4): one rand()%100 draw;

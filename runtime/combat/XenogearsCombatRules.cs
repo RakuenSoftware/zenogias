@@ -774,23 +774,9 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             var caster = arguments.Attacker; var recipient = arguments.Target;
             if (caster == null || recipient == null || !ReferenceEquals(battle[caster.Slot], caster) || !ReferenceEquals(battle[recipient.Slot], recipient) || !caster.Filled || !recipient.Filled)
                 return new(false, "Invalid status participant.");
-            int index = (arguments.Group, arguments.Mask) switch { (0,0x2000) => 0, (0,0x1000) => 1, (2,0x1000) => 2, (2,0x800) => 3, (5,0x8000) => 4, (5,0x4000) => 5, (7,0x8000) => 9, (7,0x4000) => 10, (7,0x1000) => 11, (9,0x1000 or 0x2000 or 0x4000 or 0x8000) => 12, (9,0x100 or 0x200 or 0x400 or 0x800) => 13, _ => -1 };
-            if (index >= 0)
-            {
-                int duration = arguments.Duration;
-                if ((caster.Character.Status8a & 0x2000) != 0) duration = duration * 2 & 255;
-                if (arguments.Group is 5 or 7 or 9)
-                {
-                    var modifier = arguments.ModifierTarget;
-                    if (modifier == null || !ReferenceEquals(battle[modifier.Slot], modifier) || !modifier.Filled) return new(false, "Invalid status modifier participant.");
-                    int tiers = modifier.Character.Status88 | modifier.Character.Status8a;
-                    if ((tiers & 5) != 0) duration = duration * 2 & 255;
-                    if ((tiers & 10) != 0) duration /= 2;
-                    if ((recipient.Character.Status32 & 0x40) != 0) duration = duration * 2 & 255;
-                }
-                if (index == 0) recipient.Character.StopTicks = duration;
-                else recipient.Character.StatusTimers[index - 1] = duration;
-            }
+            var modifier = arguments.ModifierTarget;
+            if (arguments.Group is 5 or 7 or 9 && StatusTimerIndex(arguments.Group, arguments.Mask) >= 0 && (modifier == null || !ReferenceEquals(battle[modifier.Slot], modifier) || !modifier.Filled)) return new(false, "Invalid status modifier participant.");
+            SetStatusDuration(caster, recipient, modifier, arguments.Group, arguments.Mask, arguments.Duration);
             if (arguments.Completion != null) arguments.Completion.Completed = arguments.Completion.Requested;
             return CommandResult.Success;
         }
@@ -823,20 +809,18 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         }
         if(arguments.Operation==CombatOperation.Status)
         {
+            // Retail result kind 2 (80095a78): 80097964(accuracy, group, mask), then 800995a0 always stores the
+            // duration (5 when record flag 4000h is set, else the power byte). Without flag 4000h a selector that
+            // did not apply publishes miss type 6.
             var attacker=arguments.Attacker;var target=arguments.Target;
             if(attacker==null || target==null || !ReferenceEquals(battle[attacker.Slot],attacker) || !ReferenceEquals(battle[target.Slot],target) || !attacker.Filled || !target.Filled)return new(false,"Invalid combat participant.");
-            if(arguments.Group!=0 || arguments.Mask!=0x400)return new(false,"Unconverted original status selector.");
+            if((arguments.AttackFlags&~0x4000)!=0 || arguments.Group is < 0 or > 255 || arguments.Mask is < 0 or > 0xffff)return new(false,"Unconverted original status selector.");
             foreach(ref var damage in battle.Damage.AsSpan()){damage.Type=-1;damage.Amount=0;}
-            // Retail80095a78/80097964: Gear recipients return before RNG;
-            // the on-foot mask tests the canonical immunity word at7e.
-            bool applied=false;
-            if(!target.Mounted)
-            {
-                uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;
-                if((int)((seed>>16)&32767)%100<=arguments.Accuracy && (target.Character.Status7e&arguments.Mask)==0)
-                {target.Character.Status7c=(target.Character.Status7c|arguments.Mask)&0xfffd;applied=true;}
-            }
-            if(!applied)battle.Damage[target.Slot].Type=6;
+            bool applied=ApplyStatusSelector(world,battle,target,arguments.Accuracy,arguments.Group,arguments.Mask);
+            bool fixedDuration=(arguments.AttackFlags&0x4000)!=0;
+            var duration=executor.ExecuteChild(world,new CombatCommand(CombatOperation.StatusDuration,attacker,target,Group:arguments.Group,Mask:arguments.Mask,Duration:fixedDuration?5:arguments.Power&255,ModifierTarget:target));
+            if(!duration.Succeeded)return duration;
+            if(!fixedDuration && !applied)battle.Damage[target.Slot].Type=6;
             return CommandResult.Success;
         }
         if(arguments.Operation==CombatOperation.ClearStatus)
@@ -889,17 +873,35 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             }
             else
             {
-                // Retail 80096018: selector0 divides the current resource;
-                // selector6 publishes the maximum before capping it to 9999.
+                // Retail 80096018 (selector table 800703a0). "Mounted" is the entity flag +15a bit 80;
+                // the Gear record is 800d2d6c (attacker) / 800d2dc8 (target). Amounts are unsigned words.
+                //  0 current HP / power   1 current HP - 1   2 attacker's missing HP   3 pilot EP * 10
+                //  4 one                  5 pilot HP         6 maximum HP, then capped to 9999
+                //  7 on foot: set bit 1 of +7c and +80 (amount stays 0); mounted: miss (type 6).
                 int accuracy=arguments.AccuracyMode==0?a.SpecialAccuracy:arguments.Accuracy;
                 uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;
                 if((int)((seed>>16)&32767)%100>accuracy)packet.Type=6;
                 else
                 {
                     if(arguments.StatSelector==0 && arguments.Power<=0)return new(false,"Resource damage requires a positive divisor.");
-                    if(arguments.StatSelector is not (0 or 6))return new(false,"Unsupported resource damage selector.");
-                    packet.Type=0;packet.Amount=arguments.StatSelector==0?unchecked((int)(target.Hp/(uint)arguments.Power)):unchecked((int)target.MaxHp);
-                    if(arguments.StatSelector==6){if(target.Mounted)t.Gear.MaxHp=Math.Min(t.Gear.MaxHp,9999);else t.MaxHp=Math.Min(t.MaxHp,9999);}
+                    if(arguments.StatSelector is < 0 or > 7)return new(false,"Unsupported resource damage selector.");
+                    packet.Type=0;
+                    switch(arguments.StatSelector)
+                    {
+                        case 0:packet.Amount=target.Mounted?(long)(unchecked((uint)t.Gear.Hp)/(uint)arguments.Power):unchecked((ushort)t.Hp)/arguments.Power;break;
+                        case 1:packet.Amount=unchecked((uint)((target.Mounted?(uint)t.Gear.Hp:(ushort)t.Hp)-1u));break;
+                        case 2:packet.Amount=attacker.Mounted?unchecked((uint)a.Gear.MaxHp-(uint)a.Gear.Hp):unchecked((uint)((ushort)a.MaxHp-(ushort)a.Hp));break;
+                        case 3:packet.Amount=unchecked((ushort)t.Ep)*10;break;
+                        case 4:packet.Amount=1;break;
+                        case 5:packet.Amount=unchecked((ushort)t.Hp);break;
+                        case 6:
+                            packet.Amount=target.Mounted?unchecked((uint)t.Gear.MaxHp):unchecked((ushort)t.MaxHp);
+                            if(target.Mounted)t.Gear.MaxHp=Math.Min(t.Gear.MaxHp,9999);else t.MaxHp=Math.Min(t.MaxHp,9999);
+                            break;
+                        default:
+                            if(target.Mounted)packet.Type=6;else{t.Status7c|=1;t.Status80|=1;}
+                            break;
+                    }
                 }
             }
             return CommandResult.Success;
@@ -1120,5 +1122,122 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             int delay = participant.Filled ? ReloadValue(world, participant) : 255;
             participant.Readiness = delay; participant.ReadinessSaved = delay; participant.ReadinessReady = 0; participant.ReadinessHalf = 0;
         }
+    }
+
+    /// <summary>Retail 80097964: roll and apply one status selector to the calculation target (on foot only).</summary>
+    static bool ApplyStatusSelector(XenoWorld world,BattleState battle,BattleParticipant target,int accuracy,int group,int mask)
+    {
+        if(target.Mounted)return false;
+        // 800979a4: an entity flagged 80h (+15a) refuses every status before the draw.
+        if((target.Character.EntityFlags&0x80)!=0)return false;
+        uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;
+        if((accuracy&255)<(int)((seed>>16)&32767)%100)return false;
+        var t=target.Character;group&=255;mask&=0xffff;
+        // First table (800703c0): immunity checks and the conditions a new one replaces.
+        switch(group)
+        {
+            case 0:
+                if((t.Status7e&mask&0xfffd)!=0)return false;
+                if((mask&0x1000)!=0)t.Status84&=0x7fff;
+                break;
+            case 2:
+                if((mask&t.Status82)!=0)return false;
+                break;
+            case 5:
+                if(((t.Status7c|t.Status7e)&1)!=0)return false;
+                if((mask&0x8000)!=0)t.Status7c&=0xefff;
+                break;
+            case 7:
+                if(((t.Status80|t.Status82)&1)!=0)return false;
+                // Opposite tiers cancel each other and end the call with success and no new bit or notice.
+                if((mask&0xa)!=0){if((t.Status88&5)!=0){t.Status88&=0xfffa;return true;}break;}
+                if((mask&5)!=0){if((t.Status88&0xa)!=0){t.Status88&=0xfff5;return true;}break;}
+                if(!ClearElementTiers(battle,t,mask))return false;
+                break;
+            case 9:
+                if(!ClearElementTiers(battle,t,mask))return false;
+                break;
+        }
+        // Second table (800703e8): set the bits in the group's word.
+        switch(group)
+        {
+            case 0:
+                t.Status7c=(t.Status7c|mask)&0xfffd;
+                if((mask&2)!=0)
+                {
+                    if(PartyCanLoseControl(battle)){t.Status7c|=mask;battle.ConditionMessage=0x31;t.CommandsEnabled=0xffef;}
+                    else battle.ConditionMessage=0x32;
+                }
+                break;
+            case 2:
+                t.Status80|=mask;
+                if((mask&0x800)!=0)t.CommandsEnabled|=0x20;
+                break;
+            case 5:t.Status84|=mask;break;
+            case 7:t.Status88|=mask;break;
+            case 9:t.Status8c|=mask;break;
+        }
+        int message=StatusMessage(group,mask);
+        if(message!=0)battle.ConditionMessage=message;
+        return true;
+    }
+
+    /// <summary>Retail 80097b40..80097bc8: the element tier nibbles of +8c, unless the passive word +8e holds them.</summary>
+    static bool ClearElementTiers(BattleState battle,CharacterState t,int mask)
+    {
+        if((mask&0xf000)!=0)
+        {
+            if((t.Status8e&0xf000)!=0){battle.ConditionMessage=0x39;return false;}
+            t.Status8c&=0x0fff;
+        }
+        if((mask&0xf00)!=0)
+        {
+            if((t.Status8e&0xf00)!=0){battle.ConditionMessage=0x39;return false;}
+            t.Status8c&=0xf0ff;
+        }
+        return true;
+    }
+
+    /// <summary>Retail 80099498 over the party count 800c34ad (filled party slots, set by 8009889c).</summary>
+    static bool PartyCanLoseControl(BattleState battle)
+    {
+        int count=0,down=0;
+        for(int slot=0;slot<3;slot++)
+        {
+            if(!battle[slot].Filled)continue;
+            count++;
+            if((battle[slot].Character.Status7c&0xc002)!=0)down++;
+        }
+        return count==2?down==0:count==3&&down!=2;
+    }
+
+    /// <summary>Retail 8009b684: the condition notice for one (group, mask) pair; zero leaves the message unchanged.</summary>
+    static int StatusMessage(int group,int mask)=>(group,mask) switch
+    {
+        (0,0x2000)=>1,(0,0x1000)=>2,(0,0x800)=>3,(0,0x400)=>4,(0,0x200)=>5,(0,1)=>8,
+        (2,0x2000)=>9,(2,0x1000)=>0xa,(2,0x800)=>0xb,(2,0x400)=>0xc,(2,1)=>0xd,(2,0x20)=>7,
+        (5,0x8000)=>0xe,(5,0x4000)=>0xf,(5,0x2000)=>0x10,(5,0x1000)=>0x11,(5,0x800)=>0x12,(5,0x1800)=>0x13,
+        (7,0x8000)=>0x15,(7,0x4000)=>0x16,(7,0x1000)=>0x18,(7,8 or 2)=>0x19,(7,1 or 4)=>0x1a,
+        (9,0x8000)=>0x1b,(9,0x4000)=>0x1c,(9,0x2000)=>0x1d,(9,0x1000)=>0x1e,(9,0x400)=>0x1f,(9,0x800)=>0x20,(9,0x100)=>0x21,(9,0x200)=>0x22,
+        _=>0
+    };
+
+    /// <summary>Source timer slot of 800995a0 (0 = stop ticks, n = status_timers[n-1]), or -1 when the status keeps none.</summary>
+    static int StatusTimerIndex(int group,int mask) => (group, mask) switch { (0,0x2000) => 0, (0,0x1000) => 1, (2,0x1000) => 2, (2,0x800) => 3, (5,0x8000) => 4, (5,0x4000) => 5, (7,0x8000) => 9, (7,0x4000) => 10, (7,0x1000) => 11, (9,0x1000 or 0x2000 or 0x4000 or 0x8000) => 12, (9,0x100 or 0x200 or 0x400 or 0x800) => 13, _ => -1 };
+
+    /// <summary>Retail 800995a0, including low-byte truncation between modifiers.</summary>
+    static void SetStatusDuration(BattleParticipant caster,BattleParticipant recipient,BattleParticipant? modifier,int group,int mask,int duration)
+    {
+        int index=StatusTimerIndex(group,mask);if(index<0)return;
+        if ((caster.Character.Status8a & 0x2000) != 0) duration = duration * 2 & 255;
+        if (group is 5 or 7 or 9)
+        {
+            int tiers = modifier!.Character.Status88 | modifier.Character.Status8a;
+            if ((tiers & 5) != 0) duration = duration * 2 & 255;
+            if ((tiers & 10) != 0) duration /= 2;
+            if ((recipient.Character.Status32 & 0x40) != 0) duration = duration * 2 & 255;
+        }
+        if (index == 0) recipient.Character.StopTicks = duration;
+        else recipient.Character.StatusTimers[index - 1] = duration;
     }
 }
