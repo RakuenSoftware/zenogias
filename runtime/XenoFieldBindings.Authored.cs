@@ -13,5 +13,6 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
         Integer("battle_entry/selected",_=>(long)entry.Selected,(_,value)=>entry.Selected=BattleEntryRegisters.Mode(value));
         IntegerSequence("marker_registers",world=>world.MarkerRegisters.Length,(world,index)=>world.MarkerRegisters[index],(world,index,value)=>world.MarkerRegisters[index]=unchecked((ushort)value));
         for(int register=0;register<7;register++)IntegerElement("marker_registers/"+register.ToString(CultureInfo.InvariantCulture),"marker_registers",register);
+        Boolean("advanced_deathblows",static world=>world.AdvancedDeathblows,static (world,value)=>world.AdvancedDeathblows=value);
     }
 }

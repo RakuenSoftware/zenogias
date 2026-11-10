@@ -532,7 +532,12 @@ class FieldAssetImporter:
                     # Retail 80082620 slides a grounded body down flag 0x400000 (steep) and 0x20000 (slip)
                     # triangles at half its accumulated fall speed, capped at 0x18 or 0x0c: 12 or 6
                     # source units per 30 Hz frame.
-                    **(dict(slide_speed=(12 if material_flags & 0x400000 else 6)*30/64) if material_flags & 0x420000 else {})))
+                    **(dict(slide_speed=(12 if material_flags & 0x400000 else 6)*30/64) if material_flags & 0x420000 else {}),
+                    # The same routine carries a body over a pushing triangle (800826cc -> 8007b614): bits 9..10
+                    # index the speeds 4/8/16/32 source units per 30 Hz frame (800adfc4), bits 11..13 the eight
+                    # 12-bit directions 0xc00, 0xe00, 0, 0x200 .. 0xa00 (800adfa8) whose step is (cos, -sin).
+                    # Bit 0x8000 pushes a grounded body, bit 0x4000 a jumping one (flags0 & 0x41800).
+                    **(dict(surface_push=dict(speed=(4<<((material_flags>>9)&3))*30/64,heading=(((material_flags>>11)&7)*0x200+0xc00&0xfff)*math.tau/4096+math.pi/2,grounded=bool(material_flags&0x8000),airborne=bool(material_flags&0x4000))) if material_flags & 0xc000 else {})))
             vertices = []
             for i in range(maximum + 1):
                 x, y, z = struct.unpack_from('<3h', data, vertices_offset + i * 8)

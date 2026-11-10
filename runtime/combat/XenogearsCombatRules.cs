@@ -74,7 +74,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             {
                 if (!world.Roster.TryGet(character, out var actor)) continue;
                 int current = actor.ApPerTurn;
-                if (current < 3 || current > 6 || current == 6 && !results.AdvancedDeathblows) continue;
+                if (current < 3 || current > 6 || current == 6 && !world.AdvancedDeathblows) continue;
                 if ((uint)character >= results.ApThresholds.Length || results.ApThresholds[character].Length <= current - 3) return new(false, "Missing AP progression threshold.");
                 if (actor.Level >= results.ApThresholds[character][current - 3]) actor.ApPerTurn = current + 1;
             }
@@ -91,7 +91,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 ref var notice = ref results.Unlocks[slot]; int level = actor.Level, physical = actor.Abilities0, ether = actor.Abilities1;
                 for (int candidate = 0; candidate < 13; candidate++)
                 {
-                    if (candidate == 7 && !results.AdvancedDeathblows) break;
+                    if (candidate == 7 && !world.AdvancedDeathblows) break;
                     int mask = 0x8000 >> candidate; if ((physical & mask) != 0) continue;
                     if (level < profile.Levels[candidate]) break;
                     var required = profile.Primary[candidate]; bool learned = true;
