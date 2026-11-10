@@ -20,12 +20,10 @@ nothing in a formation names a character. The live campaign state is at 8006d634
   2 become character 10 in Gear 0x11 (801e5488, 801e5534), 8009b098 gives those two fixed records (HP 100)
   and every slot is mounted (801e4120). These are allied guest Gears, which nothing converts yet.
 
-The runtime does the same from `world.roster.active`, the frame mask and each member's mount state
-(`XenoWorld.BattlePartyMember`, `BattleParticipant.Mounted`), and selects attack profiles and drawings by
-the live character and Gear. Two retail details are not reproduced: the available word is not consulted
-(every party instruction that adds a member marks it available), and the mount state travels with the
-character rather than with the party slot index. Boarding during a battle writes the byte back by matching
-the character (800827b8), and no launch of the route masks a member in front of one with another body.
+The runtime does the same: `XenoWorld.BattlePartyMember` packs the party slots that pass the available and
+frame words, and each `BattleParticipant` takes the mount byte of the party slot with its own battle slot
+index as its encounter body. Boarding during a battle sets that body and writes the byte of the party slot
+holding the same character (80082788..80082808).
 What the installer has to know is therefore only which bodies can stand in the party slots at that point
 of the story. `BattleRoster` states that as data:
 

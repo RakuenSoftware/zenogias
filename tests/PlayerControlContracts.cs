@@ -53,7 +53,7 @@ public partial class PlayerControlContracts : Node, IFlowPresentation<XenoPresen
     }
     private static XenoWorld World(params int[] party)
     {
-        var world = new XenoWorld(); foreach (int id in party) world.Roster.AddInactive(new CharacterState(id)); world.Roster.SetActive(party); return world;
+        var world = new XenoWorld(); foreach (int id in party) world.Roster.AddInactive(new CharacterState(id)); world.Roster.SetActive(party);foreach(var fielded in world.Roster.Active)fielded.Available=true; return world;
     }
     private static string Flow(string id, string transition) => "{\"id\":\"" + id + "\",\"entry\":\"start\",\"nodes\":{\"start\":{\"transitions\":[{\"automatic\":true," + transition + ",\"end\":\"complete\"}]}}}";
     private static string Update(string actor) => Flow("update" + actor, "\"commands\":[{\"type\":\"actor.update\",\"args\":{\"actor\":\"" + actor + "\",\"continuous\":true}}]");
@@ -267,7 +267,7 @@ public partial class PlayerControlContracts : Node, IFlowPresentation<XenoPresen
     private void Deathblows()
     {
         var field = Scene("""{"schema":1,"presentation_hz":30,"models":[],"objects":[{"id":0,"position":[0,0,0],"sprite":true}],"walkmeshes":[]}""");
-        var world = new XenoWorld(); for (int id = 0; id < 11; id++) world.Roster.AddInactive(new CharacterState(id)); world.Roster.SetActive(new[] { 0 });
+        var world = new XenoWorld(); for (int id = 0; id < 11; id++) world.Roster.AddInactive(new CharacterState(id)); world.Roster.SetActive(new[] { 0 });foreach(var fielded in world.Roster.Active)fielded.Available=true;
         int[] capacities = [150, 100, 200, 100, 150]; world.Inventory.Categories = new ItemStack[5][];
         for (int category = 0; category < 5; category++) world.Inventory.Categories[category] = new ItemStack[capacities[category]];
         var bindings = Bind("""{"source":{"field":454,"variable_signed":{"1024":true}},"world":{"vars":{"1024":0},"entities":{}},"catalog":[UNLOCK,TEST]}"""

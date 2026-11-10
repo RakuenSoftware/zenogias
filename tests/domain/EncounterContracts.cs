@@ -17,7 +17,7 @@ internal static class EncounterContracts
         if(fixture.RootElement.TryGetProperty("gear_encounters",out var gearCases))foreach(var test in gearCases.EnumerateArray())
         {
             var world=new XenoWorld();var fei=CharacterState.ReadDisc(0,test.GetProperty("character"));fei.Gear.Id=test.GetProperty("gear").GetInt32();fei.Mounted=true;
-            world.Roster.AddInactive(fei);world.Roster.SetActive(new[]{0});
+            world.Roster.AddInactive(fei);world.Roster.SetActive(new[]{0});foreach(var fielded in world.Roster.Active)fielded.Available=true;
             var source=test.GetProperty("encounter");var encounter=new BattleEncounter(world,source,executor);var state=encounter.State;
             if(!ReferenceEquals(fei,state[0].Character) || !ReferenceEquals(fei.Gear,state[0].Character.Gear) || state[0].Hp!=1800 || state[0].Row!=0 || state.Formations[16].Count!=1)throw new Exception("Mounted encounter detached the pilot's Gear or used an on-foot row.");
             foreach(var enemy in source.GetProperty("enemies").EnumerateArray())
@@ -91,7 +91,7 @@ internal static class EncounterContracts
             foreach(var source in recipientCases.EnumerateArray())
             {
                 var world=new XenoWorld();var fei=new CharacterState(0){Hp=100,MaxHp=100,Attack=21,Hit=85,Agility=10,ApPerTurn=3};var citan=new CharacterState(2){Hp=120,MaxHp=120,Attack=24,Hit=90,Agility=12,ApPerTurn=3,CommandLoadout=2};
-                world.Roster.AddInactive(fei);world.Roster.AddInactive(citan);world.Roster.SetActive(new[]{0,2});var encounter=new BattleEncounter(world,source,executor);var state=encounter.State;
+                world.Roster.AddInactive(fei);world.Roster.AddInactive(citan);world.Roster.SetActive(new[]{0,2});foreach(var fielded in world.Roster.Active)fielded.Available=true;var encounter=new BattleEncounter(world,source,executor);var state=encounter.State;
                 int mask=0;for(int slot=0;slot<11;slot++)if(state[slot].Filled)mask|=1<<slot;
                 foreach(int actor in state.Cycle.Enemies)for(int record=0;record<source.GetProperty("enemy_attacks").GetArrayLength();record++)
                 {
@@ -113,7 +113,7 @@ internal static class EncounterContracts
         {
             var world=new XenoWorld();world.Inventory.Categories=[new ItemStack[150],new ItemStack[100],new ItemStack[200],new ItemStack[100],new ItemStack[150]];var fei=new CharacterState(0) { Hp=100,MaxHp=100,Attack=21,Hit=85,Agility=10,ApPerTurn=3,LearningRate=2 };
             var citan=new CharacterState(2) { Hp=120,MaxHp=120,Attack=24,Hit=90,Agility=12,ApPerTurn=3,CommandLoadout=2 };
-            world.Roster.AddInactive(fei);world.Roster.AddInactive(citan);world.Roster.SetActive(size==1?new[]{0}:new[]{0,2});
+            world.Roster.AddInactive(fei);world.Roster.AddInactive(citan);world.Roster.SetActive(size==1?new[]{0}:new[]{0,2});foreach(var fielded in world.Roster.Active)fielded.Available=true;
             BattleEncounter encounter;long beforeLoad=GC.GetAllocatedBytesForCurrentThread();
             using (var document=JsonDocument.Parse(source.GetRawText())) encounter=new(world,document.RootElement,executor);
             maxLoadBytes=Math.Max(maxLoadBytes,GC.GetAllocatedBytesForCurrentThread()-beforeLoad);

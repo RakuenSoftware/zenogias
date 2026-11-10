@@ -45,17 +45,16 @@ public sealed partial class XenoWorld
         Battle = new(this); return Battle;
     }
 
-    /// <summary>The fighter in a battle slot. The battle loader (801e53dc) tests each party slot against the
-    /// party frame word (8006f366) and packs the survivors in slot order, so a masked member keeps its party
-    /// slot but does not fight. Retail also ANDs the available word (8006f364); every party instruction that
-    /// adds a member marks it available, so only field opcode bb on a current member could differ, and
-    /// <see cref="CharacterState.Available"/> is not consulted here.</summary>
+    /// <summary>The fighter in a battle slot. The battle loader (801e53dc) tests each of the three party slots
+    /// against the available word and the party frame word (8006f364 &amp; 8006f366 &amp; 7ff, bit test 80089c9c)
+    /// and packs the survivors in slot order, so a masked or unavailable member keeps its party slot but does
+    /// not fight. An empty slot and the field guest (identity 11) have no bit.</summary>
     public CharacterState? BattlePartyMember(int slot)
     {
         if((uint)slot>=3)throw new ArgumentOutOfRangeException(nameof(slot));
         int member=0;
-        foreach(var character in Roster.Active)
-            if((PartyFrameMask&(1u<<character.Id))!=0 && member++==slot)return character;
+        for(int source=0;source<3;source++)
+            if(PartyRecord(source) is { Available: true } character && (PartyFrameMask&(1u<<character.Id))!=0 && member++==slot)return character;
         return null;
     }
 

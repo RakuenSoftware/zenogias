@@ -24,7 +24,7 @@ internal static class TurnLifecycleContracts
                 var record=records.GetProperty(slot.ToString());if(!record.GetProperty("filled").GetBoolean())continue;
                 var actor=new CharacterState(record.GetProperty("character").GetInt32());Import(actor,record);world.Roster.AddInactive(actor);membership[count++]=actor.Id;
             }
-            world.Roster.SetActive(membership[..count]);
+            world.Roster.SetActive(membership[..count]);foreach(var fielded in world.Roster.Active)fielded.Available=true;
             var encounter=new BattleEncounter(world,fixture.GetProperty("encounters").GetProperty(catalog=="paired"?"normal":catalog),commands);var state=encounter.State;
             foreach(var entry in records.EnumerateObject())
             {

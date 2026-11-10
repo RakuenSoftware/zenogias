@@ -37,7 +37,7 @@ internal static class EntryContracts
                 world.Roster.AddInactive(actor);
             }
             int[] party=input.GetProperty("party").EnumerateArray().Select(static value=>value.GetInt32()).ToArray();
-            world.Roster.SetActive(name=="rejected_actor_missing"?Array.Empty<int>():party);
+            world.Roster.SetActive(name=="rejected_actor_missing"?Array.Empty<int>():party);foreach(var fielded in world.Roster.Active)fielded.Available=true;
             var encounter=new BattleEncounter(world,fixture.RootElement.GetProperty("encounter"),executor);var state=encounter.State;
             for(int slot=0;slot<world.Roster.Active.Count;slot++)if(!ReferenceEquals(state[slot].Character,world.Roster.Active[slot]))throw new Exception("Encounter entry detached an active roster record.");
             if(name!="live_campaign_battle_entry")
@@ -47,7 +47,7 @@ internal static class EntryContracts
                 foreach(var entry in input.GetProperty("battle_slots").EnumerateObject())
                 {
                     int slot=int.Parse(entry.Name);if(slot>=BattleState.SlotCount || !state[slot].Filled)continue;var row=entry.Value;var actor=state[slot].Character;
-                    actor.Hp=row.GetProperty("hp").GetInt64();actor.Status7c=row.GetProperty("status7c").GetInt32();actor.Mounted=row.GetProperty("mounted").GetBoolean();
+                    actor.Hp=row.GetProperty("hp").GetInt64();actor.Status7c=row.GetProperty("status7c").GetInt32();actor.Mounted=row.GetProperty("mounted").GetBoolean();state[slot].SetBody(actor.Mounted);
                     state[slot].Hidden=row.GetProperty("hidden").GetBoolean();state[slot].Row=row.GetProperty("row").GetInt32();
                 }
                 string[] action=test.GetProperty("action").GetString()!.Split('.');int actorSlot=int.Parse(action[2]),cost=int.Parse(action[3]);

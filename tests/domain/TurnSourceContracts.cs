@@ -14,7 +14,7 @@ internal static class TurnSourceContracts
     public static void Run(string file)
     {
         using var fixture=JsonDocument.Parse(File.ReadAllText(file));var executor=new CommandExecutor<XenoWorld,CombatCommand>(new XenogearsCombatRules());
-        var initialized=new XenoWorld();initialized.Roster.AddInactive(new CharacterState(0));initialized.Roster.SetActive(new[]{0});var initialBattle=initialized.BeginBattle();
+        var initialized=new XenoWorld();initialized.Roster.AddInactive(new CharacterState(0));initialized.Roster.SetActive(new[]{0});foreach(var fielded in initialized.Roster.Active)fielded.Available=true;var initialBattle=initialized.BeginBattle();
         if(!executor.ExecuteImmediate(initialized,new CombatCommand(CombatOperation.StatusDuration,initialBattle[0],initialBattle[0],Group:3)).Succeeded)throw new Exception("Cannot initialize native commands.");
         int cases=0,assertions=0,remaining=0;long bytes=0;
         foreach(var test in fixture.RootElement.GetProperty("cases").EnumerateArray())
@@ -30,7 +30,7 @@ internal static class TurnSourceContracts
                 int id=record.TryGetProperty("character",out var identity)?identity.GetInt32():slot;
                 world.Roster.AddInactive(new CharacterState(id));members.Add(id);
             }
-            world.Roster.SetActive(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(members));BattleEncounter? encounter=null;
+            world.Roster.SetActive(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(members));foreach(var fielded in world.Roster.Active)fielded.Available=true;BattleEncounter? encounter=null;
             if(target || masked)encounter=new(world,fixture.RootElement.GetProperty("encounters").GetProperty("normal"),executor);
             var state=encounter?.State??world.BeginBattle();
             foreach(var entry in records.EnumerateObject())

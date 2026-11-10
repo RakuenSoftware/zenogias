@@ -83,8 +83,8 @@ internal static class XenoDomainContracts
             var fieldBindings = new XenoFieldBindings<int>(program.RootElement); fieldHit = fieldBindings.BindEffect(operation.RootElement);
         }
         var campaign = new XenoWorld(); var fieldFei = new CharacterState(0) { Hp = 100 };
-        campaign.Roster.AddInactive(fieldFei); campaign.Roster.AddInactive(new(2)); campaign.Roster.SetActive(new[] { 0 });
-        fieldHit(campaign); campaign.Roster.SetActive(new[] { 2 }); fieldHit(campaign);
+        campaign.Roster.AddInactive(fieldFei); campaign.Roster.AddInactive(new(2)); campaign.Roster.SetActive(new[] { 0 });foreach(var fielded in campaign.Roster.Active)fielded.Available=true;
+        fieldHit(campaign); campaign.Roster.SetActive(new[] { 2 });foreach(var fielded in campaign.Roster.Active)fielded.Available=true; fieldHit(campaign);
         if (fieldFei.Hp != 86 || !ReferenceEquals(fieldFei, campaign.Roster.Get(0))) throw new Exception("Compiled field effects lost the canonical inactive roster record.");
         Console.WriteLine("XENO_TYPED_FIELD_BINDINGS_PASS released_source=1 canonical_active_inactive=1 persistent_story_words=1");
         {
@@ -117,7 +117,7 @@ internal static class XenoDomainContracts
                 join = bindings.BindEffect(operations.RootElement[0]); leave = bindings.BindEffect(operations.RootElement[1]); leaveSlot = bindings.BindEffect(operations.RootElement[2]);
                 available = bindings.BindEffect(operations.RootElement[3]); unavailable = bindings.BindEffect(operations.RootElement[4]); full = bindings.BindCondition(operations.RootElement[5]); bindings.Seal();
             }
-            campaign.Roster.SetActive(new[] { 0 }); var citan = campaign.Roster.Get(2); citan.Mounted = true;
+            campaign.Roster.SetActive(new[] { 0 });foreach(var fielded in campaign.Roster.Active)fielded.Available=true; var citan = campaign.Roster.Get(2); citan.Mounted = true;
             join(campaign); available(campaign); available(campaign);
             if (!ReferenceEquals(campaign.Roster.Active[1], citan) || citan.Mounted || !citan.Available || full(campaign)) throw new Exception("Typed party admission copied a member or retained its old mounted state.");
             leaveSlot(campaign); leaveSlot(campaign); unavailable(campaign);
@@ -127,7 +127,7 @@ internal static class XenoDomainContracts
             for (int iteration = 0; iteration < 10000; iteration++) { join(campaign); leave(campaign); available(campaign); unavailable(campaign); }
             long membershipBytes = GC.GetAllocatedBytesForCurrentThread() - before;
             if (membershipBytes != 0 || campaign.Roster.Active.Count != 1 || !ReferenceEquals(campaign.Roster.Get(2), citan)) throw new Exception("Party membership allocates or rebuilds stat records: " + membershipBytes);
-            campaign.Roster.AddInactive(new(1)); campaign.Roster.SetActive(new[] { 0, 1, 2 });
+            campaign.Roster.AddInactive(new(1)); campaign.Roster.SetActive(new[] { 0, 1, 2 });foreach(var fielded in campaign.Roster.Active)fielded.Available=true;
             if (!full(campaign)) throw new Exception("The native full-party branch cannot observe actual roster capacity.");
             join(campaign); if (campaign.Roster.Active.Count != 3 || !ReferenceEquals(campaign.Roster.Active[2], citan)) throw new Exception("A full-party admission replaced live membership.");
             Console.WriteLine($"XENO_TYPED_PARTY_MEMBERSHIP_PASS runtime_bytes={membershipBytes} actual_records=1 empty_slot=1 canonical_availability=1 no_roster_rebuild=1");
@@ -208,7 +208,7 @@ internal static class XenoDomainContracts
         BattleContracts.Run();
         BattleClosingContracts.Run();
         var world = new XenoWorld(); var fei = new CharacterState(0) { Hp = 100, MaxHp = 100 };
-        world.Roster.AddInactive(fei); world.Roster.AddInactive(new(2)); world.Roster.SetActive(new[] { 0 });
+        world.Roster.AddInactive(fei); world.Roster.AddInactive(new(2)); world.Roster.SetActive(new[] { 0 });foreach(var fielded in world.Roster.Active)fielded.Available=true;
         var battle = world.BeginBattle(); battle[3].SetEnemy(new(20) { Hp = 40, MaxHp = 100 });
         var executor = new CommandExecutor<XenoWorld, CombatCommand>(new XenogearsCombatRules());
         var apply = new CombatCommand(CombatOperation.ApplyDamage);
@@ -272,7 +272,7 @@ internal static class XenoDomainContracts
                     var packet = sourceBattle.GetProperty("damage").GetProperty(entry.Name);
                     encounter.Damage[slot] = new() { Type = packet.GetProperty("type").GetInt32(), Amount = packet.GetProperty("amount").GetInt64() };
                 }
-                state.Roster.SetActive(new[] { 0, 1, 2 });
+                state.Roster.SetActive(new[] { 0, 1, 2 });foreach(var fielded in state.Roster.Active)fielded.Available=true;
                 for (int slot = 0; slot < 3; slot++) encounter[slot].BindParty(slot);
                 foreach (var row in input.GetProperty("battle_formations").EnumerateObject())
                     encounter.Formations[int.Parse(row.Name)] = new() { Count = row.Value.GetProperty("count").GetInt32(), MemberMask = row.Value.GetProperty("member_mask").GetInt32() };

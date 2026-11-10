@@ -68,7 +68,7 @@ internal static class ReadinessContracts
                 participant.Readiness = input.Readiness; participant.ReadinessSaved = input.ReadinessSaved;
                 participant.ReadinessReady = input.ReadinessReady; participant.ReadinessHalf = input.ReadinessHalf;
             }
-            world.Roster.SetActive(active[..activeCount]);
+            world.Roster.SetActive(active[..activeCount]);foreach(var fielded in world.Roster.Active)fielded.Available=true;
             foreach (int id in active[..activeCount]) battle[id].BindParty(id);
             var timing = battle.Timing; timing.Enabled = initial.TimeEnabled; timing.Requested = initial.TimeRequest; timing.Completed = initial.TimeCompleted;
             timing.SelectRequested = initial.SelectRequest; timing.SelectCompleted = initial.SelectCompleted;

@@ -19,13 +19,13 @@ internal static class DamageContracts
             var world=new XenoWorld { RandomSeed=input.GetProperty("random_seed").GetUInt32() };
             // Party slots address canonical roster members; empty enemy slots have no character record.
             for(int slot=0;slot<3;slot++)world.Roster.AddInactive(new CharacterState(slot));
-            world.Roster.SetActive(new[]{0,1,2});var battle=world.BeginBattle();
+            world.Roster.SetActive(new[]{0,1,2});foreach(var fielded in world.Roster.Active)fielded.Available=true;var battle=world.BeginBattle();
             foreach(var entry in input.GetProperty("battle_slots").EnumerateObject())
             {
                 int slot=int.Parse(entry.Name);var row=entry.Value;var participant=battle[slot];
                 if(!row.GetProperty("filled").GetBoolean())continue;
                 if(slot>=3)participant.SetEnemy(new CharacterState(slot));var actor=participant.Character;
-                actor.Mounted=row.GetProperty("mounted").GetBoolean();actor.Hp=row.GetProperty("hp").GetInt64();actor.MaxHp=row.GetProperty("max_hp").GetInt64();actor.Ep=row.GetProperty("ep").GetInt64();actor.MaxEp=row.GetProperty("max_ep").GetInt64();
+                actor.Mounted=row.GetProperty("mounted").GetBoolean();participant.SetBody(actor.Mounted);actor.Hp=row.GetProperty("hp").GetInt64();actor.MaxHp=row.GetProperty("max_hp").GetInt64();actor.Ep=row.GetProperty("ep").GetInt64();actor.MaxEp=row.GetProperty("max_ep").GetInt64();
                 actor.Status7e=row.TryGetProperty("status7e",out var immunity)?immunity.GetInt32():0;
                 actor.Status7c=row.GetProperty("status7c").GetInt32();actor.Status88=row.GetProperty("status88").GetInt32();actor.Status8a=row.GetProperty("status8a").GetInt32();actor.SpecialAccuracy=row.GetProperty("special_accuracy").GetInt32();
                 actor.Gear.Hp=row.GetProperty("gear_hp").GetInt64();actor.Gear.MaxHp=row.GetProperty("gear_max_hp").GetInt64();actor.Gear.Status7c=row.GetProperty("gear_status7c").GetInt32();actor.Gear.Fuel=row.GetProperty("fuel").GetInt64();actor.Gear.MaxFuel=row.GetProperty("max_fuel").GetInt64();

@@ -152,8 +152,10 @@ Who fights is decided when a battle loads, never by its formation. The retail
 loader (801e53dc) packs the party slots that pass the available and party-frame
 words, copies each fighter's live record and the Gear that record names, and
 mounts battle slot n when the field's fe 41 byte for party slot n is set
-(801e40d4). `XenoWorld.BattlePartyMember` and `BattleParticipant.Mounted` do the
-same from `world.roster.active`. The installer therefore only declares which
+(801e40d4). `XenoWorld.BattlePartyMember` packs the same slots, and each
+`BattleParticipant` keeps the mount byte of the party slot with its battle slot
+index as its encounter body, so a masked or unavailable member in an earlier slot
+lends its byte exactly as on the disc. The installer therefore only declares which
 bodies can stand in the party slots: `asset_pipeline/battle_parties.py` holds one
 `BattleRoster` per launching field and formation. On foot it is a library (every
 slot receives every member's drawings and the live roster selects); mounted it

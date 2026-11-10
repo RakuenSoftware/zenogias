@@ -38,7 +38,7 @@ internal static class EscapeContracts
                     typeof(CharacterState).GetProperty(name)!.SetValue(actor,condition.Value.GetInt32());
                 }
             }
-            world.Roster.SetActive(party[..count]);var state=world.BeginBattle();
+            world.Roster.SetActive(party[..count]);foreach(var fielded in world.Roster.Active)fielded.Available=true;var state=world.BeginBattle();
             foreach (var entry in original.EnumerateObject())
             {
                 var actor=world.Roster.Get(int.Parse(entry.Name));
@@ -51,6 +51,8 @@ internal static class EscapeContracts
                     else if (typeof(CharacterState).GetProperty(name) is { CanWrite:true } property && property.PropertyType==typeof(int)) property.SetValue(actor,field.Value.GetInt32());
                 }
             }
+            // The fixture's mounted flag is the encounter body (retail entity byte), written above on the record.
+            for(int body=0;body<BattleState.SlotCount;body++)if(state[body].Filled)state[body].SetBody(state[body].Character.Mounted);
             state.Phase=input.GetProperty("phase").GetString()=="player"?BattlePhase.Player:BattlePhase.Waiting;
             state.Cycle.Stage=TurnStage.Active;state.Cycle.Slot=input.GetProperty("active_slot").GetInt32();
             state.Cycle.Requested=input.GetProperty("cycle").GetProperty("turn_requested").GetInt64();state.Cycle.Completed=input.GetProperty("cycle").GetProperty("turn_completed").GetInt64();
