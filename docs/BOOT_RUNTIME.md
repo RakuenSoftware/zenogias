@@ -865,6 +865,28 @@ scene request can interrupt a waiting conversation; treating all interactions
 as priority 0 deadlocks Citan’s rest sequence when the called scene asks him to
 continue. Original VRAM allocation and the generated captures remain local.
 
+### Main menu
+
+The menu button (pad bit 0x10) requests the main menu as the original field
+loop does (80078a40): not while fe 50 disabled it, not while another menu
+request is pending, and only on a frame the controlled body's update owned.
+The request is served once that body is neither jumping nor falling (800789b8);
+the field then stands still until the menu closes. Installation writes
+`main-menu.json` (`main_menu.catalog`): character names, the 150 item records,
+and the character weapon and accessory records the menu program reads. An
+installation made before this has no catalogue; the button then only warns.
+
+```sh
+.venv/bin/python tests/validate_main_menu.py            # request, dispatch, body variant, top level, Status loop
+.venv/bin/python tests/validate_field_items.py          # 801e31c0 for every item, whole Items screen 801dbe54
+.venv/bin/python tests/validate_character_equipment.py  # 801e36d4, 801e3a80, weight
+```
+
+Each runs the original routines under emulation and compares the typed state
+through `tests/domain`. `tests/validate_main_menu.tscn` drives the native
+screens with real input events; run it on an isolated display with
+`--catalog=<installed main-menu.json>` and optionally `--capture=<folder>`.
+
 ## Display and graphics
 
 The shared wol-engine `DisplaySettings` autoload owns graphics preferences,
