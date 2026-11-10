@@ -93,6 +93,19 @@ class CharacterAssetsTests(unittest.TestCase):
         self.assertEqual(document['view_axis'],'x');self.assertTrue(document['mirror_positive'])
         with self.assertRaisesRegex(ValueError,'view axis'):CharacterAssetImporter(b'',view_axis='y')
 
+    def test_counter_past_the_frame_count_keeps_the_previous_drawing(self):
+        # Retail 8001db54..8001db68: the builder leaves the drawing unchanged when the counter is past the
+        # bank's frames, and the counter is not reset (special 107 steps 1..5 over four frames, then back).
+        importer=self.importer(bytes.fromhex('00 01 02 20 20 81'))
+        importer.frame_count=2
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            document=importer.export(folder,[0])
+        self.assertEqual([(sample['frame'],sample['ticks']) for sample in document['animations']['idle.0']],[(1,1),(2,2),(2,3),(2,1),(1,1)])
+        importer=self.importer(bytes.fromhex('be 05 00 81'))
+        importer.frame_count=2
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'),self.assertRaisesRegex(ValueError,'before any drawing'):
+            importer.export(folder,[0])
+
     def test_packed_frame_wait_and_both_flips_survive_native_conversion(self):
         importer=self.importer(bytes.fromhex('be 03 4e 30 8e'))
         with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):

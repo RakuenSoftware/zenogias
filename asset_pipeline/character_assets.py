@@ -173,6 +173,20 @@ class CharacterAssetImporter:
         self.images[number] = result, metadata
         return result, metadata
 
+    def drawn_frame(self, frame, held):
+        """Return the frame retail shows when the animation counter reads `frame`.
+
+        The VM stores any counter value (8001d2b0 sets +0x34), but both frame
+        builders return before touching the drawing when the counter is not
+        below frame count + 1 (8001db54..8001db68 -> 8001e114 for sheet frames,
+        8001f91c..8001f928 for uploads). The previous drawing stays on screen
+        and the counter keeps its value, so a later step can come back in range
+        (special 107 steps 1..5 and back down over four frames).
+        """
+        if frame<=self.frame_count:return frame
+        if held is None:raise ValueError('Sprite frame beyond its bank before any drawing in this animation.')
+        return held
+
     def export(self, destination, animation_ids=(0,1)):
         destination = Path(destination)
         destination.mkdir(parents=True, exist_ok=True)
@@ -195,6 +209,7 @@ class CharacterAssetImporter:
                 table = start + 4 + view * 2 + struct.unpack_from('<H', self.data, start + 4 + view * 2)[0]
                 cursor = start + 2 + struct.unpack_from('<H', self.data, start + 2)[0]
                 sequence, frame, table_index, stack = [], 0, 63, []
+                held = None
                 mirror,flip_y = False,False
                 drawing_scale=None;data_window=None
                 y,vy = 0,0
@@ -221,7 +236,7 @@ class CharacterAssetImporter:
                             vy+=gravity
                             if not model_child and y>=0 and vy>0:y=0;vy=0
                 for instruction in range(262144 if model_child else 8192):
-                    state=(cursor,frame,table_index,mirror,flip_y,y,vy,tuple(stack),tuple(calls),tuple(v%4096 for v in rotation),model_offset,drawing_scale,model_scale)
+                    state=(cursor,frame,held,table_index,mirror,flip_y,y,vy,tuple(stack),tuple(calls),tuple(v%4096 for v in rotation),model_offset,drawing_scale,model_scale)
                     if state in visited:
                         loop_from=visited[state]
                         if loop_from==len(motion):raise ValueError('Sprite animation loop has no drawing duration.')
@@ -356,10 +371,11 @@ class CharacterAssetImporter:
                             frame=self.frame_aliases[frame-1]
                         mirror,flip_y=bool(packed&0x200),bool(packed&0x400)
                         ticks=((packed>>11)&15)+1
-                        sequence.append(dict(frame=frame,ticks=ticks,flip_x=mirror,flip_y=flip_y))
+                        held=self.drawn_frame(frame,held)
+                        sequence.append(dict(frame=held,ticks=ticks,flip_x=mirror,flip_y=flip_y))
                         if drawing_scale is not None:sequence[-1]['scale']=drawing_scale
                         advance_motion(ticks)
-                        self.frame(frame)
+                        self.frame(held)
                         continue
                     if op==0xee:
                         value=struct.unpack_from('<h',self.data,cursor)[0];cursor+=2
@@ -411,11 +427,14 @@ class CharacterAssetImporter:
                         mirror=bool(entry&0x200)
                     elif op < 0x30:
                         frame-=1
-                    if frame>self.frame_count:frame=0
-                    sequence.append(dict(frame=frame,ticks=(op&15)+1,flip_x=mirror,flip_y=flip_y))
+                    # The frame counter is the sprite's u16 at +0x34 (80022738..80022744);
+                    # nothing in the animation VM wraps or clamps it.
+                    frame&=0xffff
+                    held=self.drawn_frame(frame,held)
+                    sequence.append(dict(frame=held,ticks=(op&15)+1,flip_x=mirror,flip_y=flip_y))
                     if drawing_scale is not None:sequence[-1]['scale']=drawing_scale
                     advance_motion((op&15)+1)
-                    self.frame(frame)
+                    self.frame(held)
                 else:raise ValueError('Unterminated locomotion animation.')
                 if not sequence:
                     if context is None or model_child or not any(marker.get('type')=='command' for marker in markers) or op not in (0x80,0x81,0x8e):raise ValueError('Empty locomotion animation.')
