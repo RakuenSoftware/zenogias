@@ -249,7 +249,7 @@ internal static class EnemyDecisionContracts
         }
         return path[1].GetString() switch
         {
-            "turn_slot"=>ai.TurnSlot,"end_turn_slot"=>ai.EndTurnSlot,"ready_slot"=>ai.ReadySlot,"ready_program"=>ai.ReadyProgram switch { BattleProgram.Turn=>"turn",BattleProgram.EndTurn=>"end_turn",BattleProgram.Reaction=>"reaction",_=>"" },
+            "turn_slot"=>ai.TurnSlot,"end_turn_slot"=>ai.EndTurnSlot,"reaction_slot"=>ai.ReactionSlot,"reaction_ends_turn"=>ai.ReactionEndsTurn?1:0,"ready_slot"=>ai.ReadySlot,"ready_program"=>ai.ReadyProgram switch { BattleProgram.Turn=>"turn",BattleProgram.EndTurn=>"end_turn",BattleProgram.Reaction=>"reaction",_=>"" },
             "plan_length"=>ai.Plan.Count,
             "contexts"=>ai.Contexts[int.Parse(path[2].GetString()!),int.Parse(path[3].GetString()!)],
             "enemies"=>path[3].GetString() switch {"bytes"=>ai.Enemies[int.Parse(path[2].GetString()!)-3].Bytes[int.Parse(path[4].GetString()!)],"fixed"=>ai.Enemies[int.Parse(path[2].GetString()!)-3].Fixed[int.Parse(path[4].GetString()!)],_=>ai.Enemies[int.Parse(path[2].GetString()!)-3].Words[int.Parse(path[4].GetString()!)]},

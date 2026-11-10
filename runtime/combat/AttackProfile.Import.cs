@@ -7,8 +7,20 @@ namespace Xeno.Combat;
 public sealed partial class AttackProfile
 {
     /// <summary>Load original numeric records directly as WOL commands against actual encounter participants.</summary>
-    internal static AttackProfile Import(JsonElement records,BattleParticipant actor,BattleParticipant[] targets,int character=-1,int gear=-1)
+    internal static AttackProfile Import(JsonElement records,BattleParticipant actor,BattleParticipant[] targets,int character=-1,int gear=-1,JsonElement descriptors=default)
     {
+        // Bytes 20h..23h per record (retail 80099fb0/8009c9c4 copy them to 800d2ca4..a7); absent records publish zero.
+        var published=new uint[records.GetArrayLength()];
+        if(descriptors.ValueKind!=JsonValueKind.Undefined)
+        {
+            if(descriptors.GetArrayLength()!=published.Length)throw new ArgumentException("Original attack descriptors do not match their records.");
+            for(int index=0;index<published.Length;index++)
+            {
+                var entry=descriptors[index];if(entry.ValueKind==JsonValueKind.Null)continue;
+                if(entry.GetArrayLength()!=4)throw new ArgumentException("Invalid original attack descriptor.");
+                for(int component=0;component<4;component++)published[index]|=(uint)entry[component].GetByte()<<(component*8);
+            }
+        }
         var attacks=new CommandStep<XenoWorld,CombatCommand>[records.GetArrayLength()][][];
         for (int index=0;index<attacks.Length;index++)
         {
@@ -36,6 +48,6 @@ public sealed partial class AttackProfile
                 attacks[index][target.Slot]=[new(command),new(new CombatCommand(CombatOperation.PostAttack,actor,target,Party:actor.Slot<3,Distinct:actor!=target))];
             }
         }
-        return new() { Character=character,Gear=gear,Records=attacks };
+        return new() { Character=character,Gear=gear,Records=attacks,Descriptors=published };
     }
 }

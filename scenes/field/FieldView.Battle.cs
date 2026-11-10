@@ -325,8 +325,8 @@ public partial class FieldView
                     if (Field.AnimationStates.TryGetValue(actor.ActorId,out var animation) && !animation.Done) return;
                     break;
                 case BattleActionKind.ShowName:
-                    if (_battleInterface!.DrawAttackName(actor.Slot-2,action.Name)!=Error.Ok) throw new InvalidOperationException("Missing original attack label.");break;
-                case BattleActionKind.HideName:_battleInterface!.DrawAttackName(actor.Slot-2,0,false);break;
+                    if (_battleInterface!.DrawAttackName((action.Owner>0?action.Owner-1:actor.Slot)-2,action.Name)!=Error.Ok) throw new InvalidOperationException("Missing original attack label.");break;
+                case BattleActionKind.HideName:_battleInterface!.DrawAttackName((action.Owner>0?action.Owner-1:actor.Slot)-2,0,false);break;
                 case BattleActionKind.Relocate:break; // Calculation has already moved the source formation membership.
                 case BattleActionKind.Camera:
                     if(state.Script is {CameraMode:2})break;

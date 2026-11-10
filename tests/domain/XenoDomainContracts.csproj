@@ -71,6 +71,7 @@
     <Compile Include="TurnSourceContracts.cs" />
     <Compile Include="TurnLifecycleContracts.cs" />
     <Compile Include="BattleContracts.cs" />
+    <Compile Include="ReactionContracts.cs" />
     <Compile Include="DamageContracts.cs" />
     <Compile Include="EntryContracts.cs" />
     <Compile Include="BattleClosingContracts.cs" />

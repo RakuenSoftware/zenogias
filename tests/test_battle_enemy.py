@@ -11,6 +11,31 @@ class BattleEnemyTests(unittest.TestCase):
         source=bytes.fromhex(hexadecimal)
         return BattleEnemyCompiler(source,0,len(source),3).compile()
 
+    def reaction(self,hexadecimal):
+        source=bytes.fromhex(hexadecimal)
+        compiler=BattleEnemyCompiler(source,0,len(source),4);compiler.program=2
+        return compiler.compile()
+
+    def test_reaction_opcode_62_publishes_the_runner_return(self):
+        effects=lambda flow:[effect for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[])]
+        flow=self.reaction('80 00 00 00 62 00 00 00 69 00 00 00 fd ff ff ff')
+        self.assertIn(dict(op='set',path=['battle_ai','reaction_ends_turn'],value=True),effects(flow))
+        self.assertEqual(flow['id'],'battle.enemy.4.reaction')
+        # Programs 0 and 3 run 62 as the dispatcher's plain exit.
+        self.assertFalse(any(effect.get('path')==['battle_ai','reaction_ends_turn'] for effect in effects(self.compile('62 00 00 00 fd ff ff ff'))))
+
+    def test_reaction_queues_only_delay_and_name_contexts(self):
+        self.reaction('80 00 00 00 01 03 09 00 01 00 0c 00 01 04 00 00 01 00 0e 00 fd ff ff ff')
+        for context in ('01','04','02'):
+            with self.assertRaisesRegex(ValueError,'Unconverted reaction action context'):
+                self.reaction(f'80 00 00 00 01 00 {context} 00 fd ff ff ff')
+
+    def test_attack_descriptor_is_record_bytes_20_to_23(self):
+        from asset_pipeline.battle_rules import BattleRulesCompiler
+        record=bytes(range(40))
+        self.assertEqual(BattleRulesCompiler.attack_descriptor(record),[0x20,0x21,0x22,0x23])
+        with self.assertRaises(ValueError):BattleRulesCompiler.attack_descriptor(record[:39])
+
     def test_default_animation_context_keeps_its_native_pose_dependency(self):
         flow=self.compile('01 04 06 00 01 00 03 00 fd ff ff ff')
         self.assertEqual(flow['source']['default_animation_ids'],[6])

@@ -1370,6 +1370,17 @@ class BattleRulesCompiler:
         return list(overlay[0x800c34b4-0x8006faf0:0x800c34b4-0x8006faf0+24])
 
     @staticmethod
+    def attack_descriptor(attack):
+        """Bytes 20h..23h of a 40-byte attack record.
+
+        The evaluation's last step (retail 80099fb0 on foot, 8009c9c4 for a
+        Gear) copies them to 800d2ca4..a7, which 80079840 publishes to an
+        enemy target's reaction inputs (bytes 9..12).
+        """
+        if len(attack)!=40:raise ValueError('Attack records are forty bytes.')
+        return list(attack[0x20:0x24])
+
+    @staticmethod
     def attack_record(attack,mounted=False):
         """Decode one source calculation record for the native WOL command executor.
 
