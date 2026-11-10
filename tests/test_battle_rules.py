@@ -14,6 +14,12 @@ class BattleRulesTests(unittest.TestCase):
             struct.pack_into('<H',record,10,flags)
             with self.subTest(flags=flags),self.assertRaises(ValueError):BattleRulesCompiler.item_effect(record,0,1)
 
+    def test_physical_record_keeps_the_uncounterable_flag(self):
+        # Id, Gebler guards, Gimmick: flags a800h; 2000h only stops the counterattack step 800968c0.
+        record=bytes.fromhex('0000000000000000000000a800000000001400000000000000000000000000000200000000000000')
+        self.assertEqual(BattleRulesCompiler.attack_record(record),dict(operation='physical',power=0x14,hit_modifier=0,attack_flags=0xa800))
+        with self.assertRaisesRegex(ValueError,'Physical record'):BattleRulesCompiler.attack_record(record[:10]+bytes((0,0x42))+record[12:])
+
     def test_ability_targeting_rejects_unconverted_modes(self):
         for descriptor,actor in ((2,0),(0x2002,0),(0x10,0),(-1,0),(65536,0),(0,-1),(0,3)):
             with self.subTest(descriptor=descriptor,actor=actor),self.assertRaises(ValueError):BattleRulesCompiler.ability_targeting(descriptor,actor)
