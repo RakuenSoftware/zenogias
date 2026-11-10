@@ -18,6 +18,8 @@ public sealed class MainMenuCatalog
     public string[] StatusOptions { get; }
     public FieldItem[] Items { get; }
     public CharacterEquipmentCatalog Equipment { get; }
+    /// <summary>The ether and deathblow tables; a catalogue installed before the Abilities screens has none.</summary>
+    public AbilityCatalog? Abilities { get; }
     public MainMenuCatalog(JsonElement source)
     {
         if(source.GetProperty("Schema").GetInt32()!=1)throw new ArgumentException("Unsupported main-menu catalogue.");
@@ -27,6 +29,7 @@ public sealed class MainMenuCatalog
         if(StatusOptions.Length!=StatusScreenState.Options)throw new ArgumentException("The original Status entry has three options.");
         Items=FieldItemRules.Load(source.GetProperty("Items"));
         Equipment=new(source.GetProperty("Weapons"),source.GetProperty("Accessories"));
+        if(source.TryGetProperty("Ethers",out var ethers))Abilities=new(ethers,source.GetProperty("EtherUsable"),source.GetProperty("Deathblows"));
         var entries=source.GetProperty("Entries");
         if(entries.GetArrayLength()!=MainMenuState.Entries)throw new ArgumentException("The original main menu has seven entries.");
         Labels=new string[MainMenuState.Entries];int index=0;
@@ -76,6 +79,12 @@ public sealed class MainMenuState
     /// </summary>
     public static bool Requested(int pressed,bool disabled,bool pending,bool controlTick) => (pressed&0x10)!=0 && !disabled && !pending && controlTick;
     public static bool Requested(XenoFieldState field) => Requested(field.Input.Pressed,field.MenuDisabled,field.MainMenuRequested || field.MenuOpen,field.PlayerControlTick);
+
+    /// <summary>
+    /// 8009f5f4 (opcode a7 on the controlled body): the frame is the player's, and the pad moves the body, only while all
+    /// four dialogue windows are free and the control-lock word 800b2176 is zero.
+    /// </summary>
+    public static bool OwnsFrame(bool dialogueOpen,bool locked) => !dialogueOpen && !locked;
 
     /// <summary>800789b8: a pending request is served once the controlled body is neither jumping nor falling (flags 0x1800).</summary>
     public static bool Dispatchable(bool requested,uint bodyFlags0) => requested && (bodyFlags0&0x1800)==0;

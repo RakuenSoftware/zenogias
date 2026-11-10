@@ -4,9 +4,9 @@ using System.Text.Json;
 namespace Xeno;
 
 /// <summary>One original character weapon record: +0 wearer mask, +6 class, +8/+0xa/+0xb copied to the wearer, +0xc power.</summary>
-public readonly record struct CharacterWeapon(string Name,int Mask,int Class,int Trait0,int Trait2,int Trait3,int Power);
+public readonly record struct CharacterWeapon(string Name,int Mask,int Class,int Trait0,int Trait2,int Trait3,int Power,string Description);
 /// <summary>One original accessory record: +0 wearer mask, +8 armour, +9 effect type, +0xa value, +0xc amount, +0xd stat selection, +0xe exclusive group.</summary>
-public readonly record struct CharacterAccessory(string Name,int Mask,int Armour,int Effect,int Value,int Amount,int Select,int Group);
+public readonly record struct CharacterAccessory(string Name,int Mask,int Armour,int Effect,int Value,int Amount,int Select,int Group,string Description);
 /// <summary>The seven values the Status and Equip screens show (801e3a80), in their row order.</summary>
 public readonly record struct CharacterDisplayStats(int Attack,int Hit,int Defence,int Evade,int Ether,int EtherDefence,int Agility);
 
@@ -21,11 +21,14 @@ public sealed class CharacterEquipmentCatalog
         if(Weapons.Length!=100 || Accessories.Length!=200)throw new ArgumentException("The original character equipment tables hold 100 weapons and 200 accessories.");
         int index=0;
         foreach(var item in weapons.EnumerateArray())
-            Weapons[index++]=new(item.GetProperty("Name").GetString()!,item.GetProperty("Mask").GetInt32(),item.GetProperty("Class").GetInt32(),item.GetProperty("Trait0").GetInt32(),item.GetProperty("Trait2").GetInt32(),item.GetProperty("Trait3").GetInt32(),item.GetProperty("Power").GetInt32());
+            Weapons[index++]=new(item.GetProperty("Name").GetString()!,item.GetProperty("Mask").GetInt32(),item.GetProperty("Class").GetInt32(),item.GetProperty("Trait0").GetInt32(),item.GetProperty("Trait2").GetInt32(),item.GetProperty("Trait3").GetInt32(),item.GetProperty("Power").GetInt32(),Description(item));
         index=0;
         foreach(var item in accessories.EnumerateArray())
-            Accessories[index++]=new(item.GetProperty("Name").GetString()!,item.GetProperty("Mask").GetInt32(),item.GetProperty("Armour").GetInt32(),item.GetProperty("Effect").GetInt32(),item.GetProperty("Value").GetInt32(),item.GetProperty("Amount").GetInt32(),item.GetProperty("Select").GetInt32(),item.GetProperty("Group").GetInt32());
+            Accessories[index++]=new(item.GetProperty("Name").GetString()!,item.GetProperty("Mask").GetInt32(),item.GetProperty("Armour").GetInt32(),item.GetProperty("Effect").GetInt32(),item.GetProperty("Value").GetInt32(),item.GetProperty("Amount").GetInt32(),item.GetProperty("Select").GetInt32(),item.GetProperty("Group").GetInt32(),Description(item));
     }
+
+    /// <summary>The three description lines 801dff5c draws; a catalogue installed before the Equip screen has none.</summary>
+    private static string Description(JsonElement item) => item.TryGetProperty("Description",out var text)?text.GetString()!:"";
 
     /// <summary>
     /// 801e36d4: rebuild the record's equipment-derived fields from its accessories and weapon. The original runs it

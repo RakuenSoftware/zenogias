@@ -28,9 +28,11 @@ public sealed partial class XenoSceneBindings
             }
             // 8009f694: the controlled body's update marks the frame as the player's (800adb68) unless a dialogue
             // window is open or 800b2176 is set; the menu button is only read on such a frame (80078a84).
-            field.ControlledEntity=index;field.PlayerControlTick=scene.Dialogues.Count==0 && field.EncountersEnabled;
+            // The same test decides whether the pad moves the body at all (8009f9a8 stores "no direction"): the word
+            // 800b2176 is -1 after 15, fe 54 and every field change and 0 after 14, fe 53 and field entry.
+            field.ControlledEntity=index;field.PlayerControlTick=MainMenuState.OwnsFrame(scene.Dialogues.Count!=0,!field.EncountersEnabled);
             int buttons=field.Input.Buttons;
-            bool blocked=field.MenuOpen || (body.Flags4&0x38)!=0;
+            bool blocked=field.MenuOpen || (body.Flags4&0x38)!=0 || !field.EncountersEnabled;
             var axis=blocked?Vector2.Zero:new Vector2(((buttons>>13)&1)-((buttons>>15)&1),((buttons>>14)&1)-((buttons>>12)&1));
             bool running=!blocked && (buttons&0x40)!=0;
             // fe d9: 8009f950 reads the d-pad heading from the table turned by half a turn.

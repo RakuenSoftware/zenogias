@@ -18,6 +18,8 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
         Integer("presentation/sound_listener",_=>field.SoundListener,(_,value)=>field.SoundListener=value is >=0 and <=2?(int)value:throw new ArgumentOutOfRangeException(nameof(value),"Unknown sound listener."));
         IntegerSequence("script_registers",world=>world.ScriptRegisters.Length,(world,index)=>world.ScriptRegisters[index],(world,index,value)=>world.ScriptRegisters[index]=unchecked((ushort)value));
         for(int register=0;register<5;register++)IntegerElement("script_registers/"+register.ToString(CultureInfo.InvariantCulture),"script_registers",register);
+        IntegerSequence("ammunition_counters",world=>world.AmmunitionCounters.Length,(world,index)=>world.AmmunitionCounters[index],(world,index,value)=>world.AmmunitionCounters[index]=checked((byte)value));
+        for(int counter=0;counter<96;counter++)IntegerElement("ammunition_counters/"+counter.ToString(CultureInfo.InvariantCulture),"ammunition_counters",counter);
         Integer("audio_bank",_=>field.AudioBank,(_,value)=>field.AudioBank=checked((int)value));
         ReadOnlyInteger("_event_clock", _ => field.Events?.Tick ?? 0, advancesWithEventClock: true);
         Integer("party_load/character",_=>field.StagedPartyCharacter,(_,value)=>field.StagedPartyCharacter=value is >=0 and <=XenoWorld.FieldGuest or 0xff?(int)value:throw new ArgumentOutOfRangeException(nameof(value),"Invalid staged party character."));

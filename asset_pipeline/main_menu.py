@@ -20,6 +20,9 @@ class MainMenuImporter:
     ITEMS = 150
     WEAPONS = 100
     ACCESSORIES = 200
+    # 801ddf24 lists twelve ether cells and 801e1ac8 thirteen deathblow rows.
+    ETHER_CELLS = 12
+    DEATHBLOWS = 13
     # 801c531c dispatches the confirmed cursor through the ten words at the
     # overlay's start: seven main-menu entries, then the save-point mode's three.
     DISPATCH = (0x801c5448, 0x801c53b8, 0x801c53d0, 0x801c53e0, 0x801c5400, 0x801c5410, 0x801c5430,
@@ -63,13 +66,54 @@ class MainMenuImporter:
         system = RigAssetImporter.parts(unpack(disc.file(disc.dirs[1] + 5)))
         weapons = unpack(tables[1]);accessories = unpack(tables[2]);weapon_names = messages(system[23]);accessory_names = messages(system[17])
         if len(weapons) < self.WEAPONS * 16 or len(accessories) < self.ACCESSORIES * 16 or len(weapon_names) < self.WEAPONS or len(accessory_names) < 150:raise ValueError('Truncated original equipment tables.')
-        self.weapons = [dict(Name=weapon_names[item]['text'].strip('\n'), Mask=struct.unpack_from('<H', weapons, item * 16)[0], Class=weapons[item * 16 + 6],
+        # 801c76fc..7740 loads members 52 and 53 as the description text of character weapons and accessories
+        # ([work+0x434]+0xa00, +0xa04); 801dff5c draws lines id*3..id*3+2 of the hovered entry.
+        weapon_text = messages(unpack(tables[52]));accessory_text = messages(unpack(tables[53]))
+        if len(weapon_text) != self.WEAPONS * 3 or len(accessory_text) != 450:raise ValueError('Unverified original equipment descriptions.')
+        def described(text, item):return ' '.join(line for line in (text[item * 3 + row]['text'].strip('\n') for row in range(3)) if line) if item * 3 + 2 < len(text) else ''
+        self.weapons = [dict(Name=weapon_names[item]['text'].strip('\n'), Description=described(weapon_text, item), Mask=struct.unpack_from('<H', weapons, item * 16)[0], Class=weapons[item * 16 + 6],
                              Trait0=struct.unpack_from('<H', weapons, item * 16 + 8)[0], Trait2=weapons[item * 16 + 10], Trait3=weapons[item * 16 + 11], Power=weapons[item * 16 + 12])
                         for item in range(self.WEAPONS)]
-        self.accessories = [dict(Name=accessory_names[item]['text'].strip('\n') if item < len(accessory_names) else '', Mask=struct.unpack_from('<H', accessories, item * 16)[0], Armour=accessories[item * 16 + 8],
+        self.accessories = [dict(Name=accessory_names[item]['text'].strip('\n') if item < len(accessory_names) else '', Description=described(accessory_text, item), Mask=struct.unpack_from('<H', accessories, item * 16)[0], Armour=accessories[item * 16 + 8],
                                  Effect=accessories[item * 16 + 9], Value=struct.unpack_from('<H', accessories, item * 16 + 10)[0], Amount=accessories[item * 16 + 12],
                                  Select=accessories[item * 16 + 13], Group=struct.unpack_from('<H', accessories, item * 16 + 14)[0]) for item in range(self.ACCESSORIES)]
         if any(record['Effect'] > 10 for record in self.accessories):raise ValueError('Unverified accessory effect type.')
+        # The Equip screen (801e05d0) relies on these: the wearer test 801c865c masks with 1 << id (801e96a8), the
+        # row-mode input table 801c515c, and loaded-ammunition counters that start at 100 in the New Game block.
+        if struct.unpack_from('<16H', self.overlay, 0x801e96a8 - self.BASE) != tuple(1 << character for character in range(16)):raise ValueError('Unverified original wearer masks.')
+        if struct.unpack_from('<11I', self.overlay, 0x801c515c - self.BASE) != (0x801e0c5c, 0x801e0c9c, 0x801e0c5c, 0x801e0cd4, 0x801e0c04, 0x801e0bfc, 0x801e0f24, 0x801e0f24, 0x801e0f24, 0x801e0d08, 0x801e0d2c):raise ValueError('Unverified original Equip inputs.')
+        kernel = disc.file(disc.dirs[16] + 1);offset, count = disc.AMMUNITION_COUNTERS
+        if len(kernel) < offset + count or any(value != 100 for value in kernel[offset:offset + count]):raise ValueError('Unverified initial ammunition counters.')
+        # The Abilities list (801ddf24 in mode 0) and the Status screen's deathblow list (801e20c8). 801c72bc loads table
+        # member 3+id as a character's technique block ([work+0x330]+0x20+id*4: 22 attack rows of 0x28 bytes, then 16
+        # ether rows at +0x370), member 15 as the ether descriptions ([work+0x430]+0x1080, lines (id*16+cell)*2 and +1)
+        # and member 43 as the deathblow requirement table ([work+0x438]+0x2578); 80033908 names ethers from system
+        # member 20 (id*16+cell) and 80033784 deathblows from system member id.
+        if struct.unpack_from('<16H', self.overlay, 0x801e96c8 - self.BASE) != tuple(0x8000 >> index for index in range(16)):raise ValueError('Unverified original ability masks.')
+        if struct.unpack_from('<11I', self.overlay, 0x801c512c - self.BASE) != (0x801de1a0, 0x801de1ec, 0x801de1c8, 0x801de204, 0x801de154, 0x801de198, 0x801de238, 0x801de238, 0x801de238, 0x801de218, 0x801de224):raise ValueError('Unverified original Abilities inputs.')
+        # 801dc3d8 enables a cell only when 801e97f0[id] has its bit (1 << cell): the ethers that work outside battle.
+        self.ether_usable = list(struct.unpack_from('<11H', self.overlay, 0x801e97f0 - self.BASE))
+        if self.ether_usable != [2, 0, 1, 0, 6, 0, 0, 1, 0, 1, 0]:raise ValueError('Unverified field-usable ethers.')
+        ether_names = messages(system[20]);ether_text = messages(unpack(tables[15]));requirements = unpack(tables[43])
+        if len(ether_names) < 11 * 16 or len(ether_text) < 11 * 32 or len(requirements) < 11 * 0x110:raise ValueError('Truncated original ability tables.')
+        # The menu's copy of the requirement table is the Result program's (asset_pipeline/battle_rules.py result_tables).
+        if requirements != unpack(RigAssetImporter.parts(disc.file(disc.dirs[18]))[0]):raise ValueError('The menu and Result deathblow requirement tables differ.')
+        line = lambda text, index:text[index]['text'].strip()
+        self.ethers = [];self.deathblows = []
+        for character in range(11):
+            block = unpack(tables[3 + character]);deathblow_names = messages(system[character])
+            if len(block) < 0x370 + 16 * 0x28:raise ValueError('Truncated original technique block.')
+            # Ether row +0 bit 0 targets the whole party and +0x13 is the EP cost. 801e35bc heals by byte +0x11 of row
+            # (cell) of the block's FIRST table, the attack rows, not of the ether row: the original's own indexing.
+            self.ethers.append([dict(Name=line(ether_names, character * 16 + cell), Description=' '.join(text for text in (line(ether_text, (character * 16 + cell) * 2 + row) for row in range(2)) if text),
+                                     Cost=block[0x370 + cell * 0x28 + 0x13], Party=bool(struct.unpack_from('<H', block, 0x370 + cell * 0x28)[0] & 1), Power=block[cell * 0x28 + 0x11]) for cell in range(self.ETHER_CELLS)])
+            # 801e1ac8: deathblow row i < 7 shows byte +0x17 of attack row 7+i as its AP cost; requirement k of row i is
+            # the u16 at id*0x110 + i*14 + k*2 (801e1418). A name table shorter than thirteen rows leaves the rest blank:
+            # the original would read past it, but those rows have no reachable requirement.
+            self.deathblows.append(dict(Names=[line(deathblow_names, row) if row < len(deathblow_names) else '' for row in range(self.DEATHBLOWS)], Ap=[block[(row + 7) * 0x28 + 0x17] for row in range(7)],
+                                        Requirements=[list(struct.unpack_from('<7H', requirements, character * 0x110 + row * 14)) for row in range(self.DEATHBLOWS)]))
+        if [(character, cell) for character in range(11) for cell in range(self.ETHER_CELLS) if self.ether_usable[character] >> cell & 1 and self.ethers[character][cell]['Party']] != [(4, 2)]:raise ValueError('Unverified whole-party field ethers.')
+        if any(self.ether_usable[character] >> cell & 1 and not self.ethers[character][cell]['Name'] for character in range(11) for cell in range(self.ETHER_CELLS)):raise ValueError('A field-usable ether has no name.')
         usable = [item for item, record in enumerate(self.items) if record['Availability'] & 0x80]
         if usable != [1, 2, 3, 4, 5, 6, 7, 8, 9, 33, 34, 46, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 63, 64, 65, 72, 73, 74, 75]:raise ValueError('Unverified field-usable items.')
         if [item for item in usable if self.items[item]['Availability'] & 0x20] != [50]:raise ValueError('Unverified location-gated items.')
@@ -77,6 +121,7 @@ class MainMenuImporter:
 
     def export_catalog(self):
         return dict(Schema=1, Names=self.names, StatusOptions=list(self.STATUS_OPTIONS), GearOptions=list(self.GEAR_OPTIONS), FileOptions=list(self.FILE_OPTIONS), Items=self.items, Weapons=self.weapons, Accessories=self.accessories,
+                    Ethers=self.ethers, EtherUsable=self.ether_usable, Deathblows=self.deathblows,
                     Entries=[dict(Id=identifier, Label=label, Orb=orb, Glyph=glyph) for identifier, label, orb, glyph in self.ENTRIES],
                     Source=dict(directory=16, file=3, base=self.BASE, entry=0x801c62a8, dispatch=0x801c531c, labels=self.LABELS,
                                 overlay_sha256=hashlib.sha256(self.overlay).hexdigest()))

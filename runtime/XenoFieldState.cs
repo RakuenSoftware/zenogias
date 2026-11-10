@@ -246,6 +246,9 @@ public sealed class XenoFieldState
     public IFlowControl<XenoWorld>? Events;
     public int InitializedCount, RequestOrder, MenuMode;
     public int ScreenTransitionRequested,ScreenTransitionRunning,ScreenTransitionCompleted,ScreenTransitionTicks=1;
+    /// <summary>EncountersEnabled mirrors the control-lock word 800b2176 == 0: opcode 15, fe 54 and every field change set the
+    /// word to -1; 14, fe 53 and field entry clear it. While set there are no encounter rolls (80079300), the pad does not
+    /// move the controlled body and the menu button is not read (8009f660).</summary>
     public bool FirstTick, MenuOpen, PauseDisabled, EncountersEnabled = true, BattlePending;
     public int Notifications { get; private set; }
 

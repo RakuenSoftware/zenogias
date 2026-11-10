@@ -8,10 +8,10 @@ namespace Xeno.Tests.Domain;
 /// <summary>The native equipment recalculation and displayed stats against the original routines (tests/validate_character_equipment.py).</summary>
 internal static class CharacterEquipmentContracts
 {
-    private static CharacterState Load(JsonElement state)
+    internal static CharacterState Load(JsonElement state,int id=0)
     {
         int Read(string name) => state.GetProperty(name).GetInt32();
-        var member=new CharacterState(0)
+        var member=new CharacterState(id)
         {
             Attack=Read("Attack"),Defence=Read("Defence"),Agility=Read("Agility"),Ether=Read("Ether"),EtherDefence=Read("EtherDefence"),Hit=Read("Hit"),Evade=Read("Evade"),Armour=Read("Armour"),CommandLoadout=Read("CommandLoadout"),WeaponId=Read("WeaponId"),
             AttackBonus=Read("AttackBonus"),DefenceBonus=Read("DefenceBonus"),AgilityBonus=Read("AgilityBonus"),EtherBonus=Read("EtherBonus"),EtherDefenceBonus=Read("EtherDefenceBonus"),HitBonus=Read("HitBonus"),EvadeBonus=Read("EvadeBonus"),Bonus30=Read("Bonus30"),Bonus31=Read("Bonus31"),
@@ -19,16 +19,17 @@ internal static class CharacterEquipmentContracts
             PowerTrait0=Read("PowerTrait0"),PowerTrait3=Read("PowerTrait3"),LearningModifier=Read("LearningModifier"),Status32=Read("Status32"),Status7e=Read("Status7e"),Status82=Read("Status82"),Status86=Read("Status86"),Status8a=Read("Status8a"),Status8e=Read("Status8e"),
             WeightBase=Read("WeightBase"),WeightExtra=Read("WeightExtra"),WeightTenths=Read("WeightTenths")
         };
-        member.Accessories[0]=Read("Accessory0");member.Accessories[1]=Read("Accessory1");member.Accessories[2]=Read("Accessory2");member.Ammunition[0]=Read("Ammunition0");member.Ammunition[3]=Read("Ammunition3");
+        member.Accessories[0]=Read("Accessory0");member.Accessories[1]=Read("Accessory1");member.Accessories[2]=Read("Accessory2");member.Ammunition[0]=Read("Ammunition0");member.Ammunition[1]=Read("Ammunition1");member.Ammunition[2]=Read("Ammunition2");member.Ammunition[3]=Read("Ammunition3");
+        for(int gun=0;gun<4;gun++)member.ExtraGuns[gun]=Read("ExtraGun"+gun);
         return member;
     }
-    private static int[] Values(CharacterState member) =>
+    internal static int[] Values(CharacterState member) =>
     [
         member.Attack,member.Defence,member.Agility,member.Ether,member.EtherDefence,member.Hit,member.Evade,member.Armour,member.CommandLoadout,member.WeaponId,
         member.AttackBonus,member.DefenceBonus,member.AgilityBonus,member.EtherBonus,member.EtherDefenceBonus,member.HitBonus,member.EvadeBonus,member.Bonus30,member.Bonus31,
         member.WeaponTrait0,member.WeaponTrait2,member.WeaponTrait3,member.SecondWeaponTrait0,member.SecondWeaponTrait2,member.SecondWeaponTrait3,
         member.PowerTrait0,member.PowerTrait3,member.LearningModifier,member.Status32,member.Status7e,member.Status82,member.Status86,member.Status8a,member.Status8e,
-        member.WeightBase,member.WeightExtra,member.WeightTenths,member.Accessories[0],member.Accessories[1],member.Accessories[2],member.Ammunition[0],member.Ammunition[3]
+        member.WeightBase,member.WeightExtra,member.WeightTenths,member.Accessories[0],member.Accessories[1],member.Accessories[2],member.Ammunition[0],member.Ammunition[1],member.Ammunition[2],member.Ammunition[3],member.ExtraGuns[0],member.ExtraGuns[1],member.ExtraGuns[2],member.ExtraGuns[3]
     ];
     public static void Run(string file)
     {

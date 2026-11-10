@@ -25,6 +25,9 @@ def unpack(b):
  return bytes(out[:n])
 
 class XenogearsDisc:
+    # Loaded-ammunition counters: 96 bytes before the locked mask. The Equip screen indexes them by character
+    # weapon id from +0x2286 (801df188; ids 50..99), the Gear screens from +0x22b6.
+    AMMUNITION_COUNTERS=(0x22b8,96)
     INVENTORY_BANKS=((0,0x2026,0x1f90,150),(1,0x1d9c,0x1d38,100),(2,0x1ec8,0x1e00,200),(3,0x2120,0x20bc,100),(4,0x221a,0x2184,150))
     DROP_CATEGORIES=(1,2,0,3,4)
     # Kernel A4 records are also the base of enemy battle records. Preserve
@@ -49,6 +52,8 @@ class XenogearsDisc:
         'weapon_trait0':(0x0,'H'),'weapon_trait2':(0x2,'B'),'weapon_trait3':(0x3,'B'),
         'second_weapon_trait0':(0x18,'H'),'second_weapon_trait2':(0x1a,'B'),'second_weapon_trait3':(0x1b,'B'),
         **{f'ammunition_{slot}':(0x6f+slot,'B') for slot in range(4)},'weight_tenths':(0x79,'B'),
+        # A gun user's further guns (+0x6b..0x6e): the Equip screen pairs ammunition rows 1..3 with +0x6b..0x6d (801dea08).
+        **{f'extra_gun_{slot}':(0x6b+slot,'B') for slot in range(4)},
         **{f'status{offset:x}':(offset,'H') for offset in (0x32,0x34,0x36,0x38,0x7c,0x7e,0x80,0x82,0x84,0x86,0x88,0x8a,0x8c,0x8e)},
     }
     # Original Gear records begin at kernel offset 0x978. The retail
@@ -219,6 +224,7 @@ class XenogearsDisc:
                     inventory={str(category*256+data[ids+slot]):min(99,data[quantity+slot]) for category,ids,quantity,count in self.INVENTORY_BANKS for slot in range(count) if data[ids+slot]!=255 and data[quantity+slot]>0},
                     inventory_slots={str(category):[category*256+data[ids+slot] if data[ids+slot]!=255 and data[quantity+slot]>0 else -1 for slot in range(count)] for category,ids,quantity,count in self.INVENTORY_BANKS},
                     gold=struct.unpack_from('<I',data,0x1924)[0],
+                    ammunition_counters=list(data[self.AMMUNITION_COUNTERS[0]:sum(self.AMMUNITION_COUNTERS)]),
                     character_stats=characters)
 
     def movie(self, file_number):

@@ -27,7 +27,8 @@ NAMES=dict(Attack='attack',Defence='defence',Agility='agility',Ether='ether',Eth
            WeaponTrait0='weapon_trait0',WeaponTrait2='weapon_trait2',WeaponTrait3='weapon_trait3',SecondWeaponTrait0='second_weapon_trait0',SecondWeaponTrait2='second_weapon_trait2',SecondWeaponTrait3='second_weapon_trait3',
            PowerTrait0='power_trait0',PowerTrait3='power_trait3',LearningModifier='learning_modifier',Status32='status32',Status7e='status7e',Status82='status82',Status86='status86',Status8a='status8a',Status8e='status8e',
            WeightBase='weight_base',WeightExtra='weight_extra',WeightTenths='weight_tenths',
-           Accessory0='accessory_0',Accessory1='accessory_1',Accessory2='accessory_2',Ammunition0='ammunition_0',Ammunition3='ammunition_3')
+           Accessory0='accessory_0',Accessory1='accessory_1',Accessory2='accessory_2',Ammunition0='ammunition_0',Ammunition1='ammunition_1',Ammunition2='ammunition_2',Ammunition3='ammunition_3',
+           ExtraGun0='extra_gun_0',ExtraGun1='extra_gun_1',ExtraGun2='extra_gun_2',ExtraGun3='extra_gun_3')
 def typed(record):return {name:struct.unpack_from('<'+FIELDS[key][1],record,FIELDS[key][0])[0] for name,key in NAMES.items()}
 
 def main():

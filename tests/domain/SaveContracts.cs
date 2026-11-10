@@ -49,6 +49,7 @@ internal static class SaveContracts
         }
         original.Roster.SetActive(new[] {2,0,10});
         for (int register=0;register<original.ScriptRegisters.Length;register++) original.ScriptRegisters[register]=(ushort)(0x8001+register*0x1111);
+        for (int counter=0;counter<original.AmmunitionCounters.Length;counter++) original.AmmunitionCounters[counter]=counter*2;
         using var bytes=new MemoryStream(); using (var writer=new Utf8JsonWriter(bytes)) original.WriteSave(writer);
         using var json=JsonDocument.Parse(bytes.GetBuffer().AsMemory(0,(int)bytes.Length));
         var restored=XenoWorld.ReadSave(json.RootElement);
@@ -82,7 +83,9 @@ internal static class SaveContracts
         damaged["active"]![1]=2;
         bool duplicateRejected=false; try { using var malformed=JsonDocument.Parse(damaged.ToJsonString()); XenoWorld.ReadSave(malformed.RootElement); } catch (ArgumentException) { duplicateRejected=true; }
         if (!duplicateRejected || original.Roster.Active[1].Id!=0 || original.Roster.Get(0).Hp!=7) throw new Exception("Invalid roster save changed the live campaign or accepted repeated membership.");
-        var older=JsonNode.Parse(json.RootElement.GetRawText())!.AsObject(); older.Remove("script_registers");
+        if (!restored.AmmunitionCounters.AsSpan().SequenceEqual(original.AmmunitionCounters)) throw new Exception("Save restoration lost the ammunition counters.");
+        var older=JsonNode.Parse(json.RootElement.GetRawText())!.AsObject(); older.Remove("script_registers"); older.Remove("ammunition_counters");
+        using (var olderSave=JsonDocument.Parse(older.ToJsonString())) if (XenoWorld.ReadSave(olderSave.RootElement).AmmunitionCounters.AsSpan().ContainsAnyExcept(100)) throw new Exception("A save without ammunition counters did not keep their New Game value.");
         using (var olderSave=JsonDocument.Parse(older.ToJsonString())) if (XenoWorld.ReadSave(olderSave.RootElement).ScriptRegisters.AsSpan().ContainsAnyExcept((ushort)0)) throw new Exception("A save without script registers did not start them cleared.");
         damaged=JsonNode.Parse(json.RootElement.GetRawText())!; damaged["script_registers"]=new JsonArray(1,2,3);
         bool registersRejected=false; try { using var malformed=JsonDocument.Parse(damaged.ToJsonString()); XenoWorld.ReadSave(malformed.RootElement); } catch (ArgumentException) { registersRejected=true; }

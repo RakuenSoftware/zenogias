@@ -326,7 +326,7 @@ class FieldEventsTests(unittest.TestCase):
         script=bytes(header)+bytes.fromhex('00 fec500800180 2900 00 93008000 00')
         raw=bytearray(0x200);struct.pack_into('<I',raw,0x144,len(raw));struct.pack_into('<I',raw,0x14c,len(raw)+len(script));struct.pack_into('<I',raw,0x150,len(raw)+len(script));raw.extend(script)
         class Disc:
-            def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0,inventory={},inventory_slots={})
+            def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0,inventory={},inventory_slots={},ammunition_counters=[100]*96)
             def field(self,number):return bytes(raw)
         original=FieldEventCompiler.compile
         for observer in (False,True):
@@ -530,7 +530,7 @@ class FieldEventsTests(unittest.TestCase):
         raw.extend(script)
         executable=bytearray(2048);struct.pack_into('<I',executable,24,0x80056a00);executable.extend(struct.pack('<192h',*range(192)))
         class Disc:
-            def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0,inventory={},inventory_slots={})
+            def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0,inventory={},inventory_slots={},ammunition_counters=[100]*96)
             def field(self,number):return bytes(raw)
             def executable(self):return bytes(executable)
         with patch('asset_pipeline.field_events.unpack',side_effect=lambda data:data),patch('asset_pipeline.text.messages',return_value=[]):program=compile_disc_field(Disc(),25,party=[0],reachable_only=True)
@@ -566,7 +566,7 @@ class FieldEventsTests(unittest.TestCase):
         for offset,value in ((0x144,len(raw)),(0x14c,len(raw)+len(script)),(0x150,len(raw)+len(script))):struct.pack_into('<I',raw,offset,value)
         raw.extend(script)
         class Disc:
-            def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0,inventory={},inventory_slots={})
+            def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0,inventory={},inventory_slots={},ammunition_counters=[100]*96)
             def field(self,number):return bytes(raw)
         with patch('asset_pipeline.field_events.unpack',side_effect=lambda data:data),patch('asset_pipeline.text.messages',return_value=[]):program=compile_disc_field(Disc(),23,party=[0],reachable_only=True)
         self.assertEqual(program['audio_requests'],[('field_sound',(4<<16)|300,'sound/field-bank-4.300')])
@@ -586,7 +586,7 @@ class FieldEventsTests(unittest.TestCase):
         script=bytes(header)+bytes.fromhex('00 16008000 9a018000')
         raw=bytearray(0x160);struct.pack_into('<I',raw,0x144,len(raw));struct.pack_into('<I',raw,0x14c,len(raw)+len(script));struct.pack_into('<I',raw,0x150,len(raw)+len(script));raw.extend(script)
         class Disc:
-            def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0,inventory={},inventory_slots={})
+            def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0,inventory={},inventory_slots={},ammunition_counters=[100]*96)
             def field(self,number):return bytes(raw)
         with patch('asset_pipeline.field_events.unpack',side_effect=lambda data:data),patch('asset_pipeline.text.messages',return_value=[]):program=compile_disc_field(Disc(),15,party=[0],reachable_only=True)
         self.assertEqual(program['source']['player_actor'],4)
@@ -920,7 +920,7 @@ class FieldEventsTests(unittest.TestCase):
         struct.pack_into('<I',raw,0x14c,0x30c);struct.pack_into('<I',raw,0x150,0x30c)
         raw.extend(script)
         class Disc:
-            def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0,inventory={},inventory_slots={})
+            def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0,inventory={},inventory_slots={},ammunition_counters=[100]*96)
             def field(self,number):return bytes(raw)
         with patch('asset_pipeline.field_events.unpack',side_effect=lambda data:data),patch('asset_pipeline.text.messages',return_value=[]):
             program=compile_disc_field(Disc(),15,initial_progress=15,party=[0],reachable_only=True)
