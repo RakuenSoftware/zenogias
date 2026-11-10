@@ -592,6 +592,12 @@ Run `res://tests/validate_gear_encounter.tscn` on an isolated virtual display wi
 `-- --assets=.cache/gear-encounter/assets.json`. Run the same scene with
 `-- --mixed --assets=.cache/mixed-encounter/assets.json` for the mixed fixture.
 An optional `--capture=.cache/mixed-encounter/scene.png` records its command menu.
+`validate_gear_encounter.py --field=64 --battle=1 --party=3 --export=<folder>`
+installs another Gear formation for a declared mounted party; run the scene with
+`--battle=64.1 --pilot=3`. Its entry event forms that party with the field's own
+party operations before mounting the slots, so the battle sees Bart alone in
+Brigandier (or `--field=84 --battle=1 --party=2`, Citan alone in Heimdal). Both
+scene hosts accept `--assets-root=<installation>` for the owned field assets.
 The mixed arrangement is an authored regression fixture using imported combatants
 and original drawing programs, not a recovered retail story battle. It exercises
 mounted Fei, on-foot Citan, an on-foot enemy and a Gear enemy, including all four
