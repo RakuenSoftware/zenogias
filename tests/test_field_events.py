@@ -660,6 +660,14 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(edge['effects'][1],dict(op='copy',path=['entities','0','query_color','r'],value_path=['entities','0','query_coordinate'],scale=1/128))
         self.assertEqual(edge['commands'][0]['args'],dict(actor='0',green=40/128,blue=40/128))
 
+    def test_actor_colour_for_a_party_slot_resolves_the_slot_actor(self):
+        for selector,slot in ((0xfe,'1'),(0xfd,'2')):
+            nodes=FieldEventCompiler(bundle(bytes.fromhex('fe9a03')+bytes((selector,))+bytes.fromhex('5080 5080 5080 00')),field=25).compile()['flow']['nodes']
+            edges=nodes['pc.0000']['transitions']
+            self.assertEqual(edges[0]['when'],dict(path=['party_actors',slot],value=0))
+            self.assertEqual(edges[0]['commands'][0]['args'],dict(actor='0',red=80/128,green=80/128,blue=80/128))
+            self.assertNotIn('commands',edges[-1]);self.assertEqual(edges[-1]['to'],edges[0]['to'])
+
     def test_the_authored_leader_actor_can_follow_three_scene_controllers(self):
         from unittest.mock import patch
         from asset_pipeline.field_events import compile_disc_field
@@ -1427,6 +1435,16 @@ class FieldEventsTests(unittest.TestCase):
         waiting = flow['nodes']['pc.0004']['transitions'][0]
         self.assertEqual(waiting['commands'][0]['type'], 'dialogue.wait')
         self.assertTrue(waiting['commands'][0]['await'])
+
+    def test_dialogue_number_controls_bind_the_window_registers_read_at_open(self):
+        from asset_pipeline.text import messages
+        message=messages(struct.pack('<IHBB',0,8,24,4)+bytes((15,10,1,32,15,12,0,0)))[0]
+        flow = FieldEventCompiler(bundle(bytes.fromhex('d2 00 00 01 00')), field=4, dialogs=[message]).compile()
+        opened = flow['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(opened['args_from']['number0'],['vars','22'])
+        self.assertEqual(opened['args_from']['number1'],['vars','24'])
+        self.assertNotIn('number2',opened['args_from'])
+        self.assertIn('22',flow['variables']);self.assertIn('24',flow['variables'])
 
     def test_polling_cycle_yields_without_delaying_an_acyclic_jump(self):
         loop = FieldEventCompiler(bundle(bytes.fromhex('01 00 00')), field=4).compile()['flow']
