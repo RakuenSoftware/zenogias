@@ -118,12 +118,16 @@ class BattleEffectCompiler:
     def party_death(self,character,actor,descriptor):
         """Play the imported held death drawing and its source-timed voice."""
         tick=descriptor.get('voice_tick');sample=descriptor.get('voice_sample');enabled=descriptor.get('voice_enabled')
+        # A death drawing without its own voice instruction (tick and sample None) plays silently.
+        voiceless=tick is None and sample is None and enabled is False
+        if voiceless:tick=sample=0
         if self.clock_path is None or isinstance(character,bool) or not isinstance(character,int) or not 0<=character<11 or not 0<=actor<3 or not isinstance(tick,int) or tick<0 or not isinstance(sample,int) or sample<0 or not isinstance(enabled,bool):raise ValueError('Unverified party death playback binding.')
         identifier=f'battle.party_death.{actor}.character.{character}';own=['battle_effects',identifier]
         if identifier in self.world:raise ValueError('Duplicate party death playback binding.')
         self.world[identifier]=dict(requested=0,running=0,completed=0,deadline=0,voice_at=0)
         self.world.setdefault('_voices',dict(enabled=True,seen=0))
         asset=f'battle.sprite.{sample}'
+        if voiceless:asset=None
         if enabled:self.audio_requests.add(('sprite_sound',sample,'sound/'+asset))
         flow=dict(id=identifier,auto_start=True,repeatable=True,journal_transitions=False,cancel_wait_on_end=True,entry='begin',
             when=dict(path=own+['requested'],op='gt',value_path=own+['completed']),

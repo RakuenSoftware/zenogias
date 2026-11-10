@@ -435,8 +435,10 @@ class BattleAssetImporter(RigAssetImporter):
             definition=json.loads((destination/assets['character.'+identifier]['file']).read_text())
             if 'animation.21.0' in definition['animations']:
                 voices=[[(entry['tick'],entry['name']) for entry in definition['events'].get(f'animation.21.{direction}',[]) if entry.get('type')=='marker' and entry.get('name','').startswith('battle.voice.')] for direction in range(5)]
-                if len(voices[0])!=1 or any(voice!=voices[0] for voice in voices):raise ValueError('Unverified party death voice timing.')
-                assets['character.'+identifier]['source']['death']=dict(voice_tick=voices[0][0][0],voice_sample=self.BATTLE_VOICE_FILES[character],voice_enabled=battle_attack_voice_enabled)
+                if len(voices[0])>1 or any(voice!=voices[0] for voice in voices):raise ValueError('Unverified party death voice timing.')
+                # The voice is the drawing's own c3 56 (800b41b8). Emeralda's death drawing has none in any
+                # direction, so retail plays it silently; the death keeps no voice instead of inventing one.
+                assets['character.'+identifier]['source']['death']=dict(voice_tick=voices[0][0][0],voice_sample=self.BATTLE_VOICE_FILES[character],voice_enabled=battle_attack_voice_enabled) if voices[0] else dict(voice_tick=None,voice_sample=None,voice_enabled=False)
 
         return assets
 

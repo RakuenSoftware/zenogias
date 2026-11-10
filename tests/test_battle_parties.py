@@ -110,6 +110,14 @@ class PartyBodyTests(unittest.TestCase):
         for character in (11,-1,True,'3'):
             with self.assertRaisesRegex(ValueError,'Unverified party death'):compiler.party_death(character,0,dict(voice_tick=12,voice_sample=85,voice_enabled=True))
 
+    def test_death_drawing_without_a_voice_instruction_plays_silently(self):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        clip=compiler.party_death(6,2,dict(voice_tick=None,voice_sample=None,voice_enabled=False))
+        self.assertFalse(compiler.audio_requests)
+        commands=[command['type'] for node in clip['flow']['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
+        self.assertIn('actor.animation',commands);self.assertNotIn('sound.play',commands)
+        with self.assertRaisesRegex(ValueError,'Unverified party death'):compiler.party_death(6,1,dict(voice_tick=None,voice_sample=None,voice_enabled=True))
+
     def test_attack_programs_come_from_each_members_own_bundle(self):
         requested=[]
         def file(index):
