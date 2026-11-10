@@ -29,6 +29,7 @@ public partial class TitleLoop : Node
     public GearShopMenu GearShop = null!;
     public PartyOrganizationMenu PartyOrganization = null!;
     public NameEntryMenu NameEntry = null!;
+    public MainMenu MainMenu = null!;
     public AcceptDialog? FailureDialog;
     public CanvasLayer? MovieOverlay;
     public double SceneTickAccumulator;
@@ -113,7 +114,7 @@ public partial class TitleLoop : Node
 
     public override void _Ready()
     {
-        _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); _scenes = GetNode<SceneManager>("/root/SceneManager"); Audio = new AudioDirector(); AddChild(Audio); Shop = new ShopMenu(); AddChild(Shop); GearShop = new GearShopMenu(); AddChild(GearShop); PartyOrganization = new PartyOrganizationMenu(); AddChild(PartyOrganization); NameEntry = new NameEntryMenu(); AddChild(NameEntry);
+        _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); _scenes = GetNode<SceneManager>("/root/SceneManager"); Audio = new AudioDirector(); AddChild(Audio); Shop = new ShopMenu(); AddChild(Shop); GearShop = new GearShopMenu(); AddChild(GearShop); PartyOrganization = new PartyOrganizationMenu(); AddChild(PartyOrganization); NameEntry = new NameEntryMenu(); AddChild(NameEntry); MainMenu = new MainMenu(); AddChild(MainMenu);
         using var config = new ConfigFile(); if (config.Load(Preferences) == Error.Ok)
         {
             SoundMode = Math.Clamp(config.GetValue("audio", "mode", 0).AsInt32(), 0, 2); Volume = Mathf.Clamp(config.GetValue("audio", "volume", 1f).AsSingle(), 0, 1);
@@ -159,13 +160,15 @@ public partial class TitleLoop : Node
             while (SceneTickAccumulator>=1-.000001 && !Paused && !GetTree().Paused && IsInstanceValid(FieldView) && FieldView!.ScriptEvents!=null)
             {
                 SceneTickAccumulator-=1;
-                int buttons=(Input.IsActionPressed(AcceptAction)?0x20:0)|(Input.IsActionPressed(CancelAction)?0x40:0)|(Input.IsActionPressed(JumpAction)?0x80:0)|(Input.IsActionPressed(MediumAction)?0x10:0)|(Input.IsActionPressed(UpAction)?0x1000:0)|(Input.IsActionPressed(RightAction)?0x2000:0)|(Input.IsActionPressed(DownAction)?0x4000:0)|(Input.IsActionPressed(LeftAction)?0x8000:0);
-                FieldView.SetSourceInput(buttons); Audio.AdvancePresentation(); FieldView.AdvanceSourceTick();
+                FieldView.SetSourceInput(SourceButtons()); Audio.AdvancePresentation(); FieldView.AdvanceSourceTick();
                 ApplyCampaignHandoff();
             }
         }
         catch (Exception error) { FieldFailed("Native scene tick failed: "+error); }
     }
+
+    /// <summary>The held pad word in the original layout; 0x10 is the menu button.</summary>
+    public static int SourceButtons() => (Input.IsActionPressed(AcceptAction)?0x20:0)|(Input.IsActionPressed(CancelAction)?0x40:0)|(Input.IsActionPressed(JumpAction)?0x80:0)|(Input.IsActionPressed(MediumAction)?0x10:0)|(Input.IsActionPressed(UpAction)?0x1000:0)|(Input.IsActionPressed(RightAction)?0x2000:0)|(Input.IsActionPressed(DownAction)?0x4000:0)|(Input.IsActionPressed(LeftAction)?0x8000:0);
 
     public override void _Input(InputEvent @event)
     {

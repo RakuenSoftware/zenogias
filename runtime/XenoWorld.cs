@@ -79,6 +79,14 @@ public sealed partial class CharacterState(int id)
     public long Hp, MaxHp, Ep, MaxEp;
     public int Attack, Defence, Armour, Hit, Evade, SpecialAccuracy, Agility, Ether, EtherDefence;
     public int WeaponId, WeightBase, WeightExtra;
+    /// <summary>Record bytes +0x28..0x2c, +0x2e..0x31: what the equipped accessories add; rebuilt by the menu's recalculation (801e36d4).</summary>
+    public int AttackBonus, DefenceBonus, AgilityBonus, EtherBonus, EtherDefenceBonus, HitBonus, EvadeBonus, Bonus30, Bonus31;
+    /// <summary>Record +0 (u16), +2, +3 copied from the equipped weapon, and +0x18, +0x1a, +0x1b from the second one (command loadout 4).</summary>
+    public int WeaponTrait0, WeaponTrait2, WeaponTrait3, SecondWeaponTrait0, SecondWeaponTrait2, SecondWeaponTrait3;
+    /// <summary>Record +0x79: the tenths digit of the body weight (801d78b8).</summary>
+    public int WeightTenths;
+    /// <summary>Record +0x6f..0x72: the ammunition rows of a gun user.</summary>
+    public int[] Ammunition { get; } = new int[4];
     public int PowerTrait0,PowerTrait1,PowerTrait2,PowerTrait3;
     public bool Mounted, Available, PartyLocked;
     public int[] Accessories { get; } = new int[3];

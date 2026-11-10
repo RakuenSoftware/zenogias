@@ -26,6 +26,9 @@ public sealed partial class XenoSceneBindings
                 for(int slot=1;slot<world.Roster.Active.Count;slot++)if(body.Character==world.Roster.Active[slot]){body.FollowSpacing=slot*10;break;}
                 return Error.Ok;
             }
+            // 8009f694: the controlled body's update marks the frame as the player's (800adb68) unless a dialogue
+            // window is open or 800b2176 is set; the menu button is only read on such a frame (80078a84).
+            field.ControlledEntity=index;field.PlayerControlTick=scene.Dialogues.Count==0 && field.EncountersEnabled;
             int buttons=field.Input.Buttons;
             bool blocked=field.MenuOpen || (body.Flags4&0x38)!=0;
             var axis=blocked?Vector2.Zero:new Vector2(((buttons>>13)&1)-((buttons>>15)&1),((buttons>>14)&1)-((buttons>>12)&1));

@@ -86,6 +86,8 @@ public partial class TitleLoop
             if (state.Menu.Mode!=1) throw new InvalidOperationException("Unbound source game menu mode: "+state.Menu.Mode);
             OpenSaveSlots(true); return;
         }
+        // 800789b8: the field loop serves the menu button's request and stands still until the menu returns.
+        if (MainMenuState.Dispatchable(state) && state.Transition.Phase==FieldTransitionPhase.Idle) { OpenFieldMainMenu(view,state); return; }
         if (state.Transition.Phase==FieldTransitionPhase.Ready)
         {
             var destination=state.Transition.Destination;
@@ -111,6 +113,31 @@ public partial class TitleLoop
         }
         catch (Exception error) { FieldFailed("Native battle return failed: "+error); }
     }
+    private bool _mainMenuMissing;
+    private void OpenFieldMainMenu(FieldView view,XenoFieldState state)
+    {
+        if (MainMenu.IsOpen) return;
+        if (!MainMenu.Prepare(_assets))
+        {
+            state.MainMenuRequested=false;
+            if (!_mainMenuMissing) { _mainMenuMissing=true; GD.PushWarning("This installation predates the main menu; reinstall the discs to use it."); }
+            return;
+        }
+        bool processing=view.Field.IsPhysicsProcessing();
+        // 80078a98 hands the fe 99 word's low byte to the menu program; 800798bc chooses the body variant.
+        if (MainMenu.Present(view.ScriptEvents!.World,MainMenuState.Variant(state),state.MenuMode&0xff,()=>FieldMainMenuClosed(view,processing))!=Error.Ok) { state.MainMenuRequested=false; return; }
+        Paused=true; view.Field.SetPhysicsProcess(false);
+    }
+    /// <summary>8007a3fc: the request is cleared and the field loop continues with the frame after the button.</summary>
+    public void FieldMainMenuClosed(FieldView owner,bool processing)
+    {
+        if (FieldView!=owner || owner.ScriptState is not { } state || owner.ScriptEvents==null) return;
+        state.MainMenuRequested=false;
+        // Buttons held through the menu were already down on the previous pad read: they are not new presses.
+        state.Input.Raw=SourceButtons();
+        owner.Field.SetPhysicsProcess(processing); _scenes.RestorePresentationPoses(); Paused=false;
+    }
+
     public void FieldShopFinished(FieldView owner,in PresentationReceipt receipt)
     {
         if (FieldView!=owner || owner.ScriptEvents is not { } events || owner.ScriptState?.Shop is not { } shop || shop.Receipt!=receipt) return;
