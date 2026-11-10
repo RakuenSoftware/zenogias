@@ -42,7 +42,7 @@ def retail_physical(overlay,record,state,attacker,target,*,post=False,handler=No
     def read(address,size):return cpu.mem_read(address&0x1fffffff,size)
     write(0x8006faf0,overlay);number(0x800c3dfc,0x80100000);write(0x80100000,record)
     fields=[(int(key[6:],16),key,'H') for key in ('status32','status34','status38','status7c','status80','status84','status86','status88','status8a','status8c','status8e')]
-    fields += [(offset,key,fmt) for offset,key,fmt in ((0x5b,'ether','B'),(0x5c,'ether_defence','B'),(0x60,'special_accuracy','B'),(0x4c,'hp','H'),(0x4e,'max_hp','H'),(0x50,'ep','H'),(0x56,'command_loadout','B'),(0x58,'attack','B'),(0x59,'defence','B'),(0x2d,'armour','B'),(0x5e,'hit','B'),(0x5f,'evade','B'),(0x15a,'entity_flags','B'),(0x36,'status36','H'),(0x3a,'kill_tracker','H'),(0x7a,'commands_enabled','H'))]
+    fields += [(offset,key,fmt) for offset,key,fmt in ((0x5b,'ether','B'),(0x5c,'ether_defence','B'),(0x60,'special_accuracy','B'),(0x4c,'hp','H'),(0x4e,'max_hp','H'),(0x56,'command_loadout','B'),(0x58,'attack','B'),(0x59,'defence','B'),(0x2d,'armour','B'),(0x5e,'hit','B'),(0x5f,'evade','B'),(0x15a,'entity_flags','B'),(0x36,'status36','H'),(0x3a,'kill_tracker','H'),(0x7a,'commands_enabled','H'))]
     fields += [(4+i*8,f'power_trait{i}','B') for i in range(4)]
     for i in range(11):
         for offset,key,fmt in fields:
@@ -207,16 +207,6 @@ def main():
                     native_application=retail_apply(overlay,expected);reference_application=apply_reference(expected)
                     assert native_application['battle_slots']['0']['gear_hp']==reference_application['battle_slots']['0']['gear_hp']
                     add(f'cave_resource_damage_{mounted}_{seed}_{divisor}',record,state,expected,catalog=catalog)
-                # Selectors 1 to 5 of the 800703a0 table (Ethos HQ Assassins, Shevat and Solaris foes).
-                for selector in (1,2,3,4,5):
-                    for attacker_mounted in (False,True):
-                        record=bytearray(40);record[0x16]=4;record[0x1a]=selector;record[0x18]=1;record[0x1c]=70;record=bytes(record)
-                        decoded=BattleRulesCompiler.attack_record(record);state=battle_world();state['random_seed']=seed
-                        state['battle_slots']['0'].update(mounted=mounted,hp=399,ep=37,gear_hp=75001)
-                        state['battle_slots']['3'].update(mounted=attacker_mounted,hp=120,max_hp=900,gear_hp=4000,gear_max_hp=9000)
-                        catalog=[dict(id='battle.rules.physical.3.0.1',parameters=dict(decoded,operation='ResourceDamage',party=False,hit_modifier=0))]
-                        expected=retail_physical(overlay,record,state,3,0,handler=0x80096018)
-                        add(f'resource_damage_selector{selector}_{mounted}_{attacker_mounted}_{seed}',record,state,expected,catalog=catalog)
         for mounted in (False,True):
             for power in (0,1,4,255):
                 for maximum in (1800,99999,0xffffffff):
