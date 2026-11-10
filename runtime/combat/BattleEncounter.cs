@@ -103,6 +103,14 @@ public sealed partial class BattleEncounter
                     }
                 }
             }
+            bool escort=source.TryGetProperty("escort",out var escortSource);
+            if (escort)
+            {
+                var slots=escortSource.GetProperty("slots");int character=escortSource.GetProperty("character").GetInt32(),gear=escortSource.GetProperty("gear").GetInt32();
+                if (slots.GetArrayLength()!=2 || slots[0].GetInt32()!=1 || slots[1].GetInt32()!=2 || (uint)character>=11 || (uint)gear>=20) throw new ArgumentException("Invalid original guest Gear slots.");
+                var live=world.Roster.Get(character);var record=escortSource.GetProperty("gear_record");
+                State.FieldEscort(world,CharacterState.EscortGuest(live,gear,record),CharacterState.EscortGuest(live,gear,record));
+            }
             var partyRows=source.GetProperty("party_rows");if (partyRows.GetArrayLength()!=3) throw new ArgumentException("Invalid party row count.");
             for (int slot=0;slot<3 && State[slot].Filled;slot++)
             {
@@ -114,6 +122,18 @@ public sealed partial class BattleEncounter
                 // holding any learned Gear Deathblow (bits 1c00h, 380h, 70h of the character's third ability word).
                 int learned=State[slot].Character.Abilities2;
                 State[slot].AttackLevel=0;State[slot].MaxAttackLevel=(learned&0x70)!=0?3:(learned&0x380)!=0?2:(learned&0x1c00)!=0?1:0;
+            }
+            if (escort)
+            {
+                // 8009b098 runs after the entity setup (801e4ac8) and overwrites both guest entities.
+                var record=escortSource.GetProperty("record");
+                for (int slot=1;slot<3;slot++)
+                {
+                    var guest=State[slot];if (!guest.Guest) throw new InvalidOperationException("A guest Gear slot lost its guest.");var actor=guest.Character;
+                    actor.Hp=record.GetProperty("hp").GetInt64();actor.MaxHp=record.GetProperty("max_hp").GetInt64();
+                    actor.Hit=record.GetProperty("hit").GetInt32();actor.Evade=record.GetProperty("evade").GetInt32();
+                    actor.CommandsEnabled=record.GetProperty("commands_enabled").GetInt32();guest.MaxAttackLevel=record.GetProperty("max_attack_level").GetInt32();
+                }
             }
             foreach (var enemy in source.GetProperty("enemies").EnumerateArray())
             {

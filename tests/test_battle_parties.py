@@ -83,6 +83,15 @@ class RosterInstallTests(unittest.TestCase):
         # A character outside the roster still resolves through the New Game record (tests, fixtures).
         self.assertEqual(subject.assigned_gear(2),3)
 
+    def test_guest_gear_formation_mounts_slot_zero_beside_character_ten_in_gear_eleven_hex(self):
+        # 801e5488: fighters are party slot 0, then character 10 twice; 801e5534 gives slots 1 and 2 Gear 0x11.
+        subject=importer(flags=0xb0,roster=BattleRoster((3,),True))
+        self.assertTrue(subject.escort)
+        self.assertEqual(subject.gear_slots(),((0,3,4),(1,10,0x11),(2,10,0x11)))
+        for roster in (BattleRoster((0,3),True),BattleRoster((3,)),BattleRoster((0,),both_forms=(0,))):
+            with self.assertRaisesRegex(ValueError,'exactly one mounted party member'):importer(flags=0xb0,roster=roster).gear_slots()
+        self.assertFalse(importer(flags=0xa0,roster=BattleRoster((3,),True)).escort)
+
     def test_on_foot_library_owns_no_gear_body_and_boarding_members_keep_their_slot(self):
         self.assertEqual(importer(roster=BattleRoster((0,2,3))).gear_slots(),())
         self.assertEqual(importer(roster=BattleRoster((0,),both_forms=(0,))).gear_slots(),((0,0,0),))
@@ -90,7 +99,7 @@ class RosterInstallTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'no assigned Gear'):importer(roster=BattleRoster((7,),True)).gear_slots()
 
     def test_install_refuses_what_the_formation_does_not_support(self):
-        with self.assertRaisesRegex(ValueError,'guest Gears'):importer(flags=0xa0|ESCORT_FLAG,roster=BattleRoster((3,),True)).install('unused')
+        with self.assertRaisesRegex(ValueError,'guest Gears'):importer(flags=0xa0|ESCORT_FLAG,roster=BattleRoster((3,))).install('unused')
         with self.assertRaisesRegex(ValueError,'No story party'):importer().install('unused')
         with self.assertRaisesRegex(ValueError,'No story party'):importer().rig_importers()
         scripted=importer(flags=0xe0,roster=BattleRoster((0,)));scripted.on_foot_event=lambda:None

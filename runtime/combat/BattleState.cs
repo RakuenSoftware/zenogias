@@ -70,6 +70,16 @@ public sealed class BattleParticipant
             if (ReferenceEquals(active[index], record)) { _character = record; _mounted = record.Mounted; record.BeginEncounter(); return; }
         throw new InvalidOperationException("An encounter cannot use an inactive party member.");
     }
+    /// <summary>A guest Gear of formation flag 10h: an encounter-local record in a party slot that no roster owns
+    /// (loader 801e5488..801e5590, 8009b098). It acts as a party fighter and is discarded with the encounter.</summary>
+    public bool Guest { get; private set; }
+    internal void SetGuest(CharacterState guest)
+    {
+        ArgumentNullException.ThrowIfNull(guest);
+        if (_roster != null || _character != null || _slot >= 3) throw new InvalidOperationException("A guest Gear needs an empty party slot outside the roster.");
+        // 801e4120: every entity of a guest-Gear formation is mounted.
+        _character = guest; _mounted = true; Guest = true; guest.BeginEncounter();
+    }
     public void SetEnemy(CharacterState enemy)
     {
         ArgumentNullException.ThrowIfNull(enemy);
@@ -188,6 +198,18 @@ public sealed class BattleState
         ref var destination=ref Formations[row+(mounted?16:0)];destination.Count++;destination.MemberMask|=1<<member;
         // 80082788..80082808 sets the entity byte and writes the field byte of the party slot holding this character.
         actor.SetBody(mounted);actor.Character.Mounted=mounted;actor.Row=row;actor.Member=member;actor.Home=home;actor.Position=home;return CommandResult.Success;
+    }
+
+    /// <summary>Formation flag 10h (loader 801e5384..801e54ac) replaces the packed party: battle slot 0 is party slot 0
+    /// (8006f368, no available/frame test), slots 1 and 2 are the two guest records, and every slot is mounted
+    /// (801e4120).</summary>
+    internal void FieldEscort(XenoWorld world,CharacterState first,CharacterState second)
+    {
+        var leader=world.PartyRecord(0) ?? throw new InvalidOperationException("A guest-Gear formation needs a member in party slot 0.");
+        for (int slot=0;slot<3;slot++) if (_participants[slot].Filled) _participants[slot].Character.EndEncounter();
+        _participants[0]=new(world.Roster,0,leader,true);
+        _participants[1]=new(1);_participants[1].SetGuest(first);
+        _participants[2]=new(2);_participants[2].SetGuest(second);
     }
 
     internal BattleState(XenoWorld world)

@@ -11,7 +11,7 @@ from PIL import Image
 from pathlib import Path
 import struct
 from .rig_assets import RigAssetImporter
-from .battle_parties import BattleRoster,CAVE_FIELDS,ESCORT_FLAG,halt_only_event,story_roster
+from .battle_parties import BattleRoster,CAVE_FIELDS,ESCORT_FLAG,ESCORT_GUEST_CHARACTER,ESCORT_GUEST_GEAR,ESCORT_GUEST_RECORD,ESCORT_GUEST_SLOTS,halt_only_event,story_roster
 
 
 class BattleAssetImporter(RigAssetImporter):
@@ -75,9 +75,20 @@ class BattleAssetImporter(RigAssetImporter):
         if gear<0:raise ValueError('Mounted character has no assigned Gear.')
         return gear
 
+    @property
+    def escort(self):
+        """Formation flag 0x10 (801e5384): party slot 0 fights beside two guest Gears (see battle_parties)."""
+        return bool(self.configuration[1]&ESCORT_FLAG)
+
     def gear_slots(self):
         """(party slot, character, Gear) for every party slot that owns a Gear body in this battle."""
         roster=self.declared_roster()
+        if self.escort:
+            # Only party slot 0 fights for the party; every slot is mounted (801e4120) and slots 1 and 2 are the
+            # guests, character 10 in Gear 0x11, whatever the party holds.
+            if not roster.mounted or len(roster.members)!=1 or roster.both_forms:raise ValueError('A guest-Gear formation fields exactly one mounted party member.')
+            member=roster.members[0]
+            return ((0,member,self.assigned_gear(member)),*((slot,ESCORT_GUEST_CHARACTER,ESCORT_GUEST_GEAR) for slot in ESCORT_GUEST_SLOTS))
         if not roster.mounted and roster.both_forms and roster.both_forms!=roster.members:raise ValueError('A party that boards during the battle beside on-foot members is not converted.')
         return tuple((slot,character,self.assigned_gear(character)) for slot,character in enumerate(roster.members if roster.mounted else roster.both_forms))
 
@@ -291,35 +302,38 @@ class BattleAssetImporter(RigAssetImporter):
         swapped={index+15 for index in gear_ids if index<3 and (index+16)*40<=len(common)}
         enemy_gear_attacks=[decode(index,True,index in gear_ids) if index in gear_ids|swapped else None for index in range(max(gear_ids|swapped,default=-1)+1)]
         party_attacks=[]
-        for character in character_library:
-            for mounted in (False,True) if character in both_forms else (character in mounted_party,):
-                gear=self.assigned_gear(character) if mounted else -1
-                records=unpack(banks[16+gear if gear>=0 else 4+character])
-                # Retail 80094230 sends every mounted attacker to the Gear driver
-                # (8009c198), whose own result table (800c34dc) decodes the kind byte.
-                decoded=[BattleRulesCompiler.attack_record(records[index*40:(index+1)*40],mounted=gear>=0) if index<(18 if gear>=0 else 7) else None for index in range((22 if gear>=0 else 23) if character in (0,3) else 18 if gear>=0 else 7)]
-                techniques=[]
-                if character==0:
-                    index=21 if gear>=0 else 22;record=records[index*40:(index+1)*40]
-                    if struct.unpack_from('<H',record)[0]!=0x1000 or record[0x13]!=2 or record[2]!=(48 if gear>=0 else 30):raise ValueError('Unverified initial Fei Ether definition.')
-                    decoded[index]=BattleRulesCompiler.attack_record(record,mounted=gear>=0)
-                    drawing=dict(effect=6,prepare=-1) if gear>=0 else self.on_foot_technique_drawing(character,record[2])
-                    if gear<0 and drawing!=dict(effect=14,prepare=17):raise ValueError('Unverified initial Fei Ether drawing.')
-                    techniques.append(dict(ability=0,record=index,animation=record[2],cost=record[0x13],descriptor=struct.unpack_from('<H',record)[0],**drawing))
-                elif character==3 and gear>=0:
-                    # Brigandier's first Ether record: Gear status kind1 (8009d354).
-                    index=21;record=records[index*40:(index+1)*40]
-                    if struct.unpack_from('<H',record)[0]!=0x3000 or record[0x13]!=2 or record[2]!=48 or record[0x16]!=1:raise ValueError('Unverified initial Bart Gear Ether definition.')
-                    decoded[index]=BattleRulesCompiler.attack_record(record,mounted=True)
-                    techniques.append(dict(ability=0,record=index,animation=record[2],cost=record[0x13],descriptor=struct.unpack_from('<H',record)[0],effect=6,prepare=-1))
-                elif character==3:decoded=decoded[:7]
-                party_attacks.append(dict(character=character,gear=gear,records=decoded,techniques=techniques))
-                chain=BattleRulesCompiler.basic_chain(self.disc)
-                party_attacks[-1]['inputs']=[[dict(record=(input if gear>=0 else chain[step*3+input]-1),animation=(records[input*40+2] if gear>=0 else chain[step*3+input]-1),action_points=(-1 if step==0 else 0) if gear>=0 else input+1,fuel=struct.unpack_from('<H',records,input*40+36)[0] if gear>=0 else 0,next_chain=0 if gear>=0 else chain[step*3+input],relocate=gear<0) for input in range(3)] for step in range(8)]
-                if gear>=0:
-                    # Retail 8009a2d4 copies the fuel word at +24h of the first fifteen
-                    # slot records; 80083948 selects 3+3*tier+input (12+input in mode 4).
-                    party_attacks[-1]['gear_attacks']=[dict(record=index,animation=records[index*40+2],fuel=struct.unpack_from('<H',records,index*40+36)[0]) for index in range(15)]
+        kits=[(character,self.assigned_gear(character) if mounted else -1) for character in character_library for mounted in ((False,True) if character in both_forms else (character in mounted_party,))]
+        if self.escort:
+            # The guests load bundle members 4 + 10 and 16 + 0x11 like any fighter (801e5598..801e55f4).
+            if len(character_library)!=1 or tuple(mounted_party)!=tuple(character_library):raise ValueError('A guest-Gear formation fields exactly one mounted party member.')
+            kits.append((ESCORT_GUEST_CHARACTER,ESCORT_GUEST_GEAR))
+        for character,gear in kits:
+            records=unpack(banks[16+gear if gear>=0 else 4+character])
+            # Retail 80094230 sends every mounted attacker to the Gear driver
+            # (8009c198), whose own result table (800c34dc) decodes the kind byte.
+            decoded=[BattleRulesCompiler.attack_record(records[index*40:(index+1)*40],mounted=gear>=0) if index<(18 if gear>=0 else 7) else None for index in range((22 if gear>=0 else 23) if character in (0,3) else 18 if gear>=0 else 7)]
+            techniques=[]
+            if character==0:
+                index=21 if gear>=0 else 22;record=records[index*40:(index+1)*40]
+                if struct.unpack_from('<H',record)[0]!=0x1000 or record[0x13]!=2 or record[2]!=(48 if gear>=0 else 30):raise ValueError('Unverified initial Fei Ether definition.')
+                decoded[index]=BattleRulesCompiler.attack_record(record,mounted=gear>=0)
+                drawing=dict(effect=6,prepare=-1) if gear>=0 else self.on_foot_technique_drawing(character,record[2])
+                if gear<0 and drawing!=dict(effect=14,prepare=17):raise ValueError('Unverified initial Fei Ether drawing.')
+                techniques.append(dict(ability=0,record=index,animation=record[2],cost=record[0x13],descriptor=struct.unpack_from('<H',record)[0],**drawing))
+            elif character==3 and gear>=0:
+                # Brigandier's first Ether record: Gear status kind1 (8009d354).
+                index=21;record=records[index*40:(index+1)*40]
+                if struct.unpack_from('<H',record)[0]!=0x3000 or record[0x13]!=2 or record[2]!=48 or record[0x16]!=1:raise ValueError('Unverified initial Bart Gear Ether definition.')
+                decoded[index]=BattleRulesCompiler.attack_record(record,mounted=True)
+                techniques.append(dict(ability=0,record=index,animation=record[2],cost=record[0x13],descriptor=struct.unpack_from('<H',record)[0],effect=6,prepare=-1))
+            elif character==3:decoded=decoded[:7]
+            party_attacks.append(dict(character=character,gear=gear,records=decoded,techniques=techniques))
+            chain=BattleRulesCompiler.basic_chain(self.disc)
+            party_attacks[-1]['inputs']=[[dict(record=(input if gear>=0 else chain[step*3+input]-1),animation=(records[input*40+2] if gear>=0 else chain[step*3+input]-1),action_points=(-1 if step==0 else 0) if gear>=0 else input+1,fuel=struct.unpack_from('<H',records,input*40+36)[0] if gear>=0 else 0,next_chain=0 if gear>=0 else chain[step*3+input],relocate=gear<0) for input in range(3)] for step in range(8)]
+            if gear>=0:
+                # Retail 8009a2d4 copies the fuel word at +24h of the first fifteen
+                # slot records; 80083948 selects 3+3*tier+input (12+input in mode 4).
+                party_attacks[-1]['gear_attacks']=[dict(record=index,animation=records[index*40+2],fuel=struct.unpack_from('<H',records,index*40+36)[0]) for index in range(15)]
         layout=original['battle_layout']
         result_resource=unpack(RigAssetImporter.parts(self.disc.file(self.disc.dirs[18]))[0])
         result_flags=struct.unpack_from('<H',self.disc.file(self.disc.dirs[16]+1),0x22b6)[0]
@@ -327,7 +341,15 @@ class BattleAssetImporter(RigAssetImporter):
         controls=BattleRulesCompiler.control_tables(self.disc)
         boot=self.disc.executable();boot_load=struct.unpack_from('<I',boot,24)[0]
         controls['marker_colors']=[min(255,((struct.unpack_from('<h',boot,2048+0x800523f0-boot_load+phase*64*4)[0]+4096)>>6)+128) for phase in range(64)]
-        return dict(schema=1,field=self.field,formation=self.battle,
+        escort={}
+        if self.escort:
+            # Gear 0x11 belongs to no character, so the campaign keeps no record of it; the kernel's New Game
+            # block holds the record the loader copies (8006dfac + 0x11*0xa4 = state+978+0x11*0xa4).
+            data=self.disc.file(self.disc.dirs[16]+1);base=0x978+ESCORT_GUEST_GEAR*0xa4
+            escort=dict(escort=dict(slots=list(ESCORT_GUEST_SLOTS),character=ESCORT_GUEST_CHARACTER,gear=ESCORT_GUEST_GEAR,
+                gear_record={name:struct.unpack_from('<'+encoding,data,base+offset)[0] for name,(offset,encoding) in self.disc.GEAR_STATS.items()},
+                record=dict(ESCORT_GUEST_RECORD)))
+        return dict(schema=1,field=self.field,formation=self.battle,**escort,
             party_rows=list(self.configuration[4:7]),enemies=enemies,
             positions=[layout['positions'][str(row)] for row in range(4)],gear_positions=[layout['gear_positions'][str(row)] for row in range(8)],
             routes=[[layout['routes'][str(origin)][str(target)] for target in range(4)] for origin in range(4)],
@@ -733,7 +755,7 @@ class BattleAssetImporter(RigAssetImporter):
         # battle_parties). The declared roster says which bodies can stand there; the formation's own
         # data (event script, flags) selects the linker.
         roster=getattr(self,'roster',None)
-        if self.configuration[1]&ESCORT_FLAG:raise ValueError('This formation fields party slot 0 beside two guest Gears (801e5384); guest slots are not converted.')
+        if self.escort and (roster is None or not roster.mounted):raise ValueError('This formation fields party slot 0 beside two guest Gears (801e5384); it needs a mounted party.')
         scripted=bool(self.configuration[1]&0x20)
         if roster is not None and roster.scene is None and not roster.mounted and not roster.both_forms and (not scripted or self.on_foot_event() is not None):
             import shutil
