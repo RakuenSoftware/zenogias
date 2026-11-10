@@ -48,7 +48,10 @@ class BattleEnemyCompiler:
         return compiler
 
     # Entity-record fields reached through 80079ed8 (bytes) and 8007a280 (words).
-    BYTE_PROPERTIES={6:'agility',9:'ether'}
+    # Byte table 8006fb7c (24 cases at 80079f00..8007a23c): 2 Gear +3c (engine output, entity +e0), 4 +58,
+    # 5 +59, 6 +5a, 7 +2d, 9 +5b, 10 +5c, 11 +5e, 12 +5f, 13 +60. The others (+4, +56, +e3, +5d, +61, +64..+67,
+    # +13c, +b6, +140..+142) are not converted.
+    BYTE_PROPERTIES={2:'gear_engine_output',4:'attack',5:'defence',6:'agility',7:'armour',9:'ether',10:'ether_defence',11:'hit',12:'evade',13:'special_accuracy'}
     # Word table 8006fbdc (24 cases at 8007a2a8..8007a5e4, 0x24 bytes apart): 0 +4e, 1 +4c, 2..11 the status words
     # +7c..+8e, 12..20 +110..+12a, 21..23 the status words +34..+38.
     WORD_PROPERTIES={0:'max_hp',1:'hp',**{2+index:f'status{0x7c+2*index:x}' for index in range(10)},21:'status34',22:'status36',23:'status38'}

@@ -130,7 +130,7 @@ class BattleEnemyTests(unittest.TestCase):
         flow=self.compile('28 06 0a 77 28 09 2e 00 29 00 90 01 29 01 5e 01 29 03 ff ff fd ff ff ff')
         self.assertEqual([(effect['path'],effect['value']) for effect in self.effects(flow) if effect['op']=='set'],
             [(actor+['agility'],10),(actor+['ether'],0x2e),(actor+['max_hp'],400),(actor+['hp'],350),(actor+['status7e'],0xffff)])
-        for selector in (0,1,5,7,8,10,23,24):
+        for selector in (0,1,3,8,14,23,24):
             with self.subTest(byte=selector),self.assertRaisesRegex(ValueError,'byte-property'):self.compile(f'28 {selector:02x} 01 00 fd ff ff ff')
         for selector in (2,6,12,20,24):
             with self.subTest(word=selector),self.assertRaisesRegex(ValueError,'word-property'):self.compile(f'29 {selector:02x} 01 00 fd ff ff ff')
@@ -159,7 +159,7 @@ class BattleEnemyTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError,'self mask'):self.compile(code)
         for code in proven:
             source=bytes.fromhex(code);self.assertTrue(BattleEnemyCompiler(source,0,len(source),3).holds_self_mask(len(source)-8,source[-5]))
-        with self.assertRaisesRegex(ValueError,'byte-property'):self.compile('80 00 00 00 64 00 00 00 2b 01 05 00 fd ff ff ff')
+        with self.assertRaisesRegex(ValueError,'byte-property'):self.compile('80 00 00 00 64 00 00 00 2b 01 08 00 fd ff ff ff')
         with self.assertRaises(ValueError):self.compile('80 00 00 00 64 00 00 00 2b 10 09 00 fd ff ff ff')
 
     def test_placement_byte_and_reserve_condition(self):

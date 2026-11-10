@@ -75,6 +75,15 @@ public sealed class EnemyDecisionBindings : FlowStateSchema<XenoWorld,CombatComm
             // byte +5a agility, byte +5b ether, halfword +4e maximum HP and halfword +7e status immunity.
             Integer(actor+"agility",world=>world.Battle![selected].Character.Agility,(world,value)=>world.Battle![selected].Character.Agility=unchecked((byte)value));
             Integer(actor+"ether",world=>world.Battle![selected].Character.Ether,(world,value)=>world.Battle![selected].Character.Ether=unchecked((byte)value));
+            // The other bytes of table 8006fb7c that converted programs write: +58 +59 +2d +5c +5e +5f +60 and Gear +3c (entity +e0).
+            Integer(actor+"attack",world=>world.Battle![selected].Character.Attack,(world,value)=>world.Battle![selected].Character.Attack=unchecked((byte)value));
+            Integer(actor+"defence",world=>world.Battle![selected].Character.Defence,(world,value)=>world.Battle![selected].Character.Defence=unchecked((byte)value));
+            Integer(actor+"armour",world=>world.Battle![selected].Character.Armour,(world,value)=>world.Battle![selected].Character.Armour=unchecked((byte)value));
+            Integer(actor+"ether_defence",world=>world.Battle![selected].Character.EtherDefence,(world,value)=>world.Battle![selected].Character.EtherDefence=unchecked((byte)value));
+            Integer(actor+"hit",world=>world.Battle![selected].Character.Hit,(world,value)=>world.Battle![selected].Character.Hit=unchecked((byte)value));
+            Integer(actor+"evade",world=>world.Battle![selected].Character.Evade,(world,value)=>world.Battle![selected].Character.Evade=unchecked((byte)value));
+            Integer(actor+"special_accuracy",world=>world.Battle![selected].Character.SpecialAccuracy,(world,value)=>world.Battle![selected].Character.SpecialAccuracy=unchecked((byte)value));
+            Integer(actor+"gear_engine_output",world=>world.Battle![selected].Character.Gear.EngineOutput,(world,value)=>world.Battle![selected].Character.Gear.EngineOutput=unchecked((byte)value));
             Integer(actor+"max_hp",world=>world.Battle![selected].Character.MaxHp,(world,value)=>world.Battle![selected].Character.MaxHp=unchecked((ushort)value));
             Integer(actor+"status7e",world=>world.Battle![selected].Character.Status7e,(world,value)=>world.Battle![selected].Character.Status7e=unchecked((ushort)value));
             // Enemy command 69 (8007e674) rewrites the acting enemy's pending damage packet (800d2c54, 800d2c88).
