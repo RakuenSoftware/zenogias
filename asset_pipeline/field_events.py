@@ -1109,11 +1109,14 @@ class FieldEventCompiler:
                     # bits 5..7 (8007c298, 8007c9d4) and (flags0>>9)&3 against
                     # the jump-blocking bits 3..4 (8007c9c0, 80081f5c). OP16
                     # gives a party body 0x400 (on foot) or 0x200 (Gear).
-                    # 0x400 is also read by the sprite pass (800768ec), which
-                    # draws the body at a quarter scale in a Gear-graphics
-                    # field (800b2268), and the 0x600 bits by the field
-                    # snapshot restore (800a3e7c), which the kept scene has no
-                    # use for. The body's class follows the live flag.
+                    # 0x400 is also read by the contact-shadow pass (800764bc,
+                    # one quad per model-kind record): the quad is 0.75 of the
+                    # entity scale, and a quarter of that for a 0x400 body in a
+                    # Gear-graphics field (800768ec, 800b2268). No converted
+                    # field shows actor shadows yet. The 0x600 bits are read by
+                    # the field snapshot restore (800a3e7c), which the kept
+                    # scene has no use for. The body's class follows the live
+                    # flag.
                     command('actor.physics',dict(actor=str(self.actor)),False,dict(movement_class=['entities',str(self.actor),'movement_class']))
                 else:raise ValueError(f'Untranslated field flag behavior {bank}/{value:#x} at {pc:#x}')
             elif op in (0xcd,0xce):

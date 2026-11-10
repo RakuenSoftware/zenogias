@@ -65,10 +65,10 @@ public partial class PlayerControlContracts : Node, IFlowPresentation<XenoPresen
     private void SurfacePush()
     {
         // Triangle 0 (x > z) pushes a grounded body at 4 source units per frame (1.875 units per second) along +X.
-        var field = Scene("""{"schema":1,"presentation_hz":30,"models":[],"objects":[{"id":0,"position":[40,0,-40],"sprite":true}],"walkmeshes":[{"vertices":SQUARE,"triangles":[{"vertices":[0,2,1],"surface_push":{"speed":1.875,"heading":1.5707963267948966,"grounded":true,"airborne":false}},{"vertices":[0,3,2]}]}]}""".Replace("SQUARE", Square));
+        var field = Scene("""{"schema":1,"presentation_hz":30,"models":[],"objects":[{"id":0,"position":[40,0,-40],"sprite":true},{"id":1,"position":[60,0,-20],"sprite":true},{"id":2,"position":[70,0,-20],"sprite":true},{"id":3,"position":[80,0,-20],"sprite":true},{"id":4,"position":[90,0,-20],"sprite":true}],"walkmeshes":[{"vertices":SQUARE,"triangles":[{"vertices":[0,2,1],"surface_push":{"speed":1.875,"heading":1.5707963267948966,"grounded":true,"airborne":false}},{"vertices":[0,3,2]}]}]}""".Replace("SQUARE", Square));
         var world = World(0);
-        var bindings = Bind("""{"source":{"field":500,"variable_signed":{"1024":true}},"world":{"vars":{"1024":8192},"entities":{"0":ENTITY}},"catalog":[UPDATE,HALF,BOUND,TURN,UNIT]}"""
-            .Replace("ENTITY", Body(0)).Replace("UPDATE", Update("0"))
+        var bindings = Bind("""{"source":{"field":500,"variable_signed":{"1024":true}},"world":{"vars":{"1024":8192},"entities":{"0":ENTITY,"1":ENTITY,"2":DISABLED,"3":EXCLUDED,"4":ENTITY}},"catalog":[UPDATE,HALF,BOUND,TURN,UNIT]}"""
+            .Replace("ENTITY", Body(0)).Replace("DISABLED", Body(1)).Replace("EXCLUDED", Body(0x10000)).Replace("UPDATE", Update("0"))
             .Replace("HALF", Flow("half", """ "effects":[{"op":"set","path":["presentation","surface_push","scale"],"value":2048}] """))
             .Replace("BOUND", Flow("bound", """ "effects":[{"op":"copy","path":["presentation","surface_push","scale"],"value_path":["vars","1024"]}] """))
             .Replace("TURN", Flow("turn", """ "effects":[{"op":"set","path":["presentation","surface_push","heading"],"value":1024}] """))
@@ -84,7 +84,11 @@ public partial class PlayerControlContracts : Node, IFlowPresentation<XenoPresen
             return field.Actors["0"].Position - start;
         }
         var pushing = new Vector3(40, 0, -40); var still = new Vector3(-40, 0, 40);
+        state.Entities[2].Enabled = false; state.Entities[4].Flags4 = 0x200;
         var rest = Carry(0, pushing, 0); if (!Near(rest.X, 1.875f) || !Near(rest.Z, 0)) throw new Exception("A pushing triangle did not carry the standing body: " + rest);
+        // 80081234: every enabled body is pushed; flags0 0x1 / 0x10000 and flags4 & 0x600 == 0x200 bodies are not.
+        if (!Near(field.Actors["1"].Position.X, 61.875f) || !Near(field.Actors["1"].Position.Z, -20)) throw new Exception("A pushing triangle did not carry a standing bystander: " + field.Actors["1"].Position);
+        if (field.Actors["2"].Position.X != 70 || field.Actors["3"].Position.X != 80 || field.Actors["4"].Position.X != 90) throw new Exception("A disabled or excluded body was pushed: " + field.Actors["2"].Position + field.Actors["3"].Position + field.Actors["4"].Position + " " + state.Entities[2].Flags0 + " " + state.Entities[4].Flags4);
         var plain = Carry(0, still, 1); if (!plain.IsZeroApprox()) throw new Exception("A plain triangle moved the standing body: " + plain);
         var walk = Carry(0x2000, pushing, 0); if (!Near(walk.X, field.MovementSpeed + 1.875f)) throw new Exception("The push did not add to the pad walk: " + walk);
         Run(1); var half = Carry(0, pushing, 0);
@@ -107,7 +111,7 @@ public partial class PlayerControlContracts : Node, IFlowPresentation<XenoPresen
         }
         if (bytes != 0) throw new Exception("Surface pushing allocates: " + bytes);
         state.Events = null; field.Free();
-        GD.Print("XENO_SURFACE_PUSH_PASS runtime_bytes=", bytes, " updates=1024 standing_carry=1 plain_triangle_still=1 adds_to_walk=1 literal_half=1 bound_double=1 negative_reverses=1 walk_unscaled=1 heading_quarter_turn=1");
+        GD.Print("XENO_SURFACE_PUSH_PASS runtime_bytes=", bytes, " updates=1024 standing_carry=1 bystander_carried=1 disabled_bodies_still=1 plain_triangle_still=1 adds_to_walk=1 literal_half=1 bound_double=1 negative_reverses=1 walk_unscaled=1 heading_quarter_turn=1");
     }
 
     /// <summary>fe d9: a nonzero byte turns every pad heading by half a turn (table 800adf88).</summary>
