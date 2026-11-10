@@ -50,6 +50,68 @@ class BattleEffectCompiler:
         self.shared_locals={}
         self.constant_locals={}
         self.pause_locals=set()
+        self.ribbon_swatches=set()
+        self._ribbon_samples=None
+
+    def ribbon_swatch(self,bank,frame):
+        """The 8x8 4-bit texels and STP state of a 800b4edc capture of `frame` in sprite `bank`.
+
+        The capture copies VRAM at the frame's first piece; a battle sprite uploads each piece's tile
+        rows unchanged (8001dc74), so texels 0-7 of rows 0-7 are the tile's first four bytes of each of
+        its first eight rows read as nibbles. The CLUT copy starts at x = clut&0x3f (the palette number,
+        not its halfword column) of the bank's palette row, which holds every palette of the bank in
+        order (uploadCharacterSprite), so palette p >0 is read 15 entries early.
+        """
+        sprite=self.sprites.get(bank)
+        if sprite is None or sprite.prebacked or not 1<=frame<=sprite.frame_count:raise ValueError('A ribbon capture needs a streamed sprite frame.')
+        data=sprite.data;base=sprite.frames+struct.unpack_from('<H',data,sprite.frames+frame*2)[0]
+        count=data[base]&63
+        if not count:raise ValueError('A ribbon capture needs a drawn frame.')
+        cursor=base+6+count*4
+        while data[cursor]&0x80:
+            control=data[cursor];cursor+=1
+            if control&0x40:cursor+=(2 if control&0x20 else 0)+(1 if control&0x10 else 0);continue
+            cursor+=(1 if control&1 else 0)+(1 if control&2 else 0)
+        flags=data[cursor]
+        tile=sprite.frames+struct.unpack_from('<H',data,base+6)[0]*4
+        width,height,depth=struct.unpack_from('<BBH',data,tile)
+        row_bytes=width//2 if depth&1==0 else width
+        if row_bytes<4 or height<8:raise ValueError('A ribbon capture reaches VRAM outside its first tile.')
+        palettes=struct.unpack_from('<H',data,sprite.palette)[0];number=flags&15
+        if number+16>palettes*16:raise ValueError('A ribbon CLUT capture reaches beyond the palette row.')
+        row=np.frombuffer(data,dtype='<u2',count=palettes*16,offset=sprite.palette+4)
+        colors=row[number:number+16]
+        pixels=bytearray();used=set()
+        for y in range(8):
+            raw=data[tile+4+y*row_bytes:tile+4+y*row_bytes+4]
+            for x in range(8):
+                value=int(colors[(raw[x//2]>>(4*(x&1)))&15]);used.add(value)
+                pixels+=bytes((((value>>shift)&31)*255//31 for shift in (0,5,10)))+bytes((0 if value==0 else 255,))
+        semi={value>>15 for value in used if value}
+        if len(semi)>1:raise ValueError('A ribbon swatch mixes opaque and semi-transparent texels.')
+        return bytes(pixels).hex(),bool(semi and semi.pop())
+
+    def ribbon_samples(self,point_scale):
+        """Weights of the 17 drawn points over the five drawing anchors (800c08cc with five points).
+
+        `point_scale` is the ratio of a ribbon control point (800b50d4) to the drawn anchor.
+        """
+        if not 0<point_scale<=1:raise ValueError('Invalid ribbon point scale.')
+        if self._ribbon_samples is None:
+            from .xenogears_disc import unpack
+            overlay=unpack(self.disc.file(38));table=0x800c37e8-0x8006faf0
+            if struct.unpack_from('<I',overlay,0x800c3a68-0x8006faf0)[0]!=0x800c37e8:raise ValueError('Unexpected battle spline table.')
+            rows=[]
+            for kind,first in ((0,0),(4,1)):
+                for step in range(8):
+                    weights=struct.unpack_from('<4i',overlay,table+(kind*8+step)*16)
+                    row=[0.0]*5
+                    # GPF sf=1 scales each control point by weight/4096.
+                    for index,weight in enumerate(weights):row[first+index]=weight/4096
+                    rows.extend(row)
+            rows.extend([0,0,0,0,1])
+            self._ribbon_samples=rows
+        return [weight*point_scale for weight in self._ribbon_samples]
 
     def source(self,bank):
         if bank not in self.sources:
@@ -761,12 +823,17 @@ class BattleEffectCompiler:
                         if identity in self.constant_locals or identity in self.pause_locals:raise ValueError('Mutable indexed byte requires a live operand.')
                         if identity is not None:state['external_values'].pop(address,None)
                         emit(effects=[dict(op='math',path=path,operator='add',value=value,bits=8,signed=False)])
+                        if identity in state.get('ribbon_layers',{}):
+                            emit([dict(type='sprite.ribbon.layer',args=dict(id=state['ribbon_layers'][identity][0],layer=state['ribbon_layers'][identity][1]),args_from=dict(behind=path))])
                         self.dynamic_controllers.add(identifier)
                         continue
                     if identity in self.constant_locals and self.constant_locals[identity]!=value:raise ValueError(f'A mutable shared drawing operand needs live conversion: bank={bank} address={address:#x} old={self.constant_locals[identity]} new={value} owner={identifier}.')
                     if identity in self.pause_locals and value>=128:raise ValueError('A mutable shared global-pause operand needs live conversion.')
                     if identity is not None:state['external_values'][address]=value
                     emit(effects=[dict(op='set',path=path,value=value)])
+                    if identity in state.get('ribbon_layers',{}):
+                        # The ribbon reads its layer bytes while drawing (800b52bc).
+                        emit([dict(type='sprite.ribbon.layer',args=dict(id=state['ribbon_layers'][identity][0],layer=state['ribbon_layers'][identity][1],behind=value!=0))])
                     if op==0xe6:
                         if identity is not None or not 0<=address+1<15:raise ValueError('Untranslated wide sprite byte store.')
                         following=own+['locals',str(address+1)];self.world[identifier].setdefault('locals',{}).setdefault(str(address+1),0)
@@ -963,6 +1030,7 @@ class BattleEffectCompiler:
                 emit(effects=[dict(op='add',path=generation,value=1)])
             elif op==0xba:
                 mode_value=data[pc]&7;pc+=1
+                state['semi_mode']=mode_value
                 blend={0:'mix',1:'mix',2:'add',3:'subtract',4:'add',5:'mix',6:'add',7:'subtract'}[mode_value]
                 # PS1 ABR0 averages foreground and background. Treating this
                 # as an opaque native mix turns smoke into solid grey chunks.
@@ -1262,6 +1330,51 @@ class BattleEffectCompiler:
                 offset=pc+struct.unpack_from('<h',data,pc)[0];pc+=2
                 x,y,z,ticks=data[offset:offset+4]
                 emit([dict(type='camera.shake',args=dict(amplitude=[x/64,-y/64,z/64],ticks=ticks*2,pattern='alternate',period=2))])
+            elif op==0xf9 and data[pc]==0x3d:
+                # Retail 800b450c -> 800b4edc (4-byte instruction, table 8004fc40): MoveImage of the 8x8
+                # halfwords at the drawing's first piece (u>>2 + page, v) to VRAM (0x3f0,0x1f0) and of 16
+                # CLUT halfwords from (clut&0x3f, clut>>6) to (0x3f0,0x1ee). The ribbon of EC 01 samples them.
+                if mode==15 or mode==9:raise ValueError('A ribbon texture capture needs a sprite drawing.')
+                pc+=3;self.ribbon_swatches.add(self.ribbon_swatch(sprite_bank,frame))
+            elif op==0xec and data[pc]==0x01:
+                # Retail 800b4cb4: 8001fba4 resolves the operand byte, 800b572c starts the ribbon task
+                # (update 800b5588, draw 800b56e4) on the object's owner. Its five control points are the
+                # current frame's subgroups 1,2,3,5,6 (table 800c356c), x*scale>>13 (800b50d4), where the
+                # sprite draw places the same subgroup at (x<<k)*scale>>12 (8001e520, k = object +0x40 bits
+                # 8-12, the drawing scale this compiler keeps as state['scale']). Each update the head takes its point and the others move half way
+                # (rounded toward zero) when the frame changes their targets. The draw callback runs
+                # 800c08cc: spline weights (table at *800c3a68, GTE GPF sf=1, so four times the weighted
+                # points) for kinds 0 and 4 over points 0-3 and 1-4, eight steps each, then point 4 itself.
+                # 800b51b0 draws each segment as a POLY_FT4 of operand byte 0 pixels (0 -> 4, 800b57a8)
+                # perpendicular to the screen direction, joined to the previous one, texture column
+                # u=0xc0+n&7, v=0xf0..0xf7 of the captured swatch, colour 0xf0, semi-transparent with
+                # ABR (mode-1)&3 of the object's mode byte, at OT depth +2 when operand byte n/8 is set
+                # (behind the drawing) and -2 when clear.
+                if mode not in (0,14):raise ValueError('A ribbon needs an ordinary sprite owner.')
+                selector=data[pc+1];pc+=2
+                if not selector&128:raise ValueError('Untranslated stack-local ribbon operand.')
+                address=state.get('data_window',-len(data)-128)+(selector&127)
+                if not 0<=address<len(data)-1:raise ValueError('Missing ribbon operand window.')
+                if len(self.ribbon_swatches)!=1:raise ValueError('A ribbon needs exactly one captured swatch.')
+                (swatch,stp),=self.ribbon_swatches
+                paths=[]
+                for offset in (0,1):
+                    identity=(bank,address+offset)
+                    if identity not in self.shared_locals:
+                        values=self.world.setdefault('_shared',dict(bytes=[]))['bytes'];self.shared_locals[identity]=len(values);values.append(data[address+offset])
+                    paths.append(['battle_effects','_shared','bytes',str(self.shared_locals[identity])])
+                abr=(state.get('semi_mode',0)-1)&3 if state.get('semi_mode',0) else 0
+                blend,opacity=('mix',0.5) if abr==0 else ('add',1.0) if abr==1 else ('subtract',1.0) if abr==2 else ('add',0.25)
+                if not stp:blend,opacity='mix',1.0
+                ribbon='ribbon.'+owner
+                state['ribbon_layers']={(bank,address+offset):(ribbon,offset) for offset in (0,1)}
+                emit([dict(type='sprite.ribbon',args=dict(id=ribbon,actor=actor,anchors=[1,2,3,5,6],samples=self.ribbon_samples(1/(2*state['scale'])),reference_height=224,texture=dict(width=8,height=8,rgba=swatch),columns=8,row_span=7/8,color=[240/128]*3+[opacity],blend=blend,snapped=1,follow=0.5,quantum=1/64,segments_per_layer=8,layer_depth=2/64),args_from=dict(width_byte=paths[0],layer_0=paths[0],layer_1=paths[1]))])
+                if not any(command['type']=='sprite.ribbon.clear' and command['args']['id']==ribbon for command in flow['end_commands']):
+                    flow['end_commands'].insert(0,dict(type='sprite.ribbon.clear',args=dict(id=ribbon)))
+            elif op==0xc3 and data[pc]==0x02:
+                # Retail 800b4d04: 8001d0a4 finds the owner's task running update 800b5588 and ends it.
+                pc+=1;state.pop('ribbon_layers',None)
+                emit([dict(type='sprite.ribbon.clear',args=dict(id='ribbon.'+owner))])
             elif op==0xf9 and data[pc]==0x3a:
                 pc+=1;offset=pc+struct.unpack_from('<h',data,pc)[0];pc+=2
                 red,green,blue,ticks,mode_value,weight=data[offset:offset+6]
