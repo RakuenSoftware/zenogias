@@ -792,25 +792,28 @@ class BattleEffectCompiler:
                         del command['args'][argument];command['args_from']={argument:list(context['target_path'])}
                     emit([command])
                     continue
-                if kind not in (0x92,0x93,0x94,0x95,0xa2,0xa3,0xd4,0xd5,0xe2,0xe3):raise ValueError(f'Untranslated battle effect target attachment {kind:#x} at {start:#x}: owner={identifier} parent={parent} mode={mode}.')
-                origin_attachment=kind in (0xa2,0xa3,0xe2,0xe3)
+                # Retail 800202f4 dispatches kind&0x3f through 800185a8 for the
+                # offset, then 80020a74 moves (0x40) instead of placing.
+                offset_kind,moving=kind&0xbf,bool(kind&0x40)
+                if offset_kind not in (0x92,0x93,0x94,0x95,0xa2,0xa3):raise ValueError(f'Untranslated battle effect target attachment {kind:#x} at {start:#x}: owner={identifier} parent={parent} mode={mode}.')
+                origin_attachment=offset_kind in (0xa2,0xa3)
                 target=context['context']['origin' if origin_attachment else 'target']
                 if target not in self.geometry:raise ValueError('Battle effect target dimensions were not supplied.')
                 attachment=dict(type='actor.attach',args=dict(actor=actor,target=target,offset=[0,0,0],follow=False,position_quantum=1/64,position_rounding=['floor','ceil','floor']))
-                if kind in (0xd4,0xd5,0xe2,0xe3):attachment=dict(type='actor.motion',args=dict(actor=actor,destination_from_actor=target,capture_destination=True,position_quantum=1/64,destination_offset=[0,0,0]))
+                if moving:attachment=dict(type='actor.motion',args=dict(actor=actor,destination_from_actor=target,capture_destination=True,position_quantum=1/64,destination_offset=[0,0,0]))
                 if not origin_attachment and context.get('target_path'):
-                    target_arg='destination_from_actor' if kind in (0xd4,0xd5,0xe2,0xe3) else 'target'
+                    target_arg='destination_from_actor' if moving else 'target'
                     del attachment['args'][target_arg];attachment['args_from']={target_arg:list(context['target_path'])}
                 # Retail80020578 subtracts the full unsigned core38 extent;
                 # Noah's half-extent transcription is incorrect. The target's
                 # signed integer XYZ words are read before adding this offset.
-                extent_path=(context.get('target_height_path') or self.geometry[target].get('height_path')) if kind==0x92 else ((None if origin_attachment else context.get('target_extent_path')) or self.geometry[target].get('extent_path'))
+                extent_path=(context.get('target_height_path') or self.geometry[target].get('height_path')) if offset_kind==0x92 else ((None if origin_attachment else context.get('target_extent_path')) or self.geometry[target].get('extent_path'))
                 if extent_path:
                     self.world[identifier]['attachment_extent']=0;self.world[identifier]['attachment_y']=0
                     self.dynamic_controllers.add(identifier)
-                    attachment.setdefault('args_from',{})['destination_offset_y' if kind in (0xd4,0xd5,0xe2,0xe3) else 'offset_y']=own+['attachment_y']
+                    attachment.setdefault('args_from',{})['destination_offset_y' if moving else 'offset_y']=own+['attachment_y']
                     extent_effects=[dict(op='copy',path=own+['attachment_extent'],value_path=list(extent_path),rounding='floor',bits=16,signed=False)]
-                    if kind==0x93:
+                    if offset_kind==0x93:
                         # Retail800204f4 uses height - trunc((height-extent)/2).
                         height_path=context.get('target_height_path') or self.geometry[target].get('height_path')
                         if not height_path:raise ValueError('Battle effect target frame height was not supplied.')
@@ -820,11 +823,11 @@ class BattleEffectCompiler:
                             dict(op='math',path=own+['attachment_extent'],operator='sub',value_path=own+['attachment_height'],bits=32,signed=True),
                             dict(op='math',path=own+['attachment_extent'],operator='div',value=2,bits=32,signed=True),
                             dict(op='math',path=own+['attachment_extent'],operator='add',value_path=own+['attachment_height'],bits=32,signed=True)])
-                    if kind in (0x95,0xa3,0xd5,0xe3):extent_effects.extend([dict(op='math',path=own+['attachment_extent'],operator='add',value=1,bits=32,signed=False),dict(op='math',path=own+['attachment_extent'],operator='div',value=2,bits=32,signed=False)])
+                    if offset_kind in (0x95,0xa3):extent_effects.extend([dict(op='math',path=own+['attachment_extent'],operator='add',value=1,bits=32,signed=False),dict(op='math',path=own+['attachment_extent'],operator='div',value=2,bits=32,signed=False)])
                     emit([attachment],extent_effects+[dict(op='copy',path=own+['attachment_y'],value_path=own+['attachment_extent'],scale=1/64)])
                 else:
-                    if kind in (0x92,0x93):raise ValueError('Battle effect target frame dimensions were not supplied.')
-                    height=int(self.geometry[target].get('extent',self.geometry[target]['height'])*64);attachment['args']['destination_offset' if kind in (0xd4,0xd5,0xe2,0xe3) else 'offset'][1]=((height+1)//2 if kind in (0x95,0xa3,0xd5,0xe3) else height)/64
+                    if offset_kind in (0x92,0x93):raise ValueError('Battle effect target frame dimensions were not supplied.')
+                    height=int(self.geometry[target].get('extent',self.geometry[target]['height'])*64);attachment['args']['destination_offset' if moving else 'offset'][1]=((height+1)//2 if offset_kind in (0x95,0xa3) else height)/64
                     emit([attachment])
             elif op==0xbf:
                 size=data[pc];pc+=1

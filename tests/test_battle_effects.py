@@ -101,6 +101,21 @@ class BattleEffectsTests(unittest.TestCase):
             self.assertEqual(len(set(program['source']['symbols'])),len(program['source']['symbols']))
         self.assertEqual(published[0],published[1])
 
+    def test_target_height_attachment_moves_with_flag_0x40(self):
+        # 800202f4 indexes kind&0x3f for the offset; 80020a74 moves on 0x40.
+        geometry={'4':dict(height_path=['battle_frames','4','frame_height'],extent_path=['battle_frames','4','frame_extent'])}
+        for kind,moving in ((0x92,False),(0xd2,True)):
+            compiler=BattleEffectCompiler(None,geometry)
+            compiler.sources[None]=struct.pack('<2H',0,2)+bytes((0xbc,kind,0x8e))
+            compiler.sprites[None]=SimpleNamespace(frame=lambda number:None,frame_count=1)
+            result=compiler.controller('attached',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='0',target='4')))
+            edges=[edge for node in result['flow']['nodes'].values() for edge in node['transitions']]
+            command=next(command for edge in edges for command in edge.get('commands',[]) if command['type'] in ('actor.attach','actor.motion'))
+            self.assertEqual(command['type'],'actor.motion' if moving else 'actor.attach')
+            self.assertIn('destination_offset_y' if moving else 'offset_y',command['args_from'])
+            reads=[effect['value_path'] for edge in edges for effect in edge.get('effects',[]) if effect['op']=='copy' and effect['path'][-1]=='attachment_extent']
+            self.assertEqual(reads,[['battle_frames','4','frame_height']])
+
     def test_serial_attack_binds_live_target_without_recompiling_sprite_program(self):
         source=bytearray(68)
         struct.pack_into('<H',source,0,30)
