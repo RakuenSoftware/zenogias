@@ -762,6 +762,23 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             if(!applied)battle.Damage[target.Slot].Type=6;
             return CommandResult.Success;
         }
+        if(arguments.Operation==CombatOperation.ClearStatus)
+        {
+            // Retail result kind 5 (80095bac). The recipient is always the entity record itself
+            // (800c3e34), on foot or mounted, and the roll is always drawn.
+            var attacker=arguments.Attacker;var target=arguments.Target;
+            if(attacker==null || target==null || !ReferenceEquals(battle[attacker.Slot],attacker) || !ReferenceEquals(battle[target.Slot],target) || !attacker.Filled || !target.Filled)return new(false,"Invalid combat participant.");
+            foreach(ref var damage in battle.Damage.AsSpan()){damage.Type=-1;damage.Amount=0;}
+            uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;
+            if(arguments.Accuracy<(int)((seed>>16)&32767)%100){battle.Damage[target.Slot].Type=6;return CommandResult.Success;}
+            var actor=target.Character;int mask=arguments.Mask;
+            if((mask&0x80)!=0)actor.Status7c&=0xc000;
+            if((mask&0x40)!=0){actor.Status80=0;actor.CommandsEnabled&=0xffdf;}
+            if((mask&0x20)!=0)actor.Status84=0;
+            if((mask&0x10)!=0)actor.Status88=0;
+            if((mask&0x08)!=0)actor.Status8c=0;
+            return CommandResult.Success;
+        }
         if(arguments.Operation is CombatOperation.Healing or CombatOperation.ResourceDamage or CombatOperation.Recovery or CombatOperation.GearRepair)
         {
             var attacker=arguments.Attacker;var target=arguments.Target;

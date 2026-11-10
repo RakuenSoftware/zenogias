@@ -27,6 +27,8 @@ internal static class DamageContracts
                 if(slot>=3)participant.SetEnemy(new CharacterState(slot));var actor=participant.Character;
                 actor.Mounted=row.GetProperty("mounted").GetBoolean();actor.Hp=row.GetProperty("hp").GetInt64();actor.MaxHp=row.GetProperty("max_hp").GetInt64();actor.Ep=row.GetProperty("ep").GetInt64();actor.MaxEp=row.GetProperty("max_ep").GetInt64();
                 actor.Status7e=row.TryGetProperty("status7e",out var immunity)?immunity.GetInt32():0;
+                actor.Status80=row.TryGetProperty("status80",out var status80)?status80.GetInt32():0;actor.Status84=row.TryGetProperty("status84",out var status84)?status84.GetInt32():0;
+                actor.Status8c=row.TryGetProperty("status8c",out var status8c)?status8c.GetInt32():0;actor.CommandsEnabled=row.TryGetProperty("commands_enabled",out var enabled)?enabled.GetInt32():0;
                 actor.Status7c=row.GetProperty("status7c").GetInt32();actor.Status88=row.GetProperty("status88").GetInt32();actor.Status8a=row.GetProperty("status8a").GetInt32();actor.SpecialAccuracy=row.GetProperty("special_accuracy").GetInt32();
                 actor.Gear.Hp=row.GetProperty("gear_hp").GetInt64();actor.Gear.MaxHp=row.GetProperty("gear_max_hp").GetInt64();actor.Gear.Status7c=row.GetProperty("gear_status7c").GetInt32();actor.Gear.Fuel=row.GetProperty("fuel").GetInt64();actor.Gear.MaxFuel=row.GetProperty("max_fuel").GetInt64();
                 participant.Row=row.GetProperty("row").GetInt32();participant.Member=row.GetProperty("member").GetInt32();
@@ -81,7 +83,7 @@ internal static class DamageContracts
                     }
                     else
                     {
-                        var actor=battle[slot].Character;actual=field switch { "hp"=>actor.Hp,"ep"=>actor.Ep,"gear_hp"=>actor.Gear.Hp,"status7c"=>actor.Status7c,"gear_status7c"=>actor.Gear.Status7c,"fuel"=>actor.Gear.Fuel,_=>throw new Exception("Unknown original damage participant assertion.") };
+                        var actor=battle[slot].Character;actual=field switch { "hp"=>actor.Hp,"ep"=>actor.Ep,"gear_hp"=>actor.Gear.Hp,"status7c"=>actor.Status7c,"status80"=>actor.Status80,"status84"=>actor.Status84,"status88"=>actor.Status88,"status8c"=>actor.Status8c,"commands_enabled"=>actor.CommandsEnabled,"gear_status7c"=>actor.Gear.Status7c,"fuel"=>actor.Gear.Fuel,_=>throw new Exception("Unknown original damage participant assertion.") };
                     }
                 }
                 else if(path[0].GetString()=="random_seed")actual=world.RandomSeed;

@@ -89,6 +89,35 @@ def retail_result(overlay,attack,state,attacker,target,status=None):
     return seed,{str(i):dict(type=types[i],amount=amounts[i]) for i in range(11)}
 
 
+CLEARED=((0x7a,'commands_enabled'),(0x7c,'status7c'),(0x80,'status80'),(0x84,'status84'),(0x88,'status88'),(0x8c,'status8c'))
+
+
+def retail_clear(overlay,attack,state,target):
+    """Run result kind 5 (80095bac) on the target entity record; only the kernel rand() is supplied."""
+    from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
+    from unicorn.mips_const import UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_PC
+    cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
+    assert struct.unpack_from('<I',overlay,0x800c348c+5*4-0x8006faf0)[0]==0x80095bac
+    cpu.mem_write(0x6faf0,overlay);cpu.mem_write(0xc3dfc,struct.pack('<I',0x80100000));cpu.mem_write(0x100000,attack)
+    cpu.mem_write(0xc3e34,struct.pack('<I',0x80100400));cpu.mem_write(0xc34b0,struct.pack('<I',0x80110000));cpu.mem_write(0xc3e50,bytes([target]))
+    actor=state['battle_slots'][str(target)];record=bytearray(b'\xa5'*0x170)
+    for offset,field in CLEARED:struct.pack_into('<H',record,offset,actor[field])
+    cpu.mem_write(0x100400,bytes(record));cpu.mem_write(0x115fa0,b'\xff'*11);cpu.mem_write(0x115f6c,bytes(44))
+    seed=state['random_seed'];draws=0
+    def random(machine,address,size,context):
+        nonlocal seed,draws
+        seed=(seed*1103515245+12345)&0xffffffff;draws+=1
+        machine.reg_write(UC_MIPS_REG_V0,(seed>>16)&32767);machine.reg_write(UC_MIPS_REG_PC,machine.reg_read(UC_MIPS_REG_RA))
+    cpu.hook_add(UC_HOOK_CODE,random,begin=0x8003fa38,end=0x8003fa38)
+    cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.reg_write(UC_MIPS_REG_SP,0x801fe000)
+    cpu.emu_start(0x80095bac,0x801ff000,count=10000)
+    assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000 and draws==1
+    after=bytes(cpu.mem_read(0x100400,0x170));owned={offset+index for offset,_ in CLEARED for index in (0,1)}
+    assert all(after[index]==0xa5 for index in range(0x170) if index not in owned)
+    types=struct.unpack('<11b',cpu.mem_read(0x115fa0,11));assert bytes(cpu.mem_read(0x115f6c,44))==bytes(44)
+    return seed,{field:struct.unpack_from('<H',after,offset)[0] for offset,field in CLEARED},{str(i):dict(type=types[i],amount=0) for i in range(11)}
+
+
 def retail_apply(overlay,state):
     from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN
     from unicorn.mips_const import UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_A0,UC_MIPS_REG_PC
@@ -203,6 +232,18 @@ def main():
                         calculated=copy.deepcopy(state);calculated['random_seed']=seed_after;calculated['battle']['damage']=damage;calculated['battle_slots']['0']['status7c']=status[0]
                         add(f'retail_status_{mounted}_{immune}_{chance}_{rng}',state,expected=apply_reference(calculated))
                         cases[-1]['native_attack']=BattleRulesCompiler.attack_record(bytes(record))
+        # Result kind 5 (80095bac). Mask c0 with accuracy 100 is the record of battles 152:13/15.
+        for mask in (0xc0,0x80,0x40,0x20,0x10,0x08,0xf8,0x07,0xff,0):
+            for chance in (100,0,50):
+                for rng in (0,1,17):
+                    for mounted,statuses in ((False,0xffff),(True,0xffff),(False,0x5a5a)):
+                        record=bytearray(40);record[0x16]=5;record[0x1c]=chance;record[0x1d]=mask;record[0x20]=0x12
+                        state=world();state['random_seed']=rng;state['battle_slots']['0'].update(mounted=mounted,**{field:statuses for _,field in CLEARED})
+                        seed_after,cleared,damage=retail_clear(overlay,bytes(record),state,0)
+                        calculated=copy.deepcopy(state);calculated['random_seed']=seed_after;calculated['battle']['damage']=damage;calculated['battle_slots']['0'].update(cleared)
+                        add(f'retail_status_clear_{mask}_{chance}_{rng}_{mounted}_{statuses}',state,expected=apply_reference(calculated))
+                        cases[-1]['native_attack']=BattleRulesCompiler.attack_record(bytes(record))
+                        cases[-1]['expected'] += [dict(path=['battle_slots','0',field],value=value) for field,value in cleared.items()]+[dict(path=['random_seed'],value=seed_after)]
         state=world();state.update(copy.deepcopy(installed['initial_world']));state['battle'].update(attack_request=1,attack_actor=4,attack_target=0,attack_id=9)
         record=records[9*40:10*40];seed_after,damage=retail_result(overlay,record,state,4,0)
         calculated=copy.deepcopy(state);calculated['random_seed']=seed_after;calculated['battle']['damage']=damage
