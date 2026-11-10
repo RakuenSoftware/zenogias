@@ -693,7 +693,14 @@ class GearEventCompiler:
                 # setupMechaForEvent explicitly initializes this target's
                 # damage type to zero. The introductory scripted battle has
                 # no combat damage evaluation that changes it.
-                if context.get('cinematic_without_damage_display',False):
+                if arg==8:
+                    # 800acb50..800acb94: selector 8 ignores the result and requires every
+                    # recipient to be a Gear whose rig flag word (+4ah) has bit 2. With or
+                    # without a damage display, the result packet does not enter it.
+                    recipient=geometry.get(self.target,{})
+                    if recipient.get('rig') and 'rig_flags' not in recipient:raise ValueError('Unresolved recipient Gear rig flags.')
+                    selected=bool(recipient.get('rig')) and bool(recipient['rig_flags']&2)
+                elif context.get('cinematic_without_damage_display',False):
                     # Damage type zero is the HP/EP damage group, branch selector 0.
                     if arg not in (0,4,5):raise ValueError('Unresolved cinematic Gear damage branch.')
                     selected=arg==0
