@@ -1153,10 +1153,17 @@ class FieldEventCompiler:
                 target=self.actor if target==0xfb else target
                 if target>=self.actors:raise ValueError(f'Unresolved camera-relative facing actor {target:#x} at {pc:#x}')
                 commands.append(face(target))
+            elif op==0x67 and self.code[pc+1] in (0xfd,0xfe):
+                # 8009abfc -> 8009a958 resolves operand@1 with 8009cdb4 (fe/fd =
+                # second/third party actors) and skips an empty slot (0xff).
+                length=4;slot=str(0xff-self.code[pc+1]);angle=immediate(2)%8;following=self.node_name(pc+length,stack)
+                self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=['party_actors',slot],value=actor),commands=[dict(type='actor.face',args=dict(actor=str(actor),angle=angle,relative_camera=False),**{'await':False})],to=following) for actor in range(self.actors)]+[dict(automatic=True,to=following)])
+                queue.append((pc+length,stack));continue
             elif op in (0x67,0xaa):
                 length = 4 if op==0x67 else 2
                 target = self.code[pc+1] if op==0x67 else self.actor
                 target = self.actor if target==0xfb else self.player_actor if target==0xff else target
+                if target>=self.actors:raise ValueError(f'Unresolved facing actor {target:#x} at {pc:#x}')
                 value = immediate(2) if op==0x67 else self.code[pc+1]
                 command('actor.face',dict(actor=str(target),angle=(value+(4 if op==0xaa else 0))%8,relative_camera=op==0xaa))
             elif op==0xf8:

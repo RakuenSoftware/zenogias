@@ -24,6 +24,14 @@ class FieldEventsTests(unittest.TestCase):
             flow=FieldEventCompiler(bundle(bytes((opcode,0xfb,0))),field=69).compile()['flow']
             self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args'],dict(actor='0',visible=visible))
 
+    def test_direction_facing_resolves_party_slot_operands(self):
+        # 67 (8009abfc -> 8009a958): actor operand through 8009cdb4.
+        header=bytearray(0x84+3*64);struct.pack_into('<I',header,0x80,3)
+        flow=FieldEventCompiler(bytes(header)+bytes.fromhex('67fd0280 00'),field=69,actor=1).compile()['flow']
+        edges=flow['nodes']['pc.0000']['transitions']
+        self.assertEqual([edge.get('when') for edge in edges],[dict(path=['party_actors','2'],value=target) for target in range(3)]+[None])
+        self.assertEqual(edges[1]['commands'],[dict(type='actor.face',args=dict(actor='1',angle=2,relative_camera=False),**{'await':False})])
+
     def test_facing_resolves_party_slot_operands(self):
         # fe 17 (8009aa00): both operands through 8009cdb4; an empty slot skips.
         header=bytearray(0x84+3*64);struct.pack_into('<I',header,0x80,3)
