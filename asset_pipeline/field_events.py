@@ -3691,6 +3691,35 @@ def link_party_reinitialization(catalog,requests):
         initializer['cancel_wait_on_end']=True
 
 
+def bind_contact_shadows(catalog, sprite_actors):
+    """Give sprite actors the field contact shadow when their body initializer runs.
+
+    800764bc draws one shadow quad per actor record whose +0x58 has 0x40 set and 0x20 clear (the field object
+    table halfword, 800713a0; 80071540 sets 0x20 on load) while flags4 & 0x102a00, flags0 & 0x10000 and
+    +0x14 & 0x200002 are clear. The body initializers 0b (800a1624), 16 and fe 21 (800a08b8, 800a06e8) and fe 15
+    (800a14f0) clear both 0x20 and flags4 0x800; 93 does too but sets flags4 0x2000 (the Gear model path), which
+    hides the shadow. Hiding (23/25 set 0x20) is the actor's own visibility, which the engine shadow follows as a
+    child of the actor; fe 09 and fe c3/c4 (flags4 0x800) already switch it through actor.mecha_suppression.
+    The quad is 0.75 of the entity scale (the field document's shadow size, scaled with the actor). In a
+    Gear-graphics field (fe 1e sets 800b2268, 8009fbf0) 800768ec draws a quarter of that under a flags0 0x400
+    body, which the field document's single shadow size cannot express: such fields get no shadows here.
+    """
+    commands=[command for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
+    if any(command['type']=='party.graphics' and command['args'].get('gears') for command in commands):return
+    for flow in catalog:
+        for node in flow['nodes'].values():
+            for edge in node['transitions']:
+                commands=edge.get('commands')
+                if not commands:continue
+                extended=[]
+                for command in commands:
+                    extended.append(command)
+                    actor=command.get('args',{}).get('actor')
+                    if command['type'] in ('actor.sprite','actor.character','actor.rig') and actor is not None and int(actor) in sprite_actors:
+                        extended.append(dict(type='actor.shadow',args=dict(actor=actor,visible=command['type']!='actor.rig'),**{'await':False}))
+                edge['commands']=extended
+
+
 def save_prompt_text(menu_text, first):
     """Retail 801d2f4c draws menu text rows first..first+2: two question rows
     and a row holding both answers, left then right, split by spaces."""
@@ -3810,6 +3839,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     if errors and not tolerate_unsupported:
         raise ValueError(f'Field{field} translation incomplete: {errors[0]}')
     bind_save_prompts(catalog,disc)
+    bind_contact_shadows(catalog,{actor for actor in range(min(actor_count,object_count)) if struct.unpack_from('<H',bundle,0x190+actor*16)[0]&0x40})
     if field==4:
         # User-directed input overlay: the five introductory paragraphs advance
         # on their native dialogue receipt, not the original fixed reading hold.
