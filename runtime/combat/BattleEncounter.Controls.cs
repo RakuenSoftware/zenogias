@@ -58,7 +58,8 @@ public sealed partial class BattleEncounter
             }
             return false;
         }
-        if (controls.Menu==5 && direction>=0 && !State.FormationCommitted && State.SelectedTarget>=0)
+        // Retail 800819e0 locks the target cursor once an attack is accepted, on foot and in a Gear.
+        if (controls.Menu==5 && direction>=0 && !State.FormationCommitted && !(actor.Mounted && State.GearStep!=0) && State.SelectedTarget>=0)
         {
             var navigation=State.Navigation;navigation.Current=State.SelectedTarget;navigation.Direction=direction;navigation.Requested=checked(navigation.Requested+1);
             var moved=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.NavigateTarget));if (!moved.Succeeded) throw new InvalidOperationException(moved.Error);

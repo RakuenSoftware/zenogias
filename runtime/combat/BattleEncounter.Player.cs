@@ -55,7 +55,7 @@ public sealed partial class BattleEncounter
     /// </summary>
     private bool GearAttack(BattleParticipant actor,int cost,int target)
     {
-        var table=_gearAttacks[actor.Slot]!;int record=GearRecord(cost);if(record<0)return false;
+        var table=_gearAttacks[actor.Slot]!;int record=GearRecord(cost);if(record<0 || State.GearStep!=0 && target!=State.SelectedTarget)return false;
         ref readonly var attack=ref table[record];var gear=actor.Character.Gear;
         if(gear.Fuel<attack.Fuel)return false;
         gear.Fuel-=attack.Fuel;

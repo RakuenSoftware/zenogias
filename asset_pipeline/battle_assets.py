@@ -480,7 +480,8 @@ class BattleAssetImporter(RigAssetImporter):
                 for category,member in ((0,22),(1,23),(2,17),(3,50),(4,51)):
                     count=struct.unpack_from('<I',name_banks[member])[0]+1
                     references.update({str(category*256+identifier):(member,identifier) for identifier in range(1,min(count,256))})
-                for character in (0,1,2):
+                # System name banks 0..3 hold Fei's, Elly's, Citan's and Bart's Deathblow names; bank 20 their Ether names.
+                for character in (0,1,2,3):
                     count=struct.unpack_from('<I',name_banks[character])[0]+1
                     references.update({f'ability.0.{character}.{bit}':(character,bit) for bit in range(min(count,16))})
                     references.update({f'ability.1.{character}.{bit}':(20,character*16+bit) for bit in range(16)})
