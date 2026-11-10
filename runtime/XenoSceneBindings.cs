@@ -257,6 +257,8 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             var ready=new XenoPresentation(static (XenoWorld _,in PresentationReceipt __)=>Error.Ok); return _=>ready;
         }
         if (type == "gear_shop.open") return BindGearShop(command);
+        if (type == "party.organize") return BindPartyOrganization(command);
+        if (type == "name.entry") return BindNameEntry(command);
         if (type == "game.menu") return BindFieldMenu(command);
         if (type == "movie.play") return BindMovie(command);
         if (type == "battle.play") return BindBattleHandoff(command);

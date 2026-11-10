@@ -34,6 +34,7 @@ internal static class XenoDomainContracts
             Console.WriteLine($"XENO_TYPED_EFFECT_PROGRAM_PASS file={Path.GetFileName(argument[17..])} invocations={bindings.Field.Effects.Invocations.Length} motions={bindings.Field.Effects.Motions.Length}");
         }
         SaveContracts.Run();
+        FieldMenuContracts.Run();
         ShopContracts.Run();
         foreach (string argument in args.Where(static item => item.StartsWith("--title-program=", StringComparison.Ordinal))) Xeno.Tests.TitleSequenceContracts.Run(argument[16..]);
         {

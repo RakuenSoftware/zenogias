@@ -30,6 +30,8 @@
     <Compile Include="../../runtime/ShopState.cs" />
     <Compile Include="../../runtime/GearEquipmentCatalog.cs" />
     <Compile Include="../../runtime/GearShopState.cs" />
+    <Compile Include="../../runtime/FieldMenuStates.cs" />
+    <Compile Include="FieldMenuContracts.cs" />
     <Compile Include="GearEquipmentContracts.cs" />
     <Compile Include="../../runtime/combat/BattleState.cs" />
     <Compile Include="../../runtime/combat/BattleDrawings.cs" />

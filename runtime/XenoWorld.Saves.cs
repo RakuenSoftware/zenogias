@@ -17,6 +17,7 @@ public sealed partial class XenoWorld
         writer.WriteStartArray("script_registers"); foreach (ushort register in ScriptRegisters) writer.WriteNumberValue(register); writer.WriteEndArray();
         writer.WriteStartArray("active"); foreach (var member in Roster.Active) writer.WriteNumberValue(member.Id); writer.WriteEndArray();
         writer.WriteStartArray("characters"); foreach (var member in Roster.Active) member.WriteSave(writer); foreach (var member in Roster.Inactive) member.WriteSave(writer); writer.WriteEndArray();
+        writer.WritePropertyName("names"); Names.WriteSave(writer);
         writer.WritePropertyName("inventory"); Inventory.WriteSave(writer); writer.WriteEndObject();
     }
     public static XenoWorld ReadSave(JsonElement source)
@@ -28,6 +29,7 @@ public sealed partial class XenoWorld
             if(registers.GetArrayLength()!=world.ScriptRegisters.Length)throw new ArgumentException("A save has the wrong script register count.");
             int register=0;foreach(var value in registers.EnumerateArray())world.ScriptRegisters[register++]=value.GetUInt16();
         }
+        if(source.TryGetProperty("names",out var names))world.Names.ReadSave(names);
         var variables=source.GetProperty("variables");
         if (variables.GetArrayLength()!=world.Variables.Words.Length) throw new ArgumentException("A save has the wrong campaign word count.");
         int address=0; foreach (var word in variables.EnumerateArray()) { world.Variables.Write(address,word.GetUInt16()); address+=2; }

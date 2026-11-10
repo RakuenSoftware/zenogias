@@ -65,6 +65,16 @@ public partial class TitleLoop
             if(!GearShop.IsOpen && GearShop.Open(view)!=Error.Ok)throw new InvalidOperationException("Cannot present the Gear merchant invocation.");
             return;
         }
+        if(state.PartyOrganization.IsOpen)
+        {
+            if(!PartyOrganization.IsOpen && PartyOrganization.Open(view)!=Error.Ok)throw new InvalidOperationException("Cannot present the party organisation invocation.");
+            return;
+        }
+        if(state.NameEntry is { IsOpen:true })
+        {
+            if(!NameEntry.IsOpen && NameEntry.Open(view)!=Error.Ok)throw new InvalidOperationException("Cannot present the name-entry invocation.");
+            return;
+        }
         if (state.Menu.Receipt.HasValue)
         {
             if (state.Menu.Mode!=1) throw new InvalidOperationException("Unbound source game menu mode: "+state.Menu.Mode);
@@ -116,6 +126,29 @@ public partial class TitleLoop
             _scenes.RestorePresentationPoses();events.Drain();if(Failure==""){Paused=false;ApplyCampaignHandoff();}
         }
         catch(Exception error){FieldFailed("Gear merchant completion failed: "+error);}
+    }
+
+    public void FieldPartyOrganizationFinished(FieldView owner,in PresentationReceipt receipt)
+    {
+        if(FieldView!=owner || owner.ScriptEvents is not { } events || owner.ScriptState?.PartyOrganization is not { } organization || organization.Receipt!=receipt)return;
+        try
+        {
+            if(!organization.Finish(events,receipt))return;
+            if(organization.Changed)owner.PartyReorganized();
+            _scenes.RestorePresentationPoses();events.Drain();if(Failure==""){Paused=false;ApplyCampaignHandoff();}
+        }
+        catch(Exception error){FieldFailed("Party organisation completion failed: "+error);}
+    }
+
+    public void FieldNameEntryFinished(FieldView owner,in PresentationReceipt receipt)
+    {
+        if(FieldView!=owner || owner.ScriptEvents is not { } events || owner.ScriptState?.NameEntry is not { } names || names.Receipt!=receipt)return;
+        try
+        {
+            if(!names.Finish(events,receipt))return;
+            _scenes.RestorePresentationPoses();events.Drain();if(Failure==""){Paused=false;ApplyCampaignHandoff();}
+        }
+        catch(Exception error){FieldFailed("Name-entry completion failed: "+error);}
     }
 
     public void CancelFieldMovie(FieldView owner,in PresentationReceipt receipt)

@@ -1406,6 +1406,76 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'],[dict(type='compass.visible',args=dict(enabled=True),**{'await':False})])
         self.assertEqual(flow['nodes']['pc.0002']['transitions'][0]['commands'],[dict(type='compass.visible',args=dict(enabled=False),**{'await':False})])
 
+    def test_menu_button_gate_is_typed_field_state(self):
+        # 80093bb0 (fe 4f) clears and 80093bd4 (fe 50) sets 800b21d0.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('fe50 fe4f 00')),field=4).compile()['flow']
+        disable,enable=(flow['nodes'][name]['transitions'][0] for name in ('pc.0000','pc.0002'))
+        self.assertEqual(disable['effects'],[dict(op='set',path=['menu_disabled'],value=True)])
+        self.assertEqual(enable['effects'],[dict(op='set',path=['menu_disabled'],value=False)])
+        self.assertEqual((disable['commands'],enable['commands'],disable['source']['bytes'],enable['to']),([],[],'fe50','pc.0004'))
+
+    def test_control_release_and_seizure_also_write_the_menu_and_compass_bytes(self):
+        # 80093ac8 (fe 53) clears and 80093b10 (fe 54) sets both 800b21d0 and 800b21d1.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('fe54 fe53 00')),field=4).compile()['flow']
+        seize,release=(flow['nodes'][name]['transitions'][0] for name in ('pc.0000','pc.0002'))
+        self.assertIn(dict(op='set',path=['menu_disabled'],value=True),seize['effects'])
+        self.assertIn(dict(op='set',path=['menu_disabled'],value=False),release['effects'])
+        self.assertEqual([(command['type'],command['args']) for command in seize['commands']],[('control.enabled',dict(enabled=False)),('compass.visible',dict(enabled=False))])
+        self.assertEqual([(command['type'],command['args']) for command in release['commands']],[('control.enabled',dict(enabled=True)),('compass.visible',dict(enabled=True))])
+
+    def test_party_organisation_stores_its_entry_and_awaits_the_screen(self):
+        # 80093930: operand@2 -> variable 2 and its saved copies, menu request 1.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('fe560380 fe87 00')),field=71).compile()['flow']
+        edge=flow['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='party.organize',args={},**{'await':True})])
+        self.assertEqual(edge['effects'],[dict(op='set',path=['vars','2'],value=3),dict(op='set',path=['saved_entry'],value=3),dict(op='set',path=['menu_open'],value=True)])
+        self.assertEqual(edge['source']['bytes'],'fe560380')
+        waiting=flow['nodes'][edge['to']]['transitions'][0]
+        self.assertEqual((waiting['action'],waiting['to'],waiting['effects']),('event.complete','pc.0004',[dict(op='set',path=['menu_open'],value=False)]))
+        variable=FieldEventCompiler(bundle(bytes.fromhex('fe560404 00')),field=71).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual([effect['op'] for effect in variable['effects'][:2]],['copy','copy'])
+        self.assertEqual([(effect['path'],effect['value_path']) for effect in variable['effects'][:2]],[(['vars','2'],['vars','1028']),(['saved_entry'],['vars','1028'])])
+
+    def test_party_organisation_before_a_field_change_orders_both_invocations(self):
+        # 80093888: field@2, entry@4 as opcode 98, then the same menu request 1.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('fecf 2581 0280 00')),field=71).compile()['flow']
+        organize=flow['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(organize['commands'],[dict(type='party.organize',args={},**{'await':True})])
+        self.assertEqual((organize['to'],organize['source']['bytes']),('pc.0000.organize','fecf25810280'))
+        returned=flow['nodes']['pc.0000.organize']['transitions'][0]
+        self.assertEqual((returned['action'],returned['to'],returned['effects']),('event.complete','pc.0000.change',[dict(op='set',path=['menu_open'],value=False)]))
+        change=flow['nodes']['pc.0000.change']['transitions'][0]
+        self.assertEqual(change['commands'],[dict(type='field.change',args=dict(field=0x125,entry=2),**{'await':True})])
+        self.assertEqual(change['end'],'handoff')
+        self.assertNotIn('pc.0006',flow['nodes'])
+        bound=FieldEventCompiler(bundle(bytes.fromhex('fecf 0404 0280 00')),field=71).compile()['flow']['nodes']['pc.0000.change']['transitions'][0]['commands'][0]
+        self.assertEqual((bound['args'],bound['args_from']),(dict(entry=2),dict(field=['vars','1028'])))
+
+    def test_name_entry_awaits_its_installed_name_slot(self):
+        # 80093824: operand@2 -> 80059171, menu request 3.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('fe580780 fe581380 00')),field=71).compile()['flow']
+        chuchu,gear=(flow['nodes'][name]['transitions'][0] for name in ('pc.0000','pc.0004'))
+        self.assertEqual(chuchu['commands'],[dict(type='name.entry',args=dict(index=7),**{'await':True})])
+        self.assertEqual(gear['commands'],[dict(type='name.entry',args=dict(index=0x13),**{'await':True})])
+        self.assertIn(dict(op='set',path=['menu_open'],value=True),chuchu['effects'])
+        self.assertEqual(flow['nodes'][chuchu['to']]['transitions'][0]['effects'],[dict(op='set',path=['menu_open'],value=False)])
+        with self.assertRaisesRegex(ValueError,'Invalid original name slot'):FieldEventCompiler(bundle(bytes.fromhex('fe581f80 00')),field=71).compile()
+        with self.assertRaisesRegex(ValueError,'variable command operand'):FieldEventCompiler(bundle(bytes.fromhex('fe580404 00')),field=71).compile()
+
+    def test_name_slots_decode_the_menu_glyphs(self):
+        from asset_pipeline.name_entry import NameEntryImporter
+        raw=bytes.fromhex('2200440051001a002200440051000f000f000f00')
+        self.assertEqual(NameEntryImporter.decode(raw),'Chu-Chu')
+        self.assertEqual(NameEntryImporter.decode(bytes.fromhex('36004100480050003d00480048001a0012000f00')),'Weltall-2')
+        with self.assertRaisesRegex(ValueError,'Unverified name glyph'):NameEntryImporter.decode(bytes.fromhex('5700')+bytes.fromhex('0f00')*9)
+        importer=NameEntryImporter.__new__(NameEntryImporter)
+        importer.names=['Fei','Elly','Citan','Bart','Billy','Rico','Emeralda','Chu-Chu','Maria','Citan','Emeralda']+['Gear%d'%index for index in range(20)]
+        importer.table=bytes(0x20)+bytes([slot for index in range(31) for slot in ((2,2,9) if index==2 else (7,18,18) if index==7 else (index,index,index))])
+        self.assertEqual(importer.entry(7),dict(Index=7,Slots=[7,18],MaxLength=9,Default='Chu-Chu'))
+        self.assertEqual(importer.entry(2),dict(Index=2,Slots=[2,9],MaxLength=9,Default='Citan'))
+        self.assertEqual(importer.entry(19),dict(Index=19,Slots=[19],MaxLength=10,Default='Gear8'))
+        self.assertEqual([entry['Index'] for entry in importer.export_catalog([19,7,7])['Entries']],[7,19])
+
     def test_model_translation_binds_variables_as_signed_halfwords(self):
         code=struct.pack('<BBhHhB',0xfe,0x1d,6,0x400,-4,0xa0)+bytes([0])
         edge=FieldEventCompiler(bundle(code),field=4,static_models=(3,5)).compile()['flow']['nodes']['pc.0000']['transitions'][0]
