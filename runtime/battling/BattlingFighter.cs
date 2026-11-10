@@ -127,6 +127,9 @@ public sealed class BattlingGearRules
     public readonly byte[] MoveDamage=new byte[ComboStates];
     /// <summary>Rule record u8 +0x18: ether shot power; 0 = cannot shoot.</summary>
     public byte ShotPower;
+    /// <summary>Rule record u8 +6..+8: three of the four weights the opponent logic copies into its state block at
+    /// 80090c88 (0x80 in every retail record); the fourth is byte +9, MoveDamage[0].</summary>
+    public readonly byte[] ComputerWeights=new byte[3];
     /// <summary>Parameter block u8 +3: body radius of the fighter push.</summary>
     public byte BodyRadius;
     /// <summary>The combo table, indexed by combo state.</summary>
