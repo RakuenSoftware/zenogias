@@ -1711,6 +1711,32 @@ class FieldEventsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Invalid original name slot'):FieldEventCompiler(bundle(bytes.fromhex('fe581f80 00')),field=71).compile()
         with self.assertRaisesRegex(ValueError,'variable command operand'):FieldEventCompiler(bundle(bytes.fromhex('fe580404 00')),field=71).compile()
 
+    def test_save_prompt_awaits_the_save_point_menu_behind_its_two_questions(self):
+        # 80093790: 80059171 = 1, menu request 6 -> 801c57a4 (texts 0x7d and 0x80).
+        flow=FieldEventCompiler(bundle(bytes.fromhex('feda fe87 00')),field=71).compile()['flow']
+        edge=flow['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='game.menu',args=dict(mode=1,save_prompt=dict(question=0x7d,confirmation=0x80)),**{'await':True})])
+        self.assertIn(dict(op='set',path=['menu_open'],value=True),edge['effects'])
+        self.assertEqual(flow['nodes'][edge['to']]['transitions'][0]['effects'],[dict(op='set',path=['menu_open'],value=False)])
+
+    def test_save_prompt_text_takes_three_menu_rows(self):
+        from asset_pipeline.field_events import save_prompt_text
+        def block(rows):
+            encoded=[bytes(ord(c)-ord('A')+32 if c.isupper() else ord(c)-ord('a')+61 if c.islower() else 16 if c==' ' else 96 for c in row)+b'\0' for row in rows]
+            offset=4+2*len(rows);offsets=[]
+            for text in encoded:offsets.append(offset);offset+=len(text)
+            return struct.pack('<I',len(rows)-1)+struct.pack(f'<{len(rows)}H',*offsets)+b''.join(encoded)
+        from asset_pipeline.text import messages
+        text=block(['Save?','  ','    No       Yes'])
+        self.assertEqual([row['text'] for row in messages(text)],['Save?','  ','    No       Yes'])
+        self.assertEqual(save_prompt_text(text,0),dict(lines=['Save?'],choices=['No','Yes']))
+        with self.assertRaisesRegex(ValueError,'outside the menu text'):save_prompt_text(text,1)
+        with self.assertRaisesRegex(ValueError,'two answers'):save_prompt_text(block(['Save?',' ','Yes']),0)
+
+    def test_the_title_program_is_not_a_field_room(self):
+        from asset_pipeline.field_events import compile_disc_field
+        with self.assertRaisesRegex(ValueError,'compile_disc_title'):compile_disc_field(None,490)
+
     def test_name_slots_decode_the_menu_glyphs(self):
         from asset_pipeline.name_entry import NameEntryImporter
         raw=bytes.fromhex('2200440051001a002200440051000f000f000f00')

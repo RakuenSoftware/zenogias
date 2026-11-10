@@ -2766,6 +2766,25 @@ class FieldEventCompiler:
                 effects.extend([dict(op='math',path=['entities',str(self.actor),'flags0'],operator='bit_and',value=-0x40001,bits=32,signed=False),dict(op='math',path=['entities',str(self.actor),'flags0'],operator='bit_or',value=0x400000,bits=32,signed=False)])
                 set_value(['entities',str(self.actor),'forced_elevation'],0)
                 effects.append(dict(op='copy',path=['entities',str(self.actor),'base_height'],value_path=['entities',str(self.actor),'position','y']))
+            elif op==0xfe and ex==0xda:
+                # 80093790 stores 1 in the menu argument byte 80059171, raises
+                # menu request 6 (800adb64) and yields. The menu dispatcher
+                # loads file 2603 (menu directory +11, a copy of 2597) and
+                # exe 8001c578 (jump table 800183bc[5]) runs 801c57a4: it sets
+                # 80059171 to 1 again and asks menu text 0x7d..0x7f ("Save?",
+                # "No / Yes", 801cacf8 -> 801d2f4c draws three rows). The
+                # chooser 801caa38 starts on the right entry (0x143) and
+                # returns 1 for the left one. Left (No) or cancel (801ea8fc)
+                # asks 0x80..0x82 ("Are you sure you / don't need to save?",
+                # "Yes / No"): left there skips saving, anything else opens
+                # File in save mode (801c531c with 801e96a4/a5 set). Field 612
+                # follows it with fe 87 and its field change. The prompt is
+                # the save-point menu (menu argument 1) behind the two
+                # questions; compile_disc_field installs their retail text.
+                length=2
+                set_value(['menu_open'],True)
+                command('game.menu',dict(mode=1,save_prompt=dict(question=0x7d,confirmation=0x80)),True)
+                completion_mutations.append(dict(op='set',path=['menu_open'],value=False))
             elif op==0xfe and ex==0x55:
                 length=2
                 set_value(['menu_open'],True)
@@ -3519,6 +3538,32 @@ def link_party_reinitialization(catalog,requests):
         initializer['cancel_wait_on_end']=True
 
 
+def save_prompt_text(menu_text, first):
+    """Retail 801d2f4c draws menu text rows first..first+2: two question rows
+    and a row holding both answers, left then right, split by spaces."""
+    from .text import messages
+    rows=messages(menu_text)
+    if first+2>=len(rows):raise ValueError(f'Save prompt text {first:#x} lies outside the menu text.')
+    lines=[rows[first+index]['text'].strip() for index in range(2)]
+    choices=rows[first+2]['text'].split()
+    if len(choices)!=2 or not lines[0]:raise ValueError(f'Save prompt text {first:#x} is not two rows and two answers.')
+    return dict(lines=[line for line in lines if line],choices=choices)
+
+def bind_save_prompts(catalog, disc):
+    """Replace the menu text indices of fe da save prompts with their retail rows."""
+    menu_text=None
+    for flow in catalog:
+        for node in flow['nodes'].values():
+            for edge in node['transitions']:
+                for command in edge.get('commands',[]):
+                    prompt=command['args'].get('save_prompt') if command['type']=='game.menu' else None
+                    if prompt is None or not isinstance(prompt.get('question'),int):continue
+                    if menu_text is None:
+                        from .rig_assets import RigAssetImporter
+                        # The menu program's text (menu directory -1, member 3).
+                        menu_text=unpack(RigAssetImporter.parts(disc.file(disc.dirs[16]-1))[3])
+                    command['args']['save_prompt']=dict(question=save_prompt_text(menu_text,prompt['question']),confirmation=save_prompt_text(menu_text,prompt['confirmation']))
+
 def compile_disc_title(disc):
     bundle = disc.field(490)
     offset = struct.unpack_from('<I', bundle, 0x144)[0]
@@ -3528,6 +3573,10 @@ def compile_disc_title(disc):
 
 def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progress=None, party=None, reachable_only=False):
     from .text import messages
+    # Field490 is the title program, not a room: the executable loads it at
+    # boot (8001b7e4) and its one actor's two entry points form one flow that
+    # compile_disc_title lowers. Its program has no per-slot field flows.
+    if field==490:raise ValueError('Field490 is the title program; compile it with compile_disc_title.')
     initial = disc.initial_campaign_state()
     if party is None:party = initial['party']
     bundle = disc.field(field)
@@ -3607,6 +3656,7 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
                 errors.append(dict(actor=actor, slot=slot, error=str(error)))
     if errors and not tolerate_unsupported:
         raise ValueError(f'Field{field} translation incomplete: {errors[0]}')
+    bind_save_prompts(catalog,disc)
     if field==4:
         # User-directed input overlay: the five introductory paragraphs advance
         # on their native dialogue receipt, not the original fixed reading hold.

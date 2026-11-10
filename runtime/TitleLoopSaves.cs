@@ -51,6 +51,50 @@ public partial class TitleLoop
         };
         _saveDialog.PopupCentered(); _saveSlots.GrabFocus();
     }
+    private AcceptDialog? _savePrompt;
+    private FieldView? _savePromptOwner;
+    private PresentationReceipt? _savePromptReceipt;
+    private SavePromptStep _savePromptStep;
+
+    /// <summary>Menu request 6 (fe da): ask the menu program's two questions, then save or return to the script.</summary>
+    public void OpenSavePrompt(SavePromptPlan plan)
+    {
+        if (_savePrompt!=null || _saveDialog!=null) return;
+        var owner=FieldView;
+        if (!IsInstanceValid(owner) || owner!.ScriptState?.Menu is not { Mode:1,Receipt:{ } receipt,SavePrompt:{ } } || owner.ScriptEvents==null) throw new InvalidOperationException("A save prompt requires its original field invocation.");
+        _saveTreeWasPaused=GetTree().Paused; Paused=true; GetTree().Paused=true;
+        _savePromptOwner=owner; _savePromptReceipt=receipt; _savePromptStep=SavePromptStep.Question; AskSavePrompt(plan);
+    }
+    private void AskSavePrompt(SavePromptPlan plan)
+    {
+        var question=_savePromptStep==SavePromptStep.Question?plan.Question:plan.Confirmation;
+        // OK carries the right answer, where the source's cursor starts; the added button left of it carries the left answer.
+        var dialog=new AcceptDialog { Title="",DialogText=string.Join("\n",question.Lines),ProcessMode=ProcessModeEnum.Always,Exclusive=true };
+        dialog.GetOkButton().Text=question.Right; dialog.AddButton(question.Left,false,"left");
+        bool answered=false;
+        void Answer(bool left,bool cancelled)
+        {
+            if (answered || _savePrompt!=dialog) return; answered=true;
+            _savePrompt=null; dialog.QueueFree();
+            _savePromptStep=SavePromptPlan.Answer(_savePromptStep,left,cancelled);
+            if (_savePromptStep==SavePromptStep.Confirmation) { AskSavePrompt(plan); return; }
+            var owner=_savePromptOwner; var receipt=_savePromptReceipt; _savePromptOwner=null; _savePromptReceipt=null;
+            GetTree().Paused=_saveTreeWasPaused; Paused=false;
+            if (_savePromptStep==SavePromptStep.Save) OpenSaveSlots(true);
+            else if (owner?.ScriptEvents is { } events && receipt is { } pending) owner.ScriptState!.Menu.Finish(events,pending);
+        }
+        dialog.Confirmed+=()=>Answer(false,false);
+        dialog.CustomAction+=action=>{ if (action=="left") Answer(true,false); };
+        dialog.Canceled+=()=>Answer(false,true);
+        _savePrompt=dialog; AddChild(dialog); dialog.PopupCentered(); dialog.GetOkButton().GrabFocus();
+    }
+    private void CloseSavePrompt()
+    {
+        if (_savePrompt==null) return;
+        var dialog=_savePrompt; _savePrompt=null; _savePromptOwner=null; _savePromptReceipt=null; dialog.QueueFree();
+        GetTree().Paused=_saveTreeWasPaused; Paused=false;
+    }
+
     public void CloseSaveSlots()
     {
         if (_saveDialog==null) return;
@@ -63,6 +107,7 @@ public partial class TitleLoop
     public void CancelFieldMenu(FieldView owner,in PresentationReceipt receipt)
     {
         if (_saveOwner==owner && _saveReceipt==receipt) CloseSaveSlots();
+        if (_savePromptOwner==owner && _savePromptReceipt==receipt) CloseSavePrompt();
     }
     public string SaveGame(int slot)
     {

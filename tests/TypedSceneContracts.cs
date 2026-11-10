@@ -1424,6 +1424,33 @@ public partial class TypedSceneContracts : Node, IFlowPresentation<XenoPresentat
         if (menuBytes!=0) throw new Exception("Native field menu lifetimes allocate during dispatch, completion or cancellation: "+menuBytes);
         GD.Print("XENO_TYPED_FIELD_MENU_PASS runtime_bytes=0 repeat=1024 source_mode=1 exact_owner=1 native_wait=1 completion_once=1 cancellation=1 stale_rejected=1 released_json=1");
         menuField.Events=null; _menu=null;
+        // fe da: the save-point menu behind the menu program's two questions (801c57a4).
+        using (var source=JsonDocument.Parse("""
+            {"source":{"variable_signed":{}},"world":{"vars":{},"entities":{},"menu_open":false},"catalog":[{"id":"save-prompt","entry":"start","nodes":{
+             "start":{"transitions":[{"automatic":true,"commands":[{"type":"game.menu","args":{"mode":1,"save_prompt":{"question":{"lines":["Save?"],"choices":["No","Yes"]},"confirmation":{"lines":["Are you sure you","don't need to save?"],"choices":["Yes","No"]}}},"await":true}],"end":"complete"}]}}}]}
+            """))
+        {
+            var bindings=new XenoSceneBindings(source.RootElement,field,_audio,static (_,_)=>null);
+            var program=FlowProgram<XenoWorld,XenoPresentation>.Compile(source.RootElement.GetProperty("catalog")[0],bindings);
+            bindings.Seal(); _events=new(world,new[] {program},this,bindings.ClockObservers); var promptField=bindings.Field; promptField.Events=_events; _menu=promptField.Menu;
+            _events.Start(0); _events.Drain(); var promptReceipt=_menu.Receipt!.Value;
+            if (_menu.Mode!=1 || _menu.SavePrompt is not { Question:{ Left:"No",Right:"Yes",Lines:["Save?"] },Confirmation:{ Left:"Yes",Right:"No",Lines:["Are you sure you","don't need to save?"] } })
+                throw new Exception("The fe da save prompt lost its retail rows or answers.");
+            if (!_menu.Finish(_events,promptReceipt) || _menu.SavePrompt!=null) throw new Exception("A finished save prompt kept its plan.");
+            _events.Drain(); if (_events.Status(0)!=FlowStatus.Complete) throw new Exception("A declined save prompt did not return to its script.");
+            promptField.Events=null; _menu=null;
+        }
+        foreach (string malformed in new[] {
+            """{"mode":0,"save_prompt":{"question":{"lines":["Save?"],"choices":["No","Yes"]},"confirmation":{"lines":["Sure?"],"choices":["Yes","No"]}}}""",
+            """{"mode":1,"save_prompt":{"question":{"lines":["Save?"],"choices":["No"]},"confirmation":{"lines":["Sure?"],"choices":["Yes","No"]}}}""",
+            """{"mode":1,"save_prompt":{"question":{"lines":["Save?"],"choices":["No","Yes"]}}}""" })
+        {
+            using var source=JsonDocument.Parse("{\"source\":{\"variable_signed\":{}},\"world\":{\"vars\":{},\"entities\":{}},\"catalog\":[{\"id\":\"bad\",\"entry\":\"start\",\"nodes\":{\"start\":{\"transitions\":[{\"automatic\":true,\"commands\":[{\"type\":\"game.menu\",\"args\":"+malformed+",\"await\":true}],\"end\":\"complete\"}]}}}]}");
+            var bindings=new XenoSceneBindings(source.RootElement,field,_audio,static (_,_)=>null); bool refused=false;
+            try { FlowProgram<XenoWorld,XenoPresentation>.Compile(source.RootElement.GetProperty("catalog")[0],bindings); } catch (Exception error) when (error is ArgumentException or KeyNotFoundException or InvalidOperationException) { refused=true; }
+            if (!refused) throw new Exception("A malformed save prompt was bound: "+malformed);
+        }
+        GD.Print("XENO_TYPED_SAVE_PROMPT_PASS retail_rows=1 answers=2 malformed_rejected=3 completion_once=1");
         XenoFieldState battleField;
         using (var source=JsonDocument.Parse("""
             {"source":{"field":2,"variable_signed":{"1024":true,"1026":true}},"world":{"vars":{"1024":3,"1026":0},"entities":{}},"catalog":[

@@ -93,7 +93,8 @@ public partial class TitleLoop
         if (state.Menu.Receipt.HasValue)
         {
             if (state.Menu.Mode!=1) throw new InvalidOperationException("Unbound source game menu mode: "+state.Menu.Mode);
-            OpenSaveSlots(true); return;
+            if (state.Menu.SavePrompt is { } prompt) OpenSavePrompt(prompt); else OpenSaveSlots(true);
+            return;
         }
         // 800789b8: the field loop serves the menu button's request and stands still until the menu returns.
         if (MainMenuState.Dispatchable(state) && state.Transition.Phase==FieldTransitionPhase.Idle) { OpenFieldMainMenu(view,state); return; }
