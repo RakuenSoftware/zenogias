@@ -66,29 +66,119 @@ class RigAssetsTests(unittest.TestCase):
         self.assertEqual(plan,dict(clips=['0_0','0_1'],loop=True))
         with self.assertRaisesRegex(ValueError,'transition mode'):plans(bytes.fromhex('1300 0000 0102 0100 0500 0000'))
 
+    @staticmethod
+    def export_program(code,*,links=((-1,-1),),pose=None,blocks=0,resource=4):
+        """Export one synthetic program (animation 0) over `links`; returns the importer."""
+        if pose is None:
+            pose=bytearray(24+12*len(links));struct.pack_into('<4H',pose,0,1,1,0,1);struct.pack_into('<2H',pose,12,len(links),len(links))
+        rig=RigAssetImporter.__new__(RigAssetImporter)
+        rig.data1=[b'',b'',b''.join(struct.pack('<2h',*link) for link in links)];rig.data2=[b'animation',b'']
+        rig.resource=resource;rig.scale=1;rig.model_yaw=0;rig.poses_only=False;rig.animation_ids=(0,);rig.textures={};rig.binary=bytearray();rig.PRESENTATION_RATE=30;rig.ANIMATION_RATE=30
+        rig.native=dict(nodes=[],meshes=[],materials=[],textures=[],images=[],samplers=[],accessors=[],bufferViews=[])
+        with tempfile.TemporaryDirectory() as folder,patch.object(rig,'load_textures'),patch.object(rig,'model',return_value=dict(blocks=[dict(groups=[])]*blocks)),patch.object(rig,'parts',side_effect=lambda data:[b'poses',code] if data==b'animation' else [bytes(pose)]):rig.export(Path(folder))
+        return rig
+
+    @staticmethod
+    def channel(rig,clip,node,path):
+        animation=next(item for item in rig.native['animations'] if item['name']==clip)
+        index=next(index for index,item in enumerate(rig.native['nodes']) if item.get('name')==node)
+        channel=next(channel for channel in animation['channels'] if channel['target']==dict(node=index,path=path))
+        accessor=rig.native['accessors'][animation['samplers'][channel['sampler']]['output']]
+        view=rig.native['bufferViews'][accessor['bufferView']]
+        width=dict(SCALAR=1,VEC3=3,VEC4=4)[accessor['type']]
+        return np.frombuffer(rig.binary,dtype='<f4',count=accessor['count']*width,offset=view['byteOffset']).reshape(-1,width)
+
     def test_bone_scale_writes_and_tracks_grow_then_loop(self):
         # Rig 57 animation 7 shape: OP1E 1, OP62 mode 2 collapses bone 1, then a scale track grows it over
         # 4 ticks (group 3), a wait on that group, and a repeating 2-tick track loops at the program end.
-        pose=bytearray(36);struct.pack_into('<4H',pose,0,1,1,0,1);struct.pack_into('<2H',pose,12,1,1)
+        # 801dc848 scales the bone's own mesh (Scale0, between Bone0 and Part0) and its child's offset only.
+        links=((0,-1),(-1,0))
+        pose=bytearray(48);struct.pack_into('<4H',pose,0,1,1,0,1);struct.pack_into('<2H',pose,12,2,2);struct.pack_into('<3h',pose,42,64,128,-64)
         track=lambda start,target,ticks,repeat:bytes.fromhex('1d01')+bytes((2,0,3,repeat))+struct.pack('<7h',*(start,)*3,*(target,)*3,ticks)
         code=bytes.fromhex('1e01 6202 0100')+struct.pack('<3h',1,1,1)+track(1,4096,4,0)+bytes.fromhex('2103')+track(4000,4096,2,1)+bytes.fromhex('0000')
-        rig=RigAssetImporter.__new__(RigAssetImporter)
-        rig.data1=[b'',b'',struct.pack('<2h',-1,-1)];rig.data2=[b'animation',b'']
-        rig.resource=4;rig.scale=1;rig.model_yaw=0;rig.poses_only=False;rig.animation_ids=(0,);rig.textures={};rig.binary=bytearray();rig.PRESENTATION_RATE=30
-        rig.native=dict(nodes=[],meshes=[],materials=[],textures=[],images=[],samplers=[],accessors=[],bufferViews=[])
-        with tempfile.TemporaryDirectory() as folder,patch.object(rig,'load_textures'),patch.object(rig,'model',return_value=dict(blocks=[])),patch.object(rig,'parts',side_effect=lambda data:[b'poses',code] if data==b'animation' else [bytes(pose)]):rig.export(Path(folder))
+        rig=self.export_program(code,links=links,pose=pose,blocks=1)
         self.assertEqual(rig.native['extras']['animation_plans']['0'],dict(clips=['0_0','0_1'],loop=True))
-        def scales(clip):
-            animation=next(item for item in rig.native['animations'] if item['name']==clip)
-            channel=next(channel for channel in animation['channels'] if channel['target']==dict(node=1,path='scale'))
-            accessor=rig.native['accessors'][animation['samplers'][channel['sampler']]['output']]
-            view=rig.native['bufferViews'][accessor['bufferView']]
-            return np.frombuffer(rig.binary,dtype='<f4',count=accessor['count']*3,offset=view['byteOffset']).reshape(-1,3)[:,0]*4096
-        np.testing.assert_allclose(scales('0_0'),[1,1024.75,2048.5,3072.25,4096],atol=.01)
-        np.testing.assert_allclose(scales('0_1'),[4000,4048,4096],atol=.01)
-        for program,message in ((bytes.fromhex('1e00 0000'),'matrix refresh'),(bytes.fromhex('6200 0900')+struct.pack('<3h',1,1,1)+bytes.fromhex('0000'),'outside the rig'),(bytes.fromhex('6261 0000')+struct.pack('<3h',1,1,1)+bytes.fromhex('0000'),'root write mode'),(track(1,4096,4,1)+bytes.fromhex('2103 0000'),'never ends')):
-            rig.native['animations']=[]
-            with tempfile.TemporaryDirectory() as folder,patch.object(rig,'load_textures'),patch.object(rig,'model',return_value=dict(blocks=[])),patch.object(rig,'parts',side_effect=lambda data,program=program:[b'poses',program] if data==b'animation' else [bytes(pose)]),self.assertRaisesRegex(ValueError,message):rig.export(Path(folder))
+        nodes=rig.native['nodes'];scale=next(index for index,node in enumerate(nodes) if node.get('name')=='Scale0')
+        self.assertIn(scale,nodes[1]['children']);self.assertEqual([nodes[index]['name'] for index in nodes[scale]['children']],['Part0'])
+        np.testing.assert_allclose(self.channel(rig,'0_0','Scale0','scale')[:,0]*4096,[1,1024.75,2048.5,3072.25,4096],atol=.01)
+        np.testing.assert_allclose(self.channel(rig,'0_1','Scale0','scale')[:,0]*4096,[4000,4048,4096],atol=.01)
+        self.assertFalse(any(channel['target']==dict(node=1,path='scale') for item in rig.native['animations'] for channel in item['channels']))
+        np.testing.assert_allclose(self.channel(rig,'0_0','Bone1','translation')[:,1],[-2*value/4096 for value in (1,1024.75,2048.5,3072.25,4096)],atol=1e-6)
+        for program,message in ((bytes.fromhex('1e01 6202 0100')+struct.pack('<3h',1,1,1)+bytes.fromhex('1e00 0000'),'hides that scale'),(bytes.fromhex('6202 0100')+struct.pack('<3h',1,1,1)+bytes.fromhex('0000'),'refresh mode 1'),
+                                (bytes.fromhex('1e02 0000'),'matrix refresh'),(bytes.fromhex('6200 0900')+struct.pack('<3h',1,1,1)+bytes.fromhex('0000'),'outside the rig'),(bytes.fromhex('6261 0000')+struct.pack('<3h',1,1,1)+bytes.fromhex('0000'),'root write mode'),(bytes.fromhex('1e01')+track(1,4096,4,1)+bytes.fromhex('2103 0000'),'never ends')):
+            with self.assertRaisesRegex(ValueError,message):self.export_program(program,links=links,pose=pose,blocks=1)
+
+    def test_refresh_mode_zero_after_every_scale_is_whole_again(self):
+        # Rig 48 animation 6 (field 247): scale tracks grow bones to 4096, a wait on the last, then OP1E 0.
+        track=lambda group,start,ticks:bytes.fromhex('1d01')+bytes((2,0,group,0))+struct.pack('<7h',*(start,)*3,*(4096,)*3,ticks)
+        rig=self.export_program(bytes.fromhex('1e01')+track(10,1,8)+bytes.fromhex('0100 0600')+track(11,1024,8)+bytes.fromhex('210b 1e00 0000'),links=((0,-1),),blocks=1)
+        self.assertEqual(rig.native['extras']['animation_plans']['0'],dict(clips=['0_0','0_1'],loop=False))
+        np.testing.assert_allclose(self.channel(rig,'0_1','Scale0','scale')[[0,-1],0]*4096,[1024,4096],atol=.01)
+        with self.assertRaisesRegex(ValueError,'hides that scale'):self.export_program(bytes.fromhex('1e01')+track(10,1,8)+bytes.fromhex('1e00 0000'),links=((0,-1),),blocks=1)
+
+    def test_absolute_bone_tracks_in_a_jump_loop_bake_into_a_looping_clip(self):
+        # Rig 15 animation 6 (field 184): absolute 15-tick rotations, each followed by a wait of 11 updates
+        # (case 1 passes when its counter exceeds the operand), on two bones, in a backward jump loop.
+        track=lambda bone,group,start,target:bytes((0x1d,bone,0,0,group,0))+struct.pack('<7h',0,start,0,0,target,0,15)
+        body=track(1,0,-512,-1536)+bytes.fromhex('0100 0a00')+track(1,0,-1536,-512)+bytes.fromhex('0100 0a00')
+        code=bytes.fromhex('0a00')+body+bytes.fromhex('3200')+struct.pack('<h',-len(body))+bytes.fromhex('0000')
+        rig=self.export_program(code,links=((-1,-1),))
+        plan=rig.native['extras']['animation_plans']['0']
+        # The first pass leads in (its own two clips); the second pass is the period.
+        self.assertTrue(plan['loop']);self.assertEqual(len(plan['clips']),3)
+        rotation=self.channel(rig,plan['clips'][-1],'Bone0','rotation')
+        self.assertEqual(len(rotation),23)
+        # y = -512 at the period start; 801de728 truncates delta*elapsed/ticks: -512 + (-1024*11)//15 toward zero.
+        angle=lambda q:2*np.arctan2(q[1],q[3])*4096/(2*np.pi)
+        self.assertAlmostEqual(angle(rotation[0]),-512,places=2)
+        self.assertAlmostEqual(angle(rotation[11]),-512-750,places=2)
+        with self.assertRaisesRegex(ValueError,'does not return'):self.export_program(bytes.fromhex('0a00 6220 0100')+struct.pack('<3h',0,8,0)+bytes.fromhex('0100 0000 3200')+struct.pack('<h',-14)+bytes.fromhex('0000'),links=((-1,-1),))
+
+    def test_live_pose_tracks_at_the_program_start_become_relative_node_tracks(self):
+        # Rig 30 animation 7 (40h: start absolute, target live + offset) and rig 19 animation 6 (61h on a
+        # translation: from the live position to live + offset), both before any time passes.
+        track=lambda bone,selector,target,ticks:bytes((0x1d,bone,selector,0,0,0))+struct.pack('<7h',0,0,0,*target,ticks)
+        rig=self.export_program(bytes.fromhex('0a00 0c00')+track(1,0x40,(0,-360,0),45)+bytes.fromhex('4800 0000'))
+        tracks=rig.native['extras']['animation_plans']['0']['node_tracks']
+        self.assertEqual(len(tracks),1);track0=tracks[0]
+        self.assertEqual((track0['node'],track0['channel'],track0['curve'],track0['steps'],track0['relative_start'],track0['relative_end'],track0['continue']),('Bone0','rotation','linear',45,False,True,False))
+        np.testing.assert_allclose(track0['end'],[0,-360*2*np.pi/4096,0])
+        rig=self.export_program(bytes.fromhex('0a00 0800')+track(1,0x61,(0,-10000,0),80)+bytes.fromhex('0000'))
+        track0=rig.native['extras']['animation_plans']['0']['node_tracks'][0]
+        self.assertEqual((track0['channel'],track0['relative_start'],track0['relative_end'],track0['quantum']),('position',True,True,1/64))
+        np.testing.assert_allclose(track0['end'],[0,10000/64,0])
+        with self.assertRaisesRegex(ValueError,'procedural Gear bone track'):self.export_program(bytes.fromhex('0100 0200')+track(1,0x40,(0,-360,0),45)+bytes.fromhex('0000'))
+
+    def test_live_scale_track_drives_the_mesh_and_the_child_offsets(self):
+        # Rig 44 animation 9 (field 491): OP1E 1, show, a 22h scale track from live + 1 to 4096 over 15 updates,
+        # and a wait on its group: a Scale node track and a position track for the child that follows it.
+        links=((0,-1),(1,0))
+        pose=bytearray(48);struct.pack_into('<4H',pose,0,1,1,0,1);struct.pack_into('<2H',pose,12,2,2);struct.pack_into('<3h',pose,42,640,0,0)
+        code=bytes.fromhex('1e01 2301 0100 1d01 2200 0b00')+struct.pack('<7h',1,1,1,4096,4096,4096,15)+bytes.fromhex('210b 0000')
+        rig=self.export_program(code,links=links,pose=pose,blocks=2)
+        plan=rig.native['extras']['animation_plans']['0']
+        self.assertEqual(len(self.channel(rig,plan['clips'][0],'Bone0','rotation')),16)
+        scale,child=plan['node_tracks']
+        self.assertEqual((scale['node'],scale['channel'],scale['relative_start'],scale['relative_end'],scale['steps']),('Scale0','scale',True,False,15))
+        np.testing.assert_allclose(scale['start'],[1/4096]*3);np.testing.assert_allclose(scale['end'],[1,1,1])
+        self.assertEqual((child['node'],child['channel'],child['relative_start']),('Bone1','position',True))
+        np.testing.assert_allclose(child['start'],[10/4096,0,0]);np.testing.assert_allclose(child['end'],[10,0,0])
+        with self.assertRaisesRegex(ValueError,'refresh mode 1'):self.export_program(code[2:],links=links,pose=pose,blocks=2)
+
+    def test_accelerated_spin_up_keeps_the_rate_the_jump_loop_reissues(self):
+        # Rig 10 animation 4 (field 269): mode-2 60h tracks accelerate by -1 per update for 300 updates, a wait,
+        # then the one-tick -300 loop of animations 1..3.
+        accelerate=lambda bone,group,change:bytes((0x1d,bone,0x60,2,group,0))+struct.pack('<7h',0,0,0,*change,300)
+        step=lambda bone,group,offset:bytes((0x1d,bone,0x60,0,group,0))+struct.pack('<7h',0,0,0,*offset,1)
+        body=step(2,0,(0,-300,0))+step(3,1,(0,0,300))
+        code=bytes.fromhex('0a00 0c00 0800')+accelerate(2,0,(0,-1,0))+accelerate(3,1,(0,0,1))+bytes.fromhex('2100')+body+bytes.fromhex('2100 3200')+struct.pack('<h',-(len(body)+2))+bytes.fromhex('0000')
+        rig=RigAssetImporter.__new__(RigAssetImporter);rig.ANIMATION_RATE=30;rig.PRESENTATION_RATE=30
+        base=np.zeros((4,3),dtype=np.int32)
+        tracks=rig.spin_up(code,4,base)
+        self.assertEqual([(track['node'],track['curve'],track['steps'],track['continue'],track['relative_start'],track['relative_end']) for track in tracks],[('Bone1','accelerate',300,True,True,True),('Bone2','accelerate',300,True,True,True)])
+        np.testing.assert_allclose(tracks[0]['end'],[0,-2*np.pi/4096,0])
+        self.assertIsNone(rig.spin_up(code.replace(step(3,1,(0,0,300)),step(3,1,(0,0,299))),4,base))
+        base[2]=(0,5,0);self.assertIsNone(rig.spin_up(code,4,base))
 
     def test_accelerating_track_becomes_a_plan_node_track(self):
         # Rig 11 animation 2 shape: a pose, then OP1D kind 2 on bone 2 with a velocity of -100 per update, no
