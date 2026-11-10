@@ -27,6 +27,8 @@ public partial class TitleLoop : Node
     public AudioDirector Audio = null!;
     public ShopMenu Shop = null!;
     public GearShopMenu GearShop = null!;
+    public PartyOrganizationMenu PartyOrganization = null!;
+    public NameEntryMenu NameEntry = null!;
     public AcceptDialog? FailureDialog;
     public CanvasLayer? MovieOverlay;
     public double SceneTickAccumulator;
@@ -111,7 +113,7 @@ public partial class TitleLoop : Node
 
     public override void _Ready()
     {
-        _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); _scenes = GetNode<SceneManager>("/root/SceneManager"); Audio = new AudioDirector(); AddChild(Audio); Shop = new ShopMenu(); AddChild(Shop); GearShop = new GearShopMenu(); AddChild(GearShop);
+        _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); _scenes = GetNode<SceneManager>("/root/SceneManager"); Audio = new AudioDirector(); AddChild(Audio); Shop = new ShopMenu(); AddChild(Shop); GearShop = new GearShopMenu(); AddChild(GearShop); PartyOrganization = new PartyOrganizationMenu(); AddChild(PartyOrganization); NameEntry = new NameEntryMenu(); AddChild(NameEntry);
         using var config = new ConfigFile(); if (config.Load(Preferences) == Error.Ok)
         {
             SoundMode = Math.Clamp(config.GetValue("audio", "mode", 0).AsInt32(), 0, 2); Volume = Mathf.Clamp(config.GetValue("audio", "volume", 1f).AsSingle(), 0, 1);

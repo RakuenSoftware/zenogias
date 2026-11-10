@@ -19,6 +19,7 @@ public sealed partial class XenoWorld
         writer.WriteNumber("record_overwrites",RecordOverwrites);
         writer.WriteStartArray("active"); foreach (var member in Roster.Active) writer.WriteNumberValue(member.Id); writer.WriteEndArray();
         writer.WriteStartArray("characters"); foreach (var member in Roster.Active) member.WriteSave(writer); foreach (var member in Roster.Inactive) member.WriteSave(writer); writer.WriteEndArray();
+        writer.WritePropertyName("names"); Names.WriteSave(writer);
         writer.WritePropertyName("inventory"); Inventory.WriteSave(writer); writer.WriteEndObject();
     }
     public static XenoWorld ReadSave(JsonElement source)
@@ -40,6 +41,7 @@ public sealed partial class XenoWorld
             world.RecordOverwrites=overwrites.GetUInt16();
             if((world.RecordOverwrites&~0x3000)!=0)throw new ArgumentException("A save has unknown character record overwrite flags.");
         }
+        if(source.TryGetProperty("names",out var names))world.Names.ReadSave(names);
         var variables=source.GetProperty("variables");
         if (variables.GetArrayLength()!=world.Variables.Words.Length) throw new ArgumentException("A save has the wrong campaign word count.");
         int address=0; foreach (var word in variables.EnumerateArray()) { world.Variables.Write(address,word.GetUInt16()); address+=2; }

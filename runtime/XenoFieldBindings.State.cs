@@ -34,6 +34,9 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
         Integer("party_frame_mask", world => world.PartyFrameMask, (world, value) => world.PartyFrameMask = unchecked((uint)value));
         Boolean("first_tick", _ => field.FirstTick, (_, value) => field.FirstTick = value);
         WriteMenuOpen=Boolean("menu_open", _ => field.MenuOpen, (_, value) => field.MenuOpen = value);
+        Boolean("menu_disabled",_=>field.MenuDisabled,(_,value)=>field.MenuDisabled=value);
+        Integer("saved_entry",_=>field.SavedEntry,(_,value)=>field.SavedEntry=checked((ushort)value));
+        WritePartyRevision=Integer("party_revision",_=>field.PartyRevision,(_,value)=>field.PartyRevision=unchecked((int)value));
         Boolean("pause_disabled",_=>field.PauseDisabled,(_,value)=>field.PauseDisabled=value);
         RegisterAuthoredRegisters();
         ReadOnlyInteger("presentation/movie_frame", _ => field.Movie.Frame);

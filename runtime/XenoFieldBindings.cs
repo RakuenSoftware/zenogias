@@ -67,6 +67,8 @@ public partial class XenoFieldBindings<TPresentation> : FlowStateSchema<XenoWorl
             if (id == 255) return false;
             return world.Roster.Deactivate(checked((int)id));
         });
+        // The party organisation screen moves roster records outside a flow effect and then advances this revision.
+        ReadDependency("party","party_revision");
         for (int slot = 0; slot < 3; slot++)
         {
             int selected = slot; string address = "party/" + slot;
@@ -131,6 +133,7 @@ public partial class XenoFieldBindings<TPresentation> : FlowStateSchema<XenoWorl
     public Action<XenoWorld,bool> WriteMenuOpen { get; private set; } = null!;
     /// <summary>Advances the campaign's game clock by one field frame through the observed variable binding.</summary>
     public Action<XenoWorld> AdvanceClock { get; private set; } = null!;
+    public Action<XenoWorld,long> WritePartyRevision { get; private set; } = null!;
     public Action<XenoWorld,int> InputButtons { get; private set; } = null!;
     public Action<XenoWorld> ClearInputEdges { get; private set; } = null!;
 

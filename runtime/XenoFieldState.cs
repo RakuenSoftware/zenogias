@@ -204,6 +204,16 @@ public sealed class XenoFieldState
     public readonly FieldMenuState Menu = new();
     public readonly ShopState? Shop;
     public readonly GearShopState? GearShop;
+    public readonly PartyOrganizationState PartyOrganization;
+    public readonly NameEntryState? NameEntry;
+    /// <summary>800b21d0, written by fe 4f/50/53/54 and cleared on field entry: the menu button does not open the main menu while set (80078a5c, 80079a18). Scripted menus ignore it.</summary>
+    public bool MenuDisabled;
+    /// <summary>800b21d1, written by fe 51/52/53/54 and cleared on field entry: the compass is not drawn while set (80074360, 80074488).</summary>
+    public bool CompassHidden;
+    /// <summary>fe 56's copy of the entry a later save resumes at ([8005a39c]+0x1932/+0x2320); -1 until a script writes it.</summary>
+    public int SavedEntry = -1;
+    /// <summary>Advances when the party organisation screen moved roster records, so party views are observed again.</summary>
+    public int PartyRevision;
     public readonly FieldEncounterState Encounters = new();
     public readonly FieldTransitionState Transition = new();
     public readonly FieldMovieState Movie = new();
@@ -247,6 +257,8 @@ public sealed class XenoFieldState
             foreach(var entry in gearMerchants.EnumerateArray())catalogs[index++]=new(entry);
             GearShop=new(new GearEquipmentCatalog(world.GetProperty("gear_equipment")),catalogs);
         }
+        if(world.TryGetProperty("name_entry",out var names))NameEntry=new(names);
+        PartyOrganization=world.TryGetProperty("party_organization",out var organization)?new(organization.GetProperty("Names").Deserialize<string[]>()):new();
         if (world.TryGetProperty("entities", out var entities))
             foreach (var entity in entities.EnumerateObject()) count = Math.Max(count, int.Parse(entity.Name, CultureInfo.InvariantCulture) + 1);
         if (count > 256) throw new ArgumentException("A field has too many source actors.");

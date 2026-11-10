@@ -268,6 +268,8 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         }
         if (type is "camera.depth_limit" or "music.transpose" or "roster.overwrite") return BindAuthoredCommand(command);
         if (type == "gear_shop.open") return BindGearShop(command);
+        if (type == "party.organize") return BindPartyOrganization(command);
+        if (type == "name.entry") return BindNameEntry(command);
         if (type == "game.menu") return BindFieldMenu(command);
         if (type == "movie.play") return BindMovie(command);
         if (type == "battle.play") return BindBattleHandoff(command);

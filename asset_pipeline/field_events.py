@@ -1374,9 +1374,13 @@ class FieldEventCompiler:
                         effects.append(dict(op='copy',path=path,value_path=variable(operand),scale=1/4096));bound['scale_'+name]=path
                 command('actor.scale',dict(actor=str(self.actor),axes=axes),bindings=bound or None)
             elif op == 0xfe and ex == 0x53:
+                # 80093ac8 also clears 800b21d0 (menu disabled) and 800b21d1
+                # (compass hidden), the two bytes fe 4f..52 write one at a time.
                 length = 2
                 set_value(['encounters_enabled'],True)
+                set_value(['menu_disabled'],False)
                 command('control.enabled',dict(enabled=True))
+                command('compass.visible',dict(enabled=True))
             elif op == 0xfe and ex == 0x4a:
                 length = 4
                 command('actor.special_animation',dict(actor=str(self.actor),asset=immediate(2)))
@@ -2285,8 +2289,12 @@ class FieldEventCompiler:
                 elif ex == 0x0e:
                     command('music.fade', dict(volume=immediate(2) / 127, ticks=immediate(4)))
                 elif ex == 0x54:
+                    # 80093b10 also sets 800b21d0 (menu disabled) and 800b21d1
+                    # (compass hidden).
                     set_value(['encounters_enabled'],False)
+                    set_value(['menu_disabled'],True)
                     command('control.enabled', dict(enabled=False))
+                    command('compass.visible',dict(enabled=False))
                 else:
                     command('camera.bounds_padding', dict(x=immediate(2), z=immediate(4)))
             elif op in (0x35, 0x3e):
@@ -2323,6 +2331,45 @@ class FieldEventCompiler:
                 if merchant>=30:raise ValueError('Invalid original Gear merchant stock selector.')
                 set_value(['menu_mode'],5);set_value(['menu_open'],True)
                 command('gear_shop.open',dict(merchant=merchant),True)
+                completion_mutations.append(dict(op='set',path=['menu_open'],value=False))
+            elif op==0xfe and ex==0x56:
+                # 80093930 stores operand@2 (800acdec) in variable 2 and its
+                # saved copies ([8005a39c]+0x1932/+0x2320), raises menu request
+                # 1 (800adb64) and yields. Overlay 2598 (dirs[16]+4, base
+                # 801c5000) is the party organisation screen; on return
+                # 8007a300 reloads the party it left at [8005a39c]+0x1d34.
+                length=4;operand=self.word(pc+2)
+                if operand&0x8000:set_value(variable(2),operand&0x7fff);set_value(['saved_entry'],operand&0x7fff)
+                else:
+                    effects.append(dict(op='copy',path=variable(2),value_path=variable(operand)))
+                    effects.append(dict(op='copy',path=['saved_entry'],value_path=variable(operand),bits=16,signed=False))
+                set_value(['menu_open'],True)
+                command('party.organize',{},True)
+                completion_mutations.append(dict(op='set',path=['menu_open'],value=False))
+            elif op==0xfe and ex==0xcf:
+                # 80093888 records the pending field change exactly as opcode
+                # 98 does (80092f44, entry@4 into variable 2, field@2 into
+                # 8004f34c), then raises the same menu request 1. The party is
+                # organised first and the field change follows its return.
+                args,bindings={},{}
+                for name,offset in (('field',2),('entry',4)):
+                    operand=self.word(pc+offset)
+                    if operand&0x8000:args[name]=operand&0x7fff
+                    else:bindings[name]=variable(operand)
+                source=dict(field=self.field,actor=self.actor,pc=pc,callers=list(stack),bytes=self.code[pc:pc+6].hex())
+                self.nodes[key]=dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=['menu_open'],value=True)],commands=[dict(type='party.organize',args={},**{'await':True})],to=key+'.organize',source=source)])
+                self.nodes[key+'.organize']=dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',self.id]),effects=[dict(op='set',path=['menu_open'],value=False)],to=key+'.change')])
+                self.nodes[key+'.change']=dict(transitions=[dict(automatic=True,effects=[],commands=[dict(type='field.change',args=args,**({'args_from':bindings} if bindings else {}),**{'await':True})],end='handoff',source=source)])
+                continue
+            elif op==0xfe and ex==0x58:
+                # 80093824 stores operand@2 in 80059171, raises menu request 3
+                # and yields. Overlay 2600 (dirs[16]+6, base 801c5000) edits
+                # name slot n of the 31 twenty-byte names at [8005a39c]+0:
+                # 0..10 characters, 11..30 Gears.
+                length=4;index=immediate(2)&255
+                if index>=31:raise ValueError('Invalid original name slot.')
+                set_value(['menu_open'],True)
+                command('name.entry',dict(index=index),True)
                 completion_mutations.append(dict(op='set',path=['menu_open'],value=False))
             elif op==0xfe and ex==0x87 and not self.title:
                 length=2
@@ -2476,9 +2523,15 @@ class FieldEventCompiler:
                 # compass draw at 80074360/80074488 is skipped while it is set.
                 length=2
                 if not self.title:command('compass.visible',dict(enabled=True))
-            elif op == 0xfe and ex in (0x50,0x86):
-                length=2 if ex==0x50 else 3
-                set_value(['presentation',f'field_{ex:02x}'],list(self.code[pc+2:pc+length]))
+            elif op == 0xfe and ex in (0x4f,0x50):
+                # 80093bb0 clears and 80093bd4 sets 800b21d0. 80078a5c skips the
+                # menu button's request (0x80) and 80079a18 refuses to open the
+                # main menu while the byte is set. Scripted menus ignore it.
+                length=2
+                set_value(['menu_disabled'],ex==0x50)
+            elif op == 0xfe and ex == 0x86:
+                length=3
+                set_value(['presentation','field_86'],list(self.code[pc+2:pc+length]))
             elif op == 0xfe and ex in (0x16,0x74):
                 # US field overlay 8008c7d8 frees only the actor's temporary
                 # animation upload buffer and clears its allocation flag.
@@ -3218,6 +3271,13 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     if gear_merchants:
         from .gear_equipment import GearEquipmentImporter,GearMerchantImporter
         shop_world.update(gear_equipment=GearEquipmentImporter(disc).export_catalog(),gear_shop_catalog=[GearMerchantImporter(disc,merchant).export_catalog() for merchant in gear_merchants])
+    if any(command['type']=='party.organize' for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])):
+        from .name_entry import NameEntryImporter
+        shop_world.update(party_organization=dict(Names=NameEntryImporter(disc).names[:11]))
+    name_slots=sorted({command['args']['index'] for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='name.entry'})
+    if name_slots:
+        from .name_entry import NameEntryImporter
+        shop_world.update(name_entry=NameEntryImporter(disc).export_catalog(name_slots))
     encounters=dict(period=0,count=0,reset_requested=False)
     if any(effect.get('path')==['encounters','period'] for flow in catalog for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[])):
         encounter_data=unpack(bundle[struct.unpack_from('<I',bundle,0x148)[0]:])

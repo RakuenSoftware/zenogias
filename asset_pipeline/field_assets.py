@@ -504,6 +504,47 @@ class FieldAssetImporter:
             layers.append(dict(vertices=vertices, triangles=triangles))
         return layers
 
+    def export_compass(self, destination):
+        """The field compass 80074108 draws at GTE offset (266,166), H=128.
+
+        80070cc8 prepares 25 textured quads on the y=0 plane from the tables
+        at 800adce0..800ade70: a 4x4 dial (+-1024), N/E/S/W billboards 1280
+        out (+z north, +x east), the player pointer (512 wide, 768 long) and
+        four subtractive shadow quarters (+-1536). All sit 0x80+0x1000 in
+        front of the eye. fe 52/54 (800b21d1) hide it. The dial, glyph strip
+        and shadow are shared TIMs 0, 2 and 3; they are decoded with their own
+        palettes because later uploads reuse the letter palette's VRAM row.
+        """
+        common = self.disc.file(self.disc.dirs[4]+0xa7-2)
+        def image(index, bits):
+            base = struct.unpack_from('<I',common,4+index*4)[0]
+            magic,flags = struct.unpack_from('<2I',common,base)
+            if magic!=16 or not flags&8 or flags&7!=(1 if bits==8 else 0):raise ValueError('Invalid shared compass TIM.')
+            size,_,_,colors,rows = struct.unpack_from('<I4H',common,base+8)
+            if colors*rows<(1<<bits) or size!=12+2*colors*rows:raise ValueError('Invalid shared compass palette.')
+            palette = np.frombuffer(common,dtype='<u2',count=1<<bits,offset=base+20)
+            offset = base+8+size
+            size,_,_,words,height = struct.unpack_from('<I4H',common,offset)
+            if size!=12+2*words*height:raise ValueError('Invalid shared compass image.')
+            data = np.frombuffer(common,dtype='<u2',count=words*height,offset=offset+12).reshape(height,words)
+            packing = 16//bits
+            x = np.arange(words*packing)
+            indices = (data[:,x//packing]>>((x%packing)*bits))&((1<<bits)-1)
+            values = palette[indices]
+            pixels = np.empty(values.shape+(4,),dtype=np.uint8)
+            for channel,shift in enumerate((0,5,10)):pixels[:,:,channel] = ((values>>shift)&31)*255//31
+            pixels[:,:,3] = np.where(values==0,0,255)
+            return Image.fromarray(pixels)
+        dial,glyphs,shadow = image(0,8),image(2,4),image(3,4)
+        if dial.size!=(64,64) or glyphs.size!=(16,64) or shadow.size!=(32,32):raise ValueError('Unexpected shared compass artwork.')
+        dial.save(destination/'compass-dial.png')
+        glyphs.crop((0,0,16,40)).save(destination/'compass-letters.png')
+        glyphs.crop((0,40,16,64)).save(destination/'compass-pointer.png')
+        shadow.save(destination/'compass-shadow.png')
+        return dict(center=[266,166],projection=128,distance=0x1080,dial_radius=1024,letter_radius=1280,letter_size=[16,10],
+                    pointer_half_width=256,pointer_length=768,shadow_radius=1536,turn_step=0x40/4096,startup_ticks=4,
+                    dial='compass-dial',letters='compass-letters',pointer='compass-pointer',shadow='compass-shadow')
+
     def export(self, destination):
         destination = Path(destination)
         destination.mkdir(parents=True, exist_ok=True)
@@ -614,6 +655,7 @@ class FieldAssetImporter:
         shadow = self.textures[self.texture(26|(2<<5),243*64+16)].crop((0,224,16,240))
         shadow.save(destination/'actor-shadow.png')
         document['shadow'] = dict(texture='actor-shadow',size=[0.75,0.75])
+        document['compass'] = self.export_compass(destination)
         atlas = self.textures[self.texture(31,15824)]
         # Shape dimensions and UVs: Noah field/particles/particles.cpp (MIT).
         shapes = [(64,64,0,0,0,0),(64,64,0,-64,64,0),(64,64,0,-64,64,0),(32,32,0,0,32,64),(32,32,0,0,64,64),(254,31,256,0,0,96),(16,32,0,-32,224,0),(16,96,0,-96,240,0),(96,16,-96,0,240,1),(64,64,0,0,128,0),(32,32,0,0,96,64),(64,64,0,0,0,128),(64,64,0,0,64,128),(32,32,0,0,128,64),(32,32,0,0,160,64),(32,32,0,0,192,0),(32,32,0,0,192,32),(64,64,0,-64,128,128),(32,32,0,0,192,64),(64,64,0,0,192,128),(16,16,0,0,224,32)]

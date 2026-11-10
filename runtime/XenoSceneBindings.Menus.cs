@@ -29,6 +29,24 @@ public sealed partial class XenoSceneBindings
         var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt receipt)=>shop.Request(world,receipt,merchant)?Error.Ok:Error.Busy,OwnsCompletion:true);return _=>prepared;
     }
 
+    private Func<XenoWorld,XenoPresentation> BindPartyOrganization(JsonElement command)
+    {
+        if(!command.TryGetProperty("await",out var wait) || !wait.GetBoolean())throw new ArgumentException("Party organisation needs an owned source invocation.");
+        if(command.GetProperty("args").EnumerateObject().MoveNext() || command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext())throw new ArgumentException("Party organisation has no source operands.");
+        var organization=Field.PartyOrganization;if(!organization.Installed)throw new ArgumentException("The original character names are missing.");
+        var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt receipt)=>organization.Request(world,receipt)?Error.Ok:Error.Busy,OwnsCompletion:true);return _=>prepared;
+    }
+
+    private Func<XenoWorld,XenoPresentation> BindNameEntry(JsonElement command)
+    {
+        if(!command.TryGetProperty("await",out var wait) || !wait.GetBoolean())throw new ArgumentException("Name entry needs an owned source invocation.");
+        if(command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext())throw new ArgumentException("Name slots bind at installation.");
+        var args=command.GetProperty("args");foreach(var property in args.EnumerateObject())if(property.Name!="index")throw new ArgumentException("Unbound name-entry argument: "+property.Name);
+        var names=Field.NameEntry??throw new ArgumentException("The original name table is missing.");int index=args.GetProperty("index").GetInt32();
+        if(!names.Installed(index))throw new ArgumentException("The source edits an uninstalled name slot.");
+        var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt receipt)=>names.Request(world,receipt,index)?Error.Ok:Error.Busy,OwnsCompletion:true);return _=>prepared;
+    }
+
     private Func<XenoWorld,XenoPresentation> BindFieldMenu(JsonElement command)
     {
         if (!command.TryGetProperty("await",out var awaited) || !awaited.GetBoolean()) throw new ArgumentException("A field menu requires an owned source invocation.");

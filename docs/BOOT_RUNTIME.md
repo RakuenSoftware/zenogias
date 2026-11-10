@@ -677,6 +677,37 @@ explanations; its layout is newly written and is not a reproduction of the origi
 Upgrades, inventory purchases/sales and HP/fuel servicing edit the existing roster
 and inventory records. Old saves recover original part identities on the first shop visit.
 
+Field menu instructions bind to typed field state. `fe 4f`/`fe 50` clear/set
+`XenoFieldState.MenuDisabled` (800b21d0), the byte the original menu button tests
+before it opens the main menu; `fe 53`/`fe 54` write it together with the compass
+byte. The main menu itself is not implemented, so nothing reads the flag yet.
+`fe 56 v` and `fe cf field entry` raise menu request 1, the party organisation
+screen: the player exchanges one unlocked party member with one unlocked reserve
+member (recruited and inside the party frame mask), cannot leave a slot empty, and
+the same roster records move when the screen closes. `fe 56` also stores `v` in
+variable 2 and `XenoFieldState.SavedEntry`; saves do not read that copy yet.
+`fe 58 n` raises menu request 3, name entry for name slot `n` (0..10 characters,
+11..30 Gears): nine glyphs for a character, ten for a Gear, never empty, starting
+from the current name so an immediate End keeps the default. Entered names live
+in `XenoWorld.Names` and in saves. Installed dialogue still prints its converted
+names. Both screens are native keyboard/controller layouts, not reproductions of
+the original artwork. Party actors bound when the field loaded keep their
+sprites until the next field load.
+
+The field compass is installed with each field (`compass-*.png` and the
+`compass` geometry in the field document) and drawn by `FieldCompass` through
+the shared `FieldScene.Compass` hook: the dial and its N/E/S/W glyphs follow the
+field camera, the pointer turns toward the player's facing at the original rate,
+and `fe 51`..`fe 54` show or hide it. Fields installed before this change have
+no compass artwork and show none until they are reinstalled.
+
+`tests/validate_field_menus.tscn -- --compass=<folder> [--capture=<folder>]`
+runs these instructions through the real bindings, input and renderer on an
+isolated display. `<folder>` holds `compass.json` and the four images written
+by `FieldAssetImporter.export_compass`. `FieldMenuContracts` in the domain
+contracts covers the exchange, lock, name-length and save rules without
+retail content.
+
 Continue with `validate_transport.tscn --cave-return` to walk66→65 entry2
 and restore both mounted pilots with their purchased parts. `--cave-sensor`
 uses normal movement and jump input to reach the Waterfall Grotto sensor,
