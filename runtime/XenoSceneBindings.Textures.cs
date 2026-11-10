@@ -54,6 +54,33 @@ public sealed partial class XenoSceneBindings
         }
         var prepared = new XenoPresentation(apply); return _ => prepared;
     }
+    /// <summary>Installed texture copy regions of the loaded field; bound before its programs compile.</summary>
+    public XenoTextureRegions? TextureRegions { get; init; }
+    /// <summary>Installed screen pictures of the loaded field; bound before its programs compile.</summary>
+    public XenoScreenPicture? ScreenPicture { get; init; }
+    /// <summary>fe 77 to (704,256), fe 9d and fe 9c: the full-screen picture.</summary>
+    private Func<XenoWorld, XenoPresentation> BindScreenPicture(JsonElement command)
+    {
+        string type = command.GetProperty("type").GetString()!; var args = command.GetProperty("args");
+        if (command.TryGetProperty("await", out var awaited) && awaited.GetBoolean()) throw new ArgumentException("A screen picture request completes immediately.");
+        if (command.TryGetProperty("args_from", out _)) throw new ArgumentException("A screen picture request has no bound operand.");
+        foreach (var property in args.EnumerateObject())
+            if (!(type == "screen.picture.load" ? property.Name == "picture" : property.Name is "mode" or "ticks")) throw new ArgumentException("Unbound " + type + " argument: " + property.Name);
+        var picture = ScreenPicture ?? throw new ArgumentException("The field has no installed screen picture.");
+        XenoPresentationAction apply;
+        if (type == "screen.picture.load")
+        {
+            string name = args.GetProperty("picture").GetString()!; if (!picture.Has(name)) throw new ArgumentException("Missing installed screen picture: " + name);
+            apply = (XenoWorld _, in PresentationReceipt _) => picture.Upload(name);
+        }
+        else
+        {
+            bool fadeIn = args.GetProperty("mode").GetString() switch { "in" => true, "out" => false, _ => throw new ArgumentException("Invalid screen picture mode.") };
+            int ticks = args.GetProperty("ticks").GetInt32(); if (ticks <= 0) throw new ArgumentException("A screen picture fade needs a duration.");
+            apply = (XenoWorld _, in PresentationReceipt _) => picture.Request(fadeIn, ticks);
+        }
+        var prepared = new XenoPresentation(apply); return _ => prepared;
+    }
     /// <summary>fe dd: capture, scale and release palette rows of the installed textures.</summary>
     private Func<XenoWorld, XenoPresentation> BindPaletteFade(JsonElement command)
     {

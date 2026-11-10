@@ -636,23 +636,71 @@ source tick whose script drew it, as the original links it into one frame's
 ordering table. `fe 77` (US8008a2e8) uploads a directory-4 TIM (file `0x7fb+N`)
 over VRAM; the installer applies each upload to the decoded VRAM, saves every
 field texture that changes, and the instruction becomes an ordinary
-`textures.patch`. Uploads to `(704,256)` are the full-screen picture of
-`fe 9c`/`fe 9d`, which has no converted overlay yet and stays rejected. `fe dd`
+`textures.patch`. An upload to `(704,256)` is instead a whole 16-bit 320x224
+screen picture: the installer saves it as `screen_pictures` and the instruction
+becomes `screen.picture.load`. `fe 9d` and `fe 9c` (US8008f070/8008efa0) only
+store a request that the frame loop serves after the frame (US800a5924), so
+they become `screen.picture` and `XenoScreenPicture` steps once a tick after the
+scripts: `in` fades the field out and adds the picture above the fade (B+F,
+texels scaled by brightness/0x80) rising one `0x800000/N` step a frame, then
+holds it on its two alternating primitive buffers; `out` draws the picture alone
+for four frames in which the field does not tick, then fades the field in while
+the picture falls. `fe a3` saves and restores the particle page under the
+picture's last column, which has no consumer here. Field change mode 4
+(US800a5c40) uses an uploaded picture as its outgoing frame; that transition is
+not presented yet. `fe dd`
 (US800871b0) captures palette rows and rewrites them scaled by `factor/32` per
 5-bit channel (US80026f44; a non-zero colour never becomes transparent zero).
 Each installed texture reads one palette row, so `palette_rows` in the field
 document names the textures of each faded row and `XenoPaletteFades` applies
 the same per-colour function to their decoded pixels, including textures a
 palette upload replaced. A capture's rows that the script never scales upload
-uninitialised heap in retail; they are left unchanged. A faded texture that
-also carries animated strips is still an installation error.
+uninitialised heap in retail; they are left unchanged.
+
+The shared scene composes strip animations per drawn texture: every animation
+that writes into one texture shares its pixels and the texture is uploaded once
+a tick. `FieldScene.TextureStripFilter` maps those composed pixels before the
+upload, which is how a palette fade scales a texture that also scrolls, and
+`SetTextureStripSource` replaces the picture an animation scrolls, which the
+installer provides as `texture_strip_sources` for each `e1` copy that covers a
+strip's source rectangle. `fe 40` (US80092148) with a variable bank or strip
+resolves among the installed animations and, as retail does, skips a strip the
+bank does not have. A strip texture that a patch also replaces or draws into,
+a copy over part of a strip source, and a strip source that crosses a 64-word
+page (field 718) remain installation errors.
+
+`e1` (US80091bbc) copies one VRAM rectangle over another and is a
+`textures.patch`. Words whose flag bit is clear are variables: the converter
+proves the values such a variable can hold (literal writes, bounded draws and
+literal steps, kept to copies inside VRAM), installs one patch per value and
+leaves the command a table that the bound values index; anything else stays an
+error. A picture written through one rectangle is replaced whole. A picture
+that several rectangles share holds the last copy to each, so its patches are
+`texture_regions` - the pixels a rectangle can change and their mask - which
+`XenoTextureRegions` draws into the live texture. Rectangles that overlap in
+one picture (field 321's variable destinations) remain an installation error.
+
+`fe 3d` / `fe 3e` (US8008aec8/8008afd8) index the light and colour matrices by
+an unchecked row. Row 3 of `fe 3e` is light 0's green and blue words, so
+`lighting.directional` accepts a colour that names some channels and keeps the
+others from the last written colour (or the installed light); row 3 of `fe 3d`
+is the light matrix's pad and translation, which nothing loads.
 
 `tests/validate_texture_effects.py <owned disc> --output=<private dir>` installs
-fields 305, 273 and 655, checks the sprite cells and each uploaded replacement
-against the disc's VRAM, and runs the bound commands on an isolated display:
-drawn sprites must reach the screen for exactly their tick, and every scaled
-picture must equal the texture decoded from the scaled palette row byte for
-byte, also after a second capture and after an upload.
+fields 305, 273, 655, 394, 542, 719 and 46, checks the sprite cells and each uploaded
+replacement against the disc's VRAM, and runs the bound commands on an isolated
+display: drawn sprites must reach the screen for exactly their tick, and every
+scaled picture must equal the texture decoded from the scaled palette row byte
+for byte, also after a second capture and after an upload. Field 542's two
+variable copies must leave the shared texture equal to the same copies made on
+the VRAM words, also when only one rectangle is copied again. Field 719's
+scrolled, faded and re-sourced pictures and field 46's pictures shared by two
+animations, with a variable `fe 40` bank, must equal the texture decoded from
+VRAM words scrolled, copied and scaled the same way. A partial light colour
+must keep the stored channels and change the rendered field. The screen picture's
+brightness and frozen frames must follow a transcription of the retail loops
+frame by frame, and the held, lone and leaving frames must equal the installed
+picture added to the faded field.
 
 Installed Gear libraries have distinct field/formation resource identities.
 This prevents Rankar's model and animation definitions from replacing the

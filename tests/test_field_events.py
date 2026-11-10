@@ -238,8 +238,26 @@ class FieldEventsTests(unittest.TestCase):
         self.assertIn('pc.0012',nodes)
         for source,message in (('fe 77 00 00','unpaired texture file load'),('fe 77 00 fe 77 01 0c00 4001 0001 ff00 70 00','unpaired texture file load'),
                                ('fe 77 01 0c00 4001 0001 ff00 b0 00','unimplemented variable command operand'),('fe 77 01 0c00 4001 0001 1800 f0 00','invalid texture upload'),
-                               ('fe 77 01 4500 c002 0001 0000 f0 00','screen picture upload'),('fe 77 03 00','unknown texture upload phase')):
+                               ('fe 77 01 4500 c102 0001 0000 f0 00','screen picture upload away'),('fe 77 03 00','unknown texture upload phase')):
             with self.assertRaisesRegex(ValueError,message):FieldEventCompiler(bundle(bytes.fromhex(source)),field=70).compile()
+
+    def test_screen_picture_upload_fades_in_and_out_over_the_field(self):
+        # Field 394: fe 77 uploads file 0x45 to (704,256); fe 9d (8008f070,
+        # mode 3) and fe 9c (8008efa0, mode 2) are 4 bytes and only store the
+        # request 800a5924 serves after the frame. fe a3 (800881e8, 3 bytes)
+        # saves or restores the particle page under the picture.
+        code=bytes.fromhex('fe a3 00  fe 77 01 4500 c002 0001 0000 f0  fe 9d 2080  fe 9c 1080  fe a3 01 00')
+        nodes=FieldEventCompiler(bundle(code),field=70).compile()['flow']['nodes']
+        wait=dict(type='wait',args=dict(ticks=1),**{'await':True})
+        self.assertEqual(nodes['pc.0000']['transitions'][0].get('commands',[]),[])
+        self.assertEqual(nodes['pc.0000']['transitions'][0].get('effects',[]),[])
+        self.assertEqual(nodes['pc.0003']['transitions'][0]['commands'],[dict(type='screen.picture.load',args=dict(picture='tim.69'),**{'await':False}),wait])
+        self.assertEqual(nodes['pc.000f']['transitions'][0]['commands'],[dict(type='screen.picture',args=dict(mode='in',ticks=32),**{'await':False})])
+        self.assertEqual(nodes['pc.0013']['transitions'][0]['commands'],[dict(type='screen.picture',args=dict(mode='out',ticks=16),**{'await':False})])
+        self.assertEqual(nodes['pc.0017']['transitions'][0].get('commands',[]),[])
+        self.assertIn('pc.001a',nodes)
+        for source in ('fe 9d 0400 00','fe 9c 0080 00'):
+            with self.assertRaisesRegex(ValueError,'unimplemented variable command operand'):FieldEventCompiler(bundle(bytes.fromhex(source)),field=70).compile()
 
     def test_palette_row_fade_captures_scales_and_releases(self):
         # fe dd (800871b0): capture and scale are 7 bytes, release and the
@@ -1785,6 +1803,70 @@ class FieldEventsTests(unittest.TestCase):
         flow=FieldEventCompiler(bundle(bytes.fromhex('74 34 04 00')),field=14).compile()['flow']
         with self.assertRaisesRegex(ValueError,'never assigned a sound'):bind_variable_sounds([flow],{})
         with self.assertRaisesRegex(ValueError,'unbounded write: copy'):bind_variable_sounds([flow],{'field.tick':dict(effects=[dict(op='copy',path=['vars','1076'],scope='facts',value_path=['x'])])})
+
+    def test_variable_texture_copy_selects_among_installed_patches(self):
+        from asset_pipeline.field_events import bind_variable_patches
+        # Field 542: 35 sets var[0x404]=16, 38 steps it by 16, and e1
+        # (80091bbc, 14 bytes) copies (704,var,27,16) to (704,0); byte@13
+        # 0xbc leaves only the source row variable.
+        code=bytes.fromhex('35 0404 1000 40  38 0404 1000 40  e1 c002 0404 1b00 1000 c002 0000 bc  e1 c002 2000 1b00 1000 c002 0000 fc 00')
+        flow=FieldEventCompiler(bundle(code),field=70).compile()['flow']
+        copy=flow['nodes']['pc.000c']['transitions'][0]['commands'][0]
+        self.assertEqual(copy,dict(type='textures.patch',args=dict(patch='000c',rectangle=[704,None,27,16,704,0]),args_from=dict(sy=['vars','1028']),**{'await':False}))
+        self.assertEqual(flow['nodes']['pc.001a']['transitions'][0]['commands'],[dict(type='textures.patch',args=dict(patch='001a'),**{'await':False})])
+        rectangles=bind_variable_patches([flow],{})
+        # Zero, the literal and every 16-row step that keeps the copy in VRAM.
+        self.assertEqual(copy['args'],dict(patches={str(row):f'000c.{row}' for row in range(0,512-16+1,16)}))
+        self.assertEqual(copy['args_from'],dict(sy=['vars','1028']))
+        self.assertEqual(rectangles['000c.48'],[704,48,27,16,704,0])
+        self.assertEqual(len(rectangles),32)
+        # Field 321: both destination words are variables with literal writes only.
+        code=bytes.fromhex('35 0804 2402 40  35 0a04 a400 40  35 0804 7002 40  e1 8001 0000 0d00 5500 0804 0a04 f0 00')
+        flow=FieldEventCompiler(bundle(code),field=70).compile()['flow']
+        copy=flow['nodes']['pc.0012']['transitions'][0]['commands'][0]
+        rectangles=bind_variable_patches([flow],{})
+        self.assertEqual(copy['args']['patches'],{f'{x}.{y}':f'0012.{x}.{y}' for x in (0,548,624) for y in (0,164)})
+        self.assertEqual(rectangles['0012.624.164'],[384,0,13,85,624,164])
+        # Any other write, a variable size, or too many values defeat the proof.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('35 0404 0604 00  e1 c002 0404 1b00 1000 c002 0000 bc 00')),field=70).compile()['flow']
+        with self.assertRaisesRegex(ValueError,'vars/1028 has an unbounded write: copy'):bind_variable_patches([flow],{})
+        flow=FieldEventCompiler(bundle(bytes.fromhex('e1 c002 0000 0404 1000 c002 0000 dc 00')),field=70).compile()['flow']
+        with self.assertRaisesRegex(ValueError,'variable texture copy size'):bind_variable_patches([flow],{})
+        flow=FieldEventCompiler(bundle(bytes.fromhex('38 0404 0100 40  e1 c002 0404 1b00 1000 c002 0000 bc 00')),field=70).compile()['flow']
+        with self.assertRaisesRegex(ValueError,'selects among 497 patches'):bind_variable_patches([flow],{})
+        with self.assertRaisesRegex(ValueError,'unknown texture copy flags'):FieldEventCompiler(bundle(bytes.fromhex('e1 c002 0000 1b00 1000 c002 0000 fd 00')),field=70).compile()
+
+    def test_strip_velocity_with_a_variable_bank_binds_its_operands(self):
+        # fe 40 (80092148, 8 bytes): bank@2 and strip@4 are 800acdec operands,
+        # the velocity the raw byte@6. Field 46 steps the bank in var[0x40c].
+        edge=self.edge(bytes.fromhex('fe 40 0c04 0180 ff00'))
+        self.assertEqual((edge['to'],edge['commands']),('pc.0008',[dict(type='textures.strips.velocity',args=dict(velocity=-1,strip=1),args_from=dict(animation=['vars','1036']),**{'await':False})]))
+        edge=self.edge(bytes.fromhex('fe 40 0380 0c04 0400'))
+        self.assertEqual(edge['commands'],[dict(type='textures.strips.velocity',args=dict(velocity=4,animation='3'),args_from=dict(strip=['vars','1036']),**{'await':False})])
+        with self.assertRaisesRegex(ValueError,'Unbound texture strip velocity write'):self.edge(bytes.fromhex('fe 40 0c04 2080 0400'))
+        with self.assertRaisesRegex(ValueError,'Unbound texture strip velocity write'):self.edge(bytes.fromhex('fe 40 0080 0080 0400'))
+
+    def test_light_rows_past_the_matrix_alias_their_neighbouring_words(self):
+        # Field 335. fe 3e (8008afd8) stores r,g,b at 800b223c+row*2, +6 and
+        # +12: row 3 is light 0's green and blue words and the matrix pad.
+        edge=self.edge(bytes.fromhex('fe 3e 0300 0008 0004 0002 f0'))
+        self.assertEqual((edge['to'],edge['commands']),('pc.000b',[dict(type='lighting.directional',args=dict(id='0',color_space='linear',green=0.5,blue=0.25),**{'await':False})]))
+        edge=self.edge(bytes.fromhex('fe 3e 0300 0804 0004 0002 b0'))
+        self.assertEqual(edge['commands'][0]['args'],dict(id='0',color_space='linear',blue=0.25))
+        self.assertEqual(edge['commands'][0]['args_from'],dict(green=['entities','0','query_color','r']))
+        # fe 3d (8008aec8) stores x,y,z at 800b221c+row*6: row 3 is the light
+        # matrix's pad and first translation word, which nothing loads.
+        edge=self.edge(bytes.fromhex('fe 3d 0300 a40f f30f 08fe f0'))
+        self.assertEqual((edge['to'],edge.get('commands',[]),edge.get('effects',[])),('pc.000b',[],[]))
+        self.assertEqual(self.edge(bytes.fromhex('fe 3e 0200 0004 0004 0004 f0'))['commands'][0]['args'],dict(id='2',color_space='linear',red=0.25,green=0.25,blue=0.25))
+        for source in ('fe 3e 0400 0008 0008 0008 f0','fe 3d 0400 0008 0008 0008 f0'):
+            with self.assertRaisesRegex(ValueError,'Invalid light matrix row'):self.edge(bytes.fromhex(source))
+
+    def test_movie_texture_and_wide_display_stay_rejected_by_name(self):
+        # fe 67 (8008ee14) decodes a movie into VRAM while the field runs;
+        # fe df (80086e1c) switches to the 640-wide picture display.
+        with self.assertRaisesRegex(ValueError,'movie decoded into field textures'):self.edge(bytes.fromhex('fe 67 0f80 0080 0180 8780 0080 4081 0081 4081 e080'))
+        with self.assertRaisesRegex(ValueError,'640-wide picture display mode'):self.edge(bytes.fromhex('fe df 0080'))
 
     def test_game_clock_instructions_set_typed_clock_state(self):
         # 94 (800945d4): variable 10 = minutes@1 << 8 | seconds@3, counter 0, mode ff; length 5.

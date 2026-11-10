@@ -741,13 +741,72 @@ class FieldEventCompiler:
                     file,x,y,clut=struct.unpack_from('<4h',self.code,pc+3)
                     if file<0 or x<0 or y<0 or not (0<=clut<24 or clut==0xff):raise ValueError(f'Field{self.field} {pc:#x}: invalid texture upload')
                     # At X>=0x2c0, Y>=0x100 retail first saves the particle page
-                    # (800a915c): that area is the full-screen picture shown by
-                    # FE9C/FE9D/FE9E, not a field texture.
-                    if x>=0x2c0 and y>=0x100:raise ValueError(f'Field{self.field} {pc:#x}: a screen picture upload needs its FE9C/FE9D picture overlay')
-                    command('textures.patch',dict(patch=f'tim.{file}.{x}.{y}.{clut}'))
+                    # (800a915c): (704,256,320,224) is the screen picture that
+                    # FE9D/FE9C (800a5924) and field change mode 4 (800a5c40)
+                    # draw as five 64-wide 16-bit columns, not a field texture.
+                    if x>=0x2c0 and y>=0x100:
+                        if (x,y)!=(0x2c0,0x100):raise ValueError(f'Field{self.field} {pc:#x}: a screen picture upload away from (704,256)')
+                        command('screen.picture.load',dict(picture=f'tim.{file}'))
+                    else:command('textures.patch',dict(patch=f'tim.{file}.{x}.{y}.{clut}'))
                 elif phase==2:length=3
                 else:raise ValueError(f'Field{self.field} {pc:#x}: unknown texture upload phase')
                 command('wait',dict(ticks=1),True)
+            elif op == 0xfe and ex == 0x67:
+                # 8008ee14 (20 bytes, nine 800acdec operands): movie file@2,
+                # sector offset@4, first frame@6, last frame@8, mode@10 (low
+                # nibble kept, bit 0x40 to 800adb80, 0xfe sets 800c3a3a),
+                # VRAM x@12, y@14, width@16, height@18. It sets movie state
+                # 800adb74 to 2 and the request 800adb70 without ending the
+                # frame: the stream is decoded into that VRAM rectangle while
+                # the field runs (fields 243 and 665 use (320,256) and (320,0),
+                # 320x224), fe cc (800a0e54) waits for state 0 and fe cb
+                # (800a0eb0) counts in 800adb84. The decoder (801d3538 /
+                # 801d37cc) lies outside the field overlay; its frame pacing
+                # and a movie texture target are not converted.
+                raise ValueError(f'Field{self.field} {pc:#x}: a movie decoded into field textures is not converted')
+            elif op == 0xfe and ex == 0xdf:
+                # 80086e1c, one 800acdec operand, 4 bytes. Mode 0 clears all of
+                # VRAM (ClearImage 0,0,1280,512) and rebuilds both draw and
+                # display environments 640x224 at (0,0) and (0,256); mode 1
+                # sets and mode 2 clears 800adb54; while it is set the frame loop
+                # (800abec8) links five prepared primitives over the 8-bit
+                # 640x224 picture fe 77 uploads to (640,0) with palette row
+                # 0xe8 (field 41, file 0x56, faded through fe dd). The setup
+                # of those primitives was not found, so the mode is rejected.
+                raise ValueError(f'Field{self.field} {pc:#x}: the 640-wide picture display mode is not converted')
+            elif op == 0xfe and ex in (0x9c,0x9d):
+                # 8008efa0 (fe 9c) / 8008f070 (fe 9d) store the 800acdec
+                # duration in 800adb3c and mode 2 / 3 in 800adb38, and return.
+                # The frame loop (800782e4) calls 800a5924 after the script
+                # pass and the frame's draw; it runs further whole frames,
+                # scripts included, inside its own loops:
+                # mode 3 sets bit 15 of every picture word (800a5774), builds
+                # five additive POLY_FT4 columns over VRAM (704,256,320,224)
+                # (800a663c: semi-transparent, tpage mode B+F, 16-bit), fades
+                # the field out (80071dcc, as opcode b4) and shows the picture
+                # at brightness (i-1)*(0x800000/N)>>16 on frame 0<i<N, 0 on
+                # frame 0 (800a5600 writes the next frame's buffer), 0x80 being
+                # the texel itself. It then keeps redrawing its two primitive
+                # buffers, steps N-1 and N-2 in turn, until the mode register
+                # changes.
+                # mode 2 draws the picture alone on a cleared screen for four
+                # frames without updating the field (800a5884), fades the
+                # field in (80071e58, as opcode b3) and shows the picture at
+                # 0x80, then 0x80-((i-1)*(0x800000/N)>>16) on frame i, for N
+                # frames; it clears the mode register and restores the
+                # particle page (800a91f0).
+                length=4;ticks=self.word(pc+2)
+                if not ticks&0x8000 or not ticks&0x7fff:raise ValueError(f'Field{self.field} {pc:#x}: unimplemented variable command operand')
+                command('screen.picture',dict(mode='in' if ex==0x9d else 'out',ticks=ticks&0x7fff))
+            elif op == 0xfe and ex == 0xa3:
+                # 800881e8: byte@2 zero calls 800a915c, which copies VRAM
+                # (960,256,64,256) - the particle page under the last picture
+                # column - to the heap once (800adb34 guards it); non-zero
+                # calls 800a91f0, which uploads that copy again and frees it.
+                # Particles and screen sprites here are installed pictures of
+                # their own and a screen picture never overwrites them, so the
+                # copy has no consumer.
+                length=3
             elif op == 0xfe and ex == 0xdd:
                 # 800871b0: mode 0 stores VRAM (0,A,256,B) - B palette rows -
                 # into a capture buffer; mode 1 writes row A of that capture,
@@ -1547,9 +1606,21 @@ class FieldEventCompiler:
                 # 8008f1c8 (fe 5f, running entity) and 8008f0b4 (fe 9a, actor
                 # byte@3) store one r,g,b triple by byte@2: bit 0 into +fc..fe,
                 # the sprite colour 80076214 applies on every draw (0x80 is
-                # neutral), bit 1 into +ff..101, the colour of the second pass
-                # drawn only for +134 bit 0x40 or entity kinds -0x22/-0x21.
-                # sprite.style holds one colour, so only mode 3 is expressed.
+                # neutral), bit 1 into +ff..101, the colour of a second layer.
+                # The sprite pass (80076118) draws two layers while the
+                # current animation +e8 is special animation 0x20 or 0x21
+                # (fe 4c/4d store it complemented, 8008a93c): the sprite's
+                # part mask +3d (8001e4bc, table 8004faf8) first selects the
+                # pieces of subgroup 4 alone, drawn in colour 1 sixteen
+                # ordering-table entries nearer, then those of subgroup 3
+                # alone, drawn in colour 2 at the depth of a point 300 units
+                # below the actor - the wading body under a water surface
+                # (special resource 0x5a keeps the hair in subgroup 4 and the
+                # body in subgroup 3). +134 bits 0x20/0x40 instead split one
+                # sprite at height +ee (8001e2f8 upper part in colour 1,
+                # 8001e368 lower part in colour 2). Installed frames compose
+                # every subgroup into one picture and sprite.style holds one
+                # colour, so only mode 3, which sets both, is expressed.
                 first=4 if ex==0x9a else 3;length=first+6;mode=self.code[pc+2];target=self.code[pc+3] if ex==0x9a else self.actor
                 if mode!=3:raise ValueError('A partial actor colour bank requires its original alternate drawing mode.')
                 target=self.actor if target==0xfb else self.player_actor if target==0xff else target
@@ -1676,9 +1747,23 @@ class FieldEventCompiler:
                 flags = self.code[pc+10]
                 if not flags&0x80:raise ValueError(f'Dynamic light matrix row at {pc:#x}')
                 row = self.word(pc+2)
-                if row>2:raise ValueError(f'Invalid light matrix row at {pc:#x}')
+                # 8008aec8 (fe 3d) stores x,y,z at 800b221c+row*6, the rows of
+                # the light matrix; 8008afd8 (fe 3e) stores r,g,b at
+                # 800b223c+row*2, +6 and +12, column `row` of the colour
+                # matrix that follows it (MATRIX: nine words, a pad word and
+                # three long translations the GTE never loads for either).
+                # Neither checks the row. Row 3 of fe 3d lands on the light
+                # matrix's pad and first translation, which nothing reads;
+                # row 3 of fe 3e lands on light 0's green (its red operand),
+                # light 0's blue (its green operand) and the colour matrix's
+                # pad (its blue operand).
+                names=('direction_x','direction_y','direction_z') if ex==0x3d else ('red','green','blue')
+                if row==3:
+                    if ex==0x3d:names=()
+                    else:row=0;names=('green','blue')
+                elif row>2:raise ValueError(f'Invalid light matrix row at {pc:#x}')
                 args=dict(id=str(row),color_space='linear');bindings={}
-                for index,(name,offset) in enumerate(zip(('direction_x','direction_y','direction_z') if ex==0x3d else ('red','green','blue'),(4,6,8))):
+                for index,(name,offset) in enumerate(zip(names,(4,6,8))):
                     scale=(-1 if ex==0x3d and index==1 else 1)/4096
                     if flags&(0x40>>index):args[name]=struct.unpack_from('<h',self.code,pc+offset)[0]*scale
                     else:
@@ -1686,7 +1771,7 @@ class FieldEventCompiler:
                         effects.append(dict(op='copy',path=['entities',str(self.actor),'query_coordinate'],value_path=variable(self.word(pc+offset)),bits=16,signed=True))
                         effects.append(dict(op='copy',path=path,value_path=['entities',str(self.actor),'query_coordinate'],scale=scale))
                         bindings[name]=path
-                command('lighting.directional',args,bindings=bindings or None)
+                if names:command('lighting.directional',args,bindings=bindings or None)
             elif op == 0xfe and ex == 0x04:
                 length = 4
                 command('actor.sprite_scale',dict(actor=str(self.actor),value=immediate(2)*2/4096))
@@ -2296,6 +2381,13 @@ class FieldEventCompiler:
                     wait = True
                 else:raise ValueError(f'Unjoined ballistic movement at {pc:#x}')
             elif op==0xfe and ex==0xb0:
+                # 8008aacc: phase 0 frees the bank in slot@3 (table 80062518)
+                # and starts reading the bank file named by resource@5, both
+                # 800acdec operands; phase 1 registers the read file. A
+                # resource below 0x80 is file resource+2 of directory 0x1c.
+                # Bit 0x80 selects file (resource&0x7f)+0x1f of directory 0x2c,
+                # or file 4 of directory 0x1c while 8004f370 is 1; that family
+                # (fields 321 and 725, through a variable) is not installed.
                 mode=self.code[pc+2]
                 if mode==0:
                     length=7;slot=immediate(3);resource=immediate(5)
@@ -2307,9 +2399,20 @@ class FieldEventCompiler:
                 length = 2
                 command('actor.animation_bank_remove',dict(actor=str(self.actor),prefix='special.'))
             elif op == 0xe1:
-                length = 14
-                if self.code[pc+13]!=0xfc:raise ValueError(f'Dynamic texture animation requires conversion at {pc:#x}')
-                command('textures.patch',dict(patch=f'{pc:04x}'))
+                # 80091bbc copies VRAM (sx,sy,width,height) to (dx,dy). Bits
+                # 0x80..0x04 of byte@13 mark the six words literal in that
+                # order (8009cf78..8009d0cc); a clear bit reads the variable
+                # the word names. A variable operand selects among the patches
+                # bind_variable_patches installs for the values it can hold.
+                length = 14;flags=self.code[pc+13]
+                if flags&3:raise ValueError(f'Field{self.field} {pc:#x}: unknown texture copy flags')
+                rectangle,bindings=[],{}
+                for index,name in enumerate(('sx','sy','width','height','dx','dy')):
+                    if flags&(0x80>>index):rectangle.append(struct.unpack_from('<h',self.code,pc+1+index*2)[0])
+                    else:
+                        rectangle.append(None);bindings[name]=variable(self.word(pc+1+index*2))
+                if bindings:command('textures.patch',dict(patch=f'{pc:04x}',rectangle=rectangle),bindings=bindings)
+                else:command('textures.patch',dict(patch=f'{pc:04x}'))
             elif op==0xda:
                 length=17;parameters=struct.unpack_from('<8H',self.code,pc+1)
                 x,y,width,height,count,sx,sy,speed=parameters
@@ -2318,9 +2421,24 @@ class FieldEventCompiler:
                 self.texture_animations.append(dict(actor=self.actor,pc=pc,parameters=list(parameters)))
                 command('textures.strips.start',dict(animation=str(identifier)))
             elif op==0xfe and ex==0x40:
-                length=8;bank=immediate(2);index=immediate(4);velocity=(self.word(pc+6)+128)%256-128
-                if bank>=len(self.texture_animations) or index>=self.texture_animations[bank]['parameters'][4]:raise ValueError('Unbound texture strip velocity write.')
-                command('textures.strips.velocity',dict(animation=str(bank),strip=index,velocity=velocity))
+                # 80092148: bank@2 and strip@4 are 800acdec operands, the
+                # velocity the raw byte@6. The byte is stored only when the
+                # strip is below the bank's strip count (800affac); a variable
+                # bank or strip is resolved among the installed animations.
+                length=8;velocity=(self.word(pc+6)+128)%256-128
+                if self.word(pc+2)&0x8000 and self.word(pc+4)&0x8000:
+                    bank=immediate(2);index=immediate(4)
+                    if bank>=len(self.texture_animations) or index>=self.texture_animations[bank]['parameters'][4]:raise ValueError('Unbound texture strip velocity write.')
+                    command('textures.strips.velocity',dict(animation=str(bank),strip=index,velocity=velocity))
+                else:
+                    args,bindings=dict(velocity=velocity),{}
+                    for name,offset in (('animation',2),('strip',4)):
+                        operand=self.word(pc+offset)
+                        if not operand&0x8000:bindings[name]=variable(operand)
+                        elif name=='animation':args[name]=str(operand&0x7fff)
+                        else:args[name]=operand&0x7fff
+                    if args.get('strip',0)>=32:raise ValueError('Unbound texture strip velocity write.')
+                    command('textures.strips.velocity',args,bindings=bindings)
             elif op == 0xc7:
                 length = 3
                 command('camera.orbit_by',dict(radians=3.141592653589793/4,ticks=immediate(1)))
@@ -3223,6 +3341,70 @@ def bind_variable_sounds(catalog, actions):
     return tables
 
 
+def bind_variable_patches(catalog, actions):
+    """Install one patch per value a variable texture copy (e1) can select.
+
+    A variable operand is installable when every write to its variable in the
+    field is a literal, a bounded random draw or a literal step; its values are
+    then the closure of those literals (and the initial zero) under the steps,
+    kept to the copies that stay inside VRAM. The command keeps its bindings
+    and gains the table the runtime indexes with the bound values; the
+    returned rectangles name the copy of every installed patch. Raises
+    ValueError naming the write, or the table size, that defeats the proof.
+    """
+    order=('sx','sy','width','height','dx','dy');limits=(1024,512,1024,512,1024,512)
+    pending=[]
+    for flow in catalog:
+        for node in flow['nodes'].values():
+            for edge in node['transitions']:
+                for command in edge.get('commands',[]):
+                    if command['type']=='textures.patch' and command.get('args_from'):pending.append(command)
+    if not pending:return {}
+    conditions=frozenset(('eq','ne','lt','lte','gt','gte','mask','mask_missing','contains','size_gte','inside_polygon'))
+    names={path[1] for command in pending for path in command['args_from'].values()}
+    literals={name:{0} for name in names};steps={name:set() for name in names}
+    operands=[catalog,actions]
+    while operands:
+        operand=operands.pop()
+        if isinstance(operand,list):operands.extend(operand)
+        elif isinstance(operand,dict):
+            operands.extend(operand.values())
+            path=operand.get('path')
+            if not isinstance(path,list) or len(path)!=2 or path[0] not in ('vars','unsigned_vars') or path[1] not in names or operand.get('op','eq') in conditions:continue
+            value=operand.get('value');literal=isinstance(value,int) and not isinstance(value,bool)
+            if operand['op']=='set' and literal and 0<=value<1024:literals[path[1]].add(value)
+            elif operand['op']=='random' and isinstance(operand.get('maximum'),int) and 0<=operand['maximum']<1024:literals[path[1]].update(range(operand['maximum']+1))
+            elif operand['op']=='add' and literal and value:steps[path[1]].add(abs(value))
+            elif operand['op']=='math' and operand.get('operator') in ('add','sub') and literal and value:steps[path[1]].add(abs(value))
+            else:raise ValueError(f"Variable texture copy operand vars/{path[1]} has an unbounded write: {operand.get('operator',operand['op'])}")
+    values={}
+    for name in names:
+        reached=set(literals[name]);frontier=list(reached)
+        while frontier:
+            value=frontier.pop()
+            for step in steps[name]:
+                for following in (value+step,value-step):
+                    if 0<=following<1024 and following not in reached:
+                        reached.add(following);frontier.append(following)
+        values[name]=sorted(reached)
+    rectangles={}
+    for command in pending:
+        args=command['args'];bound=[name for name in order if name in command['args_from']];table={}
+        if 'width' in bound or 'height' in bound:raise ValueError('A variable texture copy size has no installed patch.')
+        choices=[()]
+        for name in bound:choices=[choice+(value,) for choice in choices for value in values[command['args_from'][name][1]]]
+        for choice in choices:
+            rectangle=list(args['rectangle'])
+            for name,value in zip(bound,choice):rectangle[order.index(name)]=value
+            sx,sy,width,height,dx,dy=rectangle
+            if min(rectangle)<0 or not width or not height or max(sx,dx)+width>1024 or max(sy,dy)+height>512:continue
+            key='.'.join(map(str,choice));table[key]=args['patch']+'.'+key;rectangles[table[key]]=rectangle
+        if not table:raise ValueError(f"Variable texture copy {args['patch']} never stays inside VRAM.")
+        if len(table)>64:raise ValueError(f"Variable texture copy {args['patch']} selects among {len(table)} patches.")
+        command['args']=dict(patches=table)
+    return rectangles
+
+
 def link_party_reinitialization(catalog,requests):
     """Bind post-initialization party loads (FE1A, retail 0x8008b978) across a field's flows.
 
@@ -3684,6 +3866,11 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     except ValueError as error:
         if not tolerate_unsupported:raise ValueError(f'Field{field} translation incomplete: {error}')
         errors.append(dict(actor=None, slot=None, error=f'Field{field}: {error}'))
+    texture_patches={}
+    try:texture_patches=bind_variable_patches(catalog,actions)
+    except ValueError as error:
+        if not tolerate_unsupported:raise ValueError(f'Field{field} translation incomplete: {error}')
+        errors.append(dict(actor=None, slot=None, error=f'Field{field}: {error}'))
     if audio_resources:
         for flow in catalog:
             # Preserve bank loads that dominate a sound in this source flow.
@@ -3751,4 +3938,4 @@ def compile_disc_field(disc, field, *, tolerate_unsupported=False, initial_progr
     return dict(schema=1,presentation_hz=30,catalog=catalog,actions=actions,audio_requests=sorted(audio_requests),interactions=interactions,field_rules=field_rules,configuration=dict(transition_budget=16384,journal_lifecycle=False,batch_clock_completions=True),
                 world=dict(checkpoint=checkpoint,battle_transition=dict(pending=False),screen_transition=dict(requested=0,running=0,completed=0,ticks=1),initialized_count=0,first_tick=False,request_order=0,random_seed=0,menu_mode=0,menu_open=False,encounters=encounters,encounters_enabled=True,vars={**variables,**{str(0x3e+slot*2):party[slot] if slot<len(party) else 255 for slot in range(3)},**({'0':initial_progress} if initial_progress is not None else {})}, party=party,party_frame_mask=initial['party_frame_mask'], available_party=initial['available_party'],character_stats=initial['character_stats'], mounted={str(i):False for i in range(11)},assigned_gears=initial['assigned_gears'], inventory=inventory, inventory_slots=initial['inventory_slots'], gold=initial['gold'], entities=entities, requests=requests, presentation=dict(interpolation={},orbit={},particle_values={}, movie_frame=0,
                     camera={component:{role:dict(x=0,y=0,z=0) for role in ('start','end')} for component in ('target','eye')}), input=dict(buttons=0,accumulated=0),**shop_world),
-                source=dict(field=field, texture_animations=texture_animations, player_actor=player_actor, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest(), variable_signed={str(offset):not bool(script[offset//16]&(1<<((offset//2)%8))) for offset in sorted(set(map(int,variables))|{0x3e,0x40,0x42}|({0} if initial_progress is not None else set()))}), errors=errors)
+                source=dict(field=field, texture_animations=texture_animations, texture_patches=texture_patches, player_actor=player_actor, initial_progress=initial_progress, party=party, script_sha256=hashlib.sha256(script).hexdigest(), variable_signed={str(offset):not bool(script[offset//16]&(1<<((offset//2)%8))) for offset in sorted(set(map(int,variables))|{0x3e,0x40,0x42}|({0} if initial_progress is not None else set()))}), errors=errors)

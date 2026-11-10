@@ -198,6 +198,23 @@ class FieldAssetTests(unittest.TestCase):
         for file,position,message in ((14,(0,0),'not a TIM'),(15,(0,0),'Invalid field texture upload bounds'),(13,(1023,0),'Invalid field texture upload bounds')):
             with self.assertRaisesRegex(ValueError,message):importer.upload_tim(file,*position,0)
 
+    def test_screen_picture_is_a_whole_opaque_16_bit_frame(self):
+        # US800a5774 sets bit 15 of every word of (704,256,320,224), so word
+        # zero is drawn black, not skipped.
+        words=np.zeros((224,320),dtype='<u2');words[0,:3]=(0x7fff,0x001f,0x7c00|(1<<5));words[223,319]=0x8001
+        frame=struct.pack('<2I',16,2)+struct.pack('<I4H',12+2*320*224,640,0,320,224)+words.tobytes()
+        short=struct.pack('<2I',16,2)+struct.pack('<I4H',12+2*320*16,640,0,320,16)+words[:16].tobytes()
+        class Disc:
+            dirs={4:100}
+            def file(self,index):return {100+0x7fb+69-2:frame,100+0x7fb+70-2:short,100+0x7fb+71-2:struct.pack('<2I',16,9)+frame[8:]}[index]
+        importer=FieldAssetImporter.__new__(FieldAssetImporter);importer.disc=Disc()
+        image=importer.screen_picture(69)
+        self.assertEqual((image.mode,image.size),('RGB',(320,224)))
+        self.assertEqual([image.getpixel((x,0)) for x in range(4)],[(255,255,255),(255,0,0),(0,8,255),(0,0,0)])
+        self.assertEqual(image.getpixel((319,223)),(8,0,0))
+        for file,message in ((70,'does not fill the 320x224 picture'),(71,'not a 16-bit TIM')):
+            with self.assertRaisesRegex(ValueError,message):importer.screen_picture(file)
+
     def test_palette_scale_equals_the_decoded_pixel_function(self):
         # fe dd / US80026f44. The runtime rescales decoded pixels; that must
         # equal decoding the texture again from the scaled palette row.

@@ -28,7 +28,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         _loop = GetNode<TitleLoop>("/root/TitleLoop"); _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
         _sceneManager=GetNode<Wol.Engine.SceneManager>("/root/SceneManager"); _interactionPrograms.Clear();
         PrepareRigAssets(program);
-        var bindings = new XenoSceneBindings(program, Field, _loop.Audio, _assets.AudioAsset, _assets.PortraitAsset, BindCharacter, BindRig,checkpoint,PartyActors,campaign,GearSlotActors) { PaletteFades=PaletteFades };
+        var bindings = new XenoSceneBindings(program, Field, _loop.Audio, _assets.AudioAsset, _assets.PortraitAsset, BindCharacter, BindRig,checkpoint,PartyActors,campaign,GearSlotActors) { PaletteFades=PaletteFades, ScreenPicture=ScreenPicture, TextureRegions=TextureRegions };
         if(Encounter==null)bindings.Field.GearGraphics=_loop.FieldGearGraphics;
         var catalog = program.GetProperty("catalog"); var programs = new FlowProgram<XenoWorld, XenoPresentation>[programSlots.IsEmpty?catalog.GetArrayLength():programSlots.Length]; int slot = 0;
         _scriptProgramNames=new string[programs.Length];
@@ -108,13 +108,15 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
     public void AdvanceSourceTick()
     {
         var events=ScriptEvents??throw new InvalidOperationException("The field has no source program.");
+        // US800a5884: a picture leaving the screen is first drawn alone for four frames in which nothing updates.
+        if (ScreenPicture is { Frozen: true } still) { still.EndTick(); return; }
         _sceneManager.RestorePresentationPoses();
         if (Encounter!=null) AdvanceBattle();
         // Retail 80078acc runs the clock (800a31e8) ahead of the frame's scripts.
         _advanceClock!(events.World);
         // 800a2070: the script runner clears the player's frame mark before the frame's scripts.
         ScriptState!.PlayerControlTick=false;
-        events.AdvanceTick(); _screenSprites?.EndTick(); Field.AdvancePresentation();
+        events.AdvanceTick(); _screenSprites?.EndTick(); ScreenPicture?.EndTick(); Field.AdvancePresentation();
         if (Encounter!=null) PresentBattleHits();
         // 80078a40: the menu button is read after the frame's scripts, before its press edge is dropped.
         if (Encounter==null && ScriptState is { } state && MainMenuState.Requested(state)) state.MainMenuRequested=true;
