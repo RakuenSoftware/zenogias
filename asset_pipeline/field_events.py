@@ -1649,9 +1649,23 @@ class FieldEventCompiler:
                 flags = self.code[pc+10]
                 if not flags&0x80:raise ValueError(f'Dynamic light matrix row at {pc:#x}')
                 row = self.word(pc+2)
-                if row>2:raise ValueError(f'Invalid light matrix row at {pc:#x}')
+                # 8008aec8 (fe 3d) stores x,y,z at 800b221c+row*6, the rows of
+                # the light matrix; 8008afd8 (fe 3e) stores r,g,b at
+                # 800b223c+row*2, +6 and +12, column `row` of the colour
+                # matrix that follows it (MATRIX: nine words, a pad word and
+                # three long translations the GTE never loads for either).
+                # Neither checks the row. Row 3 of fe 3d lands on the light
+                # matrix's pad and first translation, which nothing reads;
+                # row 3 of fe 3e lands on light 0's green (its red operand),
+                # light 0's blue (its green operand) and the colour matrix's
+                # pad (its blue operand).
+                names=('direction_x','direction_y','direction_z') if ex==0x3d else ('red','green','blue')
+                if row==3:
+                    if ex==0x3d:names=()
+                    else:row=0;names=('green','blue')
+                elif row>2:raise ValueError(f'Invalid light matrix row at {pc:#x}')
                 args=dict(id=str(row),color_space='linear');bindings={}
-                for index,(name,offset) in enumerate(zip(('direction_x','direction_y','direction_z') if ex==0x3d else ('red','green','blue'),(4,6,8))):
+                for index,(name,offset) in enumerate(zip(names,(4,6,8))):
                     scale=(-1 if ex==0x3d and index==1 else 1)/4096
                     if flags&(0x40>>index):args[name]=struct.unpack_from('<h',self.code,pc+offset)[0]*scale
                     else:
@@ -1659,7 +1673,7 @@ class FieldEventCompiler:
                         effects.append(dict(op='copy',path=['entities',str(self.actor),'query_coordinate'],value_path=variable(self.word(pc+offset)),bits=16,signed=True))
                         effects.append(dict(op='copy',path=path,value_path=['entities',str(self.actor),'query_coordinate'],scale=scale))
                         bindings[name]=path
-                command('lighting.directional',args,bindings=bindings or None)
+                if names:command('lighting.directional',args,bindings=bindings or None)
             elif op == 0xfe and ex == 0x04:
                 length = 4
                 command('actor.sprite_scale',dict(actor=str(self.actor),value=immediate(2)*2/4096))

@@ -1761,6 +1761,22 @@ class FieldEventsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Unbound texture strip velocity write'):self.edge(bytes.fromhex('fe 40 0c04 2080 0400'))
         with self.assertRaisesRegex(ValueError,'Unbound texture strip velocity write'):self.edge(bytes.fromhex('fe 40 0080 0080 0400'))
 
+    def test_light_rows_past_the_matrix_alias_their_neighbouring_words(self):
+        # Field 335. fe 3e (8008afd8) stores r,g,b at 800b223c+row*2, +6 and
+        # +12: row 3 is light 0's green and blue words and the matrix pad.
+        edge=self.edge(bytes.fromhex('fe 3e 0300 0008 0004 0002 f0'))
+        self.assertEqual((edge['to'],edge['commands']),('pc.000b',[dict(type='lighting.directional',args=dict(id='0',color_space='linear',green=0.5,blue=0.25),**{'await':False})]))
+        edge=self.edge(bytes.fromhex('fe 3e 0300 0804 0004 0002 b0'))
+        self.assertEqual(edge['commands'][0]['args'],dict(id='0',color_space='linear',blue=0.25))
+        self.assertEqual(edge['commands'][0]['args_from'],dict(green=['entities','0','query_color','r']))
+        # fe 3d (8008aec8) stores x,y,z at 800b221c+row*6: row 3 is the light
+        # matrix's pad and first translation word, which nothing loads.
+        edge=self.edge(bytes.fromhex('fe 3d 0300 a40f f30f 08fe f0'))
+        self.assertEqual((edge['to'],edge.get('commands',[]),edge.get('effects',[])),('pc.000b',[],[]))
+        self.assertEqual(self.edge(bytes.fromhex('fe 3e 0200 0004 0004 0004 f0'))['commands'][0]['args'],dict(id='2',color_space='linear',red=0.25,green=0.25,blue=0.25))
+        for source in ('fe 3e 0400 0008 0008 0008 f0','fe 3d 0400 0008 0008 0008 f0'):
+            with self.assertRaisesRegex(ValueError,'Invalid light matrix row'):self.edge(bytes.fromhex(source))
+
     def test_game_clock_instructions_set_typed_clock_state(self):
         # 94 (800945d4): variable 10 = minutes@1 << 8 | seconds@3, counter 0, mode ff; length 5.
         stopped=[dict(op='set',path=['clock','ticks'],value=0),dict(op='set',path=['clock','mode'],value=0xff)]

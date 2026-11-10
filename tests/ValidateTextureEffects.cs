@@ -44,18 +44,20 @@ public partial class ValidateTextureEffects : Node, IFlowPresentation<XenoPresen
             int sprites = await Sprites(assets, fixture.RootElement.GetProperty("sprites").GetInt32());
             int cases = 0, pictures = 0, pixels = 0;
             foreach (var item in fixture.RootElement.GetProperty("cases").EnumerateArray()) { var (count, bytes) = await Case(assets, item); cases++; pictures += count; pixels += bytes / 4; }
+            int lights = await Lights(assets, fixture.RootElement.GetProperty("lights").GetInt32());
             var (frames, samples) = await Picture(assets, fixture.RootElement.GetProperty("picture"));
-            GD.Print($"XENO_TEXTURE_EFFECTS_PASS sprites={sprites} cases={cases} pictures={pictures} exact_pixels={pixels} picture_frames={frames} picture_samples={samples}");
+            GD.Print($"XENO_TEXTURE_EFFECTS_PASS sprites={sprites} cases={cases} pictures={pictures} exact_pixels={pixels} picture_frames={frames} picture_samples={samples} light_writes={lights}");
             GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
     }
-    private (FieldScene Field, XenoFieldState State, XenoPaletteFades? Fades, Dictionary<string, Texture2D> Textures) Open(XenogearsAssets assets, int id, string program)
+    private (FieldScene Field, XenoFieldState State, XenoPaletteFades? Fades, Dictionary<string, Texture2D> Textures) Open(XenogearsAssets assets, int id, string program, Action<FieldScene>? prepare = null)
     {
         using var content = assets.FieldContent(id); if (content.Count == 0) throw new Exception("Missing installed field " + id);
         using var document = content["document"].AsGodotDictionary(); using var textures = content["textures"].AsGodotDictionary();
         var field = new FieldScene(); AddChild(field); field.SetPhysicsProcess(false);
         if (field.LoadField(document, textures) != Error.Ok) throw new Exception("Installed field " + id + " failed to load.");
+        prepare?.Invoke(field);
         var fades = XenoPaletteFades.Load(field, document, textures); var named = new Dictionary<string, Texture2D>();
         foreach (var pair in textures) named.Add(pair.Key.AsString(), (Texture2D)pair.Value.AsGodotObject());
         using var source = JsonDocument.Parse(program); var catalog = source.RootElement.GetProperty("catalog");
@@ -120,6 +122,44 @@ public partial class ValidateTextureEffects : Node, IFlowPresentation<XenoPresen
         var after = await Frame("sprites-freed");
         GD.Print($"XENO_SCREEN_SPRITES_PASS drawn=2 marker_pixels={markerPixels} pointer_pixels={pointerPixels} redraw_bytes={allocated}");
         field.QueueFree(); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); return XenoScreenSprites.Count;
+    }
+    /// <summary>fe 3e row 3: a colour that names some channels keeps the light's other words.</summary>
+    private async System.Threading.Tasks.Task<int> Lights(XenogearsAssets assets, int id)
+    {
+        static string Flow(string name, string args) => "{\"id\":\"" + name + "\",\"entry\":\"start\",\"nodes\":{\"start\":{\"transitions\":[{\"automatic\":true,\"commands\":[{\"type\":\"lighting.directional\",\"args\":{" + args + ",\"color_space\":\"linear\"},\"await\":false}],\"end\":\"complete\"}]}}}";
+        string program = "{\"source\":{\"variable_signed\":{}},\"world\":{\"vars\":{}},\"catalog\":["
+            + Flow("installed", "\"id\":\"0\",\"green\":0.25,\"blue\":0.125") + ","
+            + Flow("whole", "\"id\":\"0\",\"red\":0.75,\"green\":0.125,\"blue\":0.25") + ","
+            + Flow("row3", "\"id\":\"0\",\"green\":0.5,\"blue\":0.5") + ","
+            + Flow("unknown", "\"id\":\"2\",\"green\":0.5,\"blue\":0.5") + "]}";
+        // The installed field lights light 0 at half strength, as the field view applies its document.
+        var (field, state, _, _) = Open(assets, id, program, scene => { scene.PrepareEnvironment(); scene.PrepareDirectionalLight("0"); if (scene.SetDirectionalLight("0", new Color(.5f, .5f, .5f), new Vector3(504, 4033, -504) / 4096, true) != Error.Ok) throw new Exception("Cannot install the field light."); });
+        Aabb? bounds = null;
+        foreach (var node in field.FindChildren("*", "MeshInstance3D", true, false)) { var mesh = (MeshInstance3D)node; if (mesh.Mesh == null) continue; var box = mesh.GlobalTransform * mesh.GetAabb(); bounds = bounds is { } known ? known.Merge(box) : box; }
+        if (bounds is not { } target) throw new Exception("The lit field has no geometry.");
+        float reach = Math.Max(target.Size.X, Math.Max(target.Size.Y, target.Size.Z)) * .8f + 1;
+        field.Camera.Far = reach * 4 + 100; field.Camera.LookAtFromPosition(target.GetCenter() + new Vector3(.4f, .6f, .7f).Normalized() * reach, target.GetCenter(), Vector3.Up);
+        var light = field.DirectionalLights["0"]; var captures = new List<Image>(); int writes = 0;
+        foreach (var (slot, wanted) in new[] { (0, new Color(.5f, .25f, .125f)), (1, new Color(.75f, .125f, .25f)), (2, new Color(.75f, .5f, .5f)) })
+        {
+            _events.Start(slot); _events.Drain(); Tick(state); writes++;
+            var shown = light.LightColor.SrgbToLinear();
+            if (Math.Abs(shown.R - wanted.R) > 1e-4f || Math.Abs(shown.G - wanted.G) > 1e-4f || Math.Abs(shown.B - wanted.B) > 1e-4f) throw new Exception($"Light write {slot} shows {shown}, the matrix words hold {wanted}.");
+            captures.Add(await Frame("light-" + slot));
+        }
+        // After a whole colour the kept channel is the stored word itself.
+        if (light.LightColor != new Color(.75f, .5f, .5f).LinearToSrgb()) throw new Exception("A partial colour did not keep the stored red word.");
+        for (int pair = 0; pair < 2; pair++)
+        {
+            int changed = 0; var first = captures[pair]; var second = captures[pair + 1];
+            for (int y = 0; y < first.GetHeight(); y += 4) for (int x = 0; x < first.GetWidth(); x += 4) if (!first.GetPixel(x, y).IsEqualApprox(second.GetPixel(x, y))) changed++;
+            if (changed == 0) throw new Exception("A light colour write did not change the rendered field.");
+        }
+        // A light no command has coloured has unknown words.
+        bool refused = false; try { _events.Start(3); _events.Drain(); } catch (Exception) { refused = true; }
+        if (!refused) throw new Exception("A partial colour of an unknown light was accepted.");
+        GD.Print($"XENO_LIGHT_ROWS_PASS writes={writes}");
+        field.QueueFree(); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); return writes;
     }
     /// <summary>fe 9d / fe 9c: every frame's brightness against the retail loop, and the drawn pixels against the picture.</summary>
     private async System.Threading.Tasks.Task<(int Frames, int Samples)> Picture(XenogearsAssets assets, JsonElement item)

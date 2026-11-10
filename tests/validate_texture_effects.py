@@ -193,7 +193,7 @@ def main():
         picture=dict(field=394,picture='tim.69',texture=str(output/assets['graphics/field.394.'+pictures['tim.69']]['file']),runs=[
             dict(fade_in=fade_in,hold=hold,fade_out=fade_out,frames=[[level,int(still)] for level,still in picture_frames(fade_in,hold,fade_out)]) for fade_in,hold,fade_out in ((32,5,32),(7,2,3),(1,3,1))])
         assert [level for level,_ in picture['runs'][0]['frames'][:3]+picture['runs'][0]['frames'][31:37]]==[0,0,4,120,124,120,124,120,124]
-        fixture=output/'fixture.json';fixture.write_text(json.dumps(dict(sprites=305,cases=cases,picture=picture)))
+        fixture=output/'fixture.json';fixture.write_text(json.dumps(dict(sprites=305,lights=273,cases=cases,picture=picture)))
     print(f'XENO_TEXTURE_EFFECT_ASSETS_PASS fields={len(FIELDS)} sprites=33 cases={len(cases)} pictures={len(pictures)}')
     if args.no_run:return
     godot=root/'addons/wol_engine/.dependencies/godot-api/editor/Godot_v4.7.2-stable_mono_linux.x86_64'

@@ -580,6 +580,12 @@ that several rectangles share holds the last copy to each, so its patches are
 `XenoTextureRegions` draws into the live texture. Rectangles that overlap in
 one picture (field 321's variable destinations) remain an installation error.
 
+`fe 3d` / `fe 3e` (US8008aec8/8008afd8) index the light and colour matrices by
+an unchecked row. Row 3 of `fe 3e` is light 0's green and blue words, so
+`lighting.directional` accepts a colour that names some channels and keeps the
+others from the last written colour (or the installed light); row 3 of `fe 3d`
+is the light matrix's pad and translation, which nothing loads.
+
 `tests/validate_texture_effects.py <owned disc> --output=<private dir>` installs
 fields 305, 273, 655, 394, 542, 719 and 46, checks the sprite cells and each uploaded
 replacement against the disc's VRAM, and runs the bound commands on an isolated
@@ -590,7 +596,8 @@ variable copies must leave the shared texture equal to the same copies made on
 the VRAM words, also when only one rectangle is copied again. Field 719's
 scrolled, faded and re-sourced pictures and field 46's pictures shared by two
 animations, with a variable `fe 40` bank, must equal the texture decoded from
-VRAM words scrolled, copied and scaled the same way. The screen picture's
+VRAM words scrolled, copied and scaled the same way. A partial light colour
+must keep the stored channels and change the rendered field. The screen picture's
 brightness and frozen frames must follow a transcription of the retail loops
 frame by frame, and the held, lone and leaving frames must equal the installed
 picture added to the faded field.

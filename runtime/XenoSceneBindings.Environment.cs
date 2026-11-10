@@ -8,6 +8,10 @@ namespace Xeno;
 
 public sealed partial class XenoSceneBindings
 {
+    /// <summary>Source colour of each directional light a command has written, so a partial colour keeps the other channels exactly.</summary>
+    private readonly Dictionary<string,Color> _lightColors=new();
+    /// <summary>Lights the installed field had before any command prepared one.</summary>
+    private readonly HashSet<string> _installedLights=new(),_boundLights=new();
     private Func<XenoWorld,XenoPresentation> BindBackground(JsonElement command)
     {
         string type=command.GetProperty("type").GetString()!; var args=command.GetProperty("args"); var scene=_scene;
@@ -146,7 +150,7 @@ public sealed partial class XenoSceneBindings
             bool linear = args.TryGetProperty("color_space", out var space) && space.GetString() switch { "linear" => true, "srgb" or "" => false, _ => throw new ArgumentException("Unknown light color space.") };
             if (type == "lighting.directional")
             {
-                string id = args.GetProperty("id").GetString()!; scene.PrepareDirectionalLight(id); Vector3? direction = null;
+                string id = args.GetProperty("id").GetString()!; if(_boundLights.Add(id) && scene.DirectionalLights.ContainsKey(id))_installedLights.Add(id); scene.PrepareDirectionalLight(id); Vector3? direction = null;
                 if (args.TryGetProperty("direction", out source)) { if (source.GetArrayLength() != 3) throw new ArgumentException("Invalid directional light vector."); direction = new(source[0].GetSingle(), source[1].GetSingle(), source[2].GetSingle()); }
                 var channels=new Func<XenoWorld,double>?[6];
                 string[] names=["red","green","blue","direction_x","direction_y","direction_z"];
@@ -155,9 +159,30 @@ public sealed partial class XenoSceneBindings
                     if(args.TryGetProperty(names[index],out var value))channels[index]=NumberLiteral(value);
                     if(bound && operands.TryGetProperty(names[index],out var path))channels[index]=NumberPath(path);
                 }
-                for(int group=0;group<2;group++)if(channels[group*3]!=null || channels[group*3+1]!=null || channels[group*3+2]!=null)
-                    if(channels[group*3]==null || channels[group*3+1]==null || channels[group*3+2]==null || (group==0?color.HasValue:direction.HasValue))throw new ArgumentException("A light vector needs exactly three components.");
-                apply = (XenoWorld world, in PresentationReceipt _) => scene.SetDirectionalLight(id, channels[0]!=null?new Color((float)channels[0]!(world),(float)channels[1]!(world),(float)channels[2]!(world)):color, channels[3]!=null?new Vector3((float)channels[3]!(world),(float)channels[4]!(world),(float)channels[5]!(world)):direction, linear);
+                // A colour may name some channels only: fe 3e row 3 (8008afd8) stores into light 0's green and blue words.
+                bool someColor=channels[0]!=null || channels[1]!=null || channels[2]!=null, allColor=channels[0]!=null && channels[1]!=null && channels[2]!=null;
+                if(someColor && color.HasValue)throw new ArgumentException("A light colour is given twice.");
+                if(channels[3]!=null || channels[4]!=null || channels[5]!=null)
+                    if(channels[3]==null || channels[4]==null || channels[5]==null || direction.HasValue)throw new ArgumentException("A light vector needs exactly three components.");
+                var colors=_lightColors;
+                if(color is {} authored)colors[id]=authored;
+                apply = (XenoWorld world, in PresentationReceipt _) =>
+                {
+                    Color? tint=color;
+                    if(someColor)
+                    {
+                        Color current=default;
+                        if(!allColor && !colors.TryGetValue(id,out current))
+                        {
+                            // The words still hold the installed light; a light no command has coloured is unknown.
+                            if(!scene.DirectionalLights.TryGetValue(id,out var light) || !_installedLights.Contains(id))return Error.Unconfigured;
+                            current=linear?light.LightColor.SrgbToLinear():light.LightColor;
+                        }
+                        tint=new Color(channels[0]!=null?(float)channels[0]!(world):current.R,channels[1]!=null?(float)channels[1]!(world):current.G,channels[2]!=null?(float)channels[2]!(world):current.B);
+                    }
+                    if(tint is {} stored)colors[id]=stored;
+                    return scene.SetDirectionalLight(id, tint, channels[3]!=null?new Vector3((float)channels[3]!(world),(float)channels[4]!(world),(float)channels[5]!(world)):direction, linear);
+                };
             }
             else
             {
