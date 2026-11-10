@@ -31,7 +31,7 @@ public sealed partial class XenoSceneBindings
             long formation=asset(world),returnField=target?.Invoke(world)??0,spawn=entry?.Invoke(world)??0;
             if (formation is < 0 or > 32767 || returnField is < 0 or > 65535 || spawn is < 0 or > 65535) return Error.InvalidParameter;
             if (field.Transition.Phase!=FieldTransitionPhase.Idle || field.Movie.Active!=null || world.Battle!=null) return Error.Busy;
-            return field.BattleHandoff.Request(new(field.FieldId,(int)formation,resume,resume?null:new((int)returnField,(int)spawn)),receipt)?Error.Ok:Error.Busy;
+            return field.BattleHandoff.Request(new(field.FieldId,(int)formation,resume,resume?null:new((int)returnField,(int)spawn),field.BattleEntry.Selected),receipt)?Error.Ok:Error.Busy;
         },OwnsCompletion:true);
         return _=>prepared;
     }

@@ -708,6 +708,33 @@ dotnet run --project tests/domain/XenoDomainContracts.csproj -- --angle-step-cas
 The oracle executes the retail routine for edge and random operands; the
 contract replays every 16-bit case through the compiled field binding.
 
+Five more field instructions lower to typed state and commands; none is route-qualified.
+fe 6a (8008a604) stores the ordering-table boundary N at 800b21d4: the frame links only slots
+N..0 and hangs the panorama on slot N, and the model renderer sorts by view depth / 16 (AVSZ
+with ZSF3 0x155, shifted by the field's [80050100] = 2), so N is a far cull at (N + 1) / 4
+world units. It lowers to `camera.depth_limit`, which sets the scene camera's far plane; the
+clip-space panorama is unaffected and 4095 restores the camera's own far plane. Retail starts
+every field at N = 0x720 (80070990); the runtime applies a boundary only once a script
+issues one. fe b8 (80087de0) writes the battle-entry mode for random encounters (800b2355)
+or scripted battles (800b2356); each launch copies its register to `battle_entry/selected`
+and `BattleHandoff.Entry` carries it to the battle scene. The modes are documented on
+`BattleEntryMode`; the entry transitions themselves and the field-music stop that mode 4
+skips are not presented yet. fe 0f (8008c938) lowers to `music.transpose`, a semitone ramp
+on the shared audio owner's pitch-shift effect that composes with the tempo ramp. fe d5/d6/d7
+read and store seven campaign words at `[8005a39c]+1844..1856` (`marker_registers`, saved).
+fe d0 (8008764c) lowers to `roster.overwrite`: `XenoWorld.OverwriteCharacter` copies one
+character record over another in place, once, and sets the +22b6 bits retail sets for
+records 9 and 10 (`record_overwrites`, saved).
+
+```sh
+gamescope --backend headless -w 960 -h 672 -W 960 -H 672 -- addons/wol_engine/.dependencies/godot-api/editor/Godot_v4.7.2-stable_mono_linux.x86_64 --display-driver x11 --audio-driver Dummy --rendering-method gl_compatibility --path . res://tests/authored_register_contracts.tscn -- --capture=.cache/authored-depth-limit.png
+```
+
+The contract renders a near and a far box over a panorama and requires the authored
+boundary to remove only the far box, then checks the entry registers through real battle
+handoffs, the transposition against a tempo change, the marker registers and a complete
+record overwrite through a save.
+
 `python tests/validate_field_gears.py disc1.bin --installation=... --field-assets=...`
 checks boarding and dismounting with installed art, beginning both on foot and
 already mounted. It requires distinct pilot/Gear drawings through repeated

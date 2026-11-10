@@ -320,11 +320,48 @@ class FieldEventsTests(unittest.TestCase):
             self.assertEqual(edge['commands'],[])
             self.assertEqual([(e['value_path'],e['scale']) for e in edge['effects']], [(['presentation','camera',component,'current',axis],scale) for axis,scale in (('x',64),('z',64),('y',-64))])
 
-    def test_full_ordering_table_uses_the_depth_sorted_scene(self):
-        flow=FieldEventCompiler(bundle(bytes.fromhex('fe6aff8f00')),field=55).compile()['flow']
-        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'],[])
-        with self.assertRaisesRegex(ValueError,'partial field ordering table'):
-            FieldEventCompiler(bundle(bytes.fromhex('fe6a008100')),field=55).compile()
+    def test_ordering_table_boundary_is_the_camera_depth_limit(self):
+        self.assertEqual(self.edge(bytes.fromhex('fe6aff8f'))['commands'],[dict(type='camera.depth_limit',args=dict(slot=4095),**{'await':False})])
+        self.assertEqual(self.edge(bytes.fromhex('fe6a8082'))['commands'],[dict(type='camera.depth_limit',args=dict(slot=0x280),**{'await':False})])
+        self.assertEqual(self.edge(bytes.fromhex('fe6a0004'))['commands'],[dict(type='camera.depth_limit',args={},args_from=dict(slot=['vars','1024']),**{'await':False})])
+        with self.assertRaisesRegex(ValueError,'4096 slots'):self.edge(bytes.fromhex('fe6a0090'))
+
+    def test_battle_entry_mode_selects_the_encounter_or_scripted_register(self):
+        self.assertEqual(self.edge(bytes.fromhex('feb8000380'))['effects'],[dict(op='set',path=['battle_entry','encounter'],value=3)])
+        self.assertEqual(self.edge(bytes.fromhex('feb8010280'))['effects'],[dict(op='set',path=['battle_entry','scripted'],value=2)])
+        self.assertEqual(self.edge(bytes.fromhex('feb8070004'))['effects'],[dict(op='copy',path=['battle_entry','scripted'],value_path=['vars','1024'],bits=8,signed=False)])
+        with self.assertRaisesRegex(ValueError,'unknown battle entry mode 6'):self.edge(bytes.fromhex('feb8010680'))
+
+    def test_battle_launches_select_their_entry_mode_register(self):
+        scripted=dict(op='copy',path=['battle_entry','selected'],value_path=['battle_entry','scripted'])
+        self.assertEqual(self.edge(bytes.fromhex('710280'))['effects'],[dict(op='set',path=['battle_transition','pending'],value=True),scripted])
+        self.assertEqual(FieldEventCompiler(bundle(bytes.fromhex('fe84 0880 0080 ffff 0080 00')),field=22).compile()['flow']['nodes']['pc.0000']['transitions'][0]['effects'],[scripted])
+        launch=FieldEventCompiler.encounter_rules([1]*16)['catalog'][1]['nodes']['battle']['transitions'][0]
+        self.assertEqual(launch['effects'][-1],dict(op='copy',path=['battle_entry','selected'],value_path=['battle_entry','encounter']))
+        self.assertEqual(launch['commands'][0]['type'],'battle.play')
+
+    def test_music_transposition_is_signed_semitones_on_the_tempo_clock(self):
+        self.assertEqual(self.edge(bytes.fromhex('fe0ffeff0100c0'))['commands'],[dict(type='music.transpose',args=dict(semitones=-2,ticks=1),**{'await':False})])
+        self.assertEqual(self.edge(bytes.fromhex('fe0fe5ffb80bc0'))['commands'],[dict(type='music.transpose',args=dict(semitones=-27,ticks=375),**{'await':False})])
+        self.assertEqual(self.edge(bytes.fromhex('fe0f01000000c0'))['commands'],[dict(type='music.transpose',args=dict(semitones=1,ticks=0),**{'await':False})])
+        with self.assertRaisesRegex(ValueError,'unimplemented variable command operand'):self.edge(bytes.fromhex('fe0f0004010040'))
+        with self.assertRaisesRegex(ValueError,'unsupported music transposition'):self.edge(bytes.fromhex('fe0f31000100c0'))
+
+    def test_marker_registers_load_into_variables_and_store_with_trailing_flags(self):
+        loads=lambda code:[(e['path'],e['value_path']) for e in self.edge(bytes.fromhex(code))['effects']]
+        self.assertEqual(loads('fed528042a04'),[(['vars','1064'],['marker_registers','0']),(['vars','1066'],['marker_registers','1'])])
+        self.assertEqual(loads('fed63e044004'),[(['vars','1086'],['marker_registers','2']),(['vars','1088'],['marker_registers','4'])])
+        # The flags byte is read three bytes past the seven-byte instruction.
+        stored=self.edge(bytes.fromhex('fed7341200040000000080'))['effects']
+        self.assertEqual(stored,[dict(op='set',path=['marker_registers','2'],value=0x1234),dict(op='copy',path=['marker_registers','4'],value_path=['vars','1024'],bits=16,signed=False),
+                                 dict(op='set',path=['marker_registers','3'],value=0),dict(op='set',path=['marker_registers','5'],value=0),dict(op='set',path=['marker_registers','6'],value=1)])
+        with self.assertRaisesRegex(ValueError,'truncated operand'):self.edge(bytes.fromhex('fed734120004c0'))
+
+    def test_character_record_copy_is_one_roster_overwrite(self):
+        self.assertEqual(self.edge(bytes.fromhex('fed002800980'))['commands'],[dict(type='roster.overwrite',args=dict(source=2,destination=9),**{'await':False})])
+        with self.assertRaisesRegex(ValueError,'invalid character record copy'):self.edge(bytes.fromhex('fed002800280'))
+        with self.assertRaisesRegex(ValueError,'invalid character record copy'):self.edge(bytes.fromhex('fed002800b80'))
+        with self.assertRaisesRegex(ValueError,'unimplemented variable command operand'):self.edge(bytes.fromhex('fed000040980'))
 
     def test_relative_walks_share_destination_and_optional_native_limit(self):
         commands=[];effects=[]

@@ -15,6 +15,8 @@ public sealed partial class XenoWorld
         writer.WriteNumberValue(GeometryRegisters.At21A0); writer.WriteNumberValue(GeometryRegisters.At21A4); writer.WriteNumberValue(GeometryRegisters.At21A2);
         writer.WriteNumberValue(GeometryRegisters.At21A6); writer.WriteNumberValue(GeometryRegisters.At21AA); writer.WriteNumberValue(GeometryRegisters.At21A8); writer.WriteEndArray();
         writer.WriteStartArray("script_registers"); foreach (ushort register in ScriptRegisters) writer.WriteNumberValue(register); writer.WriteEndArray();
+        writer.WriteStartArray("marker_registers"); foreach (ushort register in MarkerRegisters) writer.WriteNumberValue(register); writer.WriteEndArray();
+        writer.WriteNumber("record_overwrites",RecordOverwrites);
         writer.WriteStartArray("active"); foreach (var member in Roster.Active) writer.WriteNumberValue(member.Id); writer.WriteEndArray();
         writer.WriteStartArray("characters"); foreach (var member in Roster.Active) member.WriteSave(writer); foreach (var member in Roster.Inactive) member.WriteSave(writer); writer.WriteEndArray();
         writer.WritePropertyName("inventory"); Inventory.WriteSave(writer); writer.WriteEndObject();
@@ -27,6 +29,16 @@ public sealed partial class XenoWorld
         {
             if(registers.GetArrayLength()!=world.ScriptRegisters.Length)throw new ArgumentException("A save has the wrong script register count.");
             int register=0;foreach(var value in registers.EnumerateArray())world.ScriptRegisters[register++]=value.GetUInt16();
+        }
+        if(source.TryGetProperty("marker_registers",out var markers))
+        {
+            if(markers.GetArrayLength()!=world.MarkerRegisters.Length)throw new ArgumentException("A save has the wrong marker register count.");
+            int marker=0;foreach(var value in markers.EnumerateArray())world.MarkerRegisters[marker++]=value.GetUInt16();
+        }
+        if(source.TryGetProperty("record_overwrites",out var overwrites))
+        {
+            world.RecordOverwrites=overwrites.GetUInt16();
+            if((world.RecordOverwrites&~0x3000)!=0)throw new ArgumentException("A save has unknown character record overwrite flags.");
         }
         var variables=source.GetProperty("variables");
         if (variables.GetArrayLength()!=world.Variables.Words.Length) throw new ArgumentException("A save has the wrong campaign word count.");
