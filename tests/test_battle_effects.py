@@ -845,3 +845,66 @@ class CameraClimbTests(unittest.TestCase):
         self.assertEqual(climbs,[dict(component='target',velocity=-96,ticks=30),dict(component='target',velocity=112,ticks=20)])
         self.assertEqual(commands[-2],dict(type='wait',args=dict(ticks=16),**{'await':True}))
         with self.assertRaises(ValueError):BattleChoreographyCompiler(None,animation=program).controller(0)
+
+
+class CameraActorGoalTests(unittest.TestCase):
+    def test_linked_camera_goal_from_the_action_target_moves_without_a_frame_limit(self):
+        from asset_pipeline.battle_choreography import BattleChoreographyCompiler
+        # enemy.47.0 header 16c: A0 60, BC C0 (goal = target core), C3 1C, FB +8 r0, 30 E1 back, 8A.
+        program=struct.pack('<2H',0x4300,0)+bytes.fromhex('a060 bcc0 c31c fb080000 30 e1ffff 8a a100 a77e 8e')
+        mode,commands=BattleChoreographyCompiler(None,animation=program).controller(0,linked_effects=True)
+        motion=next(command for command in commands if command['type']=='camera.motion')
+        self.assertEqual(motion['args'],dict(component='target',destination_actor_role='target',speed=96*60/512,stop_distance=0,max_ticks=2**31-1))
+        # A loop that does not return to its own wait is still rejected.
+        with self.assertRaises(ValueError):BattleChoreographyCompiler(None,animation=struct.pack('<2H',0x4300,0)+bytes.fromhex('a060 bcc0 c31c fb080000 30 e1feff 8a 8e')).controller(0,linked_effects=True)
+
+    def test_controller_resolves_the_goal_actor_from_its_action(self):
+        compiler=BattleEffectCompiler(None)
+        program=struct.pack('<2H',0x4300,0)+bytes.fromhex('a060 bcc0 c31c fb080000 30 e1ffff 8a a100 8e')
+        compiler.sources[None]=program
+        compiler.controller('camera',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target=4,origin=3)))
+        motions=[command for node in compiler.catalog[0]['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='camera.motion']
+        self.assertEqual(motions[0]['args']['destination_actor'],'4')
+        compiler=BattleEffectCompiler(None);compiler.sources[None]=program
+        compiler.controller('camera',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target=4,origin=3),target_path=['battle','attack_target_actor']))
+        motions=[command for node in compiler.catalog[0]['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='camera.motion']
+        self.assertEqual(motions[0]['args_from'],dict(destination_actor=['battle','attack_target_actor']))
+
+
+class SpriteBallisticSpeedTests(unittest.TestCase):
+    def test_op_88_launches_at_the_move_speed_toward_the_goal(self):
+        compiler=BattleEffectCompiler(None)
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('a004 88 8e')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        launch=next(command for node in compiler.catalog[0]['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['args'].get('ballistic'))
+        self.assertEqual(launch['args'],dict(actor=launch['args']['actor'],ballistic=True,ground_destination=True,integration='explicit'))
+        self.assertEqual(launch['args_from'],dict(ballistic_speed=['battle_effects','effect','motion_speed']))
+
+
+class SharedPollingLoopTests(unittest.TestCase):
+    def compile(self,code):
+        compiler=BattleEffectCompiler(None)
+        # cc 2000 places the data window so selector 0x81 reads a shared byte of the bundle.
+        compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex(code).ljust(40,b'\x00')
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+        return compiler.catalog[0]['nodes']
+
+    def test_body_between_the_test_and_its_back_jump_repeats_until_the_byte_is_set(self):
+        # cc2000; FA 81 -> +9; body: 31 (two-frame wait); E1 back to FA; 8E.
+        nodes=self.compile('cc2000 fa810800 31 e1fbff 8e')
+        tests=[(key,node) for key,node in nodes.items() if any(edge.get('when',{}).get('op')=='ne' for edge in node['transitions'])]
+        self.assertEqual(len(tests),1)
+        key,test=tests[0]
+        self.assertEqual(test['transitions'][0]['when'],dict(path=['battle_effects','_shared','bytes','0'],op='ne',value=0))
+        back=[k for k,node in nodes.items() if node['transitions'][0].get('to')==key and k!=key and not k.endswith('.waiting')]
+        self.assertTrue(back)
+
+    def test_test_inside_the_loop_returns_to_the_loop_head(self):
+        # head: 31; FA -> past the E1; body 31; E1 back to the head.
+        nodes=self.compile('cc2000 31 fa810800 31 e1faff 8e')
+        self.assertEqual(sum(any(edge.get('when',{}).get('op')=='ne' for edge in node['transitions']) for node in nodes.values()),1)
+
+    def test_a_loop_that_never_yields_is_rejected(self):
+        with self.assertRaisesRegex(ValueError,'never yields'):self.compile('cc2000 fa810900 a100 e1faff 8e')

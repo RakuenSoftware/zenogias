@@ -20,7 +20,7 @@ public partial class FieldRuntimeOpsContracts : Node, IFlowPresentation<XenoPres
         try
         {
             _audio = new AudioDirector(); AddChild(_audio); _audio.PresentationHz = 30;
-            Clock(); PartyPlacement(); LayerBranch(); BonePoint();
+            Clock(); PartyPlacement(); LayerBranch(); BonePoint(); BattleGoals(); NumberedDialogue();
             await ClipAndBackground();
             GD.Print("XENO_FIELD_RUNTIME_OPS_CONTRACT_OK clock=1 party_placement=1 layer_branch=1 bone_point=1 clip=1 background=1");
             _audio.Free(); GetTree().Quit();
@@ -145,6 +145,53 @@ public partial class FieldRuntimeOpsContracts : Node, IFlowPresentation<XenoPres
         if (bytes != 0) throw new Exception("Instant party placement allocates: " + bytes);
         state.Events = null; field.Free();
         GD.Print("XENO_FIELD_PARTY_PLACEMENT_PASS runtime_bytes=", bytes, " repeat=1024 same_frame=1 ground=1 arrival_facing=1 absent_slot=1 gather_hides=1 request_cleared=1 walk_without_request=1");
+    }
+
+    /// <summary>0F 0A / 0F 0C: the window registers are read when the window opens (8007f8dc) and formatted inline.</summary>
+    private void NumberedDialogue()
+    {
+        var field = Scene("""{"schema":1,"presentation_hz":30,"models":[],"walkmeshes":[],"objects":[{"id":0,"position":[0,0,0],"sprite":true}]}""");
+        var world = World(0); XenoSceneBindings bindings;
+        using (var source = JsonDocument.Parse("""
+            {"source":{"field":133,"variable_signed":{"22":false,"24":true}},"world":{"vars":{"22":150,"24":-3},"entities":{"0":ENTITY}},"catalog":[
+             {"id":"talk","entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[
+               {"type":"dialogue.open","args":{"actor":"0","message":{"text":"Received G.\nscore ","tokens":[{"type":"number","offset":9,"register":0,"digits":"0123456789"},{"type":"pause","offset":11,"ticks":2},{"type":"number","offset":18,"register":1,"digits":"0123456789","minus":"-","plus":"+"}],"auto_close_ticks":0,"dimensions":{"width":40,"height":2}},"mode":0,"flags":0},
+                "args_from":{"number0":["vars","22"],"number1":["vars","24"]}}],"end":"complete"}]}}}]}
+            """.Replace("ENTITY", Entity))) bindings = Bind(source.RootElement, field, world);
+        world.Variables.Write(22, 150); world.Variables.Write(24, -3); // Campaign words (below 400h) belong to the campaign.
+        _events.Start(0); _events.Drain();
+        world.Variables.Write(22, 7); // A write after the window opened does not reach its text.
+        var pages = field.Dialogues["0"].Pages; var lines = new System.Collections.Generic.List<string>();
+        foreach (var page in pages) lines.AddRange(page.LineTexts);
+        string text = string.Join("\n", lines);
+        if (text != "Received 150G.\nscore -3") throw new Exception("A numbered dialogue opened as: " + text);
+        bindings.Field.Events = null; field.Free();
+        GD.Print("XENO_DIALOGUE_NUMBER_OPEN_PASS registers_at_open=1 unsigned=1 signed=1 later_write_ignored=1");
+    }
+
+    /// <summary>Battle sprite op 88 (800ba614) and a camera move whose goal is an actor (BC C0 + C3 1C).</summary>
+    private void BattleGoals()
+    {
+        var field = Scene("""{"schema":1,"presentation_hz":60,"models":[],"walkmeshes":[],"objects":[{"id":0,"position":[0,1,0],"sprite":true},{"id":1,"position":[3,0,4],"sprite":true}]}""");
+        var world = World(0); XenoSceneBindings bindings;
+        using (var source = JsonDocument.Parse("""
+            {"source":{"field":133,"variable_signed":{"1024":true}},"world":{"vars":{"1024":2},"entities":{"0":ENTITY,"1":ENTITY}},"catalog":[
+             {"id":"launch","entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[
+               {"type":"actor.motion","args":{"actor":"0","acceleration_y":-4,"destination_from_actor":"1","capture_destination":true}},
+               {"type":"actor.motion","args":{"actor":"0","ballistic":true,"ground_destination":true,"integration":"explicit"},"args_from":{"ballistic_speed":["vars","1024"]}},
+               {"type":"camera.motion","args":{"component":"target","destination_actor":"1","speed":60,"stop_distance":0,"max_ticks":2147483647}}],"end":"complete"}]}}}]}
+            """.Replace("ENTITY", Entity))) bindings = Bind(source.RootElement, field, world);
+        _events.Start(0); _events.Drain();
+        var velocity = field.ActorMotion["0"].Velocity;
+        // Horizontal distance 5 at speed 2: 2.5 s; vy = (0-1)/2.5 + 4*2.5/2.
+        if (!velocity.IsEqualApprox(new(1.2f, 4.6f, 1.6f))) throw new Exception("Op 88 did not launch at the move speed toward its goal: " + velocity);
+        for (int tick = 0; tick < 30 && field.CameraTarget.DistanceTo(new(3, 0, 4)) > .001f; tick++) field.AdvancePresentation();
+        if (field.CameraTarget.DistanceTo(new(3, 0, 4)) > .001f) throw new Exception("The camera target did not reach its goal actor: " + field.CameraTarget);
+        bindings.Field.Events = null; field.Free();
+        // Character-bank cues (enemy.47.1) reach SpriteStyle through Godot containers, whose numbers are floats.
+        using (var cue = new Godot.Collections.Dictionary { ["pivot_from_drawing_anchor"] = 3.0 })
+            if (SpriteStyle.Load(cue, out var anchored) != Error.Ok || anchored.PivotFromDrawingAnchor != 3) throw new Exception("A character-bank anchor pivot cue did not load.");
+        GD.Print("XENO_BATTLE_GOAL_BINDINGS_PASS fixed_speed_ballistic=1 camera_actor_goal=1 container_anchor_cue=1");
     }
 
     /// <summary>fe 05 compares the renderer's live walkmesh layer of an actor.</summary>

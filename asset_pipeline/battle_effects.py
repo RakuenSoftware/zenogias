@@ -389,6 +389,7 @@ class BattleEffectCompiler:
         emit(ticks=1)
         pc=header+2+relative
         stack=[]
+        polls={};pc_frames={};pc_visits={}
         calls=[]
         stack_pointer=16
         stack_values=[None]*16
@@ -411,6 +412,12 @@ class BattleEffectCompiler:
                     emit(barrier=dict(type='camera.motion',args=dict(component=component,speed=abs(velocity)*60/512,max_ticks=ticks),args_from=dict(destination=goal),**{'await':True}))
                     continue
                 else:
+                    if 'destination_actor_role' in command.get('args',{}):
+                        # BC C0/C1 goal: the action's target or origin core, as the sprite form of BC resolves it.
+                        args=dict(command['args']);role=args.pop('destination_actor_role');command=dict(command,args=args)
+                        path=context.get('target_path') if role=='target' else None
+                        if path:command['args_from']=dict(destination_actor=list(path))
+                        else:args['destination_actor']=str(context['context'][role])
                     if command.get('await'):emit(barrier=command)
                     else:emit([command])
                     continue
@@ -418,6 +425,7 @@ class BattleEffectCompiler:
             op=data[pc]
             start=pc
             pc_nodes.setdefault(start,str(step))
+            pc_frames.setdefault(start,(len(calls),stack_pointer,len(stack)));pc_visits[start]=pc_visits.get(start,0)+1
             pc+=1
             if camera_commands is not None and op in (0x99,0x9a,0x9b,0x9c,0xcd,0xce,0xe7):
                 if mode!=10:raise ValueError('Radial target-camera controllers require their original origin policy.')
@@ -637,6 +645,14 @@ class BattleEffectCompiler:
                     stack_values[stack_pointer:stack_pointer+3]=[None]*3
                     stack_maximum[stack_pointer:stack_pointer+3]=[None]*3
                 destination=start+struct.unpack_from('<h',data,pc)[0]
+                if op==0xe1 and start in polls and polls[start]['target']==destination:
+                    # The E1 that closes an FA polling loop (below): back to the loop head; the test now knows its exit.
+                    poll=polls.pop(start)
+                    if poll['frames']!=(len(calls),stack_pointer,len(stack)):raise ValueError('Unbalanced shared sprite polling loop body.')
+                    if not any(name.endswith('.waiting') and int(name.split('.')[0])>=int(poll['head']) for name in nodes):raise ValueError('A shared sprite polling loop body never yields.')
+                    key=str(step);emit();nodes[key]['transitions'][0]['to']=poll['head']
+                    nodes[poll['key']]['transitions']=[dict(automatic=True,when=dict(path=poll['path'],op='ne',value=0),to=str(step)),dict(automatic=True,to=poll['body'])]
+                    pc=start+3;continue
                 if op==0xe1 and approach is not None and 'entry' not in approach and destination in pc_nodes:
                     # Retail jumps to the callback inside the same task, so a loop armed inside a subroutine keeps
                     # that frame: the callback later returns (85) to the caller, as it does here. The loop must be
@@ -1001,7 +1017,16 @@ class BattleEffectCompiler:
                         loop=pc_nodes[pc+struct.unpack_from('<h',data,pc+1)[0]]
                         key=str(step);emit()
                         nodes[key]['transitions']=[dict(automatic=True,when=dict(path=path,op='ne',value=0),to=str(step)),dict(automatic=True,to=loop)]
-                    else:raise ValueError('Unconverted shared sprite local branch layout.')
+                    elif destination>pc+3 and data[destination-3]==0xe1 and destination-3 not in polls and (destination-3+struct.unpack_from('<h',data,destination-2)[0] in (start,*[address for address in pc_frames if address<start and pc_visits[address]==1])):
+                        # A loop whose E1 (just before the exit) returns to this FA or to an earlier point of the same
+                        # straight-line code: it repeats, with its own frame waits, until the byte another controller
+                        # owns turns non-zero (FA branches on non-zero) and then continues past the E1. Each part is
+                        # converted once and the loop must return with the frame it started with.
+                        target=destination-3+struct.unpack_from('<h',data,destination-2)[0]
+                        key=str(step);emit()
+                        polls[destination-3]=dict(key=key,body=str(step),path=path,target=target,head=key if target==start else pc_nodes[target],frames=(len(calls),stack_pointer,len(stack)) if target==start else pc_frames[target])
+                        self.dynamic_controllers.add(identifier);continue
+                    else:raise ValueError(f'Unconverted shared sprite local branch layout at {start:#x}: {data[start:start+16].hex()} owner={identifier} bank={bank}.')
                     pc=destination
                 self.dynamic_controllers.add(identifier)
 
@@ -1147,6 +1172,14 @@ class BattleEffectCompiler:
                 # override is bypassed. The native component update preserves XZ.
                 value=struct.unpack_from('<b',data,pc)[0];pc+=1
                 emit([dict(type='actor.motion',args=dict(actor=actor,velocity_y=-value*8192*60/(65536*64),integration='explicit'))])
+            elif op==0x88:
+                # 800c18ec -> 800ba614: the goal (+a0..a4) lowered to the ground under it when that is higher
+                # (800a5914/800a5870, as 89), then 800ba59c keeps the move speed +18 as the horizontal speed toward
+                # it and +10 = 16*(-g)*d/(speed>>11) + speed*dy/d: the vertical launch that meets the goal height
+                # after d/speed frames under the current gravity +1c. Unlike 89, no position truncation and no
+                # first vertical step (80022b2c).
+                self.dynamic_controllers.add(identifier)
+                emit([dict(type='actor.motion',args=dict(actor=actor,ballistic=True,ground_destination=True,integration='explicit'),args_from=dict(ballistic_speed=own+['motion_speed']))])
             elif op in (0x89,0xc2):
                 parameters=dict(actor=actor,ballistic=True,position_quantum=1/64,ground_destination=True,initial_vertical_step=True,integration='explicit')
                 commands=[]
@@ -1553,6 +1586,7 @@ class BattleEffectCompiler:
                 emit([dict(type='screen.color_effect',args=dict(blend={0:'retain',1:'mix',2:'add',3:'subtract',4:'add'}[mode_value],color=[value/255 for value in (red,green,blue)],gain=.25 if mode_value==4 else 1,opacity=0.5 if mode_value==1 else 1.0,ticks=max(1,ticks>>1),release_when_zero=True,clock='actors' if self.clock_path is not None else 'presentation'))])
             else:raise ValueError(f'Untranslated battle effect opcode {op:02x} at {start:#x}: owner={identifier} following={data[pc:pc+6].hex()}.')
         else:raise ValueError('Unbounded battle effect program.')
+        if polls:raise ValueError('A shared sprite polling loop never reaches its back jump.')
         nodes[str(step)]=dict(transitions=[dict(automatic=True,end='complete')])
         if parent is not None and mode not in (9,10,11,15) and approach is None:
             # Literal drawing runs are character animations, not per-frame

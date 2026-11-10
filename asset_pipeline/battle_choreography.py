@@ -35,10 +35,18 @@ class BattleChoreographyCompiler:
                 if moving:raise ValueError('An unfinished camera controller has no stop condition.')
                 if op==0x98 and self.animation[pc+1]!=0x8e:raise ValueError('Untranslated camera parent barrier continuation.')
                 return mode,commands
+            if moving and branch is not None and (op<0x40 or op==0xa7) and self.animation[pc+(2 if op==0xa7 else 1)]==0xe1:
+                # <wait> E1 <back to the wait>, with the FB branch just past it: the motion has no frame limit
+                # and ends only when 800b5854 reports arrival or overshoot.
+                after=pc+(2 if op==0xa7 else 1)
+                if after+struct.unpack_from('<h',self.animation,after+1)[0]!=pc or branch!=after+3:raise ValueError('Untranslated camera motion wait loop.')
+                timeout=None;pc=branch;continue
             if op<0x80 or op==0xa7:
                 ticks = ((op&15)+1 if op<0x40 else 1) if op<0x80 else self.animation[pc+1]+2
                 if op==0xa7 and self.animation[pc+1]&0x80:raise ValueError('Untranslated global sprite cadence change.')
-                if moving:timeout+=ticks
+                if moving:
+                    if timeout is None:raise ValueError('An unbounded camera motion continues waiting.')
+                    timeout+=ticks
                 elif climb:commands.append(dict(type='compiler.camera_velocity',args=dict(component=component,velocity=climb,ticks=ticks)))
                 else:commands.append(dict(type='wait',args=dict(ticks=ticks),**{'await':True}))
                 pc+=2 if op==0xa7 else 1
@@ -61,6 +69,11 @@ class BattleChoreographyCompiler:
                 selected=combo if kind==8 else damage_type in (4,7) if kind==4 else damage_type==kind
                 if self.animation[pc+3]&128:selected=not selected
                 pc=pc+struct.unpack_from('<h',self.animation,pc+1)[0] if selected else pc+4
+            elif linked_effects and op==0xbc and self.animation[pc+1] in (0xc0,0xc1):
+                # Kernel BC (80020638..80020aa0): kind bit 0x40 stores the action target's (c0) or
+                # origin's (c1) core position as the goal +a0/+a2/+a4, which the C3 1C motion and the FB
+                # distance callback (800b5854 via 800b57e4) read. The goal is captured once, here.
+                goal=dict(actor='origin' if self.animation[pc+1]&1 else 'target');pc+=2
             elif linked_effects and op in (0xe1,0xe2,0x85):
                 # Kernel e2 pushes a three-byte return address and jumps to op+s16, e1 jumps, 85 returns. The
                 # linked effect controller replays each to keep its own local stack; this pass follows the flow.
@@ -106,8 +119,10 @@ class BattleChoreographyCompiler:
                 pc+=4
             elif op==0x8a:
                 if moving:
-                    if branch!=pc or timeout<1:raise ValueError('Untranslated camera motion termination.')
-                    commands.append(dict(type='camera.motion',args=dict(component=component,destination=goal,speed=speed,stop_distance=radius,max_ticks=timeout),**{'await':True}))
+                    if branch!=pc or timeout is not None and timeout<1:raise ValueError('Untranslated camera motion termination.')
+                    # An unbounded source loop is a frame limit no battle reaches (2**31-1 frames).
+                    target=dict(destination_actor_role=goal['actor']) if 'actor' in goal else dict(destination=goal)
+                    commands.append(dict(type='camera.motion',args=dict(component=component,**target,speed=speed,stop_distance=radius,max_ticks=2**31-1 if timeout is None else timeout),**{'await':True}))
                 else:commands.append(dict(type='camera.hold',args=dict(component=component)))
                 moving=False
                 pc+=1

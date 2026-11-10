@@ -14,11 +14,12 @@ from .text import messages
 
 # Fields whose complete event scripts have been checked on the chronological route.
 VERIFIED_FIELDS=frozenset((490, 4, 2, 3, 14, 13, 1, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 49, 50, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 278, 280, 281, 282, 287, 288, 289, 290, 291, 292, 293, 295, 299, 301, 302, 304, 515,
-    # S03 Bledavik and the tournament. Not yet: 125/130 (two-colour sprite layers, fe 5f/9a modes 1-2), 102 (sounds
-    # 215/359 need sample bank 2 under an unproven field bank), 101 (d8 model swivel on a rig actor), 103/104/118/123/
-    # 127/128 (dialogue number control 0f 0a, 80034370), 129 (party drawing 11), 109/110/122 (scripts do not
-    # initialize from the progress-52 save; unproven either way).
-    105, 106, 107, 108, 111, 112, 113, 114, 115, 116, 117, 119, 120, 121, 124, 126, 131, 148, 149, 305, 306, 307))
+    # S03 Bledavik and the tournament. Not yet: 125/130 (two-colour sprite layers, fe 5f/9a modes 1-2), 102/129 (sound
+    # 359 needs sample bank 2 under an unproven field bank 6), 101 (d8 model swivel on a rig actor), 109/110/122 (init
+    # flows stall in the runtime: 109/110 actor 13 at its op 59 steer + one-frame wait, 122 actor 16 at its awaited op 10
+    # walk, with the actors after them in the init chain never starting; those inits read no story value the
+    # progress-52 save leaves unset, so the save is not the cause).
+    103, 104, 105, 106, 107, 108, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 123, 124, 126, 127, 128, 131, 148, 149, 305, 306, 307))
 
 # Campaign cells at [8005a39c] (0x8006d634) that field scripts share with the world-map program
 # (private FAT file 37). The map readers and writers are cited in runtime/WorldMapTravelState.cs.
@@ -1703,6 +1704,9 @@ class FieldEventCompiler:
                 # colour, so only mode 3, which sets both, is expressed.
                 first=4 if ex==0x9a else 3;length=first+6;mode=self.code[pc+2];target=self.code[pc+3] if ex==0x9a else self.actor
                 if mode!=3:raise ValueError('A partial actor colour bank requires its original alternate drawing mode.')
+                # 8009cdb4(2): ff, fe and fd name the actors of party slots 0-2 ([8005a444..a44c]),
+                # fb the running entity; an empty slot (ff) leaves the colours unchanged (8008f0cc).
+                slot=['party_actors',str(0xff-target)] if target in (0xfd,0xfe) else None
                 target=self.actor if target==0xfb else self.player_actor if target==0xff else target
                 args=dict(actor=str(target));bindings={}
                 for channel,offset in (('red',first),('green',first+2),('blue',first+4)):
@@ -1713,6 +1717,11 @@ class FieldEventCompiler:
                         effects.append(dict(op='copy',path=['entities',str(self.actor),'query_coordinate'],value_path=variable(operand),bits=8,signed=False))
                         effects.append(dict(op='copy',path=path,value_path=['entities',str(self.actor),'query_coordinate'],scale=1/128))
                         bindings[channel]=path
+                if slot is not None:
+                    following=self.node_name(pc+length,stack)
+                    styled=lambda actor:dict(type='sprite.style',args=dict(args,actor=str(actor)),**({'args_from':bindings} if bindings else {}),**{'await':False})
+                    self.nodes[key]=dict(transitions=[dict(automatic=True,when=dict(path=slot,value=actor),effects=list(effects),commands=[styled(actor)],to=following) for actor in range(self.actors)]+[dict(automatic=True,effects=list(effects),to=following)])
+                    queue.append((pc+length,stack));continue
                 command('sprite.style',args,bindings=bindings or None)
             elif op == 0xfe and ex == 0x03:
                 # 8008d0f4 stores one 4.12 value as all three model-matrix scale
@@ -2783,6 +2792,13 @@ class FieldEventCompiler:
                 command('dialogue.open', args)
                 commands[-1]['args_from'] = dict(style=['entities',str(self.actor),'dialogue_style'])
                 if 'variants' in args['message']:commands[-1]['args_from']['message']=['unsigned_vars','28']
+                registers=sorted({token['register'] for token in message.get('tokens',()) if token['type']=='number'})
+                if registers:
+                    # 8009c5a8 -> 8007f8dc copies script variables 16, 18, 1a and 1c (800a3018, signed or
+                    # unsigned by the variable's flag) into window words +70..+7c as the window opens; the
+                    # number controls format those words, so later variable writes do not reach the text.
+                    # Each name variant (0F04, word +80) keeps the same number controls.
+                    for register in registers:commands[-1]['args_from'][f'number{register}']=variable(0x16+2*register)
             elif op == 0x9c:
                 length = 1
                 command('dialogue.wait', dict(actor=str(self.actor)), True)
