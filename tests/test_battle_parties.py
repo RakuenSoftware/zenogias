@@ -110,6 +110,14 @@ class PartyBodyTests(unittest.TestCase):
         for character in (11,-1,True,'3'):
             with self.assertRaisesRegex(ValueError,'Unverified party death'):compiler.party_death(character,0,dict(voice_tick=12,voice_sample=85,voice_enabled=True))
 
+    def test_death_drawing_without_a_voice_instruction_plays_silently(self):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        clip=compiler.party_death(6,2,dict(voice_tick=None,voice_sample=None,voice_enabled=False))
+        self.assertFalse(compiler.audio_requests)
+        commands=[command['type'] for node in clip['flow']['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
+        self.assertIn('actor.animation',commands);self.assertNotIn('sound.play',commands)
+        with self.assertRaisesRegex(ValueError,'Unverified party death'):compiler.party_death(6,1,dict(voice_tick=None,voice_sample=None,voice_enabled=True))
+
     def test_attack_programs_come_from_each_members_own_bundle(self):
         requested=[]
         def file(index):
@@ -183,7 +191,7 @@ class SharedGearModelTests(unittest.TestCase):
 
 
 class PartyCharacterTests(unittest.TestCase):
-    def test_result_unlock_tables_cover_the_seven_characters_of_the_common_path(self):
+    def test_result_unlock_tables_cover_every_character(self):
         from asset_pipeline.battle_rules import BattleRulesCompiler
         resource=bytes(range(256))*16
         tables=BattleRulesCompiler.result_tables(resource,(0,5,6))
@@ -191,5 +199,17 @@ class PartyCharacterTests(unittest.TestCase):
         base=5*0x110
         self.assertEqual(tables['unlock_profiles']['5']['levels'],list(resource[base+0x100:base+0x10d]))
         self.assertEqual(tables['unlock_profiles']['5']['primary'][1][0],struct.unpack_from('<H',resource,base+14)[0])
-        for character in (7,8,9,10,True):
-            with self.assertRaisesRegex(ValueError,'characters 7 to 10'):BattleRulesCompiler.result_tables(resource,(character,))
+        for character in (11,-1,True):
+            with self.assertRaisesRegex(ValueError,'original roster'):BattleRulesCompiler.result_tables(resource,(character,))
+
+    def test_result_unlock_routines_follow_the_retail_dispatcher(self):
+        from asset_pipeline.battle_rules import BattleRulesCompiler
+        routines={character:BattleRulesCompiler.result_unlock_routines(character) for character in range(11)}
+        self.assertEqual([c for c,r in routines.items() if not r['primary']],[7,8])
+        self.assertEqual([c for c,r in routines.items() if not r['secondary']],[10])
+        self.assertEqual([c for c,r in routines.items() if r['derived_physical']],[0,1,2,3,4,5,6,9])
+        self.assertEqual([c for c,r in routines.items() if r['derived_ether']],[0,1,2,3,4,5,6,7])
+        self.assertEqual([c for c,r in routines.items() if r['gear_deathblow_levels']],[8])
+        self.assertEqual([(c,r['scaled_gear']) for c,r in routines.items() if r['scaled_gear']>=0],[(7,7)])
+        tables=BattleRulesCompiler.result_tables(bytes(range(256))*16,tuple(range(11)))
+        self.assertEqual(sorted(tables['unlock_profiles'],key=int),[str(c) for c in range(11)])

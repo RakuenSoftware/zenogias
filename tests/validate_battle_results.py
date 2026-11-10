@@ -148,11 +148,12 @@ def main():
         checks=[dict(path=['battle','results','ap_levels_applied'],value=True)]
         for character in range(11):checks.append(dict(path=['actors',str(character),'ap_per_turn'],value=cpu.mem_read(0x100000+0x16c0+character*0x20+0x17,1)[0]))
         cases.append(dict(name=f'retail_ap_growth_{index}',catalog_id='ap',world=state,action='battle.apply_result_ap_levels',actions=ap['actions'],expected=checks))
-    unlocks=BattleRulesCompiler.result_unlocks(growth,character_library=(0,2,3))
-    for index in range(96):
+    unlocks=BattleRulesCompiler.result_unlocks(growth,character_library=tuple(range(11)))
+    for index in range(264):
         cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000);cpu.mem_write(0x1de000,result)
         state=copy.deepcopy(program['initial_world']);state['battle']['results'].update(copy.deepcopy(unlocks['initial_world']['battle']['results']));own=state['battle']['results'];own.update(levels_applied=True,advanced_deathblows=bool(index%2))
-        character=(0,2,3)[index%3];slot=index%3;actor=copy.deepcopy(campaign['character_stats'][str(character)]);actor.update(character=character,filled=True,level=(1,4,10,20,40,60,99)[index%7],ether_level=99-index%50,status7c=0x8000 if index%11==0 else 0)
+        # Every character id of the dispatcher (801e3a78..801e3ba8); Chu-Chu's Gear 7 rebuild reads max HP and attack.
+        character=index%11;slot=index%3;actor=copy.deepcopy(campaign['character_stats'][str(character)]);actor.update(character=character,filled=True,level=(1,4,10,20,40,60,99)[index%7],ether_level=99-index%50,status7c=0x8000 if index%13==0 else 0,max_hp=(35,999,6553,9999)[index//11%4],attack=(0,10,99,255)[index//7%4],gear_id=campaign['assigned_gears'][str(character)])
         for word in range(4):actor[f'abilities_{word}']=(0,0x8000,0xf000,0xffe0)[(index//2+word)%4]
         for proficiency in range(7):actor[f'proficiency_{proficiency}']=(0,100,999,65000)[(index//4+proficiency)%4]
         state['battle_slots']={str(i):(actor if i==slot else dict(filled=False,status7c=0x8000)) for i in range(3)}
@@ -166,6 +167,8 @@ def main():
         cpu.reg_write(UC_MIPS_REG_RA,0x801ff000);cpu.emu_start(0x801e41b4,0x801ff000,count=2000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
         checks=[dict(path=['battle','results','unlocks_applied'],value=True)]
         for word in range(4):checks.append(dict(path=['battle_slots',str(slot),f'abilities_{word}'],value=struct.unpack('<H',cpu.mem_read(0x6d634+0x16c0+character*0x20+word*2,2))[0]))
+        gear=0x6d634+0x978+7*0xa4
+        if character==7:checks += [dict(path=['battle_slots',str(slot),'gear.'+name],value=struct.unpack_from('<'+encoding,cpu.mem_read(gear+offset,4))[0]) for name,offset,encoding in (('max_hp',0x64,'I'),('engine_output',0x3c,'B'),('armour',0x70,'H'),('ether_defence',0x72,'H'))]
         checks += [dict(path=['battle','results','unlocks',str(slot),'physical'],value=cpu.mem_read(0x11101c+slot,1)[0]),dict(path=['battle','results','unlocks',str(slot),'ether'],value=cpu.mem_read(0x11101f+slot,1)[0])]
         cases.append(dict(name=f'retail_ability_unlocks_{index}',catalog_id='unlocks',world=state,action='battle.apply_result_unlocks',actions=unlocks['actions'],expected=checks))
     for index in range(72):
@@ -327,7 +330,7 @@ def main():
         assert completed.returncode==0 and 'XENO_TYPED_REWARDS_PASS' in completed.stdout,completed.stdout+completed.stderr
     for line in completed.stdout.splitlines():
         if line.startswith('XENO_TYPED_REWARDS_PASS'):print(line)
-    print(f'XENO_RESULT_REFERENCE_CASES_GENERATED cases={len(cases)} native_arithmetic_cases=469 native_countup_cases=64 lifecycle_qualification=native_encounter')
+    print(f'XENO_RESULT_REFERENCE_CASES_GENERATED cases={len(cases)} native_arithmetic_cases=637 native_countup_cases=64 lifecycle_qualification=native_encounter')
 
 
 if __name__=='__main__':main()

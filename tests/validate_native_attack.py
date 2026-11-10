@@ -45,7 +45,7 @@ def main():
             for character,actor in ((0,0),(args.second,1)):
                 descriptor=assets['character.'+BattleAssetImporter.party_sprite_identifier(character)]['source']['death']
                 clip=effects.party_death(character,actor,descriptor)
-                cases.append(dict(actor=3,target=actor,animation=21,record=next(index for index,record in enumerate(encounter['enemy_attacks']) if record is not None and record['operation']=='physical'),damage=0,party_death=True,voice_tick=descriptor['voice_tick'],voice_marker=f"battle.voice.{descriptor['voice_sample']}",request=clip['request']))
+                cases.append(dict(actor=3,target=actor,animation=21,record=next(index for index,record in enumerate(encounter['enemy_attacks']) if record is not None and record['operation']=='physical'),damage=0,party_death=True,voice_tick=-1 if descriptor['voice_tick'] is None else descriptor['voice_tick'],voice_marker='' if descriptor['voice_sample'] is None else f"battle.voice.{descriptor['voice_sample']}",request=clip['request']))
         elif args.death:
             clip=effects.on_foot_action(f'enemy.1.{enemy}',3,0,21,0,reaction=True)
             cases.append(dict(actor=0,target=3,animation=21,record=0,damage=0,death=True,request=clip['request']))
