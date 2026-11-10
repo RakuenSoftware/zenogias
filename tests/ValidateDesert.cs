@@ -8,13 +8,28 @@ namespace Xeno.Tests;
 /// <summary>Walk the desert from the earned Dazil departure and fight natural encounters.</summary>
 public partial class ValidateDesert : Node
 {
+    /// <summary>The attack-page button that continues a learned Deathblow row 0 (1 AP, X) or 1 (1 AP, 1 AP, X), or 0.</summary>
+    static int DeathblowButton(Xeno.Combat.BattleEncounter encounter,CharacterState fei,int played)
+    {
+        var state=encounter.State;
+        for(int row=0;row<2;row++)
+        {
+            if((played&(1<<row))!=0 || (fei.Abilities0&(0x8000>>row))==0)continue;
+            int ones=row+1;
+            for(int index=0;index<state.InputCount;index++)if(index>=ones || state.InputCodes[index]!=2)return 0;
+            if(state.InputCount==0 && state.RemainingAp<ones+3)continue;
+            return state.InputCount<ones?0x80:0x20;
+        }
+        return 0;
+    }
+
     public override async void _Ready()
     {
         await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);GetTree().CurrentScene=null;
         var loop=GetNode<TitleLoop>("/root/TitleLoop");loop.SetPhysicsProcess(false);loop.Paused=true;
         try
         {
-            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");string? worldPath=null,output=null,capture=null;int required=1;bool story=false,resumeFlyover=false,bikes=false,resumeBikes=false,running=false,trace=false,ambush=false,resumeAmbush=false,grahf=false,resumeGrahf=false,chi=false,expectDefeat=false;
+            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");string? worldPath=null,output=null,capture=null;int required=1;bool story=false,resumeFlyover=false,bikes=false,resumeBikes=false,running=false,trace=false,ambush=false,resumeAmbush=false,grahf=false,resumeGrahf=false,chi=false,expectDefeat=false,deathblows=false;bool deathblowDefeat=false;int deathblowsPlayed=0,deathblowStart=-1,deathblowRow=-1,deathblowCaptures=0,deathblowInputs=0;
             foreach(string arg in OS.GetCmdlineUserArgs())
             {
                 if(arg=="--grahf"){grahf=true;ambush=true;bikes=true;story=true;}
@@ -23,6 +38,7 @@ public partial class ValidateDesert : Node
                 else if(arg=="--run")running=true;
                 else if(arg=="--trace")trace=true;
                 else if(arg=="--chi")chi=true;
+                else if(arg=="--deathblows")deathblows=true; // Play each learned on-foot Deathblow row 0/1 with its button pattern and capture it.
                 else if(arg=="--expect-defeat")expectDefeat=true;
                 else if(arg=="--ambush"){ambush=true;bikes=true;story=true;}
                 else if(arg=="--bikes"){bikes=true;story=true;}
@@ -75,7 +91,26 @@ public partial class ValidateDesert : Node
                             ambushVictory|=encounter.State.Phase==Xeno.Combat.BattlePhase.Victory;
                             if(capture!=null && encounter.PlayerCanAct && !capturedGear){await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);using var drawing=GetViewport().GetTexture().GetImage();drawing.Convert(Image.Format.Rgba8);if(GetViewport().UseHdr2D)drawing.LinearToSrgb();drawing.SavePng(System.IO.Path.ChangeExtension(capture,"gear.png"));capturedGear=true;}
                         }
-                        lastBattle=encounter.State;if(!expectDefeat && encounter.State.Phase==Xeno.Combat.BattlePhase.Defeat)throw new InvalidOperationException("Fei was defeated in the natural desert encounter.");
+                        if(deathblows)
+                        {
+                            var playback=encounter.State.Queue.Playback;
+                            bool drawing=playback.AwaitingPlayback && playback.Current.Kind==Xeno.Combat.BattleActionKind.Attack && playback.Current.Animation is 7 or 8 && encounter.State.Queue.Actor?.Slot==0;
+                            if(drawing && deathblowStart<0){deathblowStart=tick;deathblowRow=playback.Current.Animation-7;GD.Print($"DESERT_DEATHBLOW_START row={deathblowRow} record={playback.Current.DamageRecord} target={playback.Current.Target} learned={fei.Abilities0:x} codes={string.Join(',',encounter.State.InputCodes[..encounter.State.InputCount])}");}
+                            if(deathblowStart>=0)
+                            {
+                                int age=tick-deathblowStart;
+                                if(capture!=null && age is 4 or 20 or 40 or 60 or 90 or 120 or 160 or 220)
+                                {
+                                    var camera=view.Field.Camera;GD.Print($"DESERT_DEATHBLOW_VIEW row={deathblowRow} tick={age} eye={camera.GlobalPosition} forward={-camera.GlobalBasis.Z} fov={camera.Fov} effects={view.ScriptState!.Effects.Active}");
+                                    await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);using var picture=GetViewport().GetTexture().GetImage();picture.Convert(Image.Format.Rgba8);if(GetViewport().UseHdr2D)picture.LinearToSrgb();picture.SavePng(System.IO.Path.ChangeExtension(capture,$"deathblow{deathblowRow}-{age}.png"));deathblowCaptures++;
+                                }
+                                if(!drawing){deathblowsPlayed|=1<<deathblowRow;GD.Print($"DESERT_DEATHBLOW_DONE row={deathblowRow} ticks={age} enemy_hp={encounter.State[3].Hp}");deathblowStart=-1;}
+                            }
+                        }
+                        lastBattle=encounter.State;
+                        // Both rows verified: a later defeat (no healing left) ends the check without a save.
+                        if(deathblows && deathblowsPlayed==3 && deathblowStart<0 && encounter.State.Phase==Xeno.Combat.BattlePhase.Defeat){completed=true;deathblowDefeat=true;output=null;break;}
+                        if(!expectDefeat && encounter.State.Phase==Xeno.Combat.BattlePhase.Defeat)throw new InvalidOperationException("Fei was defeated in the natural desert encounter.");
                         if(capture!=null && !captured && encounter.PlayerCanAct)
                         {
                             await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);using var picture=GetViewport().GetTexture().GetImage();picture.Convert(Image.Format.Rgba8);if(GetViewport().UseHdr2D)picture.LinearToSrgb();picture.SavePng(capture);captured=true;
@@ -115,11 +150,12 @@ public partial class ValidateDesert : Node
                                 int selected=selection.Scroll*2+selection.Cursor;buttons=selected==target?0x20:selected<target?0x2000:0x8000;healingInputs++;
                                 }
                             }
-                            else if(story && !expectDefeat && battle.Field==53 && !fei.Mounted && world.Inventory.Quantity(1)==0 && fei.Hp<=fei.MaxHp/2 && !encounter.State.Controls.AttackPage)
+                            else if((story || deathblows && deathblowsPlayed==3) && !expectDefeat && battle.Field==53 && !fei.Mounted && world.Inventory.Quantity(1)==0 && fei.Hp<=fei.MaxHp/2 && !encounter.State.Controls.AttackPage)
                                 buttons=encounter.State.Controls.EscapeCommand?0x20:0x8000; // Out of healing on the long walk: use the original Escape command.
                             else if((!expectDefeat && (chi && techniqueCasts==0 || grahf && battle.Field==55 && battle.Formation==1)) && !encounter.State.Controls.AttackPage)buttons=encounter.State.Controls.TechniqueCommand?0x20:0x1000;
                             else if(!fei.Mounted && encounter.State.Controls.ItemsEnabled && fei.Hp<=fei.MaxHp/2 && world.Inventory.Quantity(1)>0 && !encounter.State.Controls.AttackPage)
                             {buttons=encounter.State.Controls.ItemCommand?0x20:0x4000;healingInputs++;}
+                            else if(deathblows && !fei.Mounted && encounter.State.Controls.AttackPage && DeathblowButton(encounter,fei,deathblowsPlayed) is int strike and >0){buttons=strike;deathblowInputs++;}
                             else buttons=encounter.State.Controls.AttackPage && fei.Mounted?0x20:encounter.State.Controls.AttackPage?(encounter.State.RemainingAp>=3?0x20:encounter.State.RemainingAp>=2?0x10:0x80):0x20;
                             inputs++;if(battle.Field is 54 or 55)gearInputs++;
                         }
@@ -162,7 +198,7 @@ public partial class ValidateDesert : Node
                     }
                     if(fighting){fighting=false;settled=0;if(lastBattle?.Phase==Xeno.Combat.BattlePhase.Escaped){escapes++;GD.Print($"DESERT_ESCAPE escapes={escapes} hp={fei.Hp}");}else if(lastBattle?.Phase==Xeno.Combat.BattlePhase.Victory){wins++;GD.Print($"DESERT_VICTORY wins={wins} hp={fei.Hp} inputs={inputs}");}else throw new InvalidOperationException("A desert battle retired without an earned victory or escape.");}
                     settled=field.ControlEnabled && field.Dialogues.Count==0 && view.ScriptState!.InitializedCount==view.ScriptState.Entities.Length?settled+1:0;
-                    if(settled>60 && (story?!bikes && sawFlyover && loop.FieldId==53 && (world.Variables.Read(386,false)&2)!=0:wins>=required)){completed=true;break;}
+                    if(settled>60 && (story?!bikes && sawFlyover && loop.FieldId==53 && (world.Variables.Read(386,false)&2)!=0:deathblows?deathblowsPlayed==3:wins>=required)){completed=true;break;}
                     if(settled>60 && loop.FieldId==53)
                     {
                         if(running)Input.ActionPress("ui_cancel");
@@ -184,6 +220,7 @@ public partial class ValidateDesert : Node
             foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right","ui_cancel"})Input.ActionRelease(action);
             if(!completed || !story && inputs==0 || (!bikes && world.Roster.Active.Count!=1) || world.Roster.Active[0]!=fei)throw new InvalidOperationException("The desert route did not retain its canonical party.");
             if(chi && techniqueCasts==0)throw new InvalidOperationException("The on-foot playthrough never confirmed Raijin.");
+            if(deathblows)GD.Print($"XENO_DESERT_DEATHBLOWS_PASS rows_played={deathblowsPlayed} learned={fei.Abilities0:x} button_inputs={deathblowInputs} captures={deathblowCaptures} victories={wins} after={(deathblowDefeat?"defeat":"field")} canonical_party=1");
             if(output!=null){using var stream=System.IO.File.Create(output);using var writer=new Utf8JsonWriter(stream);world.WriteSave(writer);}
             if(story && !bikes)GD.Print($"XENO_DESERT_FLYOVER_PASS source_progress={world.Variables.Read(0,false)} source_flags={world.Variables.Read(386,false)} original_field=49 returned_field=53 victories={wins} canonical_party=1");
             GD.Print($"XENO_DESERT_BATTLES_PASS victories={wins} formations={string.Join(',',formations)} player_inputs={inputs} healing_inputs={healingInputs} items_consumed={consumed} source_progress={world.Variables.Read(0,false)} canonical_party=1");GetTree().Quit();

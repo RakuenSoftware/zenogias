@@ -126,10 +126,12 @@ class BattleAssetImporter(RigAssetImporter):
         if not roster.mounted and roster.both_forms and roster.both_forms!=roster.members:raise ValueError('A party that boards during the battle beside on-foot members is not converted.')
         return tuple((slot,character,self.assigned_gear(character)) for slot,character in enumerate(roster.members if roster.mounted else roster.both_forms))
 
-    # (character, row) of on-foot Deathblows whose converted drawing has been rendered and checked
-    # (tests/validate_native_attack.py --deathblows captures: actors framed, camera outside the terrain).
-    # A row that converts but is not listed stays uninstalled, so its X input is refused.
-    RENDER_VERIFIED_DEATHBLOWS=frozenset()
+    # (character, row) of on-foot Deathblows whose converted drawing has been rendered and checked in a real
+    # encounter: actors framed, camera outside the terrain. A row that converts but is not listed stays
+    # uninstalled, so its X input is refused.
+    # Fei 0 and 1: tests/ValidateDesert.cs --deathblows from the earned Dazil departure; Fei learns both rows in
+    # the natural desert battles (801e3a78 unlocks) and the harness fires them with 1 AP + X and 1 AP + 1 AP + X.
+    RENDER_VERIFIED_DEATHBLOWS=frozenset({(0,0),(0,1)})
 
     @staticmethod
     def install_foot_deathblows(effects,combat,profile,actor,target):
