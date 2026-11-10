@@ -507,6 +507,21 @@ class BattleEffectsTests(unittest.TestCase):
         self.assertNotIn('channels',commands[-1]['args'])
         self.assertEqual(compiler.audio_requests,{('character_sound',1,'sound/character.0.1'),('character_sound',10,'sound/character.0.10'),('sprite_sound',64,'sound/battle.sprite.64')})
 
+    def test_wide_byte_store_clears_the_following_byte_in_its_own_frame_or_window(self):
+        # e6 (kernel 80020dcc) stores its byte where 8001fba4 resolves the selector, then clears the next byte.
+        def effects(code,length):
+            compiler=BattleEffectCompiler(None)
+            compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex(code).ljust(length,b'\x00')
+            compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+            compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
+            return compiler,[effect for node in compiler.catalog[0]['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[]) if effect['op']=='set' and effect['value'] in (0,7)]
+        compiler,stored=effects('b803 e60007 8e',8)
+        self.assertEqual(stored[-2:],[dict(op='set',path=['battle_effects','effect','locals','13'],value=7),dict(op='set',path=['battle_effects','effect','locals','14'],value=0)])
+        compiler,stored=effects('cc2000 e68107 8e',36)
+        self.assertEqual(compiler.world['_shared']['bytes'],[0,0])
+        self.assertEqual(stored[-2:],[dict(op='set',path=['battle_effects','_shared','bytes','0'],value=7),dict(op='set',path=['battle_effects','_shared','bytes','1'],value=0)])
+        with self.assertRaisesRegex(ValueError,'Missing shared sprite local window'):effects('cc2000 e68107 8e',34)
+
     def test_calls_do_not_reuse_the_callers_stack_local(self):
         compiler=BattleEffectCompiler(None)
         compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('b801 e20400 8e c8a000 85')

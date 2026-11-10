@@ -768,10 +768,23 @@ class BattleEffectCompiler:
                     if identity is not None:state['external_values'][address]=value
                     emit(effects=[dict(op='set',path=path,value=value)])
                     if op==0xe6:
-                        if identity is not None or not 0<=address+1<15:raise ValueError('Untranslated wide sprite byte store.')
-                        following=own+['locals',str(address+1)];self.world[identifier].setdefault('locals',{}).setdefault(str(address+1),0)
-                        stack_values[address+1]=dict(value=0);stack_maximum[address+1]=0
-                        emit(effects=[dict(op='set',path=following,value=0)])
+                        # 80020ddc clears the byte after the one 8001fba4 resolved, in the same
+                        # stack frame or external data window.
+                        if identity is not None:
+                            following=address+1
+                            if not following<len(data):raise ValueError('Missing shared sprite local window.')
+                            successor=(bank,following)
+                            if successor in self.constant_locals and self.constant_locals[successor]!=0:raise ValueError(f'A mutable shared drawing operand needs live conversion: bank={bank} address={following:#x} old={self.constant_locals[successor]} new=0 owner={identifier}.')
+                            if successor not in self.shared_locals:
+                                values=self.world.setdefault('_shared',dict(bytes=[]))['bytes'];self.shared_locals[successor]=len(values);values.append(data[following])
+                            state['external_values'][following]=0
+                            emit(effects=[dict(op='set',path=['battle_effects','_shared','bytes',str(self.shared_locals[successor])],value=0)])
+                        else:
+                            if not 0<=address+1<16:raise ValueError('Untranslated wide sprite byte store.')
+                            following=own+(['scratch'] if address+1==15 else ['locals',str(address+1)])
+                            if address+1!=15:self.world[identifier].setdefault('locals',{}).setdefault(str(address+1),0)
+                            stack_values[address+1]=dict(value=0);stack_maximum[address+1]=0
+                            emit(effects=[dict(op='set',path=following,value=0)])
                 else:
                     destination=start+struct.unpack_from('<h',data,pc+1)[0];pc+=3
                     # The original polling loop yields one actor tick, then
