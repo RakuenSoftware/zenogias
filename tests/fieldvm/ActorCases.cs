@@ -96,6 +96,7 @@ internal static class ActorCases
             Fixed3 Triple(string name) { var t = words.GetProperty(name); return new(t[0].GetInt32(), t[1].GetInt32(), t[2].GetInt32()); }
             host.Positions[actor] = Triple("position"); state.Velocity = Triple("velocity"); state.Motion40 = Triple("motion40"); state.Step = Triple("step");
             state.Frames = (short)words.GetProperty("frames").GetInt32(); state.Counter = (byte)words.GetProperty("counter").GetInt32(); state.IdleAnimation = (ushort)words.GetProperty("idle").GetInt32(); state.WalkAnimation = (ushort)words.GetProperty("walk").GetInt32();
+            if (words.TryGetProperty("bounds", out var bounds)) { state.Width = (ushort)bounds[0].GetInt32(); state.Height = (ushort)bounds[1].GetInt32(); state.Depth = (ushort)bounds[2].GetInt32(); state.Radius = (ushort)bounds[3].GetInt32(); }
             if (words.TryGetProperty("jump_frames", out var jump)) state.JumpFrames = (short)jump.GetInt32();
             if (words.TryGetProperty("lift", out var lift)) state.Lift = lift.GetInt32();
             if (words.TryGetProperty("gravity", out var gravity)) state.Gravity = gravity.GetInt32();
@@ -134,6 +135,8 @@ internal static class ActorCases
             if (words.TryGetProperty("jump_frames", out var jumpAfter))
             {
                 (string Name, int Retail, int Runtime)[] jumpWords = [("+0xe0", jumpAfter.GetInt32(), state.JumpFrames), ("lift (model +0x10)", words.GetProperty("lift").GetInt32(), state.Lift),
+                    ("+0xea", words.GetProperty("walk").GetInt32(), (short)state.WalkAnimation), ("+0x18", words.GetProperty("bounds")[0].GetInt32(), state.Width),
+                    ("+0x1a", words.GetProperty("bounds")[1].GetInt32(), state.Height), ("+0x1c", words.GetProperty("bounds")[2].GetInt32(), state.Depth), ("+0x1e", words.GetProperty("bounds")[3].GetInt32(), state.Radius),
                     ("gravity (model +0x1c)", words.GetProperty("gravity").GetInt32(), state.Gravity), ("layer +0x10", words.GetProperty("layer").GetInt32(), host.Layers.GetValueOrDefault(actor))];
                 foreach (var (field, retail, runtime) in jumpWords) if (retail != runtime) return $"actor {actor} {field} retail {retail:x}, runtime {runtime:x}";
             }

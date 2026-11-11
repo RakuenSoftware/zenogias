@@ -8,6 +8,8 @@ namespace Xeno.Tests;
 /// New Game on the disc path (TitleLoop.DiscFields): the title as installed, then the first field loaded from the
 /// copied disc and run by the field interpreter at 30 Hz with real (simulated) input. Prints where it stands each
 /// second and the first stop (an opcode not yet implemented names itself). Args: --disc-root=PATH --ticks=N.
+/// --play plays like a player: confirm advances open dialogue, otherwise a d-pad direction is held (turning every
+/// three seconds); a random encounter that leaves the field for the disc battle is reported and ends the run.
 /// </summary>
 public partial class ValidateDiscOpening : Node
 {
@@ -36,11 +38,30 @@ public partial class ValidateDiscOpening : Node
             if (!selected) throw new InvalidOperationException("New Game was not reached on the title.");
             GD.Print("DISC_OPENING new_game selected");
             int lastField = -1; int dialogues = 0;
-            string capture = "";
+            string capture = ""; bool play = Array.Exists(OS.GetCmdlineUserArgs(), a => a == "--play");
+            string[] directions = ["ui_up", "ui_right", "ui_down", "ui_left"]; string held = "";
+            void Press(string action, bool pressed) { var input = new InputEventAction { Action = action, Pressed = pressed }; Input.ParseInputEvent(input); }
             foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--capture=", StringComparison.Ordinal)) capture = arg[10..];
             for (int tick = 0; tick < ticks; tick++)
             {
                 if (loop.Failure != "") { GD.Print("DISC_OPENING stop field=" + loop.FieldId + " executed=" + (IsInstanceValid(loop.DiscField) ? loop.DiscField!.Interpreter.Executed : 0) + " reason=" + loop.Failure.Split('\n')[0]); break; }
+                if (loop.DiscBattle != null || loop.DiscBattleFormation >= 0 && !IsInstanceValid(loop.DiscField))
+                {
+                    GD.Print($"DISC_OPENING battle field={loop.FieldId} formation={loop.DiscBattleFormation} tick={tick} seed={loop.Campaign?.RandomSeed:x8}");
+                    if (held != "") Press(held, false);
+                    break;
+                }
+                if (play && IsInstanceValid(loop.DiscField))
+                {
+                    var playing = loop.DiscField!;
+                    if (playing.Field.Dialogues.Count > 0) { if (held != "") { Press(held, false); held = ""; } Press("ui_accept", tick % 12 < 2); }
+                    else
+                    {
+                        string direction = directions[tick / 90 % 4];
+                        if (held != direction) { if (held != "") Press(held, false); Press(direction, true); held = direction; }
+                    }
+                    if (tick % 60 == 0 && playing.Host.Encounters.Period != 0) GD.Print($"DISC_OPENING encounters field={playing.FieldId} period={playing.Host.Encounters.Period} count={playing.Host.Encounters.Count} countdown={playing.Host.Encounters.Countdown} timers={string.Join(',', playing.Host.Encounters.Timers[..Math.Max(0, Math.Min(32, playing.Host.Encounters.Count))])} controlled={playing.State.ControlledEntity}");
+                }
                 if (IsInstanceValid(loop.DiscField))
                 {
                     var view = loop.DiscField!;

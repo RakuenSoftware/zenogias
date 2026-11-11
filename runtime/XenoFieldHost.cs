@@ -60,6 +60,8 @@ public sealed class XenoFieldHost : IFieldHost
     {
         if (change == ActorChange.Direction) { Walk(actor); return; }
         if (change == ActorChange.Animation) { Animate(actor); return; }
+        // +0xea and the collision sizes are read by the per-frame actor update (80081184..80081394), not on the disc path yet.
+        if (change is ActorChange.WalkAnimation or ActorChange.Bounds) return;
         if (change != ActorChange.Rotation || !Scene.Actors.TryGetValue(Id(actor), out var node)) return;
         var words = Actor(actor);
         node.Rotation = new(-(short)words.RotationX * Mathf.Tau / 4096, (short)words.RotationY * Mathf.Tau / 4096, -(short)words.RotationZ * Mathf.Tau / 4096);

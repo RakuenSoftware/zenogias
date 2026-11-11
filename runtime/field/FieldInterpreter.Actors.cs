@@ -89,6 +89,75 @@ public sealed partial class FieldInterpreter
         Register(0x6a, static vm =>                                                          // 8009acb4 -> 8009ab08: against the camera
             vm.Stand((vm.Host.OverlayHalf(WalkDirections + 2 * vm.ImmediateOrVariable(1)) - vm.Host.Camera.ViewHeading) & 0xfff, 3));
         Register(0x27, static vm => vm.StopActor());
+        Register(0x2c, static vm =>                                                          // 8009a130
+        {
+            vm.Entity.Flags4 &= ~0x1000000u;
+            vm.Host.Actor(vm.Actor).WalkAnimation = (ushort)vm.U8(1);                        // +0xea
+            vm.Host.ActorChanged(vm.Actor, ActorChange.WalkAnimation);
+            vm.Advance(2);
+        });
+        Register(0x6f, static vm =>                                                          // 8009a2a8: face another actor
+        {
+            int target = vm.ActorOperand(1);
+            if (target != 0xff)
+            {
+                vm.Target(target, "6f");
+                var self = vm.Host.ActorPosition(vm.Actor); var other = vm.Host.ActorPosition(target);
+                ushort direction = (ushort)(-vm.Host.Ratan2(unchecked(other.Z - self.Z), unchecked(other.X - self.X)) | 0x8000);
+                var actor = vm.Host.Actor(vm.Actor); actor.Direction = direction; actor.Direction106 = direction;
+                vm.Host.ActorChanged(vm.Actor, ActorChange.Direction);
+            }
+            vm.Advance(2);
+        });
+        Register(0x117, static vm =>                                                         // fe 17, 8009aa00: actor +2 faces actor +3
+        {
+            int turned = vm.ActorOperand(2), toward = vm.ActorOperand(3);
+            if (turned != 0xff && toward != 0xff)
+            {
+                vm.Target(turned, "fe 17"); vm.Target(toward, "fe 17");
+                var from = vm.Host.ActorPosition(turned); var to = vm.Host.ActorPosition(toward);
+                ushort direction = (ushort)(-vm.Host.Ratan2(unchecked(to.Z - from.Z), unchecked(to.X - from.X)) | 0x8000);
+                var actor = vm.Host.Actor(turned);
+                if (!vm.Host.FieldChangePending) actor.Direction108 = direction;          // 800adb1c
+                actor.Direction = direction; actor.Direction106 = direction;
+                vm.Host.ActorChanged(turned, ActorChange.Direction);
+            }
+            vm.Advance(4);
+        });
+        Register(0x1a, static vm =>                                                          // 8009e428: walk layer, then stand on it
+        {
+            vm.Host.SetActorLayer(vm.Actor, vm.U8(1));                                       // +0x10
+            var at = vm.Host.ActorPosition(vm.Actor);
+            vm.Host.PlaceActor(vm.Actor, (short)(at.X >> 16), (short)(at.Z >> 16));         // 8009e574
+            vm.Advance(2);
+        });
+        Register(0x18, static vm =>                                                          // 8009e83c: collision sizes, nonzero bytes * 2
+        {
+            var actor = vm.Host.Actor(vm.Actor);
+            if (vm.U8(1) != 0) actor.Width = (ushort)(vm.U8(1) * 2);                         // +0x18
+            if (vm.U8(2) != 0) actor.Depth = (ushort)(vm.U8(2) * 2);                         // +0x1c
+            if (vm.U8(3) != 0) actor.Height = (ushort)(vm.U8(3) * 2);                        // +0x1a
+            if (vm.U8(4) != 0) actor.Radius = (ushort)(vm.U8(4) * 2);                        // +0x1e
+            vm.Host.ActorChanged(vm.Actor, ActorChange.Bounds);
+            vm.Advance(5);
+        });
+        Register(0x28, static vm =>                                                          // 8009dbc8: the actor runs again
+        {
+            int target = vm.ActorOperand(1);
+            if (target != 0xff) vm.Target(target, "28").Flags0 &= ~1u;
+            vm.Advance(2);
+        });
+        Register(0x29, static vm =>                                                          // 8009dac4: the actor is switched off
+        {
+            int target = vm.ActorOperand(1);
+            if (target != 0xff)
+            {
+                var other = vm.Target(target, "29");
+                other.Flags0 |= 1; other.Flags4 |= 0x100000; other.ObjectFlags |= 0x20;   // stops running, leaves scheduling, hidden
+                if (vm.Host.DialogueWindows.Find(vm.Actor) is int window and >= 0) vm.CloseWindow(window); // 8009cd18, window +0x0c = 0
+            }
+            vm.Advance(2);
+        });
         Register(0xc4, static vm => vm.Rise(false));                                       // 80093e30
         Register(0xc5, static vm => vm.Rise(true));                                        // 80093fc0
         Register(0xe8, static vm => vm.Slide(false));                                      // 80094158
@@ -263,6 +332,13 @@ public sealed partial class FieldInterpreter
     /// running (+0 bit 0), and it stands in its walk direction (+0x104 and +0x106 = +0x104 | 0x8000). If the running actor
     /// has an open dialogue window (8009cd18), the window starts closing.
     /// </summary>
+    /// <summary>The entity of an actor operand (8009cdb4) that a handler writes; retail indexes past the table unchecked.</summary>
+    private FieldScriptEntity Target(int target, string opcode)
+    {
+        if ((uint)target >= (uint)Entities.Length) throw Error($"{opcode} names actor {target} of {Entities.Length}");
+        return Entities[target];
+    }
+
     private void StopActor()
     {
         int target = ActorOperand(1);

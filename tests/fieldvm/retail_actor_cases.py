@@ -89,6 +89,7 @@ class ActorSandbox(base.Sandbox):
             self.w(script + 0xe2, bytes([words['counter']]))
             self.w(field + 0x50, struct.pack('<3H', *words['rotation'])); self.w(field + 0x58, struct.pack('<H', words['object_flags']))
             script = ENTITIES + actor * 0x200
+            self.w(script + 0x18, struct.pack('<4H', *words.get('bounds', [0, 0, 0, 0])))
             self.w(script + 0xe0, struct.pack('<h', words.get('jump_frames', 0))); self.w(script + 0x10, struct.pack('<h', words.get('layer', 0)))
             self.w(0x80110000 + actor * 0x100 + 0x10, struct.pack('<i', words.get('lift', 0))); self.w(0x80110000 + actor * 0x100 + 0x1c, struct.pack('<i', words.get('gravity', 0x10000)))
             self.w(script + 0x60, struct.pack('<h', words['forward_x'])); self.w(script + 0x64, struct.pack('<h', words['forward_z']))
@@ -108,7 +109,7 @@ class ActorSandbox(base.Sandbox):
             motion = dict(position=list(struct.unpack('<3i', self.r(script + 0x20, 12))), velocity=list(struct.unpack('<3i', self.r(script + 0x30, 12))), motion40=list(struct.unpack('<3i', self.r(script + 0x40, 12))),
                           step=list(struct.unpack('<3i', self.r(script + 0xd0, 12))), frames=struct.unpack('<h', self.r(script + 0x102, 2))[0])
             model = 0x80110000 + actor * 0x100
-            motion.update(jump_frames=struct.unpack('<h', self.r(script + 0xe0, 2))[0], layer=struct.unpack('<h', self.r(script + 0x10, 2))[0],
+            motion.update(walk=struct.unpack('<h', self.r(script + 0xea, 2))[0], bounds=list(struct.unpack('<4H', self.r(script + 0x18, 8))), jump_frames=struct.unpack('<h', self.r(script + 0xe0, 2))[0], layer=struct.unpack('<h', self.r(script + 0x10, 2))[0],
                           lift=struct.unpack('<i', self.r(model + 0x10, 4))[0], gravity=struct.unpack('<i', self.r(model + 0x1c, 4))[0])
             motion['drawn'] = list(struct.unpack('<3i', self.r(field + 0x20, 12))); motion['counter'] = self.r(script + 0xe2, 1)[0]
             actors.append(dict(**motion, rotation=list(struct.unpack('<3H', self.r(field + 0x50, 6))), partner=struct.unpack('<H', self.r(script + 0xe8, 2))[0], object_flags=struct.unpack('<H', self.r(field + 0x58, 2))[0],
@@ -147,7 +148,11 @@ def instruction(rng, op):
         return start + (bytes([op, 1]) if op == 0x10 else bytes([op, 1]) + u16(0x8000 | rng.choice([1, 3, 10, 40])))
     if op in (0xc4, 0xc5): return bytes([op, rng.choice([0, 0, 1, rng.randrange(256)])])
     if op in (0xe8, 0xe9): return bytes([op]) + u16(0x8000 | rng.choice([0, 1, 4, 0x40])) + u16(0x8000 | rng.choice([1, 2, 0x1f, 0x40])) + u16(0x8000 | rng.choice([0x1000, 0x1001, 0, 0x400, 0x800, 0x123]))
-    if op == 0x27: return bytes([op, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe])])
+    if op == 0x2c: return bytes([op, rng.choice([0, 1, 2, 5, 0x20, 0xff, rng.randrange(256)])])
+    if op in (0x6f, 0x1a): return bytes([op, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe])]) if op == 0x6f else bytes([op, rng.randrange(4)])
+    if op == 0x117: return bytes([0xfe, 0x17, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe]), rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfd])])
+    if op == 0x18: return bytes([op]) + bytes(rng.choice([0, 0, 1, 0x10, 0x7f, 0xff]) for _ in range(4))
+    if op in (0x27, 0x28, 0x29): return bytes([op, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe])])
     if op == 0x0b: return bytes([op]) + literal_or_variable([0, 1, 2, 5, 9])
     if op == 0x57:
         # A start form (byte +1: 0/1/2, bit 0x80 = land on walk layer +6) and its continuation 57 03, or 57 0f.
@@ -164,7 +169,7 @@ def instruction(rng, op):
     raise ValueError(op)
 
 
-OPCODES = [0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
+OPCODES = [0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
 
 
 def actor_words(rng):
@@ -215,6 +220,7 @@ def main():
                 words = case['actors'][0]; words['jump_frames'] = rng.choice([0, 1, 5, 30]); words['frames'] = rng.choice([0, 1, 4, 5, 29, 30, 31])
                 words['lift'] = rng.randrange(-0x400000, 0x400000); words['gravity'] = rng.choice([0x10000, 0x8000, 0x20000, rng.randrange(-0x40000, 0x40000)]); words['layer'] = rng.randrange(4)
                 words['position'] = [rng.randrange(-1500, 1500) << 16 | rng.randrange(0x10000) for _ in range(3)]
+            for words in case['actors']: words['bounds'] = [rng.randrange(0x10000) for _ in range(4)]; words['layer'] = rng.randrange(4)
             if op in (0x10, 0x11): case['actors'][0]['speed'] = rng.choice([0x40, 0x100, 0x200, 0x1000])
             case['after'] = box.run_case(case)
             if box.undefined: continue
