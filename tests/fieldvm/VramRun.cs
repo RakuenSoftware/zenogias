@@ -23,18 +23,21 @@ internal static class VramRun
         using var disc = XenoDisc.OpenImage(image);
         var data = FieldSceneSource.Load(disc, field, new FieldSharedResources(disc));
         var before = (ushort[])data.Vram.Words.Clone();
-        var host = new Host(data.Vram);
+        var overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile));
+        var host = new Host(data.Vram) { Overlay = address => System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(overlay.AsSpan((int)((uint)address - FieldVram.OverlayBase))), DialogueBlock = data.Archive.Dialogue };
         var vm = FieldInterpreter.ForArchive(data.Archive, new FieldVariableBank(new ScriptVariables(0, 0x400), new ScriptVariables(0x400, 0x400)), host);
         foreach (var info in FieldOpcodes.All)
             if (!vm.IsImplemented(info.Code) && info.Flow is OpcodeFlow.Next)
                 vm.Register(info.Code, machine => machine.Advance(FieldOpcodes.Decode(machine.Code, machine.Entity.Pc).Length));
-        vm.Start();
+        int ran = 0; string stop = "";
+        try { vm.Start(); } catch (FieldScriptException error) { stop = "startup: " + error.Message; frames = 0; }
         var startWords = (ushort[])data.Vram.Words.Clone();
         int changedLow = 0;
         for (int frame = 0; frame < frames; frame++)
         {
             var previous = (ushort[])data.Vram.Words.Clone();
-            vm.Frame(); host.Pictures.Frame(host);
+            try { vm.Frame(); } catch (FieldScriptException error) { stop = $"frame {frame}: " + error.Message; break; }
+            host.Pictures.Frame(host); ran++;
             for (int i = 0; i < previous.Length; i++) if ((previous[i] ^ data.Vram.Words[i]) != 0) { changedLow++; }
         }
         int changed = 0, left = 1024, top = 512, right = 0, bottom = 0, low15 = 0;
@@ -49,7 +52,8 @@ internal static class VramRun
             var a = data.Textures.Pictures[key]; var b = data.Textures.Render(key);
             if (!a.Pixels.AsSpan().SequenceEqual(b.Pixels)) { pictures++; Console.WriteLine($"  changed picture {key}"); }
         }
-        Console.WriteLine($"VRAM_RUN field={field} frames={frames} calls={host.VramCalls.Count} changed_words={changed} (low 15 bits {low15}) box=({left},{top})-({right},{bottom}) word_changes_per_frame_total={changedLow} pictures_changed={pictures}");
+        Console.WriteLine($"VRAM_RUN field={field} frames={ran} calls={host.VramCalls.Count} changed_words={changed} (low 15 bits {low15}) box=({left},{top})-({right},{bottom}) word_changes_per_frame_total={changedLow} pictures_changed={pictures} palette_rows={(host.Pictures.Capture?.Length ?? 0) / 256} strips={host.Pictures.Strips.Count}{(stop == "" ? "" : " stopped " + stop)}");
+        Console.WriteLine($"  palette rect ({host.Pictures.PaletteX},{host.Pictures.PaletteY},{host.Pictures.PaletteWidth},{host.Pictures.PaletteHeight}) strips [{string.Join(" ", host.Pictures.Strips.ConvertAll(t => $"({t.X},{t.Y},{t.Width},{t.Height})->({t.TargetX},{t.TargetY})"))}]");
         return 0;
     }
 }
