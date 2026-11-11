@@ -1018,7 +1018,10 @@ class FieldAssetImporter:
             for i in range(maximum + 1):
                 x, y, z = struct.unpack_from('<3h', data, vertices_offset + i * 8)
                 vertices.append([x / 64, -y / 64, z / 64])
-            layers.append(dict(vertices=vertices, triangles=triangles))
+            # 8007c9ec stops a body at a 0x800000 triangle only while its walkmesh layer (+0x10) is 0; on the
+            # other layers it crosses the triangle, which has no height there (8007d6f8..8007d780), and the layer
+            # selection (80084b88) moves it to another surface.
+            layers.append(dict(vertices=vertices, triangles=triangles, unwalkable_blocks=index == 0))
         return layers
 
     def export_compass(self, destination):

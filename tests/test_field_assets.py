@@ -390,6 +390,11 @@ class FieldAssetTests(unittest.TestCase):
         self.assertEqual(layer['triangles'][0]['neighbours'], [-1, 7, -1])
         self.assertFalse(layer['triangles'][0]['walkable'])
         self.assertEqual(layer['triangles'][0]['flags'], 3)
+        # 8007c9ec: only layer 0 stops a body at a 0x800000 triangle.
+        self.assertTrue(layer['unwalkable_blocks'])
+        struct.pack_into('<I', data, 0, 2); struct.pack_into('<I', data, 8, 14); struct.pack_into('<2I', data, 32, 56, 72)
+        self.assertEqual([layer['unwalkable_blocks'] for layer in importer.walkmesh()], [True, False])
+        struct.pack_into('<I', data, 0, 1)
         struct.pack_into('<I',data,100,0x400038)
         triangle=importer.walkmesh()[0]['triangles'][0]
         self.assertEqual((triangle['blocked_classes'],triangle['jump_blocked_classes'],triangle['jump_uphill']),(1,3,True))
