@@ -72,5 +72,8 @@ public partial class DiscFieldView : Node3D
         Interpreter.Frame();
         Interpreter.SoundSources.Frame(Interpreter); // 8007557c -> 80086908: positional sounds after the scripts
         _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
+        // A launch this frame (71 / fe 84, 800adb88): the main loop leaves the field for the battle mode after the frame.
+        var loop = GetNode<TitleLoop>("/root/TitleLoop");
+        if (State.BattleHandoff.Active is { } battle && loop.DiscBattleRequest == null) loop.StartDiscBattle(battle);
     }
 }

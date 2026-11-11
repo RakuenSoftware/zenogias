@@ -140,7 +140,27 @@ public sealed class XenoFieldHost : IFieldHost
     {
         if (World.PartyRecord(slot) is { } member) member.Mounted = true;
     }
+    public void LeaveGear(int slot)
+    {
+        if (World.PartyRecord(slot) is { } member) member.Mounted = false;
+    }
     public int CurrentField => Field.FieldId;
+
+    // ---- battle requests ----------------------------------------------------------------------------------------
+
+    /// <summary>The launch guard of 71 / fe 84. The words it tests are the field's running state (800adbdc, cleared when
+    /// a launch or a field change commits), its load stages (800adbe4/800adbec: set once the field runs; here the
+    /// transition owner idle), the disc reader (800adb2c) and a pending launch; each maps onto the owner that holds it.</summary>
+    public bool BattleLaunchBlocked => !FieldRunning || ScriptsSuspended || DiscBusy || Field.BattleHandoff.Active.HasValue;
+    /// <summary>71 / fe 84: the scripted entry mode becomes the selected one (8005954c = 800b2356) and the battle is
+    /// handed to the field's battle owner; the title loop starts it after the frame (<see cref="TitleLoop.StartDiscBattle"/>).
+    /// fe 84 with a destination returns to that field; otherwise this field resumes.</summary>
+    public void RequestBattle(int formation, FieldBattleReturn? destination)
+    {
+        var entry = Field.BattleEntry; entry.Selected = entry.Scripted;
+        var handoff = new BattleHandoff(CurrentField, formation, destination == null, destination is { } leave ? new FieldDestination(leave.Field, leave.Entry) : null, entry.Selected);
+        if (!Field.BattleHandoff.Request(handoff)) throw new InvalidOperationException($"Field {CurrentField} requested battle {formation} while another is pending.");
+    }
     /// <summary>The field's sprite drawings (the one sprite-bank decoder over the archive's banks and the field VRAM).</summary>
     public FieldSpriteDrawings? Drawings { get; set; }
     public void ActorSprite(int actor, in FieldSpriteSetup setup) { Sprites.Add((actor, setup)); Drawings?.Bind(Scene, actor, setup); }

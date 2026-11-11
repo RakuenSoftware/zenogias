@@ -116,6 +116,8 @@ public interface IFieldHost
     void ControlPlayer(int actor);
     /// <summary>fe 41: the slot's member sits in its Gear (campaign +0x22b1 + slot = 1).</summary>
     void BoardGear(int slot);
+    /// <summary>fe 42: the slot's member leaves its Gear (campaign +0x22b1 + slot = 0).</summary>
+    void LeaveGear(int slot);
     /// <summary>8004f34c: the current field number (fe 41 restarts a Gear record at it).</summary>
     int CurrentField { get; }
     /// <summary>The script-written field camera registers (800af880..800afa10). Camera opcodes change them and then
@@ -139,7 +141,20 @@ public interface IFieldHost
     void BackgroundChanged();
     /// <summary>The position of an actor (its entity +0x20/+0x24/+0x28 through 800afb10 + 0x5c*actor, +0x4c), read by 62/66.</summary>
     Fixed3 ActorPosition(int actor);
+
+    // ---- battle requests (FieldInterpreter.Battle.cs) ---------------------------------------------------------------
+
+    /// <summary>71 / fe 84 wait (yield, PC kept) unless the field may launch a battle: 800adbdc, 800adbe4, 800adbec set,
+    /// 800adb2c clear, [8004f308] != -1 and 800adb90 clear (80093574..800935d8).</summary>
+    bool BattleLaunchBlocked { get; }
+    /// <summary>The launch (800935f4..80093640 / 800934a4..800934e4): 8005954c = the scripted entry mode (800b2356),
+    /// 80059508 = <paramref name="formation"/>, 800594f8 = 0, 800adbdc = 800adbe0 = 0, 800adb88 = 1. With
+    /// <paramref name="destination"/> (fe 84) 8004f34c = its field and 800adb18 = 1: the battle returns there.</summary>
+    void RequestBattle(int formation, FieldBattleReturn? destination);
 }
+
+/// <summary>Where a battle returns to instead of resuming the field that launched it (fe 84: 8004f34c and variable 2).</summary>
+public readonly record struct FieldBattleReturn(int Field, int Entry);
 
 /// <summary>The arguments of 80076ac0 after the actor: VRAM slot, sprite-bank member, CLUT bank, CLUT x, and the two
 /// trailing words (0x80 and 0/1 at every caller read so far).</summary>
@@ -203,6 +218,7 @@ public class UnboundFieldHost : IFieldHost
     public bool PlayerControlHeld { get; set; }
     public virtual void ControlPlayer(int actor) => Calls.Add($"control({actor})");
     public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
+    public virtual void LeaveGear(int slot) { InGear[slot] = false; Calls.Add($"leave({slot})"); }
     public int CurrentField { get; set; }
     public FieldCamera Camera { get; } = new();
     public readonly System.Collections.Generic.List<CameraChange> CameraChanges = new();
@@ -224,4 +240,7 @@ public class UnboundFieldHost : IFieldHost
     public virtual void BackgroundChanged() { }
     public readonly System.Collections.Generic.Dictionary<int, Fixed3> Positions = new();
     public virtual Fixed3 ActorPosition(int actor) => Positions.TryGetValue(actor, out var position) ? position : throw new System.ArgumentOutOfRangeException(nameof(actor), $"Actor {actor} has no position.");
+    public bool BattleLaunchBlocked { get; set; }
+    public readonly System.Collections.Generic.List<(int Formation, FieldBattleReturn? Destination)> Battles = new();
+    public virtual void RequestBattle(int formation, FieldBattleReturn? destination) { Battles.Add((formation, destination)); Calls.Add($"battle({formation},{destination?.Field ?? -1},{destination?.Entry ?? -1})"); }
 }

@@ -105,6 +105,14 @@ internal static class RetailCases
         if (item.TryGetProperty("positions", out var positions))
             for (int actor = 0; actor < ActorCount; actor++)
                 host.Positions[actor] = new Fixed3(positions[actor][0].GetInt32(), positions[actor][1].GetInt32(), positions[actor][2].GetInt32());
+        if (item.TryGetProperty("battle", out var battle))
+        {
+            // 80093574..800935d8: 800adbdc, 800adbe4, 800adbec set, 800adb2c clear, [8004f308] != -1, 800adb90 clear.
+            var guard = battle.GetProperty("guard").EnumerateArray().Select(e => e.GetInt64()).ToArray();
+            host.BattleLaunchBlocked = guard[0] == 0 || guard[1] == 0 || guard[2] == 0 || guard[3] != 0 || guard[4] == -1 || guard[5] != 0;
+            host.CurrentField = battle.GetProperty("field").GetInt32(); host.ControlledActor = battle.GetProperty("controlled").GetInt32();
+            for (int slot = 0; slot < 3; slot++) host.InGear[slot] = battle.GetProperty("mounts")[slot].GetInt32() != 0;
+        }
         var vm = new FieldInterpreter(script, bank, host);
         var entities = item.GetProperty("entities");
         for (int actor = 0; actor < ActorCount; actor++) Load(vm.Entities[actor], entities[actor]);
@@ -205,6 +213,22 @@ internal static class RetailCases
                     return $"music state retail {requested}/{pendingAfter}/{start}, runtime {r.RequestedMusic}/{r.PendingMusic}/{r.MusicStartVolume}";
             }
             if (!expected.SequenceEqual(host.RecordedSound.Calls)) return $"sound calls retail [{string.Join("; ", expected)}], runtime [{string.Join("; ", host.RecordedSound.Calls)}]";
+        }
+        if (after.TryGetProperty("battle", out var launch))
+        {
+            bool requested = launch.GetProperty("requested").GetInt32() != 0, change = launch.GetProperty("change").GetInt32() != 0;
+            if (requested != (host.Battles.Count == 1) || host.Battles.Count > 1) return $"battle launch retail {requested}, runtime {host.Battles.Count} requests";
+            if (requested)
+            {
+                var (formation, destination) = host.Battles[0];
+                if (formation != launch.GetProperty("formation").GetInt32()) return $"formation retail {launch.GetProperty("formation").GetInt32()}, runtime {formation}";
+                // 8005954c = 800b2356 (the host copies the scripted mode); 800594f8 = 0; 800adbdc cleared.
+                if (launch.GetProperty("mode").GetInt32() != item.GetProperty("battle").GetProperty("scripted").GetInt32() || launch.GetProperty("music").GetInt32() != 0 || launch.GetProperty("running").GetInt32() != 0) return "launch words";
+                if (change != destination.HasValue) return $"destination retail {change}, runtime {destination}";
+                if (destination is { } d && (d.Field != launch.GetProperty("field").GetInt32() || (d.Entry & 0xffff) != bank.Read(2, true))) return $"destination retail {launch.GetProperty("field").GetInt32()}/{bank.Read(2, true)}, runtime {d}";
+            }
+            for (int slot = 0; slot < 3; slot++)
+                if ((launch.GetProperty("mounts")[slot].GetInt32() != 0) != host.InGear[slot]) return $"mount byte {slot} retail {launch.GetProperty("mounts")[slot].GetInt32()}, runtime {host.InGear[slot]}";
         }
         if ((after.GetProperty("ended").GetInt32() != 0) != vm.SlotEnded) return $"slot ended: retail {after.GetProperty("ended").GetInt32()}, runtime {vm.SlotEnded}";
         return null;
