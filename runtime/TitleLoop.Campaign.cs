@@ -127,10 +127,10 @@ public partial class TitleLoop
     private FieldChangeOverlay? _fieldChange;
     public FieldChangeOverlay? FieldChange=>_fieldChange;
     /// <summary>The disc path's field change (98 / 12 through the transition owner): the same leaving styles. Mode 4's
-    /// still picture is the screen-picture owner's, which the disc path does not have yet (the overlay then has none).</summary>
-    public void BeginDiscFieldChange(Wol.Engine.World.FieldScene field,FieldDestination destination)
+    /// still picture is the screen-picture owner's (the VRAM words at (704,256)).</summary>
+    public void BeginDiscFieldChange(Wol.Engine.World.FieldScene field,Texture2D? screenPicture,FieldDestination destination)
     {
-        if (_fieldChange==null) BeginFieldChange(field,null,destination);
+        if (_fieldChange==null) BeginFieldChange(field,screenPicture,destination);
     }
     /// <summary>80078540 -> 800a5c40: the old field stops, leaves in the requested style, and the scene changes.</summary>
     private void BeginFieldChange(Wol.Engine.World.FieldScene field,Texture2D? screenPicture,FieldDestination destination)

@@ -24,6 +24,8 @@ public partial class DiscFieldView : Node3D
     public FieldMovieLoop Movies = null!;
     /// <summary>The field's live VRAM owner: the one word store and the pictures decoded from it.</summary>
     public XenoVramPictures Vram = null!;
+    /// <summary>The full-screen picture (800a5924) over the VRAM words at (704,256).</summary>
+    public XenoScreenPicture ScreenPicture = null!;
 
     /// <summary>Validators only: called with each new interpreter before its startup scripts run (analysis skips of
     /// opcodes other lanes own are registered here and reported by the validator).</summary>
@@ -63,8 +65,10 @@ public partial class DiscFieldView : Node3D
                 Sound = sound, Drawings = new FieldSpriteDrawings(archive, data.Vram, assets), Vram = Vram, FieldFile = number => disc.DirectoryFile(XenoDisc.FileTableDirectory, number - 2), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
                 Entrances = FieldSceneSource.Entrances(archive.Script), EncounterTable = archive.Encounters, DialogueBlock = archive.Dialogue, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
             };
+            ScreenPicture = XenoScreenPicture.ForDisc(Field, Host, Vram);
             State.Control.Field = loop.FieldId;
-            Movies = new FieldMovieLoop(State.ScriptMovie, sound, new FieldMovieScreen(this, disc));
+            // After a full-screen movie the field's texture stream is read into VRAM again (80070488 / 80070508).
+            Movies = new FieldMovieLoop(State.ScriptMovie, sound, new FieldMovieScreen(this, disc, Vram, ScreenPicture), State.Pictures, () => FieldVram.UploadStream(Vram.Words, archive.TextureStream));
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
             Host.Interpreter = Interpreter;
             Host.PortraitFile = file => DialoguePortraitPictures.File(disc, file);
@@ -101,6 +105,8 @@ public partial class DiscFieldView : Node3D
             Movies.Frame(pressed);
             return;
         }
+        // 800a5884: the screen picture's four still frames run inside 800a5924; nothing else of the field advances.
+        if (ScreenPicture.Frozen) { ScreenPicture.EndTick(); return; }
         FieldFrame();
         Movies.Begin(DrawBuffer);
     }
@@ -117,6 +123,7 @@ public partial class DiscFieldView : Node3D
         Host.ScreenBounds(); // the actor draw pass (80075b44): +4 bit 0x200 off screen
         State.Pictures.Frame(Host); // the draw (800757f0 / 800757f8): texture strips, then the palette upload
         var flushed = Vram.Flush(); if (flushed != Error.Ok) throw new InvalidOperationException($"The field's VRAM pictures did not update: {flushed}.");
+        ScreenPicture.EndTick(); // 800782e4 -> 800a5924 after the frame's scripts and draw
         Interpreter.SoundSources.Frame(Interpreter); // 8007557c -> 80086908: positional sounds after the scripts
         _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
         // The field main loop leaves when 800adbec is clear (80079514): the transition owner holds the destination.
@@ -124,7 +131,7 @@ public partial class DiscFieldView : Node3D
         {
             var destination = State.Transition.Destination;
             // 800a5c40: the field leaves in the style 12 chose (800b0048 / 800afd14; 2 over 0x20 frames by default).
-            GetNode<TitleLoop>("/root/TitleLoop").BeginDiscFieldChange(Field, destination);
+            GetNode<TitleLoop>("/root/TitleLoop").BeginDiscFieldChange(Field, ScreenPicture.Current, destination);
         }
         // A launch this frame (71 / fe 84, 800adb88): the main loop leaves the field for the battle mode after the frame.
         var loop = GetNode<TitleLoop>("/root/TitleLoop");
