@@ -66,6 +66,10 @@ GATES = ((0x800adb2c, 'I'), (0x800afd04, 'I'), (0x800c4268, 'I'), (0x800adb64, '
 # 800adb18. fe 41 / fe 42 (8009fc48 / 8009fcac): the campaign pointer 8005a39c and its mount bytes +0x22b1.
 CAMPAIGN = 0x80160000
 BATTLE_DEFAULTS = dict(scripted=5, mounts=[0, 0, 0])
+# Menu words (FieldMenus): 8004f350 pending (i32), 80059171 parameter (byte), 800b236c fe 99 word (u16), 800b234c fe b7 override
+# (u16), campaign +0x2320 the resume entry (u16); the request 800adb64 is gates[3].
+MENU_WORDS = ((0x8004f350, '<i'), (0x80059171, '<B'), (0x800b236c, '<H'), (0x800b234c, '<H'), (CAMPAIGN + 0x2320, '<H'))
+MENU_DEFAULTS = [0, 0, 0, 0xff, 0]
 
 
 # Dialogue state for cases made by other generators (sound): every window free, no gate set, the disc check skipped.
@@ -197,11 +201,13 @@ class Sandbox:
         for address in (0x8005954c, 0x80059508, 0x800594f8): self.w(address, b'\xee')
         self.w(0x800adb88, struct.pack('<I', case.get('battle_requested', 0))); self.w(0x800adb18, struct.pack('<I', 0))
         self.w(0x8005a39c, struct.pack('<I', CAMPAIGN)); self.w(CAMPAIGN + 0x22b1, bytes(battle['mounts']))
+        for (address, kind), value in zip(MENU_WORDS, case.get('menus', MENU_DEFAULTS)): self.w(address, struct.pack(kind, value))
         cpu.reg_write(UC_MIPS_REG_SP, 0x801ff000); cpu.reg_write(UC_MIPS_REG_RA, RETURN)
         cpu.emu_start(self.table[code[0]], RETURN, count=200000)
         if cpu.reg_read(UC_MIPS_REG_PC) != RETURN: raise RuntimeError(f"handler for {code[0]:02x} did not return")
         launch = dict(mode=self.r(0x8005954c, 1)[0], formation=self.r(0x80059508, 1)[0], music=self.r(0x800594f8, 1)[0],
                       requested=struct.unpack('<I', self.r(0x800adb88, 4))[0], change=struct.unpack('<I', self.r(0x800adb18, 4))[0], mounts=list(self.r(CAMPAIGN + 0x22b1, 3)))
+        menus = [struct.unpack('<i', self.r(0x800adb64, 4))[0]] + [struct.unpack(kind, self.r(address, struct.calcsize(kind)))[0] for address, kind in MENU_WORDS]
         result = {}
         if 'lights' in case: result |= dict(lights=self.r(LIGHTS, LIGHTS_SIZE).hex(), words21a0=self.r(WORDS21A0, 12).hex())
         if 'seed' in case: result |= dict(seed=struct.unpack('<I', self.r(SEED, 4))[0])
@@ -209,7 +215,7 @@ class Sandbox:
             kind, a0, a1, done = struct.unpack('<4i', self.r(STUB + GROUP_STUB, 16))
             result = dict(particles=self.r(PARTICLES, PARTICLES_SIZE).hex(), selection=list(struct.unpack('<5i', self.r(SELECTION, 20))),
                           bank_actor=struct.unpack('<i', self.r(BANK_ACTOR, 4))[0], word44=struct.unpack('<i', self.r(WORD44, 4))[0], group=[kind, a0, a1 & 0xff] if done else None)
-        return result | dict(battle=launch, directions=[list(struct.unpack('<2H', self.r(ENTITIES + a * 0x200 + 0x104, 4))) for a in range(ACTOR_COUNT)], vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)],
+        return result | dict(menus=menus, battle=launch, directions=[list(struct.unpack('<2H', self.r(ENTITIES + a * 0x200 + 0x104, 4))) for a in range(ACTOR_COUNT)], vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)],
                     windows=[{name: struct.unpack('<' + kind, self.r(WINDOWS + i * 0x498 + offset, struct.calcsize(kind)))[0] for name, offset, kind in WINDOW_FIELDS} for i in range(4)],
                     portraits=dict(ids=[struct.unpack('<h', self.r(PORTRAITS + 6 * k, 2))[0] for k in range(3)], states=[struct.unpack('<h', self.r(PORTRAITS + 6 * k + 2, 2))[0] for k in range(3)],
                                    seconds=[struct.unpack('<h', self.r(PORTRAITS + 6 * k + 4, 2))[0] for k in range(3)], cursor=struct.unpack('<i', self.r(PORTRAIT_CURSOR, 4))[0]),
@@ -332,6 +338,10 @@ def instruction(rng, op):
         destination = struct.pack('<H', 0xffff) if rng.random() < 0.4 else literal_or_variable(rng, [2, 15, 70, 0x200])
         return bytes([0xfe, 0x84]) + literal_or_variable(rng, list(range(16))) + bytes(2) + destination + literal_or_variable(rng, [0, 1, 3, 7])
     if op in (0x141, 0x142): return bytes([0xfe, op & 0xff]) + struct.pack('<H', 0x8000 | rng.randrange(0, 6))
+    if op in (0x155, 0x1da, 0x157, 0x187): return bytes([0xfe, op & 0xff])
+    if op in (0x158, 0x159, 0x15a, 0x156, 0x1b7): return bytes([0xfe, op & 0xff]) + literal_or_variable(rng, [0, 1, 7, 29, 39, 0x7fff])
+    if op == 0x199: return bytes([0xfe, 0x99, rng.choice([0, 1, rng.randrange(256)])])
+    if op == 0x1cf: return bytes([0xfe, 0xcf]) + literal_or_variable(rng, [2, 70, 0x200, 0x4046]) + literal_or_variable(rng, [0, 1, 3])
     raise ValueError(op)
 
 
@@ -431,8 +441,10 @@ def camera_block(rng):
     return block.hex()
 
 
+# Menu requests and their wait: fe 55, fe da, fe 57, fe 58, fe 59, fe 5a, fe 56, fe cf, fe 87, fe 99, fe b7.
+MENU_OPS = [0x155, 0x1da, 0x157, 0x158, 0x159, 0x15a, 0x156, 0x1cf, 0x187, 0x199, 0x1b7]
 OPCODES = [0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0d, 0x13, 0x26, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b,
-           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0x87, 0x88, 0x43, 0xa8, 0x92, 0x17f, 0x10c, 0x13d, 0x13e, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142] + CAMERA_OPS + CONTROL_OPS + PARTICLE_OPS
+           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0x87, 0x88, 0x43, 0xa8, 0x92, 0x17f, 0x10c, 0x13d, 0x13e, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142] + CAMERA_OPS + CONTROL_OPS + PARTICLE_OPS + MENU_OPS
 
 
 def main():
@@ -497,6 +509,8 @@ def main():
             if op == 0x12: case['gates'][4] = 0   # with a movie request (800adb70) 98 waits and 12 reads its own opcode bytes as operands (the runtime refuses)
             if op in (0x62, 0x66):  # 8009cd7c: an operand that resolves to no actor reads memory past the actor table
                 case['party'][0] = rng.randrange(ACTOR_COUNT)
+            if op in MENU_OPS:
+                case['menus'] = [rng.choice([0, 0, 1, 3]), rng.randrange(256), rng.randrange(0x10000), rng.choice([0xff, rng.randrange(0x10000)]), rng.randrange(0x10000)]
             case['after'] = box.run(case)
             cases.append(case)
     Path(out).write_text(json.dumps(cases))
