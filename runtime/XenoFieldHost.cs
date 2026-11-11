@@ -59,9 +59,21 @@ public sealed class XenoFieldHost : IFieldHost
     public void ActorChanged(int actor, ActorChange change)
     {
         if (change == ActorChange.Direction) { Walk(actor); return; }
+        if (change == ActorChange.Animation) { Animate(actor); return; }
         if (change != ActorChange.Rotation || !Scene.Actors.TryGetValue(Id(actor), out var node)) return;
         var words = Actor(actor);
         node.Rotation = new(-(short)words.RotationX * Mathf.Tau / 4096, (short)words.RotationY * Mathf.Tau / 4096, -(short)words.RotationZ * Mathf.Tau / 4096);
+    }
+
+    /// <summary>800821f4: the actor's drawing plays animation +0xe8 through the engine's character owner (the sprite bank's
+    /// clip "animation.N"). An actor without a sprite drawing (a model, nothing bound yet) has no clip to change; a bank
+    /// without the clip stops with the actor, animation and bank.</summary>
+    private void Animate(int actor)
+    {
+        int animation = (short)Actor(actor).Animation;
+        var result = Scene.SetActorAnimation(Id(actor), "animation." + animation.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (result is Error.Ok or Error.DoesNotExist) return;
+        throw new InvalidOperationException($"Field actor {actor}: its sprite bank has no animation {animation} (800821f4): {result}.");
     }
 
     /// <summary>The one actor mover is the scene's (MoveActor, walk surface and collision): the controlled actor walks one
