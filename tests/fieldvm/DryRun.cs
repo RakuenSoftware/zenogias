@@ -12,7 +12,11 @@ internal static class DryRun
     {
         using var disc = XenoDisc.OpenImage(image);
         var script = new FieldScript(new FieldArchive(disc.Field(field)).Script);
-        var vm = new FieldInterpreter(script, new FieldVariableBank(new ScriptVariables(0, 0x400), new ScriptVariables(0x400, 0x400)), new UnboundFieldHost(0, 0xff, 0xff));
+        // New Game's party characters (kernel directory 16 file 1, +0x1d34) and the field overlay's tables.
+        var state = disc.DirectoryFile(16, 1); var overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile));
+        var host = new UnboundFieldHost(0xff, 0xff, 0xff) { Overlay = address => System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(overlay.AsSpan((int)((uint)address - FieldVram.OverlayBase))) };
+        for (int slot = 0; slot < 3; slot++) host.Characters[slot] = state[0x1d34 + slot];
+        var vm = new FieldInterpreter(script, new FieldVariableBank(new ScriptVariables(0, 0x400), new ScriptVariables(0x400, 0x400)), host);
         var missing = new System.Collections.Generic.SortedDictionary<string, int>();
         if (Environment.GetEnvironmentVariable("FIELDVM_SKIP") == "1")
             foreach (var info in FieldOpcodes.All)

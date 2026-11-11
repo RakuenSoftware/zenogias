@@ -72,7 +72,7 @@ public sealed partial class FieldInterpreter
         var sound = Host.Sound;
         sound.MusicStartVolume = startVolume;
         int music = ImmediateOrVariable(1);
-        if (!Host.FieldChangeRequested)
+        if (!Host.FieldChangePending)
         {
             sound.CloseHeldMusic();
             if (music != sound.RequestedMusic) { sound.ReleaseMusic(); sound.PendingMusic = -1; }
@@ -97,7 +97,7 @@ public sealed partial class FieldInterpreter
     {
         var sound = Host.Sound;
         if (sound.MusicActive) { ramp(sound, a, b); Advance(length); }
-        else if (sound.RequestedMusic == 0xff || !Host.FieldChangeRequested) Advance(length);
+        else if (sound.RequestedMusic == 0xff || !Host.FieldChangePending) Advance(length);
         Yielded = true;
     }
 }

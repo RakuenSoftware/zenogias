@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Godot;
 using Wol.Engine.World;
 using Xeno.Field;
@@ -36,13 +37,111 @@ public sealed class XenoFieldHost : IFieldHost
     public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
     /// <summary>The game's one sound service (<see cref="XenogearsAssets.Sound"/>).</summary>
     public required IFieldSound Sound { get; init; }
-    /// <summary>800adb1c: the transition owner has a field change request.</summary>
-    public bool FieldChangeRequested => Field.Transition.Phase != FieldTransitionPhase.Idle;
     /// <summary>8008a558: disc reads complete synchronously at runtime, so the reader is never busy.</summary>
     public bool DiscBusy => false;
     /// <summary>800adbdc: set at field start (80077fe4), cleared when the field is left (80079514): the transition owner's
     /// committed handoff (phase Ready) is that exit.</summary>
     public bool FieldRunning => Field.Transition.Phase != FieldTransitionPhase.Ready;
+
+    // ---- actor family -------------------------------------------------------------------------------------------
+
+    /// <summary>The field overlay (directory 0 file 14, loaded at 8006faf0) for its constant tables.</summary>
+    public byte[] Overlay { get; init; } = [];
+    /// <summary>The field's entrance table (FieldSceneSource.Entrances, the rows 8009fa54 reads).</summary>
+    public IReadOnlyList<Xeno.Disc.FieldEntrance> Entrances { get; init; } = [];
+    private readonly Dictionary<int, FieldActor> _actors = new();
+    public FieldActor Actor(int actor) => _actors.TryGetValue(actor, out var found) ? found : _actors[actor] = new FieldActor();
+    private static string Id(int actor) => actor.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>Hands an actor change to the scene: the rotation turns the actor's model (4096 per turn; the scene's x and z
+    /// turn the other way, as the converted landmarks do). The walk direction, forward vector and animation speed are read
+    /// by the actor motion owner (not yet on the disc path).</summary>
+    public void ActorChanged(int actor, ActorChange change)
+    {
+        if (change != ActorChange.Rotation || !Scene.Actors.TryGetValue(Id(actor), out var node)) return;
+        var words = Actor(actor);
+        node.Rotation = new(-(short)words.RotationX * Mathf.Tau / 4096, (short)words.RotationY * Mathf.Tau / 4096, -(short)words.RotationZ * Mathf.Tau / 4096);
+    }
+
+    /// <summary>8009e574: the actor stands at (x, z) on the walk surface (height from the surface under it, 0 off it).</summary>
+    public void PlaceActor(int actor, int x, int z)
+    {
+        var at = new Vector3(x / 64f, 0, z / 64f); var ground = Scene.SurfacePosition(at);
+        if (ground.Ok) at.Y = ground.Position.Y;
+        var placed = Scene.SetActorPosition(Id(actor), at);
+        if (placed != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot stand at ({x}, {z}): {placed}.");
+    }
+
+    /// <summary>8009e810: the actor's height (y grows downward in field units).</summary>
+    public void SetActorHeight(int actor, int y)
+    {
+        if (!Scene.Actors.TryGetValue(Id(actor), out var node)) throw new InvalidOperationException($"Field actor {actor} has no scene node.");
+        var at = node.Position; at.Y = -y / 64f; Scene.SetActorPosition(Id(actor), at);
+    }
+
+    public int OverlayHalf(int address)
+    {
+        long offset = (uint)address - Xeno.Disc.FieldVram.OverlayBase;
+        if (offset < 0 || offset + 2 > Overlay.Length) throw new InvalidOperationException($"Overlay address {address:x8} lies outside the loaded field overlay.");
+        return System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(Overlay.AsSpan((int)offset));
+    }
+
+    /// <summary>800adb1c: the transition owner has a request.</summary>
+    public bool FieldChangePending => ScriptsSuspended;
+    public int PartyCharacter(int slot) => World.PartyIdentity(slot);
+    public void SetPartyActor(int slot, int actor) => Field.PartyActors[slot] = actor;
+
+    /// <summary>800b226c: the controlled actor; the scene's player is attached to it on its walk layer.</summary>
+    public int ControlledActor
+    {
+        get => Field.ControlledEntity;
+        set
+        {
+            Field.ControlledEntity = value;
+            string id = Id(value);
+            if (Scene.Actors.ContainsKey(id) && Scene.PlayerId != id && Scene.WalkmeshLayers.Length > 0)
+            {
+                int layer = Scene.ActorWalkmeshes.GetValueOrDefault(id);
+                var attached = Scene.AttachPlayer(id, Scene.WalkmeshLayers[layer], layer, requireSurface: false);
+                if (attached != Error.Ok) throw new InvalidOperationException($"The controlled field actor {value} cannot take the player: {attached}.");
+            }
+        }
+    }
+    public bool PartyGearGraphics => Field.GearGraphics;
+    public bool PartySlotInGear(int slot) => World.PartyRecord(slot) is { Mounted: true };
+    /// <summary>Party drawings requested by 16, kept for the sprite lane's bank decoder (as <see cref="Sprites"/>).</summary>
+    public readonly List<(int Actor, int Character, int Slot)> PartySprites = new();
+    public void PartyMemberSprite(int actor, int character, int slot) => PartySprites.Add((actor, character, slot));
+    public void AbsentPartyMember(int actor) { if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Visible = false; }
+
+    /// <summary>8009fa54: the entrance row <paramref name="entry"/> (x, z, walk layer) places the actor.</summary>
+    public void PlaceAtEntry(int actor, int entry)
+    {
+        if (Entrances.Count == 0) return; // 8009fa54: a script without the 0xff entrance table places nothing
+        if ((uint)entry >= (uint)Entrances.Count) throw new InvalidOperationException($"Field entry {entry} is past the {Entrances.Count} entrances of the field.");
+        var row = Entrances[entry];
+        Scene.ActorWalkmeshes[Id(actor)] = row.Layer;
+        PlaceActor(actor, row.X, row.Z);
+    }
+
+    /// <summary>800b21ce / 800b2176: set by opcodes not yet on the disc path; clear.</summary>
+    public bool IdleMarksSuppressed => false;
+    public bool PlayerControlHeld => false;
+    public bool DialogueOpen => Scene.Dialogues.Count != 0;
+    /// <summary>a7's free path: the scene's player control runs from the pad this frame (800adb68 = 1).</summary>
+    public void ControlPlayer(int actor)
+    {
+        Field.PlayerControlTick = true;
+        if (!Scene.ControlEnabled) Scene.ControlEnabled = true;
+    }
+    /// <summary>fe 41: the slot's in-Gear byte (campaign +0x22b1 + slot) is set. The campaign keeps that byte on the slot's
+    /// roster record; an empty slot or the guest's slot has none, and a member who joins later starts on foot
+    /// (XenoWorld.JoinParty clears it), so retail's write to an empty slot leaves nothing to observe.</summary>
+    public void BoardGear(int slot)
+    {
+        if (World.PartyRecord(slot) is { } member) member.Mounted = true;
+    }
+    public int CurrentField => Field.FieldId;
     /// <summary>The field's sprite drawings (the one sprite-bank decoder over the archive's banks and the field VRAM).</summary>
     public FieldSpriteDrawings? Drawings { get; set; }
     public void ActorSprite(int actor, in FieldSpriteSetup setup) { Sprites.Add((actor, setup)); Drawings?.Bind(Scene, actor, setup); }
