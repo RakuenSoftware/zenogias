@@ -586,7 +586,9 @@ public partial class ValidateTransport:Node
                             path.Clear();var direction=reach.Normalized();Vector2 selected=default;float best=float.NegativeInfinity;
                             for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){if(x==0 && y==0)continue;var travel=field.Camera.Basis.X*x+field.Camera.Basis.Z*y;travel.Y=0;float score=travel.Normalized().Dot(direction);if(score>best){best=score;selected=new(x,y);}}
                             foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right"})Input.ActionRelease(action);
-                            if(selected.X!=0)Input.ActionPress(selected.X>0?"ui_right":"ui_left");if(selected.Y!=0)Input.ActionPress(selected.Y>0?"ui_down":"ui_up");
+                            // Close and already facing the person: stand still and press, as a player would at a console.
+                            bool facingPerson=Math.Abs(Mathf.AngleDifference(field.ActorHeadings.GetValueOrDefault(field.PlayerId),Mathf.Atan2(direction.X,direction.Z)))<.5f;
+                            if(!(facingPerson && reach.Length()<.7f)){if(selected.X!=0)Input.ActionPress(selected.X>0?"ui_right":"ui_left");if(selected.Y!=0)Input.ActionPress(selected.Y>0?"ui_down":"ui_up");}
                             if((tick&15)==0){field._PhysicsProcess(0);field.RequestInteraction();storyPressed=true;}
                         }
                     }
