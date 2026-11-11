@@ -25,9 +25,9 @@ public sealed partial class GearVm
     public static byte[] RigPose(GearController controller, int pose)
     {
         var rig = controller.Skeleton.Rig ?? throw new GearProgramException($"Gear {controller.Name}: pose {pose} with no rig poses.");
-        var poses = rig.Poses;
-        if ((uint)pose >= (uint)poses.Length || poses[pose].Length == 0) throw new GearProgramException($"Gear {controller.Name}: rig {rig.Resource} has no pose {pose} ({poses.Length} poses).");
-        return poses[pose];
+        // 800af650: word [+14 + 4 + pose*4], the relocated pointer: slots sharing an offset name the same record.
+        return (rig.Animation[0].Length >= 4 ? Xeno.Disc.ResourceContainer.At(rig.Animation[0], pose) : null) is { Length: > 0 } record ? record
+            : throw new GearProgramException($"Gear {controller.Name}: rig {rig.Resource} has no pose {pose} ({rig.Poses.Length} poses).");
     }
 
     // ---- 800aaa20: the controller's update ---------------------------------------------------------------------
