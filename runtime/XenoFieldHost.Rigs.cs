@@ -24,8 +24,8 @@ public sealed partial class XenoFieldHost
         var body = GearRigScene.Build(rig, Scene);
         if (Scene.PrepareRigBank(id, "gear", body) != Error.Ok || Scene.ActivateRig(Scene.RigBanks[(id, "gear")]) != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot take rig {resource}.");
         Scene.Rigs[id].Visible = true;
-        var controller = new GearController { Skeleton = GearSkeleton.FromRig(rig), Name = $"field rig slot {slot} (actor {actor})", Slot = slot };
-        controller.Programs = animation => animation < rig.Programs.Length && rig.Programs[animation].Length > 0 ? rig.Programs[animation] : null;
+        var controller = new GearController { Skeleton = GearSkeleton.FromRig(rig), Name = $"field rig slot {slot} (actor {actor}, rig {resource} with {rig.Programs.Length} animations)", Slot = slot };
+        controller.Programs = rig.Program;
         controller.MotionScale = (int)Math.Round(rig.Scale * 4096);
         controller.Set8(0x34, 1);
         controller.Skeleton.Set8(0, 6, 1);   // 8009ec4c: the root's rotation order
@@ -37,6 +37,18 @@ public sealed partial class XenoFieldHost
         if (!_rigs.TryGetValue(slot, out var rig)) throw new GearProgramException($"Field rig slot {slot} has no rig body (93).");
         rig.Controller.Set8(0x35, 0);
         Gears.Start(rig.Controller, animation);
+    }
+
+    /// <summary>801e72cc(matrix, slot, record): the world frame of a rig slot's skeleton record (0 the root drawing matrix,
+    /// n composed with record n's +2c), as the actor and anchor node the engine follows; the anchor is bound once.</summary>
+    public (string Actor, string Anchor) RigRecordAnchor(int slot, int record)
+    {
+        if (!_rigs.TryGetValue(slot, out var rig)) throw new GearProgramException($"Field rig slot {slot} has no rig body (801f8670[{slot}] is empty).");
+        if ((uint)record >= (uint)rig.Controller.Skeleton.Count) throw new GearProgramException($"Field rig slot {slot} has {rig.Controller.Skeleton.Count} skeleton records; record {record} asked.");
+        string actor = Id(rig.Actor), anchor = GearRigScene.RecordAnchor(record);
+        var bound = Scene.BindAttachmentAnchor(actor, anchor, out _);
+        if (bound != Error.Ok) throw new InvalidOperationException($"Field rig slot {slot} record {record}: the engine has no anchor {anchor} on actor {actor} ({bound}).");
+        return (actor, anchor);
     }
 
     /// <summary>The bound slots for reports: slot, actor, controller.</summary>

@@ -50,7 +50,7 @@ public sealed partial class BattleGears : IGearHost
             Rigs[slot] = rig;
             var skeleton = GearSkeleton.FromRig(rig);
             var controller = new GearController { Skeleton = skeleton, Name = $"slot {slot}", Slot = slot };
-            controller.Programs = animation => animation < 0x50 ? (animation < rig.Programs.Length && rig.Programs[animation].Length > 0 ? rig.Programs[animation] : null) : BundleProgram(controller, animation);
+            controller.Programs = animation => animation < 0x50 ? rig.Program(animation) : BundleProgram(controller, animation);
             // 800a9124: +1c = the rig configuration's scale (+8) when the setup flag 40h is set; else that scale times
             // the s16 at [800658c8]+344 (not yet traced: taken as 4096).
             controller.MotionScale = (int)Math.Round(rig.Scale * 4096);

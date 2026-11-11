@@ -82,7 +82,7 @@ internal static class DryRun
         var vm = new Xeno.Battle.GearVm(new Host()) { ConditionValue = Xeno.Battle.GearVm.Distance };
         var controller = new GearController { Skeleton = GearSkeleton.FromRig(rig), Name = $"field.{resource}" };
         controller.Skeleton.Set8(0, 6, 1);
-        controller.Programs = a => a < rig.Programs.Length && rig.Programs[a].Length > 0 ? rig.Programs[a] : null;
+        controller.Programs = rig.Program;
         controller.MotionScale = (int)Math.Round(rig.Scale * 4096); controller.Set8(0x34, 1);
         vm.Start(controller, animation);
         var poses = new HashSet<string>();
@@ -96,5 +96,27 @@ internal static class DryRun
         }
         Console.WriteLine($"GEARVM_RIG rig={resource} animation={animation} frames={frames} distinct_poses={poses.Count} instructions={vm.Executed}");
         return poses.Count > 1 ? 0 : 1;
+    }
+}
+
+/// <summary>`programs`: per field rig, the program table: null slots and whether its end entry (count + 1 after the pose
+/// entry) is the container's end, so that animation = count runs the part that follows (<see cref="GearRigData.TableEnd"/>).</summary>
+internal static class ProgramTables
+{
+    public static int Run(string image)
+    {
+        using var disc = XenoDisc.OpenImage(image);
+        int nulls = 0, ends = 0, rigs = 0;
+        for (int rig = 0; rig < GearRigSource.Count; rig++)
+        {
+            GearRigData data;
+            try { data = GearRigSource.Load(disc, rig); } catch (Exception error) when (error is System.IO.InvalidDataException or ArgumentException or IndexOutOfRangeException) { continue; }
+            rigs++;
+            for (int a = 0; a < data.Programs.Length; a++) if (data.Programs[a].Length == 0) nulls++;
+            if (data.TableEnd != null) ends++;
+            else Console.WriteLine($"rig {rig}: the program table has no end entry");
+        }
+        Console.WriteLine($"GEARVM_PROGRAM_TABLES rigs={rigs} end_entry={ends} null_slots={nulls}");
+        return 0;
     }
 }

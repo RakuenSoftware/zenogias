@@ -42,6 +42,20 @@ public sealed class GearRigData
     public byte[][] Poses => Animation[0].Length == 0 ? [] : ResourceContainer.Split(Animation[0]);
     /// <summary>Program of animation n (animation part n+1); empty when the slot is null.</summary>
     public byte[][] Programs => Animation[1..];
+    /// <summary>The bytes the program table's end entry points at. The table holds count + 1 offsets after the pose entry's;
+    /// the last is the container's end (in every field rig), where the resource's next part follows in the loaded file.
+    /// A program start names it for animation = count (801e35d0 reads the table entry unchecked: field 2's rig 29 after
+    /// its event). Null when the table has no such end entry.</summary>
+    public byte[]? TableEnd { get; init; }
+
+    /// <summary>800aa934 / 801e35d0's table read: animation n's program, the table end's bytes for n = count, null for an
+    /// empty slot or past the end.</summary>
+    public byte[]? Program(int animation)
+    {
+        var programs = Programs;
+        if ((uint)animation < (uint)programs.Length) return programs[animation].Length > 0 ? programs[animation] : null;
+        return animation == programs.Length ? TableEnd : null;
+    }
 
     private static ushort U16(byte[] data, int at) => at >= 0 && at + 2 <= data.Length ? BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(at)) : throw new InvalidDataException($"Gear pose read at 0x{at:x} is outside its {data.Length} bytes.");
     private static short S16(byte[] data, int at) => (short)U16(data, at);
@@ -223,7 +237,19 @@ public static class GearRigSource
         {
             Resource = resource, Vram = vram, Textures = textures, Geometry = geometry, Bones = bones, Scale = BinaryPrimitives.ReadInt16LittleEndian(config.AsSpan(8)) / 4096.0,
             Relocated = relocate, DefaultPose = config[10] & 127, DefaultPoseDynamic = (config[10] & 128) != 0, Animation = programs, ModelParts = model,
+            TableEnd = TableEndPart(animation),
         };
+    }
+
+    /// <summary>The part after the program table's container when the table's end entry (index count + 1 counting the pose
+    /// entry) is the container's length.</summary>
+    private static byte[]? TableEndPart(byte[][] animationResource)
+    {
+        var table = animationResource[^2];
+        int count = BinaryPrimitives.ReadInt32LittleEndian(table);
+        int at = 4 + count * 4;
+        if (at + 4 > table.Length || BinaryPrimitives.ReadInt32LittleEndian(table.AsSpan(at)) != table.Length) return null;
+        return animationResource[^1];
     }
 
     /// <summary>The parts of an animation resource's second-to-last part: part 0 the poses, part n+1 animation n's program.</summary>
