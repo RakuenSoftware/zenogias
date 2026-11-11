@@ -40,14 +40,14 @@ public sealed partial class FieldInterpreter
             p.PanoramaWidth = (ushort)vm.U16(6); if (p.PanoramaWidth == 0) p.PanoramaWidth = 1;
             p.PanoramaHeight = (ushort)vm.U16(8); p.Panorama88 = 0;
             p.PanoramaPalette = (ushort)vm.U16(10); p.PanoramaDepth = (ushort)vm.U16(12); p.PanoramaTurns = (ushort)vm.U16(14);
-            vm.Host.BackgroundPictureChanged();
+            vm.Host.BackgroundPictureChanged(FieldBackgroundChange.Panorama);
             vm.Advance(16);
         });
         Register(0x181, static vm =>                                                                               // 8008a08c
         {
             var p = vm.Host.Pictures; int flags = vm.U8(8);
             p.Anchor90 = vm.Operand(2, flags, 0x80); p.Anchor98 = vm.Operand(4, flags, 0x40); p.Anchor94 = vm.Operand(6, flags, 0x20);
-            vm.Host.BackgroundPictureChanged();
+            vm.Host.BackgroundPictureChanged(FieldBackgroundChange.Anchor);
             vm.Advance(9);
         });
         Register(0x182, static vm =>                                                                               // 8008a148
@@ -57,7 +57,7 @@ public sealed partial class FieldInterpreter
                 for (int channel = 0; channel < 3; channel++) p.Gradient[band * 4 + channel] = (byte)vm.ImmediateOrVariable(2 + (band * 3 + channel) * 2);
             p.GradientAc = (ushort)vm.ImmediateOrVariable(20); p.GradientAe = (ushort)vm.ImmediateOrVariable(22); p.GradientB0 = (ushort)vm.ImmediateOrVariable(24);
             p.GradientSet = 1;
-            vm.Host.BackgroundPictureChanged();
+            vm.Host.BackgroundPictureChanged(FieldBackgroundChange.Gradient);
             vm.Advance(26);
         });
     }

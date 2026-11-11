@@ -31,5 +31,51 @@ public sealed partial class XenoFieldHost
         Words.Upload(tim, (x, y), clutAt, clutSize);
     }
 
-    public void BackgroundPictureChanged() => throw new NotSupportedException($"Background words (fe 80 / fe 81 / fe 82, 800b0080..800b00b2) have no disc-path panorama yet.");
+    private Wol.Engine.World.BackgroundLayer Layer(string resource)
+    {
+        foreach (var layer in Scene.BackgroundLayers) if (layer.Resource == resource) return layer;
+        throw new InvalidOperationException("The disc field has no background layer " + resource + ".");
+    }
+
+    /// <summary>
+    /// The background words to the engine's background layers, as the field draw reads them (800274cc): fe 80's panorama
+    /// is the texels (x, y, width, height) of its depth through palette row (0, palette), decoded from the live VRAM (and
+    /// again whenever those words change), turned by its turns word; fe 81's distance (800b0098) and height (800b0094) in
+    /// 1/64 units, the height up; fe 82's three colours, the panorama's distance scaling (800b00ae step, 800b00b0 offset,
+    /// 1/64) and the gradient's lower anchor (800b00ac / 256).
+    /// </summary>
+    public void BackgroundPictureChanged(FieldBackgroundChange change)
+    {
+        var p = Pictures; Godot.Error result;
+        switch (change)
+        {
+            case FieldBackgroundChange.Panorama:
+            {
+                if (p.PanoramaHeight == 0) return;
+                var vram = Vram ?? throw new InvalidOperationException("The field has no live VRAM owner.");
+                int x = p.PanoramaX, y = p.PanoramaY, texels = p.PanoramaWidth, height = p.PanoramaHeight, depth = p.PanoramaDepth, clut = p.PanoramaPalette << 6;
+                var words = vram.Words; int packing = 4 >> Math.Min(depth, 2);
+                var texture = FieldDiscDocument.Texture(words.DecodeSpan(x, y, texels, height, depth, clut));
+                var reads = new System.Collections.Generic.List<Godot.Rect2I> { new(x, y, (texels + packing - 1) / packing, height) };
+                if (depth < 2) reads.Add(new(0, p.PanoramaPalette, depth == 0 ? 16 : 256, 1));
+                vram.Bind(FieldDiscDocument.PanoramaTexture, texture, reads.ToArray(), () => words.DecodeSpan(x, y, texels, height, depth, clut).Pixels);
+                var layer = Layer(FieldDiscDocument.PanoramaLayer);
+                result = Scene.SetBackgroundPanoramaPicture(layer, texture, new Godot.Vector2(texels, height));
+                if (result == Godot.Error.Ok) result = Scene.SetBackgroundPanorama(layer, (short)p.PanoramaTurns);
+                break;
+            }
+            case FieldBackgroundChange.Anchor:
+                result = Scene.SetBackgroundAnchor(p.Anchor98 / 64f, -p.Anchor94 / 64f);
+                break;
+            default:
+            {
+                foreach (var layer in Scene.BackgroundLayers)
+                    if (layer.Mode == Wol.Engine.World.BackgroundMode.Panorama) { layer.DistanceScaleStep = (short)p.GradientAe / 64f; layer.DistanceScaleOffset = (short)p.GradientB0 / 64f; layer.DistanceScaleLevels = 256; layer.DistanceScaleQuantum = 1 / 64f; }
+                Godot.Color Band(int at) => new(p.Gradient[at] / 255f, p.Gradient[at + 1] / 255f, p.Gradient[at + 2] / 255f);
+                result = Scene.SetBackgroundColors(Layer(FieldDiscDocument.GradientLayer), Band(0), Band(4), Band(8), (short)p.GradientAc / 256f);
+                break;
+            }
+        }
+        if (result != Godot.Error.Ok) throw new InvalidOperationException($"Background {change} (800b0080..800b00b2) was refused by the scene: {result}.");
+    }
 }

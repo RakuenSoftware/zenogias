@@ -195,7 +195,7 @@ public interface IFieldHost
     /// unless clut y is -1 (its own place), a non-zero clut w / h replacing its size.</summary>
     void UploadTim(byte[] file, int x, int y, int clutX, int clutY, int clutWidth, int clutHeight);
     /// <summary>fe 80 / fe 81 / fe 82 changed the background words of <see cref="Pictures"/>.</summary>
-    void BackgroundPictureChanged();
+    void BackgroundPictureChanged(FieldBackgroundChange change);
 
     // ---- battle requests (FieldInterpreter.Battle.cs) ---------------------------------------------------------------
 
@@ -203,6 +203,9 @@ public interface IFieldHost
     /// 800594f8 = 0, 800adb88 = 1; with <paramref name="destination"/> (fe 84, 800adb18 = 1) the battle returns to that field.</summary>
     void RequestBattle(int formation, FieldBattleReturn? destination);
 }
+
+/// <summary>Which background words an opcode changed: the panorama (fe 80), its anchor (fe 81) or the gradient (fe 82).</summary>
+public enum FieldBackgroundChange { Panorama, Anchor, Gradient }
 
 /// <summary>Where a battle returns to instead of resuming the field that launched it (fe 84: 8004f34c and variable 2).</summary>
 public readonly record struct FieldBattleReturn(int Field, int Entry);
@@ -324,7 +327,7 @@ public class UnboundFieldHost : IFieldHost
     public virtual byte[] ReadFieldFile(int number) { VramCalls.Add($"read({(uint)number})"); return System.BitConverter.GetBytes(number); }
     public virtual void UploadTim(byte[] file, int x, int y, int clutX, int clutY, int clutWidth, int clutHeight) => VramCalls.Add($"tim({System.BitConverter.ToUInt32(file)},{(short)x},{(short)y},{(short)clutX},{(short)clutY},{(short)clutWidth},{(short)clutHeight})");
     public int BackgroundChanges;
-    public virtual void BackgroundPictureChanged() => BackgroundChanges++;
+    public virtual void BackgroundPictureChanged(FieldBackgroundChange change) => BackgroundChanges++;
     public readonly System.Collections.Generic.List<(int Formation, FieldBattleReturn? Destination)> Battles = new();
     public virtual void RequestBattle(int formation, FieldBattleReturn? destination) { Battles.Add((formation, destination)); Calls.Add($"battle({formation},{destination?.Field ?? -1},{destination?.Entry ?? -1})"); }
 }

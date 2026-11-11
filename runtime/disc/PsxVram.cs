@@ -212,6 +212,28 @@ public sealed class PsxVram
         return image;
     }
 
+    /// <summary>
+    /// <paramref name="texels"/> x <paramref name="height"/> texels of colour depth <paramref name="depth"/> starting at VRAM
+    /// word (x, y), read across texture pages as the GPU reads consecutive pages (each page's part through
+    /// <see cref="DecodePage"/>), through CLUT <paramref name="clut"/>. The rows must stay inside one page row.
+    /// </summary>
+    public RgbaImage DecodeSpan(int x, int y, int texels, int height, int depth, int clut)
+    {
+        if (depth is < 0 or > 2) throw new InvalidDataException($"Picture depth {depth} is not 4, 8 or 16 bit.");
+        int packing = 4 >> depth;
+        if (texels < 1 || height < 1 || x < 0 || y < 0 || x + (texels + packing - 1) / packing > Width || y % 256 + height > 256 || y + height > Height)
+            throw new InvalidDataException($"Picture of {texels}x{height} texels at VRAM ({x},{y}) leaves VRAM or crosses a texture-page row.");
+        var image = new RgbaImage(texels, height);
+        for (int offset = 0; offset < texels;)
+        {
+            int word = x + offset / packing, u = word % 64 * packing, count = Math.Min(texels - offset, 256 - u);
+            int status = word / 64 | (y / 256) << 4 | depth << 7;
+            image.Paste(DecodePage(status, clut, u, y % 256, count, height), offset, 0);
+            offset += count;
+        }
+        return image;
+    }
+
     /// <summary>A 15-bit rectangle as colours (no transparency), each channel (c &lt;&lt; 3) | (c &gt;&gt; 2).</summary>
     public RgbaImage DecodeDirect(int x, int y, int width, int height)
     {

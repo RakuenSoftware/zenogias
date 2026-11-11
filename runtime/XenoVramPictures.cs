@@ -85,6 +85,7 @@ public sealed class XenoVramPictures
     /// a write touches one of <paramref name="reads"/>.</summary>
     public void Bind(string name, ImageTexture texture, Rect2I[] reads, Func<byte[]> render)
     {
+        _pictures.RemoveAll(picture => picture.Name == name);
         using var image = texture.GetImage();
         _pictures.Add(new Picture { Name = name, Texture = texture, PictureWidth = texture.GetWidth(), PictureHeight = texture.GetHeight(), Format = image.GetFormat(), Mipmaps = image.HasMipmaps(), Render = render, Reads = reads });
     }
@@ -201,9 +202,11 @@ public sealed class XenoVramPictures
         return Error.Ok;
     }
     /// <summary>Decode the pictures written since the last flush; the GPU samples them when the frame is drawn.</summary>
+    /// <summary>Pictures decoded again since the owner was made (diagnostics).</summary>
+    public long Redecoded { get; private set; }
     public Error Flush()
     {
-        foreach (var picture in _pictures) if (picture.Dirty) { picture.Dirty = false; var shown = Present(picture); if (shown != Error.Ok) return shown; }
+        foreach (var picture in _pictures) if (picture.Dirty) { picture.Dirty = false; Redecoded++; var shown = Present(picture); if (shown != Error.Ok) return shown; }
         return Error.Ok;
     }
     /// <summary>MoveImage: the source words are read whole before any is written.</summary>
